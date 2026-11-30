@@ -129,9 +129,13 @@ fi
 
 # Wire web tools & hermesc into standard Exact cache paths (fast symlinks)
 mkdir -p "$HOME/.cache/exact" "$HOME/.cargo"
-# Ensure Apple SDK stub SDKSettings.json exists for host/apple/toolchain.mjs crossSdk()
+# Ensure Apple SDK stub swift-sdk.json + SDKSettings.json exist for host/apple/toolchain.mjs crossSdk()
 mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk" \
          "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
+[[ -f "$KIT_DIR/apple/ios/swift-sdk.json" ]] || \
+  printf '{"targetTriples":{"arm64-apple-ios":{"sdkRootPath":"Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk","swiftResourcesPath":"swift"}}}\n' > "$KIT_DIR/apple/ios/swift-sdk.json"
+[[ -f "$KIT_DIR/apple/macos/swift-sdk.json" ]] || \
+  printf '{"targetTriples":{"arm64-apple-macosx":{"sdkRootPath":"Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk","swiftResourcesPath":"swift"}}}\n' > "$KIT_DIR/apple/macos/swift-sdk.json"
 [[ -f "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json" ]] || \
   printf '{"Version":"27.1"}\n' > "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json"
 [[ -f "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json" ]] || \
