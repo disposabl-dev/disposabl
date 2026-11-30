@@ -21,25 +21,14 @@ env:
   EXACT_R2_BASE_URL: ${{ vars.EXACT_R2_BASE_URL || 'https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2' }}
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
-  config:
+  deploy:
     if: github.repository != 'disposabl-dev/create-disposabl-app'
     runs-on: ubuntu-24.04
-    outputs:
-      build-number: ${{ steps.platforms.outputs.build_number }}
-      web: ${{ steps.platforms.outputs.web }}
-      web-platforms: ${{ steps.platforms.outputs.web_platforms }}
-      report: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
-      report-origin: ${{ steps.platforms.outputs.report_origin }}
-      native: ${{ steps.platforms.outputs.native }}
-      plugins: ${{ steps.platforms.outputs.plugins }}
-      exact: ${{ steps.platforms.outputs.exact }}
-      cache: ${{ steps.platforms.outputs.cache }}
+    permissions: { contents: write, id-token: write }
     steps:
-      - &checkout
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
-      - &shared
-        if: github.repository != 'disposabl-dev/create-disposabl-app'
+      - if: github.repository != 'disposabl-dev/create-disposabl-app'
         uses: actions/checkout@v7.0.1
         with:
           repository: disposabl-dev/create-disposabl-app
@@ -49,19 +38,18 @@ jobs:
             .github/ci
             packages/disposabl-kit/server
           persist-credentials: false
-      - &bun
-        uses: oven-sh/setup-bun@v2.2.0
+      - uses: oven-sh/setup-bun@v2.2.0
         with: { bun-version: '1.4.5' }
+
       - id: platforms
-        env: { GH_TOKEN: '${{ github.token }}' }
+        name: Resolve enabled platforms & build number
         run: |
           set -euo pipefail
-          repo=disposabl-dev/create-disposabl-app
           offset=0
           [[ "${GITHUB_REPOSITORY:-}" == "disposabl-dev/disposabl" ]] && offset=200
-          echo "build_number=$((GITHUB_RUN_NUMBER + offset))" >> "$GITHUB_OUTPUT"
-          gh api --paginate --slurp "repos/$repo/releases?per_page=100" | jq -f "$CI_SCRIPTS/cache-sets.jq" |
-            jq -er 'first // error("No four-platform Exact cache has passed refresh") | "exact=\(.exact)\ncache=\(.tags|tojson)"' >> "$GITHUB_OUTPUT"
+          build_number=$((GITHUB_RUN_NUMBER + offset))
+          echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
+          echo "EXACT_BUILD_NUMBER=$build_number" >> "$GITHUB_ENV"
           bun -e '
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
@@ -72,17 +60,18 @@ jobs:
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
             console.log(`report_origin=${origin}\nweb=${platform.web}\nweb_platforms=${JSON.stringify(web)}\nnative=${JSON.stringify(native)}\nplugins=${JSON.stringify(plugins)}`);
           ' >> "$GITHUB_OUTPUT"
-  report-start:
-    needs: config
-    if: needs.config.result == 'success' && needs.config.outputs.report == 'true' && needs.config.outputs.report-origin != '' && needs.config.outputs.web-platforms != '[]'
-    runs-on: ubuntu-24.04
-    permissions: { id-token: write }
-    steps:
-      - name: Report platforms building
+          report=false
+          if [[ "${{ github.event_name }}" == "pull_request" && "${{ github.event.pull_request.head.repo.full_name }}" == "${{ github.repository }}" && "${{ github.actor }}" != "dependabot[bot]" ]]; then
+            report=true
+          fi
+          echo "report=$report" >> "$GITHUB_OUTPUT"
+
+      - name: Report PR preview platforms building
+        if: steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]'
         continue-on-error: true
         env:
-          WEB_PLATFORMS: ${{ needs.config.outputs.web-platforms }}
-          REPORT_ORIGIN: ${{ needs.config.outputs.report-origin }}
+          WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
+          REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
         run: &report |
           set -euo pipefail
           endpoint="$REPORT_ORIGIN/github/deployments"
@@ -99,23 +88,20 @@ jobs:
               --data "$payload" "$endpoint" >/dev/null
           }
           failed=0
-          result() {
-            local receipt="$RUNNER_TEMP/deployment-reports/report-$1.json"
-            status=building url=
-            [[ "${REPORT_FINISHED:-}" == true ]] || return 0
-            status=error
-            [[ -f "$receipt" ]] || return 0
-            status=$(jq -er '.status | select(. == "done" or . == "error")' "$receipt") || return 1
-            url=$(jq -er 'if .status == "done" then .url // "" else "" end' "$receipt")
-          }
           for platform in $(jq -r '.[]' <<< "$WEB_PLATFORMS"); do
             case "$platform" in web|api|mcp) ;; *) failed=1; continue ;; esac
-            result web || { failed=1; continue; }
-            if [[ -n "$url" ]]; then
-              case "$platform" in
-                api) url="${url%/}/openapi.json" ;;
-                mcp) url="${url%/}/mcp" ;;
-              esac
+            status=building url=
+            if [[ "${REPORT_FINISHED:-}" == true ]]; then
+              if [[ "${WEB_RESULT:-}" == ok && -n "${WEB_URL:-}" ]]; then
+                status=done
+                url="$WEB_URL"
+                case "$platform" in
+                  api) url="${url%/}/openapi.json" ;;
+                  mcp) url="${url%/}/mcp" ;;
+                esac
+              else
+                status=error
+              fi
             fi
             send "$platform" "$status" "$url" || failed=1
           done
@@ -123,215 +109,35 @@ jobs:
             echo '::warning::One or more platform statuses could not be sent to Disposabl.'
             exit 1
           fi
-  web:
-    needs: [config, report-start]
-    if: ${{ !cancelled() && needs.config.result == 'success' && (github.event_name == 'push' || needs.config.outputs.web == 'true') }}
-    outputs:
-      site: ${{ steps.deploy.outputs.site }}
-    env: { EXACT_CACHE_TAGS: '${{ needs.config.outputs.cache }}', EXACT_BUILD_NUMBER: '${{ needs.config.outputs.build-number }}' }
-    runs-on: ubuntu-24.04
-    permissions: { contents: read, id-token: write }
-    steps:
-      - *checkout
-      - *shared
-      - *bun
-      - name: Report website build starting
-        if: github.event_name == 'push' && needs.config.outputs.web == 'true'
-        continue-on-error: true
+
+      - id: run
+        name: Build & deploy web + native platforms on one runner
+        if: github.event_name == 'push' || steps.platforms.outputs.web == 'true'
         env:
-          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-        run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" web '' building build
-      - name: Setup Exact web tools (fast R2 kit with automatic fallback)
-        if: needs.config.outputs.web == 'true'
-        env: { GH_TOKEN: '${{ github.token }}', EXACT_REF: '${{ needs.config.outputs.exact }}' }
-        run: |
-          set -euo pipefail
-          if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]] && bash "$CI_SCRIPTS/r2-kit.sh" web; then
-            echo "Using fast R2 zero-Rust web kit"
-          else
-            echo "::notice::Fast R2 web kit unavailable or disabled; falling back to setup.sh web"
-            bash "$CI_SCRIPTS/setup.sh" web
-          fi
-      - id: deploy
-        env:
-          WEB: ${{ needs.config.outputs.web }}
+          GH_TOKEN: ${{ github.token }}
+          WEB: ${{ steps.platforms.outputs.web }}
+          NATIVE_JSON: ${{ steps.platforms.outputs.native }}
+          PLUGINS_JSON: ${{ steps.platforms.outputs.plugins }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           PREVIEW_BUILD_ONLY: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
           CONVEX_DEPLOY_KEY: ${{ secrets[github.event_name == 'pull_request' && 'CONVEX_DEPLOY_KEY_PREVIEW' || 'CONVEX_DEPLOY_KEY'] }}
-        run: bash "$CI_SCRIPTS/web.sh"
-      - name: Report website result
-        if: ${{ always() && github.event_name == 'push' && needs.config.outputs.web == 'true' }}
-        env:
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-          SITE_URL: ${{ steps.deploy.outputs.site }}
-          RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
-        run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" web "$SITE_URL" "$RELEASE_STATUS" build
+        run: bash "$CI_SCRIPTS/deploy-all.sh"
 
-      - id: receipt
-        if: ${{ always() && needs.config.outputs.report == 'true' && needs.config.outputs.web-platforms != '[]' }}
-        continue-on-error: true
-        env:
-          BUILD_RESULT: ${{ job.status }}
-          PLATFORM: web
-          WEB_URL: ${{ steps.deploy.outputs.url }}
-        run: &receipt |
-          set -euo pipefail
-          status=error url=
-          if [[ "$BUILD_RESULT" == success ]]; then
-            status=done
-            installer="$RUNNER_TEMP/installer-$PLATFORM.json"
-            if [[ "$PLATFORM" == web ]]; then url=${WEB_URL:?Missing deployed web origin}
-            elif [[ -f "$installer" ]]; then url=$(jq -er .url "$installer"); fi
-          fi
-          jq -cn --arg status "$status" --arg url "$url" '{status: $status, url: $url}' > "$RUNNER_TEMP/report-$PLATFORM.json"
-      - if: ${{ always() && steps.receipt.outcome == 'success' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          name: exact-deployment-web
-          path: ${{ runner.temp }}/report-web.json
-          overwrite: true
-          if-no-files-found: error
-
-  native:
-    needs: config
-    if: ${{ !cancelled() && needs.config.result == 'success' && github.event_name == 'push' && needs.config.outputs.native != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: ${{ fromJSON(needs.config.outputs.native) }}
-    runs-on: ubuntu-24.04
-    permissions: { contents: read, id-token: write }
-    env:
-      EXACT_CACHE_TAGS: ${{ needs.config.outputs.cache }}
-      PLATFORM: ${{ matrix.platform }}
-      EXACT_BUILD_NUMBER: ${{ needs.config.outputs.build-number }}
-    steps:
-      - *checkout
-      - *shared
-      - *bun
-      - id: kit
-        name: Pull compact R2 repack kit & universal base
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXACT_REF: ${{ needs.config.outputs.exact }}
-        run: |
-          set -euo pipefail
-          if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]] && bash "$CI_SCRIPTS/r2-kit.sh" "$PLATFORM"; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-            bash "$CI_SCRIPTS/setup.sh" "$PLATFORM" checkout
-          fi
-      - env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
-        run: bash "$CI_SCRIPTS/web.sh" origins
-      - working-directory: apps/apps
-        run: |
-          mkdir -p .exact
-          ln -sfn "$EXACT" .exact/checkout
-          bun install --frozen-lockfile
-      - name: Report native build starting
-        continue-on-error: true
-        env:
-          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-        run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$PLATFORM" '' building build
-      - id: repack
-        name: Fast universal repack (<35s, zero Rust/Swift/Gradle)
-        if: steps.kit.outputs.ready == 'true'
-        working-directory: apps/apps
-        env:
-          CONVEX_DEPLOY_KEY: ${{ matrix.platform == 'android' && secrets.CONVEX_DEPLOY_KEY || '' }}
-        run: |
-          set -euo pipefail
-          ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
-          rc=0
-          if [[ "$PLATFORM" == android ]]; then
-            bash "$ci/with-signing.sh" ANDROID_APK_SIGNING bash "$ci/native.sh" repack "$PLATFORM" || rc=$?
-          else
-            bash "$ci/native.sh" repack "$PLATFORM" || rc=$?
-          fi
-          if (( rc == 0 )); then
-            echo "fallback=false" >> "$GITHUB_OUTPUT"
-          elif (( rc == 3 )); then
-            echo "::notice::App requires custom native/Rust/Swift/Kotlin compilation; falling back to full build."
-            echo "fallback=true" >> "$GITHUB_OUTPUT"
-          else
-            exit "$rc"
-          fi
-      - name: Fallback checkout Exact SDK (when repack refused or disabled)
-        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXACT_REF: ${{ needs.config.outputs.exact }}
-          EXACT_REPACK_NO_RUST: '0'
-        run: |
-          set -euo pipefail
-          bash "$CI_SCRIPTS/setup.sh" "$PLATFORM" checkout
-          ln -sfn "$EXACT" apps/apps/.exact/checkout
-      - name: Fallback prepare full native toolchain
-        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EXACT_REPACK_NO_RUST: '0'
-        working-directory: apps/apps
-        run: bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare "$PLATFORM" restore
-      - name: Fallback full native build
-        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
-        working-directory: apps/apps
-        env:
-          CONVEX_DEPLOY_KEY: ${{ matrix.platform == 'android' && secrets.CONVEX_DEPLOY_KEY || '' }}
-          EXACT_REPACK_NO_RUST: '0'
-        run: |
-          ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
-          if [[ "$PLATFORM" == android ]]; then
-            bash "$ci/with-signing.sh" ANDROID_APK_SIGNING bash "$ci/native.sh" build "$PLATFORM"
-          else
-            bash "$ci/native.sh" build "$PLATFORM"
-          fi
-      - name: Publish native artifact to AppDrop
-        working-directory: apps/apps
-        env: &production-key
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-        run: bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" publish "$PLATFORM"
-      - name: Save install link to Convex
-        working-directory: packages/backend
-        env:
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-        run: |
-          name=$(echo "$PLATFORM" | tr '[:lower:]' '[:upper:]')
-          source "$GITHUB_WORKSPACE/$CI_SCRIPTS/convex-env.sh"
-          convex_env set "EXACT_INSTALL_$name" < "$RUNNER_TEMP/installer-$PLATFORM.json"
-          printf '[Install %s](%s)\n' "$PLATFORM" "$(jq -er .url "$RUNNER_TEMP/installer-$PLATFORM.json")" >> "$GITHUB_STEP_SUMMARY"
-      - name: Report native release result
-        if: ${{ always() }}
-        env:
-          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-          RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
-          RELEASE_MODE: build
-        run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$PLATFORM" '' "$RELEASE_STATUS" "$RELEASE_MODE"
-  plugins:
-    needs: [config, web]
-    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') && needs.config.outputs.plugins != '[]' }}
-    runs-on: ubuntu-24.04
-    permissions: { contents: write, id-token: write }
-    steps:
-      - *checkout
-      - *shared
-      - *bun
       - name: Report plugin builds starting
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.platforms.outputs.plugins != '[]'
         continue-on-error: true
         env:
-          PLUGINS: ${{ needs.config.outputs.plugins }}
+          PLUGINS: ${{ steps.platforms.outputs.plugins }}
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: |
           set -euo pipefail
           for p in $(jq -r '.[]' <<< "$PLUGINS"); do
             bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$p" '' building build
           done
+
       - name: Fetch existing agent-plugins branch for automatic update versioning
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && steps.platforms.outputs.plugins != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -341,11 +147,13 @@ jobs:
             ls-remote --exit-code --heads origin agent-plugins >/dev/null 2>&1; then
             git clone --depth=1 --branch agent-plugins "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/prev-plugins"
           fi
-      - name: Build and validate Claude Code and Codex plugins
-        id: build
+
+      - id: plugins_build
+        name: Build and validate Claude Code and Codex plugins
+        if: steps.platforms.outputs.plugins != '[]'
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          DEPLOYED_SITE: ${{ needs.web.outputs.site }}
+          DEPLOYED_SITE: ${{ steps.run.outputs.web_site }}
         run: |
           set -euo pipefail
           origin=$(bun --no-env-file "$CI_SCRIPTS/app-origin.mjs" "${PR_NUMBER:-}" || true)
@@ -365,20 +173,22 @@ jobs:
             --repository "$GITHUB_REPOSITORY" \
             --branch agent-plugins \
             "${prev_args[@]}"
+
       - name: Upload plugin submission archives
-        if: steps.build.outputs.enabled == 'true'
+        if: steps.platforms.outputs.plugins != '[]' && steps.plugins_build.outputs.enabled == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
           name: disposabl-plugins
           path: ${{ runner.temp }}/plugin-archives
           overwrite: true
           if-no-files-found: error
-      - name: Publish automatic plugin updates to agent-plugins branch
-        id: publish
-        if: github.event_name == 'push' && steps.build.outputs.enabled == 'true'
+
+      - id: plugins_publish
+        name: Publish automatic plugin updates to agent-plugins branch
+        if: github.event_name == 'push' && steps.platforms.outputs.plugins != '[]' && steps.plugins_build.outputs.enabled == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PLUGIN_VERSION: ${{ steps.build.outputs.version }}
+          PLUGIN_VERSION: ${{ steps.plugins_build.outputs.version }}
         run: |
           set -euo pipefail
           git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
@@ -388,13 +198,14 @@ jobs:
             --branch agent-plugins \
             --version "$PLUGIN_VERSION" \
             --sha "$GITHUB_SHA"
+
       - name: Publish plugin GitHub release
-        if: github.event_name == 'push' && steps.publish.outputs.pushed == 'true'
+        if: github.event_name == 'push' && steps.plugins_publish.outputs.pushed == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          PLUGIN_VERSION: ${{ steps.build.outputs.version }}
-          PLUGIN_SLUG: ${{ steps.build.outputs.slug }}
-          PLUGINS_SHA: ${{ steps.publish.outputs.commit_sha }}
+          PLUGIN_VERSION: ${{ steps.plugins_build.outputs.version }}
+          PLUGIN_SLUG: ${{ steps.plugins_build.outputs.slug }}
+          PLUGINS_SHA: ${{ steps.plugins_publish.outputs.commit_sha }}
         run: |
           set -euo pipefail
           tag="plugins-v${PLUGIN_VERSION}"
@@ -407,15 +218,16 @@ jobs:
               --title "Plugins v${PLUGIN_VERSION}" \
               --notes "$notes"
           fi
+
       - name: Report plugin release results
-        if: ${{ always() && github.event_name == 'push' }}
+        if: ${{ always() && github.event_name == 'push' && steps.platforms.outputs.plugins != '[]' && steps.plugins_build.outcome != 'skipped' }}
         env:
-          PLUGINS: ${{ needs.config.outputs.plugins }}
+          PLUGINS: ${{ steps.platforms.outputs.plugins }}
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-          CLAUDE_URL: ${{ steps.build.outputs.claude_url }}
-          CODEX_URL: ${{ steps.build.outputs.codex_url }}
-          RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
-          RELEASE_MODE: ${{ steps.build.outputs.changed == 'true' && 'update' || 'build' }}
+          CLAUDE_URL: ${{ steps.plugins_build.outputs.claude_url }}
+          CODEX_URL: ${{ steps.plugins_build.outputs.codex_url }}
+          RELEASE_STATUS: ${{ steps.plugins_build.outcome == 'success' && (steps.plugins_publish.outcome == 'success' || steps.plugins_publish.outcome == 'skipped') && 'done' || 'error' }}
+          RELEASE_MODE: ${{ steps.plugins_build.outputs.changed == 'true' && 'update' || 'build' }}
         run: |
           set -euo pipefail
           for p in $(jq -r '.[]' <<< "$PLUGINS"); do
@@ -424,22 +236,14 @@ jobs:
             elif [[ "$p" == "codex-plugin" ]]; then url="$CODEX_URL"; fi
             bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$p" "$url" "$RELEASE_STATUS" "$RELEASE_MODE"
           done
-  report-finish:
-    needs: [config, web]
-    if: ${{ always() && needs.config.result == 'success' && needs.config.outputs.report == 'true' && needs.config.outputs.report-origin != '' && needs.config.outputs.web-platforms != '[]' }}
-    runs-on: ubuntu-24.04
-    permissions: { id-token: write }
-    steps:
-      - uses: actions/download-artifact@v8.0.2
-        continue-on-error: true
-        with:
-          pattern: exact-deployment-*
-          path: ${{ runner.temp }}/deployment-reports
-          merge-multiple: true
-      - name: Report platform results
+
+      - name: Report PR preview platform results
+        if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]' }}
         continue-on-error: true
         env:
-          WEB_PLATFORMS: ${{ needs.config.outputs.web-platforms }}
-          REPORT_ORIGIN: ${{ needs.config.outputs.report-origin }}
+          WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
+          REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
           REPORT_FINISHED: true
+          WEB_RESULT: ${{ steps.run.outputs.web_result }}
+          WEB_URL: ${{ steps.run.outputs.web_url }}
         run: *report

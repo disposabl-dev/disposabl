@@ -59,7 +59,7 @@ async function main() {
   if (app.manifest?.host?.macos?.presenter === 'painted') refuse('painted macOS presenter builds in full');
   if (app.manifest?.widgets?.length) refuse('macOS widgets build in full');
 
-  if (Array.isArray(app.manifest?.before_build) && app.manifest.before_build.length) {
+  if (process.env.EXACT_SKIP_BEFORE_BUILD !== '1' && Array.isArray(app.manifest?.before_build) && app.manifest.before_build.length) {
     const [cmd, ...cmdArgs] = app.manifest.before_build;
     const hook = spawnSync(cmd, cmdArgs, { cwd: app.dir, env: process.env, encoding: 'utf8' });
     if (hook.status !== 0) throw new Error(`before_build failed: ${hook.stderr || hook.stdout}`);

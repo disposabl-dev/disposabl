@@ -129,8 +129,8 @@ PYCODE
     mkdir -p "$out"
     app_id=$(jq -er '.app.id // .id' app.json)
     export EXACT_VERSION="${EXACT_VERSION:-$(jq -er '.version // "0.1.0"' app.json)}"
-    # Run app.json before_build hook (e.g., scripts/locales.mjs) if present
-    if jq -e '(.before_build | type == "array") and (.before_build | length > 0)' app.json >/dev/null 2>&1; then
+    # Run app.json before_build hook (e.g., scripts/locales.mjs) if present and not already run by deploy-all.sh
+    if [[ "${EXACT_SKIP_BEFORE_BUILD:-0}" != "1" ]] && jq -e '(.before_build | type == "array") and (.before_build | length > 0)' app.json >/dev/null 2>&1; then
       mapfile -t before_cmd < <(jq -r '.before_build[]' app.json)
       "${before_cmd[@]}"
     fi

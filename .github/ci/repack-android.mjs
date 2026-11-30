@@ -71,8 +71,8 @@ async function main() {
   if (app.manifest?.widgets?.some((w) => !w.family || String(w.family).startsWith('system'))) refuse('Android home-screen widgets require a full Gradle build');
   if (app.manifest?.share_target) refuse('Android share_target activity requires a full Gradle build');
 
-  // Run before_build hooks if declared (e.g., scripts/locales.mjs)
-  if (Array.isArray(app.manifest?.before_build) && app.manifest.before_build.length) {
+  // Run before_build hooks if declared (e.g., scripts/locales.mjs), unless already run upfront by deploy-all.sh
+  if (process.env.EXACT_SKIP_BEFORE_BUILD !== '1' && Array.isArray(app.manifest?.before_build) && app.manifest.before_build.length) {
     const [cmd, ...cmdArgs] = app.manifest.before_build;
     const hook = spawnSync(cmd, cmdArgs, { cwd: app.dir, env: process.env, encoding: 'utf8' });
     if (hook.status !== 0) throw new Error(`before_build failed: ${hook.stderr || hook.stdout}`);
