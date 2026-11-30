@@ -1,0 +1,20 @@
+{
+  "name": "disposabl",
+  "version": "0.1.0",
+  "description": "Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.",
+  "author": {
+    "name": "Disposabl",
+    "url": "https://www.disposabl.dev"
+  },
+  "homepage": "https://www.disposabl.dev",
+  "repository": "https://github.com/disposabl-dev/disposabl",
+  "license": "MIT",
+  "keywords": [
+    "disposabl",
+    "exact",
+    "convex",
+    "apps",
+    "deployment",
+    "mcp"
+  ]
+}

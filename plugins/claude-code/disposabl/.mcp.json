@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "disposabl": {
+      "type": "http",
+      "url": "https://www.disposabl.dev/mcp"
+    }
+  }
+}
