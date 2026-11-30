@@ -23,6 +23,7 @@ jobs:
     if: github.repository != 'disposabl-dev/create-disposabl-app'
     runs-on: ubuntu-24.04
     outputs:
+      build-number: ${{ steps.platforms.outputs.build_number }}
       web: ${{ steps.platforms.outputs.web }}
       web-platforms: ${{ steps.platforms.outputs.web_platforms }}
       report: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
@@ -53,6 +54,9 @@ jobs:
         run: |
           set -euo pipefail
           repo=disposabl-dev/create-disposabl-app
+          offset=0
+          [[ "${GITHUB_REPOSITORY:-}" == "disposabl-dev/disposabl" ]] && offset=200
+          echo "build_number=$((GITHUB_RUN_NUMBER + offset))" >> "$GITHUB_OUTPUT"
           gh api --paginate --slurp "repos/$repo/releases?per_page=100" | jq -f "$CI_SCRIPTS/cache-sets.jq" |
             jq -er 'first // error("No four-platform Exact cache has passed refresh") | "exact=\(.exact)\ncache=\(.tags|tojson)"' >> "$GITHUB_OUTPUT"
           bun -e '
@@ -187,7 +191,7 @@ jobs:
     env:
       EXACT_CACHE_TAGS: ${{ needs.config.outputs.cache }}
       PLATFORM: ${{ matrix.platform }}
-      EXACT_BUILD_NUMBER: ${{ github.run_number }}
+      EXACT_BUILD_NUMBER: ${{ needs.config.outputs.build-number }}
     steps:
       - *checkout
       - *shared
