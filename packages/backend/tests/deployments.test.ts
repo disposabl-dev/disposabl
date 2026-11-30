@@ -13,10 +13,6 @@ test("only the trusted caller workflow identifies a production run or preview", 
   expect(deploymentIdentity(claims)).toEqual({
     repositoryId: 42, githubOwner: "customer", commitSha: claims.sha, run: { id: 101, number: 10, attempt: 2 }, pullRequest: undefined,
   });
-  expect(deploymentIdentity({
-    ...claims,
-    job_workflow_ref: `disposabl-dev/disposabl-exact/.github/workflows/deploy.yml@${ref}`,
-  })?.repositoryId).toBe(42);
   expect(deploymentIdentity({ ...claims, event_name: "pull_request", ref: "refs/pull/17/merge",
     workflow_ref: "customer/example/.github/workflows/deploy.yml@refs/pull/17/merge" })?.pullRequest).toBe(17);
   expect(deploymentIdentity({ ...claims, event_name: "pull_request_target" })).toBeNull();

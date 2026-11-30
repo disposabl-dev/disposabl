@@ -6,10 +6,7 @@ export const audience = "https://www.disposabl.dev/github/deployments";
 const workflow = ".github/workflows/deploy.yml";
 const serviceRepository = "disposabl-dev/disposabl";
 export const serviceRepositoryId = 1477432304;
-const reusableWorkflows = new Set([
-  `disposabl-dev/create-disposabl-app/${workflow}@refs/heads/main`,
-  `disposabl-dev/disposabl-exact/${workflow}@refs/heads/main`,
-]);
+const reusableWorkflow = `disposabl-dev/create-disposabl-app/${workflow}@refs/heads/main`;
 const platforms = ["web", "api", "mcp", "android", "ios", "macos"] as const;
 const statuses = ["building", "updating", "done", "error"] as const;
 export const releaseStatus = v.union(...statuses.map(status => v.literal(status)));
@@ -71,6 +68,6 @@ export function deploymentIdentity(claims: Record<string, unknown>, allowService
   if (!pullRequest && (event !== "push" || ref !== "refs/heads/main")) return null;
   const servicePreview = allowServicePreview && pullRequest && repository === serviceRepository && repositoryId === serviceRepositoryId &&
     (claims.job_workflow_ref === undefined || claims.job_workflow_ref === claims.workflow_ref);
-  if ((typeof claims.job_workflow_ref !== "string" || !reusableWorkflows.has(claims.job_workflow_ref)) && !servicePreview) return null;
+  if (claims.job_workflow_ref !== reusableWorkflow && !servicePreview) return null;
   return { repositoryId, githubOwner: repository.split("/")[0].toLowerCase(), commitSha: sha, run: { id, number, attempt }, pullRequest };
 }

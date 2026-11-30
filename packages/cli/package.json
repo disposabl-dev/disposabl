@@ -23,7 +23,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/disposabl-dev/create-disposabl-app.git",
+    "url": "git+https://github.com/disposabl-dev/disposabl.git",
     "directory": "packages/cli"
   }
 }

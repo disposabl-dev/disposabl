@@ -2,7 +2,7 @@ import { appOrigin, appSlugPattern, previewOrigin } from "../../packages/disposa
 
 const { appSlug } = await Bun.file("disposabl.json").json();
 const pullRequest = process.argv[2];
-if (appSlug && (pullRequest || (process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl" && process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl-exact"))) {
+if (appSlug && (pullRequest || process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl")) {
   if (appSlug.length > 63 || !appSlugPattern.test(appSlug)) throw Error("Invalid app slug.");
   const repositoryId = Number(process.env.GITHUB_REPOSITORY_ID);
   if (pullRequest && (!Number.isSafeInteger(repositoryId) || repositoryId < 1 || !/^[1-9]\d*$/.test(pullRequest))) {

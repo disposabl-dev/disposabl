@@ -5,7 +5,7 @@ export async function reportPublish(platform, { site, status = "done", mode, key
   const { GITHUB_SHA: commitSha, RUNNER_TEMP } = process.env;
   const { appSlug, serviceOrigin } = await Bun.file(resolve(process.env.GITHUB_WORKSPACE ?? process.cwd(), "disposabl.json")).json();
   if (!key) {
-    if (appSlug && serviceOrigin && process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl" && process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl-exact") {
+    if (appSlug && serviceOrigin && process.env.GITHUB_REPOSITORY !== "disposabl-dev/disposabl") {
       throw new Error("This linked app is missing DISPOSABL_PUBLISH_KEY. Disposabl could not record the deployment.");
     }
     return;
