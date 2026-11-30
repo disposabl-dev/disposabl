@@ -219,7 +219,7 @@ async function main() {
   if (execFileSync('git', ['rev-parse', 'HEAD'], { env, encoding: 'utf8' }).trim() !== GITHUB_SHA) {
     throw Error('Update source does not match GITHUB_SHA');
   }
-  if (phase === 'plan' && platform === 'macos' && env.EXACT_OTA_TOOLS_READY === '1') {
+  if (phase === 'plan' && platform === 'macos' && env.EXACT_OTA_TOOLS_READY === '1' && env.EXACT_APPLE_COMPAT_READY !== '1') {
     // Compare the same host sources the Linux macOS packager recorded in the binary receipt.
     const compatibility = fileURLToPath(new URL('./apple-linux-compat.py', import.meta.url));
     execFileSync('python3', [compatibility, EXACT, platform], { env, stdio: 'inherit' });
@@ -242,7 +242,7 @@ async function main() {
   const run = (channel, beforePublish) => {
     // Apple native receipts include this generated Swift file even on a clean SDK checkout.
     const appleBatch = resolve(EXACT, 'kernel/build/apple-batch.mjs');
-    if (phase === 'plan' && platform !== 'android' && env.EXACT_OTA_TOOLS_READY === '1' && existsSync(appleBatch)) {
+    if (phase === 'plan' && platform !== 'android' && env.EXACT_OTA_TOOLS_READY === '1' && env.EXACT_APPLE_COMPAT_READY !== '1' && existsSync(appleBatch)) {
       execFileSync(process.execPath, ['--no-env-file', appleBatch], { env: candidateEnv, stdio: 'inherit' });
     }
     execFileSync(process.execPath, ['--no-env-file', 'scripts/locales.mjs'], { env: candidateEnv, stdio: 'inherit' });

@@ -270,6 +270,10 @@ async function main() {
     if (ver.status !== 0) throw new Error(`apksigner verify failed: ${ver.stderr}`);
     mark('align_sign');
 
+    if (bakeEnv.EXACT_UPDATE_TRUST === 'production') {
+      const { writeRepackBuildReceipt } = await import(new URL('./repack-receipt.mjs', import.meta.url).href);
+      await writeRepackBuildReceipt({ app, platform: 'android', target: primaryTriple, bakedDir: bakeOut, artifactPath: outApk, env: bakeEnv });
+    }
     console.log(`android repack: ${outApk} (${Object.entries(times).map(([k, v]) => `${k}=${v}s`).join(', ')})`);
   } finally {
     rmSync(work, { recursive: true, force: true });

@@ -75,9 +75,18 @@ p = Path(sys.argv[1])
 ext_file = sys.argv[2]
 s = p.read_text()
 old1 = "export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;"
-new1 = "export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, localizations: _loc, grantPurposes: _gp, ...inputs }) => inputs;"
+new1 = "export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, localizations: _loc, grantPurposes: _gp, keys: _k, ...inputs }) => inputs;"
 if old1 in s:
     s = s.replace(old1, new1, 1)
+old_env = "  let env = withHostDeployment({ ...process.env, ...developmentBuildEnv(), EXACT_WIDGET_GALLERY: '0', SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS, IPHONEOS_DEPLOYMENT_TARGET: compiledTargets(app, 'development').ios, EXACT_APPLE_LINK: 'all' });\n  if (env.EXACT_UPDATE_TRUST && env.EXACT_UPDATE_TRUST !== 'development') refuse('only a development archive repacks');"
+new_env = "  const _trust = process.env.EXACT_UPDATE_TRUST || 'development';\n  let env = withHostDeployment({ ...process.env, ...(_trust === 'production' ? {} : developmentBuildEnv()), EXACT_UPDATE_TRUST: _trust, EXACT_WIDGET_GALLERY: '0', SDKROOT: sdk, MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS, IPHONEOS_DEPLOYMENT_TARGET: compiledTargets(app, _trust).ios, EXACT_APPLE_LINK: 'all' });\n  if (env.EXACT_UPDATE_TRUST && env.EXACT_UPDATE_TRUST !== 'development' && process.env.EXACT_REPACK_ALLOW_PRODUCTION !== '1') refuse('only a development archive repacks');"
+if old_env in s:
+    s = s.replace(old_env, new_env, 1)
+s = s.replace("trust: 'development' });", "trust: env.EXACT_UPDATE_TRUST || 'development' });")
+old_done = "    console.log(`host/apple: ${resolve(ipa)}"
+new_done = "    if (env.EXACT_UPDATE_TRUST === 'production' && process.env.EXACT_REPACK_RECEIPT_HELPER) {\n      const { writeRepackBuildReceipt } = await import(process.env.EXACT_REPACK_RECEIPT_HELPER);\n      await writeRepackBuildReceipt({ app, platform: 'ios', target: TARGET, bakedDir: baked, artifactPath: resolve(ipa), env });\n    }\n    console.log(`host/apple: ${resolve(ipa)}"
+if old_done in s:
+    s = s.replace(old_done, new_done, 1)
 old2 = "    if (baseReceipt.build.nativeExtras !== extras) refuse('the app\\'s Swift module inputs changed (a package use or import, data words, or the theme of an app with Swift)');"
 new2 = f"""    if (baseReceipt.build.nativeExtras !== extras) {{
       const baseExts = existsSync({ext_file!r}) ? new Set(JSON.parse(readFileSync({ext_file!r}, 'utf8'))) : new Set();
@@ -127,10 +136,14 @@ mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDK
   printf '{"Version":"27.1"}\n' > "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json"
 [[ -f "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json" ]] || \
   printf '{"Version":"27.0"}\n' > "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json"
-# exact-js-bake records its build-time CARGO_MANIFEST_DIR and CARGO_HOME/hermes-lean-sys; bind-mount both so tsc and hermesc resolve cleanly
+# exact-js-bake records its build-time CARGO_MANIFEST_DIR and CARGO_HOME/hermes-lean-sys; bind-mount/symlink both so tsc and hermesc resolve cleanly
 if [[ ! -d /home/user/.local/share/exact-boat/sdk/node_modules ]]; then
   sudo mkdir -p /home/user/.local/share/exact-boat/sdk 2>/dev/null || true
   sudo mount --bind "$KIT_DIR/sdk" /home/user/.local/share/exact-boat/sdk 2>/dev/null || ln -sfn "$KIT_DIR/sdk" /home/user/.local/share/exact-boat/sdk 2>/dev/null || true
+fi
+if [[ ! -e "$HOME/work/_temp/exact-sdk" ]]; then
+  mkdir -p "$HOME/work/_temp"
+  ln -sfn "$KIT_DIR/sdk" "$HOME/work/_temp/exact-sdk"
 fi
 if [[ -d "$KIT_DIR/hermes" && ! -d /home/user/.local/share/exact-boat/cargo/hermes-lean-sys ]]; then
   sudo mkdir -p /home/user/.local/share/exact-boat/cargo/hermes-lean-sys 2>/dev/null || true
@@ -191,6 +204,7 @@ export EXACT_REF="$EXACT_REF"
 export EXACT_R2_KIT="$KIT_DIR"
 export EXACT_BAKE_TOOL="$KIT_DIR/tools/exact-js-bake"
 export EXACT_GRAPH_TOOL="$KIT_DIR/tools/exact-bake"
+export EXACT_OTA_TOOLS_READY=1
 export EXACT_REPACK_NO_RUST=1
 ${KIT_DIR:+export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"}
 export EXACT_APPLE_ROOT="$KIT_DIR/apple"

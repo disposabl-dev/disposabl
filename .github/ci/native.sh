@@ -139,7 +139,7 @@ PYCODE
         : "${ANDROID_APK_SIGNING:?Missing the Android APK signing key}" "${ANDROID_HOME:?}" "${EXACT_BAKE_TOOL:?}"
         signing=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
         trap 'rm -rf "$signing"' EXIT
-        export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST=development
+        export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-development}"
         EXACT_KEYSTORE_PASSWORD=$(jq -er '.password | select(type == "string" and length > 0)' <<< "$ANDROID_APK_SIGNING")
         echo "::add-mask::$EXACT_KEYSTORE_PASSWORD"
         export EXACT_KEYSTORE_PASSWORD EXACT_KEY_PASSWORD="$EXACT_KEYSTORE_PASSWORD"
@@ -163,7 +163,8 @@ PYCODE
           echo "APK signing key mismatch. Expected $expected. Found ${actual:-no certificate}." >&2; exit 1;
         } ;;
       ios)
-        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/ios" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=development
+        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/ios" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-development}"
+        export EXACT_REPACK_ALLOW_PRODUCTION=1 EXACT_REPACK_RECEIPT_HELPER="$ci_dir/repack-receipt.mjs"
         rc=0
         bun "$EXACT/host/apple/repack.mjs" \
           --base "$EXACT_R2_KIT/bases/ios-repack-base.ipa" \
@@ -175,7 +176,7 @@ PYCODE
         unzip -q "$out/app.ipa" 'Payload/*' -d "$unpacked"
         python3 "$ci_dir/verify-apple-macho.py" "$unpacked"/Payload/*.app ios "$app_id" ;;
       macos)
-        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/macos" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=development
+        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/macos" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-development}"
         rc=0
         bun "$ci_dir/repack-macos.mjs" \
           --base "$EXACT_R2_KIT/bases/TemplateBase.app" \

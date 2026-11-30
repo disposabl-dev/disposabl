@@ -66,14 +66,15 @@ async function main() {
   }
 
   const sdk = tool('xcrun', ['--sdk', 'macosx', '--show-sdk-path']).stdout.trim();
+  const trust = process.env.EXACT_UPDATE_TRUST || 'development';
   const env = withHostDeployment({
     ...process.env,
-    ...developmentBuildEnv(),
+    ...(trust === 'production' ? {} : developmentBuildEnv()),
     EXACT_WIDGET_GALLERY: '0',
     SDKROOT: sdk,
     MACOSX_DEPLOYMENT_TARGET: process.env.MACOSX_DEPLOYMENT_TARGET || HOST_MACOS,
     EXACT_APPLE_LINK: 'all',
-    EXACT_UPDATE_TRUST: 'development',
+    EXACT_UPDATE_TRUST: trust,
   });
   env.CARGO_TARGET_DIR = app.target;
   env.EXACT_BAKE_OUTPUT = bakeOutput(app, env);
@@ -188,6 +189,10 @@ async function main() {
     if (z.status !== 0) throw new Error(`zip failed: ${z.stderr}`);
     mark('zip');
 
+    if (trust === 'production') {
+      const { writeRepackBuildReceipt } = await import(new URL('./repack-receipt.mjs', import.meta.url).href);
+      await writeRepackBuildReceipt({ app, platform: 'macos', target: TARGET, bakedDir: baked, artifactPath: outZip, env });
+    }
     console.log(`macos repack: ${outZip} (${Object.entries(times).map(([k, v]) => `${k}=${v}s`).join(', ')})`);
   } finally {
     rmSync(work, { recursive: true, force: true });
