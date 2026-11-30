@@ -122,7 +122,7 @@ jobs:
   web:
     needs: [config, report-start]
     if: ${{ !cancelled() && needs.config.result == 'success' && (github.event_name == 'push' || needs.config.outputs.web == 'true') }}
-    env: { EXACT_CACHE_TAGS: '${{ needs.config.outputs.cache }}' }
+    env: { EXACT_CACHE_TAGS: '${{ needs.config.outputs.cache }}', EXACT_BUILD_NUMBER: '${{ needs.config.outputs.build-number }}' }
     runs-on: ubuntu-24.04
     permissions: { contents: read, id-token: write }
     steps:

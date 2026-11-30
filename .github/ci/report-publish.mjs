@@ -19,7 +19,7 @@ export async function reportPublish(platform, { site, status = "done", mode, key
     url = site || (platform !== "web" && await installer.exists() ? (await installer.json()).url : undefined);
     if (platform === "web" && !url) throw new Error("The web deployment did not return its URL.");
   }
-  const run = Object.fromEntries(Object.entries({ id: process.env.GITHUB_RUN_ID, number: process.env.GITHUB_RUN_NUMBER,
+  const run = Object.fromEntries(Object.entries({ id: process.env.GITHUB_RUN_ID, number: process.env.EXACT_BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER,
     attempt: process.env.GITHUB_RUN_ATTEMPT }).map(([name, value]) => [name, Number(value)]));
   const payload = { platform, commitSha, url, status, mode,
     run: Object.values(run).every(value => Number.isSafeInteger(value) && value > 0) ? run : undefined };
