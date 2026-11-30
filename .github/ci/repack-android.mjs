@@ -187,8 +187,11 @@ async function main() {
     xml = xml.replace(/^[ \t]*<uses-permission(?:-sdk-23)?\b[^>]*android:name="([^"]+)"[^>]*\/>\r?\n?/gm, (line, name) =>
       keepBasePerms.has(name) || name.endsWith('.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION') ? line : '',
     );
+    const versionName = app.manifest.version ?? process.env.EXACT_VERSION ?? '1.0.0';
     xml = xml.replaceAll(`${basePkg}.`, `${pkgId}.`);
     xml = xml.replace(/android:label="[^"]*"/, `android:label="${appName.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`);
+    xml = xml.replace(/\bandroid:versionCode="[^"]*"/, `android:versionCode="${String(versionCode)}"`);
+    xml = xml.replace(/\bandroid:versionName="[^"]*"/, `android:versionName="${String(versionName).replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"`);
     for (const perm of extraPerms) {
       if (!xml.includes(`android:name="${perm}"`)) {
         xml = xml.replace('<application', `    <uses-permission android:name="${perm}" />\n    <application`);
@@ -216,7 +219,7 @@ async function main() {
       '--manifest', manPath,
       '--rename-manifest-package', pkgId,
       '--version-code', String(versionCode),
-      '--version-name', app.manifest.version ?? '1.0.0',
+      '--version-name', String(versionName),
       '--auto-add-overlay',
       '-o', stubApk,
     ], { encoding: 'utf8' });
