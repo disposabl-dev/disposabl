@@ -238,7 +238,8 @@ if [[ "$RUN_NATIVE" == true ]]; then
     (
       set -euo pipefail
       ensure_fallback_cache_meta
-      export PLATFORM="$plat" EXACT_REPACK_NO_RUST=0 EXACT_REF="$FALLBACK_EXACT_REF"
+      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST
+      export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
       set -a && source "$FB_ENV" && source "$STATUS_DIR/$plat-plan.env" && set +a
