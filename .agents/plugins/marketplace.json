@@ -1,0 +1,20 @@
+{
+  "name": "disposabl",
+  "interface": {
+    "displayName": "Disposabl"
+  },
+  "plugins": [
+    {
+      "name": "disposabl",
+      "source": {
+        "source": "local",
+        "path": "./plugins/codex/disposabl"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

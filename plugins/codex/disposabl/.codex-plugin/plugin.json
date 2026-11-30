@@ -1,0 +1,43 @@
+{
+  "name": "disposabl",
+  "version": "0.1.0",
+  "description": "Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.",
+  "author": {
+    "name": "Disposabl",
+    "url": "https://www.disposabl.dev"
+  },
+  "homepage": "https://www.disposabl.dev",
+  "repository": "https://github.com/disposabl-dev/disposabl",
+  "license": "MIT",
+  "keywords": [
+    "disposabl",
+    "exact",
+    "convex",
+    "apps",
+    "deployment",
+    "mcp"
+  ],
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "Disposabl",
+    "shortDescription": "Build and deploy multi-platform apps with Disposabl",
+    "longDescription": "Connect Claude Code or Codex to Disposabl to create apps, inspect production deployments and pull request previews, manage GitHub and Convex provider connections, and ship multi-platform apps via MCP and Disposabl skills.",
+    "developerName": "Disposabl",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Read",
+      "Write"
+    ],
+    "websiteURL": "https://www.disposabl.dev",
+    "defaultPrompt": [
+      "List my Disposabl apps and check their latest deployment status",
+      "Create and deploy a new multi-platform Disposabl app"
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
+    "screenshots": [],
+    "brandColor": "#111111"
+  }
+}
