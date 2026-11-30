@@ -20,6 +20,7 @@ try {
     .split("\0").filter(Boolean);
   const sources = new Map([
     [".github/workflows/deploy.yml", join(import.meta.dirname, "templates/deploy.yml")],
+    [".github/workflows/submit-plugins.yml", join(import.meta.dirname, "templates/submit-plugins.yml")],
     ["disposabl.json", join(import.meta.dirname, "disposabl.json")],
   ]);
   for (const file of sharedFiles) {

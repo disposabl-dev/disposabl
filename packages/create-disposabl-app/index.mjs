@@ -5,7 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { extract } from "tar";
 import lockfile from "proper-lockfile";
-import { features, platforms, readProjectConfig } from "./platform-config.mjs";
+import { features, normalizePlatforms, platforms, readProjectConfig } from "./platform-config.mjs";
 import { git, readJson, setup, writeJson } from "./setup.mjs";
 
 import { createTerminal } from "./terminal.mjs";
@@ -17,10 +17,10 @@ const validName = name => typeof name === "string" && name.length <= 55 && /^[a-
 
 const help = `Usage: create-disposabl-app [app-name] [options]
 
-Create an Exact and Convex project. Web, CLI, and authentication are enabled by default.
+Create an Exact and Convex project. Web is always enabled; CLI and authentication are enabled by default.
 Setup signs you in to Disposabl, connects GitHub and Convex, then creates the app.
 
-  --platforms  Comma-separated list of ${platforms.join(", ")}.
+  --platforms  Comma-separated list of ${platforms.join(", ")} (web is always included).
   --features   Comma-separated list of ${features.join(", ")}.
   --skip-setup  Generate files and skip account and provider setup.
   --resume      Continue provider setup with the existing disposabl.json.
@@ -60,6 +60,8 @@ async function selectConfig(path, options) {
       config[key] = await terminal.select(key, choices, config[key]);
     }
   }
+  readProjectConfig(config);
+  config.platforms = normalizePlatforms(config.platforms);
   readProjectConfig(config);
   await writeJson(path, config);
 }

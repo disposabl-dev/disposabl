@@ -12,16 +12,23 @@ function readPlatform(value: unknown) {
     ...(selected.has("cli") ? ["cli"] : []),
     ...(selected.has("typescript-sdk") ? ["sdk"] : []),
   ];
+  const claudePlugin = selected.has("claude-plugin");
+  const codexPlugin = selected.has("codex-plugin");
+  const plugins: readonly ("claude-plugin" | "codex-plugin")[] = [
+    ...(claudePlugin ? ["claude-plugin" as const] : []),
+    ...(codexPlugin ? ["codex-plugin" as const] : []),
+  ];
   const api = selected.has("api") || packages.length > 0;
-  const mcp = selected.has("mcp");
+  const mcp = selected.has("mcp") || plugins.length > 0;
   const native = mobile.length > 0 || macos;
   return {
-    web, mobile, macos, api, mcp, authentication, payments, packages,
+    web, mobile, macos, api, mcp, claudePlugin, codexPlugin, plugins,
+    authentication, payments, packages,
     frontend: web || native,
     native,
     credentials: web && authentication && (api || mcp),
     consent: web && authentication && (api || mcp),
-    oauth: authentication && (api || (web && mcp)),
+    oauth: authentication && (api || mcp),
   };
 }
 

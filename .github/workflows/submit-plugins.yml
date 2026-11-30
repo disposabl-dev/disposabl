@@ -1,0 +1,122 @@
+name: Submit plugins
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Plugin marketplace target to submit to
+        type: choice
+        default: all
+        options: [all, codex, claude]
+      dry_run:
+        description: Package and validate submission diffs without opening upstream PRs
+        type: boolean
+        default: true
+      codex_upstream_repo:
+        description: Upstream Codex plugins repository
+        type: string
+        default: openai/plugins
+      claude_marketplace_repo:
+        description: Optional custom Claude Code marketplace repository (owner/repo) for PR submission
+        type: string
+        default: ''
+      plugins_branch:
+        description: Published plugins branch in this repository
+        type: string
+        default: plugins
+  workflow_call:
+    inputs:
+      target:
+        type: string
+        default: all
+      dry_run:
+        type: boolean
+        default: true
+      codex_upstream_repo:
+        type: string
+        default: openai/plugins
+      claude_marketplace_repo:
+        type: string
+        default: ''
+      plugins_branch:
+        type: string
+        default: plugins
+    secrets:
+      SUBMISSION_GITHUB_TOKEN: { required: false }
+permissions:
+  contents: read
+env:
+  CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
+jobs:
+  submit:
+    runs-on: ubuntu-24.04
+    permissions: { contents: read }
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - if: github.repository != 'disposabl-dev/create-disposabl-app'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: |
+            .github/ci
+            packages/disposabl-kit/server
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Fetch published plugins branch if available
+        id: branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGINS_BRANCH: ${{ inputs.plugins_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/prev-plugins"
+          sha=""
+          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            ls-remote --exit-code --heads origin "$PLUGINS_BRANCH" >/dev/null 2>&1; then
+            git clone --depth=1 --branch "$PLUGINS_BRANCH" "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/prev-plugins"
+            sha=$(git -C "$RUNNER_TEMP/prev-plugins" rev-parse HEAD)
+          fi
+          printf 'sha=%s\n' "$sha" >> "$GITHUB_OUTPUT"
+      - name: Prepare and submit Codex and Claude Code plugins
+        env:
+          SUBMISSION_GITHUB_TOKEN: ${{ secrets.SUBMISSION_GITHUB_TOKEN }}
+          TARGET: ${{ inputs.target }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CODEX_UPSTREAM_REPO: ${{ inputs.codex_upstream_repo }}
+          CLAUDE_MARKETPLACE_REPO: ${{ inputs.claude_marketplace_repo }}
+          PLUGINS_BRANCH: ${{ inputs.plugins_branch }}
+          PLUGINS_SHA: ${{ steps.branch.outputs.sha }}
+        run: |
+          set -euo pipefail
+          origin=$(bun --no-env-file "$CI_SCRIPTS/app-origin.mjs" || true)
+          if [[ -z "$origin" ]]; then
+            origin=$(bun -e 'const c = await Bun.file("disposabl.json").json(); if (c.appSlug === "disposabl" && c.serviceOrigin) console.log(c.serviceOrigin); else if (c.apiOrigin) console.log(c.apiOrigin);' || true)
+          fi
+          extra=()
+          if [[ -n "$origin" ]]; then extra+=(--origin "$origin"); fi
+          if [[ -n "$CLAUDE_MARKETPLACE_REPO" ]]; then extra+=(--claude-repo "$CLAUDE_MARKETPLACE_REPO"); fi
+          if [[ -n "$PLUGINS_SHA" ]]; then extra+=(--plugins-sha "$PLUGINS_SHA"); fi
+          if [[ -d "$RUNNER_TEMP/prev-plugins/.git" ]]; then extra+=(--previous "$RUNNER_TEMP/prev-plugins"); fi
+          bun --no-env-file "$CI_SCRIPTS/submit-plugins.mjs" \
+            --root "$GITHUB_WORKSPACE" \
+            --dist "$RUNNER_TEMP/plugins-dist" \
+            --archives "$RUNNER_TEMP/plugin-archives" \
+            --out "$RUNNER_TEMP/plugin-submissions" \
+            --repository "$GITHUB_REPOSITORY" \
+            --branch "$PLUGINS_BRANCH" \
+            --target "$TARGET" \
+            --codex-repo "$CODEX_UPSTREAM_REPO" \
+            --dry-run "$DRY_RUN" \
+            "${extra[@]}"
+      - name: Upload submission bundles and patches
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: plugin-submissions-${{ inputs.target }}
+          path: |
+            ${{ runner.temp }}/plugin-submissions
+            ${{ runner.temp }}/plugin-archives
+          overwrite: true
+          if-no-files-found: warn

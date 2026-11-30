@@ -208,12 +208,18 @@ test("the packed generator defaults to web and CLI and preserves selections thro
   const git = (...args) => execFileSync("git", args, { cwd: directory, encoding: "utf8" }).trim();
   const sshOrigin = "git@github.com:Example/exact-demo.git";
   git("remote", "set-url", "origin", sshOrigin);
-  const edited = { ...await config(), platforms: ["api"], features: ["authentication"] };
+  const edited = { ...await config(), platforms: ["api", "claude-plugin", "codex-plugin"], features: ["authentication"] };
   await writeFile(join(directory, "disposabl.json"), JSON.stringify(edited));
   await scaffold("exact-demo", ["--resume"], env);
   assert.deepEqual(await config(), edited);
   assert.equal(git("config", "--get", "remote.origin.url"), sshOrigin);
   assert.equal((await config()).appSlug, "exact-demo");
+  const claudeMcp = JSON.parse(await read("plugins/claude-code/exact-demo/.mcp.json"));
+  assert.deepEqual(claudeMcp, { mcpServers: { "exact-demo": { type: "http", url: `${appUrl}/mcp` } } });
+  const codexMcp = JSON.parse(await read("plugins/codex/exact-demo/.mcp.json"));
+  assert.deepEqual(codexMcp, { mcpServers: { "exact-demo": { type: "http", url: `${appUrl}/mcp` } } });
+  assert.equal(JSON.parse(await read(".claude-plugin/marketplace.json")).name, "exact-demo");
+  assert.equal(JSON.parse(await read(".agents/plugins/marketplace.json")).name, "exact-demo");
 
   const appEnv = join(directory, "packages/backend/.env.local");
   await writeFile(appEnv, "CONVEX_SITE_URL=http://127.0.0.1:1\n");
@@ -277,7 +283,11 @@ test("the packed generator defaults to web and CLI and preserves selections thro
   assert.equal(deploy.hasIn(["on", "pull_request"]), true);
   assert.equal(deploy.hasIn(["jobs", "publish"]), false);
   assert.equal(deploy.getIn(["jobs", "deploy", "uses"]), "disposabl-dev/create-disposabl-app/.github/workflows/deploy.yml@main");
+  assert.equal(deploy.getIn(["jobs", "deploy", "permissions", "contents"]), "write");
   assert.equal(deploy.getIn(["jobs", "deploy", "permissions", "id-token"]), "write");
+  const submit = parseDocument(await read(".github/workflows/submit-plugins.yml"));
+  assert.deepEqual(submit.errors, []);
+  assert.equal(submit.getIn(["jobs", "submit", "uses"]), "disposabl-dev/create-disposabl-app/.github/workflows/submit-plugins.yml@main");
   for (const file of [".github/workflows/refresh.yml", ".github/ci/boat.sh", ".github/ci/cache-build.sh", ".github/ci/android-key.sh"]) {
     await assert.rejects(access(join(directory, file)), { code: "ENOENT" });
   }
@@ -292,7 +302,16 @@ test("the packed generator defaults to web and CLI and preserves selections thro
   assert.deepEqual(offline, { platforms: ["web", "cli"], features: ["authentication"] });
   await scaffold("headless-app", ["--skip-setup", "--platforms", "mcp,cli", "--features", ""], env);
   const headless = JSON.parse(await readFile(join(work, "headless-app/disposabl.json"), "utf8"));
-  assert.deepEqual(headless, { platforms: ["mcp", "cli"], features: [] });
+  assert.deepEqual(headless, { platforms: ["web", "mcp", "cli"], features: [] });
+  await scaffold("web-only-app", ["--skip-setup", "--platforms", "none", "--features", ""], env);
+  const webOnly = JSON.parse(await readFile(join(work, "web-only-app/disposabl.json"), "utf8"));
+  assert.deepEqual(webOnly, { platforms: ["web"], features: [] });
+  await scaffold("plugin-app", ["--skip-setup", "--platforms", "claude-plugin,codex-plugin", "--features", "authentication"], env);
+  const pluginConfig = JSON.parse(await readFile(join(work, "plugin-app/disposabl.json"), "utf8"));
+  assert.deepEqual(pluginConfig, { platforms: ["web", "claude-plugin", "codex-plugin", "mcp"], features: ["authentication"] });
+  await scaffold("claude-only-app", ["--skip-setup", "--platforms", "claude-plugin", "--features", ""], env);
+  const claudeOnly = JSON.parse(await readFile(join(work, "claude-only-app/disposabl.json"), "utf8"));
+  assert.deepEqual(claudeOnly, { platforms: ["web", "claude-plugin", "mcp"], features: [] });
   await assert.rejects(scaffold("invalid-app", ["--skip-setup", "--features", "payments"], env), /payments requires authentication/);
   await assert.rejects(access(join(work, "invalid-app")), { code: "ENOENT" });
   await assert.rejects(scaffold("offline-app", ["--skip-setup"], env), /EEXIST/);

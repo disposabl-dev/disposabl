@@ -4,10 +4,10 @@ on:
   push:
     branches: [main]
 permissions:
-  contents: read
+  contents: write
 jobs:
   deploy:
-    permissions: { contents: read, id-token: write }
+    permissions: { contents: write, id-token: write }
     uses: disposabl-dev/create-disposabl-app/.github/workflows/deploy.yml@main
     secrets:
       CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}

@@ -29,6 +29,7 @@ jobs:
       report: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]' }}
       report-origin: ${{ steps.platforms.outputs.report_origin }}
       native: ${{ steps.platforms.outputs.native }}
+      plugins: ${{ steps.platforms.outputs.plugins }}
       exact: ${{ steps.platforms.outputs.exact }}
       cache: ${{ steps.platforms.outputs.cache }}
     steps:
@@ -64,9 +65,10 @@ jobs:
             const production = process.env.GITHUB_EVENT_NAME === "push";
             const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
             const native = [...platform.mobile, ...(platform.macos ? ["macos"] : [])];
+            const plugins = [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
-            console.log(`report_origin=${origin}\nweb=${platform.web}\nweb_platforms=${JSON.stringify(web)}\nnative=${JSON.stringify(native)}`);
+            console.log(`report_origin=${origin}\nweb=${platform.web}\nweb_platforms=${JSON.stringify(web)}\nnative=${JSON.stringify(native)}\nplugins=${JSON.stringify(plugins)}`);
           ' >> "$GITHUB_OUTPUT"
   report-start:
     needs: config
@@ -122,6 +124,8 @@ jobs:
   web:
     needs: [config, report-start]
     if: ${{ !cancelled() && needs.config.result == 'success' && (github.event_name == 'push' || needs.config.outputs.web == 'true') }}
+    outputs:
+      site: ${{ steps.deploy.outputs.site }}
     env: { EXACT_CACHE_TAGS: '${{ needs.config.outputs.cache }}', EXACT_BUILD_NUMBER: '${{ needs.config.outputs.build-number }}' }
     runs-on: ubuntu-24.04
     permissions: { contents: read, id-token: write }
@@ -270,6 +274,120 @@ jobs:
           RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
           RELEASE_MODE: ${{ steps.plan.outputs.mode || steps.probe.outputs.mode }}
         run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$PLATFORM" '' "$RELEASE_STATUS" "$RELEASE_MODE"
+  plugins:
+    needs: [config, web]
+    if: ${{ !cancelled() && needs.config.result == 'success' && (needs.web.result == 'success' || needs.web.result == 'skipped') && needs.config.outputs.plugins != '[]' }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, id-token: write }
+    steps:
+      - *checkout
+      - *shared
+      - *bun
+      - name: Report plugin builds starting
+        if: github.event_name == 'push'
+        continue-on-error: true
+        env:
+          PLUGINS: ${{ needs.config.outputs.plugins }}
+          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
+        run: |
+          set -euo pipefail
+          for p in $(jq -r '.[]' <<< "$PLUGINS"); do
+            bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$p" '' building build
+          done
+      - name: Fetch existing plugins branch for automatic update versioning
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/prev-plugins"
+          if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
+            ls-remote --exit-code --heads origin plugins >/dev/null 2>&1; then
+            git clone --depth=1 --branch plugins "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/prev-plugins"
+          fi
+      - name: Build and validate Claude Code and Codex plugins
+        id: build
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          DEPLOYED_SITE: ${{ needs.web.outputs.site }}
+        run: |
+          set -euo pipefail
+          origin=$(bun --no-env-file "$CI_SCRIPTS/app-origin.mjs" "${PR_NUMBER:-}" || true)
+          if [[ -z "$origin" ]]; then
+            origin=$(bun -e 'const c = await Bun.file("disposabl.json").json(); if (c.appSlug === "disposabl" && c.serviceOrigin) console.log(c.serviceOrigin); else if (c.apiOrigin) console.log(c.apiOrigin);' || true)
+          fi
+          origin=${origin:-${DEPLOYED_SITE:-https://example.convex.site}}
+          prev_args=()
+          if [[ -d "$RUNNER_TEMP/prev-plugins/.git" ]]; then
+            prev_args=(--previous "$RUNNER_TEMP/prev-plugins")
+          fi
+          bun --no-env-file "$CI_SCRIPTS/plugins.mjs" build \
+            --root "$GITHUB_WORKSPACE" \
+            --out "$RUNNER_TEMP/plugins-dist" \
+            --archives "$RUNNER_TEMP/plugin-archives" \
+            --origin "$origin" \
+            --repository "$GITHUB_REPOSITORY" \
+            --branch plugins \
+            "${prev_args[@]}"
+      - name: Upload plugin submission archives
+        if: steps.build.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: disposabl-plugins
+          path: ${{ runner.temp }}/plugin-archives
+          overwrite: true
+          if-no-files-found: error
+      - name: Publish automatic plugin updates to plugins branch
+        id: publish
+        if: github.event_name == 'push' && steps.build.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          set -euo pipefail
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          bun --no-env-file "$CI_SCRIPTS/plugins.mjs" publish \
+            --repo "$GITHUB_WORKSPACE" \
+            --dist "$RUNNER_TEMP/plugins-dist" \
+            --branch plugins \
+            --version "$PLUGIN_VERSION" \
+            --sha "$GITHUB_SHA"
+      - name: Publish plugin GitHub release
+        if: github.event_name == 'push' && steps.publish.outputs.pushed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLUGIN_VERSION: ${{ steps.build.outputs.version }}
+          PLUGIN_SLUG: ${{ steps.build.outputs.slug }}
+          PLUGINS_SHA: ${{ steps.publish.outputs.commit_sha }}
+        run: |
+          set -euo pipefail
+          tag="plugins-v${PLUGIN_VERSION}"
+          notes="Automated Claude Code and Codex plugin release \`${PLUGIN_SLUG}\` v${PLUGIN_VERSION} from commit ${GITHUB_SHA}."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$RUNNER_TEMP/plugin-archives/"* --clobber
+          else
+            gh release create "$tag" "$RUNNER_TEMP/plugin-archives/"* \
+              --target "$PLUGINS_SHA" \
+              --title "Plugins v${PLUGIN_VERSION}" \
+              --notes "$notes"
+          fi
+      - name: Report plugin release results
+        if: ${{ always() && github.event_name == 'push' }}
+        env:
+          PLUGINS: ${{ needs.config.outputs.plugins }}
+          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
+          CLAUDE_URL: ${{ steps.build.outputs.claude_url }}
+          CODEX_URL: ${{ steps.build.outputs.codex_url }}
+          RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
+          RELEASE_MODE: ${{ steps.build.outputs.changed == 'true' && 'update' || 'build' }}
+        run: |
+          set -euo pipefail
+          for p in $(jq -r '.[]' <<< "$PLUGINS"); do
+            url=""
+            if [[ "$p" == "claude-plugin" ]]; then url="$CLAUDE_URL"
+            elif [[ "$p" == "codex-plugin" ]]; then url="$CODEX_URL"; fi
+            bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$p" "$url" "$RELEASE_STATUS" "$RELEASE_MODE"
+          done
   report-finish:
     needs: [config, web]
     if: ${{ always() && needs.config.result == 'success' && needs.config.outputs.report == 'true' && needs.config.outputs.report-origin != '' && needs.config.outputs.web-platforms != '[]' }}
