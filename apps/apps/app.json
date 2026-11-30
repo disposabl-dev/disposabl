@@ -1,7 +1,7 @@
 {
   "$schema": ".exact/checkout/scripts/app.schema.json",
-  "name": "Apps",
-  "short_name": "Apps",
+  "name": "Disposabl",
+  "short_name": "Disposabl",
   "id": "com.example.apps-8d662a",
   "start_url": "/",
   "display": "standalone",
@@ -11,12 +11,12 @@
   ],
   "app": {
     "id": "com.example.apps-8d662a",
-    "name": "Apps"
+    "name": "Disposabl"
   },
   "variants": {
     "preview": {
       "idSuffix": ".preview",
-      "name": "Apps Preview"
+      "name": "Disposabl Preview"
     }
   },
   "host": {

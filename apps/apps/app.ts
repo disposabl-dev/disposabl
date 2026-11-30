@@ -1,6 +1,7 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { authGrants, authSources } from './auth';
 import { billingSources } from './billing';
+import { workspaceSources } from './workspace';
 import { languages } from './locales.generated';
 import { convex } from '@exact/convex';
 import { getFunctionName, makeFunctionReference } from 'convex/server';
@@ -42,6 +43,7 @@ async function changeCredentials(body: object): Promise<Result<'createKey'>> {
 const sources: Sources = {
   ...authSources,
   ...billingSources,
+  ...workspaceSources,
   loadMcpConsent: async ([id]) => {
     const response = await webRequest(`/api/mcp/consent?request=${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error('Could not load consent');

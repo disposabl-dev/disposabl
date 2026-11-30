@@ -1,0 +1,134 @@
+"use node";
+
+import { createHash, randomBytes } from "node:crypto";
+import { v } from "convex/values";
+import { siteOrigin } from "../../../../disposabl-kit/server/authSettings";
+import { internal } from "../../_generated/api";
+import { internalAction, type ActionCtx } from "../../_generated/server";
+import type { Id } from "../../_generated/dataModel";
+import { connectionLinkLifetime } from "../../connections/validators";
+import { turnArgs } from "../validators";
+import { BoatError, boat, getSandbox, interrupt, readySandbox, runPrompt, sandboxHydrating, sandboxRef } from "./boat";
+import { clearWorkspace, installWorkspace } from "./workspace";
+
+const state = internal.agent.internal;
+const connectionCheckDelay = 5_000;
+type TurnRef = { userId: Id<"users">; messageId: string };
+type BoatEvent = { id: string; timestamp: number; type: string; data?: { content?: unknown } };
+
+async function finish(ctx: ActionCtx, ref: TurnRef, sandboxId?: string, text?: string, cursor?: string) {
+  await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 0, finish: true });
+  if (sandboxId) await clearWorkspace(ctx, sandboxRef(ref.userId), ref.messageId).catch(() => {});
+  return null;
+}
+
+export const processTurn = internalAction({
+  args: turnArgs,
+  returns: v.null(),
+  handler: async (ctx, ref): Promise<null> => {
+    const turn = await ctx.runQuery(state.getTurn, ref);
+    if (!turn || turn.deadline <= Date.now()) return null;
+    const sandbox = sandboxRef(ref.userId);
+    let sandboxId: string | undefined;
+    try {
+      if (turn.prompt || turn.cancelled) sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
+      if (turn.cancelled) {
+        if (sandboxId && turn.prompt) await interrupt(sandboxId, turn.prompt.conversationId);
+        return await finish(ctx, ref, sandboxId, "Stopped by user.");
+      }
+      if (!turn.prompt) {
+        const { github, convex } = await ctx.runQuery(internal.connections.internal.status, { userId: ref.userId });
+        const provider = !github.connected ? "github" : !convex.connected ? "convex" : null;
+        if (provider) {
+          const now = Date.now();
+          const pending = turn.waitingForConnection;
+          if (pending?.provider === provider && pending.expiresAt > now) {
+            await ctx.runMutation(state.update, { ...ref, delay: connectionCheckDelay });
+            return null;
+          }
+          const { url } = await ctx.runAction(internal.connections.actions.oauth.start, { userId: ref.userId, provider });
+          const label = provider === "github" ? "GitHub" : "Convex";
+          await ctx.runMutation(state.update, {
+            ...ref,
+            text: `[Connect ${label}](${url}). Disposabl will continue with your prompt once your providers are connected.`,
+            waitingForConnection: { provider, expiresAt: now + connectionLinkLifetime },
+            delay: connectionCheckDelay,
+          });
+          return null;
+        }
+        const conversation = await ctx.runQuery(state.getConversation, ref);
+        if (!conversation) return null;
+        const origin = siteOrigin();
+        await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "starting" });
+        sandboxId = await readySandbox(ctx, sandbox, origin);
+        const hydrating = await sandboxHydrating(sandboxId);
+        await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: hydrating ? "restoring" : "preparing" });
+        const token = "dsp_sandbox_" + randomBytes(32).toString("hex");
+        const tokenHash = createHash("sha256").update(token).digest("hex");
+        const expiresAt = await ctx.runMutation(state.authorize, { ...ref, tokenHash });
+        if (!expiresAt) {
+          return await finish(ctx, ref, sandboxId, "Stopped by user.");
+        }
+        const { repository, history, prompt: userPrompt } = conversation;
+        const directory = await installWorkspace(ctx, sandbox, { origin, token, expiresAt, turnId: ref.messageId }, turn.threadId, turn.appSlug, repository);
+        const current = await ctx.runQuery(state.getTurn, ref);
+        if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
+        const prompt = await runPrompt(sandboxId, `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
+Export PATH="$HOME/.local/bin:$PATH" before running commands. Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git and gh with the session already supplied by Disposabl.
+Send a short user-facing progress update before your first tool call, then when a build or publish starts or you encounter a blocker.
+Earlier conversation for context:
+${JSON.stringify(history)}
+Current user request:
+${userPrompt}`);
+        await ctx.runMutation(state.update, { ...ref, prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId }, delay: 0 });
+        return null;
+      }
+
+      if (!sandboxId) return await finish(ctx, ref, undefined, "The coding sandbox is no longer available.");
+      const hydrating = turn.sandboxPhase === "restoring" && await sandboxHydrating(sandboxId);
+      if (turn.sandboxPhase === "restoring" && !hydrating) {
+        await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "preparing" });
+      }
+      const result: { done: boolean; status: string } = await boat.promptStatus(ctx, { ...sandbox, promptId: turn.prompt.promptId });
+      const page = await boat.events(ctx, { ...sandbox, conversation: turn.prompt.conversationId, cursor: turn.cursor });
+      // Boat can replay earlier events when a prompt finishes. Keep the cursor moving forward.
+      const after = turn.cursor ? Buffer.from(turn.cursor, "base64url").toString() : "";
+      const events = (page.events as BoatEvent[]).filter(event => `${event.timestamp}:${event.id}` > after);
+      const last = events.at(-1);
+      const cursor = last ? page.nextCursor ?? Buffer.from(`${last.timestamp}:${last.id}`).toString("base64url") : turn.cursor;
+      const text = events.flatMap(event => event.type === "response" && typeof event.data?.content === "string"
+        ? [event.data.content] : []).join("\n\n");
+      // Boat can publish the response after reporting the prompt as finished.
+      const finishedAt = result.done ? turn.finishedAt ?? Date.now() : undefined;
+      const hasResponse = turn.size > 0 || text.length > 0;
+      if (finishedAt && !page.nextCursor && (hasResponse || result.status !== "finished" || Date.now() - finishedAt >= 30_000)) {
+        const note = result.status === "failed" ? "The coding agent reported an error." : "";
+        return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
+      }
+      await ctx.runMutation(state.update, { ...ref, cursor, text, finishedAt, delay: page.nextCursor ? 0 : hydrating ? 4_000 : 1_000 });
+      return null;
+    } catch (error) {
+      if (turn.prompt) {
+        await ctx.runMutation(state.update, { ...ref, delay: 3_000 });
+        return null;
+      }
+      const code = error instanceof BoatError ? error.code : undefined;
+      return await finish(ctx, ref, sandboxId, code === "unsafe_environment" ? "The sandbox needs a Boat environment with proxied AI access."
+        : code === "disposabl_session_unavailable" ? "The coding sandbox could not activate its Disposabl session. Send another message to retry."
+        : code === "provider_not_configured" || code === "ultrafast_not_supported" ? "Codex Ultrafast is unavailable in Boat."
+        : "The coding agent could not start. Send another message to try again.");
+    }
+  },
+});
+
+export const expire = internalAction({
+  args: turnArgs,
+  returns: v.null(),
+  handler: async (ctx, ref): Promise<null> => {
+    const turn = await ctx.runQuery(state.getTurn, ref);
+    if (!turn) return null;
+    const sandboxId = (await getSandbox(ctx, sandboxRef(ref.userId)))?.sandboxId;
+    if (sandboxId && turn.prompt) await interrupt(sandboxId, turn.prompt.conversationId).catch(() => {});
+    return await finish(ctx, ref, sandboxId, turn.cancelled ? "Stopped by user." : "The coding agent timed out.");
+  },
+});

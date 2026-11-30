@@ -61,3 +61,31 @@ test.skipIf(!platform.web || !platform.authentication)("web sessions and issued 
   const status = await post(auth, { operation: "status" }, session);
   expect(await status.json()).toMatchObject({ viewer: null });
 });
+
+test.skipIf(!platform.native || !platform.authentication)("a native session can send and recover its first app prompt", async () => {
+  const headers = { "X-Exact-Auth": "1" };
+  const username = `app-${crypto.randomUUID().slice(0, 8)}`;
+  const session = await post("/api/auth/native", {
+    operation: "password", create: true, username, password: crypto.randomUUID(),
+  }, headers);
+  expect(session.status).toBe(200);
+  const auth = { ...headers, "X-Exact-Session": (await session.json()).session };
+  const operation = (name: string, args: object, authorized = true) =>
+    post("/api/platform/native", { operation: `agent/internal:${name}`, args }, authorized ? auth : headers);
+
+  const prompt = "Build a pocket counter.\n" + "Add a test that persists the count. ".repeat(150).trim();
+  expect((await operation("sendMessage", { prompt }, false)).status).toBe(401);
+  const sent = await operation("sendMessage", { prompt });
+  expect(sent.status).toBe(200);
+  const { threadId, messageId } = await sent.json();
+  const args = { threadId, paginationOpts: { numItems: 10, cursor: null } };
+  const result = await operation("getMessages", { ...args, includeWorkspace: true });
+  expect(result.status).toBe(200);
+  expect(await result.json()).toMatchObject({
+    page: expect.arrayContaining([expect.objectContaining({ id: messageId, role: "user", text: prompt })]),
+    workspace: {},
+  });
+  const legacy = await operation("getMessages", args);
+  expect(legacy.status).toBe(200);
+  expect(await legacy.json()).not.toHaveProperty("workspace");
+});

@@ -1,4 +1,6 @@
 {
-  "platforms": ["web", "cli"],
+  "appSlug": "disposabl",
+  "serviceOrigin": "https://www.disposabl.dev",
+  "platforms": ["web", "android", "ios", "macos", "api", "mcp", "cli", "typescript-sdk"],
   "features": ["authentication"]
 }
