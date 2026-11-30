@@ -1,0 +1,145 @@
+name: Sync upstream starter
+on:
+  workflow_dispatch:
+  repository_dispatch:
+    types: [upstream-updated]
+  schedule:
+    - cron: '30 */6 * * *'
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.repository == 'disposabl-dev/disposabl'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_UPSTREAM_TOKEN || github.token }}
+      - name: Sync from disposabl-dev/create-disposabl-app
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_UPSTREAM_TOKEN || github.token }}
+          UPSTREAM_REPO: disposabl-dev/create-disposabl-app
+          SYNC_BRANCH: sync/upstream-main
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" main
+          upstream_sha=$(git rev-parse FETCH_HEAD)
+          short_sha=$(git rev-parse --short FETCH_HEAD)
+
+          gh label create upstream-sync --description "Automated sync from create-disposabl-app" --color "0E8A16" --force >/dev/null 2>&1 || true
+
+          close_conflict_issues() {
+            gh issue list --state open --label upstream-sync --json number --jq '.[].number' | while read -r num; do
+              [[ -n "$num" ]] || continue
+              gh issue close "$num" --comment "Upstream sync is now clean / up to date with \`${UPSTREAM_REPO}@${short_sha}\`."
+            done
+          }
+
+          upsert_issue() {
+            local title="$1" body="$2" existing
+            existing=$(gh issue list --state open --label upstream-sync --json number --jq '.[0].number // empty')
+            if [[ -n "$existing" ]]; then
+              gh issue edit "$existing" --title "$title" --body "$body"
+            else
+              gh issue create --title "$title" --label upstream-sync --body "$body"
+            fi
+          }
+
+          if git merge-base --is-ancestor "$upstream_sha" HEAD; then
+            echo "Already up to date with ${UPSTREAM_REPO}@${short_sha}."
+            close_conflict_issues
+            exit 0
+          fi
+
+          commits=$(git log --no-merges --format='- `%h` %s' "HEAD..${upstream_sha}")
+          if [[ -z "$commits" ]]; then
+            commits=$(git log --format='- `%h` %s' "HEAD..${upstream_sha}")
+          fi
+
+          git checkout -B "$SYNC_BRANCH" HEAD
+          set +e
+          git merge --no-commit --no-ff "$upstream_sha"
+          merge_exit=$?
+          set -e
+
+          # Starter-only workflows intentionally absent from disposabl
+          for wf in .github/workflows/create-disposabl-app.yml .github/workflows/refresh.yml .github/workflows/cache-platform.yml; do
+            if git ls-files --unmerged -- "$wf" | grep -q . || [[ -e "$wf" ]]; then
+              git rm -f --ignore-unmatch "$wf"
+            fi
+          done
+
+          conflicts=$(git diff --name-only --diff-filter=U)
+          if [[ -n "$conflicts" ]]; then
+            conflict_list=$(printf '%s\n' "$conflicts" | sed 's/^/- `/;s/$/`/')
+            body=$(printf '%s\n' \
+              "Automated merge from \`${UPSTREAM_REPO}@${short_sha}\` has merge conflicts that require manual resolution." \
+              "" \
+              "### Incoming upstream commits" \
+              "${commits}" \
+              "" \
+              "### Conflicted files" \
+              "${conflict_list}" \
+              "" \
+              "### How to resolve locally" \
+              '```sh' \
+              "./scripts/sync-upstream.sh" \
+              "# Resolve conflicts in the files above, then:" \
+              "git add ." \
+              "git commit" \
+              "git push -u origin ${SYNC_BRANCH}" \
+              "gh pr create --fill" \
+              '```')
+            upsert_issue "Upstream sync: resolve conflicts with create-disposabl-app (${short_sha})" "$body"
+            echo "::warning::Upstream sync has conflicts in: $(printf '%s' "$conflicts" | tr '\n' ' ')"
+            exit 0
+          fi
+
+          if [[ $merge_exit -ne 0 ]] || ! git diff --cached --quiet; then
+            git commit -m "chore: sync upstream create-disposabl-app (${short_sha})"
+          fi
+
+          set +e
+          push_out=$(git push --force-with-lease origin "$SYNC_BRANCH" 2>&1)
+          push_exit=$?
+          set -e
+
+          if [[ $push_exit -ne 0 ]]; then
+            echo "$push_out"
+            body=$(printf '%s\n' \
+              "Clean merge from \`${UPSTREAM_REPO}@${short_sha}\` could not be pushed automatically (likely because upstream modified a file under \`.github/workflows/\`, which requires a \`SYNC_UPSTREAM_TOKEN\` secret with \`workflow\` scope or a local push)." \
+              "" \
+              "### Incoming upstream commits" \
+              "${commits}" \
+              "" \
+              "### Sync locally in one command" \
+              '```sh' \
+              "./scripts/sync-upstream.sh" \
+              '```')
+            upsert_issue "Upstream sync: workflow changes from create-disposabl-app (${short_sha})" "$body"
+            echo "::warning::Could not push sync branch automatically; opened/updated upstream-sync issue."
+            exit 0
+          fi
+
+          pr_title="chore: sync upstream create-disposabl-app (${short_sha})"
+          pr_body=$(printf '%s\n' \
+            "Automated upstream sync from \`${UPSTREAM_REPO}\` (\`${short_sha}\`)." \
+            "" \
+            "### Incoming commits" \
+            "${commits}")
+          existing_pr=$(gh pr list --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')
+          if [[ -n "$existing_pr" ]]; then
+            gh pr edit "$existing_pr" --title "$pr_title" --body "$pr_body"
+          else
+            gh pr create --base main --head "$SYNC_BRANCH" --title "$pr_title" --label upstream-sync --body "$pr_body"
+          fi
+          close_conflict_issues
