@@ -1,4 +1,3 @@
-// Disposabl native & web app entry.
 import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { authGrants, authSources } from './auth';
 import { billingSources } from './billing';
