@@ -22,4 +22,4 @@ jobs:
           registry-url: 'https://registry.npmjs.org'
           package-manager-cache: false
       - working-directory: packages/cli
-        run: npm publish --access public
+        run: npm publish --access public --provenance=false

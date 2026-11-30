@@ -1,8 +1,12 @@
 {
   "name": "@disposabl/cli",
-  "version": "5.1.1",
+  "version": "5.1.2",
   "description": "Command-line client for an Exact app's API",
   "type": "module",
+  "homepage": "https://github.com/disposabl-dev/create-disposabl-app#readme",
+  "bugs": {
+    "url": "https://github.com/disposabl-dev/create-disposabl-app/issues"
+  },
   "engines": {
     "node": ">=22.12.0"
   },
@@ -19,11 +23,11 @@
     "proper-lockfile": "4.1.2"
   },
   "publishConfig": {
-    "access": "public"
+    "access": "public",
+    "provenance": false
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/disposabl-dev/disposabl.git",
-    "directory": "packages/cli"
+    "url": "git+https://github.com/disposabl-dev/create-disposabl-app.git"
   }
 }
