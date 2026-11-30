@@ -17,6 +17,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   EXACT_FEEDBACK: '0'
+  EXACT_FAST_REPACK: ${{ vars.EXACT_FAST_REPACK || '1' }}
+  EXACT_R2_BASE_URL: ${{ vars.EXACT_R2_BASE_URL || 'https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2' }}
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   config:
@@ -139,9 +141,17 @@ jobs:
         env:
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" web '' building build
-      - if: needs.config.outputs.web == 'true'
+      - name: Setup Exact web tools (fast R2 kit with automatic fallback)
+        if: needs.config.outputs.web == 'true'
         env: { GH_TOKEN: '${{ github.token }}', EXACT_REF: '${{ needs.config.outputs.exact }}' }
-        run: bash "$CI_SCRIPTS/setup.sh" web
+        run: |
+          set -euo pipefail
+          if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]] && bash "$CI_SCRIPTS/r2-kit.sh" web; then
+            echo "Using fast R2 zero-Rust web kit"
+          else
+            echo "::notice::Fast R2 web kit unavailable or disabled; falling back to setup.sh web"
+            bash "$CI_SCRIPTS/setup.sh" web
+          fi
       - id: deploy
         env:
           WEB: ${{ needs.config.outputs.web }}
@@ -200,47 +210,77 @@ jobs:
       - *checkout
       - *shared
       - *bun
-      - run: bash "$CI_SCRIPTS/setup.sh" "$PLATFORM" checkout
+      - id: kit
+        name: Pull compact R2 repack kit & universal base
         env:
           GH_TOKEN: ${{ github.token }}
           EXACT_REF: ${{ needs.config.outputs.exact }}
+        run: |
+          set -euo pipefail
+          if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]] && bash "$CI_SCRIPTS/r2-kit.sh" "$PLATFORM"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            bash "$CI_SCRIPTS/setup.sh" "$PLATFORM" checkout
+          fi
       - env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
         run: bash "$CI_SCRIPTS/web.sh" origins
       - working-directory: apps/apps
         run: |
           mkdir -p .exact
-          ln -s "$EXACT" .exact/checkout
+          ln -sfn "$EXACT" .exact/checkout
           bun install --frozen-lockfile
-      - id: probe
-        working-directory: apps/apps
-        env: &production-key
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
-        run: &plan |
-          ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
-          bash "$ci/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci/updates.mjs" plan "$PLATFORM"
-      - if: steps.probe.outputs.tools == 'true' || steps.probe.outputs.native == 'true'
-        env: { GH_TOKEN: '${{ github.token }}' }
-        run: bash "$CI_SCRIPTS/setup.sh" web ota
-      - id: plan
-        if: steps.probe.outputs.tools == 'true'
-        working-directory: apps/apps
-        env: *production-key
-        run: *plan
       - name: Report native build starting
-        if: &native steps.probe.outputs.native == 'true' || steps.plan.outputs.native == 'true'
         continue-on-error: true
         env:
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$PLATFORM" '' building build
-      - if: *native
-        env: { GH_TOKEN: '${{ github.token }}' }
-        working-directory: apps/apps
-        run: bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare "$PLATFORM" restore
-      - if: *native
+      - id: repack
+        name: Fast universal repack (<35s, zero Rust/Swift/Gradle)
+        if: steps.kit.outputs.ready == 'true'
         working-directory: apps/apps
         env:
           CONVEX_DEPLOY_KEY: ${{ matrix.platform == 'android' && secrets.CONVEX_DEPLOY_KEY || '' }}
+        run: |
+          set -euo pipefail
+          ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
+          rc=0
+          if [[ "$PLATFORM" == android ]]; then
+            bash "$ci/with-signing.sh" ANDROID_APK_SIGNING bash "$ci/native.sh" repack "$PLATFORM" || rc=$?
+          else
+            bash "$ci/native.sh" repack "$PLATFORM" || rc=$?
+          fi
+          if (( rc == 0 )); then
+            echo "fallback=false" >> "$GITHUB_OUTPUT"
+          elif (( rc == 3 )); then
+            echo "::notice::App requires custom native/Rust/Swift/Kotlin compilation; falling back to full build."
+            echo "fallback=true" >> "$GITHUB_OUTPUT"
+          else
+            exit "$rc"
+          fi
+      - name: Fallback checkout Exact SDK (when repack refused or disabled)
+        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXACT_REF: ${{ needs.config.outputs.exact }}
+          EXACT_REPACK_NO_RUST: '0'
+        run: |
+          set -euo pipefail
+          bash "$CI_SCRIPTS/setup.sh" "$PLATFORM" checkout
+          ln -sfn "$EXACT" apps/apps/.exact/checkout
+      - name: Fallback prepare full native toolchain
+        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXACT_REPACK_NO_RUST: '0'
+        working-directory: apps/apps
+        run: bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare "$PLATFORM" restore
+      - name: Fallback full native build
+        if: steps.kit.outputs.ready != 'true' || steps.repack.outputs.fallback == 'true'
+        working-directory: apps/apps
+        env:
+          CONVEX_DEPLOY_KEY: ${{ matrix.platform == 'android' && secrets.CONVEX_DEPLOY_KEY || '' }}
+          EXACT_REPACK_NO_RUST: '0'
         run: |
           ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
           if [[ "$PLATFORM" == android ]]; then
@@ -248,11 +288,13 @@ jobs:
           else
             bash "$ci/native.sh" build "$PLATFORM"
           fi
-      - if: *native
+      - name: Publish native artifact to AppDrop
         working-directory: apps/apps
-        env: *production-key
+        env: &production-key
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" publish "$PLATFORM"
-      - if: *native
+      - name: Save install link to Convex
         working-directory: packages/backend
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
@@ -261,18 +303,12 @@ jobs:
           source "$GITHUB_WORKSPACE/$CI_SCRIPTS/convex-env.sh"
           convex_env set "EXACT_INSTALL_$name" < "$RUNNER_TEMP/installer-$PLATFORM.json"
           printf '[Install %s](%s)\n' "$PLATFORM" "$(jq -er .url "$RUNNER_TEMP/installer-$PLATFORM.json")" >> "$GITHUB_STEP_SUMMARY"
-      - if: *native
-        working-directory: apps/apps
-        env: *production-key
-        run: |
-          ci="$GITHUB_WORKSPACE/$CI_SCRIPTS"
-          bash "$ci/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci/updates.mjs" seed "$PLATFORM"
       - name: Report native release result
-        if: ${{ always() && (job.status != 'success' || steps.plan.outputs.mode != '' || steps.probe.outputs.mode != '') }}
+        if: ${{ always() }}
         env:
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
           RELEASE_STATUS: ${{ job.status == 'success' && 'done' || 'error' }}
-          RELEASE_MODE: ${{ steps.plan.outputs.mode || steps.probe.outputs.mode }}
+          RELEASE_MODE: build
         run: bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$PLATFORM" '' "$RELEASE_STATUS" "$RELEASE_MODE"
   plugins:
     needs: [config, web]

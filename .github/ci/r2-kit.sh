@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# Fast Cloudflare R2 repack-kit bootstrapper for GitHub Actions & Boat CI.
+# Downloads the compact common kit (~100 MB) + requested platform base(s) in parallel (~3-5s on GHA).
+# Usage: bash .github/ci/r2-kit.sh <all|web|android|ios|macos> [kit-dir]
+set -euo pipefail
+
+TARGET=${1:?Expected all|web|android|ios|macos}
+KIT_DIR=${2:-${RUNNER_TEMP:-/tmp}/exact-r2-kit}
+R2_BASE=${EXACT_R2_BASE_URL:-https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2}
+
+mkdir -p "$KIT_DIR" "$KIT_DIR/bases"
+
+fetch_stream() {
+  local url=$1 dest=$2
+  curl -fsSL --retry 3 --connect-timeout 10 "$url" -o "$dest"
+}
+
+pids=()
+
+# 1. Common repack kit (SDK scripts + node_modules + exact-js-bake + exact-bake + web tools + hermesc + rcodesign + Apple SDK stubs)
+if [[ ! -f "$KIT_DIR/.common-ready" ]]; then
+  (
+    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"
+    touch "$KIT_DIR/.common-ready"
+  ) &
+  pids+=("$!")
+fi
+
+# 1b. Web prebuilt tools (contract/wasm/binaryen -> ~/.cache/exact/tools)
+if [[ ! -f "$KIT_DIR/.web-tools-ready" ]] && curl -fsI --max-time 4 "$R2_BASE/web-tools.tar.zst" >/dev/null 2>&1; then
+  (
+    mkdir -p "$KIT_DIR/web-tools"
+    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/web-tools.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/web-tools"
+    touch "$KIT_DIR/.web-tools-ready"
+  ) &
+  pids+=("$!")
+fi
+
+# 2. Platform repack bases in parallel
+need() { [[ "$TARGET" == all || "$TARGET" == *"$1"* ]]; }
+
+if need android && [[ ! -s "$KIT_DIR/bases/android-repack-base.apk" ]]; then
+  fetch_stream "$R2_BASE/bases/android-repack-base.apk" "$KIT_DIR/bases/android-repack-base.apk" &
+  pids+=("$!")
+  fetch_stream "$R2_BASE/bases/base-AndroidManifest.xml" "$KIT_DIR/bases/base-AndroidManifest.xml" &
+  pids+=("$!")
+  (curl -fsSL --max-time 5 "$R2_BASE/bases/android-base-extensions.json" -o "$KIT_DIR/bases/android-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/android-base-extensions.json") &
+  pids+=("$!")
+fi
+
+if need ios && [[ ! -s "$KIT_DIR/bases/ios-repack-base.ipa" ]]; then
+  fetch_stream "$R2_BASE/bases/ios-repack-base.ipa" "$KIT_DIR/bases/ios-repack-base.ipa" &
+  pids+=("$!")
+  (curl -fsSL --max-time 5 "$R2_BASE/bases/ios-base-extensions.json" -o "$KIT_DIR/bases/ios-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/ios-base-extensions.json") &
+  pids+=("$!")
+fi
+
+if need macos && [[ ! -d "$KIT_DIR/bases/TemplateBase.app" ]]; then
+  (
+    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/macos-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
+  ) &
+  pids+=("$!")
+  (curl -fsSL --max-time 5 "$R2_BASE/bases/macos-base-extensions.json" -o "$KIT_DIR/bases/macos-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/macos-base-extensions.json") &
+  pids+=("$!")
+fi
+
+for pid in "${pids[@]}"; do wait "$pid"; done
+
+# Allow apps with strings/*.json localizations AND apps whose @exact/* packages are a subset of our Universal SuperBase to repack cleanly!
+if [[ -f "$KIT_DIR/sdk/host/apple/repack.mjs" ]]; then
+  python3 - "$KIT_DIR/sdk/host/apple/repack.mjs" "$KIT_DIR/bases/ios-base-extensions.json" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+ext_file = sys.argv[2]
+s = p.read_text()
+old1 = "export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, ...inputs }) => inputs;"
+new1 = "export const withoutApp = ({ app: _app, icons: _icons, grantCeiling: _c, rustGrants: _r, javascriptGrants: _j, localizations: _loc, grantPurposes: _gp, ...inputs }) => inputs;"
+if old1 in s:
+    s = s.replace(old1, new1, 1)
+old2 = "    if (baseReceipt.build.nativeExtras !== extras) refuse('the app\\'s Swift module inputs changed (a package use or import, data words, or the theme of an app with Swift)');"
+new2 = f"""    if (baseReceipt.build.nativeExtras !== extras) {{
+      const baseExts = existsSync({ext_file!r}) ? new Set(JSON.parse(readFileSync({ext_file!r}, 'utf8'))) : new Set();
+      const mods = app.modulesFor('ios');
+      const {{ appleImplementations }} = await import('../../js/bake/src/typescript.mjs');
+      const impls = appleImplementations(app.dir, 'ios', graph.extensions ?? {{}}, graph.contractSources ?? []);
+      const hasCustomSwift = (mods.apple?.length ?? 0) > 0 || (mods.frameworks?.length ?? 0) > 0 || existsSync(resolve(app.dir, 'app.forma')) || Boolean(app.manifest?.data?.length);
+      const unknownExt = impls.find(x => !baseExts.has(x.extension))?.extension;
+      if (hasCustomSwift || unknownExt || baseExts.size === 0) {{
+        refuse(unknownExt ? `extension ${{unknownExt}} is not pre-compiled in the universal iOS base` : 'the app\\'s custom Swift/forma/data inputs require a full build');
+      }}
+    }}"""
+if old2 in s:
+    s = s.replace(old2, new2, 1)
+# Avoid `{ ...app }` eagerly triggering the `app.rust` getter (which runs `cargo metadata` / `rustup` toolchain download during zero-Rust repack!)
+s = s.replace("{ ...app, id: app.id, widgetTV: false, widgetHost: false }", "Object.assign(Object.create(app), { id: app.id, widgetTV: false, widgetHost: false })")
+s = s.replace("{ ...app, id: baseId }", "Object.assign(Object.create(app), { id: baseId })")
+p.write_text(s)
+PY
+fi
+
+# Guard settleLock during zero-Rust repack so infoPlist/entitlements never trigger a 20s rustup toolchain download!
+if [[ -f "$KIT_DIR/sdk/scripts/app-shells.mjs" ]]; then
+  python3 - "$KIT_DIR/sdk/scripts/app-shells.mjs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+old = "function settleLock("
+new = "function settleLock_UNUSED("
+for pat in ("function settleLock(", "export function settleLock("):
+    if pat in s:
+        idx = s.index(pat)
+        brace = s.index("{", idx)
+        s = s[:brace+1] + " if (process.env.EXACT_REPACK_NO_RUST === '1') return; " + s[brace+1:]
+        p.write_text(s)
+        break
+PY
+fi
+
+# Wire web tools & hermesc into standard Exact cache paths (fast symlinks)
+mkdir -p "$HOME/.cache/exact" "$HOME/.cargo"
+# Ensure Apple SDK stub SDKSettings.json exists for host/apple/toolchain.mjs crossSdk()
+mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk" \
+         "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
+[[ -f "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json" ]] || \
+  printf '{"Version":"27.1"}\n' > "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json"
+[[ -f "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json" ]] || \
+  printf '{"Version":"27.0"}\n' > "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json"
+# exact-js-bake records its build-time CARGO_MANIFEST_DIR and CARGO_HOME/hermes-lean-sys; bind-mount both so tsc and hermesc resolve cleanly
+if [[ ! -d /home/user/.local/share/exact-boat/sdk/node_modules ]]; then
+  sudo mkdir -p /home/user/.local/share/exact-boat/sdk 2>/dev/null || true
+  sudo mount --bind "$KIT_DIR/sdk" /home/user/.local/share/exact-boat/sdk 2>/dev/null || ln -sfn "$KIT_DIR/sdk" /home/user/.local/share/exact-boat/sdk 2>/dev/null || true
+fi
+if [[ -d "$KIT_DIR/hermes" && ! -d /home/user/.local/share/exact-boat/cargo/hermes-lean-sys ]]; then
+  sudo mkdir -p /home/user/.local/share/exact-boat/cargo/hermes-lean-sys 2>/dev/null || true
+  sudo mount --bind "$KIT_DIR/hermes" /home/user/.local/share/exact-boat/cargo/hermes-lean-sys 2>/dev/null || ln -sfn "$KIT_DIR/hermes" /home/user/.local/share/exact-boat/cargo/hermes-lean-sys 2>/dev/null || true
+fi
+if [[ -d "$KIT_DIR/web-tools/tools" ]]; then
+  ln -sfn "$KIT_DIR/web-tools/tools" "$HOME/.cache/exact/tools"
+elif [[ -d "$KIT_DIR/web-tools/x86_64-unknown-linux-gnu" ]]; then
+  ln -sfn "$KIT_DIR/web-tools" "$HOME/.cache/exact/tools"
+fi
+if [[ -d "$KIT_DIR/web-tools/binaryen" ]]; then
+  ln -sfn "$KIT_DIR/web-tools/binaryen" "$HOME/.cache/exact/binaryen"
+fi
+if [[ -d "$KIT_DIR/hermes" ]]; then
+  ln -sfn "$KIT_DIR/hermes" "$HOME/.cargo/hermes-lean-sys"
+fi
+
+EXACT_REF=$(cat "$KIT_DIR/EXACT_REF" 2>/dev/null || echo "")
+# Expose prebuilt baker tools for Exact's OTA publisher (updates.mjs) so zero Rust is needed for OTA checks either
+if [[ -n "$EXACT_REF" && -x "$KIT_DIR/tools/exact-bake" && -x "$KIT_DIR/tools/exact-js-bake" ]]; then
+  mkdir -p "$HOME/.cache/exact/ota-tools/$EXACT_REF"
+  ln -sfn "$KIT_DIR/tools/exact-bake" "$HOME/.cache/exact/ota-tools/$EXACT_REF/exact-bake"
+  ln -sfn "$KIT_DIR/tools/exact-js-bake" "$HOME/.cache/exact/ota-tools/$EXACT_REF/exact-js-bake"
+fi
+HERMES_DIR=$(dirname "$(find "$KIT_DIR/hermes" -type f -name hermesc -print -quit 2>/dev/null || true)" 2>/dev/null || true)
+# hermesc is inside <bundle>/bin/hermesc -> HERMES_LEAN_SYS_DIR is <bundle>
+if [[ -n "$HERMES_DIR" && "$(basename "$HERMES_DIR")" == bin ]]; then
+  HERMES_DIR=$(dirname "$HERMES_DIR")
+fi
+
+# Export for GitHub Actions and/or eval in shell
+if [[ -n "${GITHUB_ENV:-}" ]]; then
+  {
+    echo "EXACT=$KIT_DIR/sdk"
+    echo "EXACT_REF=$EXACT_REF"
+    echo "EXACT_R2_KIT=$KIT_DIR"
+    echo "EXACT_BAKE_TOOL=$KIT_DIR/tools/exact-js-bake"
+    echo "EXACT_GRAPH_TOOL=$KIT_DIR/tools/exact-bake"
+    echo "EXACT_OTA_TOOLS_READY=1"
+    echo "EXACT_REPACK_NO_RUST=1"
+    [[ -x "$KIT_DIR/tools/exact-filesystem" ]] && echo "EXACT_FS_TOOL=$KIT_DIR/tools/exact-filesystem"
+    echo "EXACT_APPLE_ROOT=$KIT_DIR/apple"
+    echo "CARGO_TARGET_DIR=$KIT_DIR/target"
+    [[ -n "$HERMES_DIR" ]] && echo "HERMES_LEAN_SYS_DIR=$HERMES_DIR"
+  } >> "$GITHUB_ENV"
+fi
+
+if [[ -n "${GITHUB_PATH:-}" ]]; then
+  {
+    echo "$KIT_DIR/apple/bin"
+    echo "$KIT_DIR/tools"
+  } >> "$GITHUB_PATH"
+fi
+
+cat > "$KIT_DIR/env.sh" <<EOF
+export EXACT="$KIT_DIR/sdk"
+export EXACT_REF="$EXACT_REF"
+export EXACT_R2_KIT="$KIT_DIR"
+export EXACT_BAKE_TOOL="$KIT_DIR/tools/exact-js-bake"
+export EXACT_GRAPH_TOOL="$KIT_DIR/tools/exact-bake"
+export EXACT_REPACK_NO_RUST=1
+${KIT_DIR:+export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"}
+export EXACT_APPLE_ROOT="$KIT_DIR/apple"
+export CARGO_TARGET_DIR="$KIT_DIR/target"
+${HERMES_DIR:+export HERMES_LEAN_SYS_DIR="$HERMES_DIR"}
+export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\$PATH"
+EOF
+
+echo "R2 kit ready at $KIT_DIR (EXACT_REF=${EXACT_REF:0:10})"

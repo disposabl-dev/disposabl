@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # Run in the app directory after setup.sh supplies EXACT.
 set -euo pipefail
-phase=${1:?expected prepare, build, or publish}; platform=${2:?expected android, ios, or macos}
+phase=${1:?expected prepare, build, repack, or publish}; platform=${2:?expected android, ios, or macos}
 : "${RUNNER_TEMP:?}"
 case "$platform" in android|ios|macos) ;; *) exit 2 ;; esac
 out="$RUNNER_TEMP/$platform-artifacts"
+ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 restore=
 if [[ "$phase" == prepare && ${3:-} == restore ]]; then
   bash "$(dirname "$0")/setup.sh" "$platform" restore & restore=$!
   unset GH_TOKEN
   trap 'wait "$restore" || true' EXIT
 fi
-if [[ "$platform" != android && "$phase" != publish ]]; then
-  ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+if [[ "$platform" != android && "$phase" != publish && "$phase" != repack ]]; then
   source "$ci_dir/apple-linux.sh"
   apple_linux "$phase" "$platform" "$ci_dir"
   apple_root=${EXACT_APPLE_ROOT:-$RUNNER_TEMP/exact-apple}
@@ -121,6 +121,71 @@ PYCODE
         rm -f -- "$out/app.zip"
         (cd "$(dirname "$bundle")" && zip -q -r -y "$out/app.zip" "$(basename "$bundle")")
         unzip -tq "$out/app.zip" >/dev/null ;;
+    esac ;;
+  repack)
+    # Fast zero-Cargo, zero-Swift, zero-Gradle repack using R2 Universal SuperBases.
+    # Exits 3 when an app needs custom native/Rust/Swift/Kotlin/GPU/Widgets so deploy.yml falls back cleanly.
+    : "${EXACT:?Run r2-kit.sh first}" "${EXACT_R2_KIT:?Run r2-kit.sh first}"
+    mkdir -p "$out"
+    app_id=$(jq -er '.app.id // .id' app.json)
+    export EXACT_VERSION="${EXACT_VERSION:-$(jq -er '.version // "0.1.0"' app.json)}"
+    # Run app.json before_build hook (e.g., scripts/locales.mjs) if present
+    if jq -e '(.before_build | type == "array") and (.before_build | length > 0)' app.json >/dev/null 2>&1; then
+      mapfile -t before_cmd < <(jq -r '.before_build[]' app.json)
+      "${before_cmd[@]}"
+    fi
+    case "$platform" in
+      android)
+        : "${ANDROID_APK_SIGNING:?Missing the Android APK signing key}" "${ANDROID_HOME:?}" "${EXACT_BAKE_TOOL:?}"
+        signing=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
+        trap 'rm -rf "$signing"' EXIT
+        export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST=development
+        EXACT_KEYSTORE_PASSWORD=$(jq -er '.password | select(type == "string" and length > 0)' <<< "$ANDROID_APK_SIGNING")
+        echo "::add-mask::$EXACT_KEYSTORE_PASSWORD"
+        export EXACT_KEYSTORE_PASSWORD EXACT_KEY_PASSWORD="$EXACT_KEYSTORE_PASSWORD"
+        jq -er '.keystore | select(type == "string" and length > 0)' <<< "$ANDROID_APK_SIGNING" | base64 --decode > "$EXACT_KEYSTORE"
+        unset ANDROID_APK_SIGNING
+        rc=0
+        bun "$ci_dir/repack-android.mjs" \
+          --base "$EXACT_R2_KIT/bases/android-repack-base.apk" \
+          --base-manifest "$EXACT_R2_KIT/bases/base-AndroidManifest.xml" \
+          --bake-bin "$EXACT_BAKE_TOOL" \
+          --abis arm64-v8a \
+          --keystore "$EXACT_KEYSTORE" --ks-pass "$EXACT_KEYSTORE_PASSWORD" --ks-alias "$EXACT_KEY_ALIAS" \
+          --version-code "${EXACT_BUILD_NUMBER:-1}" \
+          --out "$out/app.apk" . || rc=$?
+        if (( rc != 0 )); then exit "$rc"; fi
+        apksigner=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+        "$apksigner" verify --print-certs "$out/app.apk" > "$signing/cert.txt"
+        expected=$(keytool -exportcert -keystore "$EXACT_KEYSTORE" -storepass:env EXACT_KEYSTORE_PASSWORD -alias android | shasum -a 256 | cut -d ' ' -f 1)
+        actual=$(awk -F 'certificate SHA-256 digest: ' '/certificate SHA-256 digest:/ {print tolower($NF)}' "$signing/cert.txt" | sort -u)
+        [[ "$expected" =~ ^[0-9a-f]{64}$ && "$actual" == "$expected" ]] || {
+          echo "APK signing key mismatch. Expected $expected. Found ${actual:-no certificate}." >&2; exit 1;
+        } ;;
+      ios)
+        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/ios" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=development
+        rc=0
+        bun "$EXACT/host/apple/repack.mjs" \
+          --base "$EXACT_R2_KIT/bases/ios-repack-base.ipa" \
+          --archive "$out/app.ipa" . || rc=$?
+        if (( rc != 0 )); then exit "$rc"; fi
+        unzip -tq "$out/app.ipa" >/dev/null
+        unpacked=$(mktemp -d "$RUNNER_TEMP/ios-repack-verify.XXXXXX")
+        trap 'rm -rf -- "$unpacked"' EXIT
+        unzip -q "$out/app.ipa" 'Payload/*' -d "$unpacked"
+        python3 "$ci_dir/verify-apple-macho.py" "$unpacked"/Payload/*.app ios "$app_id" ;;
+      macos)
+        export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/macos" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=development
+        rc=0
+        bun "$ci_dir/repack-macos.mjs" \
+          --base "$EXACT_R2_KIT/bases/TemplateBase.app" \
+          --zip "$out/app.zip" . || rc=$?
+        if (( rc != 0 )); then exit "$rc"; fi
+        unzip -tq "$out/app.zip" >/dev/null
+        unpacked=$(mktemp -d "$RUNNER_TEMP/mac-repack-verify.XXXXXX")
+        trap 'rm -rf -- "$unpacked"' EXIT
+        unzip -q "$out/app.zip" -d "$unpacked"
+        python3 "$ci_dir/verify-apple-macho.py" "$unpacked"/*.app macos "$app_id" ;;
     esac ;;
   publish)
     case "$platform" in android) file="$out/app.apk" ;; ios) file="$out/app.ipa" ;; macos) file="$out/app.zip" ;; esac
