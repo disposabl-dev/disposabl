@@ -16,7 +16,7 @@ Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.
 ## Install
 
 ```sh
-codex plugin marketplace add disposabl-dev/disposabl --ref plugins
+codex plugin marketplace add disposabl-dev/disposabl --ref agent-plugins
 codex plugin add disposabl@disposabl
 ```
 

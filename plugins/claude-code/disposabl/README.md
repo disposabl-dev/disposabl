@@ -16,7 +16,7 @@ Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.
 ## Install
 
 ```sh
-claude plugin marketplace add https://github.com/disposabl-dev/disposabl.git#plugins
+claude plugin marketplace add https://github.com/disposabl-dev/disposabl.git#agent-plugins
 claude plugin install disposabl@disposabl
 ```
 
