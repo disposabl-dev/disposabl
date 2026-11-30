@@ -16,7 +16,7 @@ The default project enables web, CLI, and authentication. Web is always enabled 
 bunx create-disposabl-app@latest my-app --platforms web,ios,claude-plugin,codex-plugin --features authentication,payments
 ```
 
-Selecting `claude-plugin` or `codex-plugin` automatically enables `mcp` and generates Claude Code and Codex plugin manifests alongside your project's skills. Future pushes to `main` automatically publish updated versions to the repository's `plugins` branch, and `.github/workflows/submit-plugins.yml` prepares or opens official submissions for the Codex and Claude Code marketplaces.
+Selecting `claude-plugin` or `codex-plugin` automatically enables `mcp` and generates Claude Code and Codex plugin manifests alongside your project's skills. Future pushes to `main` automatically publish updated versions to the repository's `agent-plugins` branch, and `.github/workflows/submit-plugins.yml` prepares or opens official submissions for the Codex and Claude Code marketplaces.
 
 The generator saves your selections in `disposabl.json`. Deployment uses the platforms and features in that file. Use `--features ""` for an app without sign-in or billing.
 

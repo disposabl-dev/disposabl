@@ -106,9 +106,9 @@ test("automatically bumps plugin versions only when substantive content changes 
   assert.equal(pub1.pushed, true);
   assert.match(pub1.commitSha, /^[0-9a-f]{40}$/);
 
-  // Clone plugins branch as previousDir -> unchanged content stays v0.1.0, changed=false
+  // Clone agent-plugins branch as previousDir -> unchanged content stays v0.1.0, changed=false
   const prev1 = join(work, "prev1");
-  execFileSync("git", ["clone", "--branch", "plugins", remote, prev1], { stdio: "ignore" });
+  execFileSync("git", ["clone", "--branch", "agent-plugins", remote, prev1], { stdio: "ignore" });
   const dist2 = join(work, "dist2");
   const arch2 = join(work, "arch2");
   const build2 = buildCiPlugins({
@@ -145,7 +145,7 @@ test("automatically bumps plugin versions only when substantive content changes 
 
   // Manual higher version in app.json -> uses explicit 1.0.0
   const prev2 = join(work, "prev2");
-  execFileSync("git", ["clone", "--branch", "plugins", remote, prev2], { stdio: "ignore" });
+  execFileSync("git", ["clone", "--branch", "agent-plugins", remote, prev2], { stdio: "ignore" });
   const appJson = JSON.parse(readFileSync(join(dir, "apps/apps/app.json"), "utf8"));
   appJson.version = "1.0.0";
   writeFileSync(join(dir, "apps/apps/app.json"), JSON.stringify(appJson, null, 2) + "\n");

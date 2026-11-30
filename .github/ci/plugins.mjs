@@ -42,7 +42,7 @@ function packTarGz(sourceDir, archivePath) {
  * }} opts
  */
 export function buildCiPlugins(opts) {
-  const branch = opts.branch ?? "plugins";
+  const branch = opts.branch ?? "agent-plugins";
   mkdirSync(opts.outDir, { recursive: true });
   mkdirSync(opts.archivesDir, { recursive: true });
 
@@ -137,7 +137,7 @@ export function buildCiPlugins(opts) {
  * }} opts
  */
 export function publishPluginsBranch(opts) {
-  const branch = opts.branch ?? "plugins";
+  const branch = opts.branch ?? "agent-plugins";
   const remote = opts.remote ?? "origin";
   const work = mkdtempSync(join(tmpdir(), "disposabl-plugins-branch-"));
   try {
@@ -231,7 +231,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
     const repository = flagValue("--repository") || process.env.GITHUB_REPOSITORY || undefined;
     const previousDir = flagValue("--previous") ? resolve(flagValue("--previous")) : undefined;
     const version = flagValue("--version") || undefined;
-    const branch = flagValue("--branch") || "plugins";
+    const branch = flagValue("--branch") || "agent-plugins";
 
     const built = buildCiPlugins({ root, outDir, archivesDir, origin, repository, previousDir, version, branch });
     writeOutputs(process.env.GITHUB_OUTPUT ?? "", {
@@ -257,7 +257,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   } else if (command === "publish") {
     const repoDir = resolve(flagValue("--repo") ?? process.env.GITHUB_WORKSPACE ?? process.cwd());
     const distDir = resolve(flagValue("--dist") ?? join(process.env.RUNNER_TEMP ?? tmpdir(), "plugins-dist"));
-    const branch = flagValue("--branch") ?? "plugins";
+    const branch = flagValue("--branch") ?? "agent-plugins";
     const version = flagValue("--version");
     const sourceSha = flagValue("--sha") ?? process.env.GITHUB_SHA;
     if (!version) throw new Error("--version is required for publish.");

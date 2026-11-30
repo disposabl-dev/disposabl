@@ -369,11 +369,11 @@ function buildPluginReadme(info) {
   const repoRef = info.repositorySlug ?? "<owner>/<repo>";
   const installCommands = isClaude
     ? [
-        `claude plugin marketplace add https://github.com/${repoRef}.git#plugins`,
+        `claude plugin marketplace add https://github.com/${repoRef}.git#agent-plugins`,
         `claude plugin install ${info.slug}@${info.marketplaceName}`,
       ]
     : [
-        `codex plugin marketplace add ${repoRef} --ref plugins`,
+        `codex plugin marketplace add ${repoRef} --ref agent-plugins`,
         `codex plugin add ${info.slug}@${info.marketplaceName}`,
       ];
   const updateCommands = isClaude

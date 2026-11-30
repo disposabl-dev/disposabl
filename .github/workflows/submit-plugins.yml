@@ -22,7 +22,7 @@ on:
       plugins_branch:
         description: Published plugins branch in this repository
         type: string
-        default: plugins
+        default: agent-plugins
   workflow_call:
     inputs:
       target:
@@ -39,7 +39,7 @@ on:
         default: ''
       plugins_branch:
         type: string
-        default: plugins
+        default: agent-plugins
     secrets:
       SUBMISSION_GITHUB_TOKEN: { required: false }
 permissions:

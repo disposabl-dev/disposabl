@@ -384,7 +384,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const target = flag("--target") ?? "all";
   const codexRepo = flag("--codex-repo") ?? "openai/plugins";
   const claudeRepo = flag("--claude-repo") || undefined;
-  const branch = flag("--branch") ?? "plugins";
+  const branch = flag("--branch") ?? "agent-plugins";
   const pluginsSha = flag("--plugins-sha") || undefined;
   const origin = flag("--origin") || undefined;
   const repository = flag("--repository") || process.env.GITHUB_REPOSITORY || undefined;

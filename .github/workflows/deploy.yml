@@ -294,7 +294,7 @@ jobs:
           for p in $(jq -r '.[]' <<< "$PLUGINS"); do
             bun --no-env-file "$CI_SCRIPTS/report-publish.mjs" "$p" '' building build
           done
-      - name: Fetch existing plugins branch for automatic update versioning
+      - name: Fetch existing agent-plugins branch for automatic update versioning
         if: github.event_name == 'push'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -302,8 +302,8 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/prev-plugins"
           if git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)" \
-            ls-remote --exit-code --heads origin plugins >/dev/null 2>&1; then
-            git clone --depth=1 --branch plugins "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/prev-plugins"
+            ls-remote --exit-code --heads origin agent-plugins >/dev/null 2>&1; then
+            git clone --depth=1 --branch agent-plugins "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "$RUNNER_TEMP/prev-plugins"
           fi
       - name: Build and validate Claude Code and Codex plugins
         id: build
@@ -327,7 +327,7 @@ jobs:
             --archives "$RUNNER_TEMP/plugin-archives" \
             --origin "$origin" \
             --repository "$GITHUB_REPOSITORY" \
-            --branch plugins \
+            --branch agent-plugins \
             "${prev_args[@]}"
       - name: Upload plugin submission archives
         if: steps.build.outputs.enabled == 'true'
@@ -337,7 +337,7 @@ jobs:
           path: ${{ runner.temp }}/plugin-archives
           overwrite: true
           if-no-files-found: error
-      - name: Publish automatic plugin updates to plugins branch
+      - name: Publish automatic plugin updates to agent-plugins branch
         id: publish
         if: github.event_name == 'push' && steps.build.outputs.enabled == 'true'
         env:
@@ -349,7 +349,7 @@ jobs:
           bun --no-env-file "$CI_SCRIPTS/plugins.mjs" publish \
             --repo "$GITHUB_WORKSPACE" \
             --dist "$RUNNER_TEMP/plugins-dist" \
-            --branch plugins \
+            --branch agent-plugins \
             --version "$PLUGIN_VERSION" \
             --sha "$GITHUB_SHA"
       - name: Publish plugin GitHub release
