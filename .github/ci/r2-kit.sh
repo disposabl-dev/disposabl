@@ -83,8 +83,8 @@ new_env = "  const _trust = process.env.EXACT_UPDATE_TRUST || 'development';\n  
 if old_env in s:
     s = s.replace(old_env, new_env, 1)
 s = s.replace("trust: 'development' });", "trust: env.EXACT_UPDATE_TRUST || 'development' });")
-old_done = "    console.log(`host/apple: ${resolve(ipa)}"
-new_done = "    if (env.EXACT_UPDATE_TRUST === 'production' && process.env.EXACT_REPACK_RECEIPT_HELPER) {\n      const { writeRepackBuildReceipt } = await import(process.env.EXACT_REPACK_RECEIPT_HELPER);\n      await writeRepackBuildReceipt({ app, platform: 'ios', target: TARGET, bakedDir: baked, artifactPath: resolve(ipa), env });\n    }\n    console.log(`host/apple: ${resolve(ipa)}"
+old_done = "    console.log(`host/apple: ${ipa}"
+new_done = "    if (env.EXACT_UPDATE_TRUST === 'production' && process.env.EXACT_REPACK_RECEIPT_HELPER) {\n      const { writeRepackBuildReceipt } = await import(process.env.EXACT_REPACK_RECEIPT_HELPER);\n      await writeRepackBuildReceipt({ app, platform: 'ios', target: TARGET, bakedDir: baked, artifactPath: resolve(ipa), env });\n    }\n    console.log(`host/apple: ${ipa}"
 if old_done in s:
     s = s.replace(old_done, new_done, 1)
 old2 = "    if (baseReceipt.build.nativeExtras !== extras) refuse('the app\\'s Swift module inputs changed (a package use or import, data words, or the theme of an app with Swift)');"
