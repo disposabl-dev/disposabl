@@ -25,8 +25,9 @@ report_platform() {
     echo "done" > "$STATUS_DIR/$plat.reported"
   else
     bun --no-env-file "$ci_dir/report-publish.mjs" "$plat" "$url" "$status" "$mode" || true
-    [[ "$status" == error ]] && echo "error" > "$STATUS_DIR/$plat.reported"
+    if [[ "$status" == error ]]; then echo "error" > "$STATUS_DIR/$plat.reported"; fi
   fi
+  return 0
 }
 
 finalize_unreported_errors() {
@@ -224,7 +225,7 @@ for i in "${!pids[@]}"; do
   echo "::group::Platform: $name (exit $rc)"
   cat "$STATUS_DIR/$name.log" || true
   echo "::endgroup::"
-  (( rc != 0 )) && overall_rc=1
+  if (( rc != 0 )); then overall_rc=1; fi
 done
 
 # 4. Sequential full-build fallback ONLY for native platforms that exited 3 (custom Rust/Swift/Kotlin/GPU/Widgets)
@@ -264,7 +265,7 @@ if [[ "$RUN_NATIVE" == true ]]; then
   done
 fi
 
-for f in "$STATUS_DIR"/summary-*.md; do [[ -f "$f" ]] && cat "$f" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; done
+for f in "$STATUS_DIR"/summary-*.md; do if [[ -f "$f" ]]; then cat "$f" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi; done
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   printf 'web_site=%s\nweb_url=%s\nweb_result=%s\n' \
     "$(cat "$STATUS_DIR/web.site" 2>/dev/null || true)" \
