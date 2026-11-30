@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import { deploymentOutputs, platform } from "@disposabl-kit/server/platforms.ts";
+import { normalizePlatforms } from "../../disposabl-kit/server/platform-config.mjs";
 
 test("payments requires authentication", () => {
   for (const platforms of [["web"], ["cli"], ["typescript-sdk"], ["cli", "typescript-sdk"]]) {
@@ -20,19 +21,19 @@ test("deploy only builds selected clients", () => {
     public_android: [{ platform: "android", channel: "base-1" }],
   });
 
-  const headless = platform.read({ platforms: ["mcp"], features: [] });
-  expect(deploymentOutputs(headless, true)).toEqual({
-    web: false,
-    frontend: false,
+  const mcpOnly = platform.read({ platforms: ["mcp"], features: [] });
+  expect(deploymentOutputs(mcpOnly, true)).toEqual({
+    web: true,
+    frontend: true,
     mobile: false,
     "mobile-platforms": [],
     macos: false,
-    matrix: [],
+    matrix: [{ platform: "web" }],
     public_android: [],
   });
 });
 
-test("CLI and TypeScript SDK enable only their packages and the API", () => {
+test("CLI and TypeScript SDK enable their packages and the API while keeping web enabled", () => {
   for (const [platforms, packages] of [
     [["cli"], ["cli"]],
     [["typescript-sdk"], ["sdk"]],
@@ -43,7 +44,32 @@ test("CLI and TypeScript SDK enable only their packages and the API", () => {
     expect(selection.packages).toEqual([...packages]);
     expect(selection.api).toBe(true);
     expect(selection.mcp).toBe(false);
-    expect(selection.frontend).toBe(false);
-    expect(deploymentOutputs(selection, false).matrix).toEqual([]);
+    expect(selection.web).toBe(true);
+    expect(selection.frontend).toBe(true);
+    expect(deploymentOutputs(selection, false).matrix).toEqual([{ platform: "web" }]);
   }
+});
+
+test("web cannot be disabled and Claude Code / Codex plugins automatically enable MCP and OAuth", () => {
+  const empty = platform.read({ platforms: [], features: [] });
+  expect(empty.web).toBe(true);
+  expect(empty.frontend).toBe(true);
+  expect(normalizePlatforms([])).toEqual(["web"]);
+
+  for (const [platforms, expectedPlugins] of [
+    [["claude-plugin"], ["claude-plugin"]],
+    [["codex-plugin"], ["codex-plugin"]],
+    [["claude-plugin", "codex-plugin"], ["claude-plugin", "codex-plugin"]],
+  ] as const) {
+    const selection = platform.read({ platforms, features: ["authentication"] });
+    expect(selection.web).toBe(true);
+    expect(selection.plugins).toEqual([...expectedPlugins]);
+    expect(selection.claudePlugin).toBe(platforms.includes("claude-plugin"));
+    expect(selection.codexPlugin).toBe(platforms.includes("codex-plugin"));
+    expect(selection.mcp).toBe(true);
+    expect(selection.oauth).toBe(true);
+    expect(normalizePlatforms(platforms)).toEqual(["web", ...platforms, "mcp"]);
+  }
+  expect(normalizePlatforms(["mcp", "claude-plugin"])).toEqual(["web", "mcp", "claude-plugin"]);
+  expect(normalizePlatforms(["web", "cli"])).toEqual(["web", "cli"]);
 });

@@ -6,7 +6,7 @@ import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, type QueryCtx } from "../_generated/server";
 import { findConnection } from "../connections/internal";
-import { acceptsRelease } from "../deployments/validation";
+import { acceptsRelease, platformField } from "../deployments/validation";
 import {
   app, appRef, appOrNull, appPage, createdApp, createForUserArgs,
   creationPlan, listArgs, publishPath, publishResultArgs, removeArgs, saveCreatedAppArgs,
@@ -163,10 +163,11 @@ export const recordPublish = internalMutation({
   handler: async (ctx, { userId, keyId, platform, url, commitSha, status = "done", mode, run }) => {
     const row = await ctx.db.query("apps").withIndex("by_publishKeyId", q => q.eq("publishKeyId", keyId)).unique();
     if (!row || row.userId !== userId) return false;
-    const previous = row.prod?.[platform];
+    const field = platformField(platform);
+    const previous = row.prod?.[field];
     if (run && !acceptsRelease(previous, run)) return true;
     await ctx.db.patch("apps", row._id, {
-      prod: { ...row.prod, [platform]: { status, mode, run, url: url ?? previous?.url, commitSha } },
+      prod: { ...row.prod, [field]: { status, mode, run, url: url ?? previous?.url, commitSha } },
     });
     return true;
   },

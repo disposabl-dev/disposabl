@@ -22,6 +22,8 @@ const labels = {
   mcp: "MCP",
   cli: "CLI",
   "typescript-sdk": "TypeScript SDK",
+  "claude-plugin": "Claude Code plugin",
+  "codex-plugin": "Codex plugin",
   authentication: "Authentication",
   payments: "Payments",
 };
@@ -41,12 +43,15 @@ export function createTerminal() {
       })).trim();
     },
     async select(key, choices, defaults) {
-      return answer(await prompts.multiselect({
-        message: `Choose ${key}`,
-        options: choices.map(value => ({ value, label: labels[value] ?? value })),
-        initialValues: defaults,
+      const selectable = key === "platforms" ? choices.filter(value => value !== "web") : choices;
+      const initialValues = key === "platforms" ? defaults.filter(value => value !== "web") : defaults;
+      const chosen = answer(await prompts.multiselect({
+        message: key === "platforms" ? "Choose additional platforms (Web is always enabled)" : `Choose ${key}`,
+        options: selectable.map(value => ({ value, label: labels[value] ?? value })),
+        initialValues,
         required: false,
       }));
+      return key === "platforms" ? ["web", ...chosen] : chosen;
     },
     progress(message) {
       if (interactive) prompts.log.step(message);

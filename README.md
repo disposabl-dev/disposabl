@@ -13,9 +13,9 @@ Starter kit for building apps and agents with Exact and Convex.
 }
 ```
 
-- Choose any combination of `web`, `android`, `ios`, `macos`, `api`, `mcp`, `cli`, and `typescript-sdk`. Selecting either developer client also enables the REST API. A merge to main deploys the backend and delivers updates for the selected apps. API, MCP, CLI and SDK have no separate deployment jobs.
+- `web` is always enabled and cannot be disabled. Choose any additional combination of `android`, `ios`, `macos`, `api`, `mcp`, `cli`, `typescript-sdk`, `claude-plugin`, and `codex-plugin`. Selecting `cli` or `typescript-sdk` also enables the REST API. Selecting `claude-plugin` or `codex-plugin` automatically enables `mcp`, even if `mcp` is omitted. A merge to main deploys the backend and delivers updates for the selected apps and plugins. API, MCP, CLI and SDK have no separate deployment jobs.
 - Choose `authentication` to enable app sign-in. Choose `payments` alongside `authentication` to enable account billing. Set `features` to `[]` to disable both. Payments also need the provider configuration below.
-- Commit and deploy a configuration change to enable or disable a selection. Connected clients receive the updated feature settings. Deploy App always requires the Convex deployment key. With an empty platform list, it deploys the backend to turn off the previously published endpoints and skips every client build. Existing accounts, billing records, API keys, and installers are retained.
+- Commit and deploy a configuration change to enable or disable optional platforms or features. Connected clients receive the updated feature settings. Deploy App always requires the Convex deployment key. Existing accounts, billing records, API keys, and installers are retained.
 
 When upgrading a draft configuration that listed only `api` and `mcp`, add the client platforms you were shipping and list your enabled features explicitly. An app already using Autumn should include both `authentication` and `payments`.
 
@@ -68,9 +68,18 @@ The snapshot includes both SDKs. On a fresh restore, the commands above wait for
 
 Build the web app with `bun run build` from `apps/apps`. From `packages/backend`, run `bun run static-hosting upload --dist ../../apps/apps/dist` and open the HTTP actions origin. The web app and auth endpoints share that origin so the browser can use an HttpOnly cookie. Keep the generated `/.exact/auth/callback` and its script in the upload.
 
-### Project skills
+### Project skills and agent plugins
 
 Add a `SKILL.md` in `.agents/skills/<name>/` for Codex or `.claude/skills/<name>/` for Claude Code. Give it a `name`, a `description`, and the instructions for the agent to follow. To use it with both agents, put a copy in each folder.
+
+Select `claude-plugin`, `codex-plugin`, or both in [disposabl.json](disposabl.json) to package your app's MCP server and skills as installable Claude Code and Codex plugins. Selecting either plugin platform enables `mcp` automatically.
+
+- **Local generation**: `bun run generate:platforms` (from `packages/backend`) or `bun packages/disposabl-kit/server/plugins-build.mjs` builds and validates `.claude-plugin/marketplace.json`, `.agents/plugins/marketplace.json`, `plugins/claude-code/<slug>/`, and `plugins/codex/<slug>/`. Customize metadata optionally in `packages/plugins/plugin.json`.
+- **Automatic updates in CI**: On pushes to `main`, `.github/workflows/deploy.yml` rebuilds and validates the enabled plugins against the deployed MCP origin, bumps the patch version whenever plugin content changes, pushes the updated marketplace to the repository's `plugins` branch, and publishes downloadable archives on a `plugins-v<version>` GitHub Release.
+- **Installing and updating**:
+  - Claude Code: `claude plugin marketplace add https://github.com/<owner>/<repo>.git#plugins` then `claude plugin install <slug>@<slug>` (update with `claude plugin marketplace update <slug> && claude plugin update <slug>@<slug>`).
+  - Codex: `codex plugin marketplace add <owner>/<repo> --ref plugins` then `codex plugin add <slug>@<slug>` (update with `codex plugin marketplace upgrade <slug> && codex plugin add <slug>@<slug>`).
+- **Submitting to Codex / Claude Code teams**: Trigger `.github/workflows/submit-plugins.yml` from GitHub Actions (`dry_run=true` by default to generate validated submission patches and bundles). For Codex (`openai/plugins`), run with `dry_run=false` and a `SUBMISSION_GITHUB_TOKEN` secret to automatically fork and open/update a PR. For Claude Code, upload the generated `claude-directory-submission.json` metadata and archive at `https://claude.ai/directory/manage` (or pass `claude_marketplace_repo` to open a PR against a custom marketplace).
 
 ### Authentication
 

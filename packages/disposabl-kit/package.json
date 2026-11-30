@@ -5,6 +5,7 @@
   "exports": {
     ".": "./server/functions.ts",
     "./platforms.ts": "./server/platform.ts",
+    "./plugins.mjs": "./server/plugins-build.mjs",
     "./auth.ts": "./server/auth.ts",
     "./auth-config.ts": "./server/auth-config.ts",
     "./http.ts": "./server/http.ts",

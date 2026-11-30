@@ -30,6 +30,11 @@ test("only successful reports can attach the platform's expected URL", () => {
   expect(parseReport({ platform: "web", status: "building", url: "https://example.convex.site/" })).toBeNull();
   expect(parseReport({ platform: "web", status: "done", url: "https://example.convex.site.other.example/" })).toBeNull();
   expect(parseReport({ platform: "android", status: "done", url: "https://appdrop.app/d/abc?token=abc" })).toBeNull();
+  expect(parseReport({ platform: "claude-plugin", status: "done", url: "https://github.com/example/demo/tree/plugins/plugins/claude-code/demo" })?.url)
+    .toBe("https://github.com/example/demo/tree/plugins/plugins/claude-code/demo");
+  expect(parseReport({ platform: "codex-plugin", status: "done", url: "https://github.com/example/demo/tree/plugins/plugins/codex/demo" })?.url)
+    .toBe("https://github.com/example/demo/tree/plugins/plugins/codex/demo");
+  expect(parseReport({ platform: "claude-plugin", status: "done", url: "https://evil.example/tree/plugins/demo" })).toBeNull();
 });
 
 test("Disposabl can report its own pull request previews without granting relay access", () => {

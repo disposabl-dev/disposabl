@@ -4,6 +4,7 @@ import { readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { pathToFileURL } from "node:url";
 
 const defaultOrigin = "https://www.disposabl.dev";
 
@@ -112,6 +113,13 @@ export async function setup(directory, { appSlug, appName }, config, terminal, s
     config.apiOrigin = app.url;
   }
   await writeJson(join(directory, "disposabl.json"), config);
+  if (config.platforms?.some(name => name === "claude-plugin" || name === "codex-plugin") && config.apiOrigin) {
+    const { writePlugins } = await import(pathToFileURL(join(directory, "packages/disposabl-kit/server/plugins-build.mjs")).href);
+    const plugins = writePlugins(directory, { origin: config.apiOrigin, repository });
+    if (plugins.enabled) {
+      terminal.progress(`Generated plugin manifests (${[plugins.claudeEnabled && "claude-plugin", plugins.codexEnabled && "codex-plugin"].filter(Boolean).join(", ")}) v${plugins.version}.`);
+    }
+  }
   terminal.progress("App linked to " + repository + ". App slug saved in disposabl.json.");
   if (client.sandbox) {
     try {

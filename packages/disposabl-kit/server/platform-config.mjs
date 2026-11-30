@@ -1,5 +1,28 @@
-export const platforms = Object.freeze(["web", "android", "ios", "macos", "api", "mcp", "cli", "typescript-sdk"]);
+export const platforms = Object.freeze([
+  "web", "android", "ios", "macos", "api", "mcp", "cli", "typescript-sdk",
+  "claude-plugin", "codex-plugin",
+]);
+export const requiredPlatforms = Object.freeze(["web"]);
+export const pluginPlatforms = Object.freeze(["claude-plugin", "codex-plugin"]);
 export const features = Object.freeze(["authentication", "payments"]);
+
+/**
+ * Automatically include mandatory platforms:
+ * - Web is always enabled and cannot be unselected.
+ * - MCP is required for any plugin platform.
+ * @param {readonly string[]} selectedPlatforms
+ * @returns {string[]}
+ */
+export function normalizePlatforms(selectedPlatforms) {
+  const result = [...selectedPlatforms];
+  for (const required of requiredPlatforms) {
+    if (!result.includes(required)) result.unshift(required);
+  }
+  if (result.some(item => pluginPlatforms.includes(item)) && !result.includes("mcp")) {
+    result.push("mcp");
+  }
+  return result;
+}
 
 /**
  * @param {unknown} value
@@ -24,6 +47,7 @@ export function readProjectConfig(value) {
   }
   const app = /** @type {{platforms?: unknown, features?: unknown}} */ (value);
   const selected = selection(app.platforms, platforms, "platforms");
+  for (const required of requiredPlatforms) selected.add(required);
   const enabled = selection(app.features, features, "features");
   if (enabled.has("payments") && !enabled.has("authentication")) {
     throw new Error('In disposabl.json, payments requires authentication. Add "authentication" to "features" or remove "payments".');
