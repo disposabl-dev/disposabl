@@ -193,22 +193,3 @@ export const remove = internalMutation({
     return null;
   },
 });
-
-export const relinkRepository = internalMutation({
-  args: {
-    appSlug: v.string(),
-    githubOwner: v.string(),
-    githubRepoName: v.string(),
-    githubRepositoryId: v.number(),
-  },
-  returns: v.null(),
-  handler: async (ctx, { appSlug, githubOwner, githubRepoName, githubRepositoryId }) => {
-    const row = await findAppBySlug(ctx, appSlug);
-    if (!row) throw new ConvexError("App not found.");
-    const conflict = await ctx.db.query("apps")
-      .withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", githubRepositoryId)).first();
-    if (conflict && conflict._id !== row._id) throw new ConvexError("The GitHub repository is already linked to another app.");
-    await ctx.db.patch("apps", row._id, { githubOwner, githubRepoName, githubRepositoryId });
-    return null;
-  },
-});
