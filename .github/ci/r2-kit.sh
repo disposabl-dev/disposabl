@@ -129,9 +129,9 @@ fi
 
 # Wire web tools & hermesc into standard Exact cache paths (fast symlinks)
 mkdir -p "$HOME/.cache/exact" "$HOME/.cargo"
-# Ensure Apple SDK stub swift-sdk.json + SDKSettings.json exist for host/apple/toolchain.mjs crossSdk()
-mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk" \
-         "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk"
+# Ensure Apple SDK stub swift-sdk.json + SDKSettings.json + SystemVersion.plist exist for crossSdk()/distributionToolchain()
+mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/CoreServices" \
+         "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/System/Library/CoreServices"
 [[ -f "$KIT_DIR/apple/ios/swift-sdk.json" ]] || \
   printf '{"targetTriples":{"arm64-apple-ios":{"sdkRootPath":"Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk","swiftResourcesPath":"swift"}}}\n' > "$KIT_DIR/apple/ios/swift-sdk.json"
 [[ -f "$KIT_DIR/apple/macos/swift-sdk.json" ]] || \
@@ -140,6 +140,10 @@ mkdir -p "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDK
   printf '{"Version":"27.1"}\n' > "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/SDKSettings.json"
 [[ -f "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json" ]] || \
   printf '{"Version":"27.0"}\n' > "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/SDKSettings.json"
+[[ -f "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/CoreServices/SystemVersion.plist" ]] || \
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProductBuildVersion</key><string>24B75</string></dict></plist>\n' > "$KIT_DIR/apple/ios/Developer/Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS27.1.sdk/System/Library/CoreServices/SystemVersion.plist"
+[[ -f "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/System/Library/CoreServices/SystemVersion.plist" ]] || \
+  printf '<?xml version="1.0" encoding="UTF-8"?>\n<plist version="1.0"><dict><key>ProductBuildVersion</key><string>26A340</string></dict></plist>\n' > "$KIT_DIR/apple/macos/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX27.0.sdk/System/Library/CoreServices/SystemVersion.plist"
 # exact-js-bake records its build-time CARGO_MANIFEST_DIR and CARGO_HOME/hermes-lean-sys; bind-mount/symlink both so tsc and hermesc resolve cleanly
 if [[ ! -d /home/user/.local/share/exact-boat/sdk/node_modules ]]; then
   sudo mkdir -p /home/user/.local/share/exact-boat/sdk 2>/dev/null || true
