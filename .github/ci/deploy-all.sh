@@ -14,10 +14,18 @@ NATIVE_JSON=${NATIVE_JSON:-'[]'}
 PLUGINS_JSON=${PLUGINS_JSON:-'[]'}
 EVENT_NAME=${GITHUB_EVENT_NAME:?}
 
+mkdir -p "$RUNNER_TEMP/deploy-status"
+
 report_platform() {
   local plat=$1 url=${2:-} status=$3 mode=${4:-build}
   [[ "$EVENT_NAME" == push ]] || return 0
-  bun --no-env-file "$ci_dir/report-publish.mjs" "$plat" "$url" "$status" "$mode" || true
+  if [[ "$status" == done ]]; then
+    bun --no-env-file "$ci_dir/report-publish.mjs" "$plat" "$url" "$status" "$mode"
+    echo "done" > "$RUNNER_TEMP/deploy-status/$plat.reported"
+  else
+    bun --no-env-file "$ci_dir/report-publish.mjs" "$plat" "$url" "$status" "$mode" || true
+    [[ "$status" == error ]] && echo "error" > "$RUNNER_TEMP/deploy-status/$plat.reported"
+  fi
 }
 
 # Serialized Convex env setter so concurrent native jobs never contend on packages/backend
@@ -36,6 +44,37 @@ RUN_WEB=false
 if [[ "$EVENT_NAME" == push || "$WEB" == true ]]; then RUN_WEB=true; fi
 RUN_NATIVE=false
 if [[ "$EVENT_NAME" == push && ${#NATIVE_PLATFORMS[@]} -gt 0 ]]; then RUN_NATIVE=true; fi
+
+# Immediately report `building` for every enabled platform (in parallel with R2 kit pull)
+# and register an EXIT trap so no platform can ever remain stuck in `building` on any error.
+REPORTED_BUILDING=()
+pid_report_start=()
+if [[ "$EVENT_NAME" == push ]]; then
+  if [[ "$RUN_WEB" == true && "$WEB" == true ]]; then
+    REPORTED_BUILDING+=(web)
+    report_platform web '' building build &
+    pid_report_start+=("$!")
+  fi
+  if [[ "$RUN_NATIVE" == true ]]; then
+    for plat in "${NATIVE_PLATFORMS[@]}"; do
+      REPORTED_BUILDING+=("$plat")
+      report_platform "$plat" '' building build &
+      pid_report_start+=("$!")
+    done
+  fi
+fi
+
+finalize_unreported_errors() {
+  (( ${#REPORTED_BUILDING[@]} > 0 )) || return 0
+  for plat in "${REPORTED_BUILDING[@]}"; do
+    if [[ ! -f "$RUNNER_TEMP/deploy-status/$plat.reported" ]]; then
+      local site=""
+      [[ "$plat" == web ]] && site=$(cat "$RUNNER_TEMP/deploy-status/web.site" 2>/dev/null || true)
+      report_platform "$plat" "$site" error build
+    fi
+  done
+}
+trap finalize_unreported_errors EXIT
 
 # 1. Pull compact R2 kit + only the platform bases we actually need (ONCE for the whole runner, ~5-6s!)
 # In parallel, install appdrop@0.12.0 once into a dedicated dir so concurrent native publishes never race bunx cache.
@@ -69,6 +108,11 @@ if [[ -n "$pid_appdrop" ]]; then
   if wait "$pid_appdrop" && [[ -x "$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" ]]; then
     export EXACT_APPDROP_BIN="$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop"
   fi
+fi
+if (( ${#pid_report_start[@]} > 0 )); then
+  for rpid in "${pid_report_start[@]}"; do
+    wait "$rpid" || true
+  done
 fi
 
 # Helper: lazily fetch GitHub Releases fallback cache tags only if fast R2 path is disabled or refused
@@ -126,14 +170,12 @@ if [[ "$RUN_NATIVE" == true ]]; then
 fi
 
 # 3. Launch Web (Convex deploy + web-build + Convex static hosting) AND all enabled native repacks CONCURRENTLY!
-mkdir -p "$RUNNER_TEMP/deploy-status"
 pids=()
 names=()
 
 if [[ "$RUN_WEB" == true ]]; then
   (
     set -euo pipefail
-    [[ "$WEB" == true ]] && report_platform web '' building build
     WEB_OUT="$RUNNER_TEMP/web-outputs.env"
     : > "$WEB_OUT"
     rc=0
@@ -158,7 +200,6 @@ if [[ "$RUN_NATIVE" == true ]]; then
   for plat in "${NATIVE_PLATFORMS[@]}"; do
     (
       set -euo pipefail
-      report_platform "$plat" '' building build
       export PLATFORM="$plat"
       export CARGO_TARGET_DIR="$RUNNER_TEMP/target-$plat"
       export EXACT_SKIP_BEFORE_BUILD=1
