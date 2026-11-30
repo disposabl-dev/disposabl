@@ -23,7 +23,14 @@ export const removeArgs = { ...appRef.fields, confirm: v.literal(true) };
 
 export const publishPath = "/api/apps/publish";
 export const publishResultArgs = v.object({
-  platform: v.union(v.literal("web"), v.literal("android"), v.literal("ios"), v.literal("macos")),
+  platform: v.union(
+    v.literal("web"),
+    v.literal("android"),
+    v.literal("ios"),
+    v.literal("macos"),
+    v.literal("claude-plugin"),
+    v.literal("codex-plugin"),
+  ),
   commitSha: v.string(),
   status: v.optional(releaseStatus),
   mode: v.optional(releaseMode),

@@ -147,7 +147,8 @@ style NavigationButton
   appearance="none" padding="8px 10px" border-radius=10 min-height=40 box-sizing="border-box"
 
 fn platformLabel(platform: string): string = (
-  platform == "android" ? "Android" : platform == "ios" ? "iOS" : platform == "macos" ? "macOS" : t("build.web")
+  platform == "android" ? "Android" : platform == "ios" ? "iOS" : platform == "macos" ? "macOS" :
+  platform == "claude-plugin" ? "Claude Code" : platform == "codex-plugin" ? "Codex" : t("build.web")
 )
 
 fn platformIcon(platform: string): string = (
