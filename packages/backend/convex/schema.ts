@@ -20,8 +20,8 @@ const previewPlatforms = v.object({
   android: optionalResult,
   ios: optionalResult,
   macos: optionalResult,
-  "claude-plugin": optionalResult,
-  "codex-plugin": optionalResult,
+  claudePlugin: optionalResult,
+  codexPlugin: optionalResult,
 });
 
 const appPlatforms = v.union(

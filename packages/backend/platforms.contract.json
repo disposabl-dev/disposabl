@@ -644,7 +644,7 @@
                     ],
                     "type": "object"
                   },
-                  "claude-plugin": {
+                  "claudePlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -756,7 +756,7 @@
                     ],
                     "type": "object"
                   },
-                  "codex-plugin": {
+                  "codexPlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -1217,7 +1217,7 @@
                     ],
                     "type": "object"
                   },
-                  "claude-plugin": {
+                  "claudePlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -1329,7 +1329,7 @@
                     ],
                     "type": "object"
                   },
-                  "codex-plugin": {
+                  "codexPlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -1854,7 +1854,7 @@
                         ],
                         "type": "object"
                       },
-                      "claude-plugin": {
+                      "claudePlugin": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -1966,7 +1966,7 @@
                         ],
                         "type": "object"
                       },
-                      "codex-plugin": {
+                      "codexPlugin": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -2427,7 +2427,7 @@
                         ],
                         "type": "object"
                       },
-                      "claude-plugin": {
+                      "claudePlugin": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -2539,7 +2539,7 @@
                         ],
                         "type": "object"
                       },
-                      "codex-plugin": {
+                      "codexPlugin": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -3115,7 +3115,7 @@
                           ],
                           "type": "object"
                         },
-                        "claude-plugin": {
+                        "claudePlugin": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -3227,7 +3227,7 @@
                           ],
                           "type": "object"
                         },
-                        "codex-plugin": {
+                        "codexPlugin": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -3688,7 +3688,7 @@
                           ],
                           "type": "object"
                         },
-                        "claude-plugin": {
+                        "claudePlugin": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -3800,7 +3800,7 @@
                           ],
                           "type": "object"
                         },
-                        "codex-plugin": {
+                        "codexPlugin": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -4609,7 +4609,7 @@
                 ],
                 "type": "object"
               },
-              "claude-plugin": {
+              "claudePlugin": {
                 "additionalProperties": false,
                 "properties": {
                   "commitSha": {
@@ -4665,7 +4665,7 @@
                 ],
                 "type": "object"
               },
-              "codex-plugin": {
+              "codexPlugin": {
                 "additionalProperties": false,
                 "properties": {
                   "commitSha": {
@@ -5121,7 +5121,7 @@
                     ],
                     "type": "object"
                   },
-                  "claude-plugin": {
+                  "claudePlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -5177,7 +5177,7 @@
                     ],
                     "type": "object"
                   },
-                  "codex-plugin": {
+                  "codexPlugin": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -5694,7 +5694,7 @@
                       ],
                       "type": "object"
                     },
-                    "claude-plugin": {
+                    "claudePlugin": {
                       "additionalProperties": false,
                       "properties": {
                         "commitSha": {
@@ -5750,7 +5750,7 @@
                       ],
                       "type": "object"
                     },
-                    "codex-plugin": {
+                    "codexPlugin": {
                       "additionalProperties": false,
                       "properties": {
                         "commitSha": {

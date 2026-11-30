@@ -4,10 +4,13 @@ import { callPlatform } from './auth';
 type PlatformResult = { status: string; mode?: string; url?: string };
 const platforms = ['web', 'android', 'ios', 'macos', 'claude-plugin', 'codex-plugin'] as const;
 type Platform = typeof platforms[number];
+type StoredPlatform = 'web' | 'android' | 'ios' | 'macos' | 'claudePlugin' | 'codexPlugin';
+const storedKey = (platform: Platform): StoredPlatform =>
+  platform === 'claude-plugin' ? 'claudePlugin' : platform === 'codex-plugin' ? 'codexPlugin' : platform;
 type App = {
   appSlug: string;
   appName: string;
-  prod: Partial<Record<Platform, PlatformResult>> | null;
+  prod: Partial<Record<StoredPlatform, PlatformResult>> | null;
 };
 type Page<T> = { page: T[]; continueCursor: string; isDone: boolean };
 type AgentMessage = { id: string; role: string; text: string; order: number; stepOrder: number; status: string };
@@ -73,7 +76,7 @@ export const workspaceSources = {
       ? await callPlatform<App | null>('apps/internal:get', { appSlug: linkedSlug }, store) : null);
     const builds: Result<'loadWorkspace'>['builds'] = [];
     for (const platform of platforms) {
-      const build = app?.prod?.[platform];
+      const build = app?.prod?.[storedKey(platform)];
       const kind = platform === 'web' ? 'web' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
       if (build) builds.push({ platform, status: build.status, mode: build.mode ?? '', url: safeUrl(build.url, kind) });
     }

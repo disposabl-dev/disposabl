@@ -8,6 +8,10 @@ const serviceRepository = "disposabl-dev/disposabl";
 export const serviceRepositoryId = 1477432304;
 const reusableWorkflow = `disposabl-dev/create-disposabl-app/${workflow}@refs/heads/main`;
 const platforms = ["web", "api", "mcp", "android", "ios", "macos", "claude-plugin", "codex-plugin"] as const;
+export type ReportedPlatform = (typeof platforms)[number];
+export function platformField(platform: ReportedPlatform) {
+  return platform === "claude-plugin" ? "claudePlugin" : platform === "codex-plugin" ? "codexPlugin" : platform;
+}
 const statuses = ["building", "updating", "done", "error"] as const;
 export const releaseStatus = v.union(...statuses.map(status => v.literal(status)));
 export const releaseMode = v.union(v.literal("build"), v.literal("update"));

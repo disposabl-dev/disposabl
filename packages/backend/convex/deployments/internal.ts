@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
-import { acceptsRelease, recordResult, releaseRun, report } from "./validation";
+import { acceptsRelease, platformField, recordResult, releaseRun, report } from "./validation";
 import { findConnection } from "../connections/internal";
 
 export const relayTarget = internalQuery({
@@ -45,14 +45,15 @@ export const record = internalMutation({
     const previewSlug = `${app.slug}--${name}`;
     const preview = pullRequest ? await ctx.db.query("previews")
       .withIndex("by_previewSlug", q => q.eq("previewSlug", previewSlug)).unique() : null;
+    const field = platformField(platform);
     const platforms = pullRequest ? preview?.platforms : app.prod;
-    const previous = platforms?.[platform];
+    const previous = platforms?.[field];
     if (!acceptsRelease(previous, run)) return "ignored" as const;
     if (!pullRequest && url && (platform === "web" || platform === "api" || platform === "mcp") &&
         (!app.convexSiteUrl || new URL(url).origin !== new URL(app.convexSiteUrl).origin)) return "invalid_url" as const;
 
     const mode = status === "updating" || (previous?.run?.id === run.id && previous.mode === "update") ? "update" : "build";
-    const updated = { ...platforms, [platform]: { status, mode, commitSha, run, url: url ?? previous?.url } } as const;
+    const updated = { ...platforms, [field]: { status, mode, commitSha, run, url: url ?? previous?.url } } as const;
     if (preview) await ctx.db.patch("previews", preview._id, { platforms: updated });
     else if (pullRequest) await ctx.db.insert("previews", { appSlug: app.slug, previewName: name, previewSlug, platforms: updated });
     else await ctx.db.patch("apps", app._id, { prod: updated });
