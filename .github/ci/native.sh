@@ -217,7 +217,26 @@ PYCODE
       appdrop_args+=(--update "$url")
     fi
     # AppDrop returns management credentials in JSON, including on updates.
-    if ! env -u GH_TOKEN -u CONVEX_DEPLOY_KEY bunx --bun appdrop@0.12.0 "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
+    appdrop_cmd=(bunx --bun appdrop@0.12.0)
+    if [[ -n "${EXACT_APPDROP_BIN:-}" && -x "${EXACT_APPDROP_BIN}" ]]; then
+      appdrop_cmd=("${EXACT_APPDROP_BIN}")
+    fi
+    appdrop_ok=0
+    for attempt in 1 2; do
+      if env -u GH_TOKEN -u CONVEX_DEPLOY_KEY "${appdrop_cmd[@]}" "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
+        appdrop_ok=1
+        break
+      fi
+      (( attempt == 1 )) && sleep 3
+    done
+    if (( appdrop_ok == 0 )); then
+      if [[ -s "$private/log" ]]; then
+        if [[ -n "${APPDROP_MANAGE_KEY:-}" ]]; then
+          APPDROP_MANAGE_KEY="$APPDROP_MANAGE_KEY" python3 -c 'import os,sys; k=os.environ["APPDROP_MANAGE_KEY"]; sys.stderr.write(sys.stdin.read().replace(k,"***"))' < "$private/log"
+        else
+          cat "$private/log" >&2
+        fi
+      fi
       echo '::error::AppDrop upload failed'; exit 1
     fi
     published=$(jq -er "$url_filter" "$private/result.json")

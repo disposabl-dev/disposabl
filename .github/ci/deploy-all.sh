@@ -38,6 +38,17 @@ RUN_NATIVE=false
 if [[ "$EVENT_NAME" == push && ${#NATIVE_PLATFORMS[@]} -gt 0 ]]; then RUN_NATIVE=true; fi
 
 # 1. Pull compact R2 kit + only the platform bases we actually need (ONCE for the whole runner, ~5-6s!)
+# In parallel, install appdrop@0.12.0 once into a dedicated dir so concurrent native publishes never race bunx cache.
+pid_appdrop=""
+if [[ "$RUN_NATIVE" == true ]]; then
+  (
+    mkdir -p "$RUNNER_TEMP/appdrop-cli"
+    cd "$RUNNER_TEMP/appdrop-cli"
+    bun add --silent appdrop@0.12.0
+  ) >/dev/null 2>&1 &
+  pid_appdrop=$!
+fi
+
 KIT_READY=false
 if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]]; then
   targets=()
@@ -51,6 +62,12 @@ if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]]; then
     else
       echo "::notice::Fast R2 kit unavailable; falling back to setup.sh"
     fi
+  fi
+fi
+
+if [[ -n "$pid_appdrop" ]]; then
+  if wait "$pid_appdrop" && [[ -x "$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" ]]; then
+    export EXACT_APPDROP_BIN="$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop"
   fi
 fi
 
