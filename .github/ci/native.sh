@@ -120,19 +120,6 @@ PYCODE
     case "$platform" in
       android)
         : "${ANDROID_APK_SIGNING:?Missing the Android APK signing key}" "${ANDROID_HOME:?}"
-        if [[ -f modules/android/AppInstaller.kt && -f "$EXACT/host/android/app/src/main/AndroidManifest.xml" ]]; then
-          python3 - "$EXACT/host/android/app/src/main/AndroidManifest.xml" <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-s = p.read_text()
-perm = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
-if perm not in s:
-    marker = '<uses-permission android:name="android.permission.INTERNET" />'
-    if marker in s:
-        p.write_text(s.replace(marker, f"{marker}\n    {perm}", 1))
-PY
-        fi
         signing=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
         trap 'rm -rf "$signing"' EXIT
         export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST=production
@@ -156,38 +143,7 @@ PY
           echo "APK signing key mismatch. Expected $expected. Found ${actual:-no certificate}." >&2; exit 1;
         } ;;
       ios)
-        ios_extra=()
-        if [[ -f modules/apple/InstallPairing.swift ]]; then
-          ios_extra+=(--extensions none)
-          if [[ ! -d modules/apple/PairingEngine.xcframework && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
-            gh release download pairing-engine-v1 -p PairingEngine.xcframework.tar.gz -D "$RUNNER_TEMP" -R "$GITHUB_REPOSITORY" --clobber
-            tar -xzf "$RUNNER_TEMP/PairingEngine.xcframework.tar.gz" -C modules/apple
-            rm -f "$RUNNER_TEMP/PairingEngine.xcframework.tar.gz"
-          fi
-        fi
-        bun exact.mjs ios --device --release --unsigned --archive "$out/app.ipa" --json "${ios_extra[@]}" > "$out/build.json"
-        if [[ -f modules/apple/InstallPairing.swift ]]; then
-          python3 - "$out/app.ipa" <<'PY'
-import plistlib, re, sys, zipfile
-src = sys.argv[1]
-dst = src + ".tmp"
-with zipfile.ZipFile(src) as original, zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as output:
-    entries = original.infolist()
-    root, = (entry.filename for entry in entries if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", entry.filename))
-    for entry in entries:
-        data = original.read(entry)
-        if entry.filename == root:
-            info = plistlib.loads(data)
-            services = list(info.get("NSBonjourServices") or [])
-            if "_remotepairing-pairable-host._tcp" not in services:
-                services.append("_remotepairing-pairable-host._tcp")
-            info["NSBonjourServices"] = services
-            data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
-        output.writestr(entry, data)
-import os
-os.replace(dst, src)
-PY
-        fi
+        bun exact.mjs ios --device --release --unsigned --archive "$out/app.ipa" --json > "$out/build.json"
         unzip -tq "$out/app.ipa" >/dev/null
         unpacked=$(mktemp -d "$RUNNER_TEMP/ios-archive.XXXXXX")
         trap 'rm -rf -- "$unpacked"' EXIT
@@ -196,6 +152,11 @@ PY
         [[ ${#bundles[@]} == 1 && -d "${bundles[0]}" ]]
         apple_verify_bundle "${bundles[0]}" ios "$out" ;;
       macos)
+        if [[ -f macos/modules/DesktopIosInstaller.swift && ! -d macos/modules/DesktopSigningEngine.xcframework && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+          gh release download desktop-signing-engine-v1 -p DesktopSigningEngine.xcframework.tar.gz -D "$RUNNER_TEMP" -R "$GITHUB_REPOSITORY" --clobber
+          tar -xzf "$RUNNER_TEMP/DesktopSigningEngine.xcframework.tar.gz" -C macos/modules
+          rm -f "$RUNNER_TEMP/DesktopSigningEngine.xcframework.tar.gz"
+        fi
         EXACT_IDENTITY=- bun exact.mjs mac --release --json > "$out/build.json"
         bundle=$(jq -er '.path | select(endswith(".app"))' "$out/build.json")
         apple_verify_bundle "$bundle" macos "$out"
