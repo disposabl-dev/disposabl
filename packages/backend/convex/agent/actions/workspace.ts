@@ -41,26 +41,32 @@ const bootstrapR2Kit = (r2BaseUrl: string) => `set -eu
 KIT_DIR="${kitDir}"
 R2_BASE='${r2BaseUrl}'
 mkdir -p "$KIT_DIR" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
+export PATH="$HOME/.local/bin:$PATH"
 if [ ! -f "$KIT_DIR/.common-ready" ]; then
   if ! command -v zstd >/dev/null 2>&1; then
     sudo -n apt-get -qq update >/dev/null 2>&1 || true
-    sudo -n DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends zstd >/dev/null 2>&1
+    sudo -n DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends zstd >/dev/null 2>&1 || true
   fi
+  COMMON_PREFIX="$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
+  COMMON_BASE="$R2_BASE"
+  if [ -n "$COMMON_PREFIX" ]; then COMMON_BASE="$R2_BASE/$COMMON_PREFIX"; fi
   (
-    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"
-    touch "$KIT_DIR/.common-ready"
+    if curl -fsSL --retry 3 --connect-timeout 10 "$COMMON_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"; then
+      touch "$KIT_DIR/.common-ready"
+    fi
   ) &
   pid_common=$!
   (
     mkdir -p "$KIT_DIR/web-tools"
-    if curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
+    if curl -fsSL --retry 2 --connect-timeout 8 "$COMMON_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
       touch "$KIT_DIR/.web-tools-ready"
     fi
   ) &
   pid_web=$!
-  wait "$pid_common"
+  wait "$pid_common" || true
   wait "$pid_web" || true
 fi
+[ -f "$KIT_DIR/.common-ready" ] || exit 0
 mkdir -p "$HOME/work/_temp"
 ln -sfn "$KIT_DIR/sdk" "$HOME/work/_temp/exact-sdk"
 if [ ! -d /home/user/.local/share/exact-boat/sdk/node_modules ]; then
