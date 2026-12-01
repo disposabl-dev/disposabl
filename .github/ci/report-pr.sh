@@ -50,7 +50,7 @@ for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
   pids+=("$!")
 done
 
-for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || failed=1; done
 
 if [[ "$failed" == 1 ]]; then
   echo '::warning::One or more platform statuses could not be sent to Disposabl.'

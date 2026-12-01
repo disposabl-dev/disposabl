@@ -33,7 +33,7 @@ report_platform() {
 wait_for_start_reports() {
   local pid
   [[ -n "$pid_web_start" ]] && wait "$pid_web_start" || true
-  for pid in "${pids_native_start[@]}"; do
+  for pid in ${pids_native_start[@]+"${pids_native_start[@]}"}; do
     wait "$pid" || true
   done
   pid_web_start=""
@@ -42,7 +42,7 @@ wait_for_start_reports() {
 
 finalize_unreported_errors() {
   wait_for_start_reports
-  for plat in web "${NATIVE_PLATFORMS[@]}"; do
+  for plat in web ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     [[ -f "$STATUS_DIR/$plat.reported" ]] && continue
     local mode="" site=""
     if [[ -f "$STATUS_DIR/$plat-plan.out" && "$(kv mode "$STATUS_DIR/$plat-plan.out")" == update ]]; then
@@ -70,17 +70,25 @@ load_env() {
 }
 
 publish_and_seed() {
-  local plat=$1 upper url label
+  local plat=$1 upper url label pid_env="" pid_seed="" rc_env=0 rc_seed=0
   bash "$ci_dir/native.sh" publish "$plat"
-  upper=$(tr '[:lower:]' '[:upper:]' <<< "$plat")
-  (source "$ci_dir/convex-env.sh" && convex_env set "EXACT_INSTALL_$upper" < "$RUNNER_TEMP/installer-$plat.json")
   url=$(jq -er .url "$RUNNER_TEMP/installer-$plat.json")
   printf '%s\n' "$url" > "$STATUS_DIR/$plat.url"
   label="$plat"; if [[ "$IS_PR" == true ]]; then label="$plat (PR #$PR_NUMBER)"; fi
   printf '[Install %s](%s)\n' "$label" "$url" >> "$STATUS_DIR/summary-$plat.md"
+  upper=$(tr '[:lower:]' '[:upper:]' <<< "$plat")
+  (source "$ci_dir/convex-env.sh" && convex_env set "EXACT_INSTALL_$upper" < "$RUNNER_TEMP/installer-$plat.json") &
+  pid_env=$!
   if [[ "$IS_PR" != true && "$plat" != windows ]]; then
-    bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat"
+    bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat" &
+    pid_seed=$!
   fi
+  wait "$pid_env" || rc_env=$?
+  if [[ -n "$pid_seed" ]]; then
+    wait "$pid_seed" || rc_seed=$?
+  fi
+  if (( rc_env != 0 )); then return "$rc_env"; fi
+  if (( rc_seed != 0 )); then return "$rc_seed"; fi
 }
 
 prepare_pr_manifest() {
@@ -136,7 +144,7 @@ RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFOR
 
 # 1. Pull compact R2 kit + backend deps/Convex origins + appdrop CLI + building notice ALL IN PARALLEL (~5s)
 pid_appdrop="" pid_pr_start="" pid_be_origins="" ORIGINS_ENV=""
-if [[ "$RUN_NATIVE" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -Eqx 'android|ios|macos'; then
+if [[ "$RUN_NATIVE" == true ]] && printf '%s\n' ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"} | grep -Eqx 'android|ios|macos'; then
   (mkdir -p "$RUNNER_TEMP/appdrop-cli" && cd "$RUNNER_TEMP/appdrop-cli" && bun add --silent appdrop@0.12.0) >/dev/null 2>&1 &
   pid_appdrop=$!
 fi
@@ -149,7 +157,7 @@ elif [[ "$IS_PR" == true && "${REPORT_PR:-false}" == true && -n "${REPORT_ORIGIN
   pid_pr_start=$!
 fi
 if [[ "$EVENT_NAME" == push && "$RUN_NATIVE" == true ]]; then
-  for plat in "${NATIVE_PLATFORMS[@]}"; do
+  for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     echo "build" > "$STATUS_DIR/$plat.started"
     report_platform "$plat" '' building build &
     pids_native_start+=("$!")
@@ -158,7 +166,7 @@ fi
 if [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ( "$RUN_WEB" == true || "$RUN_NATIVE" == true ) ]]; then
   if [[ "$RUN_NATIVE" == true ]]; then
     ORIGINS_ENV=$(mktemp "$RUNNER_TEMP/origins.XXXXXX"); chmod 600 "$ORIGINS_ENV"
-    (cd "$root/packages/backend" && bun install --frozen-lockfile --silent && GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins) &
+    (cd "$root/packages/backend" && bun install --frozen-lockfile --silent && EXACT_BACKEND_DEPS_READY=1 GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins) &
     pid_be_origins=$!
   else
     (cd "$root/packages/backend" && bun install --frozen-lockfile --silent) &
@@ -170,7 +178,7 @@ KIT_READY=false
 if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]]; then
   targets=()
   [[ "$WEB" == true ]] && targets+=(web)
-  [[ "$RUN_NATIVE" == true ]] && targets+=("${NATIVE_PLATFORMS[@]}")
+  [[ "$RUN_NATIVE" == true ]] && targets+=(${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"})
   if (( ${#targets[@]} > 0 )); then
     if bash "$ci_dir/r2-kit.sh" "$(IFS=,; echo "${targets[*]}")"; then
       source "${RUNNER_TEMP}/exact-r2-kit/env.sh"
@@ -208,8 +216,14 @@ if [[ "$WEB" == true || "$RUN_NATIVE" == true ]]; then
   [[ -n "${EXACT:-}" ]] && { mkdir -p "$root/apps/apps/.exact"; ln -sfn "$EXACT" "$root/apps/apps/.exact/checkout"; }
   (cd "$root/apps/apps" && bun install --frozen-lockfile --silent) & pid_app=$!
 fi
-[[ -n "$pid_be_origins" ]] && wait "$pid_be_origins"
-[[ -n "$pid_app" ]] && wait "$pid_app"
+if [[ -n "$pid_be_origins" ]]; then
+  wait "$pid_be_origins"
+  export EXACT_BACKEND_DEPS_READY=1
+fi
+if [[ -n "$pid_app" ]]; then
+  wait "$pid_app"
+  export EXACT_APP_DEPS_READY=1
+fi
 
 if [[ "$RUN_NATIVE" == true ]]; then
   if [[ -n "$ORIGINS_ENV" && -f "$ORIGINS_ENV" ]]; then
@@ -217,11 +231,11 @@ if [[ "$RUN_NATIVE" == true ]]; then
     rm -f "$ORIGINS_ENV"
   fi
   if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT; fi
-  if [[ "$IS_PR" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -qx android; then
+  if [[ "$IS_PR" == true ]] && printf '%s\n' ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"} | grep -qx android; then
     ensure_pr_android_signing
   fi
   # Patch Apple SDK compatibility & generated Swift batch once upfront so parallel iOS/macOS subshells never race
-  if [[ " ${NATIVE_PLATFORMS[*]} " == *" ios "* || " ${NATIVE_PLATFORMS[*]} " == *" macos "* ]]; then
+  if [[ " ${NATIVE_PLATFORMS[*]:-} " == *" ios "* || " ${NATIVE_PLATFORMS[*]:-} " == *" macos "* ]]; then
     python3 "$ci_dir/apple-linux-compat.py" "$EXACT" ios
     python3 "$ci_dir/apple-linux-compat.py" "$EXACT" macos
     [[ -f "$EXACT/kernel/build/apple-batch.mjs" ]] && bun --no-env-file "$EXACT/kernel/build/apple-batch.mjs"
@@ -254,7 +268,7 @@ if [[ "$RUN_WEB" == true ]]; then
 fi
 
 if [[ "$RUN_NATIVE" == true ]]; then
-  for plat in "${NATIVE_PLATFORMS[@]}"; do
+  for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     wt="$RUNNER_TEMP/wt-$plat"
     git worktree add --quiet --detach "$wt" HEAD
     ln -sfn "$root/apps/apps/node_modules" "$wt/apps/apps/node_modules"
@@ -329,18 +343,20 @@ if [[ "$RUN_NATIVE" == true ]]; then
 fi
 
 overall_rc=0
-for i in "${!pids[@]}"; do
-  name=${names[$i]}; rc=0
-  wait "${pids[$i]}" || rc=$?
-  echo "::group::Platform: $name (exit $rc)"
-  cat "$STATUS_DIR/$name.log" || true
-  echo "::endgroup::"
-  if (( rc != 0 )); then overall_rc=1; fi
-done
+if (( ${#pids[@]} > 0 )); then
+  for i in "${!pids[@]}"; do
+    name=${names[$i]}; rc=0
+    wait "${pids[$i]}" || rc=$?
+    echo "::group::Platform: $name (exit $rc)"
+    cat "$STATUS_DIR/$name.log" || true
+    echo "::endgroup::"
+    if (( rc != 0 )); then overall_rc=1; fi
+  done
+fi
 
 # 4. Sequential full-build fallback ONLY for native platforms that exited 3 (custom Rust/Swift/Kotlin/GPU/Widgets)
 if [[ "$RUN_NATIVE" == true ]]; then
-  for plat in "${NATIVE_PLATFORMS[@]}"; do
+  for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     [[ "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || true)" == fallback ]] || continue
     echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
     echo "::group::Fallback full build: $plat"
@@ -386,7 +402,7 @@ fi
 for f in "$STATUS_DIR"/summary-*.md; do if [[ -f "$f" ]]; then cat "$f" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi; done
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
   native_results='{}'
-  for plat in "${NATIVE_PLATFORMS[@]}"; do
+  for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     native_results=$(jq -cn --argjson acc "$native_results" --arg p "$plat" \
       --arg r "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || echo skipped)" \
       --arg u "$(cat "$STATUS_DIR/$plat.url" 2>/dev/null || true)" \

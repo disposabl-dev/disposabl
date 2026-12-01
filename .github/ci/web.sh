@@ -50,7 +50,7 @@ origins() {
 }
 if [[ ${1:-} == origins ]]; then
   cd packages/backend
-  bun install --frozen-lockfile --silent
+  [[ "${EXACT_BACKEND_DEPS_READY:-0}" == 1 ]] || bun install --frozen-lockfile --silent
   if [[ -n "${PR_NUMBER:-}" && -n "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
     claim_preview
     printf 'CONVEX_SELF_HOSTED_URL=%s\nCONVEX_SELF_HOSTED_ADMIN_KEY=%s\n' "$CONVEX_SELF_HOSTED_URL" "$CONVEX_SELF_HOSTED_ADMIN_KEY" >> "$GITHUB_ENV"
@@ -61,21 +61,21 @@ if [[ ${1:-} == origins ]]; then
 fi
 : "${WEB:?Set WEB to true or false}"
 [[ "$WEB" == true || "$WEB" == false ]] || { echo 'Invalid WEB value' >&2; exit 1; }
+if [[ "${PREVIEW_BUILD_ONLY:-false}" != true && -z "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_SELF_HOSTED_URL:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
+  exec bun --no-env-file "$ci_dir/convex-relay.mjs" run bash "$ci_dir/web.sh"
+fi
 if [[ "$WEB" == true ]]; then
   : "${EXACT:?Run setup.sh web first}"
   mkdir -p apps/apps/.exact
   ln -sfn "$EXACT" apps/apps/.exact/checkout
-  (cd apps/apps && bun install --frozen-lockfile)
+  [[ "${EXACT_APP_DEPS_READY:-0}" == 1 ]] || (cd apps/apps && bun install --frozen-lockfile)
 fi
 if [[ "${PREVIEW_BUILD_ONLY:-false}" == true ]]; then
   [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] || { echo 'Build-only mode requires a PR' >&2; exit 1; }
   url=https://example.convex.cloud site=https://example.convex.site
 else
-  if [[ -z "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_SELF_HOSTED_URL:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
-    exec bun --no-env-file "$ci_dir/convex-relay.mjs" run bash "$ci_dir/web.sh"
-  fi
   cd "$root/packages/backend"
-  bun install --frozen-lockfile --silent
+  [[ "${EXACT_BACKEND_DEPS_READY:-0}" == 1 ]] || bun install --frozen-lockfile --silent
   bun run generate:platforms
   upload_mode=--prod
   if [[ -n "${PR_NUMBER:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
@@ -85,6 +85,15 @@ else
   [[ -z "${CONVEX_RELAY_CLOUD:-}" ]] || upload_mode=--no-prod
   pid_web_build=""
   pre_origin="${CONVEX_ORIGIN:-}" pre_site="${CONVEX_SITE_ORIGIN:-}"
+  if [[ -z "$pre_origin" || -z "$pre_site" ]]; then
+    if [[ -n "${CONVEX_RELAY_CLOUD:-}" && -n "${CONVEX_RELAY_SITE:-}" ]]; then
+      pre_origin="wss://${CONVEX_RELAY_CLOUD#https://}"
+      pre_site="${public_site:-$CONVEX_RELAY_SITE}"
+    elif [[ -n "${CONVEX_SELF_HOSTED_URL:-}" && "${CONVEX_SELF_HOSTED_URL}" == https://*.convex.cloud ]]; then
+      pre_origin="wss://${CONVEX_SELF_HOSTED_URL#https://}"
+      pre_site="${public_site:-${CONVEX_SELF_HOSTED_URL%.cloud}.site}"
+    fi
+  fi
   if [[ "$WEB" == true && -n "$pre_origin" && -n "$pre_site" ]]; then
     (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$pre_origin" CONVEX_SITE_ORIGIN="$pre_site" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json) &
     pid_web_build=$!

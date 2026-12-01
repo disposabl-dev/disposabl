@@ -270,14 +270,14 @@ PYCODE
       fi
       if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
         gh release upload "$tag" "$file" --clobber -R "$GITHUB_REPOSITORY"
-        gh release edit "$tag" --title "$title" --notes "$notes" "${release_flags[@]}" -R "$GITHUB_REPOSITORY"
+        gh release edit "$tag" --title "$title" --notes "$notes" ${release_flags[@]+"${release_flags[@]}"} -R "$GITHUB_REPOSITORY"
       else
         gh release create "$tag" "$file" \
           -R "$GITHUB_REPOSITORY" \
           --target "$GITHUB_SHA" \
           --title "$title" \
           --notes "$notes" \
-          "${release_flags[@]}"
+          ${release_flags[@]+"${release_flags[@]}"}
       fi
       published="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${asset_name}"
       jq -cn --arg url "$published" '{url: $url}' > "$installer"
