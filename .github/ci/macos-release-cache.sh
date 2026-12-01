@@ -85,11 +85,21 @@ r2_upload() {
 case "$PHASE" in
   restore)
     ensure_tool zstd
-    remote_ref=$(curl -fsSL --max-time 8 "${R2_BASE}/macos-cache-${PLATFORM}.ref" 2>/dev/null | tr -d '[:space:]' || true)
+    slot="macos-cache-${PLATFORM}"
+    ptr=$(curl -fsSL --max-time 8 "${R2_BASE}/current/${slot}.json" 2>/dev/null || true)
+    prefix=$(jq -r '.prefix // empty' <<< "$ptr" 2>/dev/null || true)
+    remote_ref=$(jq -r '.ref // empty' <<< "$ptr" 2>/dev/null || true)
+    if [[ -n "$prefix" ]]; then
+      cache_url="${R2_BASE}/${prefix}/${slot}.tar.zst"
+      [[ -n "$remote_ref" && "$remote_ref" != "legacy" ]] || remote_ref=$(curl -fsSL --max-time 8 "${R2_BASE}/${prefix}/${slot}.ref" 2>/dev/null | tr -d '[:space:]' || true)
+    else
+      cache_url="${R2_BASE}/${slot}.tar.zst"
+      remote_ref=$(curl -fsSL --max-time 8 "${R2_BASE}/${slot}.ref" 2>/dev/null | tr -d '[:space:]' || true)
+    fi
     if [[ "$remote_ref" == "$EXACT_REF" ]]; then
       echo "Restoring warm macOS ${PLATFORM} release cache from R2 (ref ${EXACT_REF:0:10})..."
       t0=$(date +%s)
-      curl -fsSL --retry 3 --connect-timeout 10 "${R2_BASE}/macos-cache-${PLATFORM}.tar.zst" | zstd -dc | tar -xf - -C "$HOME"
+      curl -fsSL --retry 3 --connect-timeout 10 "$cache_url" | zstd -dc | tar -xf - -C "$HOME"
       echo "Restored macOS ${PLATFORM} R2 cache in $(( $(date +%s) - t0 ))s"
     else
       echo "::notice::No matching R2 macOS ${PLATFORM} cache for ${EXACT_REF:0:10} (found: ${remote_ref:-none}); building cold."
@@ -145,10 +155,17 @@ case "$PHASE" in
       --exclude='*exactcacheseed*' --exclude='*exact-cache-seed*' --exclude='bake-*' \
       "${paths[@]}" | zstd -T0 -3 -o "$archive"
 
-    echo "Uploading macOS ${PLATFORM} release cache ($(du -h "$archive" | cut -f1)) to R2..."
-    r2_upload "$archive" "macos-cache-${PLATFORM}.tar.zst"
+    slot="macos-cache-${PLATFORM}"
+    ver="$(date -u +%Y%m%d%H%M%S)-${EXACT_REF:0:10}"
+    ver_prefix="versions/${slot}/${ver}"
+    echo "Uploading macOS ${PLATFORM} release cache ($(du -h "$archive" | cut -f1)) to R2 (${ver_prefix})..."
+    r2_upload "$archive" "${ver_prefix}/${slot}.tar.zst"
     printf '%s\n' "$EXACT_REF" > "$work/ref.txt"
-    r2_upload "$work/ref.txt" "macos-cache-${PLATFORM}.ref"
+    r2_upload "$work/ref.txt" "${ver_prefix}/${slot}.ref"
+    jq -n --arg slot "$slot" --arg ver "$ver" --arg ref "$EXACT_REF" --arg prefix "$ver_prefix" \
+      '{slot: $slot, version: $ver, ref: $ref, prefix: $prefix}' > "$work/current.json"
+    r2_upload "$work/current.json" "current/${slot}.json"
+    bash "$ci_dir/r2-prune.sh" slot "$slot" "${R2_KEEP_VERSIONS:-2}"
     echo "Published macOS ${PLATFORM} R2 release cache for ${EXACT_REF:0:10}" ;;
 
   *)

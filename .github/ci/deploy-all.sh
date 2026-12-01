@@ -30,14 +30,25 @@ report_platform() {
   return 0
 }
 
+wait_for_start_reports() {
+  local pid
+  [[ -n "$pid_web_start" ]] && wait "$pid_web_start" || true
+  for pid in "${pids_native_start[@]}"; do
+    wait "$pid" || true
+  done
+  pid_web_start=""
+  pids_native_start=()
+}
+
 finalize_unreported_errors() {
+  wait_for_start_reports
   for plat in web "${NATIVE_PLATFORMS[@]}"; do
     [[ -f "$STATUS_DIR/$plat.reported" ]] && continue
     local mode="" site=""
-    if [[ -f "$STATUS_DIR/$plat.started" ]]; then
-      mode=$(cat "$STATUS_DIR/$plat.started" 2>/dev/null || echo build)
-    elif [[ -f "$STATUS_DIR/$plat-plan.out" && "$(kv mode "$STATUS_DIR/$plat-plan.out")" == update ]]; then
+    if [[ -f "$STATUS_DIR/$plat-plan.out" && "$(kv mode "$STATUS_DIR/$plat-plan.out")" == update ]]; then
       mode=update
+    elif [[ -f "$STATUS_DIR/$plat.started" ]]; then
+      mode=$(cat "$STATUS_DIR/$plat.started" 2>/dev/null || echo build)
     fi
     [[ -n "$mode" ]] || continue
     [[ "$plat" == web ]] && site=$(cat "$STATUS_DIR/web.site" 2>/dev/null || true)
@@ -45,6 +56,7 @@ finalize_unreported_errors() {
   done
 }
 NATIVE_PLATFORMS=()
+pid_web_start="" pids_native_start=()
 trap finalize_unreported_errors EXIT
 
 kv() { awk -F= -v k="$1" '$1==k {print substr($0, length(k)+2)}' "$2" | tail -n 1 || true; }
@@ -123,7 +135,7 @@ RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == tr
 RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
 
 # 1. Pull compact R2 kit + backend deps/Convex origins + appdrop CLI + building notice ALL IN PARALLEL (~5s)
-pid_appdrop="" pid_web_start="" pid_pr_start="" pid_be_origins="" ORIGINS_ENV=""
+pid_appdrop="" pid_pr_start="" pid_be_origins="" ORIGINS_ENV=""
 if [[ "$RUN_NATIVE" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -Eqx 'android|ios|macos'; then
   (mkdir -p "$RUNNER_TEMP/appdrop-cli" && cd "$RUNNER_TEMP/appdrop-cli" && bun add --silent appdrop@0.12.0) >/dev/null 2>&1 &
   pid_appdrop=$!
@@ -135,6 +147,13 @@ if [[ "$EVENT_NAME" == push && "$RUN_WEB" == true && "$WEB" == true ]]; then
 elif [[ "$IS_PR" == true && "${REPORT_PR:-false}" == true && -n "${REPORT_ORIGIN:-}" ]]; then
   NATIVE_PLATFORMS="$NATIVE_JSON" bash "$ci_dir/report-pr.sh" >/dev/null 2>&1 &
   pid_pr_start=$!
+fi
+if [[ "$EVENT_NAME" == push && "$RUN_NATIVE" == true ]]; then
+  for plat in "${NATIVE_PLATFORMS[@]}"; do
+    echo "build" > "$STATUS_DIR/$plat.started"
+    report_platform "$plat" '' building build &
+    pids_native_start+=("$!")
+  done
 fi
 if [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ( "$RUN_WEB" == true || "$RUN_NATIVE" == true ) ]]; then
   if [[ "$RUN_NATIVE" == true ]]; then
@@ -163,7 +182,7 @@ if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]]; then
 fi
 [[ -n "$pid_appdrop" ]] && wait "$pid_appdrop" && [[ -x "$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" ]] && \
   export EXACT_APPDROP_BIN="$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" || true
-[[ -n "$pid_web_start" ]] && wait "$pid_web_start" || true
+wait_for_start_reports
 [[ -n "$pid_pr_start" ]] && wait "$pid_pr_start" || true
 
 ensure_fallback_cache_meta() {
@@ -268,6 +287,8 @@ if [[ "$RUN_NATIVE" == true ]]; then
           if [[ "$mode" == update ]]; then
             echo "update" > "$STATUS_DIR/$plat.started"
             report_platform "$plat" '' done update
+          else
+            report_platform "$plat" '' done build
           fi
           echo "ok" > "$STATUS_DIR/$plat.result"
           exit 0
@@ -277,7 +298,6 @@ if [[ "$RUN_NATIVE" == true ]]; then
 
       # Step B: Native build needed -> run fast R2 repack
       echo "build" > "$STATUS_DIR/$plat.started"
-      report_platform "$plat" '' building build
 
       if [[ "$KIT_READY" == true ]]; then
         rc=0

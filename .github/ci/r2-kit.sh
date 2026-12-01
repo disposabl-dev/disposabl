@@ -15,12 +15,30 @@ fetch_stream() {
   curl -fsSL --retry 3 --connect-timeout 10 "$url" -o "$dest"
 }
 
+# Resolve the immutable versioned base URL for a slot via current/<slot>.json (falling back to legacy flat paths).
+r2_slot_base() {
+  local slot=$1 legacy=${2:-} ptr prefix
+  ptr=$(curl -fsSL --max-time 5 "$R2_BASE/current/${slot}.json" 2>/dev/null || true)
+  prefix=$(jq -r '.prefix // empty' <<< "$ptr" 2>/dev/null || true)
+  if [[ -n "$prefix" ]]; then
+    echo "$R2_BASE/$prefix"
+  elif [[ -n "$legacy" ]]; then
+    echo "$R2_BASE/$legacy"
+  else
+    echo "$R2_BASE"
+  fi
+}
+
 pids=()
 
-# 1. Common repack kit (SDK scripts + node_modules + exact-js-bake + exact-bake + web tools + hermesc + rcodesign + Apple SDK stubs)
+# 1. Common repack kit + prebuilt web tools (share the same `common` version pointer)
+if [[ ! -f "$KIT_DIR/.common-ready" || ! -f "$KIT_DIR/.web-tools-ready" ]]; then
+  COMMON_BASE=$(r2_slot_base common)
+fi
+
 if [[ ! -f "$KIT_DIR/.common-ready" ]]; then
   (
-    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"
+    curl -fsSL --retry 3 --connect-timeout 10 "$COMMON_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"
     touch "$KIT_DIR/.common-ready"
   ) &
   pids+=("$!")
@@ -30,7 +48,7 @@ fi
 if [[ ! -f "$KIT_DIR/.web-tools-ready" ]]; then
   (
     mkdir -p "$KIT_DIR/web-tools"
-    if curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
+    if curl -fsSL --retry 2 --connect-timeout 8 "$COMMON_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
       touch "$KIT_DIR/.web-tools-ready"
     fi
   ) &
@@ -41,40 +59,48 @@ fi
 need() { [[ "$TARGET" == all || "$TARGET" == *"$1"* ]]; }
 
 if need android && [[ ! -s "$KIT_DIR/bases/android-repack-base.apk" ]]; then
-  fetch_stream "$R2_BASE/bases/android-repack-base.apk" "$KIT_DIR/bases/android-repack-base.apk" &
-  pids+=("$!")
-  fetch_stream "$R2_BASE/bases/base-AndroidManifest.xml" "$KIT_DIR/bases/base-AndroidManifest.xml" &
-  pids+=("$!")
-  (curl -fsSL --max-time 5 "$R2_BASE/bases/android-base-extensions.json" -o "$KIT_DIR/bases/android-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/android-base-extensions.json") &
+  (
+    base=$(r2_slot_base android bases)
+    fetch_stream "$base/android-repack-base.apk" "$KIT_DIR/bases/android-repack-base.apk" & p1=$!
+    fetch_stream "$base/base-AndroidManifest.xml" "$KIT_DIR/bases/base-AndroidManifest.xml" & p2=$!
+    (curl -fsSL --max-time 5 "$base/android-base-extensions.json" -o "$KIT_DIR/bases/android-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/android-base-extensions.json") & p3=$!
+    wait "$p1" "$p2" "$p3"
+  ) &
   pids+=("$!")
 fi
 
 if need ios && [[ ! -s "$KIT_DIR/bases/ios-repack-base.ipa" ]]; then
-  fetch_stream "$R2_BASE/bases/ios-repack-base.ipa" "$KIT_DIR/bases/ios-repack-base.ipa" &
-  pids+=("$!")
-  (curl -fsSL --max-time 5 "$R2_BASE/bases/ios-base-extensions.json" -o "$KIT_DIR/bases/ios-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/ios-base-extensions.json") &
+  (
+    base=$(r2_slot_base ios bases)
+    fetch_stream "$base/ios-repack-base.ipa" "$KIT_DIR/bases/ios-repack-base.ipa" & p1=$!
+    (curl -fsSL --max-time 5 "$base/ios-base-extensions.json" -o "$KIT_DIR/bases/ios-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/ios-base-extensions.json") & p2=$!
+    wait "$p1" "$p2"
+  ) &
   pids+=("$!")
 fi
 
 if need macos && [[ ! -d "$KIT_DIR/bases/TemplateBase.app" ]]; then
   (
-    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/macos-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
+    base=$(r2_slot_base macos bases)
+    (curl -fsSL --retry 3 --connect-timeout 10 "$base/macos-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases") & p1=$!
+    (curl -fsSL --max-time 5 "$base/macos-base-extensions.json" -o "$KIT_DIR/bases/macos-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/macos-base-extensions.json") & p2=$!
+    wait "$p1" "$p2"
   ) &
-  pids+=("$!")
-  (curl -fsSL --max-time 5 "$R2_BASE/bases/macos-base-extensions.json" -o "$KIT_DIR/bases/macos-base-extensions.json" 2>/dev/null || echo '[]' > "$KIT_DIR/bases/macos-base-extensions.json") &
   pids+=("$!")
 fi
 
 if need linux && [[ ! -x "$KIT_DIR/bases/linux-repack-base/TemplateBase-linux" ]]; then
   (
-    curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/bases/linux-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
+    base=$(r2_slot_base linux bases)
+    curl -fsSL --retry 2 --connect-timeout 8 "$base/linux-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
 
 if need windows && [[ ! -s "$KIT_DIR/bases/windows-repack-base/TemplateBase-windows.exe" ]]; then
   (
-    curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/bases/windows-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
+    base=$(r2_slot_base windows bases)
+    curl -fsSL --retry 2 --connect-timeout 8 "$base/windows-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
