@@ -90,7 +90,7 @@ async function main() {
     const packagesRs = existsSync(resolve(bakeOut, 'packages.rs')) ? readFileSync(resolve(bakeOut, 'packages.rs'), 'utf8') : '';
     const hatchesRs = existsSync(resolve(bakeOut, 'hatches.rs')) ? readFileSync(resolve(bakeOut, 'hatches.rs'), 'utf8') : '';
     const moduleRs = existsSync(resolve(bakeOut, 'module.rs')) ? readFileSync(resolve(bakeOut, 'module.rs'), 'utf8') : '';
-    if (packagesRs.includes('exact_painted::package') || packagesRs.includes('Entry')) {
+    if (packagesRs && !/vec!\[\s*\]/.test(packagesRs)) {
       refuse('native Windows @exact/* packages require a full Cargo build');
     }
     if (hatchesRs && !hatchesRs.includes('None')) refuse('custom Windows hatches require a full build');

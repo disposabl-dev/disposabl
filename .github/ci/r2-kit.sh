@@ -122,10 +122,10 @@ if old2 in s:
 # Avoid `{ ...app }` eagerly triggering the `app.rust` getter (which runs `cargo metadata` / `rustup` toolchain download during zero-Rust repack!)
 s = s.replace("{ ...app, id: app.id, widgetTV: false, widgetHost: false }", "Object.assign(Object.create(app), { id: app.id, widgetTV: false, widgetHost: false })")
 s = s.replace("{ ...app, id: baseId }", "Object.assign(Object.create(app), { id: baseId })")
-old_rcpt = "    const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });\n    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));"
-new_rcpt = "    if (process.env.EXACT_REPACK_FAST_RECEIPT === '1') {\n      writeFileSync(resolve(bundle, 'receipt.json'), JSON.stringify({ exact: 1, compatibilityId: compat.id, repackedFrom: baseCompat.id }) + '\\n');\n    } else {\n      const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });\n      writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));\n    }"
-if old_rcpt in s:
-    s = s.replace(old_rcpt, new_rcpt, 1)
+old_rcpt_pat = r"const written = receipt\([^\n]+\n\s*writeFileSync\(resolve\(bundle, 'receipt\.json'\),[^\n]+;"
+new_rcpt = "if (process.env.EXACT_REPACK_FAST_RECEIPT === '1') { writeFileSync(resolve(bundle, 'receipt.json'), JSON.stringify({ exact: 1, compatibilityId: compat.id, repackedFrom: baseCompat.id }) + '\\n'); } else { const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id }); writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written)); }"
+import re
+s = re.sub(old_rcpt_pat, lambda _m: new_rcpt, s, count=1)
 p.write_text(s)
 PY
 fi
