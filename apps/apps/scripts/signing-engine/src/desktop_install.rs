@@ -1,4 +1,6 @@
-use crate::{Shared, ipa};
+use crate::Shared;
+#[cfg(target_os = "macos")]
+use crate::ipa;
 use idevice::{
     IdeviceService,
     lockdown::LockdownClient,

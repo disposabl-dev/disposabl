@@ -1,11 +1,43 @@
 use serde::Serialize;
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{
     fs, io,
     io::Read,
-    os::unix::fs::PermissionsExt,
     path::{Component, Path, PathBuf},
 };
 use zip::ZipArchive;
+
+fn zip_name(path: &Path) -> io::Result<String> {
+    let mut parts = Vec::new();
+    for comp in path.components() {
+        match comp {
+            Component::Normal(seg) => parts.push(seg.to_str().ok_or_else(invalid)?),
+            _ => return Err(invalid()),
+        }
+    }
+    Ok(parts.join("/"))
+}
+
+#[cfg(not(unix))]
+fn is_macho_binary(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 4];
+    if file.read_exact(&mut magic).is_err() {
+        return false;
+    }
+    matches!(
+        magic,
+        [0xCF, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCF]
+            | [0xCE, 0xFA, 0xED, 0xFE]
+            | [0xFE, 0xED, 0xFA, 0xCE]
+            | [0xCA, 0xFE, 0xBA, 0xBE]
+            | [0xBE, 0xBA, 0xFE, 0xCA]
+    )
+}
 
 pub const MAX_IPA_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_EXPANDED_BYTES: u64 = 1024 * 1024 * 1024;
@@ -65,7 +97,8 @@ fn open(input: &Path) -> io::Result<AppArchive> {
     }
     let root = app_root.ok_or_else(invalid)?;
     let app = Path::new("Payload").join(&root);
-    let mut entry = archive.by_name(app.join("Info.plist").to_str().ok_or_else(invalid)?)?;
+    let plist_entry = zip_name(&app.join("Info.plist"))?;
+    let mut entry = archive.by_name(&plist_entry)?;
     if !entry.is_file() || entry.size() > MAX_PLIST_BYTES {
         return Err(invalid());
     }
@@ -91,9 +124,8 @@ fn open(input: &Path) -> io::Result<AppArchive> {
         })
         .ok_or_else(invalid)?;
     let executable = app.join(executable_name(&info)?);
-    if !archive
-        .by_name(executable.to_str().ok_or_else(invalid)?)?
-        .is_file()
+    let exec_entry = zip_name(&executable)?;
+    if !archive.by_name(&exec_entry)?.is_file()
         || string("CFBundlePackageType").is_some_and(|kind| kind != "APPL")
         || info
             .get("CFBundleSupportedPlatforms")
@@ -182,9 +214,16 @@ pub fn unpack(input: &Path, work: &Path) -> io::Result<(tempfile::TempDir, PathB
         if io::copy(&mut (&mut entry).take(size + 1), &mut file)? != size {
             return Err(invalid());
         }
-        let mode = entry.unix_mode().unwrap_or_default();
-        if path == executable || mode & 0o111 != 0 {
-            file.set_permissions(fs::Permissions::from_mode(0o755))?;
+        #[cfg(unix)]
+        {
+            let mode = entry.unix_mode().unwrap_or_default();
+            if path == executable || mode & 0o111 != 0 {
+                file.set_permissions(fs::Permissions::from_mode(0o755))?;
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (&executable, &path);
         }
     }
     validate_nested_bundles(&app)?;
@@ -232,16 +271,22 @@ pub fn package(app: &Path, output: &Path) -> io::Result<()> {
         }
         let relative = entry.path().strip_prefix(app).map_err(io::Error::other)?;
         let path = root.join(relative);
+        #[cfg(unix)]
+        let unix_mode = entry
+            .metadata()
+            .map_err(io::Error::other)?
+            .permissions()
+            .mode();
+        #[cfg(not(unix))]
+        let unix_mode: u32 = if is_macho_binary(entry.path()) {
+            0o755
+        } else {
+            0o644
+        };
         let options = zip::write::SimpleFileOptions::default()
             .compression_method(zip::CompressionMethod::Deflated)
-            .unix_permissions(
-                entry
-                    .metadata()
-                    .map_err(io::Error::other)?
-                    .permissions()
-                    .mode(),
-            );
-        archive.start_file(path.to_str().ok_or_else(invalid)?, options)?;
+            .unix_permissions(unix_mode);
+        archive.start_file(zip_name(&path)?, options)?;
         io::copy(&mut fs::File::open(entry.path())?, &mut archive)?;
     }
     archive.finish()?;
