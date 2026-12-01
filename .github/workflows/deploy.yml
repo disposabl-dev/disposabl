@@ -41,21 +41,6 @@ jobs:
       - uses: oven-sh/setup-bun@v2.2.0
         with: { bun-version: '1.4.5' }
 
-      - name: Restore warm native build cache
-        if: github.repository == 'disposabl-dev/disposabl'
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cache/exact-native/cargo
-            ~/.cache/exact-windows
-            ~/.cargo/registry/cache
-            ~/.cargo/registry/index
-            ~/.cargo/git/db
-          key: disposabl-native-v1-${{ hashFiles('apps/apps/packages/desktop-ios-installer/**', 'apps/apps/app.json') }}-${{ github.run_id }}
-          restore-keys: |
-            disposabl-native-v1-${{ hashFiles('apps/apps/packages/desktop-ios-installer/**', 'apps/apps/app.json') }}-
-            disposabl-native-v1-
-
       - id: platforms
         name: Resolve enabled platforms & build number
         run: |
