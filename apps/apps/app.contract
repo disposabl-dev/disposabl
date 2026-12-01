@@ -873,7 +873,7 @@ component AppDetailView
     app: AppDetail
     platform: string
     openChat: action
-  state metadataUrl = ""
+  state metadataUrl = "https://ani.iloader.app"
   state sandboxError = ""
   state sandboxRequested = false
   state resolvedApkUrl = ""

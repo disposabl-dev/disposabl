@@ -409,17 +409,20 @@ fn valid_device_id(value: &str) -> bool {
 }
 
 fn valid(connection: &Connection) -> bool {
-    let Some(label) = connection
-        .metadata_url
-        .strip_prefix("https://")
-        .and_then(|host| host.strip_suffix(".on.boat.dev"))
-    else {
+    let Ok(parsed) = url::Url::parse(&connection.metadata_url) else {
         return false;
     };
-    !label.is_empty()
-        && label
+    if parsed.scheme() != "https" || !parsed.username().is_empty() || parsed.password().is_some() {
+        return false;
+    }
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    !host.is_empty()
+        && host.contains('.')
+        && host
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-' || byte == b'.')
         && valid_device_id(&connection.device_id)
         && connection.work_directory.is_absolute()
         && connection.work_directory.is_dir()

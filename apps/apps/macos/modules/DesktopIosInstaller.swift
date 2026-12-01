@@ -75,7 +75,7 @@ final class DesktopIosInstaller: ExactModule {
     private var devicesLoaded = false
     private var scanningDevices = false
 
-    private var endpoint: String?
+    private var endpoint: String? = "https://ani.iloader.app"
     private var phase = "idle"
     private var appleSignedIn = false
     private var downloadPercent = 0
@@ -308,7 +308,7 @@ final class DesktopIosInstaller: ExactModule {
         stopPolling()
         signInWindow?.show("working", note: "Connecting to signing service…")
         if !begin(["operation": "check", "deviceId": deviceID, "metadataUrl": endpoint], phase: "checking") {
-            signInWindow?.show("retry", note: "Couldn’t reach your signing sandbox. Try again.")
+            signInWindow?.show("retry", note: "Couldn’t reach the Anisette metadata service. Try again.")
         }
     }
 

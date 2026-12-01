@@ -117,10 +117,8 @@ pub fn token_diagnostic(report: &Report) -> Option<(&'static str, i64)> {
             "gsa.apple.com" | "gsd.apple.com" | "developerservices2.apple.com"
         ) {
             Some(("Apple HTTP", i64::from(status.as_u16())))
-        } else if host.ends_with(".on.boat.dev") {
-            Some(("Signing service HTTP", i64::from(status.as_u16())))
         } else {
-            None
+            Some(("Anisette HTTP", i64::from(status.as_u16())))
         }
     })
 }

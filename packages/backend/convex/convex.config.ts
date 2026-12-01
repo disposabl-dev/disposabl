@@ -23,6 +23,7 @@ const app = defineApp({
     BOAT_AGENT_ALLOW_UNPROXIED: v.optional(v.string()),
     BOAT_AGENT_MODEL: v.optional(v.string()),
     BOAT_AGENT_SNAPSHOT: v.optional(v.string()),
+    ANISETTE_V3_URL: v.optional(v.string()),
   },
 });
 

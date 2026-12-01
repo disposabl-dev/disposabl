@@ -111,7 +111,7 @@ export const installerSources = {
       return {
         metadataUrl: '',
         sandboxId: '',
-        error: error instanceof Error ? error.message : 'Could not prepare your signing sandbox.',
+        error: error instanceof Error ? error.message : 'Could not load signing service settings.',
       };
     }
   },
