@@ -187,6 +187,9 @@ if [[ "$RUN_NATIVE" == true ]]; then
   load_env "$ORIGINS_ENV"
   rm -f "$ORIGINS_ENV"
   if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT; fi
+  if [[ "$IS_PR" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -qx android; then
+    ensure_pr_android_signing
+  fi
   # Patch Apple SDK compatibility & generated Swift batch once upfront so parallel iOS/macOS subshells never race
   python3 "$ci_dir/apple-linux-compat.py" "$EXACT" ios
   python3 "$ci_dir/apple-linux-compat.py" "$EXACT" macos
@@ -233,7 +236,6 @@ if [[ "$RUN_NATIVE" == true ]]; then
       if [[ "$IS_PR" == true ]]; then
         # PR preview: side-by-side bundle ID & display name pointing at this PR's Convex preview env
         prepare_pr_manifest
-        if [[ "$plat" == android ]]; then ensure_pr_android_signing; fi
       else
         # Step A: Check/publish signed OTA update first (~5-10s when only contract/TS/strings changed)
         PLAN_OUT="$STATUS_DIR/$plat-plan.out"; PLAN_ENV="$STATUS_DIR/$plat-plan.env"

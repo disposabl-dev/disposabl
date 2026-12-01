@@ -80,14 +80,14 @@ else
     upload_mode=--no-prod
   fi
   [[ -z "${CONVEX_RELAY_CLOUD:-}" ]] || upload_mode=--no-prod
-  bun run convex deploy --yes
+  if [[ -n "${RUNNER_TEMP:-}" ]] && command -v flock >/dev/null 2>&1; then
+    { flock -x 9; bun run convex deploy --yes; } 9>"$RUNNER_TEMP/convex-env-inner.lock"
+  else
+    bun run convex deploy --yes
+  fi
   origins
   if [[ -n "$public_site" && "$public_site" != "$site" ]]; then
-    if [[ -n "${CONVEX_RELAY_CLOUD:-}" ]]; then
-      printf '%s' "$public_site" | convex_env set PUBLIC_SITE_URL
-    else
-      bun run convex env set PUBLIC_SITE_URL "$public_site"
-    fi
+    printf '%s' "$public_site" | convex_env set PUBLIC_SITE_URL
   fi
   [[ -z "${PR_NUMBER:-}" || "$url" == "${CONVEX_RELAY_CLOUD:-${CONVEX_SELF_HOSTED_URL:-}}" ]] || { echo 'Preview target mismatch' >&2; exit 1; }
 fi
