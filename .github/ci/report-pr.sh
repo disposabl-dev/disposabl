@@ -32,12 +32,13 @@ for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:-[]}"); do
   send "$platform" "$status" "$url" || failed=1
 done
 
+native_results=${NATIVE_RESULTS:-'{}'}
 for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
   case "$platform" in android|ios|macos) ;; *) failed=1; continue ;; esac
   status=building url=
   if [[ "${REPORT_FINISHED:-}" == true ]]; then
-    res=$(jq -r --arg p "$platform" '.[$p].result // ""' <<< "${NATIVE_RESULTS:-{}}")
-    url=$(jq -r --arg p "$platform" '.[$p].url // ""' <<< "${NATIVE_RESULTS:-{}}")
+    res=$(jq -r --arg p "$platform" '.[$p].result // ""' <<< "$native_results")
+    url=$(jq -r --arg p "$platform" '.[$p].url // ""' <<< "$native_results")
     if [[ "$res" == ok && -n "$url" ]]; then
       status=done
     else
