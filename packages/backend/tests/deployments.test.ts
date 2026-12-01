@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { createDeployKeys } from "../convex/apps/actions/convex";
 import { acceptsRelease, deploymentIdentity, parseReport } from "../convex/deployments/validation";
 
 const ref = "refs/heads/main";
@@ -62,4 +63,39 @@ test("an OTA can complete in the same run and stale reports cannot replace it", 
   expect(acceptsRelease({ status: "done", run }, run)).toBe(false);
   expect(acceptsRelease({ status: "done", run }, { ...run, number: 9 })).toBe(false);
   expect(acceptsRelease({ status: "error", run }, { ...run, attempt: 2 })).toBe(true);
+});
+
+test("createDeployKeys mints production and preview keys and tolerates partial failure", async () => {
+  const originalFetch = globalThis.fetch;
+  const project = { id: 77, name: "demo", slug: "demo", teamId: 9, teamSlug: "acme" };
+  try {
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/deployments/happy-otter-1/create_deploy_key")) {
+        return new Response(JSON.stringify({ deployKey: "prod:happy-otter-1|secret-prod" }), { status: 200 });
+      }
+      if (url.endsWith("/projects/77/create_preview_deploy_key")) {
+        return new Response(JSON.stringify({ previewDeployKey: "preview:acme:demo|secret-preview" }), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const both = await createDeployKeys("team-token", project, "happy-otter-1");
+    expect(both.get("CONVEX_DEPLOY_KEY")).toBe("prod:happy-otter-1|secret-prod");
+    expect(both.get("CONVEX_DEPLOY_KEY_PREVIEW")).toBe("preview:acme:demo|secret-preview");
+
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      if (url.endsWith("/deployments/happy-otter-1/create_deploy_key")) {
+        return new Response(JSON.stringify({ deployKey: "prod:happy-otter-1|secret-prod" }), { status: 200 });
+      }
+      return new Response("forbidden", { status: 403 });
+    }) as typeof fetch;
+
+    const partial = await createDeployKeys("team-token", project, "happy-otter-1");
+    expect(partial.get("CONVEX_DEPLOY_KEY")).toBe("prod:happy-otter-1|secret-prod");
+    expect(partial.has("CONVEX_DEPLOY_KEY_PREVIEW")).toBe(false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

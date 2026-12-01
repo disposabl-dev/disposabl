@@ -868,6 +868,62 @@
                     ],
                     "type": "object"
                   },
+                  "linux": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
                   "macos": {
                     "additionalProperties": false,
                     "properties": {
@@ -1037,6 +1093,62 @@
                     "type": "object"
                   },
                   "web": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
+                  "windows": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -1441,6 +1553,62 @@
                     ],
                     "type": "object"
                   },
+                  "linux": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
                   "macos": {
                     "additionalProperties": false,
                     "properties": {
@@ -1610,6 +1778,62 @@
                     "type": "object"
                   },
                   "web": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
+                  "windows": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -2078,6 +2302,62 @@
                         ],
                         "type": "object"
                       },
+                      "linux": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "build",
+                              "update"
+                            ]
+                          },
+                          "run": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "attempt": {
+                                "type": "number"
+                              },
+                              "id": {
+                                "type": "number"
+                              },
+                              "number": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "attempt",
+                              "id",
+                              "number"
+                            ],
+                            "type": "object"
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "const": "pending"
+                              },
+                              {
+                                "enum": [
+                                  "building",
+                                  "updating",
+                                  "done",
+                                  "error"
+                                ]
+                              }
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "type": "object"
+                      },
                       "macos": {
                         "additionalProperties": false,
                         "properties": {
@@ -2247,6 +2527,62 @@
                         "type": "object"
                       },
                       "web": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "build",
+                              "update"
+                            ]
+                          },
+                          "run": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "attempt": {
+                                "type": "number"
+                              },
+                              "id": {
+                                "type": "number"
+                              },
+                              "number": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "attempt",
+                              "id",
+                              "number"
+                            ],
+                            "type": "object"
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "const": "pending"
+                              },
+                              {
+                                "enum": [
+                                  "building",
+                                  "updating",
+                                  "done",
+                                  "error"
+                                ]
+                              }
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "windows": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -2651,6 +2987,62 @@
                         ],
                         "type": "object"
                       },
+                      "linux": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "build",
+                              "update"
+                            ]
+                          },
+                          "run": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "attempt": {
+                                "type": "number"
+                              },
+                              "id": {
+                                "type": "number"
+                              },
+                              "number": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "attempt",
+                              "id",
+                              "number"
+                            ],
+                            "type": "object"
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "const": "pending"
+                              },
+                              {
+                                "enum": [
+                                  "building",
+                                  "updating",
+                                  "done",
+                                  "error"
+                                ]
+                              }
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "type": "object"
+                      },
                       "macos": {
                         "additionalProperties": false,
                         "properties": {
@@ -2820,6 +3212,62 @@
                         "type": "object"
                       },
                       "web": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "commitSha": {
+                            "type": "string"
+                          },
+                          "mode": {
+                            "enum": [
+                              "build",
+                              "update"
+                            ]
+                          },
+                          "run": {
+                            "additionalProperties": false,
+                            "properties": {
+                              "attempt": {
+                                "type": "number"
+                              },
+                              "id": {
+                                "type": "number"
+                              },
+                              "number": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "attempt",
+                              "id",
+                              "number"
+                            ],
+                            "type": "object"
+                          },
+                          "status": {
+                            "anyOf": [
+                              {
+                                "const": "pending"
+                              },
+                              {
+                                "enum": [
+                                  "building",
+                                  "updating",
+                                  "done",
+                                  "error"
+                                ]
+                              }
+                            ]
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "status"
+                        ],
+                        "type": "object"
+                      },
+                      "windows": {
                         "additionalProperties": false,
                         "properties": {
                           "commitSha": {
@@ -3339,6 +3787,62 @@
                           ],
                           "type": "object"
                         },
+                        "linux": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitSha": {
+                              "type": "string"
+                            },
+                            "mode": {
+                              "enum": [
+                                "build",
+                                "update"
+                              ]
+                            },
+                            "run": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "attempt": {
+                                  "type": "number"
+                                },
+                                "id": {
+                                  "type": "number"
+                                },
+                                "number": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attempt",
+                                "id",
+                                "number"
+                              ],
+                              "type": "object"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "const": "pending"
+                                },
+                                {
+                                  "enum": [
+                                    "building",
+                                    "updating",
+                                    "done",
+                                    "error"
+                                  ]
+                                }
+                              ]
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "type": "object"
+                        },
                         "macos": {
                           "additionalProperties": false,
                           "properties": {
@@ -3508,6 +4012,62 @@
                           "type": "object"
                         },
                         "web": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitSha": {
+                              "type": "string"
+                            },
+                            "mode": {
+                              "enum": [
+                                "build",
+                                "update"
+                              ]
+                            },
+                            "run": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "attempt": {
+                                  "type": "number"
+                                },
+                                "id": {
+                                  "type": "number"
+                                },
+                                "number": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attempt",
+                                "id",
+                                "number"
+                              ],
+                              "type": "object"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "const": "pending"
+                                },
+                                {
+                                  "enum": [
+                                    "building",
+                                    "updating",
+                                    "done",
+                                    "error"
+                                  ]
+                                }
+                              ]
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "type": "object"
+                        },
+                        "windows": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -3912,6 +4472,62 @@
                           ],
                           "type": "object"
                         },
+                        "linux": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitSha": {
+                              "type": "string"
+                            },
+                            "mode": {
+                              "enum": [
+                                "build",
+                                "update"
+                              ]
+                            },
+                            "run": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "attempt": {
+                                  "type": "number"
+                                },
+                                "id": {
+                                  "type": "number"
+                                },
+                                "number": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attempt",
+                                "id",
+                                "number"
+                              ],
+                              "type": "object"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "const": "pending"
+                                },
+                                {
+                                  "enum": [
+                                    "building",
+                                    "updating",
+                                    "done",
+                                    "error"
+                                  ]
+                                }
+                              ]
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "type": "object"
+                        },
                         "macos": {
                           "additionalProperties": false,
                           "properties": {
@@ -4081,6 +4697,62 @@
                           "type": "object"
                         },
                         "web": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "commitSha": {
+                              "type": "string"
+                            },
+                            "mode": {
+                              "enum": [
+                                "build",
+                                "update"
+                              ]
+                            },
+                            "run": {
+                              "additionalProperties": false,
+                              "properties": {
+                                "attempt": {
+                                  "type": "number"
+                                },
+                                "id": {
+                                  "type": "number"
+                                },
+                                "number": {
+                                  "type": "number"
+                                }
+                              },
+                              "required": [
+                                "attempt",
+                                "id",
+                                "number"
+                              ],
+                              "type": "object"
+                            },
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "const": "pending"
+                                },
+                                {
+                                  "enum": [
+                                    "building",
+                                    "updating",
+                                    "done",
+                                    "error"
+                                  ]
+                                }
+                              ]
+                            },
+                            "url": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "type": "object"
+                        },
+                        "windows": {
                           "additionalProperties": false,
                           "properties": {
                             "commitSha": {
@@ -4777,6 +5449,62 @@
                 ],
                 "type": "object"
               },
+              "linux": {
+                "additionalProperties": false,
+                "properties": {
+                  "commitSha": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "build",
+                      "update"
+                    ]
+                  },
+                  "run": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "attempt": {
+                        "type": "number"
+                      },
+                      "id": {
+                        "type": "number"
+                      },
+                      "number": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "attempt",
+                      "id",
+                      "number"
+                    ],
+                    "type": "object"
+                  },
+                  "status": {
+                    "anyOf": [
+                      {
+                        "const": "pending"
+                      },
+                      {
+                        "enum": [
+                          "building",
+                          "updating",
+                          "done",
+                          "error"
+                        ]
+                      }
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "type": "object"
+              },
               "macos": {
                 "additionalProperties": false,
                 "properties": {
@@ -4890,6 +5618,62 @@
                 "type": "object"
               },
               "web": {
+                "additionalProperties": false,
+                "properties": {
+                  "commitSha": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "enum": [
+                      "build",
+                      "update"
+                    ]
+                  },
+                  "run": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "attempt": {
+                        "type": "number"
+                      },
+                      "id": {
+                        "type": "number"
+                      },
+                      "number": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "attempt",
+                      "id",
+                      "number"
+                    ],
+                    "type": "object"
+                  },
+                  "status": {
+                    "anyOf": [
+                      {
+                        "const": "pending"
+                      },
+                      {
+                        "enum": [
+                          "building",
+                          "updating",
+                          "done",
+                          "error"
+                        ]
+                      }
+                    ]
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "status"
+                ],
+                "type": "object"
+              },
+              "windows": {
                 "additionalProperties": false,
                 "properties": {
                   "commitSha": {
@@ -5289,6 +6073,62 @@
                     ],
                     "type": "object"
                   },
+                  "linux": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
                   "macos": {
                     "additionalProperties": false,
                     "properties": {
@@ -5402,6 +6242,62 @@
                     "type": "object"
                   },
                   "web": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "mode": {
+                        "enum": [
+                          "build",
+                          "update"
+                        ]
+                      },
+                      "run": {
+                        "additionalProperties": false,
+                        "properties": {
+                          "attempt": {
+                            "type": "number"
+                          },
+                          "id": {
+                            "type": "number"
+                          },
+                          "number": {
+                            "type": "number"
+                          }
+                        },
+                        "required": [
+                          "attempt",
+                          "id",
+                          "number"
+                        ],
+                        "type": "object"
+                      },
+                      "status": {
+                        "anyOf": [
+                          {
+                            "const": "pending"
+                          },
+                          {
+                            "enum": [
+                              "building",
+                              "updating",
+                              "done",
+                              "error"
+                            ]
+                          }
+                        ]
+                      },
+                      "url": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "status"
+                    ],
+                    "type": "object"
+                  },
+                  "windows": {
                     "additionalProperties": false,
                     "properties": {
                       "commitSha": {
@@ -5862,6 +6758,62 @@
                       ],
                       "type": "object"
                     },
+                    "linux": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "commitSha": {
+                          "type": "string"
+                        },
+                        "mode": {
+                          "enum": [
+                            "build",
+                            "update"
+                          ]
+                        },
+                        "run": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "attempt": {
+                              "type": "number"
+                            },
+                            "id": {
+                              "type": "number"
+                            },
+                            "number": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "attempt",
+                            "id",
+                            "number"
+                          ],
+                          "type": "object"
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "const": "pending"
+                            },
+                            {
+                              "enum": [
+                                "building",
+                                "updating",
+                                "done",
+                                "error"
+                              ]
+                            }
+                          ]
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    },
                     "macos": {
                       "additionalProperties": false,
                       "properties": {
@@ -5975,6 +6927,62 @@
                       "type": "object"
                     },
                     "web": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "commitSha": {
+                          "type": "string"
+                        },
+                        "mode": {
+                          "enum": [
+                            "build",
+                            "update"
+                          ]
+                        },
+                        "run": {
+                          "additionalProperties": false,
+                          "properties": {
+                            "attempt": {
+                              "type": "number"
+                            },
+                            "id": {
+                              "type": "number"
+                            },
+                            "number": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "attempt",
+                            "id",
+                            "number"
+                          ],
+                          "type": "object"
+                        },
+                        "status": {
+                          "anyOf": [
+                            {
+                              "const": "pending"
+                            },
+                            {
+                              "enum": [
+                                "building",
+                                "updating",
+                                "done",
+                                "error"
+                              ]
+                            }
+                          ]
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status"
+                      ],
+                      "type": "object"
+                    },
+                    "windows": {
                       "additionalProperties": false,
                       "properties": {
                         "commitSha": {

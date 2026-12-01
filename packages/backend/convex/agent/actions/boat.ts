@@ -37,7 +37,7 @@ async function request<T>(path: string, body?: object, timeout = 75_000) {
   return result;
 }
 
-export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: string) {
+export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: string, extraEnv: Record<string, string> = {}) {
   const environment = required(env.BOAT_AGENT_ENVIRONMENT);
   const { environments } = await request<{
     environments: Array<{
@@ -52,10 +52,10 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
     profile.passGithub === false && profile.passSecrets === false && profile.passSandboxCredentials === false;
   if (!proxied && !unproxied) throw new BoatError("unsafe_environment");
 
-  const options = { environment, ttlSeconds: 1800, env: { DISPOSABL_SANDBOX_ORIGIN: origin } };
+  const options = { environment, type: "large" as const, ttlSeconds: 1800, env: { DISPOSABL_SANDBOX_ORIGIN: origin, ...extraEnv } };
   let sandbox = await getSandbox(ctx, ref);
   sandbox = sandbox?.sandboxId ? await boat.refresh(ctx, ref) : await boat.create(ctx, {
-    ...ref, options: { ...options, type: "default", from: env.BOAT_AGENT_SNAPSHOT },
+    ...ref, options,
   });
   if (sandbox.state === "archived" || sandbox.state === "error") sandbox = await boat.resume(ctx, { ...ref, options });
 

@@ -6,7 +6,7 @@ import { internal } from "../../_generated/api";
 import { env, internalAction } from "../../_generated/server";
 import { decryptConvexToken } from "../../connections/actions/crypto";
 import { createdApp, createForUserArgs } from "../validators";
-import { ensureProductionDeployment, ensureProject } from "./convex";
+import { createDeployKeys, ensureProductionDeployment, ensureProject } from "./convex";
 import { ensureRepository, githubAppToken, openSecrets } from "./github";
 import { ProviderError } from "./provider";
 import { ensureSigningSecrets } from "./signing";
@@ -28,8 +28,11 @@ export const provision = internalAction({
       const production = await ensureProductionDeployment(token, project.id);
       const githubToken = githubAppToken(env.DISPOSABL_GITHUB_APP_ID, env.DISPOSABL_GITHUB_APP_PRIVATE_KEY);
       const repository = await ensureRepository(githubToken, githubOwner, githubInstallationId, resourceName);
-      const secrets = await openSecrets(githubToken, repository);
-      await ensureSigningSecrets(token, project.id, production);
+      const [secrets, deployKeys] = await Promise.all([
+        openSecrets(githubToken, repository),
+        createDeployKeys(token, project, production),
+        ensureSigningSecrets(token, project.id, production),
+      ]);
       const app = await ctx.runMutation(internal.apps.internal.saveCreatedApp, {
         userId: args.userId, appSlug, appName, githubOwner, githubRepoName: resourceName,
         githubRepositoryId: repository.repositoryId,
@@ -38,7 +41,9 @@ export const provision = internalAction({
       // Retries write the same key, while a recreated app has a new document ID.
       const apiKey = "dsp_publish_" + createHmac("sha256", Buffer.from(env.CONNECTIONS_ENCRYPTION_KEY ?? "", "base64"))
         .update("disposabl-publish:" + app.appId).digest("hex");
-      await secrets.save(new Map([["DISPOSABL_PUBLISH_KEY", apiKey]]));
+      const repoSecrets = new Map<string, string>(deployKeys);
+      repoSecrets.set("DISPOSABL_PUBLISH_KEY", apiKey);
+      await secrets.save(repoSecrets);
       await ctx.runMutation(internal.apps.internal.activatePublishKey, {
         userId: args.userId, appId: app.appId, hash: createHash("sha256").update(apiKey).digest("hex"),
       });

@@ -61,12 +61,12 @@ function workspaceCredential(provider: "github" | "convex") {
     const sandbox = await session(ctx, request);
     if (!sandbox) return reply({ error: "Sandbox session expired." }, 401);
     if (!sandbox.turn) return reply({ error: "No active Disposabl turn." }, 403);
-    if (!sandbox.turn.appSlug) return reply({ error: "Create an app before requesting workspace access." }, 409);
-    const args = { userId: sandbox.userId, appSlug: sandbox.turn.appSlug };
+    const { userId, turn: { appSlug, messageId } } = sandbox;
     try {
       const action = internal.agent.actions.credentials;
-      return reply(provider === "github" ? await ctx.runAction(action.github, args)
-        : await ctx.runAction(action.convex, { ...args, messageId: sandbox.turn.messageId }));
+      if (provider === "github") return reply(await ctx.runAction(action.github, { userId, appSlug }));
+      if (!appSlug) return reply({ error: "Create an app before requesting workspace access." }, 409);
+      return reply(await ctx.runAction(action.convex, { userId, appSlug, messageId }));
     } catch (error) {
       if (error instanceof ConvexError && typeof error.data === "string") return reply({ error: error.data }, 400);
       return reply({ error: "Workspace access is unavailable. Check the app's connection." }, 502);

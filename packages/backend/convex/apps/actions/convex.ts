@@ -82,3 +82,46 @@ export async function getProject(token: string, projectId: number, teamId: numbe
   if (project.id !== projectId || project.teamId !== teamId) throw new ConvexError("Reconnect the Convex team that owns this app.");
   return project;
 }
+
+function keyMaterial(value: string) {
+  const sep = value.lastIndexOf("|");
+  return sep >= 0 ? value.slice(sep + 1) : "";
+}
+
+export async function createDeployKeys(token: string, project: Project, production: string) {
+  const keys = new Map<string, string>();
+  const [prod, preview] = await Promise.allSettled([
+    request<{ deployKey?: string; deployKeyAdminKey?: string }>(
+      "Convex", token, `/deployments/${production}/create_deploy_key`,
+      { name: "github-actions-production" },
+    ),
+    request<{ previewDeployKey?: string; deployKey?: string; deployKeyAdminKey?: string }>(
+      "Convex", token, `/projects/${project.id}/create_preview_deploy_key`,
+      { name: "github-actions-preview" },
+    ),
+  ]);
+
+  if (prod.status === "fulfilled") {
+    const key = prod.value.deployKey ?? prod.value.deployKeyAdminKey ?? "";
+    if (key.startsWith(`prod:${production}|`) && keyMaterial(key)) {
+      keys.set("CONVEX_DEPLOY_KEY", key);
+    } else {
+      console.warn("Convex returned an unexpected production deploy key format.");
+    }
+  } else {
+    console.warn("Could not mint Convex production deploy key:", prod.reason);
+  }
+
+  if (preview.status === "fulfilled") {
+    const key = preview.value.previewDeployKey ?? preview.value.deployKey ?? preview.value.deployKeyAdminKey ?? "";
+    if (key.startsWith(`preview:${project.teamSlug}:${project.slug}|`) && keyMaterial(key)) {
+      keys.set("CONVEX_DEPLOY_KEY_PREVIEW", key);
+    } else {
+      console.warn("Convex returned an unexpected preview deploy key format.");
+    }
+  } else {
+    console.warn("Could not mint Convex preview deploy key:", preview.reason);
+  }
+
+  return keys;
+}

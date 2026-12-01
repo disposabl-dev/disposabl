@@ -7,9 +7,11 @@ import { internal } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
 import type { Id } from "../../_generated/dataModel";
 import { connectionLinkLifetime } from "../../connections/validators";
+import { decryptConvexToken } from "../../connections/actions/crypto";
 import { turnArgs } from "../validators";
 import { BoatError, boat, getSandbox, interrupt, readySandbox, runPrompt, sandboxHydrating, sandboxRef } from "./boat";
-import { clearWorkspace, installWorkspace } from "./workspace";
+import { mintGithubAccess } from "./credentials";
+import { clearWorkspace, defaultR2BaseUrl, installWorkspace } from "./workspace";
 
 const state = internal.agent.internal;
 const connectionCheckDelay = 5_000;
@@ -59,8 +61,20 @@ export const processTurn = internalAction({
         const conversation = await ctx.runQuery(state.getConversation, ref);
         if (!conversation) return null;
         const origin = siteOrigin();
+        const userConnection = await ctx.runQuery(state.getUserConnection, { userId: ref.userId });
+        const convexToken = userConnection?.convex
+          ? decryptConvexToken(userConnection.convex.accessToken, ref.userId, userConnection.convex.teamId)
+          : undefined;
+        const githubAccess = userConnection?.github
+          ? await mintGithubAccess(userConnection.github).catch(() => undefined)
+          : undefined;
+        const extraEnv: Record<string, string> = {
+          EXACT_R2_BASE_URL: defaultR2BaseUrl,
+          ...(convexToken ? { CONVEX_ACCESS_TOKEN: convexToken } : {}),
+          ...(githubAccess ? { GH_TOKEN: githubAccess.token, GITHUB_TOKEN: githubAccess.token } : {}),
+        };
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "starting" });
-        sandboxId = await readySandbox(ctx, sandbox, origin);
+        sandboxId = await readySandbox(ctx, sandbox, origin, extraEnv);
         const hydrating = await sandboxHydrating(sandboxId);
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: hydrating ? "restoring" : "preparing" });
         const token = "dsp_sandbox_" + randomBytes(32).toString("hex");
@@ -70,11 +84,14 @@ export const processTurn = internalAction({
           return await finish(ctx, ref, sandboxId, "Stopped by user.");
         }
         const { repository, history, prompt: userPrompt } = conversation;
-        const directory = await installWorkspace(ctx, sandbox, { origin, token, expiresAt, turnId: ref.messageId }, turn.threadId, turn.appSlug, repository);
+        const directory = await installWorkspace(
+          ctx, sandbox, { origin, token, expiresAt, turnId: ref.messageId }, turn.threadId, turn.appSlug, repository,
+          { convexToken, github: githubAccess, r2BaseUrl: defaultR2BaseUrl },
+        );
         const current = await ctx.runQuery(state.getTurn, ref);
         if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
         const prompt = await runPrompt(sandboxId, `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
-Export PATH="$HOME/.local/bin:$PATH" before running commands. Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git and gh with the session already supplied by Disposabl.
+Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 build tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
 Send a short user-facing progress update before your first tool call, then when a build or publish starts or you encounter a blocker.
 Earlier conversation for context:
 ${JSON.stringify(history)}

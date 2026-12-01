@@ -7,6 +7,7 @@ import { internalMutation as mutation, internalQuery as query, type QueryCtx } f
 import { ownedApp, requireOwnedApp } from "../apps/internal";
 import type { appRef } from "../apps/validators";
 import { findConnection } from "../connections/internal";
+import { convexAccount, githubAccount } from "../connections/validators";
 import { abortArgs, abortResult, activeTurn, boatPrompt, messagesArgs, messagesResult, providerWait, sandboxPhase, sendArgs, sendResult, turnArgs } from "./validators";
 
 const identity = { userId: v.id("users") };
@@ -82,7 +83,7 @@ export const getMessages = internalQuery({
       active: turn && {
         messageId: turn.messageId,
         assistantMessageId: turn.assistantMessageId,
-        phase: turn.cancelled ? "stopping" as const : turn.sandboxPhase === "restoring" ? "restoring" as const : turn.prompt ? "working" as const
+        phase: turn.cancelled ? "stopping" as const : turn.prompt ? "working" as const : turn.sandboxPhase === "restoring" ? "restoring" as const
           : turn.waitingForConnection?.provider ?? turn.sandboxPhase ?? "starting" as const,
       },
     } : undefined;
@@ -253,6 +254,15 @@ export const claimApp = mutation({
     if (appSlug.length > 63 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(appSlug)) return false;
     await ctx.db.patch("users", ref.userId, { agentTurn: { ...turn, appSlug } });
     return true;
+  },
+});
+
+export const getUserConnection = query({
+  args: identity,
+  returns: v.union(v.null(), v.object({ github: v.optional(githubAccount), convex: v.optional(convexAccount) })),
+  handler: async (ctx, { userId }) => {
+    const connection = await findConnection(ctx, userId);
+    return connection && { github: connection.github, convex: connection.convex };
   },
 });
 
