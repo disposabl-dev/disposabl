@@ -435,6 +435,17 @@ exact_logic::configured!(AppData, ExactEmbeddedData, || {
 });
 RUST_HEAD
     printf '\n%s\n' "$MAIN_BODY" >> "$SB_DIR/src/main.rs"
+    # Carry Exact's [patch.crates-io] vendor overrides (taffy, parley, fontique, accesskit_windows, wgpu-hal)
+    python3 - "$EXACT/Cargo.toml" "$EXACT" >> "$SB_DIR/Cargo.toml" <<'PY'
+import re, sys
+from pathlib import Path
+src = Path(sys.argv[1]).read_text()
+exact = sys.argv[2]
+m = re.search(r'(?ms)^\[patch\.crates-io\]\n.*?(?=^\[|\Z)', src)
+if m:
+    block = re.sub(r'path\s*=\s*"([^"]+)"', lambda x: f'path = "{exact}/{x.group(1)}"', m.group(0))
+    print("\n" + block.strip() + "\n")
+PY
 
     pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
     cargo +"$pin" build --release --manifest-path "$SB_DIR/Cargo.toml" --target "$TARGET" \
