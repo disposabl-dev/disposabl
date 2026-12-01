@@ -91,7 +91,17 @@ async function main() {
     const hatchesRs = existsSync(resolve(bakeOut, 'hatches.rs')) ? readFileSync(resolve(bakeOut, 'hatches.rs'), 'utf8') : '';
     const moduleRs = existsSync(resolve(bakeOut, 'module.rs')) ? readFileSync(resolve(bakeOut, 'module.rs'), 'utf8') : '';
     if (packagesRs && !/vec!\[\s*\]/.test(packagesRs)) {
-      refuse('native Windows @exact/* packages require a full Cargo build');
+      const extPaths = [
+        resolve(baseDir, 'windows-base-extensions.json'),
+        resolve(baseDir, '../windows-base-extensions.json'),
+      ];
+      const extFile = extPaths.find(p => existsSync(p));
+      const baseExts = extFile ? new Set(JSON.parse(readFileSync(extFile, 'utf8'))) : new Set();
+      const needed = [...packagesRs.matchAll(/Entry::of::<[^>]+>\("([^"]+)"\)/g)].map(m => m[1]);
+      const unsupported = needed.filter(ext => !baseExts.has(ext));
+      if (needed.length === 0 || unsupported.length > 0) {
+        refuse(`native Windows @exact/* packages (${(unsupported.length ? unsupported : ['unknown']).join(', ')}) are not in the universal base; falling back to full Cargo build`);
+      }
     }
     if (hatchesRs && !hatchesRs.includes('None')) refuse('custom Windows hatches require a full build');
     if (moduleRs.includes('pub const PRELOAD') || moduleRs.includes('exact_native_shim')) {

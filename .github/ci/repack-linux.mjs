@@ -82,12 +82,22 @@ async function main() {
     if (b.status !== 0) throw new Error(`exact-js-bake failed:\n${b.stderr}\n${b.stdout}`);
     mark('bake');
 
-    // Refuse cleanly if the app needs native Linux packages, custom hatches, preloads, or native JS shim
+    // Refuse cleanly if the app needs native Linux packages not pre-compiled in the universal SuperBase, custom hatches, preloads, or native JS shim
     const packagesRs = existsSync(resolve(bakeOut, 'packages.rs')) ? readFileSync(resolve(bakeOut, 'packages.rs'), 'utf8') : '';
     const hatchesRs = existsSync(resolve(bakeOut, 'hatches.rs')) ? readFileSync(resolve(bakeOut, 'hatches.rs'), 'utf8') : '';
     const moduleRs = existsSync(resolve(bakeOut, 'module.rs')) ? readFileSync(resolve(bakeOut, 'module.rs'), 'utf8') : '';
     if (packagesRs && !/vec!\[\s*\]/.test(packagesRs)) {
-      refuse('native Linux @exact/* packages require a full Cargo build');
+      const extPaths = [
+        resolve(baseBin, '../linux-base-extensions.json'),
+        resolve(baseBin, '../../linux-base-extensions.json'),
+      ];
+      const extFile = extPaths.find(p => existsSync(p));
+      const baseExts = extFile ? new Set(JSON.parse(readFileSync(extFile, 'utf8'))) : new Set();
+      const needed = [...packagesRs.matchAll(/Entry::of::<[^>]+>\("([^"]+)"\)/g)].map(m => m[1]);
+      const unsupported = needed.filter(ext => !baseExts.has(ext));
+      if (needed.length === 0 || unsupported.length > 0) {
+        refuse(`native Linux @exact/* packages (${(unsupported.length ? unsupported : ['unknown']).join(', ')}) are not in the universal base; falling back to full Cargo build`);
+      }
     }
     if (hatchesRs && !hatchesRs.includes('None')) refuse('custom Linux hatches require a full build');
     if (moduleRs.includes('pub const PRELOAD') || moduleRs.includes('exact_native_shim')) {

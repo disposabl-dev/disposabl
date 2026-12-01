@@ -33,15 +33,25 @@ r2_publish_pointer_and_prune() {
 
 make_superbase_app() {
   local base_app=$1 platform=$2
-  local pkgs=(
-    store-update store-review camera media-capture recording
-    speech-recognition speech-synthesis geolocation geocoding
-    notifications photos contacts calendar local-auth
-    clipboard device in-app-browser motion translation quick-actions
-  )
-  if [[ "$platform" != macos ]]; then
-    pkgs+=(barcode-detection face-detection text-detection)
-  fi
+  local pkgs=()
+  while IFS= read -r pkg; do
+    [[ -n "$pkg" ]] && pkgs+=("$pkg")
+  done < <(bun -e '
+    import { readdirSync, existsSync, readFileSync } from "node:fs";
+    import { resolve } from "node:path";
+    const [exact, plat] = process.argv.slice(1);
+    const sub = plat === "android" ? "android" : "apple";
+    const out = [];
+    for (const name of readdirSync(resolve(exact, "packages")).sort()) {
+      const f = resolve(exact, "packages", name, sub, "exact.json");
+      if (!existsSync(f)) continue;
+      const meta = JSON.parse(readFileSync(f, "utf8"));
+      if (Array.isArray(meta.targets) && !meta.targets.includes(plat)) continue;
+      out.push(name);
+    }
+    for (const p of out) console.log(p);
+  ' "$EXACT" "$platform")
+  echo "SuperBase ($platform): pre-compiling ${#pkgs[@]} @exact/* native packages"
 
   rm -rf "$base_app"
   bun "$EXACT/scripts/exact.mjs" new "$base_app" --with ios,mac,android --name TemplateBase --bundle-id dev.disposabl.templatebase >/dev/null
@@ -101,6 +111,20 @@ case "$PART" in
     STAGE="$WORK/kit"
     mkdir -p "$STAGE/sdk" "$STAGE/tools" "$STAGE/hermes" "$STAGE/apple/bin"
     rsync -a --exclude='/.git' --exclude='/target' "$EXACT/" "$STAGE/sdk/"
+    # Enable multi-touch on web pointer controls (allow secondary touch fingers on sibling buttons/pads)
+    python3 - "$STAGE/sdk/host/web-js/pointer.js" "$STAGE/sdk/host/web/input-glue.js" <<'PY'
+from pathlib import Path
+import sys
+for fp, old, new in [
+    (sys.argv[1], "if (!ev.isPrimary || s.held !== null || !enabled()) return;", "if ((!ev.isPrimary && ev.pointerType !== \"touch\") || s.held !== null || !enabled()) return;"),
+    (sys.argv[2], "if (!e.isPrimary || held !== null || !el.isConnected || disabled()) return;", "if ((!e.isPrimary && e.pointerType !== \"touch\") || held !== null || !el.isConnected || disabled()) return;"),
+]:
+    p = Path(fp)
+    if p.exists():
+        s = p.read_text()
+        if old in s:
+            p.write_text(s.replace(old, new, 1))
+PY
     "$STAGE/sdk/node_modules/.bin/tsc" --version >/dev/null
     printf '%s\n' "$EXACT_REF" > "$STAGE/EXACT_REF"
 
@@ -297,7 +321,7 @@ exact-js = { path = "$EXACT/js" }
 EOF
       MAIN_BODY='fn main() {
     let p = PAYLOAD.get_or_init(load_payload);
-    let composed = exact_painted::Composed::default();
+    let composed = exact_painted::Composed { packages: exact_packages(), hatches: None };
     let code = if exact_logic::exact_runner::Delivery::default().with_compat(&p.compat).store == '\''0'\'' {
         exact_linux::run_composed::<AppData>(&p.plan, &p.compat, composed)
     } else {
@@ -331,7 +355,7 @@ exact-js = { path = "$EXACT/js" }
 EOF
       MAIN_BODY='fn main() {
     let p = PAYLOAD.get_or_init(load_payload);
-    let composed = exact_painted::Composed::default();
+    let composed = exact_painted::Composed { packages: exact_packages(), hatches: None };
     let win = exact_windows::Window {
         width: p.window[0],
         height: p.window[1],
@@ -450,6 +474,30 @@ exact_logic::configured!(AppData, ExactEmbeddedData, || {
     exact_logic::Swappable::off(embedded_data()).named(&p.app_id)
 });
 RUST_HEAD
+    bun -e '
+      import { readdirSync, existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+      import { resolve } from "node:path";
+      const [exact, part, rsOut, jsonOut] = process.argv.slice(1);
+      const exts = [];
+      let rs = "\n";
+      let entries = "";
+      for (const name of readdirSync(resolve(exact, "packages")).sort()) {
+        const f = resolve(exact, "packages", name, part, "exact.json");
+        if (!existsSync(f)) continue;
+        const meta = JSON.parse(readFileSync(f, "utf8"));
+        if (!meta?.sources?.rust?.[0] || !meta?.class) continue;
+        const root = realpathSync(resolve(exact, "packages", name, part, meta.sources.rust[0]));
+        const modName = "exact_package_" + name.replace(/[^a-zA-Z0-9]/g, "_");
+        rs += `#[path = ${JSON.stringify(root)}]\n#[allow(dead_code, missing_docs, unused_imports, clippy::all)]\nmod ${modName};\n`;
+        entries += `        exact_painted::package::Entry::of::<${modName}::${meta.class}>(${JSON.stringify(name)}),\n`;
+        exts.push(name);
+      }
+      rs += "fn exact_packages() -> Vec<exact_painted::package::Entry> {\n    vec![\n" + entries + "    ]\n}\n";
+      writeFileSync(rsOut, rs);
+      writeFileSync(jsonOut, JSON.stringify(exts, null, 2) + "\n");
+      console.log(`SuperBase (${part}): pre-compiling ${exts.length} native @exact/* packages (${exts.join(", ")})`);
+    ' "$EXACT" "$PART" "$SB_DIR/src/packages.rs" "$WORK/${PART}-base-extensions.json"
+    cat "$SB_DIR/src/packages.rs" >> "$SB_DIR/src/main.rs"
     printf '\n%s\n' "$MAIN_BODY" >> "$SB_DIR/src/main.rs"
     # Carry Exact's [patch.crates-io] vendor overrides (taffy, parley, fontique, accesskit_windows, wgpu-hal)
     python3 - "$EXACT/Cargo.toml" "$EXACT" >> "$SB_DIR/Cargo.toml" <<'PY'
@@ -471,17 +519,21 @@ PY
     if [[ "$PART" == linux ]]; then
       cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/$BIN_NAME" "$OUT_DIR/$BIN_NAME"
       chmod +x "$OUT_DIR/$BIN_NAME"
+      cp "$WORK/linux-base-extensions.json" "$OUT_DIR/linux-base-extensions.json"
       (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/linux-repack-base.tar.zst")
       r2_upload "$WORK/linux-repack-base.tar.zst" "${VERSION_PREFIX}/linux-repack-base.tar.zst"
+      r2_upload "$WORK/linux-base-extensions.json" "${VERSION_PREFIX}/linux-base-extensions.json"
       r2_publish_pointer_and_prune
     else
       cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/${BIN_NAME}.exe" "$OUT_DIR/${BIN_NAME}.exe"
+      cp "$WORK/windows-base-extensions.json" "$OUT_DIR/windows-base-extensions.json"
       mkdir -p "$OUT_DIR/redist"
       crt_dir=$(find "${VCToolsRedistDir:?}" -type f -iname vcruntime140.dll -path '*/x64/*' -print -quit | xargs -r dirname)
       [[ -n "$crt_dir" ]] || { echo "Missing VC++ x64 redistributable DLLs" >&2; exit 1; }
       cp "$crt_dir"/*.dll "$OUT_DIR/redist/"
       (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/windows-repack-base.tar.zst")
       r2_upload "$WORK/windows-repack-base.tar.zst" "${VERSION_PREFIX}/windows-repack-base.tar.zst"
+      r2_upload "$WORK/windows-base-extensions.json" "${VERSION_PREFIX}/windows-base-extensions.json"
       r2_publish_pointer_and_prune
     fi ;;
   *)

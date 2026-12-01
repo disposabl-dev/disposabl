@@ -93,6 +93,7 @@ if need linux && [[ ! -x "$KIT_DIR/bases/linux-repack-base/TemplateBase-linux" ]
   (
     base=$(r2_slot_base linux bases)
     curl -fsSL --retry 2 --connect-timeout 8 "$base/linux-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
+    curl -fsSL --max-time 5 "$base/linux-base-extensions.json" -o "$KIT_DIR/bases/linux-base-extensions.json" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
@@ -101,11 +102,27 @@ if need windows && [[ ! -s "$KIT_DIR/bases/windows-repack-base/TemplateBase-wind
   (
     base=$(r2_slot_base windows bases)
     curl -fsSL --retry 2 --connect-timeout 8 "$base/windows-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
+    curl -fsSL --max-time 5 "$base/windows-base-extensions.json" -o "$KIT_DIR/bases/windows-base-extensions.json" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
 
 for pid in "${pids[@]}"; do wait "$pid"; done
+
+# Enable multi-touch on web pointer controls (allow secondary touch fingers on sibling buttons/pads)
+python3 - "$KIT_DIR/sdk/host/web-js/pointer.js" "$KIT_DIR/sdk/host/web/input-glue.js" <<'PY'
+from pathlib import Path
+import sys
+for fp, old, new in [
+    (sys.argv[1], "if (!ev.isPrimary || s.held !== null || !enabled()) return;", "if ((!ev.isPrimary && ev.pointerType !== \"touch\") || s.held !== null || !enabled()) return;"),
+    (sys.argv[2], "if (!e.isPrimary || held !== null || !el.isConnected || disabled()) return;", "if ((!e.isPrimary && e.pointerType !== \"touch\") || held !== null || !el.isConnected || disabled()) return;"),
+]:
+    p = Path(fp)
+    if p.exists():
+        s = p.read_text()
+        if old in s:
+            p.write_text(s.replace(old, new, 1))
+PY
 
 # Allow apps with strings/*.json localizations AND apps whose @exact/* packages are a subset of our Universal SuperBase to repack cleanly!
 if [[ -f "$KIT_DIR/sdk/host/apple/repack.mjs" ]]; then

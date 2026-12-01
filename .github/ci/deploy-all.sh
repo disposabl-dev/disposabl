@@ -416,6 +416,9 @@ if [[ "$RUN_NATIVE" == true ]]; then
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
       load_env "$FB_ENV"
+      export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/exact-native/cargo}"
+      # Clear Exact's per-worktree crate-ownership marker before each sequential fallback platform build.
+      rm -rf "$CARGO_TARGET_DIR/.exact-crates"
       wt="$RUNNER_TEMP/wt-$plat"
       if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
         load_env "$STATUS_DIR/$plat-plan.env"

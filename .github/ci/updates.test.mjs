@@ -293,13 +293,19 @@ test('game apps plan as native-only without forcing store A and skip seed cleanl
     GITHUB_OUTPUT: ghOut,
   };
 
-  const planStdout = execFileSync(process.execPath, ['--no-env-file', script, 'plan', 'android'], { cwd: dir, env, encoding: 'utf8' });
+  const runUpdates = (...args) => execFileSync(
+    process.execPath,
+    [...(process.versions.bun ? ['--no-env-file'] : []), script, ...args],
+    { cwd: dir, env, encoding: 'utf8' },
+  );
+
+  const planStdout = runUpdates('plan', 'android');
   assert.match(planStdout, /android game builds as a native binary/);
   assert.equal(readFileSync(appJsonPath, 'utf8'), initialJson);
   assert.equal(readFileSync(ghEnv, 'utf8'), 'EXACT_UPDATE_TRUST=production\nEXACT_VERSION=0.2.0\nEXACT_GAME_APP=1\n');
   assert.equal(readFileSync(ghOut, 'utf8'), 'tools=false\nnative=true\nmode=build\n');
 
-  const seedStdout = execFileSync(process.execPath, ['--no-env-file', script, 'seed', 'android'], { cwd: dir, env, encoding: 'utf8' });
+  const seedStdout = runUpdates('seed', 'android');
   assert.match(seedStdout, /skipping seed/);
   assert.equal(readFileSync(appJsonPath, 'utf8'), initialJson);
 });

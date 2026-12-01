@@ -122,6 +122,21 @@ run_web_build() {
   local build_origin=$1 build_site=$2
   (
     set -euo pipefail
+    if [[ -n "${EXACT:-}" ]]; then
+      python3 - "$EXACT/host/web-js/pointer.js" "$EXACT/host/web/input-glue.js" <<'PY'
+from pathlib import Path
+import sys
+for fp, old, new in [
+    (sys.argv[1], "if (!ev.isPrimary || s.held !== null || !enabled()) return;", "if ((!ev.isPrimary && ev.pointerType !== \"touch\") || s.held !== null || !enabled()) return;"),
+    (sys.argv[2], "if (!e.isPrimary || held !== null || !el.isConnected || disabled()) return;", "if ((!e.isPrimary && e.pointerType !== \"touch\") || held !== null || !el.isConnected || disabled()) return;"),
+]:
+    p = Path(fp)
+    if p.exists():
+        s = p.read_text()
+        if old in s:
+            p.write_text(s.replace(old, new, 1))
+PY
+    fi
     if [[ "$is_game" == true ]]; then
       prepare_game_web
       cd "$root/apps/apps"
