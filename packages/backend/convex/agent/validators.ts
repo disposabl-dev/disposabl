@@ -24,6 +24,7 @@ export const messagesResult = vStreamUIMessagesReturnValue.extend({
     active: v.optional(v.object({
       messageId: v.string(), assistantMessageId: v.string(),
       startedAt: v.optional(v.number()),
+      activity: v.optional(v.string()),
       phase: v.union(sandboxPhase, v.literal("working"), v.literal("stopping"), v.literal("github"), v.literal("convex")),
     })),
     timings: v.optional(v.array(turnTiming)),
@@ -51,6 +52,7 @@ export const activeTurn = v.object({
   size: v.number(),
   parts: v.number(),
   cancelled: v.optional(v.boolean()),
+  activity: v.optional(v.string()),
   pendingSteers: v.optional(v.array(v.string())),
 });
 export const abortResult = v.object({ accepted: v.boolean() });

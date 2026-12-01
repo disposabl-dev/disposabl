@@ -114,6 +114,7 @@ shape Workspace
   cursor: string
   active: string
   phase: string
+  activity: string
   builds: Build[]
   preview: string
   previewStatus: string
@@ -284,7 +285,7 @@ component Apps
   task enterApp when signedIn and linkApp
     after(1, enterLinkedApp)
   task pollFast when signedIn and hasThread and visible and (active != "" or releasesRunning)
-    every(2000, refreshWorkspace)
+    every(1000, refreshWorkspace)
   task pollSlow when signedIn and hasThread and visible and active == "" and not releasesRunning
     every(3000, refreshWorkspace)
   task clockTick when signedIn and hasThread and visible and (active != "" or releasesRunning)
@@ -614,7 +615,7 @@ component Apps
                                 if message.mine
                                   text message.body white-space="pre-wrap" overflow-wrap="break-word" testId=`message-${message.id}`
                                 else if message.body == ""
-                                  text phaseLabel(workspace.phase) class=Muted testId="assistant-progress"
+                                  text (workspace.activity != "" ? workspace.activity : phaseLabel(workspace.phase)) class=Muted testId="assistant-progress"
                                 else
                                   text message.body markup="markdown" overflow-wrap="break-word" testId=`message-${message.id}`
                         column gap=8 padding="8px 16px 12px"
@@ -633,7 +634,7 @@ component Apps
                           if active != "" or releasesRunning or linksReady or pending(sent)
                             row gap=8 min-height=28 align-items="center" testId="sandbox-status"
                               column width=8 height=8 border-radius=4 background-color=(active != "" or releasesRunning or pending(sent) ? "AccentColor" : "-exact-system-green")
-                              text (releasesRunning ? (workspace.buildElapsed >= 0 ? t("sandbox.buildingFor", time=formatDuration(workspace.buildElapsed + tick)) : t("sandbox.building")) : active != "" ? (workspace.phase == "working" and workspace.activeElapsed >= 0 ? t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick)) : phaseLabel(workspace.phase)) : pending(sent) ? t("sandbox.starting") : workspace.builtSeconds >= 0 ? t("sandbox.builtIn", time=formatDuration(workspace.builtSeconds)) : t("sandbox.linksReady"))
+                              text (releasesRunning ? (workspace.buildElapsed >= 0 ? t("sandbox.buildingFor", time=formatDuration(workspace.buildElapsed + tick)) : t("sandbox.building")) : active != "" ? (workspace.phase == "working" and workspace.activeElapsed >= 0 ? (workspace.activity != "" ? `${t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick))} · ${workspace.activity}` : t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick))) : phaseLabel(workspace.phase)) : pending(sent) ? t("sandbox.starting") : workspace.builtSeconds >= 0 ? t("sandbox.builtIn", time=formatDuration(workspace.builtSeconds)) : t("sandbox.linksReady"))
                                 font="-exact-footnote" class=Muted role="status" flex=1
                               if active != ""
                                 if workspace.phase == "github" or workspace.phase == "convex"

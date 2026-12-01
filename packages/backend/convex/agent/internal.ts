@@ -107,6 +107,7 @@ export const getMessages = internalQuery({
         messageId: turn.messageId,
         assistantMessageId: turn.assistantMessageId,
         startedAt: turn.startedAt,
+        activity: turn.activity,
         phase: turn.cancelled ? "stopping" as const : turn.prompt ? "working" as const : turn.sandboxPhase === "restoring" ? "restoring" as const
           : turn.waitingForConnection?.provider ?? turn.sandboxPhase ?? "starting" as const,
       },
@@ -223,9 +224,10 @@ export const authorize = mutation({
 
 export const update = mutation({
   args: { ...turnArgs, prompt: v.optional(boatPrompt), cursor: v.optional(v.string()),
-    waitingForConnection: v.optional(providerWait), text: v.optional(v.string()), finishedAt: v.optional(v.number()), delay: v.number(), finish: v.optional(v.boolean()) },
+    waitingForConnection: v.optional(providerWait), text: v.optional(v.string()), activity: v.optional(v.string()),
+    finishedAt: v.optional(v.number()), delay: v.number(), finish: v.optional(v.boolean()) },
   returns: v.null(),
-  handler: async (ctx, { prompt, cursor, waitingForConnection, text, finishedAt, delay, finish, ...ref }) => {
+  handler: async (ctx, { prompt, cursor, waitingForConnection, text, activity, finishedAt, delay, finish, ...ref }) => {
     const current = await active(ctx, ref);
     if (!current) return null;
     const turn = { ...current };
@@ -235,6 +237,7 @@ export const update = mutation({
       turn.prompt = prompt;
       delete turn.waitingForConnection;
     }
+    if (activity !== undefined) turn.activity = activity || undefined;
     if (finishedAt) turn.finishedAt = finishedAt;
     let delta = (text ?? "").slice(0, Math.max(0, 128_000 - turn.size));
     if (finish && !turn.size && !delta) delta = "The coding agent finished without a text response.";
@@ -257,7 +260,7 @@ export const update = mutation({
       if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: Date.now() });
       await ctx.db.patch("users", ref.userId, { agentTurn: undefined });
     } else {
-      if (waitingForConnection || parts.length || turn.prompt !== current.prompt || turn.cursor !== current.cursor || turn.finishedAt !== current.finishedAt) {
+      if (waitingForConnection || parts.length || turn.prompt !== current.prompt || turn.cursor !== current.cursor || turn.finishedAt !== current.finishedAt || turn.activity !== current.activity) {
         await ctx.db.patch("users", ref.userId, { agentTurn: turn });
       }
       await ctx.runMutation(components.agent.streams.heartbeat, { streamId: turn.streamId });

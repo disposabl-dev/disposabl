@@ -379,6 +379,9 @@
               "active": {
                 "additionalProperties": false,
                 "properties": {
+                  "activity": {
+                    "type": "string"
+                  },
                   "assistantMessageId": {
                     "type": "string"
                   },

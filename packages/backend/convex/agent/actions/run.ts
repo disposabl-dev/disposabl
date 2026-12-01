@@ -16,7 +16,36 @@ import { clearWorkspace, defaultR2BaseUrl, installWorkspace } from "./workspace"
 const state = internal.agent.internal;
 const connectionCheckDelay = 5_000;
 type TurnRef = { userId: Id<"users">; messageId: string };
-type BoatEvent = { id: string; timestamp: number; type: string; data?: { content?: unknown } };
+type BoatTool = { name?: string; type?: string; result?: { content?: unknown } };
+type BoatEvent = { id: string; timestamp: number; type: string; data?: { content?: unknown; tools?: BoatTool[] } };
+
+function summarizeActivity(events: BoatEvent[]): string | undefined {
+  for (let i = events.length - 1; i >= 0; i--) {
+    const tools = events[i].data?.tools;
+    if (!Array.isArray(tools) || tools.length === 0) continue;
+    const last = tools.at(-1);
+    let command = "";
+    if (typeof last?.result?.content === "string") {
+      try {
+        const parsed = JSON.parse(last.result.content) as { command?: string; description?: string; type?: string };
+        command = parsed.command ?? parsed.description ?? "";
+      } catch {
+        command = "";
+      }
+    }
+    if (/create-disposabl-app/.test(command)) return "Scaffolding app";
+    if (/git push/.test(command)) return "Pushing to GitHub";
+    if (/gh (run|pr|workflow)/.test(command)) return "Checking CI build";
+    if (/disposabl-preview|convex deploy/.test(command)) return "Deploying Convex preview";
+    if (/web-build|exact\.mjs web/.test(command)) return "Building web app";
+    if (/bun test|exact\.mjs test|exact test|playwright/.test(command)) return "Running tests";
+    if (/bun install|bun add/.test(command)) return "Installing packages";
+    if (/git (add|commit|status|diff)/.test(command)) return "Committing changes";
+    if (command) return "Running command";
+    return "Editing files";
+  }
+  return undefined;
+}
 
 async function finish(ctx: ActionCtx, ref: TurnRef, sandboxId?: string, text?: string, cursor?: string) {
   await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 0, finish: true });
@@ -93,8 +122,9 @@ export const processTurn = internalAction({
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
         const prompt = await runPrompt(sandboxId, `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
-Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 build tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
-Send a short user-facing progress update before your first tool call, then when a build or publish starts or you encounter a blocker.
+Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
+Fast workflow: verify web (\`bun exact.mjs web-build\`) and backend/tests locally in Boat, then push to \`main\` so GitHub Actions builds and publishes Android/iOS/macOS/Linux/Windows in under a minute — do NOT compile native Android/iOS/macOS/Linux/Windows binaries locally inside Boat.
+Send a brief one-sentence progress update before starting, after scaffolding, before verifying web/tests, and when pushing to GitHub Actions.
 Earlier conversation for context:
 ${JSON.stringify(history)}
 Current user request:
@@ -120,19 +150,20 @@ ${userPrompt}${steerBlock}`);
       const cursor = last ? page.nextCursor ?? Buffer.from(`${last.timestamp}:${last.id}`).toString("base64url") : turn.cursor;
       const text = events.flatMap(event => event.type === "response" && typeof event.data?.content === "string"
         ? [event.data.content] : []).join("\n\n");
+      const activity = text ? "" : summarizeActivity(events);
       // Boat can publish the response after reporting the prompt as finished.
       const finishedAt = result.done && !turn.pendingSteers?.length ? turn.finishedAt ?? Date.now() : undefined;
       const hasResponse = turn.size > 0 || text.length > 0;
       if (finishedAt && !page.nextCursor && (hasResponse || result.status !== "finished" || Date.now() - finishedAt >= 30_000)) {
         const latest = await ctx.runQuery(state.getTurn, ref);
         if (latest?.pendingSteers?.length) {
-          await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 1_000 });
+          await ctx.runMutation(state.update, { ...ref, cursor, text, activity, delay: 500 });
           return null;
         }
         const note = result.status === "failed" ? "The coding agent reported an error." : "";
         return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
       }
-      await ctx.runMutation(state.update, { ...ref, cursor, text, finishedAt, delay: page.nextCursor ? 0 : hydrating ? 4_000 : 1_000 });
+      await ctx.runMutation(state.update, { ...ref, cursor, text, activity, finishedAt, delay: page.nextCursor ? 0 : hydrating ? 2_000 : 500 });
       return null;
     } catch (error) {
       if (turn.prompt) {

@@ -22,7 +22,7 @@ type TurnTiming = { assistantMessageId: string; startedAt: number; finishedAt?: 
 type MessagePage = Page<AgentMessage> & {
   workspace?: {
     appSlug?: string;
-    active?: { messageId: string; assistantMessageId: string; startedAt?: number; phase: string };
+    active?: { messageId: string; assistantMessageId: string; startedAt?: number; activity?: string; phase: string };
     timings?: TurnTiming[];
   };
   streams?: { kind: 'deltas'; deltas: { start: number; parts: { type: string; delta?: string }[] }[] };
@@ -87,11 +87,14 @@ export const workspaceSources = {
     return apps;
   },
   async loadWorkspace([slug, thread], store) {
-    const [result, existing] = await Promise.all([
+    const [result, existing, initialPreviews] = await Promise.all([
       callPlatform<MessagePage>('agent/internal:getMessages', {
         ...target(slug, thread), paginationOpts: paginationOpts(null, 32), includeWorkspace: true,
       }, store),
       slug ? callPlatform<App | null>('apps/internal:get', { appSlug: slug }, store) : null,
+      slug ? callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
+        appSlug: slug, paginationOpts: paginationOpts(null, 24), newestFirst: true,
+      }, store).catch(() => null) : null,
     ]);
     const linkedSlug = result.workspace?.appSlug ?? '';
     const app = existing ?? (linkedSlug && !slug
@@ -121,9 +124,9 @@ export const workspaceSources = {
       ? safeUrl(`https://github.com/${app.githubOwner}/${app.githubRepoName}`, 'github')
       : '';
     const convexUrl = app?.convexUrl ? safeUrl(app.convexUrl, 'convex') : '';
-    const previews = app ? await callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
+    const previews = initialPreviews ?? (app ? await callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
       appSlug: app.appSlug, paginationOpts: paginationOpts(null, 24), newestFirst: true,
-    }, store).catch(() => null) : null;
+    }, store).catch(() => null) : null);
     const latestPreview = previews?.page.find(item => item.platforms.web)?.platforms.web;
     let preview = latestPreview ? safeUrl(latestPreview.url) : builds.find(build => build.platform === 'web')?.url ?? '';
     // Only generated app origins can run inside the workspace. The service itself opens externally.
@@ -132,6 +135,7 @@ export const workspaceSources = {
       ...messages(result, now), builds, preview, previewStatus: latestPreview?.status ?? '',
       slug: app?.appSlug ?? '', name: app?.appName ?? '',
       active: result.workspace?.active?.messageId ?? '', phase: result.workspace?.active?.phase ?? '',
+      activity: result.workspace?.active?.activity ?? '',
       activeElapsed, buildElapsed, builtSeconds, loadedAt: now, githubUrl, convexUrl,
     };
   },
