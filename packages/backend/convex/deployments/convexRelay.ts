@@ -119,14 +119,15 @@ export const forward = internalAction({
         await request({ deployment: claims.deployment }, oauth, "/update_environment_variables", { changes: [{ name, value }] });
         return json({ value });
       }
-      if (claims.preview || !(writable || name === "EXACT_UPDATE_SEED" || name === "ANDROID_APK_SIGNING"))
+      const previewWritable = claims.preview && !sandboxMessage && (writable || name === "ANDROID_APK_SIGNING");
+      if ((claims.preview && !previewWritable) || !(writable || name === "EXACT_UPDATE_SEED" || name === "ANDROID_APK_SIGNING"))
         return error("Environment variable is outside the deployment session.", 403);
       const deployment = { deployment: claims.deployment };
       if (value === undefined) {
         const { environmentVariables } = await request<{ environmentVariables: Record<string, string> }>(deployment, oauth, "/list_environment_variables");
         return json({ value: environmentVariables[name] ?? "" });
       }
-      if (!writable || typeof value !== "string" || value.length > 8192) return error("Invalid environment update.", 400);
+      if (!(writable || previewWritable) || typeof value !== "string" || value.length > 8192) return error("Invalid environment update.", 400);
       await request(deployment, oauth, "/update_environment_variables", { changes: [{ name, value }] });
       return json({ value });
     }
