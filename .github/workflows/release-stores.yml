@@ -1,0 +1,240 @@
+name: Release builds (AAB / IPA / macOS)
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: App version override (defaults to apps/apps/app.json version)
+        type: string
+        default: ''
+      build_number:
+        description: Numeric build number override (defaults to monotonic CI build number)
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+env:
+  EXACT_FEEDBACK: '0'
+  CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
+
+jobs:
+  resolve:
+    if: github.repository != 'disposabl-dev/create-disposabl-app'
+    runs-on: ubuntu-24.04
+    outputs:
+      exact_ref: ${{ steps.meta.outputs.exact_ref }}
+      cache_tags: ${{ steps.meta.outputs.cache_tags }}
+      version: ${{ steps.meta.outputs.version }}
+      build_number: ${{ steps.meta.outputs.build_number }}
+      android: ${{ steps.meta.outputs.android }}
+      ios: ${{ steps.meta.outputs.ios }}
+      macos: ${{ steps.meta.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: |
+            .github/ci
+            packages/disposabl-kit/server
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - id: meta
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          meta=$(gh api --paginate --slurp "repos/disposabl-dev/create-disposabl-app/releases?per_page=100" |
+            jq -f "$CI_SCRIPTS/cache-sets.jq" | jq -er 'first // error("No qualified Exact cache set found")')
+          exact_ref=$(jq -er '.exact' <<< "$meta")
+          cache_tags=$(jq -er '.tags | tojson' <<< "$meta")
+          offset=0
+          [[ "${GITHUB_REPOSITORY:-}" == "disposabl-dev/disposabl" ]] && offset=200
+          build_number="${{ inputs.build_number }}"
+          [[ -n "$build_number" ]] || build_number=$((GITHUB_RUN_NUMBER + offset))
+          version="${{ inputs.version }}"
+          [[ -n "$version" ]] || version=$(jq -er '.version // "0.1.0"' apps/apps/app.json)
+          {
+            echo "exact_ref=$exact_ref"
+            echo "cache_tags=$cache_tags"
+            echo "version=$version"
+            echo "build_number=$build_number"
+          } >> "$GITHUB_OUTPUT"
+          bun -e '
+            import { platform } from "./packages/disposabl-kit/server/platform.ts";
+            console.log(`android=${platform.mobile.includes("android")}\nios=${platform.mobile.includes("ios")}\nmacos=${Boolean(platform.macos)}`);
+          ' >> "$GITHUB_OUTPUT"
+
+  android-aab:
+    needs: resolve
+    if: needs.resolve.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, id-token: write }
+    env:
+      EXACT_REF: ${{ needs.resolve.outputs.exact_ref }}
+      EXACT_CACHE_TAGS: ${{ needs.resolve.outputs.cache_tags }}
+      EXACT_VERSION: ${{ needs.resolve.outputs.version }}
+      EXACT_BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+      EXACT_UPDATE_TRUST: production
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Setup Exact SDK & restore Android cache
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          bash "$CI_SCRIPTS/setup.sh" android checkout
+          export EXACT="$HOME/work/_temp/exact-sdk" CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+          mkdir -p apps/apps/.exact
+          ln -sfn "$EXACT" apps/apps/.exact/checkout
+          (cd apps/apps && bun install --frozen-lockfile)
+          (cd apps/apps && bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare android restore)
+      - name: Resolve Convex origins
+        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
+        run: bash "$CI_SCRIPTS/web.sh" origins
+      - name: Build production signed Android App Bundle (.aab)
+        working-directory: apps/apps
+        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-android"
+          mkdir -p "$out"
+          t0=$(date +%s)
+          bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/with-signing.sh" ANDROID_APK_SIGNING bash -euo pipefail -c '
+            signing=$(mktemp -d "$RUNNER_TEMP/aab-signing.XXXXXX")
+            trap "rm -rf \"$signing\"" EXIT
+            export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST=production
+            EXACT_KEYSTORE_PASSWORD=$(jq -er ".password | select(type == \"string\" and length > 0)" <<< "$ANDROID_APK_SIGNING")
+            echo "::add-mask::$EXACT_KEYSTORE_PASSWORD"
+            export EXACT_KEYSTORE_PASSWORD EXACT_KEY_PASSWORD="$EXACT_KEYSTORE_PASSWORD"
+            jq -er ".keystore | select(type == \"string\" and length > 0)" <<< "$ANDROID_APK_SIGNING" | base64 --decode > "$EXACT_KEYSTORE"
+            unset ANDROID_APK_SIGNING
+            bun exact.mjs android --bundle --json > "$1/build.json"
+            cp "$(jq -er ".path" "$1/build.json")" "$1/app-release.aab"
+            jarsigner -verify "$1/app-release.aab" >/dev/null
+          ' _ "$out"
+          elapsed=$(( $(date +%s) - t0 ))
+          size=$(du -h "$out/app-release.aab" | cut -f1)
+          echo "Android AAB built & verified in ${elapsed}s (${size})"
+          echo "- **Android (\`.aab\`)**: \`${elapsed}s\` build step — \`${size}\` (v${EXACT_VERSION} #${EXACT_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-android-aab
+          path: ${{ runner.temp }}/release-android/app-release.aab
+          if-no-files-found: error
+
+  apple-release:
+    needs: resolve
+    if: needs.resolve.outputs.ios == 'true' || needs.resolve.outputs.macos == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(format('[{0}{1}{2}]', needs.resolve.outputs.ios == 'true' && '"ios"' || '', (needs.resolve.outputs.ios == 'true' && needs.resolve.outputs.macos == 'true') && ',' || '', needs.resolve.outputs.macos == 'true' && '"macos"' || '')) }}
+    runs-on: xcode-27
+    permissions: { contents: read, id-token: write }
+    env:
+      PLATFORM: ${{ matrix.platform }}
+      EXACT_REF: ${{ needs.resolve.outputs.exact_ref }}
+      EXACT_VERSION: ${{ needs.resolve.outputs.version }}
+      EXACT_BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+      EXACT_UPDATE_TRUST: production
+      EXACT_NON_EXEMPT_ENCRYPTION: 'false'
+      CARGO_TARGET_DIR: /Users/runner/.cache/exact-release/cargo
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: .github/ci
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Select Xcode 27 toolchain
+        run: |
+          set -euo pipefail
+          xcode=$(ls -d /Applications/Xcode*.app 2>/dev/null | sort -V | tail -n 1 || true)
+          if [[ -n "$xcode" ]]; then
+            echo "DEVELOPER_DIR=$xcode/Contents/Developer" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$xcode/Contents/Developer"
+          fi
+          xcodebuild -version
+          xcrun swift --version
+          xcrun --sdk iphoneos --show-sdk-version || true
+          xcrun --sdk macosx --show-sdk-version || true
+      - name: Restore macOS Rust/Hermes/SwiftPM cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cargo/hermes-lean-sys
+            ~/.cache/exact-release/cargo
+            ~/Library/Caches/org.swift.swiftpm
+          key: exact-apple-release-v1-${{ matrix.platform }}-${{ needs.resolve.outputs.exact_ref }}-${{ hashFiles('apps/apps/app.json', 'apps/apps/bun.lock') }}
+          restore-keys: |
+            exact-apple-release-v1-${{ matrix.platform }}-${{ needs.resolve.outputs.exact_ref }}-
+            exact-apple-release-v1-${{ matrix.platform }}-
+      - name: Setup Exact SDK, Rust toolchain & Hermes
+        run: |
+          set -euo pipefail
+          EXACT="$RUNNER_TEMP/exact-sdk"
+          bash "$CI_SCRIPTS/checkout.sh" "$EXACT_REF" "$EXACT"
+          (cd "$EXACT" && bun install --frozen-lockfile)
+          echo "EXACT=$EXACT" >> "$GITHUB_ENV"
+          mkdir -p apps/apps/.exact
+          ln -sfn "$EXACT" apps/apps/.exact/checkout
+          (cd apps/apps && bun install --frozen-lockfile)
+          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; export PATH="$HOME/.cargo/bin:$PATH"; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+          pin=$(EXACT="$EXACT" bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
+          target=$([[ "$PLATFORM" == ios ]] && echo aarch64-apple-ios || echo aarch64-apple-darwin)
+          rustup toolchain install "$pin" --profile minimal --target "$target"
+          host=$(rustc +"$pin" -vV | awk '/^host:/ {print $2}')
+          cargo +"$pin" run --locked --manifest-path "$EXACT/vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml" -- --target "$host" --target "$target"
+      - name: Resolve Convex origins
+        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
+        run: bash "$CI_SCRIPTS/web.sh" origins
+      - name: Build production ${{ matrix.platform }} release artifact
+        working-directory: apps/apps
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-$PLATFORM"
+          mkdir -p "$out"
+          t0=$(date +%s)
+          if [[ "$PLATFORM" == ios ]]; then
+            bun exact.mjs ios --device --release --unsigned --archive "$out/app-release.ipa" --json > "$out/build.json"
+            unzip -tq "$out/app-release.ipa" >/dev/null
+            artifact="$out/app-release.ipa"
+            label="iOS (\`.ipa\`)"
+          else
+            EXACT_IDENTITY=- bun exact.mjs mac --release --json > "$out/build.json"
+            bundle=$(jq -er '.path | select(endswith(".app"))' "$out/build.json")
+            (cd "$(dirname "$bundle")" && zip -q -r -y "$out/app-release-macos.zip" "$(basename "$bundle")")
+            unzip -tq "$out/app-release-macos.zip" >/dev/null
+            artifact="$out/app-release-macos.zip"
+            label="macOS (\`.zip\`)"
+          fi
+          elapsed=$(( $(date +%s) - t0 ))
+          size=$(du -h "$artifact" | cut -f1)
+          echo "${PLATFORM} release built & verified in ${elapsed}s (${size})"
+          echo "- **${label}**: \`${elapsed}s\` build step — \`${size}\` (v${EXACT_VERSION} #${EXACT_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-${{ matrix.platform }}
+          path: ${{ runner.temp }}/release-${{ matrix.platform }}/app-release*
+          if-no-files-found: error
