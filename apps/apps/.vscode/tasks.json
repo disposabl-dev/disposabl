@@ -57,6 +57,24 @@
         "$exact-contract",
         "$rustc"
       ]
+    },
+    {
+      "label": "app: build for Linux",
+      "type": "shell",
+      "command": "bun exact.mjs linux",
+      "problemMatcher": [
+        "$exact-contract",
+        "$rustc"
+      ]
+    },
+    {
+      "label": "app: run on Windows",
+      "type": "shell",
+      "command": "bun exact.mjs windows --run",
+      "problemMatcher": [
+        "$exact-contract",
+        "$rustc"
+      ]
     }
   ]
 }

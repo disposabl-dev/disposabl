@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Run in the app directory after setup.sh supplies EXACT.
 set -euo pipefail
-phase=${1:?expected prepare, build, repack, or publish}; platform=${2:?expected android, ios, or macos}
+phase=${1:?expected prepare, build, repack, or publish}; platform=${2:?expected android, ios, macos, linux, or windows}
 : "${RUNNER_TEMP:?}"
-case "$platform" in android|ios|macos) ;; *) exit 2 ;; esac
+case "$platform" in android|ios|macos|linux|windows) ;; *) exit 2 ;; esac
 out="$RUNNER_TEMP/$platform-artifacts"
 ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 restore=
@@ -12,7 +12,7 @@ if [[ "$phase" == prepare && ${3:-} == restore ]]; then
   unset GH_TOKEN
   trap 'wait "$restore" || true' EXIT
 fi
-if [[ "$platform" != android && "$phase" != publish && "$phase" != repack ]]; then
+if [[ ( "$platform" == ios || "$platform" == macos ) && "$phase" != publish && "$phase" != repack ]]; then
   source "$ci_dir/apple-linux.sh"
   apple_linux "$phase" "$platform" "$ci_dir"
   apple_root=${EXACT_APPLE_ROOT:-$RUNNER_TEMP/exact-apple}
@@ -39,9 +39,21 @@ case "$phase" in
         target=aarch64-linux-android ;;
       ios) target=aarch64-apple-ios ;;
       macos) target=aarch64-apple-darwin ;;
+      linux)
+        sudo apt-get -qq update
+        sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
+          pkg-config clang libudev-dev libinput-dev libdrm-dev libgbm-dev \
+          libxkbcommon-dev libfontconfig1-dev libfreetype-dev libwayland-dev >/dev/null
+        target=x86_64-unknown-linux-gnu ;;
+      windows)
+        target=x86_64-pc-windows-msvc ;;
     esac
     # The SDK installers and cache transfer are independent. Rust uses the restored tree.
     if [[ -n "$restore" ]]; then wait "$restore"; trap - EXIT; fi
+    if [[ "$platform" == windows ]]; then
+      source "$ci_dir/windows-linux.sh"
+      windows_linux prepare
+    fi
     cargo_check="$EXACT/scripts/cargo-check.mjs"
     android_profile="$CARGO_TARGET_DIR/.android-release-per-crate-v1"
     profile=
@@ -121,6 +133,20 @@ PYCODE
         rm -f -- "$out/app.zip"
         (cd "$(dirname "$bundle")" && zip -q -r -y "$out/app.zip" "$(basename "$bundle")")
         unzip -tq "$out/app.zip" >/dev/null ;;
+      linux)
+        EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-production}" \
+          bun --no-env-file "$ci_dir/build-linux-release.mjs" --out "$out" --json > "$out/build.json"
+        archive=$(jq -er '.path | select(endswith(".tar.gz"))' "$out/build.json")
+        test -s "$archive"
+        tar -tzf "$archive" >/dev/null ;;
+      windows)
+        source "$ci_dir/windows-linux.sh"
+        windows_linux env
+        EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-production}" \
+          bun --no-env-file "$ci_dir/build-windows-release.mjs" --out "$out" --json > "$out/build.json"
+        archive=$(jq -er '.path | select(endswith(".zip"))' "$out/build.json")
+        test -s "$archive"
+        unzip -tq "$archive" >/dev/null ;;
     esac ;;
   repack)
     # Fast zero-Cargo, zero-Swift, zero-Gradle repack using R2 Universal SuperBases.
@@ -164,7 +190,7 @@ PYCODE
         } ;;
       ios)
         export EXACT_APPLE_SDK="$EXACT_APPLE_ROOT/ios" EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-development}"
-        export EXACT_REPACK_ALLOW_PRODUCTION=1 EXACT_REPACK_RECEIPT_HELPER="$ci_dir/repack-receipt.mjs"
+        export EXACT_REPACK_ALLOW_PRODUCTION=1 EXACT_REPACK_FAST_RECEIPT=1 EXACT_REPACK_RECEIPT_HELPER="$ci_dir/repack-receipt.mjs"
         rc=0
         bun "$EXACT/host/apple/repack.mjs" \
           --base "$EXACT_R2_KIT/bases/ios-repack-base.ipa" \
@@ -187,11 +213,78 @@ PYCODE
         trap 'rm -rf -- "$unpacked"' EXIT
         unzip -q "$out/app.zip" -d "$unpacked"
         python3 "$ci_dir/verify-apple-macho.py" "$unpacked"/*.app macos "$app_id" ;;
+      linux)
+        base_bin="$EXACT_R2_KIT/bases/linux-repack-base/TemplateBase-linux"
+        [[ -x "$base_bin" ]] || { echo 'repack refused: linux R2 SuperBase not yet published' >&2; exit 3; }
+        export EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-production}"
+        rc=0
+        bun "$ci_dir/repack-linux.mjs" \
+          --base "$base_bin" \
+          --bake-bin "$EXACT_BAKE_TOOL" \
+          --out "$out/app-linux-x64.tar.gz" . || rc=$?
+        if (( rc != 0 )); then exit "$rc"; fi
+        test -s "$out/app-linux-x64.tar.gz"
+        tar -tzf "$out/app-linux-x64.tar.gz" >/dev/null ;;
+      windows)
+        base_dir="$EXACT_R2_KIT/bases/windows-repack-base"
+        [[ -s "$base_dir/TemplateBase-windows.exe" ]] || { echo 'repack refused: windows R2 SuperBase not yet published' >&2; exit 3; }
+        export EXACT_UPDATE_TRUST="${EXACT_UPDATE_TRUST:-production}"
+        rc=0
+        bun "$ci_dir/repack-windows.mjs" \
+          --base-dir "$base_dir" \
+          --bake-bin "$EXACT_BAKE_TOOL" \
+          --out "$out/app-windows-x64.zip" . || rc=$?
+        if (( rc != 0 )); then exit "$rc"; fi
+        test -s "$out/app-windows-x64.zip"
+        unzip -tq "$out/app-windows-x64.zip" >/dev/null ;;
     esac ;;
   publish)
-    case "$platform" in android) file="$out/app.apk" ;; ios) file="$out/app.ipa" ;; macos) file="$out/app.zip" ;; esac
+    case "$platform" in
+      android) file="$out/app.apk" ;;
+      ios) file="$out/app.ipa" ;;
+      macos) file="$out/app.zip" ;;
+      linux) file="$out/app-linux-x64.tar.gz" ;;
+      windows) file="$out/app-windows-x64.zip" ;;
+    esac
     [[ -s "$file" ]] || { echo "Missing $file" >&2; exit 1; }
     [[ ${EXACT_BUILD_NUMBER:-} =~ ^[1-9][0-9]{0,9}$ ]] || { echo '::error::Expected a numeric CI build number'; exit 1; }
+    installer="$RUNNER_TEMP/installer-$platform.json"
+    if [[ "$platform" == linux || "$platform" == windows ]]; then
+      : "${GH_TOKEN:?Missing GH_TOKEN for $platform GitHub release publish}" "${GITHUB_REPOSITORY:?}" "${GITHUB_SHA:?}"
+      version="${EXACT_VERSION:-$(jq -er '.version // "0.1.0"' app.json)}"
+      asset_name=$(basename "$file")
+      label=$([[ "$platform" == linux ]] && echo Linux || echo Windows)
+      release_flags=()
+      if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${PR_NUMBER:-}" ]]; then
+        tag="exact-${platform}-pr-${PR_NUMBER}"
+        title="${label} PR #${PR_NUMBER} (#${EXACT_BUILD_NUMBER})"
+        notes="Automated ${label} x64 PR #${PR_NUMBER} preview (build #${EXACT_BUILD_NUMBER}) from commit ${GITHUB_SHA}."
+        release_flags=(--prerelease)
+      else
+        tag="exact-${platform}-v${version}-b${EXACT_BUILD_NUMBER}"
+        title="${label} v${version} (#${EXACT_BUILD_NUMBER})"
+        notes="Automated ${label} x64 release v${version} (build #${EXACT_BUILD_NUMBER}) from commit ${GITHUB_SHA}."
+        if [[ "$platform" == windows && -n "${EXACT_WINDOWS_FINGERPRINT:-}" ]]; then
+          notes=$(printf '%s\n\nwindows-fingerprint:%s' "$notes" "$EXACT_WINDOWS_FINGERPRINT")
+        fi
+      fi
+      if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+        gh release upload "$tag" "$file" --clobber -R "$GITHUB_REPOSITORY"
+        gh release edit "$tag" --title "$title" --notes "$notes" "${release_flags[@]}" -R "$GITHUB_REPOSITORY"
+      else
+        gh release create "$tag" "$file" \
+          -R "$GITHUB_REPOSITORY" \
+          --target "$GITHUB_SHA" \
+          --title "$title" \
+          --notes "$notes" \
+          "${release_flags[@]}"
+      fi
+      published=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets \
+        --jq --arg name "$asset_name" '.assets[] | select(.name == $name) | .url' | head -n 1)
+      [[ "$published" =~ ^https:// ]] || { echo "::error::${label} GitHub release upload did not return an asset URL"; exit 1; }
+      jq -cn --arg url "$published" '{url: $url}' > "$installer"
+      exit 0
+    fi
     private=$(mktemp -d "$RUNNER_TEMP/appdrop.XXXXXX"); trap 'rm -rf "$private"' EXIT
     export APPDROP_HOME="$private/home"; umask 077
     source "$(dirname "${BASH_SOURCE[0]}")/convex-env.sh"

@@ -186,6 +186,11 @@ async function main(args) {
   if (args[0] === "run" && args[1] === "android") {
     const flags = args.slice(2);
     args = ["android", ...(flags.includes("--run") ? flags : ["--run", ...flags])];
+  } else if (args[0] === "run" && args[1] === "windows") {
+    const flags = args.slice(2);
+    args = ["windows", ...(flags.includes("--run") ? flags : ["--run", ...flags])];
+  } else if (args[0] === "run" && args[1] === "linux") {
+    args = ["linux", ...args.slice(2)];
   }
 
   await prepare(sdk, app, args);

@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { appInputs, deliver, ensureAppEntry, latestChannel, releaseDelivery, signerScope, updateSigner } from './updates.mjs';
+import { extractWindowsFingerprint, findMatchingWindowsRelease, windowsFingerprint } from './windows-deploy.mjs';
 
 const key = Buffer.alloc(32, 9).toString('base64');
 const canonical = head => Buffer.from(JSON.stringify(head));
@@ -22,7 +23,8 @@ test('scope controls the Ed25519 key and directory parsing fails closed', () => 
   assert.notEqual(updateSigner(key, ['fixture', 'android'], canonical).publicKey, signer.publicKey);
   assert.throws(() => updateSigner('invalid', [], canonical));
   assert.equal(latestChannel([], 'ios'), 0);
-  assert.equal(latestChannel(['base-ios-2', 'base-ios-10', 'base-android-20', 'blobs'], 'ios'), 10);
+  assert.equal(latestChannel(['base-ios-2', 'base-ios-10', 'base-android-20', 'base-linux-4', 'blobs'], 'ios'), 10);
+  assert.equal(latestChannel(['base-ios-2', 'base-linux-4', 'base-linux-12', 'blobs'], 'linux'), 12);
   for (const names of [null, {}, ['broken'], ['base-0']]) assert.throws(() => latestChannel(names, 'ios'));
 });
 
@@ -67,11 +69,12 @@ function fixture(platform, seed = false) {
       env: { GITHUB_SHA: 'a'.repeat(40), EXACT_OTA_TOOLS_READY: toolsReady } }) };
 }
 
-for (const platform of ['android', 'ios', 'macos']) {
+for (const platform of ['android', 'ios', 'macos', 'linux']) {
   test(platform + ' enables signed foreground updates for an app using starter defaults', () => {
-    const release = releaseDelivery({ store: { web: '0', ios: '0', macos: '0' } }, platform, signer.publicKey);
+    const release = releaseDelivery({ store: { web: '0', ios: '0', macos: '0', linux: '0', windows: '0' } }, platform, signer.publicKey);
     assert.equal(release.store[platform], 'A');
     assert.equal(release.store.web, '0');
+    assert.equal(release.store.windows, '0');
     assert.equal(release.activate, 'immediate');
     assert.equal(release.check, undefined);
     assert.deepEqual(release.signing, { key: 'ci', keys: { ci: signer.publicKey } });
@@ -225,4 +228,25 @@ test('native planning materializes an offline entry and fingerprints it consiste
   writeFileSync(entry, authored);
   assert.equal(ensureAppEntry(dir, {}), false);
   assert.equal(readFileSync(entry, 'utf8'), authored);
+});
+
+test('windows fingerprint tracks source + origins and matches published GitHub releases', () => {
+  const env = { ...process.env, CONVEX_ORIGIN: 'wss://a.convex.cloud', CONVEX_SITE_ORIGIN: 'https://a.convex.site' };
+  const fp1 = windowsFingerprint(env, 'a'.repeat(40));
+  const fp2 = windowsFingerprint({ ...env, CONVEX_ORIGIN: 'wss://b.convex.cloud' }, 'a'.repeat(40));
+  assert.match(fp1, /^[a-f0-9]{64}$/);
+  assert.notEqual(fp1, fp2);
+  assert.equal(extractWindowsFingerprint(`Release notes\n\nwindows-fingerprint:${fp1}\n`), fp1);
+  assert.equal(extractWindowsFingerprint('No marker here'), null);
+
+  const releases = [
+    { draft: true, prerelease: false, tag_name: 'exact-windows-v0.1.0-b3', body: `windows-fingerprint:${fp1}`, assets: [{ name: 'app-windows-x64.zip', browser_download_url: 'https://example.invalid/draft.zip' }] },
+    { draft: false, prerelease: false, tag_name: 'exact-linux-v0.1.0-b2', body: `windows-fingerprint:${fp1}`, assets: [{ name: 'app-windows-x64.zip', browser_download_url: 'https://example.invalid/linux.zip' }] },
+    { draft: false, prerelease: false, tag_name: 'exact-windows-v0.1.0-b1', body: `Release\nwindows-fingerprint:${fp1}`, assets: [{ name: 'app-windows-x64.zip', browser_download_url: 'https://example.invalid/win.zip' }] },
+  ];
+  assert.deepEqual(findMatchingWindowsRelease(releases, fp1), {
+    tag: 'exact-windows-v0.1.0-b1',
+    url: 'https://example.invalid/win.zip',
+  });
+  assert.equal(findMatchingWindowsRelease(releases, fp2), null);
 });

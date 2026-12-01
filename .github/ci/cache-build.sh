@@ -27,7 +27,7 @@ if [[ ${CACHE_VERIFY:-} != 1 ]]; then
   (cd "$app" && jq '.id="dev.disposabl.exactcacheseed" | .app.id=.id | .app.name="ExactCacheSeed" | .name=.app.name | .short_name=.name' app.json > manifest.tmp && mv manifest.tmp app.json)
   sed -i 's/dev\.disposabl\.exact:\/oauth\/google/dev.disposabl.exactcacheseed:\/oauth\/google/g' "$app/auth.ts"
 fi
-if [[ "$platform" != web ]]; then
+if [[ "$platform" != web && "$platform" != windows ]]; then
   export EXACT_UPDATE_CHANNEL="base-$platform-1"
   # Main ships updatable (level A) binaries. A fixed-plan fixture omits their host modules.
   key=$(node -p 'require("node:crypto").generateKeyPairSync("ed25519").publicKey.export({format:"der", type:"spki"}).subarray(-32).toString("base64")')
@@ -82,7 +82,7 @@ else
   bash "$GITHUB_WORKSPACE/.github/ci/native.sh" prepare "$platform"
   bash "$GITHUB_WORKSPACE/.github/ci/native.sh" build "$platform"
   paths=()
-  for file in .cargo/registry/cache .cargo/registry/index .cargo/registry/src .cargo/git/db .cargo/hermes-lean-sys .cache/exact-native/cargo .gradle/caches/modules-2 .gradle/caches/build-cache-1 .gradle/wrapper/dists; do
+  for file in .cargo/registry/cache .cargo/registry/index .cargo/registry/src .cargo/git/db .cargo/hermes-lean-sys .cache/exact-native/cargo .cache/exact-windows .gradle/caches/modules-2 .gradle/caches/build-cache-1 .gradle/wrapper/dists; do
     [[ ! -e "$HOME/$file" ]] || paths+=("$file")
   done
 fi
@@ -98,8 +98,8 @@ fi
 # Production relinks the app executable and symbols. SDK module caches are local.
 tar --format pax -C "$HOME" -cf - \
   --exclude=incremental --exclude='.gradle/*.lock' --exclude=.cargo-lock --exclude='*.lck' --exclude='*.part' \
-  --exclude='*.sdk' --exclude='ModuleCache*' --exclude='*-module-cache' --exclude='*.dSYM' \
-  --exclude='*/release/ExactIOS' --exclude='*/release/ExactMac' --exclude='*.linked' \
-  --exclude='*.ipa' --exclude='*.apk' --exclude='*.aab' --exclude='*.app' \
+  --exclude='*.sdk' --exclude='ModuleCache*' --exclude='*-module-cache' --exclude='*.dSYM' --exclude='.cache/exact-windows/wineprefix' \
+  --exclude='*/release/ExactIOS' --exclude='*/release/ExactMac' --exclude='*/release/apps-linux' --exclude='*/release/apps-windows*' --exclude='*.linked' \
+  --exclude='*.ipa' --exclude='*.apk' --exclude='*.aab' --exclude='*.app' --exclude='*.tar.gz' --exclude='*.zip' \
   --exclude='*.receipt.json' --exclude='*.build.json' --exclude='*exactcacheseed*' --exclude='*exact-cache-seed*' --exclude='bake-*' \
   "${paths[@]}" | zstd -T0 -3 | split -b 1500000000 -a 3 - "$RUNNER_TEMP/cache-output/cache-$platform.tar.zst.part-"

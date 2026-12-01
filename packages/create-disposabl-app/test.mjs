@@ -312,6 +312,9 @@ test("the packed generator defaults to web and CLI and preserves selections thro
   await scaffold("claude-only-app", ["--skip-setup", "--platforms", "claude-plugin", "--features", ""], env);
   const claudeOnly = JSON.parse(await readFile(join(work, "claude-only-app/disposabl.json"), "utf8"));
   assert.deepEqual(claudeOnly, { platforms: ["web", "claude-plugin", "mcp"], features: [] });
+  await scaffold("desktop-app", ["--skip-setup", "--platforms", "linux,windows", "--features", ""], env);
+  const desktopConfig = JSON.parse(await readFile(join(work, "desktop-app/disposabl.json"), "utf8"));
+  assert.deepEqual(desktopConfig, { platforms: ["web", "linux", "windows"], features: [] });
   await assert.rejects(scaffold("invalid-app", ["--skip-setup", "--features", "payments"], env), /payments requires authentication/);
   await assert.rejects(access(join(work, "invalid-app")), { code: "ENOENT" });
   await assert.rejects(scaffold("offline-app", ["--skip-setup"], env), /EEXIST/);

@@ -18,6 +18,8 @@ const labels = {
   android: "Android",
   ios: "iOS",
   macos: "macOS",
+  linux: "Linux",
+  windows: "Windows",
   api: "API",
   mcp: "MCP",
   cli: "CLI",

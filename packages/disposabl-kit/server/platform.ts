@@ -8,6 +8,9 @@ function readPlatform(value: unknown) {
   const web = selected.has("web");
   const mobile: readonly ("android" | "ios")[] = (["android", "ios"] as const).filter(name => selected.has(name));
   const macos = selected.has("macos");
+  const linux = selected.has("linux");
+  const windows = selected.has("windows");
+  const desktop: readonly ("macos" | "linux" | "windows")[] = (["macos", "linux", "windows"] as const).filter(name => selected.has(name));
   const packages = [
     ...(selected.has("cli") ? ["cli"] : []),
     ...(selected.has("typescript-sdk") ? ["sdk"] : []),
@@ -20,9 +23,9 @@ function readPlatform(value: unknown) {
   ];
   const api = selected.has("api") || packages.length > 0;
   const mcp = selected.has("mcp") || plugins.length > 0;
-  const native = mobile.length > 0 || macos;
+  const native = mobile.length > 0 || desktop.length > 0;
   return {
-    web, mobile, macos, api, mcp, claudePlugin, codexPlugin, plugins,
+    web, mobile, macos, linux, windows, desktop, api, mcp, claudePlugin, codexPlugin, plugins,
     authentication, payments, packages,
     frontend: web || native,
     native,
@@ -60,6 +63,8 @@ export function deploymentOutputs(config: PlatformSelection, publicRepo: boolean
     mobile: config.mobile.length > 0,
     "mobile-platforms": config.mobile,
     macos: config.macos,
+    linux: config.linux,
+    windows: config.windows,
     ...releaseMatrices(builds, publicRepo),
   };
 }

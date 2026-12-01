@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reports PR preview deployment status (building / done / error) for web/api/mcp + android/ios/macos via GitHub OIDC.
+# Reports PR preview deployment status (building / done / error) for all platforms in parallel via GitHub OIDC.
 set -euo pipefail
 
 endpoint="${REPORT_ORIGIN:?}/github/deployments"
@@ -17,7 +17,7 @@ send() {
     --data "$payload" "$endpoint" >/dev/null
 }
 
-failed=0
+pids=() failed=0
 for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:-[]}"); do
   case "$platform" in web|api|mcp) ;; *) failed=1; continue ;; esac
   status=building url=
@@ -29,12 +29,13 @@ for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:-[]}"); do
       status=error
     fi
   fi
-  send "$platform" "$status" "$url" || failed=1
+  send "$platform" "$status" "$url" &
+  pids+=("$!")
 done
 
 native_results=${NATIVE_RESULTS:-'{}'}
 for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
-  case "$platform" in android|ios|macos) ;; *) failed=1; continue ;; esac
+  case "$platform" in android|ios|macos|linux|windows) ;; *) failed=1; continue ;; esac
   status=building url=
   if [[ "${REPORT_FINISHED:-}" == true ]]; then
     res=$(jq -r --arg p "$platform" '.[$p].result // ""' <<< "$native_results")
@@ -45,8 +46,11 @@ for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
       status=error url=
     fi
   fi
-  send "$platform" "$status" "$url" || failed=1
+  send "$platform" "$status" "$url" &
+  pids+=("$!")
 done
+
+for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
 
 if [[ "$failed" == 1 ]]; then
   echo '::warning::One or more platform statuses could not be sent to Disposabl.'

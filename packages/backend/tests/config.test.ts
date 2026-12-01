@@ -17,6 +17,8 @@ test("deploy only builds selected clients", () => {
     mobile: true,
     "mobile-platforms": ["android"],
     macos: false,
+    linux: false,
+    windows: false,
     matrix: [{ platform: "web" }],
     public_android: [{ platform: "android", channel: "base-1" }],
   });
@@ -28,6 +30,23 @@ test("deploy only builds selected clients", () => {
     mobile: false,
     "mobile-platforms": [],
     macos: false,
+    linux: false,
+    windows: false,
+    matrix: [{ platform: "web" }],
+    public_android: [],
+  });
+
+  const desktop = platform.read({ platforms: ["web", "linux", "windows"], features: [] });
+  expect(desktop.native).toBe(true);
+  expect(desktop.desktop).toEqual(["linux", "windows"]);
+  expect(deploymentOutputs(desktop, false)).toEqual({
+    web: true,
+    frontend: true,
+    mobile: false,
+    "mobile-platforms": [],
+    macos: false,
+    linux: true,
+    windows: true,
     matrix: [{ platform: "web" }],
     public_android: [],
   });

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Fast Cloudflare R2 repack-kit bootstrapper for GitHub Actions & Boat CI.
 # Downloads the compact common kit (~100 MB) + requested platform base(s) in parallel (~3-5s on GHA).
-# Usage: bash .github/ci/r2-kit.sh <all|web|android|ios|macos> [kit-dir]
+# Usage: bash .github/ci/r2-kit.sh <all|web|android|ios|macos|linux|windows> [kit-dir]
 set -euo pipefail
 
-TARGET=${1:?Expected all|web|android|ios|macos}
+TARGET=${1:?Expected all|web|android|ios|macos|linux|windows}
 KIT_DIR=${2:-${RUNNER_TEMP:-/tmp}/exact-r2-kit}
 R2_BASE=${EXACT_R2_BASE_URL:-https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2}
 
@@ -64,6 +64,24 @@ if need macos && [[ ! -d "$KIT_DIR/bases/TemplateBase.app" ]]; then
   pids+=("$!")
 fi
 
+if need linux && [[ ! -x "$KIT_DIR/bases/linux-repack-base/TemplateBase-linux" ]]; then
+  (
+    if curl -fsI --max-time 4 "$R2_BASE/bases/linux-repack-base.tar.zst" >/dev/null 2>&1; then
+      curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/linux-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
+    fi
+  ) &
+  pids+=("$!")
+fi
+
+if need windows && [[ ! -s "$KIT_DIR/bases/windows-repack-base/TemplateBase-windows.exe" ]]; then
+  (
+    if curl -fsI --max-time 4 "$R2_BASE/bases/windows-repack-base.tar.zst" >/dev/null 2>&1; then
+      curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/windows-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
+    fi
+  ) &
+  pids+=("$!")
+fi
+
 for pid in "${pids[@]}"; do wait "$pid"; done
 
 # Allow apps with strings/*.json localizations AND apps whose @exact/* packages are a subset of our Universal SuperBase to repack cleanly!
@@ -104,6 +122,10 @@ if old2 in s:
 # Avoid `{ ...app }` eagerly triggering the `app.rust` getter (which runs `cargo metadata` / `rustup` toolchain download during zero-Rust repack!)
 s = s.replace("{ ...app, id: app.id, widgetTV: false, widgetHost: false }", "Object.assign(Object.create(app), { id: app.id, widgetTV: false, widgetHost: false })")
 s = s.replace("{ ...app, id: baseId }", "Object.assign(Object.create(app), { id: baseId })")
+old_rcpt = "    const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });\n    writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));"
+new_rcpt = "    if (process.env.EXACT_REPACK_FAST_RECEIPT === '1') {\n      writeFileSync(resolve(bundle, 'receipt.json'), JSON.stringify({ exact: 1, compatibilityId: compat.id, repackedFrom: baseCompat.id }) + '\\n');\n    } else {\n      const written = receipt(app, { compatibilityId: compat.id, build, composition: baseReceipt.composition, platform: 'ios', target: TARGET, sdk, identity: '-', profile: null, entitlements: readFileSync(ent, 'utf8'), gpu: null, development: null, repackedFrom: baseCompat.id });\n      writeFileSync(resolve(bundle, 'receipt.json'), whole ? written : shippedReceipt(written));\n    }"
+if old_rcpt in s:
+    s = s.replace(old_rcpt, new_rcpt, 1)
 p.write_text(s)
 PY
 fi

@@ -250,6 +250,211 @@ PY
     r2_upload "$WORK/android-repack-base.apk" "bases/android-repack-base.apk"
     r2_upload "$WORK/base-AndroidManifest.xml" "bases/base-AndroidManifest.xml"
     r2_upload "$WORK/template-base/base-extensions.json" "bases/android-base-extensions.json" ;;
+
+  linux|windows)
+    ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+    SB_DIR="$WORK/superbase-$PART"
+    mkdir -p "$SB_DIR/src"
+    [[ -f "$EXACT/Cargo.lock" ]] && cp "$EXACT/Cargo.lock" "$SB_DIR/Cargo.lock"
+    if [[ "$PART" == linux ]]; then
+      TARGET=x86_64-unknown-linux-gnu
+      BIN_NAME=TemplateBase-linux
+      cat > "$SB_DIR/Cargo.toml" <<EOF
+[workspace]
+
+[package]
+name = "exact-superbase-linux"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "$BIN_NAME"
+path = "src/main.rs"
+
+[dependencies]
+ibex2-sqlite = { path = "$EXACT/vendor/ibex/crates/ibex2-sqlite" }
+exact-logic = { path = "$EXACT/logic" }
+exact-linux = { path = "$EXACT/host/linux" }
+exact-linux-update = { path = "$EXACT/host/linux-update" }
+exact-painted = { path = "$EXACT/host/painted" }
+exact-js = { path = "$EXACT/js" }
+EOF
+      MAIN_BODY='fn main() {
+    let p = PAYLOAD.get_or_init(load_payload);
+    let composed = exact_painted::Composed::default();
+    let code = if exact_logic::exact_runner::Delivery::default().with_compat(&p.compat).store == '\''0'\'' {
+        exact_linux::run_composed::<AppData>(&p.plan, &p.compat, composed)
+    } else {
+        exact_linux_update::run_composed::<AppData>(&p.plan, &p.compat, composed)
+    };
+    std::process::exit(code);
+}'
+    else
+      TARGET=x86_64-pc-windows-msvc
+      BIN_NAME=TemplateBase-windows
+      source "$ci_dir/windows-linux.sh"
+      windows_linux env
+      cat > "$SB_DIR/Cargo.toml" <<EOF
+[workspace]
+
+[package]
+name = "exact-superbase-windows"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "$BIN_NAME"
+path = "src/main.rs"
+
+[dependencies]
+ibex2-sqlite = { path = "$EXACT/vendor/ibex/crates/ibex2-sqlite" }
+exact-logic = { path = "$EXACT/logic" }
+exact-windows = { path = "$EXACT/host/windows" }
+exact-painted = { path = "$EXACT/host/painted" }
+exact-js = { path = "$EXACT/js" }
+EOF
+      MAIN_BODY='fn main() {
+    let p = PAYLOAD.get_or_init(load_payload);
+    let composed = exact_painted::Composed::default();
+    let win = exact_windows::Window {
+        width: p.window[0],
+        height: p.window[1],
+        min_width: p.window[2],
+        min_height: p.window[3],
+        keep_running: p.keep_running,
+    };
+    std::process::exit(exact_windows::run_baked::<AppData, false>(
+        &p.title,
+        win,
+        &p.plan,
+        &p.compat,
+        composed,
+        exact_windows::Services::default(),
+    ));
+}'
+    fi
+
+    cat > "$SB_DIR/src/main.rs" <<'RUST_HEAD'
+#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+
+use std::io::{Read, Seek, SeekFrom};
+use std::sync::OnceLock;
+
+const MAGIC: &[u8; 16] = b"EXACT_REPACK_V1\0";
+
+struct Payload {
+    plan: Vec<u8>,
+    compat: String,
+    hbc: Vec<u8>,
+    app_id: String,
+    title: String,
+    worker: bool,
+    window: [f32; 4],
+    keep_running: bool,
+    surfaces: Vec<(String, usize)>,
+    grants: String,
+}
+
+static PAYLOAD: OnceLock<Payload> = OnceLock::new();
+
+fn read_u64(buf: &[u8]) -> u64 {
+    u64::from_le_bytes(buf.try_into().expect("u64"))
+}
+
+fn load_payload() -> Payload {
+    let exe = std::env::current_exe().expect("current_exe");
+    let mut f = std::fs::File::open(&exe).expect("open executable");
+    let total = f.metadata().expect("exe metadata").len();
+    assert!(total >= 48, "exact repack: missing trailer");
+    f.seek(SeekFrom::End(-48)).expect("seek footer");
+    let mut footer = [0u8; 48];
+    f.read_exact(&mut footer).expect("read footer");
+    assert_eq!(&footer[32..48], MAGIC, "exact repack: invalid trailer magic");
+    let plan_len = read_u64(&footer[0..8]);
+    let compat_len = read_u64(&footer[8..16]);
+    let hbc_len = read_u64(&footer[16..24]);
+    let meta_len = read_u64(&footer[24..32]);
+    let payload_len = plan_len + compat_len + hbc_len + meta_len;
+    assert!(total >= payload_len + 48, "exact repack: truncated payload");
+    f.seek(SeekFrom::Start(total - 48 - payload_len)).expect("seek payload");
+    let mut plan = vec![0u8; plan_len as usize];
+    let mut compat_bytes = vec![0u8; compat_len as usize];
+    let mut hbc = vec![0u8; hbc_len as usize];
+    let mut meta_bytes = vec![0u8; meta_len as usize];
+    f.read_exact(&mut plan).expect("read plan");
+    f.read_exact(&mut compat_bytes).expect("read compat");
+    f.read_exact(&mut hbc).expect("read hbc");
+    f.read_exact(&mut meta_bytes).expect("read meta");
+    let compat = String::from_utf8(compat_bytes).expect("compat utf8");
+    let meta = String::from_utf8(meta_bytes).expect("meta utf8");
+    let mut lines = meta.splitn(6, '\n');
+    let app_id = lines.next().unwrap_or("app").to_owned();
+    let title = lines.next().unwrap_or(&app_id).to_owned();
+    let worker = lines.next().unwrap_or("0") == "1";
+    let win_parts: Vec<&str> = lines.next().unwrap_or("1280,720,0,0,0").split(',').collect();
+    let window = [
+        win_parts.first().and_then(|s| s.parse().ok()).unwrap_or(1280.0),
+        win_parts.get(1).and_then(|s| s.parse().ok()).unwrap_or(720.0),
+        win_parts.get(2).and_then(|s| s.parse().ok()).unwrap_or(0.0),
+        win_parts.get(3).and_then(|s| s.parse().ok()).unwrap_or(0.0),
+    ];
+    let keep_running = win_parts.get(4).copied().unwrap_or("0") == "1";
+    let surfaces = lines
+        .next()
+        .unwrap_or("")
+        .split(',')
+        .filter(|s| !s.is_empty())
+        .filter_map(|item| {
+            let (name, arity) = item.rsplit_once(':')?;
+            Some((name.to_owned(), arity.parse::<usize>().ok()?))
+        })
+        .collect();
+    let grants = lines.next().unwrap_or("").to_owned();
+    Payload { plan, compat, hbc, app_id, title, worker, window, keep_running, surfaces, grants }
+}
+
+type ExactEmbeddedData = exact_js::Placed<exact_js::Module>;
+
+fn embedded_data() -> ExactEmbeddedData {
+    let p = PAYLOAD.get().expect("payload loaded");
+    let placement = if p.worker {
+        exact_logic::exact_runner::Placement::Worker
+    } else {
+        exact_logic::exact_runner::Placement::Main
+    };
+    let surface_refs: Vec<(&str, usize)> = p.surfaces.iter().map(|(n, a)| (n.as_str(), *a)).collect();
+    exact_js::Module::new(p.hbc.clone(), p.app_id.as_str(), p.grants.as_str())
+        .with_canvas_surfaces(surface_refs.as_slice())
+        .placed(placement)
+}
+
+exact_logic::configured!(AppData, ExactEmbeddedData, || {
+    ibex2_sqlite::link();
+    let p = PAYLOAD.get().expect("payload loaded");
+    exact_logic::Swappable::off(embedded_data()).named(&p.app_id)
+});
+RUST_HEAD
+    printf '\n%s\n' "$MAIN_BODY" >> "$SB_DIR/src/main.rs"
+
+    pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
+    cargo +"$pin" build --release --manifest-path "$SB_DIR/Cargo.toml" --target "$TARGET" \
+      --config 'profile.release.lto="off"' --config 'profile.release.codegen-units=16'
+    OUT_DIR="$WORK/${PART}-repack-base"
+    mkdir -p "$OUT_DIR"
+    if [[ "$PART" == linux ]]; then
+      cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/$BIN_NAME" "$OUT_DIR/$BIN_NAME"
+      chmod +x "$OUT_DIR/$BIN_NAME"
+      (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/linux-repack-base.tar.zst")
+      r2_upload "$WORK/linux-repack-base.tar.zst" "bases/linux-repack-base.tar.zst"
+    else
+      cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/${BIN_NAME}.exe" "$OUT_DIR/${BIN_NAME}.exe"
+      mkdir -p "$OUT_DIR/redist"
+      crt_dir=$(find "${VCToolsRedistDir:?}" -type f -iname vcruntime140.dll -path '*/x64/*' -print -quit | xargs -r dirname)
+      [[ -n "$crt_dir" ]] || { echo "Missing VC++ x64 redistributable DLLs" >&2; exit 1; }
+      cp "$crt_dir"/*.dll "$OUT_DIR/redist/"
+      (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/windows-repack-base.tar.zst")
+      r2_upload "$WORK/windows-repack-base.tar.zst" "bases/windows-repack-base.tar.zst"
+    fi ;;
   *)
     echo "Unknown part: $PART" >&2; exit 2 ;;
 esac

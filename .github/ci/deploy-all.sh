@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Single-runner orchestrator for all enabled Disposabl platforms (web/api/mcp + android/ios/macos).
-# Runs web (Convex deploy + static hosting) and all enabled native platforms concurrently on ONE runner:
-#   1. OTA first (updates.mjs plan): JS/contract-only edits push signed OTAs in ~6-10s (no binary rebuild, no build-number bump).
-#   2. Fast R2 production repack (~30s): native/first builds repack from production store=A SuperBases, publish to AppDrop, and seed OTA seq 0.
-#   3. Automatic full-build fallback (exit 3): custom Rust/Swift/Kotlin/GPU/Widgets compile in full and seed OTA seq 0.
+# Single-runner orchestrator for all enabled Disposabl platforms (web/api/mcp + android/ios/macos/linux/windows).
+# Runs web (Convex deploy + static hosting) and all enabled native platforms concurrently on ONE Ubuntu runner:
+#   1. OTA / fingerprint check first: JS/contract-only edits push signed OTAs in ~6-10s (android/ios/macos/linux); unchanged windows commits skip in ~2s.
+#   2. Fast R2 production repack (~30s): native/first builds repack from production store=A SuperBases (android/ios/macos), publish, and seed OTA seq 0.
+#   3. Automatic warm-cache build fallback (exit 3): linux, windows (xwin+lld-link+fxc), and custom Rust/Swift/Kotlin/GPU/Widgets compile with warm caches.
 set -euo pipefail
 
 ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -66,7 +66,7 @@ publish_and_seed() {
   printf '%s\n' "$url" > "$STATUS_DIR/$plat.url"
   label="$plat"; if [[ "$IS_PR" == true ]]; then label="$plat (PR #$PR_NUMBER)"; fi
   printf '[Install %s](%s)\n' "$label" "$url" >> "$STATUS_DIR/summary-$plat.md"
-  if [[ "$IS_PR" != true ]]; then
+  if [[ "$IS_PR" != true && "$plat" != windows ]]; then
     bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat"
   fi
 }
@@ -91,7 +91,7 @@ prepare_pr_manifest() {
     const ch = `pr-${pr}`;
     m.deploy = {
       activate: "immediate", ...m.deploy,
-      store: { ...m.deploy?.store, ios: "A", macos: "A", android: "A" },
+      store: { ...m.deploy?.store, ios: "A", macos: "A", android: "A", linux: "A", windows: "0" },
       channel: ch, channels: { [ch]: "appdrop" },
       signing: { key: "ci", keys: { ci: pk } },
     };
@@ -122,9 +122,9 @@ IS_PR=false;      [[ "$EVENT_NAME" == pull_request ]] && IS_PR=true
 RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == true && "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 ) ]] && RUN_WEB=true
 RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
 
-# 1. Pull compact R2 kit + pre-install appdrop CLI + notify web building in parallel (~6s)
-pid_appdrop="" pid_web_start=""
-if [[ "$RUN_NATIVE" == true ]]; then
+# 1. Pull compact R2 kit + pre-install appdrop CLI + notify building in parallel (~5s)
+pid_appdrop="" pid_web_start="" pid_pr_start=""
+if [[ "$RUN_NATIVE" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -Eqx 'android|ios|macos'; then
   (mkdir -p "$RUNNER_TEMP/appdrop-cli" && cd "$RUNNER_TEMP/appdrop-cli" && bun add --silent appdrop@0.12.0) >/dev/null 2>&1 &
   pid_appdrop=$!
 fi
@@ -132,6 +132,9 @@ if [[ "$EVENT_NAME" == push && "$RUN_WEB" == true && "$WEB" == true ]]; then
   echo "build" > "$STATUS_DIR/web.started"
   report_platform web '' building build &
   pid_web_start=$!
+elif [[ "$IS_PR" == true && "${REPORT_PR:-false}" == true && -n "${REPORT_ORIGIN:-}" ]]; then
+  NATIVE_PLATFORMS="$NATIVE_JSON" bash "$ci_dir/report-pr.sh" >/dev/null 2>&1 &
+  pid_pr_start=$!
 fi
 
 KIT_READY=false
@@ -151,6 +154,7 @@ fi
 [[ -n "$pid_appdrop" ]] && wait "$pid_appdrop" && [[ -x "$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" ]] && \
   export EXACT_APPDROP_BIN="$RUNNER_TEMP/appdrop-cli/node_modules/.bin/appdrop" || true
 [[ -n "$pid_web_start" ]] && wait "$pid_web_start" || true
+[[ -n "$pid_pr_start" ]] && wait "$pid_pr_start" || true
 
 ensure_fallback_cache_meta() {
   [[ -n "${EXACT_CACHE_TAGS:-}" && -n "${FALLBACK_EXACT_REF:-}" ]] && return 0
@@ -191,10 +195,12 @@ if [[ "$RUN_NATIVE" == true ]]; then
     ensure_pr_android_signing
   fi
   # Patch Apple SDK compatibility & generated Swift batch once upfront so parallel iOS/macOS subshells never race
-  python3 "$ci_dir/apple-linux-compat.py" "$EXACT" ios
-  python3 "$ci_dir/apple-linux-compat.py" "$EXACT" macos
-  [[ -f "$EXACT/kernel/build/apple-batch.mjs" ]] && bun --no-env-file "$EXACT/kernel/build/apple-batch.mjs"
-  export EXACT_APPLE_COMPAT_READY=1
+  if [[ " ${NATIVE_PLATFORMS[*]} " == *" ios "* || " ${NATIVE_PLATFORMS[*]} " == *" macos "* ]]; then
+    python3 "$ci_dir/apple-linux-compat.py" "$EXACT" ios
+    python3 "$ci_dir/apple-linux-compat.py" "$EXACT" macos
+    [[ -f "$EXACT/kernel/build/apple-batch.mjs" ]] && bun --no-env-file "$EXACT/kernel/build/apple-batch.mjs"
+    export EXACT_APPLE_COMPAT_READY=1
+  fi
 fi
 
 # 3. Fan out web AND all enabled native platforms concurrently (each native platform gets an isolated git worktree)
@@ -237,11 +243,17 @@ if [[ "$RUN_NATIVE" == true ]]; then
         # PR preview: side-by-side bundle ID & display name pointing at this PR's Convex preview env
         prepare_pr_manifest
       else
-        # Step A: Check/publish signed OTA update first (~5-10s when only contract/TS/strings changed)
+        # Step A: Check/publish signed OTA update first (~5-10s when only contract/TS/strings changed;
+        # Windows has no Exact OTA store yet, so check its deterministic source fingerprint instead)
         PLAN_OUT="$STATUS_DIR/$plat-plan.out"; PLAN_ENV="$STATUS_DIR/$plat-plan.env"
         : > "$PLAN_OUT"; : > "$PLAN_ENV"
-        GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
-          bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" plan "$plat"
+        if [[ "$plat" == windows ]]; then
+          GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
+            bun --no-env-file "$ci_dir/windows-deploy.mjs" plan
+        else
+          GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
+            bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" plan "$plat"
+        fi
         need_native=$(kv native "$PLAN_OUT")
         mode=$(kv mode "$PLAN_OUT")
 
@@ -353,11 +365,12 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
       --arg u "$(cat "$STATUS_DIR/$plat.url" 2>/dev/null || true)" \
       '$acc + {($p): {result: $r, url: $u}}')
   done
-  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\nnative_results=%s\n' \
+  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\nnative_results=%s\nexact_ref=%s\n' \
     "$(cat "$STATUS_DIR/web.site" 2>/dev/null || true)" \
     "$(cat "$STATUS_DIR/web.url" 2>/dev/null || true)" \
     "$(cat "$STATUS_DIR/web.result" 2>/dev/null || echo skipped)" \
-    "$native_results" >> "$GITHUB_OUTPUT"
+    "$native_results" \
+    "${EXACT_REF:-${FALLBACK_EXACT_REF:-}}" >> "$GITHUB_OUTPUT"
 fi
 
 exit "$overall_rc"

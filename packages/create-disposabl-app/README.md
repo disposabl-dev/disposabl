@@ -13,7 +13,7 @@ The generator installs `@disposabl/cli` and checks your Disposabl sign-in. It th
 The default project enables web, CLI, and authentication. Web is always enabled and cannot be unselected. Choose additional platforms and features at the prompts or pass comma-separated lists for unattended setup.
 
 ```sh
-bunx create-disposabl-app@latest my-app --platforms web,ios,claude-plugin,codex-plugin --features authentication,payments
+bunx create-disposabl-app@latest my-app --platforms web,ios,linux,windows,claude-plugin,codex-plugin --features authentication,payments
 ```
 
 Selecting `claude-plugin` or `codex-plugin` automatically enables `mcp` and generates Claude Code and Codex plugin manifests alongside your project's skills. Future pushes to `main` automatically publish updated versions to the repository's `agent-plugins` branch, and `.github/workflows/submit-plugins.yml` prepares or opens official submissions for the Codex and Claude Code marketplaces.

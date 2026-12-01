@@ -54,7 +54,7 @@ jobs:
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
             const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
-            const native = [...platform.mobile, ...(platform.macos ? ["macos"] : [])];
+            const native = [...platform.mobile, ...platform.desktop];
             const plugins = [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
@@ -66,24 +66,18 @@ jobs:
           fi
           echo "report=$report" >> "$GITHUB_OUTPUT"
 
-      - name: Report PR preview platforms building
-        if: steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && (steps.platforms.outputs.web_platforms != '[]' || steps.platforms.outputs.native != '[]')
-        continue-on-error: true
-        env:
-          WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
-          NATIVE_PLATFORMS: ${{ steps.platforms.outputs.native }}
-          REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
-        run: bash "$CI_SCRIPTS/report-pr.sh"
-
       - id: run
         name: Build & deploy web + native platforms on one runner
         if: github.event_name == 'push' || steps.platforms.outputs.web == 'true' || steps.platforms.outputs.native != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
           WEB: ${{ steps.platforms.outputs.web }}
+          WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
           NATIVE_JSON: ${{ steps.platforms.outputs.native }}
           PLUGINS_JSON: ${{ steps.platforms.outputs.plugins }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT_PR: ${{ steps.platforms.outputs.report }}
+          REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
           PREVIEW_BUILD_ONLY: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.actor == 'dependabot[bot]') }}
           CONVEX_DEPLOY_KEY: ${{ secrets[github.event_name == 'pull_request' && 'CONVEX_DEPLOY_KEY_PREVIEW' || 'CONVEX_DEPLOY_KEY'] }}
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}

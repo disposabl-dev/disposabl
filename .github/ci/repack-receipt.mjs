@@ -52,7 +52,7 @@ export async function writeRepackBuildReceipt({ app, platform, target, bakedDir,
   const picture = platform === 'android' ? app.manifest.host?.android?.launchImage : launchImage;
   for (const src of [picture?.src, picture?.color_scheme_dark?.src]) if (src) recordFile(src);
   for (const file of app.manifest?.env?.length ? ['.env.local', '.env'] : []) recordFile(file);
-  for (const dir of apple ? ['modules/apple', `${platform}/modules`, 'data/Cargo.toml'] : ['modules/android', 'data/Cargo.toml']) {
+  for (const dir of apple ? ['modules/apple', `${platform}/modules`, 'data/Cargo.toml'] : [`modules/${platform}`, 'data/Cargo.toml']) {
     if (!existsSync(resolve(app.dir, dir))) absent.push({ root: 'app', path: dir });
   }
 

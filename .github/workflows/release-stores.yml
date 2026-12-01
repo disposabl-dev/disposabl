@@ -1,4 +1,4 @@
-name: Release builds (AAB / IPA / macOS)
+name: Release builds (AAB / IPA / macOS / Linux / Windows)
 on:
   workflow_dispatch:
     inputs:
@@ -36,6 +36,8 @@ jobs:
       android: ${{ steps.meta.outputs.android }}
       ios: ${{ steps.meta.outputs.ios }}
       macos: ${{ steps.meta.outputs.macos }}
+      linux: ${{ steps.meta.outputs.linux }}
+      windows: ${{ steps.meta.outputs.windows }}
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
@@ -72,7 +74,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           bun -e '
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
-            console.log(`android=${platform.mobile.includes("android")}\nios=${platform.mobile.includes("ios")}\nmacos=${Boolean(platform.macos)}`);
+            console.log(`android=${platform.mobile.includes("android")}\nios=${platform.mobile.includes("ios")}\nmacos=${Boolean(platform.macos)}\nlinux=${Boolean(platform.linux)}\nwindows=${Boolean(platform.windows)}`);
           ' >> "$GITHUB_OUTPUT"
 
   android-aab:
@@ -226,4 +228,122 @@ jobs:
         with:
           name: release-${{ matrix.platform }}
           path: ${{ runner.temp }}/release-${{ matrix.platform }}/app-release*
+          if-no-files-found: error
+
+  linux-release:
+    needs: resolve
+    if: needs.resolve.outputs.linux == 'true'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, id-token: write }
+    env:
+      EXACT_REF: ${{ needs.resolve.outputs.exact_ref }}
+      EXACT_CACHE_TAGS: ${{ needs.resolve.outputs.cache_tags }}
+      EXACT_VERSION: ${{ needs.resolve.outputs.version }}
+      EXACT_BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+      EXACT_UPDATE_TRUST: production
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: |
+            .github/ci
+            packages/disposabl-kit/server
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Setup Exact SDK & restore Linux cache
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          bash "$CI_SCRIPTS/setup.sh" linux checkout
+          export EXACT="$HOME/work/_temp/exact-sdk" CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+          mkdir -p apps/apps/.exact
+          ln -sfn "$EXACT" apps/apps/.exact/checkout
+          (cd apps/apps && bun install --frozen-lockfile)
+          (cd apps/apps && bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare linux restore)
+      - name: Resolve Convex origins
+        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
+        run: bash "$CI_SCRIPTS/web.sh" origins
+      - name: Build production Linux x64 release (.tar.gz)
+        working-directory: apps/apps
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-linux"
+          mkdir -p "$out"
+          t0=$(date +%s)
+          bun --no-env-file "$GITHUB_WORKSPACE/$CI_SCRIPTS/build-linux-release.mjs" --out "$out" --json > "$out/build.json"
+          artifact=$(jq -er '.path | select(endswith(".tar.gz"))' "$out/build.json")
+          tar -tzf "$artifact" >/dev/null
+          elapsed=$(( $(date +%s) - t0 ))
+          size=$(du -h "$artifact" | cut -f1)
+          echo "Linux release built & verified in ${elapsed}s (${size})"
+          echo "- **Linux (\`.tar.gz\`)**: \`${elapsed}s\` build step — \`${size}\` (v${EXACT_VERSION} #${EXACT_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-linux-tarball
+          path: ${{ runner.temp }}/release-linux/app-linux-x64.tar.gz
+          if-no-files-found: error
+
+  windows-release:
+    needs: resolve
+    if: needs.resolve.outputs.windows == 'true'
+    runs-on: ubuntu-24.04
+    permissions: { contents: read, id-token: write }
+    env:
+      EXACT_REF: ${{ needs.resolve.outputs.exact_ref }}
+      EXACT_CACHE_TAGS: ${{ needs.resolve.outputs.cache_tags }}
+      EXACT_VERSION: ${{ needs.resolve.outputs.version }}
+      EXACT_BUILD_NUMBER: ${{ needs.resolve.outputs.build_number }}
+      EXACT_UPDATE_TRUST: production
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: |
+            .github/ci
+            packages/disposabl-kit/server
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Setup Exact SDK & restore Windows cross-compile cache
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -euo pipefail
+          bash "$CI_SCRIPTS/setup.sh" windows checkout
+          export EXACT="$HOME/work/_temp/exact-sdk" CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+          mkdir -p apps/apps/.exact
+          ln -sfn "$EXACT" apps/apps/.exact/checkout
+          (cd apps/apps && bun install --frozen-lockfile)
+          (cd apps/apps && bash "$GITHUB_WORKSPACE/$CI_SCRIPTS/native.sh" prepare windows restore)
+      - name: Resolve Convex origins
+        env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
+        run: bash "$CI_SCRIPTS/web.sh" origins
+      - name: Cross-compile production Windows x64 release (.zip) on Ubuntu
+        working-directory: apps/apps
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/release-windows"
+          mkdir -p "$out"
+          t0=$(date +%s)
+          source "$GITHUB_WORKSPACE/$CI_SCRIPTS/windows-linux.sh"
+          windows_linux env
+          bun --no-env-file "$GITHUB_WORKSPACE/$CI_SCRIPTS/build-windows-release.mjs" --out "$out" --json > "$out/build.json"
+          artifact=$(jq -er '.path | select(endswith(".zip"))' "$out/build.json")
+          unzip -tq "$artifact" >/dev/null
+          elapsed=$(( $(date +%s) - t0 ))
+          size=$(du -h "$artifact" | cut -f1)
+          echo "Windows release cross-built & verified in ${elapsed}s (${size})"
+          echo "- **Windows (\`.zip\`)**: \`${elapsed}s\` build step — \`${size}\` (v${EXACT_VERSION} #${EXACT_BUILD_NUMBER})" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: release-windows-zip
+          path: ${{ runner.temp }}/release-windows/app-windows-x64.zip
           if-no-files-found: error

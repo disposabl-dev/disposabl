@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { reportPublish } from './report-publish.mjs';
 
 const keyId = 'ci';
-const channelPattern = /^base-(android|ios|macos)-([1-9][0-9]{0,8})$/;
+const channelPattern = /^base-(android|ios|macos|linux)-([1-9][0-9]{0,8})$/;
 const exactDefaultCheckInterval = 15 * 60;
 const sha256 = data => createHash('sha256').update(data).digest('hex');
 const offlineEntry = `import type { Sources } from './app.contract.d.ts';
@@ -204,8 +204,8 @@ export async function deliver({ origin, sdk, app, platform, channel, signer, env
 
 async function main() {
   const [phase, platform, ...extra] = process.argv.slice(2);
-  if (!['plan', 'seed'].includes(phase) || !['android', 'ios', 'macos'].includes(platform) || extra.length) {
-    throw Error('Expected plan|seed android|ios|macos');
+  if (!['plan', 'seed'].includes(phase) || !['android', 'ios', 'macos', 'linux'].includes(platform) || extra.length) {
+    throw Error('Expected plan|seed android|ios|macos|linux');
   }
   const seed = process.env.EXACT_UPDATE_SEED;
   const publishKey = process.env.DISPOSABL_PUBLISH_KEY;
@@ -242,7 +242,7 @@ async function main() {
   const run = (channel, beforePublish) => {
     // Apple native receipts include this generated Swift file even on a clean SDK checkout.
     const appleBatch = resolve(EXACT, 'kernel/build/apple-batch.mjs');
-    if (phase === 'plan' && platform !== 'android' && env.EXACT_OTA_TOOLS_READY === '1' && env.EXACT_APPLE_COMPAT_READY !== '1' && existsSync(appleBatch)) {
+    if (phase === 'plan' && ['ios', 'macos'].includes(platform) && env.EXACT_OTA_TOOLS_READY === '1' && env.EXACT_APPLE_COMPAT_READY !== '1' && existsSync(appleBatch)) {
       execFileSync(process.execPath, ['--no-env-file', appleBatch], { env: candidateEnv, stdio: 'inherit' });
     }
     execFileSync(process.execPath, ['--no-env-file', 'scripts/locales.mjs'], { env: candidateEnv, stdio: 'inherit' });

@@ -1,5 +1,5 @@
 export const platforms = Object.freeze([
-  "web", "android", "ios", "macos", "api", "mcp", "cli", "typescript-sdk",
+  "web", "android", "ios", "macos", "linux", "windows", "api", "mcp", "cli", "typescript-sdk",
   "claude-plugin", "codex-plugin",
 ]);
 export const requiredPlatforms = Object.freeze(["web"]);
