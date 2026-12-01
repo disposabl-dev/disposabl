@@ -93,6 +93,21 @@ async function main() {
     writeAtomic(resolve(distDir, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
     writePackagedReceipt(app, build, distDir, runtime);
 
+    const helperSrc = resolve(app.dir, 'scripts/signing-engine/src/bin/disposabl-ios-helper.rs');
+    if (existsSync(helperSrc)) {
+      const helperManifest = resolve(app.dir, 'scripts/signing-engine/Cargo.toml');
+      const helperTargetDir = resolve(app.dir, 'scripts/signing-engine/target');
+      const pin = Bun.TOML.parse(await Bun.file(resolve(EXACT, 'rust-toolchain.toml')).text()).toolchain.channel;
+      const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', TARGET, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
+        cwd: app.dir,
+        env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
+        stdio: 'inherit',
+      });
+      if (built.status !== 0) throw new Error('Building disposabl-ios-helper.exe for Windows failed');
+      const helperBin = resolve(helperTargetDir, TARGET, 'release', 'disposabl-ios-helper.exe');
+      copyFileSync(helperBin, resolve(distDir, 'disposabl-ios-helper.exe'));
+    }
+
     mkdirSync(outDir, { recursive: true });
     const archive = resolve(outDir, 'app-windows-x64.zip');
     rmSync(archive, { force: true });

@@ -71,6 +71,23 @@ async function main() {
 
     if (library) placeLibrary(library, bundleDir);
 
+    const helperSrc = resolve(app.dir, 'scripts/signing-engine/src/bin/disposabl-ios-helper.rs');
+    if (existsSync(helperSrc)) {
+      const helperManifest = resolve(app.dir, 'scripts/signing-engine/Cargo.toml');
+      const helperTargetDir = resolve(app.dir, 'scripts/signing-engine/target');
+      const pin = Bun.TOML.parse(await Bun.file(resolve(EXACT, 'rust-toolchain.toml')).text()).toolchain.channel;
+      const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', target, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
+        cwd: app.dir,
+        env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
+        stdio: 'inherit',
+      });
+      if (built.status !== 0) throw new Error('Building disposabl-ios-helper for Linux failed');
+      const helperBin = resolve(helperTargetDir, target, 'release', 'disposabl-ios-helper');
+      const stagedHelper = resolve(bundleDir, 'disposabl-ios-helper');
+      copyFileSync(helperBin, stagedHelper);
+      chmodSync(stagedHelper, 0o755);
+    }
+
     for (const extra of build.products) {
       if (extra.path !== product.path && /\.(so|so\.\d.*)$/.test(extra.path) && existsSync(extra.path)) {
         copyFileSync(extra.path, resolve(bundleDir, basename(extra.path)));
