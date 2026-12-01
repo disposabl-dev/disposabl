@@ -140,7 +140,9 @@ async function main() {
 
     mkdirSync(resolve(outArchive, '..'), { recursive: true });
     rmSync(outArchive, { force: true });
-    const packed = spawnSync('tar', ['-czf', outArchive, '-C', stageRoot, exeName], { encoding: 'utf8' });
+    const packed = spawnSync('tar', ['-czf', outArchive, '-C', stageRoot, exeName], {
+      env: { ...process.env, GZIP: '-1' }, encoding: 'utf8',
+    });
     if (packed.status !== 0) throw new Error(`tar failed: ${packed.stderr}`);
     mark('pack');
 

@@ -31,7 +31,7 @@ if (!baseDir || !bakeBin || !outArchive) {
   throw new Error('usage: repack-windows.mjs --base-dir <windows-repack-base> --bake-bin <exact-js-bake> --out <app-windows-x64.zip> <app-dir>');
 }
 
-const { copyShaders, gpuModules, resolveApp, windowsFile } = await import(`${EXACT}/scripts/app.mjs`);
+const { copyShaders, gpuModules, resolveApp } = await import(`${EXACT}/scripts/app.mjs`);
 
 const TARGET = 'x86_64-pc-windows-msvc';
 const MAGIC = Buffer.from('EXACT_REPACK_V1\0', 'ascii');
@@ -126,7 +126,7 @@ async function main() {
 
     const distDir = resolve(work, 'dist');
     mkdirSync(distDir, { recursive: true });
-    const exeName = windowsFile(app.displayName || app.id).replace(/[^a-zA-Z0-9._ -]+/g, '').trim() || 'App';
+    const exeName = String(app.displayName || app.id).replace(/[^a-zA-Z0-9._ -]+/g, '').trim() || 'App';
     const stagedExe = resolve(distDir, `${exeName}.exe`);
     appendPayload(baseExe, stagedExe, { plan, compat: compatBytes, hbc, meta });
     mark('append');

@@ -72,7 +72,7 @@ else
     exec bun --no-env-file "$ci_dir/convex-relay.mjs" run bash "$ci_dir/web.sh"
   fi
   cd "$root/packages/backend"
-  bun install --frozen-lockfile
+  bun install --frozen-lockfile --silent
   bun run generate:platforms
   upload_mode=--prod
   if [[ -n "${PR_NUMBER:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
@@ -80,6 +80,12 @@ else
     upload_mode=--no-prod
   fi
   [[ -z "${CONVEX_RELAY_CLOUD:-}" ]] || upload_mode=--no-prod
+  pid_web_build=""
+  pre_origin="${CONVEX_ORIGIN:-}" pre_site="${CONVEX_SITE_ORIGIN:-}"
+  if [[ "$WEB" == true && -n "$pre_origin" && -n "$pre_site" ]]; then
+    (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$pre_origin" CONVEX_SITE_ORIGIN="$pre_site" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json) &
+    pid_web_build=$!
+  fi
   if [[ -n "${RUNNER_TEMP:-}" ]] && command -v flock >/dev/null 2>&1; then
     { flock -x 9; bun run convex deploy --yes; } 9>"$RUNNER_TEMP/convex-env-inner.lock"
   else
@@ -94,7 +100,12 @@ fi
 [[ "$url" =~ ^https://[a-zA-Z0-9.-]+$ && "$site" =~ ^https://[a-zA-Z0-9.-]+$ ]] || { echo 'Invalid Convex origins' >&2; exit 1; }
 origin="wss://${url#https://}"
 if [[ "$WEB" == true ]]; then
-  (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$origin" CONVEX_SITE_ORIGIN="${public_site:-$site}" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json)
+  if [[ -n "${pid_web_build:-}" && "$origin" == "$pre_origin" && "${public_site:-$site}" == "$pre_site" ]]; then
+    wait "$pid_web_build"
+  else
+    [[ -z "${pid_web_build:-}" ]] || wait "$pid_web_build" || true
+    (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$origin" CONVEX_SITE_ORIGIN="${public_site:-$site}" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json)
+  fi
   if [[ "${PREVIEW_BUILD_ONLY:-false}" != true ]]; then bun run static-hosting upload --dist ../../apps/apps/dist/convex "$upload_mode"; fi
 fi
 if [[ "${PREVIEW_BUILD_ONLY:-false}" != true ]]; then

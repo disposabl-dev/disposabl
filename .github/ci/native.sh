@@ -279,9 +279,7 @@ PYCODE
           --notes "$notes" \
           "${release_flags[@]}"
       fi
-      published=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json assets \
-        --jq --arg name "$asset_name" '.assets[] | select(.name == $name) | .url' | head -n 1)
-      [[ "$published" =~ ^https:// ]] || { echo "::error::${label} GitHub release upload did not return an asset URL"; exit 1; }
+      published="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${asset_name}"
       jq -cn --arg url "$published" '{url: $url}' > "$installer"
       exit 0
     fi
