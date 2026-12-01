@@ -25,7 +25,7 @@ ensure_tool() {
 }
 
 patch_cargo_profile() {
-  python3 - "$EXACT/scripts/cargo-check.mjs" <<'PY'
+  python3 - "$EXACT/scripts/cargo-check.mjs" "$EXACT/host/apple/build.mjs" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
@@ -34,6 +34,12 @@ old = "export function wholeProgram(kind, profile) {\n"
 inject = "  if (['apple','ios','macos','tvos'].includes(kind) && ['release','balanced'].includes(profile)) return ['--config', `profile.${profile}.lto=\"off\"`, '--config', `profile.${profile}.codegen-units=16`];\n"
 if inject not in s and old in s:
     p.write_text(s.replace(old, old + inject, 1))
+bp = Path(sys.argv[2])
+bs = bp.read_text()
+bold = "const swiftArgs = ['build', '-c', swiftWhole ? 'release' : 'debug', '--scratch-path', swiftBuildRoot, ...(swiftWhole ? [] : ['-Xswiftc', '-O', ...appleDeadStrip])"
+bnew = "const swiftArgs = ['build', '-c', swiftWhole ? 'release' : 'debug', '--scratch-path', swiftBuildRoot, ...(swiftWhole ? ['-Xswiftc', '-num-threads', '-Xswiftc', '4'] : ['-Xswiftc', '-O', ...appleDeadStrip])"
+if bold in bs:
+    bp.write_text(bs.replace(bold, bnew, 1))
 PY
 }
 
@@ -41,7 +47,7 @@ setup_sdk_and_rust() {
   bash "$ci_dir/checkout.sh" "$EXACT_REF" "$EXACT"
   (cd "$EXACT" && bun install --frozen-lockfile && git ls-tree -rtz --name-only HEAD | xargs -0 touch -ch -t 202001010000)
   patch_cargo_profile
-  touch -t 202001010000 "$EXACT/scripts/cargo-check.mjs"
+  touch -t 202001010000 "$EXACT/scripts/cargo-check.mjs" "$EXACT/host/apple/build.mjs"
   if [[ -f "$CARGO_TARGET_DIR/GeneratedBatch.swift" && -f "$EXACT/kernel/build/apple-batch.mjs" ]]; then
     bun "$EXACT/kernel/build/apple-batch.mjs"
     local gen="$EXACT/host/apple/Sources/ExactCore/GeneratedBatch.swift"
