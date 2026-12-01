@@ -10,6 +10,11 @@ on:
         description: Numeric build number override (defaults to monotonic CI build number)
         type: string
         default: ''
+      macos_runner:
+        description: GitHub macOS runner size for iOS & macOS release builds
+        type: choice
+        options: [xcode-27-xlarge, xcode-27]
+        default: xcode-27-xlarge
 
 permissions:
   contents: read
@@ -146,7 +151,7 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(format('[{0}{1}{2}]', needs.resolve.outputs.ios == 'true' && '"ios"' || '', (needs.resolve.outputs.ios == 'true' && needs.resolve.outputs.macos == 'true') && ',' || '', needs.resolve.outputs.macos == 'true' && '"macos"' || '')) }}
-    runs-on: xcode-27
+    runs-on: ${{ inputs.macos_runner || 'xcode-27-xlarge' }}
     permissions: { contents: read, id-token: write }
     env:
       PLATFORM: ${{ matrix.platform }}
