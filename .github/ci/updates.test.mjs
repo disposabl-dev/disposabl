@@ -3,9 +3,10 @@ import { execFileSync } from 'node:child_process';
 import { createPublicKey, verify } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
-import { appInputs, deliver, ensureAppEntry, latestChannel, releaseDelivery, signerScope, updateSigner } from './updates.mjs';
+import { fileURLToPath } from 'node:url';
+import { appInputs, deliver, ensureAppEntry, isGameManifest, latestChannel, normalizeGameStore, releaseDelivery, signerScope, updateSigner } from './updates.mjs';
 import { extractWindowsFingerprint, findMatchingWindowsRelease, windowsFingerprint } from './windows-deploy.mjs';
 
 const key = Buffer.alloc(32, 9).toString('base64');
@@ -249,4 +250,56 @@ test('windows fingerprint tracks source + origins and matches published GitHub r
     url: 'https://example.invalid/win.zip',
   });
   assert.equal(findMatchingWindowsRelease(releases, fp2), null);
+});
+
+test('game apps plan as native-only without forcing store A and skip seed cleanly', t => {
+  assert.equal(isGameManifest({ game: { crate: 'alloy-logic', type: 'Game' } }), true);
+  assert.equal(isGameManifest({ game: null }), false);
+  assert.equal(isGameManifest({}), false);
+
+  const cleanManifest = { version: '1.2.3', game: { crate: 'alloy-logic' }, deploy: { store: { android: '0', ios: '0' } } };
+  assert.equal(normalizeGameStore(cleanManifest), false);
+  assert.deepEqual(cleanManifest.deploy.store, { android: '0', ios: '0' });
+
+  const dirtyManifest = { version: '1.2.3', game: { crate: 'alloy-logic' }, deploy: { store: { android: 'A', ios: '0' } } };
+  assert.equal(normalizeGameStore(dirtyManifest), true);
+  assert.deepEqual(dirtyManifest.deploy.store, { android: '0', ios: '0' });
+
+  const dir = mkdtempSync(join(tmpdir(), 'exact-game-updates-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const appJsonPath = join(dir, 'app.json');
+  const initialJson = JSON.stringify({ id: 'dev.disposabl.alloy', version: '0.2.0', game: { crate: 'alloy-logic', type: 'AlloyGame' } }, null, 2) + '\n';
+  writeFileSync(appJsonPath, initialJson);
+  const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8', stdio: 'pipe' });
+  git('init', '--quiet');
+  git('add', 'app.json');
+  git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'game fixture');
+  const sha = git('rev-parse', 'HEAD').trim();
+
+  const ghEnv = join(dir, 'github.env');
+  const ghOut = join(dir, 'github.out');
+  writeFileSync(ghEnv, '');
+  writeFileSync(ghOut, '');
+  const script = resolve(fileURLToPath(new URL('./updates.mjs', import.meta.url)));
+  const env = {
+    ...process.env,
+    EXACT: dir,
+    EXACT_REF: 'a'.repeat(40),
+    CONVEX_ORIGIN: 'wss://example.convex.cloud',
+    CONVEX_SITE_ORIGIN: 'https://example.convex.site',
+    GITHUB_REPOSITORY: 'disposabl-dev/alloy-game',
+    GITHUB_SHA: sha,
+    GITHUB_ENV: ghEnv,
+    GITHUB_OUTPUT: ghOut,
+  };
+
+  const planStdout = execFileSync(process.execPath, ['--no-env-file', script, 'plan', 'android'], { cwd: dir, env, encoding: 'utf8' });
+  assert.match(planStdout, /android game builds as a native binary/);
+  assert.equal(readFileSync(appJsonPath, 'utf8'), initialJson);
+  assert.equal(readFileSync(ghEnv, 'utf8'), 'EXACT_UPDATE_TRUST=production\nEXACT_VERSION=0.2.0\nEXACT_GAME_APP=1\n');
+  assert.equal(readFileSync(ghOut, 'utf8'), 'tools=false\nnative=true\nmode=build\n');
+
+  const seedStdout = execFileSync(process.execPath, ['--no-env-file', script, 'seed', 'android'], { cwd: dir, env, encoding: 'utf8' });
+  assert.match(seedStdout, /skipping seed/);
+  assert.equal(readFileSync(appJsonPath, 'utf8'), initialJson);
 });

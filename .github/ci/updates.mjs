@@ -61,6 +61,23 @@ export function signerScope(env, platform, nativeInputs) {
   return [env.GITHUB_REPOSITORY, platform, env.CONVEX_ORIGIN, env.CONVEX_SITE_ORIGIN, nativeInputs];
 }
 
+export function isGameManifest(manifest) {
+  return manifest?.game !== undefined && manifest?.game !== null;
+}
+
+export function normalizeGameStore(manifest) {
+  const store = manifest?.deploy?.store;
+  if (!store || typeof store !== 'object') return false;
+  let changed = false;
+  for (const [platform, level] of Object.entries(store)) {
+    if (level !== '0') {
+      store[platform] = '0';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 export function releaseDelivery(deploy, platform, publicKey) {
   return {
     activate: 'immediate',
@@ -226,6 +243,23 @@ async function main() {
   }
   const manifest = JSON.parse(readFileSync('app.json', 'utf8'));
   if (!/^\d+(?:\.\d+){1,2}$/.test(manifest.version)) throw Error('Set a numeric version in app.json');
+  if (isGameManifest(manifest)) {
+    if (phase === 'seed') {
+      console.log(platform, 'game takes no over-the-air updates; skipping seed');
+      return;
+    }
+    if (normalizeGameStore(manifest)) {
+      writeFileSync('app.json', JSON.stringify(manifest, null, 2) + '\n');
+    }
+    if (env.GITHUB_ENV) {
+      appendFileSync(env.GITHUB_ENV, `EXACT_UPDATE_TRUST=production\nEXACT_VERSION=${manifest.version}\nEXACT_GAME_APP=1\n`);
+    }
+    if (env.GITHUB_OUTPUT) {
+      appendFileSync(env.GITHUB_OUTPUT, 'tools=false\nnative=true\nmode=build\n');
+    }
+    console.log(platform, 'game builds as a native binary (OTA unsupported)');
+    return;
+  }
   const inputs = appInputs(env, EXACT_REF, { generatedEntry: ensureAppEntry(process.cwd(), manifest), platform });
   const [appApi, publisher, { openOrigin, appdropOrigin }, { canonicalBytes }] = await Promise.all(
     ['app', 'publisher', 'origin', 'deploy-signing'].map(name => import(resolve(EXACT, 'scripts', name + '.mjs'))));

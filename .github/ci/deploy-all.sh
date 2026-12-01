@@ -79,7 +79,7 @@ publish_and_seed() {
   upper=$(tr '[:lower:]' '[:upper:]' <<< "$plat")
   (source "$ci_dir/convex-env.sh" && convex_env set "EXACT_INSTALL_$upper" < "$RUNNER_TEMP/installer-$plat.json") &
   pid_env=$!
-  if [[ "$IS_PR" != true && "$plat" != windows ]]; then
+  if [[ "$IS_PR" != true && "$IS_GAME" != true && "$plat" != windows ]]; then
     bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat" &
     pid_seed=$!
   fi
@@ -107,17 +107,30 @@ prepare_pr_manifest() {
     m.name = addTag(m.name);
     if (m.short_name) m.short_name = addTag(m.short_name);
     if (m.app?.name) m.app.name = addTag(m.app.name);
-    const pk = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
-    const ch = `pr-${pr}`;
-    m.deploy = {
-      activate: "immediate", ...m.deploy,
-      store: { ...m.deploy?.store, ios: "A", macos: "A", android: "A", linux: "A", windows: "0" },
-      channel: ch, channels: { [ch]: "appdrop" },
-      signing: { key: "ci", keys: { ci: pk } },
-    };
+    if (m.game !== undefined && m.game !== null) {
+      const store = { ...m.deploy?.store };
+      for (const k of Object.keys(store)) store[k] = "0";
+      m.deploy = {
+        ...m.deploy,
+        store: { ...store, ios: "0", macos: "0", android: "0", linux: "0", windows: "0" },
+      };
+      delete m.deploy.channel;
+      delete m.deploy.channels;
+      delete m.deploy.signing;
+    } else {
+      const pk = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+      const ch = `pr-${pr}`;
+      m.deploy = {
+        activate: "immediate", ...m.deploy,
+        store: { ...m.deploy?.store, ios: "A", macos: "A", android: "A", linux: "A", windows: "0" },
+        channel: ch, channels: { [ch]: "appdrop" },
+        signing: { key: "ci", keys: { ci: pk } },
+      };
+    }
     writeFileSync("app.json", JSON.stringify(m, null, 2) + "\n");
   '
-  export EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1
+  export EXACT_UPDATE_TRUST=production
+  if [[ "$IS_GAME" != true ]]; then export EXACT_UPDATE_GENESIS=1; fi
   export EXACT_VERSION=$(jq -er '.version // "0.1.0"' app.json)
 }
 
@@ -139,6 +152,8 @@ ensure_pr_android_signing() {
 
 mapfile -t NATIVE_PLATFORMS < <(jq -r '.[]' <<< "$NATIVE_JSON")
 IS_PR=false;      [[ "$EVENT_NAME" == pull_request ]] && IS_PR=true
+IS_GAME=false;    [[ -f "$root/apps/apps/app.json" ]] && jq -e '.game != null' "$root/apps/apps/app.json" >/dev/null 2>&1 && IS_GAME=true
+export EXACT_GAME_APP=$([[ "$IS_GAME" == true ]] && echo 1 || echo 0)
 RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == true && "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 ) ]] && RUN_WEB=true
 RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
 
@@ -279,6 +294,38 @@ if [[ "$RUN_NATIVE" == true ]]; then
       export PLATFORM="$plat" CARGO_TARGET_DIR="$RUNNER_TEMP/target-$plat"
       cd "$wt/apps/apps"
 
+      if [[ "$IS_GAME" == true ]]; then
+        # Games take no OTA updates and cannot repack from non-game SuperBases; go straight to full native build.
+        if [[ "$IS_PR" == true ]]; then
+          prepare_pr_manifest
+        elif [[ "$plat" == windows ]]; then
+          PLAN_OUT="$STATUS_DIR/$plat-plan.out"; PLAN_ENV="$STATUS_DIR/$plat-plan.env"
+          : > "$PLAN_OUT"; : > "$PLAN_ENV"
+          GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
+            bun --no-env-file "$ci_dir/windows-deploy.mjs" plan
+          need_native=$(kv native "$PLAN_OUT")
+          if [[ "$need_native" != true ]]; then
+            report_platform "$plat" '' done build
+            echo "ok" > "$STATUS_DIR/$plat.result"
+            exit 0
+          fi
+          load_env "$PLAN_ENV"
+        else
+          PLAN_ENV="$STATUS_DIR/$plat-plan.env"
+          export EXACT_UPDATE_TRUST=production EXACT_GAME_APP=1
+          export EXACT_VERSION=$(jq -er '.version // "0.1.0"' app.json)
+          printf 'EXACT_UPDATE_TRUST=%s\nEXACT_VERSION=%s\nEXACT_GAME_APP=1\n' \
+            "$EXACT_UPDATE_TRUST" "$EXACT_VERSION" > "$PLAN_ENV"
+        fi
+        if jq -e '(.deploy.store // {}) | to_entries | any(.value != "0")' app.json >/dev/null 2>&1; then
+          jq '.deploy.store |= with_entries(.value = "0")' app.json > app.json.tmp && mv app.json.tmp app.json
+        fi
+        echo "build" > "$STATUS_DIR/$plat.started"
+        echo "$plat: game app skips repack; queued for full native build"
+        echo "fallback" > "$STATUS_DIR/$plat.result"
+        exit 0
+      fi
+
       if [[ "$IS_PR" == true ]]; then
         # PR preview: side-by-side bundle ID & display name pointing at this PR's Convex preview env
         prepare_pr_manifest
@@ -373,7 +420,8 @@ if [[ "$RUN_NATIVE" == true ]]; then
       if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
         load_env "$STATUS_DIR/$plat-plan.env"
       else
-        export EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1
+        export EXACT_UPDATE_TRUST=production
+        if [[ "$IS_GAME" != true ]]; then export EXACT_UPDATE_GENESIS=1; fi
         export EXACT_VERSION=$(jq -er '.version // "0.1.0"' "$wt/apps/apps/app.json")
       fi
       ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"

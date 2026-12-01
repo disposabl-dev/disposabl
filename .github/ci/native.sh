@@ -89,6 +89,24 @@ PYCODE
     rustup toolchain install "$pin" --profile minimal --target "$target"
     host=$(rustc +"$pin" -vV | awk '/^host:/ {print $2}')
     cargo +"$pin" run --locked --manifest-path "$EXACT/vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml" -- --target "$host" --target "$target"
+    if [[ -f app.json ]] && jq -e '.game != null' app.json >/dev/null 2>&1; then
+      rustup component add --toolchain "$pin" rustfmt clippy
+      rustup target add --toolchain "$pin" wasm32-unknown-unknown
+      if [[ -f Cargo.lock ]]; then
+        bun --no-env-file "$EXACT/game/app/shells.mjs" "$PWD"
+        if ! cargo +"$pin" fetch --locked --offline --manifest-path .shells/Cargo.toml >/dev/null 2>&1; then
+          cargo +"$pin" fetch --locked --manifest-path .shells/Cargo.toml
+        fi
+      else
+        bun --no-env-file -e '
+          const { sdkFetch } = await import(process.env.EXACT + "/game/app/shells.mjs");
+          if (!sdkFetch({ offline: true }).ok) {
+            const res = sdkFetch();
+            if (!res.ok) { console.error(res.message); process.exit(1); }
+          }
+        '
+      fi
+    fi
     ;;
   build)
     mkdir -p "$out"

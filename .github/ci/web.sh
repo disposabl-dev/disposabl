@@ -70,6 +70,81 @@ if [[ "$WEB" == true ]]; then
   ln -sfn "$EXACT" apps/apps/.exact/checkout
   [[ "${EXACT_APP_DEPS_READY:-0}" == 1 ]] || (cd apps/apps && bun install --frozen-lockfile)
 fi
+is_game=false
+[[ -f "$root/apps/apps/app.json" ]] && jq -e '.game != null' "$root/apps/apps/app.json" >/dev/null 2>&1 && is_game=true
+prepare_game_web() {
+  [[ "${EXACT_GAME_WEB_READY:-0}" == 1 ]] && return 0
+  local pin web_tc bindgen bg_bin bg_tmp bg_url bin_dir
+  unset EXACT_REPACK_NO_RUST
+  pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
+  web_tc=$(bun -e 'const { WEB_TOOLCHAIN } = await import(process.env.EXACT + "/scripts/cargo-check.mjs"); console.log(WEB_TOOLCHAIN);')
+  bindgen=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/game/Cargo.toml").text()).workspace.dependencies["wasm-bindgen"].replace(/^=/, ""))')
+  export PATH="$HOME/.cargo/bin:$PATH"
+  for bin_dir in "$HOME/.cache/exact/binaryen"/*/bin; do
+    [[ -d "$bin_dir" ]] && export PATH="$bin_dir:$PATH"
+  done
+  rustup toolchain install "$pin" --profile minimal --component rustfmt --component clippy --target wasm32-unknown-unknown
+  rustup toolchain install "$web_tc" --profile minimal --component rust-src --component llvm-tools --component clippy --target wasm32-unknown-unknown
+  if [[ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $bindgen" ]]; then
+    bg_bin="$HOME/.cargo/bin"
+    mkdir -p "$bg_bin"
+    bg_tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/wasm-bindgen.XXXXXXXX")
+    bg_url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${bindgen}/wasm-bindgen-${bindgen}-x86_64-unknown-linux-musl.tar.gz"
+    if [[ "$(uname -s):$(uname -m)" == "Linux:x86_64" ]] && curl -fsSL --retry 3 --connect-timeout 10 "$bg_url" | tar -xz -C "$bg_tmp" --strip-components=1 && [[ -x "$bg_tmp/wasm-bindgen" ]]; then
+      mv "$bg_tmp/wasm-bindgen" "$bg_bin/wasm-bindgen"
+      chmod +x "$bg_bin/wasm-bindgen"
+      rm -rf "$bg_tmp"
+    else
+      rm -rf "$bg_tmp"
+      cargo +"$pin" install wasm-bindgen-cli --version "$bindgen" --locked --force
+    fi
+  fi
+  if ! cargo +"$pin" fetch --locked --offline --manifest-path "$EXACT/Cargo.toml" >/dev/null 2>&1; then
+    cargo +"$pin" fetch --locked --manifest-path "$EXACT/Cargo.toml"
+  fi
+  if [[ -f "$root/apps/apps/Cargo.lock" ]]; then
+    bun --no-env-file "$EXACT/game/app/shells.mjs" "$root/apps/apps"
+    if ! cargo +"$pin" fetch --locked --offline --manifest-path "$root/apps/apps/.shells/Cargo.toml" >/dev/null 2>&1; then
+      cargo +"$pin" fetch --locked --manifest-path "$root/apps/apps/.shells/Cargo.toml"
+    fi
+  else
+    bun --no-env-file -e '
+      const { sdkFetch } = await import(process.env.EXACT + "/game/app/shells.mjs");
+      if (!sdkFetch({ offline: true }).ok) {
+        const res = sdkFetch();
+        if (!res.ok) { console.error(res.message); process.exit(1); }
+      }
+    '
+  fi
+  export EXACT_GAME_WEB_READY=1
+}
+run_web_build() {
+  local build_origin=$1 build_site=$2
+  (
+    set -euo pipefail
+    if [[ "$is_game" == true ]]; then
+      prepare_game_web
+      cd "$root/apps/apps"
+      rm -rf dist/convex
+      mkdir -p dist
+      env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT -u EXACT_REPACK_NO_RUST \
+        EXACT_WEB_DIST="$root/apps/apps/dist/convex" \
+        EXACT_UPDATE_TRUST=production \
+        CONVEX_ORIGIN="$build_origin" \
+        CONVEX_SITE_ORIGIN="$build_site" \
+        bun --no-env-file exact.mjs web-build
+      rm -f dist/convex/.exact-build.json
+    else
+      cd "$root/apps/apps"
+      rm -rf dist/convex
+      env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT \
+        CONVEX_ORIGIN="$build_origin" \
+        CONVEX_SITE_ORIGIN="$build_site" \
+        bun --no-env-file exact.mjs web-build --out dist/convex
+      rm -f dist/convex/.exact-build.json
+    fi
+  )
+}
 if [[ "${PREVIEW_BUILD_ONLY:-false}" == true ]]; then
   [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] || { echo 'Build-only mode requires a PR' >&2; exit 1; }
   url=https://example.convex.cloud site=https://example.convex.site
@@ -95,7 +170,7 @@ else
     fi
   fi
   if [[ "$WEB" == true && -n "$pre_origin" && -n "$pre_site" ]]; then
-    (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$pre_origin" CONVEX_SITE_ORIGIN="$pre_site" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json) &
+    run_web_build "$pre_origin" "$pre_site" &
     pid_web_build=$!
   fi
   if [[ -n "${RUNNER_TEMP:-}" ]] && command -v flock >/dev/null 2>&1; then
@@ -116,7 +191,7 @@ if [[ "$WEB" == true ]]; then
     wait "$pid_web_build"
   else
     [[ -z "${pid_web_build:-}" ]] || wait "$pid_web_build" || true
-    (cd "$root/apps/apps" && rm -rf dist/convex && env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL -u CONVEX_DEPLOYMENT CONVEX_ORIGIN="$origin" CONVEX_SITE_ORIGIN="${public_site:-$site}" bun --no-env-file exact.mjs web-build --out dist/convex && rm -f dist/convex/.exact-build.json)
+    run_web_build "$origin" "${public_site:-$site}"
   fi
   if [[ "${PREVIEW_BUILD_ONLY:-false}" != true ]]; then bun run static-hosting upload --dist ../../apps/apps/dist/convex "$upload_mode"; fi
 fi
