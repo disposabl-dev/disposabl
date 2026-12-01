@@ -224,7 +224,7 @@ PYCODE
     fi
     appdrop_ok=0
     for attempt in 1 2; do
-      if env -u GH_TOKEN -u CONVEX_DEPLOY_KEY "${appdrop_cmd[@]}" "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
+      if env -u GH_TOKEN -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL "${appdrop_cmd[@]}" "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
         appdrop_ok=1
         break
       fi

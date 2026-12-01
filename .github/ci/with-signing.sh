@@ -15,6 +15,6 @@ if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
   printf '::add-mask::%s\n' "$masked"
 fi
 
-unset CONVEX_DEPLOY_KEY
+unset CONVEX_DEPLOY_KEY CONVEX_SELF_HOSTED_ADMIN_KEY CONVEX_SELF_HOSTED_URL
 export "$name=$value"
 exec "$@"

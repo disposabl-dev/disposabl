@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Reports PR preview deployment status (building / done / error) for web/api/mcp via GitHub OIDC.
+# Reports PR preview deployment status (building / done / error) for web/api/mcp + android/ios/macos via GitHub OIDC.
 set -euo pipefail
 
 endpoint="${REPORT_ORIGIN:?}/github/deployments"
@@ -18,7 +18,7 @@ send() {
 }
 
 failed=0
-for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:?}"); do
+for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:-[]}"); do
   case "$platform" in web|api|mcp) ;; *) failed=1; continue ;; esac
   status=building url=
   if [[ "${REPORT_FINISHED:-}" == true ]]; then
@@ -27,6 +27,21 @@ for platform in $(jq -r '.[]' <<< "${WEB_PLATFORMS:?}"); do
       case "$platform" in api) url="${url%/}/openapi.json" ;; mcp) url="${url%/}/mcp" ;; esac
     else
       status=error
+    fi
+  fi
+  send "$platform" "$status" "$url" || failed=1
+done
+
+for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
+  case "$platform" in android|ios|macos) ;; *) failed=1; continue ;; esac
+  status=building url=
+  if [[ "${REPORT_FINISHED:-}" == true ]]; then
+    res=$(jq -r --arg p "$platform" '.[$p].result // ""' <<< "${NATIVE_RESULTS:-{}}")
+    url=$(jq -r --arg p "$platform" '.[$p].url // ""' <<< "${NATIVE_RESULTS:-{}}")
+    if [[ "$res" == ok && -n "$url" ]]; then
+      status=done
+    else
+      status=error url=
     fi
   fi
   send "$platform" "$status" "$url" || failed=1

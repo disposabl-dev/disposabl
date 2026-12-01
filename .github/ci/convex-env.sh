@@ -1,7 +1,7 @@
 # Read or write a deployment environment value. Values for set arrive on stdin.
 convex_env() (
   run_env() {
-    if [[ -n "${CONVEX_DEPLOY_KEY:-}" ]]; then
+    if [[ -z "${CONVEX_RELAY_CLOUD:-}" && ( -n "${CONVEX_DEPLOY_KEY:-}" || -n "${CONVEX_SELF_HOSTED_URL:-}" ) ]]; then
       cd "${GITHUB_WORKSPACE:?}/packages/backend" && bun run --silent convex env "$@"
     else
       bun --no-env-file "$(dirname "${BASH_SOURCE[0]}")/convex-relay.mjs" env "$@"

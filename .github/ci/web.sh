@@ -5,13 +5,38 @@ root=${GITHUB_WORKSPACE:-$(cd "$ci_dir/../.." && pwd)}
 cd "$root"
 source "$ci_dir/convex-env.sh"
 public_site=$(bun --no-env-file "$ci_dir/app-origin.mjs" "${PR_NUMBER:-}")
+claim_preview() {
+  [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]] && return 0
+  [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ && "${CONVEX_DEPLOY_KEY:-}" == preview:*:*\|* ]] || { echo 'A numeric PR and preview deploy key are required' >&2; exit 1; }
+  # Same claim request as the installed Convex CLI. Never print the response.
+  local credentials
+  credentials=$(mktemp "${RUNNER_TEMP:-/tmp}/convex-preview.XXXXXXXX")
+  chmod 600 "$credentials"
+  bun -e '
+    const key = process.env.CONVEX_DEPLOY_KEY, [kind, teamSlug, projectSlug] = key.split("|")[0].split(":");
+    if (kind !== "preview" || !teamSlug || !projectSlug) throw Error("Invalid preview key");
+    const res = await fetch("https://api.convex.dev/api/claim_preview_deployment", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify({ projectSelection: { kind: "teamAndProjectSlugs", teamSlug, projectSlug }, identifier: `pr-${process.env.PR_NUMBER}`, reuse: true }) });
+    if (!res.ok) throw Error(`Preview claim failed: HTTP ${res.status}`);
+    const { adminKey, instanceUrl } = await res.json();
+    if (typeof adminKey !== "string" || !adminKey.includes("|") || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(instanceUrl)) throw Error("Invalid preview credentials");
+    await Bun.write(process.argv[1], JSON.stringify({ adminKey, instanceUrl }));
+  ' "$credentials"
+  CONVEX_SELF_HOSTED_URL=$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).instanceUrl)' "$credentials")
+  CONVEX_SELF_HOSTED_ADMIN_KEY=$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).adminKey)' "$credentials")
+  rm -f "$credentials"
+  export CONVEX_SELF_HOSTED_URL CONVEX_SELF_HOSTED_ADMIN_KEY
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::add-mask::%s\n' "$CONVEX_SELF_HOSTED_ADMIN_KEY"
+  unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT
+}
 origins() {
   if [[ -n "${CONVEX_RELAY_CLOUD:-}" ]]; then
     url=$CONVEX_RELAY_CLOUD
     site=$CONVEX_RELAY_SITE
   elif [[ -n "${CONVEX_DEPLOY_KEY:-}" || -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then
-    url=$(bun run convex env get CONVEX_CLOUD_URL)
-    site=$(bun run convex env get CONVEX_SITE_URL)
+    url=$(bun run convex env get CONVEX_CLOUD_URL 2>/dev/null || true)
+    url=${url:-${CONVEX_SELF_HOSTED_URL:-}}
+    site=$(bun run convex env get CONVEX_SITE_URL 2>/dev/null || true)
+    [[ -z "$site" && "$url" == *.convex.cloud ]] && site="${url%.cloud}.site"
   else
     local targets
     targets=$(bun --no-env-file "$ci_dir/convex-relay.mjs" origins)
@@ -22,7 +47,11 @@ origins() {
 }
 if [[ ${1:-} == origins ]]; then
   cd packages/backend
-  bun install --frozen-lockfile
+  bun install --frozen-lockfile --silent
+  if [[ -n "${PR_NUMBER:-}" && -n "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
+    claim_preview
+    printf 'CONVEX_SELF_HOSTED_URL=%s\nCONVEX_SELF_HOSTED_ADMIN_KEY=%s\n' "$CONVEX_SELF_HOSTED_URL" "$CONVEX_SELF_HOSTED_ADMIN_KEY" >> "$GITHUB_ENV"
+  fi
   origins
   printf 'CONVEX_ORIGIN=wss://%s\nCONVEX_SITE_ORIGIN=%s\n' "${url#https://}" "${public_site:-$site}" >> "$GITHUB_ENV"
   exit 0
@@ -39,7 +68,7 @@ if [[ "${PREVIEW_BUILD_ONLY:-false}" == true ]]; then
   [[ "${PR_NUMBER:-}" =~ ^[0-9]+$ ]] || { echo 'Build-only mode requires a PR' >&2; exit 1; }
   url=https://example.convex.cloud site=https://example.convex.site
 else
-  if [[ -z "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
+  if [[ -z "${CONVEX_DEPLOY_KEY:-}" && -z "${CONVEX_SELF_HOSTED_URL:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
     exec bun --no-env-file "$ci_dir/convex-relay.mjs" run bash "$ci_dir/web.sh"
   fi
   cd "$root/packages/backend"
@@ -47,24 +76,7 @@ else
   bun run generate:platforms
   upload_mode=--prod
   if [[ -n "${PR_NUMBER:-}" && -z "${CONVEX_RELAY_CLOUD:-}" ]]; then
-    [[ "$PR_NUMBER" =~ ^[0-9]+$ && "$CONVEX_DEPLOY_KEY" == preview:*:*\|* ]] || { echo 'A numeric PR and preview deploy key are required' >&2; exit 1; }
-    # Same claim request as the installed Convex CLI. Never print the response.
-    credentials=$(mktemp "${RUNNER_TEMP:-/tmp}/convex-preview.XXXXXXXX")
-    trap 'rm -f "$credentials"' EXIT
-    chmod 600 "$credentials"
-    bun -e '
-      const key = process.env.CONVEX_DEPLOY_KEY, [kind, teamSlug, projectSlug] = key.split("|")[0].split(":");
-      if (kind !== "preview" || !teamSlug || !projectSlug) throw Error("Invalid preview key");
-      const res = await fetch("https://api.convex.dev/api/claim_preview_deployment", { method: "POST", headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" }, body: JSON.stringify({ projectSelection: { kind: "teamAndProjectSlugs", teamSlug, projectSlug }, identifier: `pr-${process.env.PR_NUMBER}`, reuse: true }) });
-      if (!res.ok) throw Error(`Preview claim failed: HTTP ${res.status}`);
-      const { adminKey, instanceUrl } = await res.json();
-      if (typeof adminKey !== "string" || !adminKey.includes("|") || !/^https:\/\/[a-zA-Z0-9.-]+$/.test(instanceUrl)) throw Error("Invalid preview credentials");
-      await Bun.write(process.argv[1], JSON.stringify({ adminKey, instanceUrl }));
-    ' "$credentials"
-    export CONVEX_SELF_HOSTED_URL=$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).instanceUrl)' "$credentials")
-    export CONVEX_SELF_HOSTED_ADMIN_KEY=$(bun -e 'console.log(JSON.parse(await Bun.file(process.argv[1]).text()).adminKey)' "$credentials")
-    [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::add-mask::%s\n' "$CONVEX_SELF_HOSTED_ADMIN_KEY"
-    unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT
+    claim_preview
     upload_mode=--no-prod
   fi
   [[ -z "${CONVEX_RELAY_CLOUD:-}" ]] || upload_mode=--no-prod

@@ -67,16 +67,17 @@ jobs:
           echo "report=$report" >> "$GITHUB_OUTPUT"
 
       - name: Report PR preview platforms building
-        if: steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]'
+        if: steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && (steps.platforms.outputs.web_platforms != '[]' || steps.platforms.outputs.native != '[]')
         continue-on-error: true
         env:
           WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
+          NATIVE_PLATFORMS: ${{ steps.platforms.outputs.native }}
           REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
         run: bash "$CI_SCRIPTS/report-pr.sh"
 
       - id: run
         name: Build & deploy web + native platforms on one runner
-        if: github.event_name == 'push' || steps.platforms.outputs.web == 'true'
+        if: github.event_name == 'push' || steps.platforms.outputs.web == 'true' || steps.platforms.outputs.native != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
           WEB: ${{ steps.platforms.outputs.web }}
@@ -202,12 +203,14 @@ jobs:
           done
 
       - name: Report PR preview platform results
-        if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]' }}
+        if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && (steps.platforms.outputs.web_platforms != '[]' || steps.platforms.outputs.native != '[]') }}
         continue-on-error: true
         env:
           WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
+          NATIVE_PLATFORMS: ${{ steps.platforms.outputs.native }}
           REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
           REPORT_FINISHED: true
           WEB_RESULT: ${{ steps.run.outputs.web_result }}
           WEB_URL: ${{ steps.run.outputs.web_url }}
+          NATIVE_RESULTS: ${{ steps.run.outputs.native_results }}
         run: bash "$CI_SCRIPTS/report-pr.sh"

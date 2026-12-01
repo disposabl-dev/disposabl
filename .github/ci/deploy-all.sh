@@ -50,17 +50,69 @@ trap finalize_unreported_errors EXIT
 kv() { awk -F= -v k="$1" '$1==k {print substr($0, length(k)+2)}' "$2" | tail -n 1 || true; }
 
 publish_and_seed() {
-  local plat=$1 upper
+  local plat=$1 upper url label
   bash "$ci_dir/native.sh" publish "$plat"
   upper=$(tr '[:lower:]' '[:upper:]' <<< "$plat")
   (source "$ci_dir/convex-env.sh" && convex_env set "EXACT_INSTALL_$upper" < "$RUNNER_TEMP/installer-$plat.json")
-  printf '[Install %s](%s)\n' "$plat" "$(jq -er .url "$RUNNER_TEMP/installer-$plat.json")" >> "$STATUS_DIR/summary-$plat.md"
-  bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat"
+  url=$(jq -er .url "$RUNNER_TEMP/installer-$plat.json")
+  printf '%s\n' "$url" > "$STATUS_DIR/$plat.url"
+  label="$plat"; if [[ "$IS_PR" == true ]]; then label="$plat (PR #$PR_NUMBER)"; fi
+  printf '[Install %s](%s)\n' "$label" "$url" >> "$STATUS_DIR/summary-$plat.md"
+  if [[ "$IS_PR" != true ]]; then
+    bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" seed "$plat"
+  fi
+}
+
+prepare_pr_manifest() {
+  bun -e '
+    import { generateKeyPairSync } from "node:crypto";
+    import { readFileSync, writeFileSync } from "node:fs";
+    const pr = process.env.PR_NUMBER;
+    if (!/^[1-9][0-9]*$/.test(pr ?? "")) throw new Error("Numeric PR_NUMBER required");
+    const m = JSON.parse(readFileSync("app.json", "utf8"));
+    const suffix = `.pr${pr}`, tag = ` #${pr}`;
+    const addSuffix = (v) => typeof v === "string" && !v.endsWith(suffix) ? v + suffix : v;
+    const addTag = (v) => typeof v === "string" && !v.endsWith(tag) ? v + tag : v;
+    m.id = addSuffix(m.id);
+    if (m.app?.id) m.app.id = addSuffix(m.app.id);
+    if (m.host?.android?.id) m.host.android.id = addSuffix(m.host.android.id);
+    m.name = addTag(m.name);
+    if (m.short_name) m.short_name = addTag(m.short_name);
+    if (m.app?.name) m.app.name = addTag(m.app.name);
+    const pk = generateKeyPairSync("ed25519").publicKey.export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
+    const ch = `pr-${pr}`;
+    m.deploy = {
+      activate: "immediate", ...m.deploy,
+      store: { ...m.deploy?.store, ios: "A", macos: "A", android: "A" },
+      channel: ch, channels: { [ch]: "appdrop" },
+      signing: { key: "ci", keys: { ci: pk } },
+    };
+    writeFileSync("app.json", JSON.stringify(m, null, 2) + "\n");
+  '
+  export EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1
+  export EXACT_VERSION=$(jq -er '.version // "0.1.0"' app.json)
+}
+
+ensure_pr_android_signing() {
+  local existing dir pw ks
+  existing=$(source "$ci_dir/convex-env.sh" && convex_env get ANDROID_APK_SIGNING)
+  if [[ -n "$existing" ]]; then return 0; fi
+  dir=$(mktemp -d "$RUNNER_TEMP/pr-ks.XXXXXX")
+  pw=$(openssl rand -hex 16)
+  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::add-mask::%s\n' "$pw"
+  keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$dir/key.p12" \
+    -storepass "$pw" -keypass "$pw" -alias android -keyalg RSA -keysize 2048 \
+    -dname "CN=Disposabl PR $PR_NUMBER" -validity 30 >/dev/null 2>&1
+  ks=$(base64 -w0 "$dir/key.p12")
+  rm -rf "$dir"
+  jq -cn --arg password "$pw" --arg keystore "$ks" '{password: $password, keystore: $keystore}' |
+    (source "$ci_dir/convex-env.sh" && convex_env set ANDROID_APK_SIGNING)
 }
 
 mapfile -t NATIVE_PLATFORMS < <(jq -r '.[]' <<< "$NATIVE_JSON")
-RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true ]] && RUN_WEB=true
-RUN_NATIVE=false; [[ "$EVENT_NAME" == push && ${#NATIVE_PLATFORMS[@]} -gt 0 ]] && RUN_NATIVE=true
+IS_PR=false;      [[ "$EVENT_NAME" == pull_request ]] && IS_PR=true
+RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == true && "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 ) ]] && RUN_WEB=true
+RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
 
 # 1. Pull compact R2 kit + pre-install appdrop CLI + notify web building in parallel (~6s)
 pid_appdrop="" pid_web_start=""
@@ -122,9 +174,11 @@ if [[ "$RUN_WEB" == true || "$RUN_NATIVE" == true ]]; then
 fi
 
 if [[ "$RUN_NATIVE" == true ]]; then
-  ORIGINS_ENV="$RUNNER_TEMP/origins.env"; : > "$ORIGINS_ENV"
+  ORIGINS_ENV=$(mktemp "$RUNNER_TEMP/origins.XXXXXX"); chmod 600 "$ORIGINS_ENV"
   GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins
   set -a && source "$ORIGINS_ENV" && set +a
+  rm -f "$ORIGINS_ENV"
+  if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT; fi
   # Patch Apple SDK compatibility & generated Swift batch once upfront so parallel iOS/macOS subshells never race
   python3 "$ci_dir/apple-linux-compat.py" "$EXACT" ios
   python3 "$ci_dir/apple-linux-compat.py" "$EXACT" macos
@@ -168,25 +222,31 @@ if [[ "$RUN_NATIVE" == true ]]; then
       export PLATFORM="$plat" CARGO_TARGET_DIR="$RUNNER_TEMP/target-$plat"
       cd "$wt/apps/apps"
 
-      # Step A: Check/publish signed OTA update first (~5-10s when only contract/TS/strings changed)
-      PLAN_OUT="$STATUS_DIR/$plat-plan.out"; PLAN_ENV="$STATUS_DIR/$plat-plan.env"
-      : > "$PLAN_OUT"; : > "$PLAN_ENV"
-      GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
-        bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" plan "$plat"
-      need_native=$(kv native "$PLAN_OUT")
-      mode=$(kv mode "$PLAN_OUT")
+      if [[ "$IS_PR" == true ]]; then
+        # PR preview: side-by-side bundle ID & display name pointing at this PR's Convex preview env
+        prepare_pr_manifest
+        if [[ "$plat" == android ]]; then ensure_pr_android_signing; fi
+      else
+        # Step A: Check/publish signed OTA update first (~5-10s when only contract/TS/strings changed)
+        PLAN_OUT="$STATUS_DIR/$plat-plan.out"; PLAN_ENV="$STATUS_DIR/$plat-plan.env"
+        : > "$PLAN_OUT"; : > "$PLAN_ENV"
+        GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
+          bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" plan "$plat"
+        need_native=$(kv native "$PLAN_OUT")
+        mode=$(kv mode "$PLAN_OUT")
 
-      if [[ "$need_native" != true ]]; then
-        if [[ "$mode" == update ]]; then
-          echo "update" > "$STATUS_DIR/$plat.started"
-          report_platform "$plat" '' done update
+        if [[ "$need_native" != true ]]; then
+          if [[ "$mode" == update ]]; then
+            echo "update" > "$STATUS_DIR/$plat.started"
+            report_platform "$plat" '' done update
+          fi
+          echo "ok" > "$STATUS_DIR/$plat.result"
+          exit 0
         fi
-        echo "ok" > "$STATUS_DIR/$plat.result"
-        exit 0
+        set -a && source "$PLAN_ENV" && set +a
       fi
 
-      # Step B: Native build needed -> source production OTA channel/genesis env and run fast R2 repack
-      set -a && source "$PLAN_ENV" && set +a
+      # Step B: Native build needed -> run fast R2 repack
       echo "build" > "$STATUS_DIR/$plat.started"
       report_platform "$plat" '' building build
 
@@ -195,7 +255,8 @@ if [[ "$RUN_NATIVE" == true ]]; then
         if [[ "$plat" == android ]]; then
           bash "$ci_dir/with-signing.sh" ANDROID_APK_SIGNING bash "$ci_dir/native.sh" repack "$plat" || rc=$?
         else
-          bash "$ci_dir/native.sh" repack "$plat" || rc=$?
+          env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL \
+            bash "$ci_dir/native.sh" repack "$plat" || rc=$?
         fi
         if (( rc == 0 )); then
           publish_and_seed "$plat"
@@ -242,15 +303,22 @@ if [[ "$RUN_NATIVE" == true ]]; then
       export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
-      set -a && source "$FB_ENV" && source "$STATUS_DIR/$plat-plan.env" && set +a
+      set -a && source "$FB_ENV" && set +a
       wt="$RUNNER_TEMP/wt-$plat"
+      if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
+        set -a && source "$STATUS_DIR/$plat-plan.env" && set +a
+      else
+        export EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1
+        export EXACT_VERSION=$(jq -er '.version // "0.1.0"' "$wt/apps/apps/app.json")
+      fi
       ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"
       cd "$wt/apps/apps"
       bash "$ci_dir/native.sh" prepare "$plat" restore
       if [[ "$plat" == android ]]; then
         bash "$ci_dir/with-signing.sh" ANDROID_APK_SIGNING bash "$ci_dir/native.sh" build "$plat"
       else
-        bash "$ci_dir/native.sh" build "$plat"
+        env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL \
+          bash "$ci_dir/native.sh" build "$plat"
       fi
       publish_and_seed "$plat"
     ) || rc=$?
@@ -268,10 +336,18 @@ fi
 
 for f in "$STATUS_DIR"/summary-*.md; do if [[ -f "$f" ]]; then cat "$f" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi; done
 if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
-  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\n' \
+  native_results='{}'
+  for plat in "${NATIVE_PLATFORMS[@]}"; do
+    native_results=$(jq -cn --argjson acc "$native_results" --arg p "$plat" \
+      --arg r "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || echo skipped)" \
+      --arg u "$(cat "$STATUS_DIR/$plat.url" 2>/dev/null || true)" \
+      '$acc + {($p): {result: $r, url: $u}}')
+  done
+  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\nnative_results=%s\n' \
     "$(cat "$STATUS_DIR/web.site" 2>/dev/null || true)" \
     "$(cat "$STATUS_DIR/web.url" 2>/dev/null || true)" \
-    "$(cat "$STATUS_DIR/web.result" 2>/dev/null || echo skipped)" >> "$GITHUB_OUTPUT"
+    "$(cat "$STATUS_DIR/web.result" 2>/dev/null || echo skipped)" \
+    "$native_results" >> "$GITHUB_OUTPUT"
 fi
 
 exit "$overall_rc"
