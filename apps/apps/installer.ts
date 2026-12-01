@@ -1,3 +1,4 @@
+// Desktop USB/Wi-Fi iPhone installer sources (macOS native module + Linux/Windows helper package).
 import type { Result, Sources, Store } from './app.contract.d.ts';
 import { callPlatform } from './auth';
 
