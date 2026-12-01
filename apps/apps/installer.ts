@@ -1,4 +1,5 @@
-// Desktop USB/Wi-Fi iPhone installer sources (macOS native module + Linux/Windows helper package).
+// Desktop USB/Wi-Fi iPhone installer sources (macOS native Swift module + Linux/Windows helper package).
+// Signing uses stateless Anisette v3 metadata with local USB/Wi-Fi device discovery and installation.
 import type { Result, Sources, Store } from './app.contract.d.ts';
 import { callPlatform } from './auth';
 
