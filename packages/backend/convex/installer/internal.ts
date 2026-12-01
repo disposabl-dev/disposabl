@@ -2,7 +2,7 @@ import { internalAction } from "@disposabl-kit/server";
 import { ConvexError, v } from "convex/values";
 import { siteOrigin } from "../../../disposabl-kit/server/authSettings";
 import { internal } from "../_generated/api";
-import { boat, command, readySandbox, sandboxRef } from "../agent/actions/boat";
+import { boat, readySandbox, sandboxRef, writeFile } from "../agent/actions/boat";
 
 const ANISETTE_IMAGE =
   "ghcr.io/fdkevin0/anisette-server-rs@sha256:c07ac4dd2593133be8d5d86becc129ef1b5d617402fd4e710ea65b82c75aa6a7";
@@ -53,6 +53,18 @@ const ENSURE_MACOS_METADATA_SCRIPT = [
   "exit 1",
 ].join("\n");
 
+type SigningServiceResult = {
+  metadataUrl: string;
+  sandboxId: string;
+};
+
+type ResolvedArtifactResult = {
+  url: string;
+  buildNumber: number;
+  packageId: string;
+  appName: string;
+};
+
 export const prepareSigningService = internalAction({
   platforms: true,
   description: "Ensure the signed-in user's Boat sandbox has the macOS signing metadata service running and return its HTTPS endpoint.",
@@ -61,10 +73,26 @@ export const prepareSigningService = internalAction({
     metadataUrl: v.string(),
     sandboxId: v.string(),
   }),
-  handler: async (ctx, { userId }) => {
+  handler: async (ctx, { userId }): Promise<SigningServiceResult> => {
     const ref = sandboxRef(userId);
     const sandboxId = await readySandbox(ctx, ref, siteOrigin());
-    await command(ctx, ref, `bash -lc ${JSON.stringify(ENSURE_MACOS_METADATA_SCRIPT)}`, 90);
+    await writeFile(ctx, ref, "/tmp/disposabl-ensure-signing.sh", `${ENSURE_MACOS_METADATA_SCRIPT}\n`);
+    const execResult = await boat.exec(ctx, {
+      ...ref,
+      command: "bash /tmp/disposabl-ensure-signing.sh",
+      timeoutSeconds: 120,
+    });
+    if (execResult.exitCode !== 0 || execResult.timedOut) {
+      const detail = `${execResult.stderr ?? ""}\n${execResult.stdout ?? ""}`.trim().slice(-600);
+      console.error("prepareSigningService exec failed", {
+        exitCode: execResult.exitCode,
+        timedOut: execResult.timedOut,
+        detail,
+      });
+      throw new ConvexError(
+        `Signing service setup failed (exit ${execResult.exitCode}${execResult.timedOut ? ", timed out" : ""}): ${detail || "unknown error"}`,
+      );
+    }
     const exposed = await boat.host(ctx, { ...ref, port: METADATA_PORT, public: true });
     let metadataUrl: string;
     try {
@@ -99,8 +127,18 @@ export const resolveArtifact = internalAction({
     packageId: v.string(),
     appName: v.string(),
   }),
-  handler: async (ctx, { userId, appSlug, platform }) => {
-    const app = await ctx.runQuery(internal.apps.internal.get, { userId, appSlug });
+  handler: async (ctx, { userId, appSlug, platform }): Promise<ResolvedArtifactResult> => {
+    const app = await ctx.runQuery(internal.apps.internal.get, { userId, appSlug }) as {
+      appName: string;
+      githubOwner: string;
+      githubRepoName: string;
+      prod: Partial<Record<"android" | "ios", {
+        artifactUrl?: string;
+        buildNumber?: number;
+        packageId?: string;
+        run?: { number: number };
+      }>> | null;
+    } | null;
     if (!app) throw new ConvexError("App not found.");
     const entry = app.prod?.[platform];
     const storedBuild = entry?.buildNumber ?? entry?.run?.number ?? 0;

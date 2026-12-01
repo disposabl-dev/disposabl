@@ -48,6 +48,7 @@ import type * as deployments_relayHttp from "../deployments/relayHttp.js";
 import type * as deployments_validation from "../deployments/validation.js";
 import type * as gateway_index from "../gateway/index.js";
 import type * as http from "../http.js";
+import type * as installer_internal from "../installer/internal.js";
 import type * as lib_requireUserId from "../lib/requireUserId.js";
 import type * as mcp from "../mcp.js";
 import type * as previews_index from "../previews/index.js";
@@ -101,6 +102,7 @@ declare const fullApi: ApiFromModules<{
   "deployments/validation": typeof deployments_validation;
   "gateway/index": typeof gateway_index;
   http: typeof http;
+  "installer/internal": typeof installer_internal;
   "lib/requireUserId": typeof lib_requireUserId;
   mcp: typeof mcp;
   "previews/index": typeof previews_index;
@@ -143,4 +145,5 @@ export declare const components: {
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
+  authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
 };
