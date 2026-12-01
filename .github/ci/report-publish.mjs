@@ -13,15 +13,22 @@ export async function reportPublish(platform, { site, status = "done", mode, key
   const origin = new URL(serviceOrigin);
   if (origin.protocol !== "https:" || origin.href !== origin.origin + "/") throw new Error("Expected an HTTPS Disposabl service origin.");
 
-  let url;
+  let url, artifactUrl, buildNumber, packageId;
   if (status === "done") {
     const installer = Bun.file(`${RUNNER_TEMP}/installer-${platform}.json`);
-    url = site || (platform !== "web" && await installer.exists() ? (await installer.json()).url : undefined);
+    const meta = platform !== "web" && await installer.exists() ? await installer.json() : undefined;
+    url = site || meta?.url;
+    if (typeof meta?.artifactUrl === "string" && meta.artifactUrl) artifactUrl = meta.artifactUrl;
+    if (Number.isSafeInteger(meta?.buildNumber) && meta.buildNumber > 0) buildNumber = meta.buildNumber;
+    if (typeof meta?.packageId === "string" && meta.packageId) packageId = meta.packageId;
     if (platform === "web" && !url) throw new Error("The web deployment did not return its URL.");
   }
   const run = Object.fromEntries(Object.entries({ id: process.env.GITHUB_RUN_ID, number: process.env.EXACT_BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER,
     attempt: process.env.GITHUB_RUN_ATTEMPT }).map(([name, value]) => [name, Number(value)]));
   const payload = { platform, commitSha, url, status, mode,
+    ...(artifactUrl ? { artifactUrl } : {}),
+    ...(buildNumber ? { buildNumber } : {}),
+    ...(packageId ? { packageId } : {}),
     run: Object.values(run).every(value => Number.isSafeInteger(value) && value > 0) ? run : undefined };
   const endpoint = new URL("/api/apps/publish", origin);
   const send = body => fetch(endpoint, {

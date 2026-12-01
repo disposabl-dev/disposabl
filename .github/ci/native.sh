@@ -113,6 +113,19 @@ PYCODE
     case "$platform" in
       android)
         : "${ANDROID_APK_SIGNING:?Missing the Android APK signing key}" "${ANDROID_HOME:?}"
+        if [[ -f modules/android/AppInstaller.kt && -f "$EXACT/scripts/android-manifest.mjs" ]]; then
+          python3 - "$EXACT/scripts/android-manifest.mjs" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+perm = "'android.permission.REQUEST_INSTALL_PACKAGES'"
+if perm not in s:
+    marker = "'android.permission.ACCESS_NETWORK_STATE',"
+    if marker in s:
+        p.write_text(s.replace(marker, f"{marker}\n  {perm},", 1))
+PY
+        fi
         signing=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
         trap 'rm -rf "$signing"' EXIT
         export EXACT_KEYSTORE="$signing/key.p12" EXACT_KEY_ALIAS=android EXACT_UPDATE_TRUST=production
@@ -137,6 +150,28 @@ PYCODE
         } ;;
       ios)
         bun exact.mjs ios --device --release --unsigned --archive "$out/app.ipa" --json > "$out/build.json"
+        if [[ -f modules/apple/InstallPairing.swift ]]; then
+          python3 - "$out/app.ipa" <<'PY'
+import plistlib, re, sys, zipfile
+src = sys.argv[1]
+dst = src + ".tmp"
+with zipfile.ZipFile(src) as original, zipfile.ZipFile(dst, "w", compression=zipfile.ZIP_DEFLATED) as output:
+    entries = original.infolist()
+    root, = (entry.filename for entry in entries if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", entry.filename))
+    for entry in entries:
+        data = original.read(entry)
+        if entry.filename == root:
+            info = plistlib.loads(data)
+            services = list(info.get("NSBonjourServices") or [])
+            if "_remotepairing-pairable-host._tcp" not in services:
+                services.append("_remotepairing-pairable-host._tcp")
+            info["NSBonjourServices"] = services
+            data = plistlib.dumps(info, fmt=plistlib.FMT_BINARY)
+        output.writestr(entry, data)
+import os
+os.replace(dst, src)
+PY
+        fi
         unzip -tq "$out/app.ipa" >/dev/null
         unpacked=$(mktemp -d "$RUNNER_TEMP/ios-archive.XXXXXX")
         trap 'rm -rf -- "$unpacked"' EXIT
@@ -319,42 +354,88 @@ PYCODE
       # A rerun can resume after the binary upload without creating another version.
       if (( version >= EXACT_BUILD_NUMBER )); then
         [[ "$version" == "$EXACT_BUILD_NUMBER" ]] || { echo '::error::AppDrop already has a newer build'; exit 1; }
-        jq -cn --arg url "$url" '{url: $url}' > "$installer"
-        exit 0
+        published="$url"
+        appdrop_skipped=1
       fi
-      if [[ "${GITHUB_ACTIONS:-}" == true ]]; then printf '::add-mask::%s\n' "${key//%/%25}"; fi
-      export APPDROP_MANAGE_KEY="$key"
-      appdrop_args+=(--update "$url")
-    fi
-    # AppDrop returns management credentials in JSON, including on updates.
-    appdrop_cmd=(bunx --bun appdrop@0.12.0)
-    if [[ -n "${EXACT_APPDROP_BIN:-}" && -x "${EXACT_APPDROP_BIN}" ]]; then
-      appdrop_cmd=("${EXACT_APPDROP_BIN}")
-    fi
-    appdrop_ok=0
-    for attempt in 1 2; do
-      if env -u GH_TOKEN -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL "${appdrop_cmd[@]}" "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
-        appdrop_ok=1
-        break
+      if [[ "${appdrop_skipped:-0}" != "1" ]]; then
+        if [[ "${GITHUB_ACTIONS:-}" == true ]]; then printf '::add-mask::%s\n' "${key//%/%25}"; fi
+        export APPDROP_MANAGE_KEY="$key"
+        appdrop_args+=(--update "$url")
       fi
-      (( attempt == 1 )) && sleep 3
-    done
-    if (( appdrop_ok == 0 )); then
-      if [[ -s "$private/log" ]]; then
-        if [[ -n "${APPDROP_MANAGE_KEY:-}" ]]; then
-          APPDROP_MANAGE_KEY="$APPDROP_MANAGE_KEY" python3 -c 'import os,sys; k=os.environ["APPDROP_MANAGE_KEY"]; sys.stderr.write(sys.stdin.read().replace(k,"***"))' < "$private/log"
-        else
-          cat "$private/log" >&2
+    fi
+    if [[ "${appdrop_skipped:-0}" != "1" ]]; then
+      # AppDrop returns management credentials in JSON, including on updates.
+      appdrop_cmd=(bunx --bun appdrop@0.12.0)
+      if [[ -n "${EXACT_APPDROP_BIN:-}" && -x "${EXACT_APPDROP_BIN}" ]]; then
+        appdrop_cmd=("${EXACT_APPDROP_BIN}")
+      fi
+      appdrop_ok=0
+      for attempt in 1 2; do
+        if env -u GH_TOKEN -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL "${appdrop_cmd[@]}" "$file" "${appdrop_args[@]}" > "$private/result.json" 2> "$private/log"; then
+          appdrop_ok=1
+          break
         fi
+        (( attempt == 1 )) && sleep 3
+      done
+      if (( appdrop_ok == 0 )); then
+        if [[ -s "$private/log" ]]; then
+          if [[ -n "${APPDROP_MANAGE_KEY:-}" ]]; then
+            APPDROP_MANAGE_KEY="$APPDROP_MANAGE_KEY" python3 -c 'import os,sys; k=os.environ["APPDROP_MANAGE_KEY"]; sys.stderr.write(sys.stdin.read().replace(k,"***"))' < "$private/log"
+          else
+            cat "$private/log" >&2
+          fi
+        fi
+        echo '::error::AppDrop upload failed'; exit 1
       fi
-      echo '::error::AppDrop upload failed'; exit 1
+      published=$(jq -er "$url_filter" "$private/result.json")
+      if [[ -z "$drop" ]]; then
+        jq -ce "{url: ($url_filter), manageKey: ($key_filter)}" "$private/result.json" | convex_env set "$name"
+      elif [[ "$published" != "$url" ]]; then
+        echo '::error::AppDrop returned an unexpected install link'; exit 1
+      fi
     fi
-    published=$(jq -er "$url_filter" "$private/result.json")
-    if [[ -z "$drop" ]]; then
-      jq -ce "{url: ($url_filter), manageKey: ($key_filter)}" "$private/result.json" | convex_env set "$name"
-    elif [[ "$published" != "$url" ]]; then
-      echo '::error::AppDrop returned an unexpected install link'; exit 1
+    artifact_url=""
+    package_id=""
+    if [[ "$platform" == android ]]; then
+      package_id=$(jq -er '.host.android.id // .app.id // .id' app.json 2>/dev/null || true)
+    elif [[ "$platform" == ios ]]; then
+      package_id=$(jq -er '.app.id // .id' app.json 2>/dev/null || true)
     fi
-    jq -cn --arg url "$published" '{url: $url}' > "$installer" ;;
+    if [[ ( "$platform" == android || "$platform" == ios ) && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" && -n "${GITHUB_SHA:-}" ]]; then
+      app_ver="${EXACT_VERSION:-$(jq -er '.version // "0.1.0"' app.json)}"
+      asset_name=$(basename "$file")
+      label=$([[ "$platform" == android ]] && echo Android || echo iOS)
+      release_flags=()
+      if [[ "${GITHUB_EVENT_NAME:-}" == pull_request && -n "${PR_NUMBER:-}" ]]; then
+        tag="exact-${platform}-pr-${PR_NUMBER}"
+        title="${label} PR #${PR_NUMBER} (#${EXACT_BUILD_NUMBER})"
+        notes="Automated ${label} PR #${PR_NUMBER} preview (build #${EXACT_BUILD_NUMBER}) from commit ${GITHUB_SHA}."
+        release_flags=(--prerelease)
+      else
+        tag="exact-${platform}-v${app_ver}-b${EXACT_BUILD_NUMBER}"
+        title="${label} v${app_ver} (#${EXACT_BUILD_NUMBER})"
+        notes="Automated ${label} release v${app_ver} (build #${EXACT_BUILD_NUMBER}) from commit ${GITHUB_SHA}."
+      fi
+      if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+        gh release upload "$tag" "$file" --clobber -R "$GITHUB_REPOSITORY"
+        gh release edit "$tag" --title "$title" --notes "$notes" ${release_flags[@]+"${release_flags[@]}"} -R "$GITHUB_REPOSITORY"
+      else
+        gh release create "$tag" "$file" \
+          -R "$GITHUB_REPOSITORY" \
+          --target "$GITHUB_SHA" \
+          --title "$title" \
+          --notes "$notes" \
+          ${release_flags[@]+"${release_flags[@]}"}
+      fi
+      artifact_url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${tag}/${asset_name}"
+    fi
+    jq -cn \
+      --arg url "$published" \
+      --arg artifactUrl "$artifact_url" \
+      --arg packageId "$package_id" \
+      --argjson buildNumber "$EXACT_BUILD_NUMBER" \
+      '{url: $url, buildNumber: $buildNumber}
+       + (if $artifactUrl != "" then {artifactUrl: $artifactUrl} else {} end)
+       + (if $packageId != "" then {packageId: $packageId} else {} end)' > "$installer" ;;
   *) exit 2 ;;
 esac
