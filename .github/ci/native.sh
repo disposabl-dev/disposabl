@@ -113,17 +113,17 @@ PYCODE
     case "$platform" in
       android)
         : "${ANDROID_APK_SIGNING:?Missing the Android APK signing key}" "${ANDROID_HOME:?}"
-        if [[ -f modules/android/AppInstaller.kt && -f "$EXACT/scripts/android-manifest.mjs" ]]; then
-          python3 - "$EXACT/scripts/android-manifest.mjs" <<'PY'
+        if [[ -f modules/android/AppInstaller.kt && -f "$EXACT/host/android/app/src/main/AndroidManifest.xml" ]]; then
+          python3 - "$EXACT/host/android/app/src/main/AndroidManifest.xml" <<'PY'
 from pathlib import Path
 import sys
 p = Path(sys.argv[1])
 s = p.read_text()
-perm = "'android.permission.REQUEST_INSTALL_PACKAGES'"
+perm = '<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />'
 if perm not in s:
-    marker = "'android.permission.ACCESS_NETWORK_STATE',"
+    marker = '<uses-permission android:name="android.permission.INTERNET" />'
     if marker in s:
-        p.write_text(s.replace(marker, f"{marker}\n  {perm},", 1))
+        p.write_text(s.replace(marker, f"{marker}\n    {perm}", 1))
 PY
         fi
         signing=$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")
