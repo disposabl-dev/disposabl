@@ -150,7 +150,7 @@ ${userPrompt}${steerBlock}`);
       const cursor = last ? page.nextCursor ?? Buffer.from(`${last.timestamp}:${last.id}`).toString("base64url") : turn.cursor;
       const text = events.flatMap(event => event.type === "response" && typeof event.data?.content === "string"
         ? [event.data.content] : []).join("\n\n");
-      const activity = text ? "" : summarizeActivity(events);
+      const activity = text ? "" : summarizeActivity(events) || undefined;
       // Boat can publish the response after reporting the prompt as finished.
       const finishedAt = result.done && !turn.pendingSteers?.length ? turn.finishedAt ?? Date.now() : undefined;
       const hasResponse = turn.size > 0 || text.length > 0;
@@ -163,7 +163,8 @@ ${userPrompt}${steerBlock}`);
         const note = result.status === "failed" ? "The coding agent reported an error." : "";
         return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
       }
-      await ctx.runMutation(state.update, { ...ref, cursor, text, activity, finishedAt, delay: page.nextCursor ? 0 : hydrating ? 2_000 : 500 });
+      const pollDelay = page.nextCursor ? 0 : hydrating ? 2_500 : (events.length > 0 || text.length > 0) ? 750 : 1_500;
+      await ctx.runMutation(state.update, { ...ref, cursor, text, activity, finishedAt, delay: pollDelay });
       return null;
     } catch (error) {
       if (turn.prompt) {

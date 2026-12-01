@@ -14,7 +14,7 @@ import {
 
 const identity = { userId: v.id("users") };
 
-function presentApp(row: Doc<"apps">): Infer<typeof app> {
+export function presentApp(row: Doc<"apps">): Infer<typeof app> {
   const { _id, userId: _userId, agentThreadId: _agentThreadId, publishKeyId: _publishKeyId, name, slug, convexSiteUrl, prod, live, ...fields } = row;
   const url = convexSiteUrl ? appOrigin(slug) : undefined;
   const deployment = convexSiteUrl?.match(/^https:\/\/([a-z0-9-]+)\.convex\.site$/)?.[1];

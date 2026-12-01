@@ -1,8 +1,19 @@
-import type { Infer } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
+import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import { mutation, query } from "../_generated/server";
+import { ownedApp, presentApp } from "../apps/internal";
+import { appOrNull } from "../apps/validators";
 import { requireUserId } from "../lib/requireUserId";
-import { abortArgs, abortResult, messagesArgs, messagesResult, sendArgs, sendResult } from "./validators";
+import { presentPreview } from "../previews/internal";
+import { abortArgs, abortResult, conversationArgs, messagesArgs, messagesResult, sendArgs, sendResult } from "./validators";
+
+const workspacePreview = v.object({ status: v.string(), url: v.optional(v.string()) });
+const workspaceResult = v.object({
+  messages: messagesResult,
+  app: appOrNull,
+  latestWebPreview: v.optional(workspacePreview),
+});
 
 export const sendMessage = mutation({
   args: sendArgs,
@@ -16,6 +27,39 @@ export const getMessages = query({
   returns: messagesResult,
   handler: async (ctx, args): Promise<Infer<typeof messagesResult>> =>
     ctx.runQuery(internal.agent.internal.getMessages, { ...args, userId: await requireUserId(ctx) }),
+});
+
+export const getWorkspace = query({
+  args: { ...conversationArgs, paginationOpts: paginationOptsValidator },
+  returns: workspaceResult,
+  handler: async (ctx, args): Promise<Infer<typeof workspaceResult>> => {
+    const userId = await requireUserId(ctx);
+    const messages = await ctx.runQuery(internal.agent.internal.getMessages, {
+      ...args,
+      userId,
+      includeWorkspace: true,
+    });
+    const appSlug = args.appSlug ?? ("workspace" in messages ? messages.workspace?.appSlug : undefined);
+    const appDoc = args.appId || appSlug
+      ? await ownedApp(ctx, userId, args.appId ? { appId: args.appId } : { appSlug })
+      : null;
+    const app = appDoc ? presentApp(appDoc) : null;
+    let latestWebPreview: Infer<typeof workspacePreview> | undefined;
+    if (appDoc) {
+      const previews = await ctx.db.query("previews")
+        .withIndex("by_appSlug", q => q.eq("appSlug", appDoc.slug))
+        .order("desc")
+        .take(24);
+      for (const row of previews) {
+        const web = presentPreview(row, appDoc).platforms.web;
+        if (web) {
+          latestWebPreview = { status: web.status, url: web.url };
+          break;
+        }
+      }
+    }
+    return { messages, app, latestWebPreview };
+  },
 });
 
 export const abortMessage = mutation({

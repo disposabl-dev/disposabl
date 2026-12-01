@@ -19,7 +19,13 @@ declare global {
 }
 
 type AuthReply = Result<'restoreSession'>;
-type AuthResponse = { viewer: { name: string } | null; google: boolean; session?: string };
+type AuthResponse = { viewer: { name: string } | null; google: boolean; session?: string; token?: string };
+
+let authTokenListener: ((token: string | undefined) => void) | undefined;
+
+export function setAuthTokenListener(listener: (token: string | undefined) => void) {
+  authTokenListener = listener;
+}
 
 export async function appRequest<T>(body: object, store: Store, signal?: AbortSignal, route = "auth"): Promise<T> {
   const web = exactHost() === 'web';
@@ -47,6 +53,7 @@ function acceptSession(response: AuthResponse, store: Store): AuthReply {
     if (response.session) store.set(sessionKey, response.session);
     else if (!response.viewer) store.forget(sessionKey);
   }
+  authTokenListener?.(response.viewer ? response.token : undefined);
   return {
     signedIn: response.viewer !== null,
     name: response.viewer?.name ?? '',

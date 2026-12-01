@@ -1,3 +1,5 @@
+import type { ConvexClient } from '@exact/convex';
+import { makeFunctionReference } from 'convex/server';
 import type { Result, Sources } from './app.contract.d.ts';
 import { callPlatform } from './auth';
 
@@ -27,11 +29,19 @@ type MessagePage = Page<AgentMessage> & {
   };
   streams?: { kind: 'deltas'; deltas: { start: number; parts: { type: string; delta?: string }[] }[] };
 };
+type WorkspacePayload = {
+  messages: MessagePage;
+  app: App | null;
+  latestWebPreview?: { status: string; url?: string };
+};
 type ConnectionStatus = { github: { connected: boolean; owner?: string }; convex: { connected: boolean; teamId?: number } };
 
 const paginationOpts = (cursor: string | null, numItems: number) => ({ cursor, numItems });
 const target = (slug: string, thread: string) => slug ? { appSlug: slug } : thread ? { threadId: thread } : {};
 const signInRequired = (error: unknown) => error instanceof Error && error.message === 'SIGN_IN_REQUIRED';
+
+const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<App>>('apps/index:list');
+const getWorkspaceRef = makeFunctionReference<'query', { appSlug?: string; threadId?: string; paginationOpts: { cursor: string | null; numItems: number } }, WorkspacePayload>('agent/index:getWorkspace');
 
 function safeUrl(value?: string, kind: 'web' | 'native' | 'desktop' | 'plugin' | 'github' | 'convex' = 'web') {
   try {
@@ -75,97 +85,88 @@ function messages(result: MessagePage, now = Date.now()): Result<'loadOlder'> {
   };
 }
 
-export const workspaceSources = {
-  async loadApps(_args, store) {
-    const apps: Result<'loadApps'> = [];
-    let cursor: string | null = null;
-    do {
-      const result: Page<App> = await callPlatform('apps/internal:list', { paginationOpts: paginationOpts(cursor, 100) }, store);
-      for (const app of result.page) apps.push({ slug: app.appSlug, name: app.appName });
-      cursor = result.isDone ? null : result.continueCursor;
-    } while (cursor);
-    return apps;
-  },
-  async loadWorkspace([slug, thread], store) {
-    const [result, existing, initialPreviews] = await Promise.all([
-      callPlatform<MessagePage>('agent/internal:getMessages', {
-        ...target(slug, thread), paginationOpts: paginationOpts(null, 32), includeWorkspace: true,
-      }, store),
-      slug ? callPlatform<App | null>('apps/internal:get', { appSlug: slug }, store) : null,
-      slug ? callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
-        appSlug: slug, paginationOpts: paginationOpts(null, 24), newestFirst: true,
-      }, store).catch(() => null) : null,
-    ]);
-    const linkedSlug = result.workspace?.appSlug ?? '';
-    const app = existing ?? (linkedSlug && !slug
-      ? await callPlatform<App | null>('apps/internal:get', { appSlug: linkedSlug }, store) : null);
-    const now = Date.now();
-    const builds: Result<'loadWorkspace'>['builds'] = [];
-    let latestDoneAt = 0;
-    for (const platform of platforms) {
-      const build = app?.prod?.[storedKey(platform)];
-      const kind = platform === 'web' ? 'web' : platform === 'linux' || platform === 'windows' ? 'desktop' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
-      if (build) {
-        builds.push({ platform, status: build.status, mode: build.mode ?? '', url: safeUrl(build.url, kind) });
-        if (build.status === 'done' && build.updatedAt && build.updatedAt > latestDoneAt) latestDoneAt = build.updatedAt;
+function shapeApps(result: Page<App>): Result<'loadApps'> {
+  return result.page.map(app => ({ slug: app.appSlug, name: app.appName }));
+}
+
+function shapeWorkspace(payload: WorkspacePayload): Result<'loadWorkspace'> {
+  const { messages: result, app, latestWebPreview } = payload;
+  const now = Date.now();
+  const builds: Result<'loadWorkspace'>['builds'] = [];
+  let latestDoneAt = 0;
+  for (const platform of platforms) {
+    const build = app?.prod?.[storedKey(platform)];
+    const kind = platform === 'web' ? 'web' : platform === 'linux' || platform === 'windows' ? 'desktop' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
+    if (build) {
+      builds.push({ platform, status: build.status, mode: build.mode ?? '', url: safeUrl(build.url, kind) });
+      if (build.status === 'done' && build.updatedAt && build.updatedAt > latestDoneAt) latestDoneAt = build.updatedAt;
+    }
+  }
+  const timings = result.workspace?.timings ?? [];
+  const latestTimingStart = timings.reduce((max, item) => Math.max(max, item.startedAt), 0);
+  const buildStartedAt = app?.lastPromptAt ?? latestTimingStart;
+  const anyBuilding = builds.some(build => build.status === 'building' || build.status === 'updating' || build.status === 'pending');
+  const buildElapsed = anyBuilding && buildStartedAt > 0 ? Math.max(0, Math.floor((now - buildStartedAt) / 1000)) : -1;
+  const builtSeconds = !anyBuilding && buildStartedAt > 0 && latestDoneAt >= buildStartedAt
+    ? Math.max(1, Math.round((latestDoneAt - buildStartedAt) / 1000))
+    : -1;
+  const activeStartedAt = result.workspace?.active?.startedAt;
+  const activeElapsed = activeStartedAt ? Math.max(0, Math.floor((now - activeStartedAt) / 1000)) : -1;
+  const githubUrl = app?.githubOwner && app?.githubRepoName
+    ? safeUrl(`https://github.com/${app.githubOwner}/${app.githubRepoName}`, 'github')
+    : '';
+  const convexUrl = app?.convexUrl ? safeUrl(app.convexUrl, 'convex') : '';
+  let preview = latestWebPreview ? safeUrl(latestWebPreview.url) : builds.find(build => build.platform === 'web')?.url ?? '';
+  // Only generated app origins can run inside the workspace. The service itself opens externally.
+  if (preview && !new URL(preview).hostname.endsWith('.disposabl.xyz')) preview = '';
+  return {
+    ...messages(result, now), builds, preview, previewStatus: latestWebPreview?.status ?? '',
+    slug: app?.appSlug ?? '', name: app?.appName ?? '',
+    active: result.workspace?.active?.messageId ?? '', phase: result.workspace?.active?.phase ?? '',
+    activity: result.workspace?.active?.activity ?? '',
+    activeElapsed, buildElapsed, builtSeconds, loadedAt: now, githubUrl, convexUrl,
+  };
+}
+
+export function createWorkspaceSources(client: ConvexClient) {
+  return {
+    loadApps([rev]) {
+      return client.query(rev, listAppsRef, { paginationOpts: paginationOpts(null, 100) }, shapeApps);
+    },
+    loadWorkspace([rev, slug, thread]) {
+      return client.query(rev, getWorkspaceRef, {
+        ...target(slug, thread),
+        paginationOpts: paginationOpts(null, 32),
+      }, shapeWorkspace);
+    },
+    async loadOlder([slug, thread, cursor], store) {
+      return messages(await callPlatform<MessagePage>('agent/internal:getMessages', {
+        ...target(slug, thread), paginationOpts: paginationOpts(cursor, 32),
+      }, store));
+    },
+    async sendPrompt([slug, thread, prompt], store) {
+      try {
+        const result = await callPlatform<{ threadId: string }>('agent/internal:sendMessage', { ...target(slug, thread), prompt }, store);
+        return { thread: result.threadId, error: '' };
+      } catch (error) {
+        if (signInRequired(error)) return { thread: '', error: 'sign-in' };
+        return { thread: '', error: error instanceof Error && error.message === 'AGENT_BUSY' ? 'busy' : 'send' };
       }
-    }
-    const timings = result.workspace?.timings ?? [];
-    const latestTimingStart = timings.reduce((max, item) => Math.max(max, item.startedAt), 0);
-    const buildStartedAt = app?.lastPromptAt ?? latestTimingStart;
-    const anyBuilding = builds.some(build => build.status === 'building' || build.status === 'updating' || build.status === 'pending');
-    const buildElapsed = anyBuilding && buildStartedAt > 0 ? Math.max(0, Math.floor((now - buildStartedAt) / 1000)) : -1;
-    const builtSeconds = !anyBuilding && buildStartedAt > 0 && latestDoneAt >= buildStartedAt
-      ? Math.max(1, Math.round((latestDoneAt - buildStartedAt) / 1000))
-      : -1;
-    const activeStartedAt = result.workspace?.active?.startedAt;
-    const activeElapsed = activeStartedAt ? Math.max(0, Math.floor((now - activeStartedAt) / 1000)) : -1;
-    const githubUrl = app?.githubOwner && app?.githubRepoName
-      ? safeUrl(`https://github.com/${app.githubOwner}/${app.githubRepoName}`, 'github')
-      : '';
-    const convexUrl = app?.convexUrl ? safeUrl(app.convexUrl, 'convex') : '';
-    const previews = initialPreviews ?? (app ? await callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
-      appSlug: app.appSlug, paginationOpts: paginationOpts(null, 24), newestFirst: true,
-    }, store).catch(() => null) : null);
-    const latestPreview = previews?.page.find(item => item.platforms.web)?.platforms.web;
-    let preview = latestPreview ? safeUrl(latestPreview.url) : builds.find(build => build.platform === 'web')?.url ?? '';
-    // Only generated app origins can run inside the workspace. The service itself opens externally.
-    if (preview && !new URL(preview).hostname.endsWith('.disposabl.xyz')) preview = '';
-    return {
-      ...messages(result, now), builds, preview, previewStatus: latestPreview?.status ?? '',
-      slug: app?.appSlug ?? '', name: app?.appName ?? '',
-      active: result.workspace?.active?.messageId ?? '', phase: result.workspace?.active?.phase ?? '',
-      activity: result.workspace?.active?.activity ?? '',
-      activeElapsed, buildElapsed, builtSeconds, loadedAt: now, githubUrl, convexUrl,
-    };
-  },
-  async loadOlder([slug, thread, cursor], store) {
-    return messages(await callPlatform<MessagePage>('agent/internal:getMessages', {
-      ...target(slug, thread), paginationOpts: paginationOpts(cursor, 32),
-    }, store));
-  },
-  async sendPrompt([slug, thread, prompt], store) {
-    try {
-      const result = await callPlatform<{ threadId: string }>('agent/internal:sendMessage', { ...target(slug, thread), prompt }, store);
-      return { thread: result.threadId, error: '' };
-    } catch (error) {
-      if (signInRequired(error)) return { thread: '', error: 'sign-in' };
-      return { thread: '', error: error instanceof Error && error.message === 'AGENT_BUSY' ? 'busy' : 'send' };
-    }
-  },
-  async stopPrompt([slug, thread, messageId], store) {
-    const result = await callPlatform<{ accepted: boolean }>('agent/internal:abortMessage', { ...target(slug, thread), messageId }, store);
-    return { ok: result.accepted };
-  },
-  async loadConnections(_args, store) {
-    const { github, convex } = await callPlatform<ConnectionStatus>('connections/internal:status', {}, store);
-    return { github: github.connected, githubOwner: github.owner ?? '', convex: convex.connected };
-  },
-  async startConnection([provider], store) {
-    if (provider !== 'github' && provider !== 'convex') throw new Error('Unknown provider');
-    const result = await callPlatform<{ url: string }>(`connections/${provider}/internal:connect`, {}, store);
-    const url = safeUrl(result.url);
-    if (!url) throw new Error('Invalid connection URL');
-    return { url, provider };
-  },
-} satisfies Pick<Sources, 'loadApps' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+    },
+    async stopPrompt([slug, thread, messageId], store) {
+      const result = await callPlatform<{ accepted: boolean }>('agent/internal:abortMessage', { ...target(slug, thread), messageId }, store);
+      return { ok: result.accepted };
+    },
+    async loadConnections(_args, store) {
+      const { github, convex } = await callPlatform<ConnectionStatus>('connections/internal:status', {}, store);
+      return { github: github.connected, githubOwner: github.owner ?? '', convex: convex.connected };
+    },
+    async startConnection([provider], store) {
+      if (provider !== 'github' && provider !== 'convex') throw new Error('Unknown provider');
+      const result = await callPlatform<{ url: string }>(`connections/${provider}/internal:connect`, {}, store);
+      const url = safeUrl(result.url);
+      if (!url) throw new Error('Invalid connection URL');
+      return { url, provider };
+    },
+  } satisfies Pick<Sources, 'loadApps' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+}

@@ -10,7 +10,7 @@ import { createArgs, getArgs, listArgs, preview, previewOrNull, previewPage, pre
 
 const identity = { userId: v.id("users") };
 
-function presentPreview(row: Doc<"previews">, app: Doc<"apps">): Infer<typeof preview> {
+export function presentPreview(row: Doc<"previews">, app: Doc<"apps">): Infer<typeof preview> {
   const { _id, platforms, ...fields } = row;
   const pr = /^pr-([1-9]\d*)$/.exec(row.previewName)?.[1];
   const origin = pr && app.githubRepositoryId ? previewOrigin(app.slug, app.githubRepositoryId, Number(pr)) : undefined;

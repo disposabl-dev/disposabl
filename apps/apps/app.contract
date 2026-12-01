@@ -236,7 +236,7 @@ component Apps
   resource appFeatures = loadAppFeatures(live.rev) when live.status == "open" or live.status == "ready" as shape AppFeatures else empty()
   resource surface = exactPage() as shape Surface
   resource viewport = exactViewport() as shape Viewport
-  resource apps = loadApps() when signedIn as shape AppChoice[] else empty()
+  resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   derive route = top(nav)
   derive slug = route.name == "project" ? route.params.slug : ""
   derive thread = route.name == "build" ? route.params.thread : ""
@@ -244,9 +244,9 @@ component Apps
   derive onChat = route.name == "new" or hasThread
   derive visible = surface.visibilityState != "hidden"
   derive large = (surface.platform == "web" or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
-  resource workspace = loadWorkspace(slug, thread) when signedIn and hasThread as shape Workspace else empty()
+  resource workspace = loadWorkspace(live.rev, slug, thread) when signedIn and hasThread and (live.status == "open" or live.status == "ready") as shape Workspace else empty()
   mutation sent as shape SentPrompt then afterSend
-  mutation stopped as shape Ok refreshes workspace
+  mutation stopped as shape Ok
   mutation older as shape MessagePage then afterOlder
   state olderMessages: ChatMessage[] = []
   state historyCursor = ""
@@ -284,16 +284,10 @@ component Apps
     after(1, resumePrompt)
   task enterApp when signedIn and linkApp
     after(1, enterLinkedApp)
-  task pollFast when signedIn and hasThread and visible and (active != "" or releasesRunning)
-    every(1000, refreshWorkspace)
-  task pollSlow when signedIn and hasThread and visible and active == "" and not releasesRunning
-    every(3000, refreshWorkspace)
   task clockTick when signedIn and hasThread and visible and (active != "" or releasesRunning)
     every(1000, advanceTick)
   task resetTick key=workspace.loadedAt
     change(clearTick)
-  task updateAppList when signedIn and route.name == "projects" and visible
-    every(10000, refreshApps)
   action advanceTick
     tick = tick + 1
   action clearTick
@@ -358,14 +352,11 @@ component Apps
           if not hasThread
             pendingBuild = result.thread
             nav = go(nav, path("build", result.thread))
-          else
-            refresh workspace
       case none
   action enterLinkedApp
     nav = replace(nav, path("project", workspace.slug))
     if pendingBuild == thread
       pendingBuild = ""
-    refresh apps
   action refreshApps
     if not pending(apps)
       refresh apps
@@ -393,8 +384,10 @@ component Apps
     after(1, checkSession)
   task disableAuth when appFeatures.ready and not appFeatures.authentication and authAttempted
     after(1, resetAuth)
-  task renew when appFeatures.authentication and authReady and not authChanging
-    every(30000, checkSession)
+  task renew when appFeatures.authentication and signedIn and authReady and not authChanging
+    every(60000, checkSession)
+  task reauth when appFeatures.authentication and signedIn and live.authError != "" and not authBusy
+    after(1, checkSession)
   task reconnect when live.status == "closed"
     every(1000, retry)
   task recovered when live.status == "ready" and wait > 1

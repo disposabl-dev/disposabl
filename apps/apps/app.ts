@@ -1,7 +1,7 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
-import { authGrants, authSources } from './auth';
+import { authGrants, authSources, setAuthTokenListener } from './auth';
 import { billingSources } from './billing';
-import { workspaceSources } from './workspace';
+import { createWorkspaceSources } from './workspace';
 import { languages } from './locales.generated';
 import { convex } from '@exact/convex';
 import { getFunctionName, makeFunctionReference } from 'convex/server';
@@ -17,6 +17,8 @@ export const grants = `net.websocket ${origin}\n${authGrants}
 net.fetch https://itunes.apple.com`;
 
 const client = convex(origin, { getFunctionName, convexToJson, jsonToConvex });
+setAuthTokenListener(token => client.setAuth(token));
+const workspaceSources = createWorkspaceSources(client);
 const getFeatures = makeFunctionReference<'query', Record<string, never>, Omit<Result<'loadAppFeatures'>, 'ready'>>('app:features');
 const credentials = '/api/dashboard/api-keys';
 
@@ -64,11 +66,10 @@ const sources: Sources = {
   revokeConnection: ([id]) => changeCredentials({ operation: 'revoke', id }),
   locales: () => ({ choices: languages }),
   live: () => client.live(),
-  loadAppFeatures: async ([rev]) => {
-    const flags = await client.query(rev, getFeatures, {});
+  loadAppFeatures: ([rev]) => client.query(rev, getFeatures, {}, flags => {
     const topLevelWeb = exactHost() === 'web' && globalThis.exactPlatformWeb === true;
     return { ...flags, ready: true, credentials: topLevelWeb && flags.credentials, consent: topLevelWeb && flags.consent };
-  },
+  }),
 };
 export const answer: Answer = (source, args, store, storage, native) =>
   sources[source](args, store, storage, native);

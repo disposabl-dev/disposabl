@@ -51,17 +51,17 @@ const session = httpAction(async (ctx, request) => {
     const account = await viewer(tokens.accessToken);
     if (account === null) return signedOut();
     const value = `${tokens.accessToken}~${tokens.refreshToken}`;
-    if (!cookies) return reply({ viewer: account, google, session: value });
+    if (!cookies) return reply({ viewer: account, google, session: value, token: tokens.accessToken });
     await cookies.set(cookieName, value, { ...cookieOptions, expires: new Date(tokens.refreshTokenExpiresAt) });
-    return reply({ viewer: account, google }, 200, cookies);
+    return reply({ viewer: account, google, token: tokens.accessToken }, 200, cookies);
   };
 
   switch (body.operation) {
     case "status": {
       if (!active) return reply({ viewer: null, google });
-      if (!isTokenExpiring(active.accessToken)) {
+      if (!isTokenExpiring(active.accessToken, 120)) {
         const account = await viewer(active.accessToken);
-        return account ? reply({ viewer: account, google }) : signedOut();
+        return account ? reply({ viewer: account, google, token: active.accessToken }) : signedOut();
       }
       const result = await ctx.runMutation(api.auth.refreshSession, { refreshToken: active.refreshToken });
       return result.kind === "rotated" ? signedIn(result.tokens) : signedOut();
