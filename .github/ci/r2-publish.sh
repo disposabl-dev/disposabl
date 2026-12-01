@@ -243,7 +243,11 @@ PY
     make_superbase_app "$WORK/template-base" ios
     cd "$WORK/template-base"
     EXACT_SUPERBASE_BUILD=1 EXACT_SUPERBASE_ALL_EXTS=1 EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1 \
-      bun exact.mjs ios --device --release --unsigned --archive "$WORK/ios-repack-base.ipa" --json > "$WORK/ios.json"
+      bun exact.mjs ios --device --release --unsigned --extensions none --archive "$WORK/ios-repack-base.ipa" --json > "$WORK/ios.json"
+    if unzip -l "$WORK/ios-repack-base.ipa" | grep -q "PlugIns/"; then
+      echo "ERROR: ios-repack-base.ipa unexpectedly contains PlugIns/ which breaks repack!" >&2
+      exit 1
+    fi
     r2_upload "$WORK/ios-repack-base.ipa" "${VERSION_PREFIX}/ios-repack-base.ipa"
     r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/ios-base-extensions.json"
     r2_publish_pointer_and_prune ;;
