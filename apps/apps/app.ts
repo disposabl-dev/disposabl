@@ -1,6 +1,7 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { authGrants, authSources, setAuthTokenListener } from './auth';
 import { billingSources } from './billing';
+import { installerSources } from './installer';
 import { createWorkspaceSources } from './workspace';
 import { languages } from './locales.generated';
 import { convex } from '@exact/convex';
@@ -14,7 +15,8 @@ declare global {
 
 const origin = import.meta.env.CONVEX_ORIGIN;
 export const grants = `net.websocket ${origin}\n${authGrants}
-net.fetch https://itunes.apple.com`;
+net.fetch https://itunes.apple.com
+device.local-network purpose.localNetwork`;
 
 const client = convex(origin, { getFunctionName, convexToJson, jsonToConvex });
 setAuthTokenListener(token => client.setAuth(token));
@@ -45,6 +47,7 @@ async function changeCredentials(body: object): Promise<Result<'createKey'>> {
 const sources: Sources = {
   ...authSources,
   ...billingSources,
+  ...installerSources,
   ...workspaceSources,
   loadMcpConsent: async ([id]) => {
     const response = await webRequest(`/api/mcp/consent?request=${encodeURIComponent(id)}`);

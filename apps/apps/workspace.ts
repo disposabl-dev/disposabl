@@ -3,7 +3,16 @@ import { makeFunctionReference } from 'convex/server';
 import type { Result, Sources } from './app.contract.d.ts';
 import { callPlatform } from './auth';
 
-type PlatformResult = { status: string; mode?: string; url?: string; updatedAt?: number };
+type PlatformResult = {
+  status: string;
+  mode?: string;
+  url?: string;
+  artifactUrl?: string;
+  buildNumber?: number;
+  packageId?: string;
+  run?: { id: number; number: number; attempt: number };
+  updatedAt?: number;
+};
 const platforms = ['web', 'android', 'ios', 'macos', 'linux', 'windows', 'claude-plugin', 'codex-plugin'] as const;
 type Platform = typeof platforms[number];
 type StoredPlatform = 'web' | 'android' | 'ios' | 'macos' | 'linux' | 'windows' | 'claudePlugin' | 'codexPlugin';
@@ -41,6 +50,7 @@ const target = (slug: string, thread: string) => slug ? { appSlug: slug } : thre
 const signInRequired = (error: unknown) => error instanceof Error && error.message === 'SIGN_IN_REQUIRED';
 
 const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<App>>('apps/index:list');
+const getAppRef = makeFunctionReference<'query', { appSlug: string }, App | null>('apps/index:get');
 const getWorkspaceRef = makeFunctionReference<'query', { appSlug?: string; threadId?: string; paginationOpts: { cursor: string | null; numItems: number } }, WorkspacePayload>('agent/index:getWorkspace');
 
 function safeUrl(value?: string, kind: 'web' | 'native' | 'desktop' | 'plugin' | 'github' | 'convex' = 'web') {
@@ -89,19 +99,83 @@ function shapeApps(result: Page<App>): Result<'loadApps'> {
   return result.page.map(app => ({ slug: app.appSlug, name: app.appName }));
 }
 
-function shapeWorkspace(payload: WorkspacePayload): Result<'loadWorkspace'> {
-  const { messages: result, app, latestWebPreview } = payload;
-  const now = Date.now();
+function shapeBuilds(app: App | null) {
   const builds: Result<'loadWorkspace'>['builds'] = [];
   let latestDoneAt = 0;
   for (const platform of platforms) {
     const build = app?.prod?.[storedKey(platform)];
     const kind = platform === 'web' ? 'web' : platform === 'linux' || platform === 'windows' ? 'desktop' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
     if (build) {
-      builds.push({ platform, status: build.status, mode: build.mode ?? '', url: safeUrl(build.url, kind) });
+      builds.push({
+        platform,
+        status: build.status,
+        mode: build.mode ?? '',
+        url: safeUrl(build.url, kind),
+        artifactUrl: safeUrl(build.artifactUrl, 'desktop'),
+        buildNumber: build.buildNumber ?? build.run?.number ?? 0,
+        packageId: build.packageId ?? '',
+      });
       if (build.status === 'done' && build.updatedAt && build.updatedAt > latestDoneAt) latestDoneAt = build.updatedAt;
     }
   }
+  return { builds, latestDoneAt };
+}
+
+function shapeAppDetail(app: App | null): Result<'loadAppDetail'> {
+  if (!app) {
+    return {
+      found: false,
+      slug: '',
+      name: '',
+      builds: [],
+      githubUrl: '',
+      convexUrl: '',
+      androidUrl: '',
+      androidArtifactUrl: '',
+      androidPackageId: '',
+      androidBuildNumber: 0,
+      androidStatus: '',
+      iosUrl: '',
+      iosArtifactUrl: '',
+      iosPackageId: '',
+      iosBuildNumber: 0,
+      iosStatus: '',
+      webUrl: '',
+    };
+  }
+  const { builds } = shapeBuilds(app);
+  const android = builds.find(build => build.platform === 'android');
+  const ios = builds.find(build => build.platform === 'ios');
+  const web = builds.find(build => build.platform === 'web');
+  const githubUrl = app.githubOwner && app.githubRepoName
+    ? safeUrl(`https://github.com/${app.githubOwner}/${app.githubRepoName}`, 'github')
+    : '';
+  const convexUrl = app.convexUrl ? safeUrl(app.convexUrl, 'convex') : '';
+  return {
+    found: true,
+    slug: app.appSlug,
+    name: app.appName,
+    builds,
+    githubUrl,
+    convexUrl,
+    androidUrl: android?.url ?? '',
+    androidArtifactUrl: android?.artifactUrl ?? '',
+    androidPackageId: android?.packageId ?? '',
+    androidBuildNumber: android?.buildNumber ?? 0,
+    androidStatus: android?.status ?? '',
+    iosUrl: ios?.url ?? '',
+    iosArtifactUrl: ios?.artifactUrl ?? '',
+    iosPackageId: ios?.packageId ?? '',
+    iosBuildNumber: ios?.buildNumber ?? 0,
+    iosStatus: ios?.status ?? '',
+    webUrl: web?.url ?? '',
+  };
+}
+
+function shapeWorkspace(payload: WorkspacePayload): Result<'loadWorkspace'> {
+  const { messages: result, app, latestWebPreview } = payload;
+  const now = Date.now();
+  const { builds, latestDoneAt } = shapeBuilds(app);
   const timings = result.workspace?.timings ?? [];
   const latestTimingStart = timings.reduce((max, item) => Math.max(max, item.startedAt), 0);
   const buildStartedAt = app?.lastPromptAt ?? latestTimingStart;
@@ -132,6 +206,9 @@ export function createWorkspaceSources(client: ConvexClient) {
   return {
     loadApps([rev]) {
       return client.query(rev, listAppsRef, { paginationOpts: paginationOpts(null, 100) }, shapeApps);
+    },
+    loadAppDetail([rev, slug]) {
+      return client.query(rev, getAppRef, { appSlug: slug }, shapeAppDetail);
     },
     loadWorkspace([rev, slug, thread]) {
       return client.query(rev, getWorkspaceRef, {
@@ -168,5 +245,5 @@ export function createWorkspaceSources(client: ConvexClient) {
       if (!url) throw new Error('Invalid connection URL');
       return { url, provider };
     },
-  } satisfies Pick<Sources, 'loadApps' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+  } satisfies Pick<Sources, 'loadApps' | 'loadAppDetail' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
 }

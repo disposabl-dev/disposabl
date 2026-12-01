@@ -2,7 +2,7 @@
   "$schema": ".exact/checkout/scripts/app.schema.json",
   "name": "Disposabl",
   "short_name": "Disposabl",
-  "id": "com.example.apps-8d662a",
+  "id": "dev.disposabl.mobile",
   "start_url": "/",
   "display": "standalone",
   "env": [
@@ -10,7 +10,7 @@
     "CONVEX_SITE_ORIGIN"
   ],
   "app": {
-    "id": "com.example.apps-8d662a",
+    "id": "dev.disposabl.mobile",
     "name": "Disposabl"
   },
   "variants": {
@@ -26,13 +26,26 @@
       ]
     },
     "android": {
-      "id": "dev.disposabl.exact"
+      "id": "com.yastai.disposabl"
     },
     "ios": {
       "minimumOS": "17.0",
       "deviceFamily": [
         "iphone",
         "ipad"
+      ],
+      "localNetworking": "Disposabl uses your local network to pair with this iPhone so you can sign and install your apps directly.",
+      "queriesSchemes": [
+        "localdevvpn",
+        "stosvpn"
+      ],
+      "link": [
+        "-Xlinker",
+        "-dead_strip",
+        "-Xlinker",
+        "-unexported_symbol",
+        "-Xlinker",
+        "__R*"
       ]
     },
     "macos": {

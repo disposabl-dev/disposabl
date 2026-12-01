@@ -162,14 +162,27 @@ export const activatePublishKey = internalMutation({
 export const recordPublish = internalMutation({
   args: { ...identity, keyId: v.string(), ...publishResultArgs.fields },
   returns: v.boolean(),
-  handler: async (ctx, { userId, keyId, platform, url, commitSha, status = "done", mode, run }) => {
+  handler: async (ctx, { userId, keyId, platform, url, artifactUrl, buildNumber, packageId, commitSha, status = "done", mode, run }) => {
     const row = await ctx.db.query("apps").withIndex("by_publishKeyId", q => q.eq("publishKeyId", keyId)).unique();
     if (!row || row.userId !== userId) return false;
     const field = platformField(platform);
     const previous = row.prod?.[field];
     if (run && !acceptsRelease(previous, run)) return true;
     await ctx.db.patch("apps", row._id, {
-      prod: { ...row.prod, [field]: { status, mode, run, url: url ?? previous?.url, commitSha, updatedAt: Date.now() } },
+      prod: {
+        ...row.prod,
+        [field]: {
+          status,
+          mode,
+          run,
+          url: url ?? previous?.url,
+          artifactUrl: artifactUrl ?? previous?.artifactUrl,
+          buildNumber: buildNumber ?? (status === "done" && mode !== "update" ? run?.number : undefined) ?? previous?.buildNumber,
+          packageId: packageId ?? previous?.packageId,
+          commitSha,
+          updatedAt: Date.now(),
+        },
+      },
     });
     return true;
   },

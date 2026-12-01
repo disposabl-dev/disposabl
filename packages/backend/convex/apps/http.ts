@@ -27,6 +27,17 @@ function httpsUrl(value: string) {
   }
 }
 
+function githubReleaseAssetUrl(value: string) {
+  if (!httpsUrl(value)) return false;
+  const parsed = new URL(value);
+  return parsed.hostname === "github.com" &&
+    /^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/releases\/download\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(parsed.pathname);
+}
+
+function validPackageId(value: string) {
+  return value.length <= 255 && /^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(value);
+}
+
 export const publish = httpAction(async (ctx, request) => {
   const key = await publisher.authenticate(ctx, request);
   if (!key?.connectionId) return reply({ error: "unauthorized" }, 401);
@@ -36,6 +47,9 @@ export const publish = httpAction(async (ctx, request) => {
   const input = result.value as Infer<typeof publishResultArgs>;
   if (!/^[a-f0-9]{40}$/.test(input.commitSha) ||
       (input.url !== undefined && ((input.status ?? "done") !== "done" || !httpsUrl(input.url))) ||
+      (input.artifactUrl !== undefined && ((input.status ?? "done") !== "done" || !githubReleaseAssetUrl(input.artifactUrl))) ||
+      (input.buildNumber !== undefined && (!Number.isSafeInteger(input.buildNumber) || input.buildNumber < 1)) ||
+      (input.packageId !== undefined && !validPackageId(input.packageId)) ||
       (input.run && Object.values(input.run).some(value => !Number.isSafeInteger(value) || value < 1))) {
     return reply({ error: "invalid_arguments" }, 400);
   }

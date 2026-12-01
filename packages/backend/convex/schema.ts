@@ -6,6 +6,9 @@ import { releaseMode, releaseRun, releaseStatus } from "./deployments/validation
 
 const platformResult = v.object({
   url: v.optional(v.string()),
+  artifactUrl: v.optional(v.string()),
+  buildNumber: v.optional(v.number()),
+  packageId: v.optional(v.string()),
   status: v.union(v.literal("pending"), releaseStatus),
   mode: v.optional(releaseMode),
   commitSha: v.optional(v.string()),

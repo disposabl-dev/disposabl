@@ -59,6 +59,9 @@ export const publishResultArgs = v.object({
   mode: v.optional(releaseMode),
   run: v.optional(releaseRun),
   url: v.optional(v.string()),
+  artifactUrl: v.optional(v.string()),
+  buildNumber: v.optional(v.number()),
+  packageId: v.optional(v.string()),
 });
 
 export const createForUserArgs = { userId: v.id("users"), ...createArgs };
