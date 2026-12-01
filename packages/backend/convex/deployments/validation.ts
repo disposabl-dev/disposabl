@@ -7,7 +7,7 @@ const workflow = ".github/workflows/deploy.yml";
 const serviceRepository = "disposabl-dev/disposabl";
 export const serviceRepositoryId = 1477432304;
 const reusableWorkflow = `disposabl-dev/create-disposabl-app/${workflow}@refs/heads/main`;
-const platforms = ["web", "api", "mcp", "android", "ios", "macos", "claude-plugin", "codex-plugin"] as const;
+const platforms = ["web", "api", "mcp", "android", "ios", "macos", "linux", "windows", "claude-plugin", "codex-plugin"] as const;
 export type ReportedPlatform = (typeof platforms)[number];
 export function platformField(platform: ReportedPlatform) {
   return platform === "claude-plugin" ? "claudePlugin" : platform === "codex-plugin" ? "codexPlugin" : platform;
@@ -50,7 +50,9 @@ export function parseReport(body: Record<string, unknown>): Report | null {
     ? /^[a-z0-9-]+\.convex\.site$/.test(parsed.hostname) && parsed.pathname === expectedPath[platform]
     : platform === "claude-plugin" || platform === "codex-plugin"
       ? parsed.hostname === "github.com" && /^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/tree\/[a-zA-Z0-9._/-]+$/.test(parsed.pathname)
-      : /^(www\.)?appdrop\.app$/.test(parsed.hostname) && /^\/d\/[a-zA-Z0-9]+\/?$/.test(parsed.pathname);
+      : platform === "linux" || platform === "windows"
+        ? parsed.hostname === "github.com" && /^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/releases\/download\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(parsed.pathname)
+        : /^(www\.)?appdrop\.app$/.test(parsed.hostname) && /^\/d\/[a-zA-Z0-9]+\/?$/.test(parsed.pathname);
   return valid ? { platform, status, url: parsed.href } : null;
 }
 

@@ -20,6 +20,8 @@ const previewPlatforms = v.object({
   android: optionalResult,
   ios: optionalResult,
   macos: optionalResult,
+  linux: optionalResult,
+  windows: optionalResult,
   claudePlugin: optionalResult,
   codexPlugin: optionalResult,
 });

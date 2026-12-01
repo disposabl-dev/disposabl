@@ -114,7 +114,7 @@ export const forward = internalAction({
     const oauth = decryptConvexToken(target.accessToken, target.userId, target.teamId);
     if (operation === "env") {
       const { name, value } = payload;
-      const writable = typeof name === "string" && /^(APPDROP|EXACT_INSTALL)_(ANDROID|IOS|MACOS)$/.test(name);
+      const writable = typeof name === "string" && /^(APPDROP|EXACT_INSTALL)_(ANDROID|IOS|MACOS|LINUX|WINDOWS)$/.test(name);
       if (name === "PUBLIC_SITE_URL" && typeof value === "string" && /^https:\/\/[a-z0-9-]+\.disposabl\.xyz$/.test(value)) {
         await request({ deployment: claims.deployment }, oauth, "/update_environment_variables", { changes: [{ name, value }] });
         return json({ value });

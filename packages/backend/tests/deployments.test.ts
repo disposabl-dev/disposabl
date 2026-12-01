@@ -35,6 +35,11 @@ test("only successful reports can attach the platform's expected URL", () => {
   expect(parseReport({ platform: "codex-plugin", status: "done", url: "https://github.com/example/demo/tree/plugins/plugins/codex/demo" })?.url)
     .toBe("https://github.com/example/demo/tree/plugins/plugins/codex/demo");
   expect(parseReport({ platform: "claude-plugin", status: "done", url: "https://evil.example/tree/plugins/demo" })).toBeNull();
+  expect(parseReport({ platform: "linux", status: "done", url: "https://github.com/example/demo/releases/download/exact-linux-pr-2/app-linux-x64.tar.gz" })?.url)
+    .toBe("https://github.com/example/demo/releases/download/exact-linux-pr-2/app-linux-x64.tar.gz");
+  expect(parseReport({ platform: "windows", status: "done", url: "https://github.com/example/demo/releases/download/exact-windows-pr-2/app-windows-x64.zip" })?.url)
+    .toBe("https://github.com/example/demo/releases/download/exact-windows-pr-2/app-windows-x64.zip");
+  expect(parseReport({ platform: "windows", status: "done", url: "https://evil.example/app-windows-x64.zip" })).toBeNull();
 });
 
 test("Disposabl can report its own pull request previews without granting relay access", () => {

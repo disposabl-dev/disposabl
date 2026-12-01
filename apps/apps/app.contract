@@ -148,6 +148,7 @@ style NavigationButton
 
 fn platformLabel(platform: string): string = (
   platform == "android" ? "Android" : platform == "ios" ? "iOS" : platform == "macos" ? "macOS" :
+  platform == "linux" ? "Linux" : platform == "windows" ? "Windows" :
   platform == "claude-plugin" ? "Claude Code" : platform == "codex-plugin" ? "Codex" : t("build.web")
 )
 
@@ -226,7 +227,7 @@ component Apps
   derive hasThread = slug != "" or thread != ""
   derive onChat = route.name == "new" or hasThread
   derive visible = surface.visibilityState != "hidden"
-  derive large = (surface.platform == "web" or surface.platform == "macos") and viewport.width >= 740
+  derive large = (surface.platform == "web" or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
   resource workspace = loadWorkspace(slug, thread) when signedIn and hasThread as shape Workspace else empty()
   mutation sent as shape SentPrompt then afterSend
   mutation stopped as shape Ok refreshes workspace

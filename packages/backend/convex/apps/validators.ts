@@ -28,6 +28,8 @@ export const publishResultArgs = v.object({
     v.literal("android"),
     v.literal("ios"),
     v.literal("macos"),
+    v.literal("linux"),
+    v.literal("windows"),
     v.literal("claude-plugin"),
     v.literal("codex-plugin"),
   ),

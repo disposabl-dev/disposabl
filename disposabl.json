@@ -1,6 +1,6 @@
 {
   "appSlug": "disposabl",
   "serviceOrigin": "https://www.disposabl.dev",
-  "platforms": ["web", "android", "ios", "macos", "api", "mcp", "cli", "typescript-sdk", "claude-plugin", "codex-plugin"],
+  "platforms": ["web", "android", "ios", "macos", "linux", "windows", "api", "mcp", "cli", "typescript-sdk", "claude-plugin", "codex-plugin"],
   "features": ["authentication"]
 }

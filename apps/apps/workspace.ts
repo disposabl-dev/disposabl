@@ -2,9 +2,9 @@ import type { Result, Sources } from './app.contract.d.ts';
 import { callPlatform } from './auth';
 
 type PlatformResult = { status: string; mode?: string; url?: string };
-const platforms = ['web', 'android', 'ios', 'macos', 'claude-plugin', 'codex-plugin'] as const;
+const platforms = ['web', 'android', 'ios', 'macos', 'linux', 'windows', 'claude-plugin', 'codex-plugin'] as const;
 type Platform = typeof platforms[number];
-type StoredPlatform = 'web' | 'android' | 'ios' | 'macos' | 'claudePlugin' | 'codexPlugin';
+type StoredPlatform = 'web' | 'android' | 'ios' | 'macos' | 'linux' | 'windows' | 'claudePlugin' | 'codexPlugin';
 const storedKey = (platform: Platform): StoredPlatform =>
   platform === 'claude-plugin' ? 'claudePlugin' : platform === 'codex-plugin' ? 'codexPlugin' : platform;
 type App = {
@@ -24,11 +24,12 @@ const paginationOpts = (cursor: string | null, numItems: number) => ({ cursor, n
 const target = (slug: string, thread: string) => slug ? { appSlug: slug } : thread ? { threadId: thread } : {};
 const signInRequired = (error: unknown) => error instanceof Error && error.message === 'SIGN_IN_REQUIRED';
 
-function safeUrl(value?: string, kind: 'web' | 'native' | 'plugin' = 'web') {
+function safeUrl(value?: string, kind: 'web' | 'native' | 'desktop' | 'plugin' = 'web') {
   try {
     const url = new URL(value ?? '');
     if (url.protocol !== 'https:' || url.username || url.password) return '';
     if (kind === 'native' && (!['appdrop.app', 'www.appdrop.app'].includes(url.hostname) || !/^\/d\/[a-zA-Z0-9]+\/?$/.test(url.pathname))) return '';
+    if (kind === 'desktop' && (url.hostname !== 'github.com' || !/^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/releases\/download\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(url.pathname))) return '';
     if (kind === 'plugin' && (url.hostname !== 'github.com' || !/^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/tree\/[a-zA-Z0-9._/-]+$/.test(url.pathname))) return '';
     return url.href;
   } catch {
@@ -77,7 +78,7 @@ export const workspaceSources = {
     const builds: Result<'loadWorkspace'>['builds'] = [];
     for (const platform of platforms) {
       const build = app?.prod?.[storedKey(platform)];
-      const kind = platform === 'web' ? 'web' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
+      const kind = platform === 'web' ? 'web' : platform === 'linux' || platform === 'windows' ? 'desktop' : platform === 'claude-plugin' || platform === 'codex-plugin' ? 'plugin' : 'native';
       if (build) builds.push({ platform, status: build.status, mode: build.mode ?? '', url: safeUrl(build.url, kind) });
     }
     const previews = app ? await callPlatform<Page<{ platforms: { web?: PlatformResult } }>>('previews/internal:list', {
