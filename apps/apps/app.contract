@@ -94,6 +94,8 @@ shape ChatMessage
   id: string
   body: string
   mine: bool
+  working: bool
+  elapsed: number
 
 shape MessagePage
   cursor: string
@@ -115,6 +117,12 @@ shape Workspace
   builds: Build[]
   preview: string
   previewStatus: string
+  activeElapsed: number
+  buildElapsed: number
+  builtSeconds: number
+  loadedAt: number
+  githubUrl: string
+  convexUrl: string
 
 shape SentPrompt
   thread: string
@@ -160,9 +168,13 @@ fn platformIcon(platform: string): string = (
 )
 
 fn buildLabel(status: string, mode: string): string = (
-  status == "done" ? (mode == "update" ? t("build.updated") : t("build.ready")) :
-  status == "error" ? t("build.failed") : status == "updating" ? t("build.updating") :
-  status == "building" ? t("build.building") : t("build.queued")
+  status == "done" ? t("build.ready") :
+  status == "error" ? t("build.failed") :
+  status == "building" or status == "updating" or status == "pending" ? t("build.building") : t("build.queued")
+)
+
+fn formatDuration(seconds: number): string = (
+  seconds < 60 ? `${seconds}s` : `${floor(seconds / 60)}m ${seconds % 60 < 10 ? "0" : ""}${seconds % 60}s`
 )
 
 fn phaseLabel(phase: string): string = (
@@ -249,6 +261,7 @@ component Apps
   state menuOpen = false
   state previewOpen = true
   state theme = "system" persist
+  state tick = 0
   derive active = current(workspace) ? workspace.active : ""
   derive busySending = pending(sent) or active != ""
   derive linkApp = thread != "" and current(workspace) and workspace.slug != ""
@@ -274,8 +287,16 @@ component Apps
     every(2000, refreshWorkspace)
   task pollSlow when signedIn and hasThread and visible and active == "" and not releasesRunning
     every(3000, refreshWorkspace)
+  task clockTick when signedIn and hasThread and visible and (active != "" or releasesRunning)
+    every(1000, advanceTick)
+  task resetTick key=workspace.loadedAt
+    change(clearTick)
   task updateAppList when signedIn and route.name == "projects" and visible
     every(10000, refreshApps)
+  action advanceTick
+    tick = tick + 1
+  action clearTick
+    tick = 0
   action changeTheme(value: string)
     theme = value
   action applyTheme
@@ -586,7 +607,10 @@ component Apps
                           for message in (current(workspace) ? transcript : []) key=message.id
                             row padding="10px 18px" justify-content=(message.mine ? "flex-end" : "flex-start")
                               column gap=4 padding=(message.mine ? "10px 14px" : "2px 0") max-width=(message.mine ? "85%" : "100%") min-width=0 border-radius=16 background-color=(message.mine ? "-exact-secondary-background" : "transparent")
-                                text (message.mine ? t("chat.you") : t("app.name")) font="-exact-caption1" font-weight=700 color=(message.mine ? "-exact-secondary-label" : "AccentColor")
+                                row gap=8 align-items="center"
+                                  text (message.mine ? t("chat.you") : t("app.name")) font="-exact-caption1" font-weight=700 color=(message.mine ? "-exact-secondary-label" : "AccentColor")
+                                  if not message.mine and message.elapsed >= 0
+                                    text (message.working ? t("chat.workingFor", time=formatDuration(message.elapsed + tick)) : t("chat.workedFor", time=formatDuration(message.elapsed))) font="-exact-caption1" class=Muted testId=`duration-${message.id}`
                                 if message.mine
                                   text message.body white-space="pre-wrap" overflow-wrap="break-word" testId=`message-${message.id}`
                                 else if message.body == ""
@@ -594,16 +618,22 @@ component Apps
                                 else
                                   text message.body markup="markdown" overflow-wrap="break-word" testId=`message-${message.id}`
                         column gap=8 padding="8px 16px 12px"
-                          if current(workspace) and (workspace.builds.length > 0 or workspace.previewStatus != "")
-                            row gap=6 flex-wrap="wrap" testId="platform-builds"
+                          if current(workspace) and (workspace.builds.length > 0 or workspace.previewStatus != "" or workspace.githubUrl != "" or workspace.convexUrl != "")
+                            row gap=6 flex-wrap="wrap" align-items="center" testId="platform-builds"
                               for build in workspace.builds key=build.platform
                                 BuildBadge(build=build)
+                              if workspace.githubUrl != ""
+                                link href=workspace.githubUrl target="_blank" class=Panel padding="5px 7px" color="-exact-label" aria-label="GitHub" testId="open-github"
+                                  image "/assets/github.png" width="0.875rem" height="0.875rem"
+                              if workspace.convexUrl != ""
+                                link href=workspace.convexUrl target="_blank" class=Panel padding="5px 7px" color="-exact-label" aria-label="Convex" testId="open-convex"
+                                  image "/assets/convex.png" width="0.875rem" height="0.875rem"
                               if workspace.previewStatus != ""
                                 text `${t("preview.title")} · ${buildLabel(workspace.previewStatus, "")}` font="-exact-caption1" class=Muted padding="5px 8px" testId="preview-status" role="status"
                           if active != "" or releasesRunning or linksReady or pending(sent)
                             row gap=8 min-height=28 align-items="center" testId="sandbox-status"
                               column width=8 height=8 border-radius=4 background-color=(active != "" or releasesRunning or pending(sent) ? "AccentColor" : "-exact-system-green")
-                              text (buildsRunning and updatesRunning ? t("sandbox.buildingAndUpdating") : buildsRunning ? t("sandbox.building") : updatesRunning ? t("sandbox.updating") : active != "" ? phaseLabel(workspace.phase) : pending(sent) ? t("sandbox.starting") : t("sandbox.linksReady"))
+                              text (releasesRunning ? (workspace.buildElapsed >= 0 ? t("sandbox.buildingFor", time=formatDuration(workspace.buildElapsed + tick)) : t("sandbox.building")) : active != "" ? (workspace.phase == "working" and workspace.activeElapsed >= 0 ? t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick)) : phaseLabel(workspace.phase)) : pending(sent) ? t("sandbox.starting") : workspace.builtSeconds >= 0 ? t("sandbox.builtIn", time=formatDuration(workspace.builtSeconds)) : t("sandbox.linksReady"))
                                 font="-exact-footnote" class=Muted role="status" flex=1
                               if active != ""
                                 if workspace.phase == "github" or workspace.phase == "convex"
@@ -747,20 +777,20 @@ component BuildBadge
     build: Build
   derive inProgress = build.status == "building" or build.status == "updating" or build.status == "pending"
   view
-    if build.status == "done" and build.url != ""
+    if inProgress
+      row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
+        column width=6 height=6 border-radius=3 background-color="AccentColor"
+        image platformIcon(build.platform) width="0.875rem" height="0.875rem"
+        text `${platformLabel(build.platform)} · ${t("build.building")}` class=Muted font="-exact-caption1"
+    else if build.url != ""
       link href=build.url target="_blank" class=Panel padding="5px 8px" color="-exact-label" testId=`install-${build.platform}`
         row gap=4 align-items="center"
           image platformIcon(build.platform) width="0.875rem" height="0.875rem"
-          text (build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
+          text (build.status == "error" ? `${platformLabel(build.platform)} · ${t("build.failed")}` : build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
     else
       row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
-        if inProgress
-          column width=6 height=6 border-radius=3 background-color="AccentColor"
         image platformIcon(build.platform) width="0.875rem" height="0.875rem"
         text `${platformLabel(build.platform)} · ${buildLabel(build.status, build.mode)}` class=Muted font="-exact-caption1"
-        if build.url != "" and not inProgress
-          link href=build.url target="_blank" aria-label=(build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) testId=`install-${build.platform}`
-            image "symbol:open-app" width="0.875rem" height="0.875rem"
 
 component ProvidersView
   props

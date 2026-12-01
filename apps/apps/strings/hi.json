@@ -132,8 +132,12 @@
   "guide.providers.body": "कहने पर GitHub और Convex जोड़ें। दोनों जुड़ने पर बिल्ड आगे बढ़ेगी।",
   "guide.install.title": "अपना ऐप खोलें या इंस्टॉल करें",
   "guide.install.body": "प्लैटफ़ॉर्म तैयार होने पर चैट से वेबसाइट खोलें या AppDrop लिंक से ऐप इंस्टॉल करें।",
-  "sandbox.updating": "ऐप अपडेट हो रहे हैं",
-  "sandbox.buildingAndUpdating": "ऐप बन और अपडेट हो रहे हैं",
-  "build.updating": "अपडेट हो रहा है",
-  "build.updated": "अपडेट पूरा हुआ"
+  "sandbox.updating": "बन रहा है",
+  "sandbox.buildingAndUpdating": "बन रहा है",
+  "sandbox.buildingFor": "बन रहा है · {time}",
+  "sandbox.builtIn": "{time} में बना",
+  "chat.workingFor": "{time} से काम कर रहा है",
+  "chat.workedFor": "{time} काम किया",
+  "build.updating": "बन रहा है",
+  "build.updated": "तैयार"
 }

@@ -407,6 +407,9 @@
                         "const": "convex"
                       }
                     ]
+                  },
+                  "startedAt": {
+                    "type": "number"
                   }
                 },
                 "required": [
@@ -418,6 +421,28 @@
               },
               "appSlug": {
                 "type": "string"
+              },
+              "timings": {
+                "items": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "assistantMessageId": {
+                      "type": "string"
+                    },
+                    "finishedAt": {
+                      "type": "number"
+                    },
+                    "startedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "assistantMessageId",
+                    "startedAt"
+                  ],
+                  "type": "object"
+                },
+                "type": "array"
               }
             },
             "type": "object"
@@ -515,6 +540,9 @@
           "convexProjectId": {
             "type": "number"
           },
+          "convexUrl": {
+            "type": "string"
+          },
           "githubOwner": {
             "type": "string"
           },
@@ -522,6 +550,9 @@
             "type": "string"
           },
           "githubRepositoryId": {
+            "type": "number"
+          },
+          "lastPromptAt": {
             "type": "number"
           },
           "live": {
@@ -579,6 +610,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -634,6 +668,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -691,6 +728,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -746,6 +786,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -803,6 +846,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -858,6 +904,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -915,6 +964,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -970,6 +1022,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1027,6 +1082,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1082,6 +1140,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1139,6 +1200,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1194,6 +1258,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1264,6 +1331,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1319,6 +1389,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1376,6 +1449,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1431,6 +1507,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1488,6 +1567,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1543,6 +1625,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1600,6 +1685,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1655,6 +1743,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1712,6 +1803,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1767,6 +1861,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1824,6 +1921,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -1879,6 +1979,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -1949,6 +2052,9 @@
               "convexProjectId": {
                 "type": "number"
               },
+              "convexUrl": {
+                "type": "string"
+              },
               "githubOwner": {
                 "type": "string"
               },
@@ -1956,6 +2062,9 @@
                 "type": "string"
               },
               "githubRepositoryId": {
+                "type": "number"
+              },
+              "lastPromptAt": {
                 "type": "number"
               },
               "live": {
@@ -2013,6 +2122,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2068,6 +2180,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2125,6 +2240,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2180,6 +2298,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2237,6 +2358,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2292,6 +2416,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2349,6 +2476,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2404,6 +2534,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2461,6 +2594,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2516,6 +2652,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2573,6 +2712,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2628,6 +2770,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2698,6 +2843,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2753,6 +2901,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2810,6 +2961,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2865,6 +3019,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -2922,6 +3079,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -2977,6 +3137,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -3034,6 +3197,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -3089,6 +3255,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -3146,6 +3315,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -3201,6 +3373,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -3258,6 +3433,9 @@
                               }
                             ]
                           },
+                          "updatedAt": {
+                            "type": "number"
+                          },
                           "url": {
                             "type": "string"
                           }
@@ -3313,6 +3491,9 @@
                                 ]
                               }
                             ]
+                          },
+                          "updatedAt": {
+                            "type": "number"
                           },
                           "url": {
                             "type": "string"
@@ -3434,6 +3615,9 @@
                 "convexProjectId": {
                   "type": "number"
                 },
+                "convexUrl": {
+                  "type": "string"
+                },
                 "githubOwner": {
                   "type": "string"
                 },
@@ -3441,6 +3625,9 @@
                   "type": "string"
                 },
                 "githubRepositoryId": {
+                  "type": "number"
+                },
+                "lastPromptAt": {
                   "type": "number"
                 },
                 "live": {
@@ -3498,6 +3685,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -3553,6 +3743,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -3610,6 +3803,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -3665,6 +3861,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -3722,6 +3921,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -3777,6 +3979,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -3834,6 +4039,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -3889,6 +4097,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -3946,6 +4157,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4001,6 +4215,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4058,6 +4275,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4113,6 +4333,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4183,6 +4406,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4238,6 +4464,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4295,6 +4524,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4350,6 +4582,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4407,6 +4642,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4462,6 +4700,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4519,6 +4760,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4574,6 +4818,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4631,6 +4878,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4686,6 +4936,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -4743,6 +4996,9 @@
                                 }
                               ]
                             },
+                            "updatedAt": {
+                              "type": "number"
+                            },
                             "url": {
                               "type": "string"
                             }
@@ -4798,6 +5054,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "updatedAt": {
+                              "type": "number"
                             },
                             "url": {
                               "type": "string"
@@ -5216,6 +5475,9 @@
                       }
                     ]
                   },
+                  "updatedAt": {
+                    "type": "number"
+                  },
                   "url": {
                     "type": "string"
                   }
@@ -5271,6 +5533,9 @@
                         ]
                       }
                     ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
                   },
                   "url": {
                     "type": "string"
@@ -5328,6 +5593,9 @@
                       }
                     ]
                   },
+                  "updatedAt": {
+                    "type": "number"
+                  },
                   "url": {
                     "type": "string"
                   }
@@ -5383,6 +5651,9 @@
                         ]
                       }
                     ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
                   },
                   "url": {
                     "type": "string"
@@ -5440,6 +5711,9 @@
                       }
                     ]
                   },
+                  "updatedAt": {
+                    "type": "number"
+                  },
                   "url": {
                     "type": "string"
                   }
@@ -5495,6 +5769,9 @@
                         ]
                       }
                     ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
                   },
                   "url": {
                     "type": "string"
@@ -5552,6 +5829,9 @@
                       }
                     ]
                   },
+                  "updatedAt": {
+                    "type": "number"
+                  },
                   "url": {
                     "type": "string"
                   }
@@ -5607,6 +5887,9 @@
                         ]
                       }
                     ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
                   },
                   "url": {
                     "type": "string"
@@ -5664,6 +5947,9 @@
                       }
                     ]
                   },
+                  "updatedAt": {
+                    "type": "number"
+                  },
                   "url": {
                     "type": "string"
                   }
@@ -5719,6 +6005,9 @@
                         ]
                       }
                     ]
+                  },
+                  "updatedAt": {
+                    "type": "number"
                   },
                   "url": {
                     "type": "string"
@@ -5840,6 +6129,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -5895,6 +6187,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -5952,6 +6247,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -6007,6 +6305,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -6064,6 +6365,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -6119,6 +6423,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -6176,6 +6483,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -6231,6 +6541,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -6288,6 +6601,9 @@
                           }
                         ]
                       },
+                      "updatedAt": {
+                        "type": "number"
+                      },
                       "url": {
                         "type": "string"
                       }
@@ -6343,6 +6659,9 @@
                             ]
                           }
                         ]
+                      },
+                      "updatedAt": {
+                        "type": "number"
                       },
                       "url": {
                         "type": "string"
@@ -6525,6 +6844,9 @@
                             }
                           ]
                         },
+                        "updatedAt": {
+                          "type": "number"
+                        },
                         "url": {
                           "type": "string"
                         }
@@ -6580,6 +6902,9 @@
                               ]
                             }
                           ]
+                        },
+                        "updatedAt": {
+                          "type": "number"
                         },
                         "url": {
                           "type": "string"
@@ -6637,6 +6962,9 @@
                             }
                           ]
                         },
+                        "updatedAt": {
+                          "type": "number"
+                        },
                         "url": {
                           "type": "string"
                         }
@@ -6692,6 +7020,9 @@
                               ]
                             }
                           ]
+                        },
+                        "updatedAt": {
+                          "type": "number"
                         },
                         "url": {
                           "type": "string"
@@ -6749,6 +7080,9 @@
                             }
                           ]
                         },
+                        "updatedAt": {
+                          "type": "number"
+                        },
                         "url": {
                           "type": "string"
                         }
@@ -6804,6 +7138,9 @@
                               ]
                             }
                           ]
+                        },
+                        "updatedAt": {
+                          "type": "number"
                         },
                         "url": {
                           "type": "string"
@@ -6861,6 +7198,9 @@
                             }
                           ]
                         },
+                        "updatedAt": {
+                          "type": "number"
+                        },
                         "url": {
                           "type": "string"
                         }
@@ -6916,6 +7256,9 @@
                               ]
                             }
                           ]
+                        },
+                        "updatedAt": {
+                          "type": "number"
                         },
                         "url": {
                           "type": "string"
@@ -6973,6 +7316,9 @@
                             }
                           ]
                         },
+                        "updatedAt": {
+                          "type": "number"
+                        },
                         "url": {
                           "type": "string"
                         }
@@ -7028,6 +7374,9 @@
                               ]
                             }
                           ]
+                        },
+                        "updatedAt": {
+                          "type": "number"
                         },
                         "url": {
                           "type": "string"

@@ -53,7 +53,7 @@ export const record = internalMutation({
         (!app.convexSiteUrl || new URL(url).origin !== new URL(app.convexSiteUrl).origin)) return "invalid_url" as const;
 
     const mode = status === "updating" || (previous?.run?.id === run.id && previous.mode === "update") ? "update" : "build";
-    const updated = { ...platforms, [field]: { status, mode, commitSha, run, url: url ?? previous?.url } } as const;
+    const updated = { ...platforms, [field]: { status, mode, commitSha, run, url: url ?? previous?.url, updatedAt: Date.now() } } as const;
     if (preview) await ctx.db.patch("previews", preview._id, { platforms: updated });
     else if (pullRequest) await ctx.db.insert("previews", { appSlug: app.slug, previewName: name, previewSlug, platforms: updated });
     else await ctx.db.patch("apps", app._id, { prod: updated });

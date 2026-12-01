@@ -10,6 +10,7 @@ const platformResult = v.object({
   mode: v.optional(releaseMode),
   commitSha: v.optional(v.string()),
   run: v.optional(releaseRun),
+  updatedAt: v.optional(v.number()),
 });
 
 const optionalResult = v.optional(platformResult);
@@ -56,12 +57,22 @@ export default defineSchema({
     live: appPlatforms,
     publishKeyId: v.optional(v.string()),
     agentThreadId: v.optional(v.string()),
+    lastPromptAt: v.optional(v.number()),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"])
     .index("by_publishKeyId", ["publishKeyId"])
     .index("by_agentThreadId", ["agentThreadId"]),
+
+  turnTimings: defineTable({
+    threadId: v.string(),
+    assistantMessageId: v.string(),
+    startedAt: v.number(),
+    finishedAt: v.optional(v.number()),
+  })
+    .index("by_threadId", ["threadId"])
+    .index("by_assistantMessageId", ["assistantMessageId"]),
 
   previews: defineTable({
     appSlug: v.string(),

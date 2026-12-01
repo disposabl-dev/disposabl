@@ -17,11 +17,13 @@ const identity = { userId: v.id("users") };
 function presentApp(row: Doc<"apps">): Infer<typeof app> {
   const { _id, userId: _userId, agentThreadId: _agentThreadId, publishKeyId: _publishKeyId, name, slug, convexSiteUrl, prod, live, ...fields } = row;
   const url = convexSiteUrl ? appOrigin(slug) : undefined;
+  const deployment = convexSiteUrl?.match(/^https:\/\/([a-z0-9-]+)\.convex\.site$/)?.[1];
+  const convexUrl = deployment ? `https://dashboard.convex.dev/d/${deployment}` : undefined;
   const present = (platforms: Doc<"apps">["prod"]) => platforms && url ? {
     ...platforms, web: brandedResult(platforms.web, url),
     api: brandedResult(platforms.api, url), mcp: brandedResult(platforms.mcp, url),
   } : platforms;
-  return { ...fields, appId: _id, appName: name, appSlug: slug, url, prod: present(prod), live: present(live) };
+  return { ...fields, appId: _id, appName: name, appSlug: slug, url, convexUrl, prod: present(prod), live: present(live) };
 }
 
 export function findAppBySlug(ctx: Pick<QueryCtx, "db">, appSlug: string) {
@@ -167,7 +169,7 @@ export const recordPublish = internalMutation({
     const previous = row.prod?.[field];
     if (run && !acceptsRelease(previous, run)) return true;
     await ctx.db.patch("apps", row._id, {
-      prod: { ...row.prod, [field]: { status, mode, run, url: url ?? previous?.url, commitSha } },
+      prod: { ...row.prod, [field]: { status, mode, run, url: url ?? previous?.url, commitSha, updatedAt: Date.now() } },
     });
     return true;
   },
@@ -186,7 +188,11 @@ export const remove = internalMutation({
     if (row.agentThreadId) {
       const user = await ctx.db.get("users", userId);
       if (user?.agentTurn?.threadId === row.agentThreadId) throw new ConvexError("Stop the coding turn before deleting this app.");
-      await ctx.runMutation(components.agent.threads.deleteAllForThreadIdAsync, { threadId: row.agentThreadId });
+      const threadId = row.agentThreadId;
+      for (const timing of await ctx.db.query("turnTimings").withIndex("by_threadId", q => q.eq("threadId", threadId)).collect()) {
+        await ctx.db.delete("turnTimings", timing._id);
+      }
+      await ctx.runMutation(components.agent.threads.deleteAllForThreadIdAsync, { threadId });
     }
     if (row.publishKeyId) await ctx.runMutation(components.mcp.grants.revoke, { userId, grantId: row.publishKeyId });
     await ctx.db.delete("apps", row._id);

@@ -112,8 +112,8 @@
   "sandbox.convex": "Waiting for Convex",
   "sandbox.linksReady": "App links available",
   "build.web": "Web",
-  "build.openWeb": "Open website",
-  "build.install": "Install on {platform}",
+  "build.openWeb": "Open Web",
+  "build.install": "Install {platform}",
   "build.ready": "Ready",
   "build.failed": "Failed",
   "build.building": "Building",
@@ -132,8 +132,12 @@
   "guide.providers.body": "Connect GitHub and Convex when prompted. Your build will continue once both are connected.",
   "guide.install.title": "Open or install your app",
   "guide.install.body": "When a platform is ready, open the website or follow its AppDrop install link from the chat.",
-  "sandbox.updating": "Updating apps",
-  "sandbox.buildingAndUpdating": "Building and updating apps",
-  "build.updating": "Updating",
-  "build.updated": "Update complete"
+  "sandbox.updating": "Building",
+  "sandbox.buildingAndUpdating": "Building",
+  "sandbox.buildingFor": "Building · {time}",
+  "sandbox.builtIn": "Built in {time}",
+  "chat.workingFor": "Working for {time}",
+  "chat.workedFor": "Worked for {time}",
+  "build.updating": "Building",
+  "build.updated": "Ready"
 }

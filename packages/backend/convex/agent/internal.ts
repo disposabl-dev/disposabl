@@ -56,9 +56,12 @@ export const sendMessage = internalMutation({
     await ctx.runMutation(components.agent.streams.addDelta, {
       streamId, start: 0, end: 2, parts: [{ type: "start", messageId: `stream:${streamId}` }, { type: "text-start", id: textId }],
     });
+    const startedAt = Date.now();
     const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, messageId, assistantMessageId, streamId,
-      parts: 2, size: 0, deadline: Date.now() + turnLifetime };
+      startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime };
     await ctx.db.patch("users", userId, { agentTurn: turn });
+    await ctx.db.insert("turnTimings", { threadId, assistantMessageId, startedAt });
+    if (app?.userId === userId) await ctx.db.patch("apps", app._id, { lastPromptAt: startedAt });
     const run = internal.agent.actions.run.processTurn;
     await ctx.scheduler.runAfter(0, run, { userId, messageId });
     await ctx.scheduler.runAfter(turnLifetime, internal.agent.actions.run.expire, { userId, messageId });
@@ -78,14 +81,20 @@ export const getMessages = internalQuery({
     const turn = userTurn?.threadId === threadId ? userTurn : undefined;
     const linked = app ?? (includeWorkspace ? await ctx.db.query("apps")
       .withIndex("by_agentThreadId", q => q.eq("agentThreadId", threadId)).first() : null);
+    const timings = includeWorkspace
+      ? (await ctx.db.query("turnTimings").withIndex("by_threadId", q => q.eq("threadId", threadId)).collect())
+        .map(({ assistantMessageId, startedAt, finishedAt }) => ({ assistantMessageId, startedAt, finishedAt }))
+      : undefined;
     const workspace = includeWorkspace ? {
       appSlug: linked?.userId === userId ? linked.slug : undefined,
       active: turn && {
         messageId: turn.messageId,
         assistantMessageId: turn.assistantMessageId,
+        startedAt: turn.startedAt,
         phase: turn.cancelled ? "stopping" as const : turn.prompt ? "working" as const : turn.sandboxPhase === "restoring" ? "restoring" as const
           : turn.waitingForConnection?.provider ?? turn.sandboxPhase ?? "starting" as const,
       },
+      timings,
     } : undefined;
     return {
       ...await listUIMessages(ctx, components.agent, { threadId, paginationOpts }),
@@ -201,6 +210,9 @@ export const update = mutation({
         messageId: turn.assistantMessageId, result: { status: "success" },
       });
       await ctx.runMutation(components.agent.streams.finish, { streamId: turn.streamId });
+      const timing = await ctx.db.query("turnTimings")
+        .withIndex("by_assistantMessageId", q => q.eq("assistantMessageId", turn.assistantMessageId)).first();
+      if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: Date.now() });
       await ctx.db.patch("users", ref.userId, { agentTurn: undefined });
     } else {
       if (waitingForConnection || parts.length || turn.prompt !== current.prompt || turn.cursor !== current.cursor || turn.finishedAt !== current.finishedAt) {
@@ -240,7 +252,13 @@ export const linkApp = mutation({
   args: { ...identity, appSlug: v.string(), threadId: v.string() },
   handler: async (ctx, { userId, appSlug, threadId }) => {
     const app = await ownedApp(ctx, userId, { appSlug });
-    if (app && !app.agentThreadId) await ctx.db.patch("apps", app._id, { agentThreadId: threadId });
+    if (!app) return;
+    const turn = (await ctx.db.get("users", userId))?.agentTurn;
+    const startedAt = turn?.threadId === threadId ? turn.startedAt : undefined;
+    const patch: { agentThreadId?: string; lastPromptAt?: number } = {};
+    if (!app.agentThreadId) patch.agentThreadId = threadId;
+    if (startedAt && (!app.lastPromptAt || startedAt > app.lastPromptAt)) patch.lastPromptAt = startedAt;
+    if (Object.keys(patch).length) await ctx.db.patch("apps", app._id, patch);
   },
 });
 

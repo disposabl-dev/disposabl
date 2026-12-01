@@ -132,8 +132,12 @@
   "guide.providers.body": "اربط GitHub وConvex عند الطلب. سيستمر الإنشاء بعد ربط الحسابين.",
   "guide.install.title": "افتح تطبيقك أو ثبّته",
   "guide.install.body": "عندما تصبح المنصة جاهزة، افتح الموقع أو اتبع رابط التثبيت من AppDrop في المحادثة.",
-  "sandbox.updating": "جارٍ تحديث التطبيقات",
-  "sandbox.buildingAndUpdating": "جارٍ إنشاء التطبيقات وتحديثها",
-  "build.updating": "جارٍ التحديث",
-  "build.updated": "اكتمل التحديث"
+  "sandbox.updating": "جارٍ الإنشاء",
+  "sandbox.buildingAndUpdating": "جارٍ الإنشاء",
+  "sandbox.buildingFor": "جارٍ الإنشاء · {time}",
+  "sandbox.builtIn": "تم الإنشاء خلال {time}",
+  "chat.workingFor": "يعمل منذ {time}",
+  "chat.workedFor": "عمل لمدة {time}",
+  "build.updating": "جارٍ الإنشاء",
+  "build.updated": "جاهز"
 }

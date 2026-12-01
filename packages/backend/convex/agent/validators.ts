@@ -13,13 +13,20 @@ export const messagesArgs = {
   ...conversationArgs, paginationOpts: paginationOptsValidator, streamArgs: vStreamArgs,
   includeWorkspace: v.optional(v.boolean()),
 };
+export const turnTiming = v.object({
+  assistantMessageId: v.string(),
+  startedAt: v.number(),
+  finishedAt: v.optional(v.number()),
+});
 export const messagesResult = vStreamUIMessagesReturnValue.extend({
   workspace: v.optional(v.object({
     appSlug: v.optional(v.string()),
     active: v.optional(v.object({
       messageId: v.string(), assistantMessageId: v.string(),
+      startedAt: v.optional(v.number()),
       phase: v.union(sandboxPhase, v.literal("working"), v.literal("stopping"), v.literal("github"), v.literal("convex")),
     })),
+    timings: v.optional(v.array(turnTiming)),
   })),
 });
 
@@ -33,6 +40,7 @@ export const activeTurn = v.object({
   messageId: v.string(),
   assistantMessageId: v.string(),
   streamId: v.string(),
+  startedAt: v.optional(v.number()),
   deadline: v.number(),
   tokenHash: v.optional(v.string()),
   prompt: v.optional(boatPrompt),
