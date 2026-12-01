@@ -6,7 +6,8 @@
 // Usage:
 //   EXACT=<sdk> EXACT_UPDATE_TRUST=production bun .github/ci/build-linux-release.mjs --out <dir> [--json] [app-dir]
 import { spawnSync } from 'node:child_process';
-import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, resolve } from 'node:path';
 
@@ -73,19 +74,65 @@ async function main() {
 
     const helperSrc = resolve(app.dir, 'scripts/signing-engine/src/bin/disposabl-ios-helper.rs');
     if (existsSync(helperSrc)) {
-      const helperManifest = resolve(app.dir, 'scripts/signing-engine/Cargo.toml');
-      const helperTargetDir = resolve(app.dir, 'scripts/signing-engine/target');
-      const pin = Bun.TOML.parse(await Bun.file(resolve(EXACT, 'rust-toolchain.toml')).text()).toolchain.channel;
-      const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', target, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
-        cwd: app.dir,
-        env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
-        stdio: 'inherit',
-      });
-      if (built.status !== 0) throw new Error('Building disposabl-ios-helper for Linux failed');
-      const helperBin = resolve(helperTargetDir, target, 'release', 'disposabl-ios-helper');
+      const engineDir = resolve(app.dir, 'scripts/signing-engine');
+      const hash = createHash('sha256');
+      const walkHash = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+          const full = resolve(dir, entry.name);
+          if (entry.isDirectory()) walkHash(full);
+          else if (entry.name.endsWith('.rs')) {
+            hash.update(full.slice(engineDir.length));
+            hash.update(readFileSync(full));
+          }
+        }
+      };
+      for (const f of ['Cargo.toml', 'Cargo.lock']) {
+        const p = resolve(engineDir, f);
+        if (existsSync(p)) { hash.update(f); hash.update(readFileSync(p)); }
+      }
+      walkHash(resolve(engineDir, 'src'));
+      const helperTag = `disposabl-ios-helper-linux-x64-${hash.digest('hex').slice(0, 12)}`;
       const stagedHelper = resolve(bundleDir, 'disposabl-ios-helper');
-      copyFileSync(helperBin, stagedHelper);
-      chmodSync(stagedHelper, 0o755);
+      let restored = false;
+      if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) {
+        const dlDir = mkdtempSync(resolve(tmpdir(), 'helper-dl-'));
+        try {
+          const dl = spawnSync('gh', ['release', 'download', 'desktop-signing-engine-v1', '-p', helperTag, '-D', dlDir, '-R', process.env.GITHUB_REPOSITORY, '--clobber'], { encoding: 'utf8' });
+          if (dl.status === 0 && existsSync(resolve(dlDir, helperTag))) {
+            copyFileSync(resolve(dlDir, helperTag), stagedHelper);
+            chmodSync(stagedHelper, 0o755);
+            restored = true;
+            console.log(`Restored cached Linux helper ${helperTag}`);
+          }
+        } finally {
+          rmSync(dlDir, { recursive: true, force: true });
+        }
+      }
+      if (!restored) {
+        const helperManifest = resolve(engineDir, 'Cargo.toml');
+        const helperTargetDir = resolve(engineDir, 'target');
+        const pin = Bun.TOML.parse(await Bun.file(resolve(EXACT, 'rust-toolchain.toml')).text()).toolchain.channel;
+        const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', target, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
+          cwd: app.dir,
+          env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
+          stdio: 'inherit',
+        });
+        if (built.status !== 0) throw new Error('Building disposabl-ios-helper for Linux failed');
+        const helperBin = resolve(helperTargetDir, target, 'release', 'disposabl-ios-helper');
+        copyFileSync(helperBin, stagedHelper);
+        chmodSync(stagedHelper, 0o755);
+        if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY && process.env.GITHUB_EVENT_NAME === 'push') {
+          const upDir = mkdtempSync(resolve(tmpdir(), 'helper-up-'));
+          try {
+            const taggedPath = resolve(upDir, helperTag);
+            copyFileSync(stagedHelper, taggedPath);
+            spawnSync('gh', ['release', 'upload', 'desktop-signing-engine-v1', taggedPath, '-R', process.env.GITHUB_REPOSITORY, '--clobber'], { encoding: 'utf8' });
+          } finally {
+            rmSync(upDir, { recursive: true, force: true });
+          }
+        }
+        rmSync(helperTargetDir, { recursive: true, force: true });
+      }
     }
 
     for (const extra of build.products) {

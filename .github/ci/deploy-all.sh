@@ -403,8 +403,26 @@ fi
 
 # 4. Sequential full-build fallback ONLY for native platforms that exited 3 (custom Rust/Swift/Kotlin/GPU/Widgets)
 if [[ "$RUN_NATIVE" == true ]]; then
+  fallback_plats=()
   for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
-    [[ "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || true)" == fallback ]] || continue
+    [[ "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || true)" == fallback ]] && fallback_plats+=("$plat")
+  done
+  if (( ${#fallback_plats[@]} > 0 )); then
+    # Reclaim runner disk before sequential full builds so multi-platform fallbacks never exhaust /.
+    # Keep exact-r2-kit/tools for updates.mjs seed while dropping multi-GB SuperBase/SDK/target copies.
+    if [[ -d "$RUNNER_TEMP/exact-r2-kit" ]]; then
+      rm -rf "$RUNNER_TEMP/exact-r2-kit/bases" "$RUNNER_TEMP/exact-r2-kit/apple" "$RUNNER_TEMP/exact-r2-kit/sdk" "$RUNNER_TEMP/exact-r2-kit/target" 2>/dev/null || true
+    fi
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+      free_dirs=(/usr/share/dotnet /opt/ghc /usr/local/share/boost)
+      if [[ " ${fallback_plats[*]} " != *" android "* ]]; then
+        free_dirs+=(/usr/local/lib/android)
+      fi
+      sudo rm -rf "${free_dirs[@]}" 2>/dev/null || true
+      df -h / "$RUNNER_TEMP" || true
+    fi
+  fi
+  for plat in ${fallback_plats[@]+"${fallback_plats[@]}"}; do
     echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
     echo "::group::Fallback full build: $plat"
     rc=0
@@ -412,7 +430,12 @@ if [[ "$RUN_NATIVE" == true ]]; then
     (
       set -euo pipefail
       ensure_fallback_cache_meta
-      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST EXACT_APPLE_COMPAT_READY
+      # Strip R2 kit env vars (especially EXACT_APPLE_ROOT) so fallback builds match cache-build.sh paths & Cargo fingerprints.
+      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST EXACT_APPLE_COMPAT_READY EXACT_APPLE_ROOT EXACT_R2_KIT
+      if [[ -n "${RUNNER_TEMP:-}" ]]; then
+        PATH="${PATH//${RUNNER_TEMP}\/exact-r2-kit\/apple\/bin:/}"
+        export PATH
+      fi
       export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
@@ -442,6 +465,15 @@ if [[ "$RUN_NATIVE" == true ]]; then
     rc=$?
     set -e
     echo "::endgroup::"
+    # Reclaim per-platform target/worktree disk before the next sequential fallback platform starts.
+    git -C "$root" worktree remove --force "$RUNNER_TEMP/wt-$plat" 2>/dev/null || rm -rf "$RUNNER_TEMP/wt-$plat" || true
+    rm -rf "$RUNNER_TEMP/$plat-artifacts" || true
+    case "$plat" in
+      macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" 2>/dev/null || true ;;
+      ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" 2>/dev/null || true ;;
+      linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" 2>/dev/null || true ;;
+      windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" 2>/dev/null || true ;;
+    esac
     if (( rc == 0 )); then
       report_platform "$plat" '' done build
       echo "ok" > "$STATUS_DIR/$plat.result"
