@@ -58,6 +58,7 @@ async function main() {
   if (existsSync(resolve(app.dir, 'library')) || app.manifest.library) refuse('a package framework builds in full');
   if (app.manifest?.host?.macos?.presenter === 'painted') refuse('painted macOS presenter builds in full');
   if (app.manifest?.widgets?.length) refuse('macOS widgets build in full');
+  if (existsSync(resolve(app.dir, 'macos/modules')) || existsSync(resolve(app.dir, 'modules/apple'))) refuse('custom macOS Swift modules require a full macOS build');
 
   if (process.env.EXACT_SKIP_BEFORE_BUILD !== '1' && Array.isArray(app.manifest?.before_build) && app.manifest.before_build.length) {
     const [cmd, ...cmdArgs] = app.manifest.before_build;
