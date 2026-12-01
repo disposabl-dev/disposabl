@@ -611,13 +611,13 @@ component Apps
                         text t("auth.signIn")
               if large or not menuOpen
                 column flex=1 min-width=0 min-height=0
-                  row gap=10 min-height=55 align-items="center" padding="6px 16px" border-bottom="1px solid -exact-separator"
-                    if not large
-                      button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
-                        image "symbol:menu"
+                  row gap=10 min-height=55 align-items="center" padding="6px 16px" background-color="-exact-background" border-bottom="1px solid -exact-separator"
                     if onIosInstall and appSlug != ""
                       button press=follow(path("project", appSlug)) aria-label=t("appDetail.details") buttonStyle="bordered" testId="back-to-app"
                         image "symbol:back"
+                    else if not large
+                      button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
+                        image "symbol:menu"
                     text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
                       onDetail ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) :
                       onIosInstall ? t("iosInstall.title") :
@@ -1010,10 +1010,10 @@ component IosInstallHub
     autoTriggered = true
     runOp("install-remote")
   view
-    column width="100%" max-width="26rem" margin-left="auto" margin-right="auto" gap=20 padding-top=8 testId="ios-install-hub"
-      column align-items="center" gap=10
-        column width="4.75rem" height="4.75rem" border-radius=20 background-color="AccentColor" align-items="center" justify-content="center"
-          image "symbol:layers" width="2.25rem" height="2.25rem" color="AccentColorText"
+    column width="100%" max-width="26rem" margin-left="auto" margin-right="auto" box-sizing="border-box" gap=20 padding="12px 4px 32px" testId="ios-install-hub"
+      column align-items="center" gap=10 padding="4px 0"
+        column width="4.5rem" height="4.5rem" border-radius=18 background-color="AccentColor" align-items="center" justify-content="center"
+          image "symbol:layers" width="2rem" height="2rem" color="AccentColorText"
         text app.name font="-exact-title2" font-weight=700 text-align="center" testId="ios-install-app-name"
         text (app.iosBuildNumber > 0 ? t("iosInstall.subtitle", build=app.iosBuildNumber) : t("iosInstall.subtitleNoBuild")) class=Muted font="-exact-subheadline"
 
@@ -1023,95 +1023,95 @@ component IosInstallHub
       else
         column class=Panel padding=0 gap=0 overflow="hidden"
           // Step 1: Pair this iPhone
-          column padding=16 gap=8
+          column padding=18 gap=12
             row gap=12 align-items="center"
               column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(paired ? "-exact-system-green" : "-exact-fill")
+                background-color=(paired ? "-exact-system-green" : "AccentColor")
                 if paired
                   image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
                 else
-                  text "1" font="-exact-caption1" font-weight=700
-              column flex=1 min-width=0 gap=2
-                text t("iosInstall.stepPair") font="-exact-subheadline" font-weight=600
-                text (paired ? t("iosInstall.stepPairDone") : ios.stage == "publishing" ? t("iosInstall.stepPairStarting") : ios.stage == "pin" ? t("iosInstall.stepPairPin", pin=ios.pin) : ios.stage == "old-ios" ? t("iosInstall.stepPairOldIos") : ios.stage == "local-network" ? t("iosInstall.stepPairNetwork") : (ios.stage == "error" or ios.stage == "timeout") ? t("iosInstall.stepPairFailed") : t("iosInstall.stepPairDesc"))
-                  class=Muted font="-exact-caption1"
-              if not paired
-                if ios.stage == "listening" or ios.stage == "pin"
-                  button press=runOp("settings") buttonStyle="bordered" testId="ios-pair-settings"
-                    text t("iosInstall.stepPairSettings")
-                else
-                  button press=runOp("pair") disabled=(ios.stage == "publishing" or ios.stage == "old-ios" or pending(iosOp)) buttonStyle="bordered" testId="ios-pair-btn"
-                    text (ios.stage == "refresh-pairing" ? t("iosInstall.stepPairAgain") : t("iosInstall.stepPairBtn"))
-            if ios.stage == "pin" and ios.pin != ""
-              column padding="10px 14px" border-radius=12 background-color="-exact-fill" align-items="center"
-                text ios.pin font="-exact-title2" font-weight=700 role="status" testId="ios-pair-pin"
+                  text "1" font="-exact-caption1" font-weight=700 color="AccentColorText"
+              text t("iosInstall.stepPair") font="-exact-headline" flex=1
+              if paired
+                text t("iosInstall.stepPairDone") font="-exact-footnote" font-weight=600 color="-exact-system-green"
+            if not paired
+              text (ios.stage == "publishing" ? t("iosInstall.stepPairStarting") : ios.stage == "pin" ? t("iosInstall.stepPairPin", pin=ios.pin) : ios.stage == "old-ios" ? t("iosInstall.stepPairOldIos") : ios.stage == "local-network" ? t("iosInstall.stepPairNetwork") : (ios.stage == "error" or ios.stage == "timeout") ? t("iosInstall.stepPairFailed") : t("iosInstall.stepPairDesc"))
+                class=Muted font="-exact-subheadline"
+              if ios.stage == "pin" and ios.pin != ""
+                column padding="12px 16px" border-radius=12 background-color="-exact-fill" align-items="center"
+                  text ios.pin font="-exact-title1" font-weight=700 role="status" testId="ios-pair-pin"
+              if ios.stage == "listening" or ios.stage == "pin"
+                button press=runOp("settings") buttonStyle="filled" width="100%" min-height=44 testId="ios-pair-settings"
+                  text t("iosInstall.stepPairSettings")
+              else
+                button press=runOp("pair") disabled=(ios.stage == "publishing" or ios.stage == "old-ios" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=44 testId="ios-pair-btn"
+                  text (ios.stage == "refresh-pairing" ? t("iosInstall.stepPairAgain") : t("iosInstall.stepPairBtn"))
 
-          // Step 2: LocalDevVPN
-          column padding=16 gap=8 border-top="1px solid -exact-separator"
+          // Step 2: Built-in Local VPN (zero external apps)
+          column padding=18 gap=12 border-top="1px solid -exact-separator"
             row gap=12 align-items="center"
               column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(vpnReady ? "-exact-system-green" : "-exact-fill")
+                background-color=(vpnReady ? "-exact-system-green" : paired ? "AccentColor" : "-exact-fill")
                 if vpnReady
                   image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
                 else
-                  text "2" font="-exact-caption1" font-weight=700
-              column flex=1 min-width=0 gap=2
-                text t("iosInstall.stepVpn") font="-exact-subheadline" font-weight=600
-                text (vpnReady ? t("iosInstall.stepVpnConnected") : ios.vpnStatus == "checking" ? t("iosInstall.stepVpnChecking") : ios.vpnStatus == "local-network" ? t("iosInstall.stepVpnLocalNetwork") : t("iosInstall.stepVpnDesc"))
-                  class=Muted font="-exact-caption1"
-              if not vpnReady
-                row gap=6
-                  button press=runOp("open-vpn") buttonStyle="bordered" testId="ios-open-vpn"
-                    text t("iosInstall.stepVpnOpen")
-                  button press=runOp("vpn-check") disabled=(ios.vpnStatus == "checking") aria-label=t("iosInstall.stepVpnCheck") buttonStyle="bordered" testId="ios-check-vpn"
-                    image "symbol:refresh"
+                  text "2" font="-exact-caption1" font-weight=700 color=(paired ? "AccentColorText" : "-exact-secondary-label")
+              text t("iosInstall.stepVpn") font="-exact-headline" color=(paired or vpnReady ? "-exact-label" : "-exact-secondary-label") flex=1
+              if vpnReady
+                text t("iosInstall.stepVpnConnected") font="-exact-footnote" font-weight=600 color="-exact-system-green"
+            if paired and not vpnReady
+              text (ios.vpnStatus == "checking" ? t("iosInstall.stepVpnChecking") : ios.vpnStatus == "local-network" ? t("iosInstall.stepVpnLocalNetwork") : t("iosInstall.stepVpnDesc"))
+                class=Muted font="-exact-subheadline"
+              button press=runOp("enable-vpn") disabled=(ios.vpnStatus == "checking" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=44 testId="ios-enable-vpn"
+                text (ios.vpnStatus == "checking" ? t("iosInstall.stepVpnChecking") : t("iosInstall.stepVpnOpen"))
 
-          // Step 3: Apple Account + Boat Signing Sandbox
-          column padding=16 gap=8 border-top="1px solid -exact-separator"
+          // Step 3: Apple Account
+          column padding=18 gap=12 border-top="1px solid -exact-separator"
             row gap=12 align-items="center"
               column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(appleReady ? "-exact-system-green" : "-exact-fill")
+                background-color=(appleReady ? "-exact-system-green" : (paired and vpnReady) ? "AccentColor" : "-exact-fill")
                 if appleReady
                   image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
                 else
-                  text "3" font="-exact-caption1" font-weight=700
-              column flex=1 min-width=0 gap=2
-                text t("iosInstall.stepApple") font="-exact-subheadline" font-weight=600
-                text (appleReady ? t("iosInstall.stepAppleDone") : pending(sandboxPrep) ? t("iosInstall.stepApplePreparing") : (ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") ? t("iosInstall.stepAppleChecking") : t("iosInstall.stepAppleDesc"))
-                  class=Muted font="-exact-caption1"
-              if not appleReady
-                if metadataUrl == "" and not pending(sandboxPrep)
-                  button press=prepareSandbox buttonStyle="bordered" testId="ios-retry-sandbox"
-                    text t("iosInstall.stepAppleRetry")
-                else if metadataUrl != "" and paired
-                  button press=runOp("authorize") disabled=(pending(sandboxPrep) or ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") buttonStyle="bordered" testId="ios-apple-signin"
-                    text t("iosInstall.stepAppleSignIn")
+                  text "3" font="-exact-caption1" font-weight=700 color=((paired and vpnReady) ? "AccentColorText" : "-exact-secondary-label")
+              text t("iosInstall.stepApple") font="-exact-headline" color=((paired and vpnReady) or appleReady ? "-exact-label" : "-exact-secondary-label") flex=1
+              if appleReady
+                text t("iosInstall.stepAppleDone") font="-exact-footnote" font-weight=600 color="-exact-system-green"
+            if paired and vpnReady and not appleReady
+              text (pending(sandboxPrep) ? t("iosInstall.stepApplePreparing") : (ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") ? t("iosInstall.stepAppleChecking") : t("iosInstall.stepAppleDesc"))
+                class=Muted font="-exact-subheadline"
+              if metadataUrl == "" and not pending(sandboxPrep)
+                button press=prepareSandbox buttonStyle="filled" width="100%" min-height=44 testId="ios-retry-sandbox"
+                  text t("iosInstall.stepAppleRetry")
+              else
+                button press=runOp("authorize") disabled=(metadataUrl == "" or pending(sandboxPrep) or ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") buttonStyle="filled" width="100%" min-height=44 testId="ios-apple-signin"
+                  text (pending(sandboxPrep) ? t("iosInstall.stepApplePreparing") : t("iosInstall.stepAppleSignIn"))
 
         if busy
-          column class=Panel padding=16 gap=10 testId="ios-install-progress"
+          column class=Panel padding=18 gap=12 testId="ios-install-progress"
             text (ios.signing == "downloading" ? t("iosInstall.phaseDownloading", name=app.name, percent=ios.downloadPercent) : ios.signing == "provisioning-device" ? t("iosInstall.phaseProvisioning") : ios.signing == "signing" ? t("iosInstall.phaseSigning", name=app.name) : (ios.signing == "signed" or ios.signing == "install-connecting") ? t("iosInstall.phaseConnecting") : t("iosInstall.phaseInstalling", name=app.name, percent=ios.installPercent))
-              font="-exact-subheadline" font-weight=600 role="status"
+              font="-exact-headline" role="status"
             column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
               column width=`${progress}%` height="100%" background-color="AccentColor"
         else if installedHere
-          column class=Panel padding=16 gap=8 testId="ios-install-done"
-            row gap=8 align-items="center"
+          column class=Panel padding=18 gap=10 testId="ios-install-done"
+            row gap=10 align-items="center"
               column width="1.5rem" height="1.5rem" border-radius=12 background-color="-exact-system-green" align-items="center" justify-content="center"
                 image "symbol:checkmark" width="0.8rem" height="0.8rem" color="AccentColorText"
               text t("iosInstall.installedTitle", name=app.name) font="-exact-headline"
             text t("iosInstall.trustNote") class=Muted font="-exact-footnote"
-            button press=tapInstall buttonStyle="bordered" testId="ios-reinstall-btn"
+            button press=tapInstall buttonStyle="bordered" width="100%" min-height=44 testId="ios-reinstall-btn"
               text t("iosInstall.reinstallNow", name=app.name)
-        else
-          button press=tapInstall disabled=(not allReady or metadataUrl == "" or pending(iosOp)) buttonStyle="filled" min-height=50 testId="ios-install-cta"
-            text (not allReady ? t("iosInstall.completeSteps") : ios.updateAvailable ? t("iosInstall.updateNow", name=app.name) : ios.installed ? t("iosInstall.reinstallNow", name=app.name) : t("iosInstall.installNow", name=app.name))
+        else if allReady
+          button press=tapInstall disabled=(metadataUrl == "" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=50 testId="ios-install-cta"
+            text (ios.updateAvailable ? t("iosInstall.updateNow", name=app.name) : ios.installed ? t("iosInstall.reinstallNow", name=app.name) : t("iosInstall.installNow", name=app.name))
 
         if activeError != ""
           column class=Panel padding=14 gap=4
             text activeError color="-exact-system-red" font="-exact-footnote" role="alert" testId="ios-install-error"
 
       if app.iosUrl != ""
-        row justify-content="center"
+        row justify-content="center" padding-top=4
           link href=app.iosUrl target="_blank" color="-exact-secondary-label" testId="ios-appdrop-fallback"
             text t("iosInstall.openAppDrop") font="-exact-footnote"
 

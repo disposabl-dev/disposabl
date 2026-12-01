@@ -147,8 +147,10 @@ final class InstallPairing: ExactModule {
                     signing.restore(deviceID: id)
                 }
                 if signing.vpnStatus == "not-checked" {
-                    signing.checkVPN()
+                    signing.autoStartSavedVPNIfPresent()
                 }
+            case "enable-vpn":
+                signing.enableBuiltInVPN()
             case "authorize":
                 if let id = signingDeviceID() {
                     signing.authorize(deviceID: id)
@@ -297,7 +299,7 @@ final class InstallPairing: ExactModule {
             let incomplete = signingDeviceID() == nil
             finish(saved ? (incomplete ? "refresh-pairing" : "paired") : "error")
             if stage == "paired" {
-                signing.checkVPN()
+                signing.autoStartSavedVPNIfPresent()
                 if let id = signingDeviceID(), signing.available {
                     signing.restore(deviceID: id)
                 }

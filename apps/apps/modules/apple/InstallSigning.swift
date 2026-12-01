@@ -4,6 +4,7 @@ import WebKit
 
 #if !targetEnvironment(simulator)
 import Network
+import NetworkExtension
 import Security
 
 @_silgen_name("il_sign_start")
@@ -38,15 +39,19 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         let deviceID: String
     }
 
-    // Prefer LocalDevVPN / StosVPN on-device loopback (10.7.0.1:49152), with Boat VPN fallback.
+    // Built-in DisposablVPN Packet Tunnel extension (10.7.0.1 loopback, zero external apps).
+    private static let vpnExtensionBundleID = "dev.disposabl.mobile.vpn"
+    private static let vpnDisplayName = "Disposabl Local VPN"
     private static let candidateRoutes = ["10.7.0.1:49152", "192.168.252.33:49152"]
     private static let installedBuildsKey = "disposabl.ios.installed-builds"
 
     private let pairingRecord: () -> Data?
     private let changes: () -> Void
     private var timer: Timer?
+    private var vpnObserver: NSObjectProtocol?
     private var vpnProbes: [String: NWConnection] = [:]
     private var vpnProbeToken = 0
+    private var vpnEnabling = false
     private var afterVPNCheck: (() -> Void)?
     private weak var sheet: InstallSignInSheet?
     private var work: URL?
@@ -73,9 +78,32 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         self.pairingRecord = pairingRecord
         self.changes = changes
         super.init()
+        vpnObserver = NotificationCenter.default.addObserver(
+            forName: .NEVPNStatusDidChange,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            guard let self, let session = notification.object as? NETunnelProviderSession else { return }
+            switch session.status {
+            case .connected:
+                self.vpnEnabling = false
+                self.checkVPN()
+            case .connecting, .reasserting:
+                self.setVPNStatus("checking")
+            case .disconnected, .invalid:
+                self.vpnEnabling = false
+                if self.vpnStatus == "reachable" {
+                    self.activeRoute = ""
+                    self.setVPNStatus("unreachable")
+                }
+            default:
+                break
+            }
+        }
     }
 
     deinit {
+        if let vpnObserver { NotificationCenter.default.removeObserver(vpnObserver) }
         timer?.invalidate()
         cancelVPNProbes()
         downloadTask?.cancel()
@@ -118,6 +146,110 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         defer { signingFree(identifier) }
         return String(validatingUTF8: identifier)
     }()
+
+    // MARK: - Built-In Local Loopback VPN (NEPacketTunnelProvider)
+
+    /// Silently starts our saved built-in VPN if the user already granted permission once.
+    func autoStartSavedVPNIfPresent() {
+        guard !vpnEnabling, vpnStatus != "reachable" else { return }
+        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, _ in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let manager = managers?.first(where: {
+                    ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.vpnExtensionBundleID
+                }) else {
+                    self.checkVPN()
+                    return
+                }
+                if manager.connection.status == .connected {
+                    self.checkVPN()
+                    return
+                }
+                if manager.isEnabled, manager.connection.status == .disconnected {
+                    self.setVPNStatus("checking")
+                    do {
+                        try manager.connection.startVPNTunnel()
+                    } catch {
+                        self.checkVPN()
+                    }
+                } else {
+                    self.checkVPN()
+                }
+            }
+        }
+    }
+
+    /// One-tap built-in VPN setup & activation right inside Disposabl (zero external apps).
+    func enableBuiltInVPN() {
+        guard !vpnEnabling else { return }
+        vpnEnabling = true
+        lastError = ""
+        setVPNStatus("checking")
+        NETunnelProviderManager.loadAllFromPreferences { [weak self] managers, loadError in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if let loadError {
+                    self.vpnEnabling = false
+                    self.setVPNStatus("unreachable")
+                    self.lastError = "Couldn’t read VPN settings: \(loadError.localizedDescription)"
+                    self.changes()
+                    return
+                }
+                let manager = managers?.first(where: {
+                    ($0.protocolConfiguration as? NETunnelProviderProtocol)?.providerBundleIdentifier == Self.vpnExtensionBundleID
+                }) ?? NETunnelProviderManager()
+
+                let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol) ?? NETunnelProviderProtocol()
+                proto.providerBundleIdentifier = Self.vpnExtensionBundleID
+                proto.serverAddress = "10.7.0.1"
+                manager.protocolConfiguration = proto
+                manager.localizedDescription = Self.vpnDisplayName
+                manager.isEnabled = true
+
+                manager.saveToPreferences { [weak self] saveError in
+                    DispatchQueue.main.async {
+                        guard let self else { return }
+                        if let saveError {
+                            self.vpnEnabling = false
+                            self.setVPNStatus("unreachable")
+                            let nsErr = saveError as NSError
+                            if nsErr.code == 5 || nsErr.localizedDescription.lowercased().contains("permission") {
+                                self.lastError = "Tap Allow when iOS asks to add Disposabl Local VPN."
+                            } else {
+                                self.lastError = "Couldn’t enable built-in VPN: \(saveError.localizedDescription)"
+                            }
+                            self.changes()
+                            return
+                        }
+                        manager.loadFromPreferences { [weak self] reloadError in
+                            DispatchQueue.main.async {
+                                guard let self else { return }
+                                if let reloadError {
+                                    self.vpnEnabling = false
+                                    self.setVPNStatus("unreachable")
+                                    self.lastError = "Couldn’t reload VPN configuration: \(reloadError.localizedDescription)"
+                                    self.changes()
+                                    return
+                                }
+                                do {
+                                    try manager.connection.startVPNTunnel()
+                                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                                        self?.vpnEnabling = false
+                                        self?.checkVPN()
+                                    }
+                                } catch {
+                                    self.vpnEnabling = false
+                                    self.setVPNStatus("unreachable")
+                                    self.lastError = "Couldn’t start built-in VPN: \(error.localizedDescription)"
+                                    self.changes()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     // MARK: - Local Loopback VPN Detection
 
@@ -284,8 +416,8 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
             return
         }
         guard installAvailable else {
-            checkVPN()
-            fail("Turn on LocalDevVPN so Disposabl can install onto this iPhone.")
+            autoStartSavedVPNIfPresent()
+            fail("Enable Disposabl Local VPN so this iPhone can install signed apps.")
             return
         }
         if phase == "downloading" || phase == "signing" || phase == "provisioning-device" ||
@@ -427,7 +559,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
 
     private func installSignedIPA() {
         guard let output, !activeRoute.isEmpty else {
-            fail("Turn on LocalDevVPN and tap Install again.")
+            fail("Enable Disposabl Local VPN and tap Install again.")
             return
         }
         guard let pairing = pairingRecord() else {
@@ -516,7 +648,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
                 stopPolling()
                 if next == "install-connect" {
                     setVPNStatus("unreachable")
-                    fail("Couldn’t reach this iPhone over LocalDevVPN. Make sure LocalDevVPN is connected and tap Retry.")
+                    fail("Couldn’t reach this iPhone over Local VPN. Tap Enable VPN and try again.")
                 } else {
                     fail(Self.message(for: next))
                 }
