@@ -90,18 +90,23 @@ export const processTurn = internalAction({
         );
         const current = await ctx.runQuery(state.getTurn, ref);
         if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
+        const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
+        const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
         const prompt = await runPrompt(sandboxId, `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
 Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 build tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
 Send a short user-facing progress update before your first tool call, then when a build or publish starts or you encounter a blocker.
 Earlier conversation for context:
 ${JSON.stringify(history)}
 Current user request:
-${userPrompt}`);
+${userPrompt}${steerBlock}`);
         await ctx.runMutation(state.update, { ...ref, prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId }, delay: 0 });
         return null;
       }
 
       if (!sandboxId) return await finish(ctx, ref, undefined, "The coding sandbox is no longer available.");
+      if (turn.pendingSteers?.length) {
+        await ctx.scheduler.runAfter(0, internal.agent.actions.run.steerTurn, ref);
+      }
       const hydrating = turn.sandboxPhase === "restoring" && await sandboxHydrating(sandboxId);
       if (turn.sandboxPhase === "restoring" && !hydrating) {
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "preparing" });
@@ -116,9 +121,14 @@ ${userPrompt}`);
       const text = events.flatMap(event => event.type === "response" && typeof event.data?.content === "string"
         ? [event.data.content] : []).join("\n\n");
       // Boat can publish the response after reporting the prompt as finished.
-      const finishedAt = result.done ? turn.finishedAt ?? Date.now() : undefined;
+      const finishedAt = result.done && !turn.pendingSteers?.length ? turn.finishedAt ?? Date.now() : undefined;
       const hasResponse = turn.size > 0 || text.length > 0;
       if (finishedAt && !page.nextCursor && (hasResponse || result.status !== "finished" || Date.now() - finishedAt >= 30_000)) {
+        const latest = await ctx.runQuery(state.getTurn, ref);
+        if (latest?.pendingSteers?.length) {
+          await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 1_000 });
+          return null;
+        }
         const note = result.status === "failed" ? "The coding agent reported an error." : "";
         return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
       }
@@ -135,6 +145,33 @@ ${userPrompt}`);
         : code === "provider_not_configured" || code === "ultrafast_not_supported" ? "Codex Ultrafast is unavailable in Boat."
         : "The coding agent could not start. Send another message to try again.");
     }
+  },
+});
+
+export const steerTurn = internalAction({
+  args: turnArgs,
+  returns: v.null(),
+  handler: async (ctx, ref): Promise<null> => {
+    const turn = await ctx.runQuery(state.getTurn, ref);
+    if (!turn || turn.cancelled || !turn.prompt || !turn.pendingSteers?.length) return null;
+    const sandboxId = (await getSandbox(ctx, sandboxRef(ref.userId)))?.sandboxId;
+    if (!sandboxId) return null;
+    const steers = await ctx.runMutation(state.takePendingSteers, ref);
+    if (!steers.length) return null;
+    const steerText = steers.join("\n\n");
+    const conversationId = turn.prompt.conversationId;
+    let prompt;
+    try {
+      prompt = await runPrompt(sandboxId, steerText, conversationId);
+    } catch {
+      await interrupt(sandboxId, conversationId).catch(() => {});
+      prompt = await runPrompt(sandboxId, steerText, conversationId);
+    }
+    await ctx.runMutation(state.setPrompt, {
+      ...ref,
+      prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId || conversationId },
+    });
+    return null;
   },
 });
 

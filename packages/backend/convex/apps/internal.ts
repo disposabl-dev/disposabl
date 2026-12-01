@@ -9,7 +9,7 @@ import { findConnection } from "../connections/internal";
 import { acceptsRelease, platformField } from "../deployments/validation";
 import {
   app, appRef, appOrNull, appPage, createdApp, createForUserArgs,
-  creationPlan, listArgs, publishPath, publishResultArgs, removeArgs, saveCreatedAppArgs,
+  creationPlan, listArgs, publishPath, publishResultArgs, removalPlan, removeForUserArgs, saveCreatedAppArgs,
 } from "./validators";
 
 const identity = { userId: v.id("users") };
@@ -175,13 +175,52 @@ export const recordPublish = internalMutation({
   },
 });
 
-export const remove = internalMutation({
+export const remove = internalAction({
   platforms: true,
-  description: "Delete an app's records and conversation if it has no live data.",
-  args: { ...identity, ...removeArgs },
+  description: "Delete an app's GitHub repository, Convex project, records, and conversation if it has no live data.",
+  args: removeForUserArgs,
   returns: v.null(),
-  handler: async (ctx, { userId, confirm: _confirm, ...ref }): Promise<null> => {
+  handler: (ctx, args): Promise<null> =>
+    ctx.runAction(internal.apps.actions.remove.destroy, args),
+});
+
+export const prepareRemoval = internalQuery({
+  args: removeForUserArgs,
+  returns: removalPlan,
+  handler: async (ctx, { userId, confirm: _confirm, ...ref }) => {
     const row = await ownedApp(ctx, userId, ref);
+    if (!row) return null;
+    if (row.live !== null) throw new ConvexError("An app with live data cannot be deleted.");
+    if (row.agentThreadId) {
+      const user = await ctx.db.get("users", userId);
+      if (user?.agentTurn?.threadId === row.agentThreadId) throw new ConvexError("Stop the coding turn before deleting this app.");
+    }
+    const connection = await findConnection(ctx, userId);
+    if (!connection?.github || connection.github.owner.toLowerCase() !== row.githubOwner.toLowerCase()) {
+      throw new ConvexError("Connect the GitHub account that owns this app before deleting it.");
+    }
+    if (!connection.convex) throw new ConvexError("Connect the Convex team that owns this app before deleting it.");
+    if (!env.DISPOSABL_GITHUB_APP_ID || !env.DISPOSABL_GITHUB_APP_PRIVATE_KEY) {
+      throw new ConvexError("GitHub app provisioning is unavailable.");
+    }
+    return {
+      appId: row._id,
+      githubOwner: row.githubOwner,
+      githubRepoName: row.githubRepoName,
+      githubRepositoryId: row.githubRepositoryId,
+      githubInstallationId: connection.github.installationId,
+      convexProjectId: row.convexProjectId,
+      convexTeamId: connection.convex.teamId,
+      convexAccessToken: connection.convex.accessToken,
+    };
+  },
+});
+
+export const finalizeRemoval = internalMutation({
+  args: { ...identity, appId: v.id("apps") },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId }): Promise<null> => {
+    const row = await ownedApp(ctx, userId, { appId });
     if (!row) return null;
     if (row.live !== null) throw new ConvexError("An app with live data cannot be deleted.");
 

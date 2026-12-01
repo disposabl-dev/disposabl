@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { createDeployKeys } from "../convex/apps/actions/convex";
+import { createDeployKeys, deleteProject } from "../convex/apps/actions/convex";
+import { deleteRepository } from "../convex/apps/actions/github";
 import { acceptsRelease, deploymentIdentity, parseReport } from "../convex/deployments/validation";
 
 const ref = "refs/heads/main";
@@ -95,6 +96,48 @@ test("createDeployKeys mints production and preview keys and tolerates partial f
     const partial = await createDeployKeys("team-token", project, "happy-otter-1");
     expect(partial.get("CONVEX_DEPLOY_KEY")).toBe("prod:happy-otter-1|secret-prod");
     expect(partial.has("CONVEX_DEPLOY_KEY_PREVIEW")).toBe(false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("deleteProject and deleteRepository delete owned resources and ignore 404s", async () => {
+  const originalFetch = globalThis.fetch;
+  const deleted: string[] = [];
+  try {
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? "GET";
+      if (url.endsWith("/projects/77") && method === "GET") {
+        return new Response(JSON.stringify({ id: 77, name: "demo", slug: "demo", teamId: 9, teamSlug: "acme" }), { status: 200 });
+      }
+      if (url.endsWith("/projects/77/delete") && method === "POST") {
+        deleted.push("convex:77");
+        return new Response("", { status: 200 });
+      }
+      if (url.endsWith("/projects/99") && method === "GET") {
+        return new Response("not found", { status: 404 });
+      }
+      if (url.endsWith("/app/installations/123")) {
+        return new Response(JSON.stringify({ id: 123, account: { login: "acme", type: "Organization" }, suspended_at: null }), { status: 200 });
+      }
+      if (url.endsWith("/app/installations/123/access_tokens")) {
+        return new Response(JSON.stringify({ token: "ghs_test", expires_at: "2030-01-01T00:00:00Z" }), { status: 200 });
+      }
+      if (url.endsWith("/repos/acme/demo-abc") && method === "GET") {
+        return new Response(JSON.stringify({ id: 555, name: "demo-abc", owner: { login: "acme" }, description: "Disposabl app demo-abc" }), { status: 200 });
+      }
+      if (url.endsWith("/repos/acme/demo-abc") && method === "DELETE") {
+        deleted.push("github:acme/demo-abc");
+        return new Response("", { status: 204 });
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    await deleteProject("team-token", 77, 9);
+    await deleteProject("team-token", 99, 9);
+    await deleteRepository("app-jwt", "acme", "123", "demo-abc", 555);
+    expect(deleted).toEqual(["convex:77", "github:acme/demo-abc"]);
   } finally {
     globalThis.fetch = originalFetch;
   }

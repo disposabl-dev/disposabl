@@ -5124,7 +5124,7 @@
       }
     },
     "apps/internal:remove": {
-      "kind": "mutation",
+      "kind": "action",
       "readOnly": false,
       "args": {
         "additionalProperties": false,

@@ -66,6 +66,31 @@ export async function ensureRepository(appToken: string, owner: string, connecti
   return { repositoryId: repository.id, installationId: installation.id, path };
 }
 
+export async function deleteRepository(
+  appToken: string,
+  owner: string,
+  connectionId: string,
+  name: string,
+  repositoryId?: number,
+) {
+  const installation = await request<Installation>("GitHub", appToken, `/app/installations/${connectionId}`);
+  if (installation.account?.login.toLowerCase() !== owner || installation.suspended_at
+    || !Number.isSafeInteger(installation.id)) {
+    throw new ConvexError("The GitHub installation does not match this app's owner.");
+  }
+
+  const { token } = await installationToken(appToken, installation.id, { permissions: { administration: "write" } });
+  const path = `/repos/${owner}/${name}`;
+  const repository = await lookup(request<Repository>("GitHub", token, path));
+  if (!repository) return;
+  const description = `Disposabl app ${name}`;
+  if (repository.owner.login.toLowerCase() !== owner || repository.name.toLowerCase() !== name
+    || (repositoryId !== undefined ? repository.id !== repositoryId : repository.description !== description)) {
+    throw new ConvexError("The GitHub repository does not match this app.");
+  }
+  await lookup(request<void>("GitHub", token, path, undefined, "DELETE"));
+}
+
 export async function openSecrets(appToken: string, repository: Awaited<ReturnType<typeof ensureRepository>>) {
   const { token } = await installationToken(appToken, repository.installationId, {
     repository_ids: [repository.repositoryId],

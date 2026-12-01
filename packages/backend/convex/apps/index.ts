@@ -1,6 +1,6 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { api, internal } from "../_generated/api";
-import { action, mutation, query } from "../_generated/server";
+import { action, query } from "../_generated/server";
 import { requireUserId } from "../lib/requireUserId";
 import { appRef, appOrNull, appPage, createdApp, createArgs, listArgs, removeArgs } from "./validators";
 
@@ -28,9 +28,12 @@ export const create = action({
   },
 });
 
-export const remove = mutation({
+export const remove = action({
   args: removeArgs,
   returns: v.null(),
-  handler: async (ctx, args): Promise<null> =>
-    ctx.runMutation(internal.apps.internal.remove, { ...args, userId: await requireUserId(ctx) }),
+  handler: async (ctx, args): Promise<null> => {
+    const userId = await ctx.runQuery(api.auth.viewerId, {});
+    if (!userId) throw new ConvexError("Sign in to continue.");
+    return ctx.runAction(internal.apps.actions.remove.destroy, { ...args, userId });
+  },
 });

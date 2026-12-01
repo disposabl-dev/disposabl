@@ -21,6 +21,7 @@ import type * as apps_actions_convex from "../apps/actions/convex.js";
 import type * as apps_actions_create from "../apps/actions/create.js";
 import type * as apps_actions_github from "../apps/actions/github.js";
 import type * as apps_actions_provider from "../apps/actions/provider.js";
+import type * as apps_actions_remove from "../apps/actions/remove.js";
 import type * as apps_actions_signing from "../apps/actions/signing.js";
 import type * as apps_http from "../apps/http.js";
 import type * as apps_index from "../apps/index.js";
@@ -73,6 +74,7 @@ declare const fullApi: ApiFromModules<{
   "apps/actions/create": typeof apps_actions_create;
   "apps/actions/github": typeof apps_actions_github;
   "apps/actions/provider": typeof apps_actions_provider;
+  "apps/actions/remove": typeof apps_actions_remove;
   "apps/actions/signing": typeof apps_actions_signing;
   "apps/http": typeof apps_http;
   "apps/index": typeof apps_index;

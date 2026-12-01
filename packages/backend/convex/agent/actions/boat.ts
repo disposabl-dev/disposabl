@@ -98,9 +98,13 @@ export async function sandboxHydrating(id: string) {
   return status?.sandbox?.hydrated === false;
 }
 
-export function runPrompt(id: string, prompt: string) {
+export function runPrompt(id: string, prompt: string, conversationId?: string) {
   return request<Prompt>(path(id) + "/prompt", {
-    provider: "codex", model: env.BOAT_AGENT_MODEL || "gpt-6.2-sol", speed: "ultrafast", prompt, new: true,
+    provider: "codex",
+    model: env.BOAT_AGENT_MODEL || "gpt-6.2-sol",
+    speed: "ultrafast",
+    prompt,
+    ...(conversationId ? { conversationId } : { new: true }),
   });
 }
 

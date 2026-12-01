@@ -36,9 +36,25 @@ export const sendMessage = internalMutation({
     if (!text || text.length > 32_000) throw new ConvexError("Message must be 1–32,000 characters.");
     const user = await ctx.db.get("users", userId);
     if (!user) throw new ConvexError("Account not found.");
-    if (user.agentTurn) throw new ConvexError("AGENT_BUSY");
 
     const target = await conversation(ctx, userId, ref, suppliedThread);
+    if (user.agentTurn) {
+      if (user.agentTurn.cancelled || !target.threadId || user.agentTurn.threadId !== target.threadId) {
+        throw new ConvexError("AGENT_BUSY");
+      }
+      const now = Date.now();
+      const { messageId } = await saveMessage(ctx, components.agent, { threadId: target.threadId, userId, prompt: text });
+      const pendingSteers = [...(user.agentTurn.pendingSteers ?? []), text];
+      await ctx.db.patch("users", userId, {
+        agentTurn: { ...user.agentTurn, pendingSteers, finishedAt: undefined, deadline: now + turnLifetime },
+      });
+      const linkedApp = target.app ?? await ctx.db.query("apps")
+        .withIndex("by_agentThreadId", q => q.eq("agentThreadId", target.threadId)).first();
+      if (linkedApp?.userId === userId) await ctx.db.patch("apps", linkedApp._id, { lastPromptAt: now });
+      await ctx.scheduler.runAfter(0, internal.agent.actions.run.steerTurn, { userId, messageId: user.agentTurn.messageId });
+      return { threadId: target.threadId, messageId, assistantMessageId: user.agentTurn.assistantMessageId };
+    }
+
     const threadId = target.threadId ?? await createThread(ctx, components.agent, { userId, title: target.app?.name });
     if (target.app && !target.app.agentThreadId) await ctx.db.patch("apps", target.app._id, { agentThreadId: threadId });
     const app = target.app ?? await ctx.db.query("apps")
@@ -126,6 +142,32 @@ async function active(ctx: QueryCtx, { userId, messageId }: { userId: Id<"users"
 }
 
 export const getTurn = query({ args: turnArgs, returns: v.union(activeTurn, v.null()), handler: active });
+
+export const takePendingSteers = mutation({
+  args: turnArgs,
+  returns: v.array(v.string()),
+  handler: async (ctx, ref) => {
+    const turn = await active(ctx, ref);
+    if (!turn || turn.cancelled || !turn.pendingSteers?.length) return [];
+    const steers = turn.pendingSteers;
+    await ctx.db.patch("users", ref.userId, { agentTurn: { ...turn, pendingSteers: undefined } });
+    return steers;
+  },
+});
+
+export const setPrompt = mutation({
+  args: { ...turnArgs, prompt: boatPrompt },
+  returns: v.null(),
+  handler: async (ctx, { prompt, ...ref }) => {
+    const turn = await active(ctx, ref);
+    if (turn && !turn.cancelled) {
+      await ctx.db.patch("users", ref.userId, {
+        agentTurn: { ...turn, prompt, finishedAt: undefined, waitingForConnection: undefined },
+      });
+    }
+    return null;
+  },
+});
 
 export const setSandboxPhase = mutation({
   args: { ...turnArgs, phase: sandboxPhase },

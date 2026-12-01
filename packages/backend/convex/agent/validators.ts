@@ -51,5 +51,6 @@ export const activeTurn = v.object({
   size: v.number(),
   parts: v.number(),
   cancelled: v.optional(v.boolean()),
+  pendingSteers: v.optional(v.array(v.string())),
 });
 export const abortResult = v.object({ accepted: v.boolean() });

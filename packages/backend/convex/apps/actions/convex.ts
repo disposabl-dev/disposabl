@@ -83,6 +83,15 @@ export async function getProject(token: string, projectId: number, teamId: numbe
   return project;
 }
 
+export async function deleteProject(token: string, projectId: number, teamId: number) {
+  const project = await lookup(request<Project>("Convex", token, `/projects/${projectId}`));
+  if (!project) return;
+  if (project.id !== projectId || project.teamId !== teamId) {
+    throw new ConvexError("Reconnect the Convex team that owns this app.");
+  }
+  await lookup(request<void>("Convex", token, `/projects/${projectId}/delete`, undefined, "POST"));
+}
+
 function keyMaterial(value: string) {
   const sep = value.lastIndexOf("|");
   return sep >= 0 ? value.slice(sep + 1) : "";

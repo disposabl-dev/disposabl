@@ -263,7 +263,7 @@ component Apps
   state theme = "system" persist
   state tick = 0
   derive active = current(workspace) ? workspace.active : ""
-  derive busySending = pending(sent) or active != ""
+  derive busySending = pending(sent) or (not hasThread and active != "")
   derive linkApp = thread != "" and current(workspace) and workspace.slug != ""
   derive linksReady = current(workspace) and workspace.builds.filter(build => build.url != "").length > 0
   derive buildsRunning = current(workspace) and workspace.builds.filter(build => build.status == "building" or build.status == "pending").length > 0
@@ -759,7 +759,7 @@ component Composer
     edit: action
     submit: action
   action composerKey(key: string, event: KeyboardEvent)
-    if key == "Enter" and (event.metaKey or event.ctrlKey)
+    if key == "Enter" and not event.shiftKey
       preventDefault()
       submit()
   view

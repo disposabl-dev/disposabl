@@ -26,6 +26,21 @@ export const createArgs = {
   appName: v.string(),
 };
 export const removeArgs = { ...appRef.fields, confirm: v.literal(true) };
+export const removeForUserArgs = { userId: v.id("users"), ...removeArgs };
+
+export const removalPlan = v.union(
+  v.null(),
+  v.object({
+    appId: v.id("apps"),
+    githubOwner: v.string(),
+    githubRepoName: v.string(),
+    githubRepositoryId: v.optional(v.number()),
+    githubInstallationId: v.string(),
+    convexProjectId: v.number(),
+    convexTeamId: v.number(),
+    convexAccessToken: v.string(),
+  }),
+);
 
 export const publishPath = "/api/apps/publish";
 export const publishResultArgs = v.object({
