@@ -32,6 +32,9 @@ origins() {
   if [[ -n "${CONVEX_RELAY_CLOUD:-}" ]]; then
     url=$CONVEX_RELAY_CLOUD
     site=$CONVEX_RELAY_SITE
+  elif [[ -n "${CONVEX_SELF_HOSTED_URL:-}" && "${CONVEX_SELF_HOSTED_URL}" == https://*.convex.cloud ]]; then
+    url=$CONVEX_SELF_HOSTED_URL
+    site="${CONVEX_SELF_HOSTED_URL%.cloud}.site"
   elif [[ -n "${CONVEX_DEPLOY_KEY:-}" || -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then
     url=$(bun run convex env get CONVEX_CLOUD_URL 2>/dev/null || true)
     url=${url:-${CONVEX_SELF_HOSTED_URL:-}}

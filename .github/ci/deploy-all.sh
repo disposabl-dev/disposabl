@@ -122,8 +122,8 @@ IS_PR=false;      [[ "$EVENT_NAME" == pull_request ]] && IS_PR=true
 RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == true && "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 ) ]] && RUN_WEB=true
 RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
 
-# 1. Pull compact R2 kit + pre-install appdrop CLI + notify building in parallel (~5s)
-pid_appdrop="" pid_web_start="" pid_pr_start=""
+# 1. Pull compact R2 kit + backend deps/Convex origins + appdrop CLI + building notice ALL IN PARALLEL (~5s)
+pid_appdrop="" pid_web_start="" pid_pr_start="" pid_be_origins="" ORIGINS_ENV=""
 if [[ "$RUN_NATIVE" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -Eqx 'android|ios|macos'; then
   (mkdir -p "$RUNNER_TEMP/appdrop-cli" && cd "$RUNNER_TEMP/appdrop-cli" && bun add --silent appdrop@0.12.0) >/dev/null 2>&1 &
   pid_appdrop=$!
@@ -135,6 +135,16 @@ if [[ "$EVENT_NAME" == push && "$RUN_WEB" == true && "$WEB" == true ]]; then
 elif [[ "$IS_PR" == true && "${REPORT_PR:-false}" == true && -n "${REPORT_ORIGIN:-}" ]]; then
   NATIVE_PLATFORMS="$NATIVE_JSON" bash "$ci_dir/report-pr.sh" >/dev/null 2>&1 &
   pid_pr_start=$!
+fi
+if [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ( "$RUN_WEB" == true || "$RUN_NATIVE" == true ) ]]; then
+  if [[ "$RUN_NATIVE" == true ]]; then
+    ORIGINS_ENV=$(mktemp "$RUNNER_TEMP/origins.XXXXXX"); chmod 600 "$ORIGINS_ENV"
+    (cd "$root/packages/backend" && bun install --frozen-lockfile --silent && GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins) &
+    pid_be_origins=$!
+  else
+    (cd "$root/packages/backend" && bun install --frozen-lockfile --silent) &
+    pid_be_origins=$!
+  fi
 fi
 
 KIT_READY=false
@@ -173,23 +183,20 @@ if [[ "$KIT_READY" != true && ( "$WEB" == true || "$RUN_NATIVE" == true ) ]]; th
   export EXACT_OTA_TOOLS_READY=1
 fi
 
-# 2. Install deps ONCE + resolve Convex origins + apply Apple compat patches once before fan-out
-if [[ "$RUN_WEB" == true || "$RUN_NATIVE" == true ]]; then
-  pid_be="" pid_app=""
-  [[ "${PREVIEW_BUILD_ONLY:-false}" != true ]] && { (cd "$root/packages/backend" && bun install --frozen-lockfile --silent) & pid_be=$!; }
-  if [[ "$WEB" == true || "$RUN_NATIVE" == true ]]; then
-    [[ -n "${EXACT:-}" ]] && { mkdir -p "$root/apps/apps/.exact"; ln -sfn "$EXACT" "$root/apps/apps/.exact/checkout"; }
-    (cd "$root/apps/apps" && bun install --frozen-lockfile --silent) & pid_app=$!
-  fi
-  [[ -n "$pid_be" ]] && wait "$pid_be"
-  [[ -n "$pid_app" ]] && wait "$pid_app"
+# 2. Finish app deps + Convex origins + Apple compat patches once before fan-out
+pid_app=""
+if [[ "$WEB" == true || "$RUN_NATIVE" == true ]]; then
+  [[ -n "${EXACT:-}" ]] && { mkdir -p "$root/apps/apps/.exact"; ln -sfn "$EXACT" "$root/apps/apps/.exact/checkout"; }
+  (cd "$root/apps/apps" && bun install --frozen-lockfile --silent) & pid_app=$!
 fi
+[[ -n "$pid_be_origins" ]] && wait "$pid_be_origins"
+[[ -n "$pid_app" ]] && wait "$pid_app"
 
 if [[ "$RUN_NATIVE" == true ]]; then
-  ORIGINS_ENV=$(mktemp "$RUNNER_TEMP/origins.XXXXXX"); chmod 600 "$ORIGINS_ENV"
-  GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins
-  load_env "$ORIGINS_ENV"
-  rm -f "$ORIGINS_ENV"
+  if [[ -n "$ORIGINS_ENV" && -f "$ORIGINS_ENV" ]]; then
+    load_env "$ORIGINS_ENV"
+    rm -f "$ORIGINS_ENV"
+  fi
   if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT; fi
   if [[ "$IS_PR" == true ]] && printf '%s\n' "${NATIVE_PLATFORMS[@]}" | grep -qx android; then
     ensure_pr_android_signing

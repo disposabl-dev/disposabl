@@ -154,7 +154,8 @@ async function main() {
 
     mkdirSync(resolve(outArchive, '..'), { recursive: true });
     rmSync(outArchive, { force: true });
-    const zipped = spawnSync('zip', ['-q', '-1', '-r', outArchive, '.'], { cwd: distDir, encoding: 'utf8' });
+    const zipLevel = process.env.GITHUB_EVENT_NAME === 'pull_request' ? '-0' : '-1';
+    const zipped = spawnSync('zip', ['-q', zipLevel, '-r', outArchive, '.'], { cwd: distDir, encoding: 'utf8' });
     if (zipped.status !== 0) throw new Error(`zip failed: ${zipped.stderr}`);
     mark('zip');
 

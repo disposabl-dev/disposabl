@@ -27,11 +27,12 @@ if [[ ! -f "$KIT_DIR/.common-ready" ]]; then
 fi
 
 # 1b. Web prebuilt tools (contract/wasm/binaryen -> ~/.cache/exact/tools)
-if [[ ! -f "$KIT_DIR/.web-tools-ready" ]] && curl -fsI --max-time 4 "$R2_BASE/web-tools.tar.zst" >/dev/null 2>&1; then
+if [[ ! -f "$KIT_DIR/.web-tools-ready" ]]; then
   (
     mkdir -p "$KIT_DIR/web-tools"
-    curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/web-tools.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/web-tools"
-    touch "$KIT_DIR/.web-tools-ready"
+    if curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
+      touch "$KIT_DIR/.web-tools-ready"
+    fi
   ) &
   pids+=("$!")
 fi
@@ -66,18 +67,14 @@ fi
 
 if need linux && [[ ! -x "$KIT_DIR/bases/linux-repack-base/TemplateBase-linux" ]]; then
   (
-    if curl -fsI --max-time 4 "$R2_BASE/bases/linux-repack-base.tar.zst" >/dev/null 2>&1; then
-      curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/linux-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
-    fi
+    curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/bases/linux-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
 
 if need windows && [[ ! -s "$KIT_DIR/bases/windows-repack-base/TemplateBase-windows.exe" ]]; then
   (
-    if curl -fsI --max-time 4 "$R2_BASE/bases/windows-repack-base.tar.zst" >/dev/null 2>&1; then
-      curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/bases/windows-repack-base.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR/bases"
-    fi
+    curl -fsSL --retry 2 --connect-timeout 8 "$R2_BASE/bases/windows-repack-base.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/bases" 2>/dev/null || true
   ) &
   pids+=("$!")
 fi
