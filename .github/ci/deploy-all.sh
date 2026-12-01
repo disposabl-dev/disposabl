@@ -48,6 +48,14 @@ NATIVE_PLATFORMS=()
 trap finalize_unreported_errors EXIT
 
 kv() { awk -F= -v k="$1" '$1==k {print substr($0, length(k)+2)}' "$2" | tail -n 1 || true; }
+load_env() {
+  local line k v
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    [[ "$line" == *=* ]] || continue
+    k=${line%%=*} v=${line#*=}
+    export "$k=$v"
+  done < "$1"
+}
 
 publish_and_seed() {
   local plat=$1 upper url label
@@ -157,7 +165,7 @@ if [[ "$KIT_READY" != true && ( "$WEB" == true || "$RUN_NATIVE" == true ) ]]; th
   ensure_fallback_cache_meta
   FB_WEB_ENV="$RUNNER_TEMP/web-fb.env"; : > "$FB_WEB_ENV"
   EXACT_REF="$FALLBACK_EXACT_REF" GITHUB_ENV="$FB_WEB_ENV" bash "$ci_dir/setup.sh" web all
-  set -a && source "$FB_WEB_ENV" && set +a
+  load_env "$FB_WEB_ENV"
   export EXACT_OTA_TOOLS_READY=1
 fi
 
@@ -176,7 +184,7 @@ fi
 if [[ "$RUN_NATIVE" == true ]]; then
   ORIGINS_ENV=$(mktemp "$RUNNER_TEMP/origins.XXXXXX"); chmod 600 "$ORIGINS_ENV"
   GITHUB_ENV="$ORIGINS_ENV" bash "$ci_dir/web.sh" origins
-  set -a && source "$ORIGINS_ENV" && set +a
+  load_env "$ORIGINS_ENV"
   rm -f "$ORIGINS_ENV"
   if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_DEPLOYMENT; fi
   # Patch Apple SDK compatibility & generated Swift batch once upfront so parallel iOS/macOS subshells never race
@@ -243,7 +251,7 @@ if [[ "$RUN_NATIVE" == true ]]; then
           echo "ok" > "$STATUS_DIR/$plat.result"
           exit 0
         fi
-        set -a && source "$PLAN_ENV" && set +a
+        load_env "$PLAN_ENV"
       fi
 
       # Step B: Native build needed -> run fast R2 repack
@@ -303,10 +311,10 @@ if [[ "$RUN_NATIVE" == true ]]; then
       export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
-      set -a && source "$FB_ENV" && set +a
+      load_env "$FB_ENV"
       wt="$RUNNER_TEMP/wt-$plat"
       if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
-        set -a && source "$STATUS_DIR/$plat-plan.env" && set +a
+        load_env "$STATUS_DIR/$plat-plan.env"
       else
         export EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1
         export EXACT_VERSION=$(jq -er '.version // "0.1.0"' "$wt/apps/apps/app.json")
