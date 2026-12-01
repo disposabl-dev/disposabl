@@ -153,7 +153,10 @@ fn platformLabel(platform: string): string = (
 )
 
 fn platformIcon(platform: string): string = (
-  platform == "android" ? "/assets/android.png" : platform == "ios" ? "symbol:smartphone" : platform == "macos" ? "/assets/macos.png" : "symbol:open-app"
+  platform == "web" ? "/assets/web.png" : platform == "android" ? "/assets/android.png" :
+  platform == "ios" ? "/assets/ios.png" : platform == "macos" ? "/assets/macos.png" :
+  platform == "linux" ? "/assets/linux.png" : platform == "windows" ? "/assets/windows.png" :
+  platform == "claude-plugin" ? "/assets/claude-plugin.png" : platform == "codex-plugin" ? "/assets/codex-plugin.png" : "symbol:open-app"
 )
 
 fn buildLabel(status: string, mode: string): string = (
@@ -270,7 +273,7 @@ component Apps
   task pollFast when signedIn and hasThread and visible and (active != "" or releasesRunning)
     every(2000, refreshWorkspace)
   task pollSlow when signedIn and hasThread and visible and active == "" and not releasesRunning
-    every(8000, refreshWorkspace)
+    every(3000, refreshWorkspace)
   task updateAppList when signedIn and route.name == "projects" and visible
     every(10000, refreshApps)
   action changeTheme(value: string)
@@ -742,17 +745,20 @@ component Composer
 component BuildBadge
   props
     build: Build
+  derive inProgress = build.status == "building" or build.status == "updating" or build.status == "pending"
   view
-    if build.url != "" and build.status == "done" and build.mode != "update"
+    if build.status == "done" and build.url != ""
       link href=build.url target="_blank" class=Panel padding="5px 8px" color="-exact-label" testId=`install-${build.platform}`
         row gap=4 align-items="center"
           image platformIcon(build.platform) width="0.875rem" height="0.875rem"
           text (build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
     else
       row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
+        if inProgress
+          column width=6 height=6 border-radius=3 background-color="AccentColor"
         image platformIcon(build.platform) width="0.875rem" height="0.875rem"
         text `${platformLabel(build.platform)} · ${buildLabel(build.status, build.mode)}` class=Muted font="-exact-caption1"
-        if build.url != ""
+        if build.url != "" and not inProgress
           link href=build.url target="_blank" aria-label=(build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) testId=`install-${build.platform}`
             image "symbol:open-app" width="0.875rem" height="0.875rem"
 
