@@ -422,7 +422,10 @@ if [[ "$RUN_NATIVE" == true ]]; then
       df -h / "$RUNNER_TEMP" || true
     fi
   fi
+  fb_total=${#fallback_plats[@]}
+  fb_idx=0
   for plat in ${fallback_plats[@]+"${fallback_plats[@]}"}; do
+    fb_idx=$((fb_idx + 1))
     echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
     echo "::group::Fallback full build: $plat"
     rc=0
@@ -453,7 +456,13 @@ if [[ "$RUN_NATIVE" == true ]]; then
       fi
       ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"
       cd "$wt/apps/apps"
-      bash "$ci_dir/native.sh" prepare "$plat" restore
+      warm_marker="$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
+      if [[ -f "$warm_marker" ]]; then
+        echo "::notice::Using warm repo native cache for $plat ($EXACT_REF)"
+        bash "$ci_dir/native.sh" prepare "$plat"
+      else
+        bash "$ci_dir/native.sh" prepare "$plat" restore
+      fi
       if [[ "$plat" == android ]]; then
         bash "$ci_dir/with-signing.sh" ANDROID_APK_SIGNING bash "$ci_dir/native.sh" build "$plat"
       else
@@ -461,19 +470,26 @@ if [[ "$RUN_NATIVE" == true ]]; then
           bash "$ci_dir/native.sh" build "$plat"
       fi
       publish_and_seed "$plat"
+      mkdir -p "$CARGO_TARGET_DIR"
+      touch "$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
     )
     rc=$?
     set -e
     echo "::endgroup::"
-    # Reclaim per-platform target/worktree disk before the next sequential fallback platform starts.
+    # Reclaim per-platform worktree/artifacts; only purge target dir if another fallback platform follows,
+    # so actions/cache can persist the final platform's warm Cargo target for fast future deploys.
     git -C "$root" worktree remove --force "$RUNNER_TEMP/wt-$plat" 2>/dev/null || rm -rf "$RUNNER_TEMP/wt-$plat" || true
     rm -rf "$RUNNER_TEMP/$plat-artifacts" || true
-    case "$plat" in
-      macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" 2>/dev/null || true ;;
-      ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" 2>/dev/null || true ;;
-      linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" 2>/dev/null || true ;;
-      windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" 2>/dev/null || true ;;
-    esac
+    rm -rf "$HOME/.cache/exact-windows/wineprefix" 2>/dev/null || true
+    find "$HOME/.cache/exact-native/cargo" -maxdepth 3 -type d -name incremental -exec rm -rf {} + 2>/dev/null || true
+    if (( fb_idx < fb_total )); then
+      case "$plat" in
+        macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" 2>/dev/null || true ;;
+        ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" 2>/dev/null || true ;;
+        linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" 2>/dev/null || true ;;
+        windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" 2>/dev/null || true ;;
+      esac
+    fi
     if (( rc == 0 )); then
       report_platform "$plat" '' done build
       echo "ok" > "$STATUS_DIR/$plat.result"
