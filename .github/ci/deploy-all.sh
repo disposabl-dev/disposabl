@@ -408,10 +408,11 @@ if [[ "$RUN_NATIVE" == true ]]; then
     echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
     echo "::group::Fallback full build: $plat"
     rc=0
+    set +e
     (
       set -euo pipefail
       ensure_fallback_cache_meta
-      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST
+      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST EXACT_APPLE_COMPAT_READY
       export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
       FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
       GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
@@ -437,7 +438,9 @@ if [[ "$RUN_NATIVE" == true ]]; then
           bash "$ci_dir/native.sh" build "$plat"
       fi
       publish_and_seed "$plat"
-    ) || rc=$?
+    )
+    rc=$?
+    set -e
     echo "::endgroup::"
     if (( rc == 0 )); then
       report_platform "$plat" '' done build

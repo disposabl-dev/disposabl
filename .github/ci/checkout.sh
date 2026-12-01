@@ -7,9 +7,13 @@ mode=${3:-}
 [[ -z "$mode" || "$mode" == keep-tools ]] || { echo "Unknown checkout mode: $mode" >&2; exit 2; }
 [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
 mkdir -p "$(dirname "$exact")"
-if [[ -e "$exact" ]]; then
-  [[ -d "$exact/.git" && $(git -C "$exact" rev-parse HEAD) == "$ref" ]] || { echo "Unexpected Exact checkout: $exact" >&2; exit 1; }
-else
+if [[ -e "$exact" || -L "$exact" ]]; then
+  if [[ ! -d "$exact/.git" || $(git -C "$exact" rev-parse HEAD 2>/dev/null || true) != "$ref" ]]; then
+    [[ -n "$exact" && "$exact" != "/" && "$exact" != "${HOME:-}" ]] || { echo "Refusing to clear $exact" >&2; exit 1; }
+    rm -rf -- "$exact"
+  fi
+fi
+if [[ ! -d "$exact/.git" ]]; then
   git init -q "$exact"
   git -C "$exact" fetch -q --depth=1 https://github.com/expo/exact.git "$ref"
   git -C "$exact" checkout -q --detach FETCH_HEAD

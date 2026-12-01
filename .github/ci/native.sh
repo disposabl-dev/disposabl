@@ -86,7 +86,14 @@ PYCODE
       fi
     fi
     pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
-    rustup toolchain install "$pin" --profile minimal --target "$target"
+    if ! rustc +"$pin" --version >/dev/null 2>&1 || ! cargo +"$pin" --version >/dev/null 2>&1; then
+      rustup toolchain uninstall "$pin" >/dev/null 2>&1 || true
+      rustup toolchain install "$pin" --profile minimal --component rustc --component cargo --target "$target"
+    else
+      rustup target add --toolchain "$pin" "$target"
+    fi
+    rustc +"$pin" --version >/dev/null
+    cargo +"$pin" --version >/dev/null
     host=$(rustc +"$pin" -vV | awk '/^host:/ {print $2}')
     cargo +"$pin" run --locked --manifest-path "$EXACT/vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml" -- --target "$host" --target "$target"
     if [[ -f app.json ]] && jq -e '.game != null' app.json >/dev/null 2>&1; then

@@ -120,7 +120,13 @@ export function preparePublisher(env) {
   const toolchain = readFileSync(resolve(env.EXACT, 'rust-toolchain.toml'), 'utf8');
   const pin = /^channel\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"/m.exec(toolchain)?.[1];
   if (!pin) throw Error('Missing pinned Rust toolchain');
-  execFileSync('rustup', ['toolchain', 'install', pin, '--profile', 'minimal'], { env, stdio: 'inherit' });
+  try {
+    execFileSync('rustc', [`+${pin}`, '--version'], { env, stdio: 'ignore' });
+    execFileSync('cargo', [`+${pin}`, '--version'], { env, stdio: 'ignore' });
+  } catch {
+    try { execFileSync('rustup', ['toolchain', 'uninstall', pin], { env, stdio: 'ignore' }); } catch {}
+    execFileSync('rustup', ['toolchain', 'install', pin, '--profile', 'minimal', '--component', 'rustc', '--component', 'cargo'], { env, stdio: 'inherit' });
+  }
   const host = /^host: (\S+)$/m.exec(execFileSync('rustc', [`+${pin}`, '-vV'], { env, encoding: 'utf8' }))?.[1];
   if (!host) throw Error('Cannot determine Rust host target');
   execFileSync('cargo', [`+${pin}`, 'run', '--locked', '--manifest-path',
