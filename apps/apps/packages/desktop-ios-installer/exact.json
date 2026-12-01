@@ -1,0 +1,93 @@
+{
+  "kind": "interface",
+  "name": "@disposabl/desktop-ios-installer",
+  "version": "1.0.0",
+  "shapes": {
+    "DesktopHelperDevice": {
+      "udid": "string",
+      "name": "string",
+      "transport": "string"
+    },
+    "DesktopHelperStatus": {
+      "supported": "bool",
+      "scanning": "bool",
+      "devices": "DesktopHelperDevice[]",
+      "selectedUdid": "string",
+      "selectedName": "string",
+      "selectedTransport": "string",
+      "signing": "string",
+      "signingAvailable": "bool",
+      "appleSignedIn": "bool",
+      "downloadPercent": "number",
+      "installPercent": "number",
+      "installed": "bool",
+      "installedBuild": "number",
+      "updateAvailable": "bool",
+      "activeSlug": "string",
+      "error": "string",
+      "authStage": "string",
+      "authPrompt": "string"
+    },
+    "DesktopHelperActionResult": {
+      "ok": "bool",
+      "error": "string"
+    }
+  },
+  "names": [
+    {
+      "source": "desktopHelperStatus",
+      "live": true,
+      "options": {
+        "slug": "string",
+        "buildNumber": "number",
+        "metadataUrl": "string"
+      },
+      "answers": "DesktopHelperStatus",
+      "substitute": {
+        "default": {
+          "supported": false,
+          "scanning": false,
+          "devices": [],
+          "selectedUdid": "",
+          "selectedName": "",
+          "selectedTransport": "",
+          "signing": "idle",
+          "signingAvailable": false,
+          "appleSignedIn": false,
+          "downloadPercent": 0,
+          "installPercent": 0,
+          "installed": false,
+          "installedBuild": 0,
+          "updateAvailable": false,
+          "activeSlug": "",
+          "error": "",
+          "authStage": "",
+          "authPrompt": ""
+        }
+      }
+    },
+    {
+      "send": "desktopHelperAction",
+      "origin": "app",
+      "options": {
+        "op": "string",
+        "slug": "option<string>",
+        "appName": "option<string>",
+        "buildNumber": "option<number>",
+        "artifactUrl": "option<string>",
+        "metadataUrl": "option<string>",
+        "udid": "option<string>",
+        "email": "option<string>",
+        "password": "option<string>",
+        "code": "option<string>"
+      },
+      "answers": "DesktopHelperActionResult",
+      "substitute": {
+        "default": {
+          "ok": false,
+          "error": "Not available on this platform."
+        }
+      }
+    }
+  ]
+}

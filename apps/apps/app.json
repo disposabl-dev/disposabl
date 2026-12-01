@@ -34,11 +34,6 @@
         "iphone",
         "ipad"
       ],
-      "localNetworking": "Disposabl uses your local network to pair with this iPhone so you can sign and install your apps directly.",
-      "queriesSchemes": [
-        "localdevvpn",
-        "stosvpn"
-      ],
       "link": [
         "-Xlinker",
         "-dead_strip",

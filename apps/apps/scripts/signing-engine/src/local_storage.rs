@@ -35,30 +35,48 @@ struct DesktopFileStorage {
     scope: String,
 }
 
-#[cfg(all(not(target_os = "ios"), not(test)))]
-impl DesktopFileStorage {
-    fn file_path(&self) -> Result<PathBuf, Report> {
-        let base = if let Ok(custom) = std::env::var("DISPOSABL_SIGNING_STORE_DIR") {
-            PathBuf::from(custom)
-        } else if cfg!(target_os = "macos") {
-            let home = std::env::var("HOME").map_err(|_| rootcause::report!("HOME not set"))?;
-            PathBuf::from(home)
+#[cfg(not(target_os = "ios"))]
+pub fn store_dir() -> Option<std::path::PathBuf> {
+    if let Ok(custom) = std::env::var("DISPOSABL_SIGNING_STORE_DIR")
+        && !custom.trim().is_empty()
+    {
+        return Some(std::path::PathBuf::from(custom));
+    }
+    if cfg!(target_os = "macos") {
+        let home = std::env::var("HOME").ok()?;
+        Some(
+            std::path::PathBuf::from(home)
                 .join("Library")
                 .join("Application Support")
                 .join("Disposabl")
-                .join("signing")
-        } else if cfg!(target_os = "windows") {
-            let appdata =
-                std::env::var("APPDATA").map_err(|_| rootcause::report!("APPDATA not set"))?;
-            PathBuf::from(appdata).join("Disposabl").join("signing")
-        } else {
-            let home = std::env::var("HOME").map_err(|_| rootcause::report!("HOME not set"))?;
-            PathBuf::from(home)
+                .join("signing"),
+        )
+    } else if cfg!(target_os = "windows") {
+        let base = std::env::var("LOCALAPPDATA")
+            .or_else(|_| std::env::var("APPDATA"))
+            .ok()?;
+        Some(std::path::PathBuf::from(base).join("Disposabl").join("signing"))
+    } else {
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+            && !xdg.trim().is_empty()
+        {
+            return Some(std::path::PathBuf::from(xdg).join("disposabl").join("signing"));
+        }
+        let home = std::env::var("HOME").ok()?;
+        Some(
+            std::path::PathBuf::from(home)
                 .join(".local")
                 .join("share")
                 .join("disposabl")
-                .join("signing")
-        };
+                .join("signing"),
+        )
+    }
+}
+
+#[cfg(all(not(target_os = "ios"), not(test)))]
+impl DesktopFileStorage {
+    fn file_path(&self) -> Result<PathBuf, Report> {
+        let base = store_dir().ok_or_else(|| rootcause::report!("Signing store directory unavailable"))?;
         fs::create_dir_all(&base)?;
         #[cfg(unix)]
         {

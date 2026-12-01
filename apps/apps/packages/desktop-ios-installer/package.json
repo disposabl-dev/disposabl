@@ -1,0 +1,11 @@
+{
+  "name": "@disposabl/desktop-ios-installer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local USB/Wi-Fi iPhone IPA signer and installer for Disposabl Desktop on Linux and Windows.",
+  "exports": {
+    ".": "./exact.json",
+    "./linux": "./linux/exact.json",
+    "./windows": "./windows/exact.json"
+  }
+}

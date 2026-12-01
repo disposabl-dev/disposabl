@@ -1,8 +1,8 @@
 mod apple_transport;
-mod desktop_install;
+pub mod desktop_install;
 mod install;
 mod ipa;
-mod local_storage;
+pub mod local_storage;
 pub mod machine;
 
 use apple_codesign_quick::ProvisioningProfile;
@@ -661,6 +661,49 @@ pub unsafe extern "C" fn il_sign_free(value: *mut c_char) {
     if !value.is_null() {
         drop(unsafe { CString::from_raw(value) });
     }
+}
+
+pub fn start_request_json(json_str: &str) -> bool {
+    let Ok(cstr) = CString::new(json_str) else {
+        return false;
+    };
+    unsafe { il_sign_start(cstr.as_ptr()) == 1 }
+}
+
+pub fn reply_request_json(json_str: &str) -> bool {
+    let Ok(cstr) = CString::new(json_str) else {
+        return false;
+    };
+    unsafe { il_sign_reply(cstr.as_ptr()) == 1 }
+}
+
+pub fn current_status() -> Value {
+    let active = job().lock().unwrap();
+    active
+        .as_ref()
+        .map(|job| job.state.lock().unwrap().clone())
+        .unwrap_or_else(|| json!({ "phase": "idle" }))
+}
+
+pub fn cancel_current() {
+    il_sign_cancel();
+}
+
+pub fn has_saved_session_flag() -> bool {
+    il_has_saved_session() == 1
+}
+
+pub fn clear_saved_session_store() {
+    il_clear_saved_session();
+}
+
+pub fn inspect_ipa_file(path: &Path) -> Option<Value> {
+    let meta = ipa::inspect(path).ok()?;
+    serde_json::to_value(meta).ok()
+}
+
+pub fn max_ipa_bytes() -> u64 {
+    ipa::MAX_IPA_BYTES
 }
 
 #[cfg(test)]

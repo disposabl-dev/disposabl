@@ -1,6 +1,7 @@
 use ConvexLive from "@exact/convex"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
+use desktopHelperStatus, desktopHelperAction, DesktopHelperStatus, DesktopHelperActionResult from "@disposabl/desktop-ios-installer"
 
 shape Language
   resolvedLocale: string
@@ -880,22 +881,48 @@ component AppDetailView
   state resolvedApkBuild = 0
   state apkError = ""
   state apkRequested = false
+  state appleEmail = ""
+  state applePassword = ""
+  state appleCode = ""
+  state helperActionError = ""
   mutation sandboxPrep as shape SigningService then sandboxPrepared
   mutation apkLookup as shape DownloadLink then apkResolved
+  mutation iosLookup as shape DownloadLink then iosArtifactResolved
+  derive isHelperDesktop = platform == "linux" or platform == "windows"
+  derive isDesktop = platform == "macos" or isHelperDesktop
   resource desktopIos = desktopIosStatus(app.slug, app.iosBuildNumber, metadataUrl) when platform == "macos" as shape DesktopIosInstaller else empty(supported=false, scanning=false, devices=[], selectedUdid="", selectedName="", selectedTransport="", signing="idle", signingAvailable=false, appleSignedIn=false, downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
+  resource desktopHelper = desktopHelperStatus(slug=app.slug, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl) when isHelperDesktop as shape DesktopHelperStatus else empty(supported=false, scanning=false, devices=[], selectedUdid="", selectedName="", selectedTransport="", signing="idle", signingAvailable=false, appleSignedIn=false, downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="", authStage="", authPrompt="")
   mutation desktopOp as shape DesktopIosInstaller
+  mutation helperOp as shape DesktopHelperActionResult then helperOpDone
   derive androidReady = app.androidStatus == "done" or app.androidUrl != "" or app.androidArtifactUrl != ""
   derive androidBuilding = app.androidStatus == "building" or app.androidStatus == "updating" or app.androidStatus == "pending"
   derive iosReady = app.iosStatus == "done" or app.iosUrl != "" or app.iosArtifactUrl != ""
   derive iosBuilding = app.iosStatus == "building" or app.iosStatus == "updating" or app.iosStatus == "pending"
   derive apkHref = app.androidArtifactUrl != "" ? app.androidArtifactUrl : resolvedApkUrl
   derive apkBuild = app.androidBuildNumber > 0 ? app.androidBuildNumber : resolvedApkBuild
-  derive hasPhone = desktopIos.selectedUdid != ""
-  derive desktopBusy = desktopIos.signing == "downloading" or desktopIos.signing == "provisioning-device" or desktopIos.signing == "signing" or desktopIos.signing == "signed" or desktopIos.signing == "install-connecting" or desktopIos.signing == "installing"
-  derive desktopInstalledHere = desktopIos.signing == "installed" and (desktopIos.activeSlug == "" or desktopIos.activeSlug == app.slug)
-  derive desktopProgress = desktopIos.signing == "downloading" ? desktopIos.downloadPercent : desktopIos.signing == "provisioning-device" ? 25 : desktopIos.signing == "signing" ? 55 : desktopIos.signing == "signed" or desktopIos.signing == "install-connecting" ? 75 : desktopIos.signing == "installing" ? desktopIos.installPercent : 100
-  derive desktopError = desktopIos.error != "" ? desktopIos.error : sandboxError
-  task initDesktopSandbox when platform == "macos" and iosReady and not sandboxRequested
+  derive desktopSupported = platform == "macos" ? desktopIos.supported : isHelperDesktop ? desktopHelper.supported : false
+  derive desktopScanning = platform == "macos" ? desktopIos.scanning : desktopHelper.scanning
+  derive desktopSelectedUdid = platform == "macos" ? desktopIos.selectedUdid : desktopHelper.selectedUdid
+  derive desktopSelectedName = platform == "macos" ? desktopIos.selectedName : desktopHelper.selectedName
+  derive desktopSelectedTransport = platform == "macos" ? desktopIos.selectedTransport : desktopHelper.selectedTransport
+  derive desktopSigning = platform == "macos" ? desktopIos.signing : desktopHelper.signing
+  derive desktopAppleSignedIn = platform == "macos" ? desktopIos.appleSignedIn : desktopHelper.appleSignedIn
+  derive desktopDownloadPercent = platform == "macos" ? desktopIos.downloadPercent : desktopHelper.downloadPercent
+  derive desktopInstallPercent = platform == "macos" ? desktopIos.installPercent : desktopHelper.installPercent
+  derive desktopInstalled = platform == "macos" ? desktopIos.installed : desktopHelper.installed
+  derive desktopInstalledBuild = platform == "macos" ? desktopIos.installedBuild : desktopHelper.installedBuild
+  derive desktopUpdateAvailable = platform == "macos" ? desktopIos.updateAvailable : desktopHelper.updateAvailable
+  derive desktopActiveSlug = platform == "macos" ? desktopIos.activeSlug : desktopHelper.activeSlug
+  derive desktopNativeError = platform == "macos" ? desktopIos.error : desktopHelper.error
+  derive desktopAuthStage = isHelperDesktop ? desktopHelper.authStage : ""
+  derive desktopAuthPrompt = isHelperDesktop ? desktopHelper.authPrompt : ""
+  derive hasPhone = desktopSelectedUdid != ""
+  derive desktopPending = pending(desktopOp) or pending(helperOp) or pending(iosLookup)
+  derive desktopBusy = desktopSigning == "downloading" or desktopSigning == "provisioning-device" or desktopSigning == "signing" or desktopSigning == "signed" or desktopSigning == "install-connecting" or desktopSigning == "installing" or desktopSigning == "checking" or desktopSigning == "authorizing"
+  derive desktopInstalledHere = desktopSigning == "installed" and (desktopActiveSlug == "" or desktopActiveSlug == app.slug)
+  derive desktopProgress = desktopSigning == "downloading" ? desktopDownloadPercent : desktopSigning == "provisioning-device" ? 25 : desktopSigning == "signing" ? 55 : desktopSigning == "signed" or desktopSigning == "install-connecting" ? 75 : desktopSigning == "installing" ? desktopInstallPercent : 100
+  derive desktopError = desktopNativeError != "" ? desktopNativeError : helperActionError != "" ? helperActionError : sandboxError
+  task initDesktopSandbox when isDesktop and iosReady and not sandboxRequested
     after(1, prepareSandbox)
   task initApkLink when androidReady and app.androidArtifactUrl == "" and not apkRequested
     after(1, fetchApkLink)
@@ -927,12 +954,62 @@ component AppDetailView
         apkError = result.error
       case none
         apkError = ""
+  action editAppleEmail(value: string)
+    appleEmail = value
+  action editApplePassword(value: string)
+    applePassword = value
+  action editAppleCode(value: string)
+    appleCode = value
+  action helperOpDone
+    match helperOp
+      case some(result)
+        if not result.ok and result.error != ""
+          helperActionError = result.error
+        else
+          helperActionError = ""
+      case none
+        helperActionError = ""
+  action iosArtifactResolved
+    match iosLookup
+      case some(result)
+        if result.url != ""
+          helperActionError = ""
+          send helperOp = desktopHelperAction(op="install-remote", slug=app.slug, appName=app.name, buildNumber=(result.buildNumber > 0 ? result.buildNumber : app.iosBuildNumber), artifactUrl=result.url, metadataUrl=metadataUrl, udid=desktopSelectedUdid)
+        else
+          helperActionError = result.error != "" ? result.error : t("desktopIos.appleRetry")
+      case none
+        helperActionError = t("desktopIos.appleRetry")
   action runDesktopOp(op: string)
-    if not pending(desktopOp)
-      send desktopOp = desktopIosAction(op, app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, desktopIos.selectedUdid)
+    if not desktopPending
+      helperActionError = ""
+      if platform == "macos"
+        send desktopOp = desktopIosAction(op, app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, desktopSelectedUdid)
+      else if isHelperDesktop
+        if op == "install-remote" and app.iosArtifactUrl == ""
+          send iosLookup = resolveDownloadLink(app.slug, "ios", "")
+        else
+          send helperOp = desktopHelperAction(op=op, slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, artifactUrl=app.iosArtifactUrl, metadataUrl=metadataUrl, udid=desktopSelectedUdid)
+  action submitAppleCredentials
+    if isHelperDesktop and not desktopPending and appleEmail.trim() != "" and applePassword != ""
+      helperActionError = ""
+      send helperOp = desktopHelperAction(op="submit-credentials", slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl, udid=desktopSelectedUdid, email=appleEmail.trim(), password=applePassword)
+      applePassword = ""
+  action submitAppleCode
+    if isHelperDesktop and not desktopPending and appleCode.trim() != ""
+      helperActionError = ""
+      send helperOp = desktopHelperAction(op="submit-code", slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl, udid=desktopSelectedUdid, code=appleCode.trim())
+      appleCode = ""
+  action cancelAppleAuth
+    applePassword = ""
+    appleCode = ""
+    if isHelperDesktop and not pending(helperOp)
+      send helperOp = desktopHelperAction(op="cancel", slug=app.slug, metadataUrl=metadataUrl)
   action selectDevice(udid: string)
-    if udid != "" and not pending(desktopOp)
-      send desktopOp = desktopIosAction("select-device", app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, udid)
+    if udid != "" and not desktopPending
+      if platform == "macos"
+        send desktopOp = desktopIosAction("select-device", app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, udid)
+      else if isHelperDesktop
+        send helperOp = desktopHelperAction(op="select-device", slug=app.slug, metadataUrl=metadataUrl, udid=udid)
   view
     column gap=16
       column class=Panel padding=20 gap=16
@@ -950,7 +1027,7 @@ component AppDetailView
               image "symbol:messages"
               text t("appDetail.chat")
 
-      if platform == "macos" and desktopIos.supported and (iosReady or iosBuilding)
+      if isDesktop and desktopSupported and (iosReady or iosBuilding)
         column class=Panel padding=20 gap=14 testId="desktop-ios-installer"
           row gap=10 align-items="center"
             image "/assets/ios.png" width="1.35rem" height="1.35rem"
@@ -967,38 +1044,67 @@ component AppDetailView
             column gap=8 padding-top=10 border-top="1px solid -exact-separator"
               row gap=10 align-items="center"
                 text t("desktopIos.deviceLabel") font="-exact-subheadline" font-weight=600 flex=1
-                if desktopIos.devices.length > 1
-                  select value=desktopIos.selectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
+                if platform == "macos" and desktopIos.devices.length > 1
+                  select value=desktopSelectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
                     for dev in desktopIos.devices key=dev.udid
                       option `${dev.name} (${dev.transport == "usb" ? "USB" : "Wi-Fi"})` value=dev.udid
+                else if isHelperDesktop and desktopHelper.devices.length > 1
+                  select value=desktopSelectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
+                    for dev in desktopHelper.devices key=dev.udid
+                      option `${dev.name} (${dev.transport == "usb" ? "USB" : "Wi-Fi"})` value=dev.udid
                 else if hasPhone
-                  text `${desktopIos.selectedName} · ${desktopIos.selectedTransport == "usb" ? "USB" : "Wi-Fi"}` font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-device-name"
-                button press=runDesktopOp("refresh-devices") disabled=desktopIos.scanning buttonStyle="bordered" testId="desktop-ios-refresh"
-                  text (desktopIos.scanning ? t("desktopIos.scanning") : t("desktopIos.refresh"))
-              if not hasPhone and not desktopIos.scanning
+                  text `${desktopSelectedName} · ${desktopSelectedTransport == "usb" ? "USB" : "Wi-Fi"}` font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-device-name"
+                button press=runDesktopOp("refresh-devices") disabled=desktopScanning buttonStyle="bordered" testId="desktop-ios-refresh"
+                  text (desktopScanning ? t("desktopIos.scanning") : t("desktopIos.refresh"))
+              if not hasPhone and not desktopScanning
                 text t("desktopIos.noDevice") class=Muted font="-exact-footnote"
 
-            // Row 2: Apple Account (sign in once, persisted on this Mac)
+            // Row 2: Apple Account (sign in once, persisted on this computer)
             column gap=8 padding-top=10 border-top="1px solid -exact-separator"
               row gap=10 align-items="center"
                 text t("desktopIos.appleLabel") font="-exact-subheadline" font-weight=600 flex=1
-                if desktopIos.appleSignedIn
+                if desktopAppleSignedIn
                   text t("desktopIos.appleSignedIn") font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-apple-ready"
                   button press=runDesktopOp("sign-out") disabled=desktopBusy buttonStyle="bordered" testId="desktop-ios-sign-out"
                     text t("desktopIos.appleSignOut")
                 else if metadataUrl == "" and not pending(sandboxPrep)
                   button press=prepareSandbox buttonStyle="bordered" testId="desktop-ios-retry-sandbox"
                     text t("desktopIos.appleRetry")
-                else
+                else if desktopAuthStage == ""
                   button press=runDesktopOp("authorize") disabled=(not hasPhone or metadataUrl == "" or pending(sandboxPrep)) buttonStyle="filled" testId="desktop-ios-sign-in"
                     text (pending(sandboxPrep) ? t("desktopIos.applePreparing") : t("desktopIos.appleSignIn"))
-              if not desktopIos.appleSignedIn
+              if not desktopAppleSignedIn and desktopAuthStage == ""
                 text t("desktopIos.appleDesc") class=Muted font="-exact-footnote"
+
+              if isHelperDesktop and desktopAuthStage == "credentials"
+                column gap=8 padding=12 border-radius=12 background-color="-exact-fill" testId="desktop-ios-credentials-form"
+                  if desktopAuthPrompt != ""
+                    text desktopAuthPrompt class=Muted font="-exact-footnote"
+                  input id="desktop-apple-email" value=appleEmail input=editAppleEmail placeholder=t("desktopIos.appleEmail") aria-label=t("desktopIos.appleEmail") testId="desktop-apple-email"
+                  input id="desktop-apple-password" type="password" value=applePassword input=editApplePassword submit=submitAppleCredentials placeholder=t("desktopIos.applePassword") aria-label=t("desktopIos.applePassword") testId="desktop-apple-password"
+                  row gap=8
+                    button press=submitAppleCredentials disabled=(desktopPending or appleEmail.trim() == "" or applePassword == "") buttonStyle="filled" testId="desktop-apple-submit"
+                      text t("desktopIos.appleSignIn")
+                    button press=cancelAppleAuth buttonStyle="bordered" testId="desktop-apple-cancel"
+                      text t("desktopIos.cancel")
+
+              if isHelperDesktop and desktopAuthStage == "two-factor"
+                column gap=8 padding=12 border-radius=12 background-color="-exact-fill" testId="desktop-ios-2fa-form"
+                  if desktopAuthPrompt != ""
+                    text desktopAuthPrompt class=Muted font="-exact-footnote"
+                  input id="desktop-apple-code" value=appleCode input=editAppleCode submit=submitAppleCode maxlength=6 placeholder=t("desktopIos.codePlaceholder") aria-label=t("desktopIos.codePlaceholder") testId="desktop-apple-code"
+                  row gap=8
+                    button press=submitAppleCode disabled=(desktopPending or appleCode.trim() == "") buttonStyle="filled" testId="desktop-apple-verify"
+                      text t("desktopIos.verifyCode")
+                    button press=runDesktopOp("resend-sms") disabled=desktopPending buttonStyle="bordered" testId="desktop-apple-sms"
+                      text t("desktopIos.sendSms")
+                    button press=cancelAppleAuth buttonStyle="bordered" testId="desktop-apple-2fa-cancel"
+                      text t("desktopIos.cancel")
 
             // Row 3: 1-Click Install / Progress / Done
             column gap=10 padding-top=10 border-top="1px solid -exact-separator"
               if desktopBusy
-                text (desktopIos.signing == "downloading" ? t("desktopIos.phaseDownloading", name=app.name, percent=desktopIos.downloadPercent) : desktopIos.signing == "provisioning-device" ? t("desktopIos.phaseProvisioning") : desktopIos.signing == "signing" ? t("desktopIos.phaseSigning", name=app.name) : (desktopIos.signing == "signed" or desktopIos.signing == "install-connecting") ? t("desktopIos.phaseConnecting") : t("desktopIos.phaseInstalling", name=app.name, percent=desktopIos.installPercent))
+                text (desktopSigning == "downloading" ? t("desktopIos.phaseDownloading", name=app.name, percent=desktopDownloadPercent) : desktopSigning == "provisioning-device" ? t("desktopIos.phaseProvisioning") : desktopSigning == "signing" ? t("desktopIos.phaseSigning", name=app.name) : (desktopSigning == "signed" or desktopSigning == "install-connecting") ? t("desktopIos.phaseConnecting") : desktopSigning == "installing" ? t("desktopIos.phaseInstalling", name=app.name, percent=desktopInstallPercent) : t("desktopIos.applePreparing"))
                   font="-exact-subheadline" font-weight=600 role="status" testId="desktop-ios-progress"
                 column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
                   column width=`${desktopProgress}%` height="100%" background-color="AccentColor"
@@ -1008,15 +1114,15 @@ component AppDetailView
                     image "symbol:checkmark" width="0.75rem" height="0.75rem" color="AccentColorText"
                   text t("desktopIos.installedTitle", name=app.name) font="-exact-subheadline" font-weight=600
                 text t("desktopIos.trustNote") class=Muted font="-exact-footnote"
-                button press=runDesktopOp("install-remote") disabled=(not hasPhone or metadataUrl == "" or pending(desktopOp)) buttonStyle="bordered" testId="desktop-ios-reinstall"
-                  text t("desktopIos.reinstallOn", name=app.name, device=desktopIos.selectedName)
-              else if hasPhone and desktopIos.appleSignedIn
-                button press=runDesktopOp("install-remote") disabled=(metadataUrl == "" or pending(desktopOp)) buttonStyle="filled" width="100%" min-height=44 testId="desktop-ios-install-btn"
-                  text (desktopIos.updateAvailable ? t("desktopIos.updateOn", name=app.name, device=desktopIos.selectedName) : desktopIos.installed ? t("desktopIos.reinstallOn", name=app.name, device=desktopIos.selectedName) : t("desktopIos.installOn", name=app.name, device=desktopIos.selectedName))
-                if desktopIos.updateAvailable and app.iosBuildNumber > 0
+                button press=runDesktopOp("install-remote") disabled=(not hasPhone or metadataUrl == "" or desktopPending) buttonStyle="bordered" testId="desktop-ios-reinstall"
+                  text t("desktopIos.reinstallOn", name=app.name, device=desktopSelectedName)
+              else if hasPhone and desktopAppleSignedIn
+                button press=runDesktopOp("install-remote") disabled=(metadataUrl == "" or desktopPending) buttonStyle="filled" width="100%" min-height=44 testId="desktop-ios-install-btn"
+                  text (desktopUpdateAvailable ? t("desktopIos.updateOn", name=app.name, device=desktopSelectedName) : desktopInstalled ? t("desktopIos.reinstallOn", name=app.name, device=desktopSelectedName) : t("desktopIos.installOn", name=app.name, device=desktopSelectedName))
+                if desktopUpdateAvailable and app.iosBuildNumber > 0
                   text t("appDetail.updateAvailable", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
-                else if desktopIos.installed and desktopIos.installedBuild > 0
-                  text t("appDetail.installedVersion", build=desktopIos.installedBuild) class=Muted font="-exact-footnote"
+                else if desktopInstalled and desktopInstalledBuild > 0
+                  text t("appDetail.installedVersion", build=desktopInstalledBuild) class=Muted font="-exact-footnote"
 
             if desktopError != ""
               text desktopError color="-exact-system-red" font="-exact-footnote" role="alert" testId="desktop-ios-error"
@@ -1042,7 +1148,7 @@ component AppDetailView
           if apkError != "" and apkHref == ""
             text apkError class=Muted font="-exact-footnote"
 
-      if platform != "macos" and (iosReady or iosBuilding)
+      if not isDesktop and (iosReady or iosBuilding)
         column class=Panel padding=20 gap=10 testId="web-ios-card"
           row gap=12 align-items="center"
             image "/assets/ios.png" width="1.35rem" height="1.35rem"

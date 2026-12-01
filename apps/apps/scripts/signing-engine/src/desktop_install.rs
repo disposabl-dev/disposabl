@@ -31,49 +31,70 @@ impl DesktopInstall {
 }
 
 pub async fn list_devices() -> Vec<ConnectedDevice> {
-    let mut found: BTreeMap<String, ConnectedDevice> = BTreeMap::new();
+    probe_devices().await.0
+}
 
-    // 1. Cross-platform usbmuxd discovery (USB + Finder Wi-Fi Sync, zero Xcode dependency).
-    if let Ok(Ok(mut mux)) =
-        tokio::time::timeout(Duration::from_secs(4), UsbmuxdConnection::default()).await
-        && let Ok(Ok(raw_devices)) =
-            tokio::time::timeout(Duration::from_secs(4), mux.get_devices()).await
-    {
-        let mut best: BTreeMap<String, UsbmuxdDevice> = BTreeMap::new();
-        for dev in raw_devices {
-            match best.get(&dev.udid) {
-                Some(existing) if matches!(existing.connection_type, Connection::Usb) => {}
-                _ => {
-                    best.insert(dev.udid.clone(), dev);
+pub async fn probe_devices() -> (Vec<ConnectedDevice>, Option<String>) {
+    let mut found: BTreeMap<String, ConnectedDevice> = BTreeMap::new();
+    let mut mux_hint: Option<String> = None;
+
+    // 1. Cross-platform usbmuxd discovery (USB + Wi-Fi Sync, zero Xcode dependency).
+    match tokio::time::timeout(Duration::from_secs(4), UsbmuxdConnection::default()).await {
+        Ok(Ok(mut mux)) => {
+            if let Ok(Ok(raw_devices)) =
+                tokio::time::timeout(Duration::from_secs(4), mux.get_devices()).await
+            {
+                let mut best: BTreeMap<String, UsbmuxdDevice> = BTreeMap::new();
+                for dev in raw_devices {
+                    match best.get(&dev.udid) {
+                        Some(existing) if matches!(existing.connection_type, Connection::Usb) => {}
+                        _ => {
+                            best.insert(dev.udid.clone(), dev);
+                        }
+                    }
+                }
+                let addr = UsbmuxdAddr::default();
+                for (udid, dev) in best {
+                    let transport = match dev.connection_type {
+                        Connection::Usb => "usb",
+                        Connection::Network(_) => "wifi",
+                        Connection::Unknown(_) => "unknown",
+                    };
+                    let provider = dev.to_provider(addr.clone(), "Disposabl");
+                    let name = tokio::time::timeout(Duration::from_secs(3), async {
+                        let mut lockdown = LockdownClient::connect(&provider).await.ok()?;
+                        let val = lockdown.get_value(Some("DeviceName"), None).await.ok()?;
+                        val.as_string().map(str::to_owned)
+                    })
+                    .await
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "iPhone".to_owned());
+
+                    found.insert(
+                        udid.clone(),
+                        ConnectedDevice {
+                            udid,
+                            name,
+                            transport: transport.to_owned(),
+                        },
+                    );
                 }
             }
         }
-        let addr = UsbmuxdAddr::default();
-        for (udid, dev) in best {
-            let transport = match dev.connection_type {
-                Connection::Usb => "usb",
-                Connection::Network(_) => "wifi",
-                Connection::Unknown(_) => "unknown",
-            };
-            let provider = dev.to_provider(addr.clone(), "Disposabl");
-            let name = tokio::time::timeout(Duration::from_secs(3), async {
-                let mut lockdown = LockdownClient::connect(&provider).await.ok()?;
-                let val = lockdown.get_value(Some("DeviceName"), None).await.ok()?;
-                val.as_string().map(str::to_owned)
-            })
-            .await
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| "iPhone".to_owned());
-
-            found.insert(
-                udid.clone(),
-                ConnectedDevice {
-                    udid,
-                    name,
-                    transport: transport.to_owned(),
-                },
-            );
+        _ => {
+            #[cfg(target_os = "linux")]
+            {
+                mux_hint = Some(
+                    "usbmuxd is not running. Install it with: sudo apt install usbmuxd (then plug in your iPhone and tap Trust).".to_owned(),
+                );
+            }
+            #[cfg(target_os = "windows")]
+            {
+                mux_hint = Some(
+                    "Apple Mobile Device Service not found. Install Apple Devices from the Microsoft Store (or iTunes), then plug in your iPhone and tap Trust.".to_owned(),
+                );
+            }
         }
     }
 
@@ -83,7 +104,11 @@ pub async fn list_devices() -> Vec<ConnectedDevice> {
         found.entry(dev.udid.clone()).or_insert(dev);
     }
 
-    found.into_values().collect()
+    let devices: Vec<ConnectedDevice> = found.into_values().collect();
+    if !devices.is_empty() {
+        mux_hint = None;
+    }
+    (devices, mux_hint)
 }
 
 #[cfg(target_os = "macos")]

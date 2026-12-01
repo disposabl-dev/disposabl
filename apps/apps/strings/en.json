@@ -180,5 +180,11 @@
   "desktopIos.phaseConnecting": "Connecting to iPhone…",
   "desktopIos.phaseInstalling": "Installing {name}… {percent}%",
   "desktopIos.installedTitle": "{name} is installed on your iPhone",
-  "desktopIos.trustNote": "First time opening? Trust your Apple Account on your iPhone in Settings → General → VPN & Device Management."
+  "desktopIos.trustNote": "First time opening? Trust your Apple Account on your iPhone in Settings → General → VPN & Device Management.",
+  "desktopIos.appleEmail": "Apple Account email",
+  "desktopIos.applePassword": "Password",
+  "desktopIos.codePlaceholder": "6-digit verification code",
+  "desktopIos.verifyCode": "Verify",
+  "desktopIos.sendSms": "Send SMS instead",
+  "desktopIos.cancel": "Cancel"
 }
