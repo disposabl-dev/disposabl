@@ -149,7 +149,16 @@ PY
           echo "APK signing key mismatch. Expected $expected. Found ${actual:-no certificate}." >&2; exit 1;
         } ;;
       ios)
-        bun exact.mjs ios --device --release --unsigned --archive "$out/app.ipa" --json > "$out/build.json"
+        ios_extra=()
+        if [[ -f modules/apple/InstallPairing.swift ]]; then
+          ios_extra+=(--extensions none)
+          if [[ ! -d modules/apple/PairingEngine.xcframework && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+            gh release download pairing-engine-v1 -p PairingEngine.xcframework.tar.gz -D "$RUNNER_TEMP" -R "$GITHUB_REPOSITORY" --clobber
+            tar -xzf "$RUNNER_TEMP/PairingEngine.xcframework.tar.gz" -C modules/apple
+            rm -f "$RUNNER_TEMP/PairingEngine.xcframework.tar.gz"
+          fi
+        fi
+        bun exact.mjs ios --device --release --unsigned --archive "$out/app.ipa" --json "${ios_extra[@]}" > "$out/build.json"
         if [[ -f modules/apple/InstallPairing.swift ]]; then
           python3 - "$out/app.ipa" <<'PY'
 import plistlib, re, sys, zipfile
