@@ -1,12 +1,16 @@
 #!/usr/bin/env bash
-# Builds and publishes the compact Exact R2 repack kit + Universal SuperBases (iOS, macOS, Android)
-# to Cloudflare R2 so per-app GitHub Actions runs complete in <60s with zero Rust/Swift/Gradle.
-# Usage: bash .github/ci/r2-publish.sh <common|ios|macos|android>
+# Builds and publishes the compact Exact R2 repack kit + Universal SuperBases (iOS, macOS, Android, Linux, Windows)
+# to Cloudflare R2 under versioned paths (strictly retaining 2 versions per platform).
+# Usage: bash .github/ci/r2-publish.sh <common|ios|macos|android|linux|windows>
 set -euo pipefail
 
-PART=${1:?Expected common|ios|macos|android}
+PART=${1:?Expected common|ios|macos|android|linux|windows}
 : "${EXACT:?}" "${EXACT_REF:?}" "${R2_ACCESS_KEY_ID:?}" "${R2_SECRET_ACCESS_KEY:?}" "${R2_ENDPOINT:?}" "${R2_BUCKET:?}"
 R2_PREFIX=${R2_PREFIX:-v2}
+R2_KEEP_VERSIONS=${R2_KEEP_VERSIONS:-2}
+SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+VERSION="$(date -u +%Y%m%d%H%M%S)-${EXACT_REF:0:10}"
+VERSION_PREFIX="versions/${PART}/${VERSION}"
 
 r2_upload() {
   local src=$1 dst=$2
@@ -17,6 +21,14 @@ r2_upload() {
   RCLONE_CONFIG_R2_ENDPOINT="$R2_ENDPOINT" \
   RCLONE_CONFIG_R2_NO_CHECK_BUCKET=true \
   rclone copyto --s3-disable-checksum --s3-upload-cutoff 200M "$src" "r2:${R2_BUCKET}/${R2_PREFIX}/${dst}"
+}
+
+r2_publish_pointer_and_prune() {
+  local ptr="$WORK/current-${PART}.json"
+  jq -n --arg slot "$PART" --arg ver "$VERSION" --arg ref "$EXACT_REF" --arg prefix "$VERSION_PREFIX" \
+    '{slot: $slot, version: $ver, ref: $ref, prefix: $prefix}' > "$ptr"
+  r2_upload "$ptr" "current/${PART}.json"
+  bash "$SCRIPT_DIR/r2-prune.sh" slot "$PART" "$R2_KEEP_VERSIONS"
 }
 
 make_superbase_app() {
@@ -164,7 +176,7 @@ CODESIGN
       chmod +x "$STAGE/apple/bin/codesign"
     fi
     (cd "$STAGE" && tar -cf - . | zstd -T0 -3 -o "$WORK/repack-kit-common.tar.zst")
-    r2_upload "$WORK/repack-kit-common.tar.zst" "repack-kit-common.tar.zst"
+    r2_upload "$WORK/repack-kit-common.tar.zst" "${VERSION_PREFIX}/repack-kit-common.tar.zst"
 
     # Pack prebuilt web/wasm tools (already restored by setup.sh web, or build via tools.mjs keep)
     [[ -d "$HOME/.cache/exact/tools" ]] || (cd "$EXACT" && bun scripts/tools.mjs keep)
@@ -172,7 +184,8 @@ CODESIGN
     [[ -d "$HOME/.cache/exact/tools" ]] && cp -a "$HOME/.cache/exact/tools" "$WORK/web-tools/tools"
     [[ -d "$HOME/.cache/exact/binaryen" ]] && cp -a "$HOME/.cache/exact/binaryen" "$WORK/web-tools/binaryen"
     (cd "$WORK/web-tools" && tar -cf - . | zstd -T0 -3 -o "$WORK/web-tools.tar.zst")
-    r2_upload "$WORK/web-tools.tar.zst" "web-tools.tar.zst" ;;
+    r2_upload "$WORK/web-tools.tar.zst" "${VERSION_PREFIX}/web-tools.tar.zst"
+    r2_publish_pointer_and_prune ;;
 
   ios)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -199,8 +212,9 @@ PY
     cd "$WORK/template-base"
     EXACT_SUPERBASE_BUILD=1 EXACT_SUPERBASE_ALL_EXTS=1 EXACT_EXPERIMENTAL=1 EXACT_UPDATE_TRUST=production EXACT_UPDATE_GENESIS=1 \
       bun exact.mjs ios --device --release --unsigned --archive "$WORK/ios-repack-base.ipa" --json > "$WORK/ios.json"
-    r2_upload "$WORK/ios-repack-base.ipa" "bases/ios-repack-base.ipa"
-    r2_upload "$WORK/template-base/base-extensions.json" "bases/ios-base-extensions.json" ;;
+    r2_upload "$WORK/ios-repack-base.ipa" "${VERSION_PREFIX}/ios-repack-base.ipa"
+    r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/ios-base-extensions.json"
+    r2_publish_pointer_and_prune ;;
 
   macos)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -233,8 +247,9 @@ PY
       bun exact.mjs mac --release --json > "$WORK/mac.json"
     cp -a "$(jq -er '.path' "$WORK/mac.json")" "$WORK/TemplateBase.app"
     (cd "$WORK" && tar -cf - TemplateBase.app | zstd -T0 -3 -o "$WORK/macos-repack-base.tar.zst")
-    r2_upload "$WORK/macos-repack-base.tar.zst" "bases/macos-repack-base.tar.zst"
-    r2_upload "$WORK/template-base/base-extensions.json" "bases/macos-base-extensions.json" ;;
+    r2_upload "$WORK/macos-repack-base.tar.zst" "${VERSION_PREFIX}/macos-repack-base.tar.zst"
+    r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/macos-base-extensions.json"
+    r2_publish_pointer_and_prune ;;
 
   android)
     make_superbase_app "$WORK/template-base" android
@@ -247,9 +262,10 @@ PY
     cp "$(jq -er '.path' "$WORK/android.json")" "$WORK/android-repack-base.apk"
     MERGED=$(find "${CARGO_TARGET_DIR:-$EXACT/target}" -name "AndroidManifest.xml" -path "*merged_manifest*release*processReleaseMainManifest*" 2>/dev/null | head -n 1)
     cp "$MERGED" "$WORK/base-AndroidManifest.xml"
-    r2_upload "$WORK/android-repack-base.apk" "bases/android-repack-base.apk"
-    r2_upload "$WORK/base-AndroidManifest.xml" "bases/base-AndroidManifest.xml"
-    r2_upload "$WORK/template-base/base-extensions.json" "bases/android-base-extensions.json" ;;
+    r2_upload "$WORK/android-repack-base.apk" "${VERSION_PREFIX}/android-repack-base.apk"
+    r2_upload "$WORK/base-AndroidManifest.xml" "${VERSION_PREFIX}/base-AndroidManifest.xml"
+    r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/android-base-extensions.json"
+    r2_publish_pointer_and_prune ;;
 
   linux|windows)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -456,7 +472,8 @@ PY
       cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/$BIN_NAME" "$OUT_DIR/$BIN_NAME"
       chmod +x "$OUT_DIR/$BIN_NAME"
       (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/linux-repack-base.tar.zst")
-      r2_upload "$WORK/linux-repack-base.tar.zst" "bases/linux-repack-base.tar.zst"
+      r2_upload "$WORK/linux-repack-base.tar.zst" "${VERSION_PREFIX}/linux-repack-base.tar.zst"
+      r2_publish_pointer_and_prune
     else
       cp "${CARGO_TARGET_DIR:-$SB_DIR/target}/$TARGET/release/${BIN_NAME}.exe" "$OUT_DIR/${BIN_NAME}.exe"
       mkdir -p "$OUT_DIR/redist"
@@ -464,7 +481,8 @@ PY
       [[ -n "$crt_dir" ]] || { echo "Missing VC++ x64 redistributable DLLs" >&2; exit 1; }
       cp "$crt_dir"/*.dll "$OUT_DIR/redist/"
       (cd "$WORK" && tar -cf - "${PART}-repack-base" | zstd -T0 -3 -o "$WORK/windows-repack-base.tar.zst")
-      r2_upload "$WORK/windows-repack-base.tar.zst" "bases/windows-repack-base.tar.zst"
+      r2_upload "$WORK/windows-repack-base.tar.zst" "${VERSION_PREFIX}/windows-repack-base.tar.zst"
+      r2_publish_pointer_and_prune
     fi ;;
   *)
     echo "Unknown part: $PART" >&2; exit 2 ;;
