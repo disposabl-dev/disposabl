@@ -109,6 +109,18 @@ fi
 
 for pid in "${pids[@]}"; do wait "$pid"; done
 
+# Unify the SDK realpath with setup.sh ($HOME/work/_temp/exact-sdk) so generated
+# .exact/shells/Cargo.toml paths are byte-identical between fast OTA plans and fallback builds.
+EXACT_CANONICAL="$HOME/work/_temp/exact-sdk"
+if [[ -d "$KIT_DIR/sdk" && ! -L "$KIT_DIR/sdk" && ! -d "$EXACT_CANONICAL/.git" ]]; then
+  mkdir -p "$HOME/work/_temp"
+  rm -rf "$EXACT_CANONICAL"
+  mv "$KIT_DIR/sdk" "$EXACT_CANONICAL"
+  ln -sfn "$EXACT_CANONICAL" "$KIT_DIR/sdk"
+fi
+EXACT_EXPORT="$KIT_DIR/sdk"
+[[ -d "$EXACT_CANONICAL" && ! -d "$EXACT_CANONICAL/.git" ]] && EXACT_EXPORT="$EXACT_CANONICAL"
+
 # Enable multi-touch on web pointer controls (allow secondary touch fingers on sibling buttons/pads)
 python3 - "$KIT_DIR/sdk/host/web-js/pointer.js" "$KIT_DIR/sdk/host/web/input-glue.js" <<'PY'
 from pathlib import Path
@@ -247,7 +259,7 @@ fi
 # Export for GitHub Actions and/or eval in shell
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   {
-    echo "EXACT=$KIT_DIR/sdk"
+    echo "EXACT=$EXACT_EXPORT"
     echo "EXACT_REF=$EXACT_REF"
     echo "EXACT_R2_KIT=$KIT_DIR"
     echo "EXACT_BAKE_TOOL=$KIT_DIR/tools/exact-js-bake"
@@ -269,7 +281,7 @@ if [[ -n "${GITHUB_PATH:-}" ]]; then
 fi
 
 cat > "$KIT_DIR/env.sh" <<EOF
-export EXACT="$KIT_DIR/sdk"
+export EXACT="$EXACT_EXPORT"
 export EXACT_REF="$EXACT_REF"
 export EXACT_R2_KIT="$KIT_DIR"
 export EXACT_BAKE_TOOL="$KIT_DIR/tools/exact-js-bake"

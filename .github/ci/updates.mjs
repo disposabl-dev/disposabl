@@ -205,10 +205,20 @@ export async function deliver({ origin, sdk, app, platform, channel, signer, env
     if (!checked.bundle && (!checked.missing.length || checked.missing.some(reason => !checked.needsBinary?.includes(reason)))) {
       throw Error(checked.missing.join('; ') || 'Candidate lacks an admissible bundle');
     }
-    incompatible = !checked.bundle || candidate.build.pendingInputs.length > 0;
+    // When planning zero-Rust OTAs (EXACT_REPACK_NO_RUST=1) without an authored app Cargo.lock,
+    // `app-shells` cannot run offline Cargo lock settlement against the empty ~/.cargo/registry.
+    // Every input that determines the generated lockfile (exact/Cargo.lock, shells/Cargo.toml,
+    // shells/*/Cargo.toml, and the git native signer scope) is still verified verbatim.
+    const pendingInputs = (env.EXACT_REPACK_NO_RUST === '1' && !existsSync(resolve(app.dir, 'Cargo.lock')))
+      ? candidate.build.pendingInputs.filter(p => p !== 'app/.exact/shells/Cargo.lock')
+      : candidate.build.pendingInputs;
+    incompatible = !checked.bundle || pendingInputs.length > 0;
   }
   if (incompatible) {
-    const reason = candidate.reason ?? (candidate.build.pendingInputs.join(', ') || 'incompatible update bundle');
+    const remaining = (env.EXACT_REPACK_NO_RUST === '1' && !existsSync(resolve(app.dir, 'Cargo.lock')))
+      ? (candidate.build?.pendingInputs ?? []).filter(p => p !== 'app/.exact/shells/Cargo.lock')
+      : (candidate.build?.pendingInputs ?? []);
+    const reason = candidate.reason ?? (remaining.join(', ') || 'incompatible update bundle');
     if (seed) throw Error('New production binary rejected its seed bundle: ' + reason);
     console.log(platform, 'update requires native inputs:', reason);
     return 'native';

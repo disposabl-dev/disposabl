@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { downloadCachedReleaseAsset, downloadCustomWindowsBase, windowsHelperTag } from './windows-custom-base.mjs';
 
 class RepackRefused extends Error {
   constructor(why) {
@@ -87,6 +88,8 @@ async function main() {
     if (b.status !== 0) throw new Error(`exact-js-bake failed:\n${b.stderr}\n${b.stdout}`);
     mark('bake');
 
+    let selectedBaseExe = baseExe;
+    let customBaseUsed = null;
     const packagesRs = existsSync(resolve(bakeOut, 'packages.rs')) ? readFileSync(resolve(bakeOut, 'packages.rs'), 'utf8') : '';
     const hatchesRs = existsSync(resolve(bakeOut, 'hatches.rs')) ? readFileSync(resolve(bakeOut, 'hatches.rs'), 'utf8') : '';
     const moduleRs = existsSync(resolve(bakeOut, 'module.rs')) ? readFileSync(resolve(bakeOut, 'module.rs'), 'utf8') : '';
@@ -100,7 +103,17 @@ async function main() {
       const needed = [...packagesRs.matchAll(/Entry::of::<[^>]+>\("([^"]+)"\)/g)].map(m => m[1]);
       const unsupported = needed.filter(ext => !baseExts.has(ext));
       if (needed.length === 0 || unsupported.length > 0) {
-        refuse(`native Windows @exact/* packages (${(unsupported.length ? unsupported : ['unknown']).join(', ')}) are not in the universal base; falling back to full Cargo build`);
+        const customBasePath = resolve(work, 'CustomBase-windows.exe');
+        const custom = unsupported.length > 0
+          ? downloadCustomWindowsBase(app.dir, process.env.EXACT_REF, customBasePath)
+          : null;
+        if (custom && unsupported.every((ext) => custom.extensions.includes(ext))) {
+          selectedBaseExe = customBasePath;
+          customBaseUsed = custom.tag;
+          mark('customBase');
+        } else {
+          refuse(`native Windows @exact/* packages (${(unsupported.length ? unsupported : ['unknown']).join(', ')}) are not in the universal base; falling back to full Cargo build`);
+        }
       }
     }
     if (hatchesRs && !hatchesRs.includes('None')) refuse('custom Windows hatches require a full build');
@@ -138,8 +151,18 @@ async function main() {
     mkdirSync(distDir, { recursive: true });
     const exeName = String(app.displayName || app.id).replace(/[^a-zA-Z0-9._ -]+/g, '').trim() || 'App';
     const stagedExe = resolve(distDir, `${exeName}.exe`);
-    appendPayload(baseExe, stagedExe, { plan, compat: compatBytes, hbc, meta });
+    appendPayload(selectedBaseExe, stagedExe, { plan, compat: compatBytes, hbc, meta });
     mark('append');
+
+    // Bundle cached disposabl-ios-helper.exe when the app ships the desktop iPhone signing helper.
+    const helperTag = windowsHelperTag(app.dir);
+    if (helperTag) {
+      const stagedHelper = resolve(distDir, 'disposabl-ios-helper.exe');
+      if (!downloadCachedReleaseAsset(helperTag, stagedHelper)) {
+        refuse(`cached Windows helper ${helperTag} not found; falling back to full build`);
+      }
+      mark('helper');
+    }
 
     // Verify PE signature + trailer integrity
     const outBytes = readFileSync(stagedExe);
@@ -169,7 +192,7 @@ async function main() {
     if (zipped.status !== 0) throw new Error(`zip failed: ${zipped.stderr}`);
     mark('zip');
 
-    console.log(`windows repack: ${outArchive} (id=${app.id}, exe=${exeName}.exe, ${Object.entries(times).map(([k, v]) => `${k}=${v}s`).join(', ')})`);
+    console.log(`windows repack: ${outArchive} (id=${app.id}, exe=${exeName}.exe${customBaseUsed ? `, customBase=${customBaseUsed}` : ''}, ${Object.entries(times).map(([k, v]) => `${k}=${v}s`).join(', ')})`);
   } finally {
     rmSync(work, { recursive: true, force: true });
   }

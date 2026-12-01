@@ -102,7 +102,7 @@ async function main() {
             copyFileSync(resolve(dlDir, helperTag), stagedHelper);
             chmodSync(stagedHelper, 0o755);
             restored = true;
-            console.log(`Restored cached Linux helper ${helperTag}`);
+            console.error(`Restored cached Linux helper ${helperTag}`);
           }
         } finally {
           rmSync(dlDir, { recursive: true, force: true });
@@ -115,7 +115,7 @@ async function main() {
         const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', target, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
           cwd: app.dir,
           env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
-          stdio: 'inherit',
+          stdio: ['ignore', 'pipe', 'inherit'],
         });
         if (built.status !== 0) throw new Error('Building disposabl-ios-helper for Linux failed');
         const helperBin = resolve(helperTargetDir, target, 'release', 'disposabl-ios-helper');

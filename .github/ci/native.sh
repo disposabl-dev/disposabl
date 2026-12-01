@@ -41,7 +41,7 @@ case "$phase" in
       macos) target=aarch64-apple-darwin ;;
       linux)
         sudo apt-get -qq update
-        sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
+        sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends \
           pkg-config clang libudev-dev libinput-dev libdrm-dev libgbm-dev \
           libxkbcommon-dev libfontconfig1-dev libfreetype-dev libwayland-dev >/dev/null
         target=x86_64-unknown-linux-gnu ;;

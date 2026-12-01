@@ -11,6 +11,7 @@ import { createHash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
+import { buildAndUploadCustomWindowsBase, downloadCachedReleaseAsset, windowsHelperTag } from './windows-custom-base.mjs';
 
 const EXACT = process.env.EXACT;
 if (!EXACT) throw new Error('Set EXACT to the Exact SDK checkout');
@@ -93,40 +94,14 @@ async function main() {
     writeAtomic(resolve(distDir, 'compat.json'), JSON.stringify(build.compat, null, 2) + '\n');
     writePackagedReceipt(app, build, distDir, runtime);
 
-    const helperSrc = resolve(app.dir, 'scripts/signing-engine/src/bin/disposabl-ios-helper.rs');
-    if (existsSync(helperSrc)) {
+    const helperTag = windowsHelperTag(app.dir);
+    if (helperTag) {
       const engineDir = resolve(app.dir, 'scripts/signing-engine');
-      const hash = createHash('sha256');
-      const walkHash = (dir) => {
-        for (const entry of readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-          const full = resolve(dir, entry.name);
-          if (entry.isDirectory()) walkHash(full);
-          else if (entry.name.endsWith('.rs')) {
-            hash.update(full.slice(engineDir.length));
-            hash.update(readFileSync(full));
-          }
-        }
-      };
-      for (const f of ['Cargo.toml', 'Cargo.lock']) {
-        const p = resolve(engineDir, f);
-        if (existsSync(p)) { hash.update(f); hash.update(readFileSync(p)); }
-      }
-      walkHash(resolve(engineDir, 'src'));
-      const helperTag = `disposabl-ios-helper-windows-x64-${hash.digest('hex').slice(0, 12)}.exe`;
       const stagedHelper = resolve(distDir, 'disposabl-ios-helper.exe');
       let restored = false;
-      if (process.env.GH_TOKEN && process.env.GITHUB_REPOSITORY) {
-        const dlDir = mkdtempSync(resolve(tmpdir(), 'helper-dl-'));
-        try {
-          const dl = spawnSync('gh', ['release', 'download', 'desktop-signing-engine-v1', '-p', helperTag, '-D', dlDir, '-R', process.env.GITHUB_REPOSITORY, '--clobber'], { encoding: 'utf8' });
-          if (dl.status === 0 && existsSync(resolve(dlDir, helperTag))) {
-            copyFileSync(resolve(dlDir, helperTag), stagedHelper);
-            restored = true;
-            console.log(`Restored cached Windows helper ${helperTag}`);
-          }
-        } finally {
-          rmSync(dlDir, { recursive: true, force: true });
-        }
+      if (downloadCachedReleaseAsset(helperTag, stagedHelper)) {
+        restored = true;
+        console.error(`Restored cached Windows helper ${helperTag}`);
       }
       if (!restored) {
         const helperManifest = resolve(engineDir, 'Cargo.toml');
@@ -135,7 +110,7 @@ async function main() {
         const built = spawnSync('cargo', [`+${pin}`, 'build', '--release', '--target', TARGET, '--bin', 'disposabl-ios-helper', '--manifest-path', helperManifest, '--target-dir', helperTargetDir], {
           cwd: app.dir,
           env: { ...process.env, CARGO_TARGET_DIR: helperTargetDir },
-          stdio: 'inherit',
+          stdio: ['ignore', 'pipe', 'inherit'],
         });
         if (built.status !== 0) throw new Error('Building disposabl-ios-helper.exe for Windows failed');
         const helperBin = resolve(helperTargetDir, TARGET, 'release', 'disposabl-ios-helper.exe');
@@ -161,6 +136,20 @@ async function main() {
     if (zipped.status !== 0) throw new Error(`zip failed: ${zipped.stderr}`);
     const verify = spawnSync('unzip', ['-tq', archive], { encoding: 'utf8' });
     if (verify.status !== 0) throw new Error(`zip verification failed: ${verify.stderr}`);
+
+    // Seed a repo-specific EXACT_REPACK_V1 Windows SuperBase while CARGO_TARGET_DIR is already warm
+    // so subsequent TS/contract-only commits repack Windows in ~4 seconds with zero Cargo/xwin/Wine.
+    try {
+      await buildAndUploadCustomWindowsBase({
+        appDir: app.dir,
+        exactDir: EXACT,
+        exactRef: process.env.EXACT_REF,
+        iconRes,
+        peImports,
+      });
+    } catch (err) {
+      console.error(`Warning: skipping custom Windows repack base seed: ${err?.message ?? err}`);
+    }
 
     const result = { path: archive, executable: exe.path, target: TARGET, trust: build.trust };
     if (wantJson) console.log(JSON.stringify(result));

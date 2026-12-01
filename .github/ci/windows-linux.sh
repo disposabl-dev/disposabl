@@ -50,10 +50,10 @@ windows_linux_install_deps() {
   if (( ${#need[@]} > 0 || need_wine )); then
     sudo apt-get -qq update
     if (( ${#need[@]} > 0 )); then
-      sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends "${need[@]}" >/dev/null
+      sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends "${need[@]}" >/dev/null
     fi
     if (( need_wine )); then
-      sudo DEBIAN_FRONTEND=noninteractive apt-get -qq install -y wine64 wine >/dev/null
+      sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends wine64 >/dev/null
     fi
   fi
 }

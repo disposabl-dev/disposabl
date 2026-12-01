@@ -338,6 +338,15 @@ if [[ "$RUN_NATIVE" == true ]]; then
           GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
             bun --no-env-file "$ci_dir/windows-deploy.mjs" plan
         else
+          # Ensure prebuilt macOS desktop signing xcframework is present during OTA planning so
+          # binaryInputs matches the production build receipt (avoiding spurious macOS rebuilds).
+          if [[ "$plat" == macos && -f macos/modules/DesktopIosInstaller.swift && ! -d macos/modules/DesktopSigningEngine.xcframework && -n "${GH_TOKEN:-}" && -n "${GITHUB_REPOSITORY:-}" ]]; then
+            xcfw_dl=$(mktemp -d "$RUNNER_TEMP/xcfw-plan.XXXXXX")
+            if gh release download desktop-signing-engine-v1 -p DesktopSigningEngine.xcframework.tar.gz -D "$xcfw_dl" -R "$GITHUB_REPOSITORY" --clobber >/dev/null 2>&1; then
+              tar -xzf "$xcfw_dl/DesktopSigningEngine.xcframework.tar.gz" -C macos/modules
+            fi
+            rm -rf "$xcfw_dl"
+          fi
           GITHUB_OUTPUT="$PLAN_OUT" GITHUB_ENV="$PLAN_ENV" \
             bash "$ci_dir/with-signing.sh" EXACT_UPDATE_SEED bun --no-env-file "$ci_dir/updates.mjs" plan "$plat"
         fi
@@ -456,8 +465,15 @@ if [[ "$RUN_NATIVE" == true ]]; then
       fi
       ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"
       cd "$wt/apps/apps"
+      case "$plat" in
+        android) plat_triple=aarch64-linux-android ;;
+        ios) plat_triple=aarch64-apple-ios ;;
+        macos) plat_triple=aarch64-apple-darwin ;;
+        linux) plat_triple=x86_64-unknown-linux-gnu ;;
+        windows) plat_triple=x86_64-pc-windows-msvc ;;
+      esac
       warm_marker="$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
-      if [[ -f "$warm_marker" ]]; then
+      if [[ -f "$warm_marker" && -d "$CARGO_TARGET_DIR/$plat_triple/release/deps" ]]; then
         echo "::notice::Using warm repo native cache for $plat ($EXACT_REF)"
         bash "$ci_dir/native.sh" prepare "$plat"
       else
@@ -484,10 +500,10 @@ if [[ "$RUN_NATIVE" == true ]]; then
     find "$HOME/.cache/exact-native/cargo" -maxdepth 3 -type d -name incremental -exec rm -rf {} + 2>/dev/null || true
     if (( fb_idx < fb_total )); then
       case "$plat" in
-        macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" 2>/dev/null || true ;;
-        ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" 2>/dev/null || true ;;
-        linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" 2>/dev/null || true ;;
-        windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" 2>/dev/null || true ;;
+        macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" "$HOME/.cache/exact-native/cargo/.disposabl-warm-macos-"* 2>/dev/null || true ;;
+        ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" "$HOME/.cache/exact-native/cargo/.disposabl-warm-ios-"* 2>/dev/null || true ;;
+        linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" "$HOME/.cache/exact-native/cargo/.disposabl-warm-linux-"* 2>/dev/null || true ;;
+        windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" "$HOME/.cache/exact-native/cargo/.disposabl-warm-windows-"* 2>/dev/null || true ;;
       esac
     fi
     if (( rc == 0 )); then
