@@ -7,5 +7,5 @@
 /locales.generated.ts
 /.exact/
 /.env.local
-/modules/apple/PairingEngine.xcframework/
+/macos/modules/DesktopSigningEngine.xcframework/
 /scripts/signing-engine/target/

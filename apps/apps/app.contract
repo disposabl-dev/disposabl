@@ -72,7 +72,6 @@ routes nav
     projects "/apps"
       project "/apps/:slug"
         projectChat "/apps/:slug/chat"
-        projectInstall "/apps/:slug/install"
     new "/new"
     build "/build/:thread"
     signin "/sign-in"
@@ -131,24 +130,34 @@ shape AppDetail
   iosStatus: string
   webUrl: string
 
-shape AndroidInstaller
-  supported: bool
-  installed: bool
-  installedBuild: number
-  updateAvailable: bool
-  canInstall: bool
-  phase: string
-  percent: number
+shape PublicApp
+  found: bool
+  slug: string
+  name: string
+  webUrl: string
+  appStoreUrl: string
+  playStoreUrl: string
+
+shape DownloadLink
+  url: string
+  buildNumber: number
   error: string
 
-shape IosInstaller
-  stage: string
-  pin: string
+shape ConnectedDevice
+  udid: string
+  name: string
+  transport: string
+
+shape DesktopIosInstaller
+  supported: bool
+  scanning: bool
+  devices: ConnectedDevice[]
+  selectedUdid: string
+  selectedName: string
+  selectedTransport: string
   signing: string
   signingAvailable: bool
   appleSignedIn: bool
-  vpnStatus: string
-  activeRoute: string
   downloadPercent: number
   installPercent: number
   installed: bool
@@ -293,16 +302,17 @@ component Apps
   resource viewport = exactViewport() as shape Viewport
   resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   derive route = top(nav)
-  derive appSlug = (route.name == "project" or route.name == "projectChat" or route.name == "projectInstall") ? route.params.slug : ""
-  derive slug = route.name == "projectChat" ? route.params.slug : ""
+  derive mobile = surface.platform == "ios" or surface.platform == "android"
+  derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
+  derive slug = (route.name == "projectChat" or (mobile and route.name == "project")) ? route.params.slug : ""
   derive thread = route.name == "build" ? route.params.thread : ""
   derive hasThread = slug != "" or thread != ""
   derive onChat = route.name == "new" or hasThread
-  derive onDetail = route.name == "project"
-  derive onIosInstall = route.name == "projectInstall"
+  derive onDetail = not mobile and route.name == "project"
   derive visible = surface.visibilityState != "hidden"
   derive large = (surface.platform == "web" or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
-  resource appDetail = loadAppDetail(live.rev, appSlug) when signedIn and (onDetail or onIosInstall) and appSlug != "" and (live.status == "open" or live.status == "ready") as shape AppDetail else empty()
+  resource appDetail = loadAppDetail(live.rev, appSlug) when signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape AppDetail else empty()
+  resource publicApp = loadPublicApp(live.rev, appSlug) when not signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape PublicApp else empty()
   resource workspace = loadWorkspace(live.rev, slug, thread) when signedIn and hasThread and (live.status == "open" or live.status == "ready") as shape Workspace else empty()
   mutation sent as shape SentPrompt then afterSend
   mutation stopped as shape Ok
@@ -371,7 +381,7 @@ component Apps
   action chooseApp(value: string)
     if value != "" and value != appSlug
       draft = ""
-      follow(path("project", value))
+      follow(mobile ? path("projectChat", value) : path("project", value))
   action viewProviders
     if hasThread
       returnToChat = route.url
@@ -613,15 +623,11 @@ component Apps
               if large or not menuOpen
                 column flex=1 min-width=0 min-height=0
                   row gap=10 min-height=55 align-items="center" padding="6px 16px" background-color="-exact-background" border-bottom="1px solid -exact-separator"
-                    if onIosInstall and appSlug != ""
-                      button press=follow(path("project", appSlug)) aria-label=t("appDetail.details") buttonStyle="bordered" testId="back-to-app"
-                        image "symbol:back"
-                    else if not large
+                    if not large
                       button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
                         image "symbol:menu"
                     text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
-                      onDetail ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) :
-                      onIosInstall ? t("iosInstall.title") :
+                      onDetail ? (signedIn ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) : (current(publicApp) and publicApp.name != "" ? publicApp.name : appSlug)) :
                       e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("nav.apps") : e.name == "providers" ? t("nav.connections") :
                       e.name == "signin" ? t("auth.signIn") : e.name == "pricing" ? t("billing.title") : e.name == "credentials" ? t("keys.title") : e.name == "consent" ? t("mcp.title") : t("app.name"))
                       font="-exact-headline" line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
@@ -629,10 +635,15 @@ component Apps
                       button press=follow(path("projectChat", appSlug)) buttonStyle="filled" testId="open-app-chat"
                         image "symbol:messages"
                         text t("appDetail.chat")
-                    if e.name == "projectChat" and appSlug != "" and signedIn
+                    if not mobile and e.name == "projectChat" and appSlug != "" and signedIn
                       button press=follow(path("project", appSlug)) buttonStyle="bordered" testId="open-app-detail"
                         image "symbol:layers"
                         text t("appDetail.details")
+                    if mobile and hasThread and slug != "" and signedIn
+                      link href=`https://www.disposabl.dev/apps/${slug}` target="_blank" class=Panel padding="6px 12px" color="-exact-label" testId="open-on-web"
+                        row gap=6 align-items="center"
+                          image "symbol:open-app" width="0.875rem" height="0.875rem"
+                          text t("appDetail.openOnWeb") font="-exact-footnote" font-weight=600
                     if surface.platform == "macos"
                       button press=checkForUpdates -exact-menu="about" aria-label=t("app.checkForUpdates") buttonStyle="bordered" testId="check-for-updates"
                         image "symbol:refresh"
@@ -687,7 +698,7 @@ component Apps
                           if current(workspace) and (workspace.builds.length > 0 or workspace.previewStatus != "" or workspace.githubUrl != "" or workspace.convexUrl != "")
                             row gap=6 flex-wrap="wrap" align-items="center" testId="platform-builds"
                               for build in workspace.builds key=build.platform
-                                BuildBadge(build=build)
+                                BuildBadge(build=build, mobile=mobile)
                               if workspace.githubUrl != ""
                                 link href=workspace.githubUrl target="_blank" class=Panel padding="5px 7px" color="-exact-label" aria-label="GitHub" testId="open-github"
                                   image "/assets/github.png" width="0.875rem" height="0.875rem"
@@ -746,32 +757,27 @@ component Apps
                           else if apps.length == 0
                             text t("apps.empty") class=Muted
                           for app in apps key=app.slug
-                            link href=path("project", app.slug) class=Panel padding=16 color="-exact-label" testId=`app-${app.slug}`
+                            link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) class=Panel padding=16 color="-exact-label" testId=`app-${app.slug}`
                               row gap=12 align-items="center"
                                 image "symbol:layers" color="AccentColor"
                                 column flex=1 min-width=0 gap=3
                                   text app.name font="-exact-headline" line-clamp=1
                                   text app.slug class=Muted font="-exact-footnote" line-clamp=1
                                 image "symbol:forward-chevron"
-                        else if e.name == "project" and signedIn
+                        else if onDetail and signedIn
                           if not current(appDetail) and not failed(appDetail)
                             text t("app.loading") class=Muted role="status"
                           else if not appDetail.found
                             text t("appDetail.notFound") class=Muted
                           else
-                            AppDetailView(app=appDetail, platform=surface.platform, openChat=follow(path("projectChat", appDetail.slug)), openIosInstall=follow(path("projectInstall", appDetail.slug)))
-                        else if e.name == "projectInstall" and signedIn
-                          if surface.platform != "ios"
-                            column class=Panel padding=20 gap=10
-                              text t("iosInstall.iosOnly") class=Muted
-                              button press=follow(path("project", appSlug)) buttonStyle="bordered"
-                                text t("appDetail.details")
-                          else if not current(appDetail) and not failed(appDetail)
+                            AppDetailView(app=appDetail, platform=surface.platform, openChat=follow(path("projectChat", appDetail.slug)))
+                        else if onDetail and not signedIn
+                          if not current(publicApp) and not failed(publicApp)
                             text t("app.loading") class=Muted role="status"
-                          else if not appDetail.found
+                          else if not publicApp.found
                             text t("appDetail.notFound") class=Muted
                           else
-                            IosInstallHub(app=appDetail)
+                            PublicAppView(app=publicApp, signIn=signIn)
                         else if e.name == "providers" and signedIn
                           if returnToChat != ""
                             button press=follow(returnToChat) buttonStyle="bordered" testId="return-to-chat"
@@ -836,31 +842,97 @@ component Apps
                         else
                           text t("app.loading") class=Muted
 
+component PublicAppView
+  props
+    app: PublicApp
+    signIn: action
+  view
+    column gap=16 width="100%" max-width="32rem" margin-left="auto" margin-right="auto"
+      column class=Panel padding=24 gap=16 align-items="center" testId="public-app-view"
+        column width="4rem" height="4rem" border-radius=18 background-color="AccentColor" align-items="center" justify-content="center"
+          image "symbol:layers" width="1.85rem" height="1.85rem" color="AccentColorText"
+        column align-items="center" gap=4
+          text app.name font="-exact-title2" font-weight=700 text-align="center" testId="public-app-name"
+          text app.slug class=Muted font="-exact-footnote"
+        if app.webUrl != ""
+          link href=app.webUrl target="_blank" width="100%" padding="12px 16px" border-radius=12 background-color="AccentColor" color="AccentColorText" text-align="center" testId="public-open-web"
+            text t("publicApp.openWeb") font="-exact-headline"
+        if app.appStoreUrl != ""
+          link href=app.appStoreUrl target="_blank" width="100%" class=Panel padding="12px 16px" color="-exact-label" text-align="center" testId="public-app-store"
+            text t("publicApp.appStore") font="-exact-subheadline" font-weight=600
+        if app.playStoreUrl != ""
+          link href=app.playStoreUrl target="_blank" width="100%" class=Panel padding="12px 16px" color="-exact-label" text-align="center" testId="public-play-store"
+            text t("publicApp.playStore") font="-exact-subheadline" font-weight=600
+      column align-items="center" gap=8 padding-top=4
+        text t("publicApp.ownerSignIn") class=Muted font="-exact-footnote" text-align="center"
+        button press=signIn buttonStyle="bordered" testId="public-owner-signin"
+          text t("auth.signIn")
+
 component AppDetailView
   props
     app: AppDetail
     platform: string
     openChat: action
-    openIosInstall: action
-  resource android = androidInstallStatus(app.slug, app.androidPackageId, app.androidBuildNumber) when platform == "android" as shape AndroidInstaller else empty(supported=false, installed=false, installedBuild=0, updateAvailable=false, canInstall=false, phase="idle", percent=0, error="")
-  resource iosQuick = iosInstallerStatus(app.slug, app.iosBuildNumber, "") when platform == "ios" as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, appleSignedIn=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
-  mutation androidInstall as shape AndroidInstaller
-  mutation androidOpened as shape Ok
-  derive androidBusy = android.phase == "downloading" or android.phase == "installing" or pending(androidInstall)
+  state metadataUrl = ""
+  state sandboxError = ""
+  state sandboxRequested = false
+  state resolvedApkUrl = ""
+  state resolvedApkBuild = 0
+  state apkError = ""
+  state apkRequested = false
+  mutation sandboxPrep as shape SigningService then sandboxPrepared
+  mutation apkLookup as shape DownloadLink then apkResolved
+  resource desktopIos = desktopIosStatus(app.slug, app.iosBuildNumber, metadataUrl) when platform == "macos" as shape DesktopIosInstaller else empty(supported=false, scanning=false, devices=[], selectedUdid="", selectedName="", selectedTransport="", signing="idle", signingAvailable=false, appleSignedIn=false, downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
+  mutation desktopOp as shape DesktopIosInstaller
   derive androidReady = app.androidStatus == "done" or app.androidUrl != "" or app.androidArtifactUrl != ""
   derive androidBuilding = app.androidStatus == "building" or app.androidStatus == "updating" or app.androidStatus == "pending"
   derive iosReady = app.iosStatus == "done" or app.iosUrl != "" or app.iosArtifactUrl != ""
   derive iosBuilding = app.iosStatus == "building" or app.iosStatus == "updating" or app.iosStatus == "pending"
-  derive androidError = match androidInstall {
-    case some(result) => result.error != "" ? result.error : android.error,
-    case none => android.error,
-  }
-  action triggerAndroidInstall
-    if not androidBusy
-      send androidInstall = installAndroidApp(app.slug, app.androidPackageId, app.androidBuildNumber, app.androidArtifactUrl)
-  action launchAndroidApp
-    if app.androidPackageId != "" and not pending(androidOpened)
-      send androidOpened = openAndroidApp(app.androidPackageId)
+  derive apkHref = app.androidArtifactUrl != "" ? app.androidArtifactUrl : resolvedApkUrl
+  derive apkBuild = app.androidBuildNumber > 0 ? app.androidBuildNumber : resolvedApkBuild
+  derive hasPhone = desktopIos.selectedUdid != ""
+  derive desktopBusy = desktopIos.signing == "downloading" or desktopIos.signing == "provisioning-device" or desktopIos.signing == "signing" or desktopIos.signing == "signed" or desktopIos.signing == "install-connecting" or desktopIos.signing == "installing"
+  derive desktopInstalledHere = desktopIos.signing == "installed" and (desktopIos.activeSlug == "" or desktopIos.activeSlug == app.slug)
+  derive desktopProgress = desktopIos.signing == "downloading" ? desktopIos.downloadPercent : desktopIos.signing == "provisioning-device" ? 25 : desktopIos.signing == "signing" ? 55 : desktopIos.signing == "signed" or desktopIos.signing == "install-connecting" ? 75 : desktopIos.signing == "installing" ? desktopIos.installPercent : 100
+  derive desktopError = desktopIos.error != "" ? desktopIos.error : sandboxError
+  task initDesktopSandbox when platform == "macos" and iosReady and not sandboxRequested
+    after(1, prepareSandbox)
+  task initApkLink when androidReady and app.androidArtifactUrl == "" and not apkRequested
+    after(1, fetchApkLink)
+  action prepareSandbox
+    if not pending(sandboxPrep)
+      sandboxRequested = true
+      sandboxError = ""
+      send sandboxPrep = prepareIosSigning()
+  action sandboxPrepared
+    match sandboxPrep
+      case some(result)
+        if result.metadataUrl != ""
+          metadataUrl = result.metadataUrl
+          sandboxError = ""
+        else
+          sandboxError = result.error != "" ? result.error : t("desktopIos.appleRetry")
+      case none
+        sandboxError = t("desktopIos.appleRetry")
+  action fetchApkLink
+    if not pending(apkLookup)
+      apkRequested = true
+      apkError = ""
+      send apkLookup = resolveDownloadLink(app.slug, "android", app.androidArtifactUrl)
+  action apkResolved
+    match apkLookup
+      case some(result)
+        resolvedApkUrl = result.url
+        resolvedApkBuild = result.buildNumber
+        apkError = result.error
+      case none
+        apkError = ""
+  action runDesktopOp(op: string)
+    if not pending(desktopOp)
+      send desktopOp = desktopIosAction(op, app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, desktopIos.selectedUdid)
+  action selectDevice(udid: string)
+    if udid != "" and not pending(desktopOp)
+      send desktopOp = desktopIosAction("select-device", app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, udid)
   view
     column gap=16
       column class=Panel padding=20 gap=16
@@ -870,67 +942,119 @@ component AppDetailView
           column flex=1 min-width=0 gap=3
             text app.name font="-exact-title2" font-weight=700 line-clamp=1 testId="detail-app-name"
             text app.slug class=Muted font="-exact-footnote" line-clamp=1
-          button press=openChat buttonStyle="bordered" testId="detail-chat-button"
-            image "symbol:messages"
-            text t("appDetail.chat")
+          row gap=8 align-items="center"
+            if app.webUrl != ""
+              link href=app.webUrl target="_blank" padding="8px 14px" border-radius=10 background-color="AccentColor" color="AccentColorText" testId="detail-open-web"
+                text t("build.openWeb") font="-exact-subheadline" font-weight=600
+            button press=openChat buttonStyle="bordered" testId="detail-chat-button"
+              image "symbol:messages"
+              text t("appDetail.chat")
 
-        if platform == "android" and (androidReady or androidBuilding)
-          column gap=10 padding-top=12 border-top="1px solid -exact-separator" testId="android-native-install"
-            if androidBuilding
-              row gap=8 align-items="center"
-                column width=8 height=8 border-radius=4 background-color="AccentColor"
-                text `${platformLabel("android")} · ${t("appDetail.building")}` class=Muted font="-exact-subheadline"
-            else if android.phase == "downloading"
-              column gap=6
-                text t("appDetail.downloading", percent=android.percent) font="-exact-subheadline" font-weight=600 role="status"
-                column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
-                  column width=`${android.percent}%` height="100%" background-color="AccentColor"
-            else if android.phase == "installing"
-              text t("appDetail.installing") font="-exact-subheadline" font-weight=600 role="status"
-            else
-              row gap=10 align-items="center" flex-wrap="wrap"
-                if android.updateAvailable
-                  button press=triggerAndroidInstall disabled=androidBusy buttonStyle="filled" testId="android-update-btn"
-                    text t("appDetail.update")
-                  if app.androidPackageId != ""
-                    button press=launchAndroidApp buttonStyle="bordered" testId="android-open-btn"
-                      text t("appDetail.open")
-                else if android.installed
-                  if app.androidPackageId != ""
-                    button press=launchAndroidApp buttonStyle="filled" testId="android-open-btn"
-                      text t("appDetail.open")
-                  button press=triggerAndroidInstall disabled=androidBusy buttonStyle="bordered" testId="android-reinstall-btn"
-                    text t("appDetail.reinstall")
+      if platform == "macos" and desktopIos.supported and (iosReady or iosBuilding)
+        column class=Panel padding=20 gap=14 testId="desktop-ios-installer"
+          row gap=10 align-items="center"
+            image "/assets/ios.png" width="1.35rem" height="1.35rem"
+            text t("desktopIos.title") font="-exact-headline" flex=1
+            if app.iosBuildNumber > 0
+              text t("appDetail.latestBuild", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
+
+          if iosBuilding
+            row gap=8 align-items="center"
+              column width=8 height=8 border-radius=4 background-color="AccentColor"
+              text `${platformLabel("ios")} · ${t("appDetail.building")}` class=Muted font="-exact-subheadline"
+          else
+            // Row 1: Connected iPhone (USB or Wi-Fi)
+            column gap=8 padding-top=10 border-top="1px solid -exact-separator"
+              row gap=10 align-items="center"
+                text t("desktopIos.deviceLabel") font="-exact-subheadline" font-weight=600 flex=1
+                if desktopIos.devices.length > 1
+                  select value=desktopIos.selectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
+                    for dev in desktopIos.devices key=dev.udid
+                      option `${dev.name} (${dev.transport == "usb" ? "USB" : "Wi-Fi"})` value=dev.udid
+                else if hasPhone
+                  text `${desktopIos.selectedName} · ${desktopIos.selectedTransport == "usb" ? "USB" : "Wi-Fi"}` font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-device-name"
+                button press=runDesktopOp("refresh-devices") disabled=desktopIos.scanning buttonStyle="bordered" testId="desktop-ios-refresh"
+                  text (desktopIos.scanning ? t("desktopIos.scanning") : t("desktopIos.refresh"))
+              if not hasPhone and not desktopIos.scanning
+                text t("desktopIos.noDevice") class=Muted font="-exact-footnote"
+
+            // Row 2: Apple Account (sign in once, persisted on this Mac)
+            column gap=8 padding-top=10 border-top="1px solid -exact-separator"
+              row gap=10 align-items="center"
+                text t("desktopIos.appleLabel") font="-exact-subheadline" font-weight=600 flex=1
+                if desktopIos.appleSignedIn
+                  text t("desktopIos.appleSignedIn") font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-apple-ready"
+                  button press=runDesktopOp("sign-out") disabled=desktopBusy buttonStyle="bordered" testId="desktop-ios-sign-out"
+                    text t("desktopIos.appleSignOut")
+                else if metadataUrl == "" and not pending(sandboxPrep)
+                  button press=prepareSandbox buttonStyle="bordered" testId="desktop-ios-retry-sandbox"
+                    text t("desktopIos.appleRetry")
                 else
-                  button press=triggerAndroidInstall disabled=androidBusy buttonStyle="filled" testId="android-install-btn"
-                    text t("appDetail.install")
-              if android.updateAvailable and app.androidBuildNumber > 0
-                text t("appDetail.updateAvailable", build=app.androidBuildNumber) class=Muted font="-exact-footnote"
-              else if android.installed and android.installedBuild > 0
-                text t("appDetail.installedVersion", build=android.installedBuild) class=Muted font="-exact-footnote"
-              else if app.androidBuildNumber > 0
-                text t("appDetail.latestBuild", build=app.androidBuildNumber) class=Muted font="-exact-footnote"
-            if android.phase == "needs-permission"
-              text t("appDetail.allowInstalls") class=Muted font="-exact-footnote" role="status"
-            if androidError != ""
-              text androidError color="-exact-system-red" font="-exact-footnote" role="alert"
+                  button press=runDesktopOp("authorize") disabled=(not hasPhone or metadataUrl == "" or pending(sandboxPrep)) buttonStyle="filled" testId="desktop-ios-sign-in"
+                    text (pending(sandboxPrep) ? t("desktopIos.applePreparing") : t("desktopIos.appleSignIn"))
+              if not desktopIos.appleSignedIn
+                text t("desktopIos.appleDesc") class=Muted font="-exact-footnote"
 
-        if platform == "ios" and (iosReady or iosBuilding)
-          column gap=10 padding-top=12 border-top="1px solid -exact-separator" testId="ios-native-install"
+            // Row 3: 1-Click Install / Progress / Done
+            column gap=10 padding-top=10 border-top="1px solid -exact-separator"
+              if desktopBusy
+                text (desktopIos.signing == "downloading" ? t("desktopIos.phaseDownloading", name=app.name, percent=desktopIos.downloadPercent) : desktopIos.signing == "provisioning-device" ? t("desktopIos.phaseProvisioning") : desktopIos.signing == "signing" ? t("desktopIos.phaseSigning", name=app.name) : (desktopIos.signing == "signed" or desktopIos.signing == "install-connecting") ? t("desktopIos.phaseConnecting") : t("desktopIos.phaseInstalling", name=app.name, percent=desktopIos.installPercent))
+                  font="-exact-subheadline" font-weight=600 role="status" testId="desktop-ios-progress"
+                column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
+                  column width=`${desktopProgress}%` height="100%" background-color="AccentColor"
+              else if desktopInstalledHere
+                row gap=8 align-items="center" testId="desktop-ios-done"
+                  column width="1.25rem" height="1.25rem" border-radius=10 background-color="-exact-system-green" align-items="center" justify-content="center"
+                    image "symbol:checkmark" width="0.75rem" height="0.75rem" color="AccentColorText"
+                  text t("desktopIos.installedTitle", name=app.name) font="-exact-subheadline" font-weight=600
+                text t("desktopIos.trustNote") class=Muted font="-exact-footnote"
+                button press=runDesktopOp("install-remote") disabled=(not hasPhone or metadataUrl == "" or pending(desktopOp)) buttonStyle="bordered" testId="desktop-ios-reinstall"
+                  text t("desktopIos.reinstallOn", name=app.name, device=desktopIos.selectedName)
+              else if hasPhone and desktopIos.appleSignedIn
+                button press=runDesktopOp("install-remote") disabled=(metadataUrl == "" or pending(desktopOp)) buttonStyle="filled" width="100%" min-height=44 testId="desktop-ios-install-btn"
+                  text (desktopIos.updateAvailable ? t("desktopIos.updateOn", name=app.name, device=desktopIos.selectedName) : desktopIos.installed ? t("desktopIos.reinstallOn", name=app.name, device=desktopIos.selectedName) : t("desktopIos.installOn", name=app.name, device=desktopIos.selectedName))
+                if desktopIos.updateAvailable and app.iosBuildNumber > 0
+                  text t("appDetail.updateAvailable", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
+                else if desktopIos.installed and desktopIos.installedBuild > 0
+                  text t("appDetail.installedVersion", build=desktopIos.installedBuild) class=Muted font="-exact-footnote"
+
+            if desktopError != ""
+              text desktopError color="-exact-system-red" font="-exact-footnote" role="alert" testId="desktop-ios-error"
+
+      if androidReady or androidBuilding
+        column class=Panel padding=20 gap=10 testId="android-apk-card"
+          row gap=12 align-items="center"
+            image "/assets/android.png" width="1.35rem" height="1.35rem"
+            column flex=1 min-width=0 gap=2
+              text platformLabel("android") font="-exact-headline"
+              text (apkBuild > 0 ? t("appDetail.latestBuild", build=apkBuild) : t("build.ready")) class=Muted font="-exact-footnote"
+            if androidBuilding
+              text t("appDetail.building") class=Muted font="-exact-footnote"
+            else if apkHref != ""
+              link href=apkHref target="_blank" padding="8px 16px" border-radius=10 background-color="AccentColor" color="AccentColorText" testId="download-apk-btn"
+                text t("appDetail.downloadApk") font="-exact-subheadline" font-weight=600
+            else if pending(apkLookup)
+              text t("appDetail.fetchingApk") class=Muted font="-exact-footnote"
+            else if app.androidUrl != ""
+              link href=app.androidUrl target="_blank" padding="8px 14px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="android-appdrop-fallback"
+                text t("appDetail.appdrop") font="-exact-footnote" font-weight=600
+          text t("appDetail.apkNote") class=Muted font="-exact-footnote"
+          if apkError != "" and apkHref == ""
+            text apkError class=Muted font="-exact-footnote"
+
+      if platform != "macos" and (iosReady or iosBuilding)
+        column class=Panel padding=20 gap=10 testId="web-ios-card"
+          row gap=12 align-items="center"
+            image "/assets/ios.png" width="1.35rem" height="1.35rem"
+            column flex=1 min-width=0 gap=2
+              text platformLabel("ios") font="-exact-headline"
+              text (app.iosBuildNumber > 0 ? t("appDetail.latestBuild", build=app.iosBuildNumber) : t("build.ready")) class=Muted font="-exact-footnote"
             if iosBuilding
-              row gap=8 align-items="center"
-                column width=8 height=8 border-radius=4 background-color="AccentColor"
-                text `${platformLabel("ios")} · ${t("appDetail.building")}` class=Muted font="-exact-subheadline"
-            else
-              row gap=10 align-items="center" flex-wrap="wrap"
-                button press=openIosInstall buttonStyle="filled" testId="ios-install-hub-btn"
-                  text (iosQuick.updateAvailable ? t("appDetail.updateIos") : t("appDetail.installIos"))
-              if iosQuick.updateAvailable and app.iosBuildNumber > 0
-                text t("appDetail.updateAvailable", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
-              else if iosQuick.installed and iosQuick.installedBuild > 0
-                text t("appDetail.installedVersion", build=iosQuick.installedBuild) class=Muted font="-exact-footnote"
-              else if app.iosBuildNumber > 0
-                text t("appDetail.latestBuild", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
+              text t("appDetail.building") class=Muted font="-exact-footnote"
+            else if app.iosUrl != ""
+              link href=app.iosUrl target="_blank" padding="8px 14px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="web-ios-appdrop"
+                text t("appDetail.appdrop") font="-exact-footnote" font-weight=600
+          text t("appDetail.iosDesktopHint") class=Muted font="-exact-footnote"
 
       column gap=10
         text t("appDetail.platforms") font="-exact-headline"
@@ -947,9 +1071,12 @@ component AppDetailView
                   text (build.buildNumber > 0 and build.status == "done" ? `${buildLabel(build.status, build.mode)} · ${t("appDetail.latestBuild", build=build.buildNumber)}` : buildLabel(build.status, build.mode)) class=Muted font="-exact-caption1"
                 if build.status == "building" or build.status == "updating" or build.status == "pending"
                   text t("build.building") class=Muted font="-exact-footnote"
+                else if build.platform == "android" and apkHref != ""
+                  link href=apkHref target="_blank" padding="6px 12px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="detail-link-android"
+                    text t("appDetail.downloadApk") font="-exact-footnote" font-weight=600
                 else if build.url != ""
                   link href=build.url target="_blank" padding="6px 12px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId=`detail-link-${build.platform}`
-                    text (build.platform == "web" ? t("build.openWeb") : (build.platform == "ios" or build.platform == "android" or build.platform == "macos") ? t("appDetail.appdrop") : t("build.install", platform=platformLabel(build.platform))) font="-exact-footnote" font-weight=600
+                    text (build.platform == "web" ? t("build.openWeb") : build.platform == "ios" ? t("appDetail.appdrop") : t("build.install", platform=platformLabel(build.platform))) font="-exact-footnote" font-weight=600
 
         if app.githubUrl != "" or app.convexUrl != ""
           row gap=8 flex-wrap="wrap"
@@ -963,158 +1090,6 @@ component AppDetailView
                 row gap=6 align-items="center"
                   image "/assets/convex.png" width="0.95rem" height="0.95rem"
                   text "Convex" font="-exact-footnote" font-weight=600
-
-component IosInstallHub
-  props
-    app: AppDetail
-  state metadataUrl = ""
-  state sandboxError = ""
-  state sandboxRequested = false
-  state autoTriggered = false
-  mutation sandboxPrep as shape SigningService then sandboxPrepared
-  resource ios = iosInstallerStatus(app.slug, app.iosBuildNumber, metadataUrl) as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, appleSignedIn=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
-  mutation iosOp as shape IosInstaller
-  derive paired = ios.stage == "paired"
-  derive vpnReady = ios.vpnStatus == "reachable"
-  derive appleReady = ios.appleSignedIn
-  derive busy = ios.signing == "downloading" or ios.signing == "provisioning-device" or ios.signing == "signing" or ios.signing == "signed" or ios.signing == "install-connecting" or ios.signing == "installing"
-  derive installedHere = ios.signing == "installed" and (ios.activeSlug == "" or ios.activeSlug == app.slug)
-  derive allReady = paired and vpnReady and appleReady
-  derive progress = ios.signing == "downloading" ? ios.downloadPercent : ios.signing == "provisioning-device" ? 25 : ios.signing == "signing" ? 55 : ios.signing == "signed" or ios.signing == "install-connecting" ? 75 : ios.signing == "installing" ? ios.installPercent : 100
-  derive activeError = ios.error != "" ? ios.error : sandboxError
-  task initSandbox when not sandboxRequested and ios.stage != "simulator" and ios.stage != "unsupported"
-    after(1, prepareSandbox)
-  task autoInstall when allReady and not busy and not installedHere and not autoTriggered and not ios.installed and ios.error == "" and metadataUrl != ""
-    after(250, beginAutoInstall)
-  action prepareSandbox
-    if not pending(sandboxPrep)
-      sandboxRequested = true
-      sandboxError = ""
-      send sandboxPrep = prepareIosSigning()
-  action sandboxPrepared
-    match sandboxPrep
-      case some(result)
-        if result.metadataUrl != ""
-          metadataUrl = result.metadataUrl
-          sandboxError = ""
-        else
-          sandboxError = result.error != "" ? result.error : t("iosInstall.stepAppleRetry")
-      case none
-        sandboxError = t("iosInstall.stepAppleRetry")
-  action runOp(op: string)
-    if not pending(iosOp)
-      send iosOp = iosInstallerAction(op, app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl)
-  action beginAutoInstall
-    autoTriggered = true
-    runOp("install-remote")
-  action tapInstall
-    autoTriggered = true
-    runOp("install-remote")
-  view
-    column width="100%" max-width="26rem" margin-left="auto" margin-right="auto" box-sizing="border-box" gap=20 padding="12px 4px 32px" testId="ios-install-hub"
-      column align-items="center" gap=10 padding="4px 0"
-        column width="4.5rem" height="4.5rem" border-radius=18 background-color="AccentColor" align-items="center" justify-content="center"
-          image "symbol:layers" width="2rem" height="2rem" color="AccentColorText"
-        text app.name font="-exact-title2" font-weight=700 text-align="center" testId="ios-install-app-name"
-        text (app.iosBuildNumber > 0 ? t("iosInstall.subtitle", build=app.iosBuildNumber) : t("iosInstall.subtitleNoBuild")) class=Muted font="-exact-subheadline"
-
-      if ios.stage == "simulator" or ios.stage == "unsupported"
-        column class=Panel padding=18 gap=8
-          text t("iosInstall.simulatorNote") class=Muted font="-exact-footnote"
-      else
-        column class=Panel padding=0 gap=0 overflow="hidden"
-          // Step 1: Pair this iPhone
-          column padding=18 gap=12
-            row gap=12 align-items="center"
-              column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(paired ? "-exact-system-green" : "AccentColor")
-                if paired
-                  image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
-                else
-                  text "1" font="-exact-caption1" font-weight=700 color="AccentColorText"
-              text t("iosInstall.stepPair") font="-exact-headline" flex=1
-              if paired
-                text t("iosInstall.stepPairDone") font="-exact-footnote" font-weight=600 color="-exact-system-green"
-            if not paired
-              text (ios.stage == "publishing" ? t("iosInstall.stepPairStarting") : ios.stage == "pin" ? t("iosInstall.stepPairPin", pin=ios.pin) : ios.stage == "old-ios" ? t("iosInstall.stepPairOldIos") : ios.stage == "local-network" ? t("iosInstall.stepPairNetwork") : (ios.stage == "error" or ios.stage == "timeout") ? t("iosInstall.stepPairFailed") : t("iosInstall.stepPairDesc"))
-                class=Muted font="-exact-subheadline"
-              if ios.stage == "pin" and ios.pin != ""
-                column padding="12px 16px" border-radius=12 background-color="-exact-fill" align-items="center"
-                  text ios.pin font="-exact-title1" font-weight=700 role="status" testId="ios-pair-pin"
-              if ios.stage == "listening" or ios.stage == "pin"
-                button press=runOp("settings") buttonStyle="filled" width="100%" min-height=44 testId="ios-pair-settings"
-                  text t("iosInstall.stepPairSettings")
-              else
-                button press=runOp("pair") disabled=(ios.stage == "publishing" or ios.stage == "old-ios" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=44 testId="ios-pair-btn"
-                  text (ios.stage == "refresh-pairing" ? t("iosInstall.stepPairAgain") : t("iosInstall.stepPairBtn"))
-
-          // Step 2: Built-in Local VPN (zero external apps)
-          column padding=18 gap=12 border-top="1px solid -exact-separator"
-            row gap=12 align-items="center"
-              column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(vpnReady ? "-exact-system-green" : paired ? "AccentColor" : "-exact-fill")
-                if vpnReady
-                  image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
-                else
-                  text "2" font="-exact-caption1" font-weight=700 color=(paired ? "AccentColorText" : "-exact-secondary-label")
-              text t("iosInstall.stepVpn") font="-exact-headline" color=(paired or vpnReady ? "-exact-label" : "-exact-secondary-label") flex=1
-              if vpnReady
-                text t("iosInstall.stepVpnConnected") font="-exact-footnote" font-weight=600 color="-exact-system-green"
-            if paired and not vpnReady
-              text (ios.vpnStatus == "checking" ? t("iosInstall.stepVpnChecking") : ios.vpnStatus == "local-network" ? t("iosInstall.stepVpnLocalNetwork") : t("iosInstall.stepVpnDesc"))
-                class=Muted font="-exact-subheadline"
-              button press=runOp("enable-vpn") disabled=(ios.vpnStatus == "checking" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=44 testId="ios-enable-vpn"
-                text (ios.vpnStatus == "checking" ? t("iosInstall.stepVpnChecking") : t("iosInstall.stepVpnOpen"))
-
-          // Step 3: Apple Account
-          column padding=18 gap=12 border-top="1px solid -exact-separator"
-            row gap=12 align-items="center"
-              column width="1.75rem" height="1.75rem" border-radius=14 align-items="center" justify-content="center" flex-shrink=0
-                background-color=(appleReady ? "-exact-system-green" : (paired and vpnReady) ? "AccentColor" : "-exact-fill")
-                if appleReady
-                  image "symbol:checkmark" width="0.875rem" height="0.875rem" color="AccentColorText"
-                else
-                  text "3" font="-exact-caption1" font-weight=700 color=((paired and vpnReady) ? "AccentColorText" : "-exact-secondary-label")
-              text t("iosInstall.stepApple") font="-exact-headline" color=((paired and vpnReady) or appleReady ? "-exact-label" : "-exact-secondary-label") flex=1
-              if appleReady
-                text t("iosInstall.stepAppleDone") font="-exact-footnote" font-weight=600 color="-exact-system-green"
-            if paired and vpnReady and not appleReady
-              text (pending(sandboxPrep) ? t("iosInstall.stepApplePreparing") : (ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") ? t("iosInstall.stepAppleChecking") : t("iosInstall.stepAppleDesc"))
-                class=Muted font="-exact-subheadline"
-              if metadataUrl == "" and not pending(sandboxPrep)
-                button press=prepareSandbox buttonStyle="filled" width="100%" min-height=44 testId="ios-retry-sandbox"
-                  text t("iosInstall.stepAppleRetry")
-              else
-                button press=runOp("authorize") disabled=(metadataUrl == "" or pending(sandboxPrep) or ios.signing == "authorizing" or ios.signing == "checking" or ios.signing == "developer-token") buttonStyle="filled" width="100%" min-height=44 testId="ios-apple-signin"
-                  text (pending(sandboxPrep) ? t("iosInstall.stepApplePreparing") : t("iosInstall.stepAppleSignIn"))
-
-        if busy
-          column class=Panel padding=18 gap=12 testId="ios-install-progress"
-            text (ios.signing == "downloading" ? t("iosInstall.phaseDownloading", name=app.name, percent=ios.downloadPercent) : ios.signing == "provisioning-device" ? t("iosInstall.phaseProvisioning") : ios.signing == "signing" ? t("iosInstall.phaseSigning", name=app.name) : (ios.signing == "signed" or ios.signing == "install-connecting") ? t("iosInstall.phaseConnecting") : t("iosInstall.phaseInstalling", name=app.name, percent=ios.installPercent))
-              font="-exact-headline" role="status"
-            column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
-              column width=`${progress}%` height="100%" background-color="AccentColor"
-        else if installedHere
-          column class=Panel padding=18 gap=10 testId="ios-install-done"
-            row gap=10 align-items="center"
-              column width="1.5rem" height="1.5rem" border-radius=12 background-color="-exact-system-green" align-items="center" justify-content="center"
-                image "symbol:checkmark" width="0.8rem" height="0.8rem" color="AccentColorText"
-              text t("iosInstall.installedTitle", name=app.name) font="-exact-headline"
-            text t("iosInstall.trustNote") class=Muted font="-exact-footnote"
-            button press=tapInstall buttonStyle="bordered" width="100%" min-height=44 testId="ios-reinstall-btn"
-              text t("iosInstall.reinstallNow", name=app.name)
-        else if allReady
-          button press=tapInstall disabled=(metadataUrl == "" or pending(iosOp)) buttonStyle="filled" width="100%" min-height=50 testId="ios-install-cta"
-            text (ios.updateAvailable ? t("iosInstall.updateNow", name=app.name) : ios.installed ? t("iosInstall.reinstallNow", name=app.name) : t("iosInstall.installNow", name=app.name))
-
-        if activeError != ""
-          column class=Panel padding=14 gap=4
-            text activeError color="-exact-system-red" font="-exact-footnote" role="alert" testId="ios-install-error"
-
-      if app.iosUrl != ""
-        row justify-content="center" padding-top=4
-          link href=app.iosUrl target="_blank" color="-exact-secondary-label" testId="ios-appdrop-fallback"
-            text t("iosInstall.openAppDrop") font="-exact-footnote"
 
 component Composer
   props
@@ -1140,18 +1115,20 @@ component Composer
 component BuildBadge
   props
     build: Build
+    mobile: bool
   derive inProgress = build.status == "building" or build.status == "updating" or build.status == "pending"
+  derive linkAllowed = build.url != "" and (not mobile or build.platform == "web")
   view
     if inProgress
       row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
         column width=6 height=6 border-radius=3 background-color="AccentColor"
         image platformIcon(build.platform) width="0.875rem" height="0.875rem"
         text `${platformLabel(build.platform)} · ${t("build.building")}` class=Muted font="-exact-caption1"
-    else if build.url != ""
-      link href=build.url target="_blank" class=Panel padding="5px 8px" color="-exact-label" testId=`install-${build.platform}`
+    else if linkAllowed
+      link href=(build.platform == "android" and build.artifactUrl != "" ? build.artifactUrl : build.url) target="_blank" class=Panel padding="5px 8px" color="-exact-label" testId=`install-${build.platform}`
         row gap=4 align-items="center"
           image platformIcon(build.platform) width="0.875rem" height="0.875rem"
-          text (build.status == "error" ? `${platformLabel(build.platform)} · ${t("build.failed")}` : build.platform == "web" ? t("build.openWeb") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
+          text (build.status == "error" ? `${platformLabel(build.platform)} · ${t("build.failed")}` : build.platform == "web" ? t("build.openWeb") : build.platform == "android" and build.artifactUrl != "" ? t("appDetail.downloadApk") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
     else
       row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
         image platformIcon(build.platform) width="0.875rem" height="0.875rem"

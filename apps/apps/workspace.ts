@@ -49,8 +49,18 @@ const paginationOpts = (cursor: string | null, numItems: number) => ({ cursor, n
 const target = (slug: string, thread: string) => slug ? { appSlug: slug } : thread ? { threadId: thread } : {};
 const signInRequired = (error: unknown) => error instanceof Error && error.message === 'SIGN_IN_REQUIRED';
 
+type PublicAppPayload = {
+  found: boolean;
+  appName: string;
+  appSlug: string;
+  webUrl: string;
+  appStoreUrl: string;
+  playStoreUrl: string;
+};
+
 const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<App>>('apps/index:list');
 const getAppRef = makeFunctionReference<'query', { appSlug: string }, App | null>('apps/index:get');
+const getPublicAppRef = makeFunctionReference<'query', { appSlug: string }, PublicAppPayload>('apps/index:getPublic');
 const getWorkspaceRef = makeFunctionReference<'query', { appSlug?: string; threadId?: string; paginationOpts: { cursor: string | null; numItems: number } }, WorkspacePayload>('agent/index:getWorkspace');
 
 function safeUrl(value?: string, kind: 'web' | 'native' | 'desktop' | 'plugin' | 'github' | 'convex' = 'web') {
@@ -210,6 +220,16 @@ export function createWorkspaceSources(client: ConvexClient) {
     loadAppDetail([rev, slug]) {
       return client.query(rev, getAppRef, { appSlug: slug }, shapeAppDetail);
     },
+    loadPublicApp([rev, slug]) {
+      return client.query(rev, getPublicAppRef, { appSlug: slug }, payload => ({
+        found: Boolean(payload?.found),
+        slug: payload?.appSlug ?? '',
+        name: payload?.appName ?? '',
+        webUrl: safeUrl(payload?.webUrl),
+        appStoreUrl: safeUrl(payload?.appStoreUrl),
+        playStoreUrl: safeUrl(payload?.playStoreUrl),
+      }));
+    },
     loadWorkspace([rev, slug, thread]) {
       return client.query(rev, getWorkspaceRef, {
         ...target(slug, thread),
@@ -245,5 +265,5 @@ export function createWorkspaceSources(client: ConvexClient) {
       if (!url) throw new Error('Invalid connection URL');
       return { url, provider };
     },
-  } satisfies Pick<Sources, 'loadApps' | 'loadAppDetail' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+  } satisfies Pick<Sources, 'loadApps' | 'loadAppDetail' | 'loadPublicApp' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
 }

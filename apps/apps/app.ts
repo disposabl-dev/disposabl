@@ -15,8 +15,7 @@ declare global {
 
 const origin = import.meta.env.CONVEX_ORIGIN;
 export const grants = `net.websocket ${origin}\n${authGrants}
-net.fetch https://itunes.apple.com
-device.local-network purpose.localNetwork`;
+net.fetch https://itunes.apple.com`;
 
 const client = convex(origin, { getFunctionName, convexToJson, jsonToConvex });
 setAuthTokenListener(token => client.setAuth(token));

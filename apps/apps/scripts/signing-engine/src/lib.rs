@@ -1,4 +1,5 @@
 mod apple_transport;
+mod desktop_install;
 mod install;
 mod ipa;
 mod local_storage;
@@ -49,6 +50,8 @@ enum Request {
     Authorize(Start),
     Resume(Connection),
     Install(install::Install),
+    #[serde(rename = "desktop-install")]
+    DesktopInstall(desktop_install::DesktopInstall),
 }
 
 type Replies = Arc<AsyncMutex<mpsc::Receiver<Reply>>>;
@@ -436,6 +439,7 @@ fn profile_device_id(profile: &Path) -> Option<String> {
 }
 
 /// Reads the device identifier locally from the app's own development profile.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_profile_device_id(path: *const c_char) -> *mut c_char {
     if path.is_null() {
         return std::ptr::null_mut();
@@ -448,6 +452,7 @@ pub unsafe extern "C" fn il_profile_device_id(path: *const c_char) -> *mut c_cha
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_inspect_ipa(path: *const c_char) -> *mut c_char {
     if path.is_null() {
         return std::ptr::null_mut();
@@ -462,10 +467,12 @@ pub unsafe extern "C" fn il_inspect_ipa(path: *const c_char) -> *mut c_char {
         .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn il_max_ipa_bytes() -> u64 {
     ipa::MAX_IPA_BYTES
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn il_has_saved_session() -> i32 {
     let storage = local_storage::device_storage(SESSION_SERVICE, SESSION_SCOPE);
     let Ok(Some(data)) = storage.retrieve(SESSION_KEY) else {
@@ -477,9 +484,21 @@ pub extern "C" fn il_has_saved_session() -> i32 {
     i32::from(!session.expired())
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn il_clear_saved_session() {
     let storage = local_storage::device_storage(SESSION_SERVICE, SESSION_SCOPE);
     let _ = storage.delete(SESSION_KEY);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn il_list_devices() -> *mut c_char {
+    let devices = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map(|rt| rt.block_on(desktop_install::list_devices()))
+        .unwrap_or_default();
+    let json = serde_json::to_string(&devices).unwrap_or_else(|_| "[]".into());
+    CString::new(json).unwrap().into_raw()
 }
 
 unsafe fn decode<T: serde::de::DeserializeOwned>(value: *const c_char) -> Option<T> {
@@ -490,6 +509,7 @@ unsafe fn decode<T: serde::de::DeserializeOwned>(value: *const c_char) -> Option
 }
 
 /// Starts a single in-process job. Input is UTF-8 JSON and valid for the duration of the call.
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
     let Some(request) = (unsafe { decode::<Request>(input) }) else {
         return 0;
@@ -505,6 +525,7 @@ pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
         }
         Request::Resume(connection) if valid(connection) => "authorizing",
         Request::Install(install) if install.valid() => "install-connecting",
+        Request::DesktopInstall(install) if install.valid() => "install-connecting",
         _ => return 0,
     };
     let mut active = job().lock().unwrap();
@@ -562,6 +583,15 @@ pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
                         .unwrap_or(Err("install-timeout"))?;
                         Ok("installed")
                     }
+                    Request::DesktopInstall(request) => {
+                        tokio::time::timeout(
+                            OPERATION_TIMEOUT,
+                            desktop_install::run(request, worker_state.clone()),
+                        )
+                        .await
+                        .unwrap_or(Err("install-timeout"))?;
+                        Ok("installed")
+                    }
                 }
             };
             let result = runtime.block_on(async {
@@ -587,6 +617,7 @@ pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
     1
 }
 
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_sign_reply(input: *const c_char) -> i32 {
     let Some(value) = (unsafe { decode::<Reply>(input) }) else {
         return 0;
@@ -600,6 +631,7 @@ pub unsafe extern "C" fn il_sign_reply(input: *const c_char) -> i32 {
     )
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn il_sign_status() -> *mut c_char {
     let active = job().lock().unwrap();
     let value = active
@@ -609,6 +641,7 @@ pub extern "C" fn il_sign_status() -> *mut c_char {
     CString::new(value).unwrap().into_raw()
 }
 
+#[unsafe(no_mangle)]
 pub extern "C" fn il_sign_cancel() {
     if let Some(cancel) = job()
         .lock()
@@ -620,6 +653,7 @@ pub extern "C" fn il_sign_cancel() {
     }
 }
 
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_sign_free(value: *mut c_char) {
     if !value.is_null() {
         drop(unsafe { CString::from_raw(value) });
