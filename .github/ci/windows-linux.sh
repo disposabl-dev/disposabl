@@ -53,7 +53,7 @@ windows_linux_install_deps() {
       sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends "${need[@]}" >/dev/null
     fi
     if (( need_wine )); then
-      sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends wine64 >/dev/null
+      sudo NEEDRESTART_MODE=l DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends wine64 wine >/dev/null
     fi
   fi
 }
@@ -83,7 +83,7 @@ export WINEARCH=win64
 export WINEDLLOVERRIDES="d3dcompiler_47=n,b"
 export WINEPREFIX="${EXACT_WINDOWS_WINEPREFIX:-$win_root/wineprefix}"
 mkdir -p "$WINEPREFIX"
-wine_bin=$(command -v wine64 || command -v wine)
+wine_bin=$(command -v wine64 || command -v wine || { [[ -x /usr/lib/wine/wine64 ]] && echo /usr/lib/wine/wine64; })
 to_win() {
   local abs
   abs=$(realpath -m "$1")
