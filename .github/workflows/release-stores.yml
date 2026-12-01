@@ -16,6 +16,7 @@ permissions:
 
 env:
   EXACT_FEEDBACK: '0'
+  EXACT_R2_BASE_URL: ${{ vars.EXACT_R2_BASE_URL || 'https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2' }}
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 
 jobs:
@@ -181,35 +182,14 @@ jobs:
           xcrun swift --version
           xcrun --sdk iphoneos --show-sdk-version || true
           xcrun --sdk macosx --show-sdk-version || true
-      - name: Restore macOS Rust/Hermes/SwiftPM cache
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            ~/.cargo/hermes-lean-sys
-            ~/.cache/exact-release/cargo
-            ~/Library/Caches/org.swift.swiftpm
-          key: exact-apple-release-v1-${{ matrix.platform }}-${{ needs.resolve.outputs.exact_ref }}-${{ hashFiles('apps/apps/app.json', 'apps/apps/bun.lock') }}
-          restore-keys: |
-            exact-apple-release-v1-${{ matrix.platform }}-${{ needs.resolve.outputs.exact_ref }}-
-            exact-apple-release-v1-${{ matrix.platform }}-
-      - name: Setup Exact SDK, Rust toolchain & Hermes
+      - name: Restore warm R2 macOS release cache & setup Exact SDK
         run: |
           set -euo pipefail
-          EXACT="$RUNNER_TEMP/exact-sdk"
-          bash "$CI_SCRIPTS/checkout.sh" "$EXACT_REF" "$EXACT"
-          (cd "$EXACT" && bun install --frozen-lockfile)
-          echo "EXACT=$EXACT" >> "$GITHUB_ENV"
+          bash "$CI_SCRIPTS/macos-release-cache.sh" restore "$PLATFORM"
+          export EXACT="$HOME/work/_temp/exact-sdk"
           mkdir -p apps/apps/.exact
           ln -sfn "$EXACT" apps/apps/.exact/checkout
           (cd apps/apps && bun install --frozen-lockfile)
-          command -v rustup >/dev/null || { curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal; export PATH="$HOME/.cargo/bin:$PATH"; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
-          pin=$(EXACT="$EXACT" bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
-          target=$([[ "$PLATFORM" == ios ]] && echo aarch64-apple-ios || echo aarch64-apple-darwin)
-          rustup toolchain install "$pin" --profile minimal --target "$target"
-          host=$(rustc +"$pin" -vV | awk '/^host:/ {print $2}')
-          cargo +"$pin" run --locked --manifest-path "$EXACT/vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml" -- --target "$host" --target "$target"
       - name: Resolve Convex origins
         env: { CONVEX_DEPLOY_KEY: '${{ secrets.CONVEX_DEPLOY_KEY }}' }
         run: bash "$CI_SCRIPTS/web.sh" origins
