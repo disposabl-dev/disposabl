@@ -66,6 +66,16 @@ mod install_lab_signing_bridge {
     }
 
     #[unsafe(no_mangle)]
+    pub extern "C" fn il_has_saved_session() -> i32 {
+        install_lab_signing::il_has_saved_session()
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "C" fn il_clear_saved_session() {
+        install_lab_signing::il_clear_saved_session()
+    }
+
+    #[unsafe(no_mangle)]
     pub unsafe extern "C" fn il_sign_free(value: *mut c_char) {
         unsafe { install_lab_signing::il_sign_free(value) }
     }

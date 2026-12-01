@@ -146,6 +146,7 @@ shape IosInstaller
   pin: string
   signing: string
   signingAvailable: bool
+  appleSignedIn: bool
   vpnStatus: string
   activeRoute: string
   downloadPercent: number
@@ -842,7 +843,7 @@ component AppDetailView
     openChat: action
     openIosInstall: action
   resource android = androidInstallStatus(app.slug, app.androidPackageId, app.androidBuildNumber) when platform == "android" as shape AndroidInstaller else empty(supported=false, installed=false, installedBuild=0, updateAvailable=false, canInstall=false, phase="idle", percent=0, error="")
-  resource iosQuick = iosInstallerStatus(app.slug, app.iosBuildNumber, "") when platform == "ios" as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
+  resource iosQuick = iosInstallerStatus(app.slug, app.iosBuildNumber, "") when platform == "ios" as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, appleSignedIn=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
   mutation androidInstall as shape AndroidInstaller
   mutation androidOpened as shape Ok
   derive androidBusy = android.phase == "downloading" or android.phase == "installing" or pending(androidInstall)
@@ -971,11 +972,11 @@ component IosInstallHub
   state sandboxRequested = false
   state autoTriggered = false
   mutation sandboxPrep as shape SigningService then sandboxPrepared
-  resource ios = iosInstallerStatus(app.slug, app.iosBuildNumber, metadataUrl) as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
+  resource ios = iosInstallerStatus(app.slug, app.iosBuildNumber, metadataUrl) as shape IosInstaller else empty(stage="ready", pin="", signing="idle", signingAvailable=false, appleSignedIn=false, vpnStatus="not-checked", activeRoute="", downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
   mutation iosOp as shape IosInstaller
   derive paired = ios.stage == "paired"
   derive vpnReady = ios.vpnStatus == "reachable"
-  derive appleReady = ios.signing == "authorized" or ios.signing == "downloading" or ios.signing == "provisioning-device" or ios.signing == "signing" or ios.signing == "signed" or ios.signing == "install-connecting" or ios.signing == "installing" or ios.signing == "installed"
+  derive appleReady = ios.appleSignedIn
   derive busy = ios.signing == "downloading" or ios.signing == "provisioning-device" or ios.signing == "signing" or ios.signing == "signed" or ios.signing == "install-connecting" or ios.signing == "installing"
   derive installedHere = ios.signing == "installed" and (ios.activeSlug == "" or ios.activeSlug == app.slug)
   derive allReady = paired and vpnReady and appleReady

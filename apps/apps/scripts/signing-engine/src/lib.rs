@@ -20,7 +20,10 @@ use isideload::{
         devices::DevicesApi,
         teams::{DeveloperTeam, TeamsApi},
     },
-    sideload::SideloaderBuilder,
+    sideload::{
+        SideloaderBuilder,
+        builder::{ExtensionsBehavior, ExtensionsBehaviorSelection},
+    },
     util::{
         callbacks::{ExtensionsBehaviorCallbackBox, MaxCertsCallbackBox},
         plist::PlistDataExtract,
@@ -267,13 +270,21 @@ async fn authorize_session(
             &error,
         )
     })?;
-    if teams.len() != 1 {
+    if teams.is_empty() {
         return Err("team");
     }
-    let team = teams.remove(0);
+    // Prefer a paid / organization team when an Apple Account belongs to multiple teams.
+    let preferred_index = teams
+        .iter()
+        .position(|team| {
+            team.r#type
+                .as_deref()
+                .is_some_and(|kind| !kind.eq_ignore_ascii_case("Individual") && !kind.eq_ignore_ascii_case("Free"))
+        })
+        .unwrap_or(0);
+    let team = teams.remove(preferred_index);
     if !resuming {
         let bytes = Zeroizing::new(serde_json::to_string(&session).map_err(|_| "authorization")?);
-        // The current signing session still works if Keychain is unavailable.
         let _ = storage.store(SESSION_KEY, &bytes);
     }
     Ok((developer, session.account_id, team))
@@ -335,6 +346,9 @@ async fn sign_ipa(
         developer, account_id,
     )
     .machine_name("Disposabl".into())
+    .extensions_behavior(ExtensionsBehaviorSelection::Fixed(
+        ExtensionsBehavior::ReuseMain,
+    ))
     .storage(local_storage::device_storage(
         SIGNING_KEY_SERVICE,
         "personal-team",
@@ -356,8 +370,29 @@ async fn sign_ipa(
 }
 
 fn apple_failure(state: &Shared, phase: &'static str, error: &Report) -> &'static str {
+    let raw = error.to_string();
+    let detail: String = raw
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .take(2)
+        .collect::<Vec<_>>()
+        .join(" — ")
+        .chars()
+        .take(180)
+        .collect();
     if let Some((kind, code)) = apple_transport::token_diagnostic(error) {
-        *state.lock().unwrap() = json!({ "phase": phase, "errorKind": kind, "errorCode": code });
+        *state.lock().unwrap() = json!({
+            "phase": phase,
+            "errorKind": kind,
+            "errorCode": code,
+            "errorDetail": detail,
+        });
+    } else if !detail.is_empty() {
+        *state.lock().unwrap() = json!({
+            "phase": phase,
+            "errorDetail": detail,
+        });
     }
     phase
 }
@@ -431,6 +466,22 @@ pub extern "C" fn il_max_ipa_bytes() -> u64 {
     ipa::MAX_IPA_BYTES
 }
 
+pub extern "C" fn il_has_saved_session() -> i32 {
+    let storage = local_storage::device_storage(SESSION_SERVICE, SESSION_SCOPE);
+    let Ok(Some(data)) = storage.retrieve(SESSION_KEY) else {
+        return 0;
+    };
+    let Ok(session) = serde_json::from_str::<SigningSession>(&data) else {
+        return 0;
+    };
+    i32::from(!session.expired())
+}
+
+pub extern "C" fn il_clear_saved_session() {
+    let storage = local_storage::device_storage(SESSION_SERVICE, SESSION_SCOPE);
+    let _ = storage.delete(SESSION_KEY);
+}
+
 unsafe fn decode<T: serde::de::DeserializeOwned>(value: *const c_char) -> Option<T> {
     if value.is_null() {
         return None;
@@ -457,8 +508,10 @@ pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
         _ => return 0,
     };
     let mut active = job().lock().unwrap();
-    if active.as_ref().is_some_and(|job| !job.reply.is_closed()) {
-        return 0;
+    if let Some(previous) = active.take() {
+        if let Some(cancel) = previous.cancel {
+            let _ = cancel.send(());
+        }
     }
     let state = Arc::new(Mutex::new(json!({ "phase": phase })));
     let worker_state = state.clone();

@@ -85,6 +85,7 @@ final class InstallPairing: ExactModule {
             "pin": "",
             "signing": "idle",
             "signingAvailable": false,
+            "appleSignedIn": false,
             "vpnStatus": "not-checked",
             "activeRoute": "",
             "downloadPercent": 0,
@@ -143,9 +144,7 @@ final class InstallPairing: ExactModule {
         if stage == "paired" {
             switch operation {
             case "status", "set-endpoint":
-                if let id = signingDeviceID(), signing.available {
-                    signing.restore(deviceID: id)
-                }
+                signing.refreshSavedSession()
                 if signing.vpnStatus == "not-checked" {
                     signing.autoStartSavedVPNIfPresent()
                 }
@@ -185,6 +184,7 @@ final class InstallPairing: ExactModule {
             "pin": pin,
             "signing": signing.phase,
             "signingAvailable": signing.available,
+            "appleSignedIn": signing.appleSignedIn,
             "vpnStatus": signing.vpnStatus,
             "activeRoute": signing.activeRoute,
             "downloadPercent": signing.downloadPercent,
@@ -300,9 +300,7 @@ final class InstallPairing: ExactModule {
             finish(saved ? (incomplete ? "refresh-pairing" : "paired") : "error")
             if stage == "paired" {
                 signing.autoStartSavedVPNIfPresent()
-                if let id = signingDeviceID(), signing.available {
-                    signing.restore(deviceID: id)
-                }
+                signing.refreshSavedSession()
             }
         case "error", "stopped":
             finish("error")

@@ -21,6 +21,10 @@ private func readProfileDeviceID(_ path: UnsafePointer<CChar>) -> UnsafeMutableP
 private func inspectIPA(_ path: UnsafePointer<CChar>) -> UnsafeMutablePointer<CChar>?
 @_silgen_name("il_max_ipa_bytes")
 private func maxIPABytes() -> UInt64
+@_silgen_name("il_has_saved_session")
+private func hasSavedSession() -> Int32
+@_silgen_name("il_clear_saved_session")
+private func clearSavedSession()
 @_silgen_name("il_sign_cancel")
 private func signingCancel()
 
@@ -31,12 +35,13 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         let build: String
     }
 
-    private struct PendingRemoteInstall {
+    private struct RemoteInstall {
         let slug: String
         let appName: String
         let url: URL
         let buildNumber: Int
         let deviceID: String
+        var stagedIPAPath: URL?
     }
 
     // Built-in DisposablVPN Packet Tunnel extension (10.7.0.1 loopback, zero external apps).
@@ -52,20 +57,22 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
     private var vpnProbes: [String: NWConnection] = [:]
     private var vpnProbeToken = 0
     private var vpnEnabling = false
-    private var afterVPNCheck: (() -> Void)?
+    private var afterVPNCheck: ((Bool) -> Void)?
     private weak var sheet: InstallSignInSheet?
     private var work: URL?
     private var output: URL?
     private var stagedApp: AppMetadata?
     private var downloadSession: URLSession?
     private var downloadTask: URLSessionDownloadTask?
-    private var pendingRemote: PendingRemoteInstall?
-    private var triedRestoring = false
+    private var activeInstall: RemoteInstall?
+    private var workerAwaitingSign = false
+    private var awaitingSignTransition = false
 
     private(set) var endpoint: String?
     private(set) var activeRoute = ""
     private(set) var vpnStatus = "not-checked"
     private(set) var phase = "idle"
+    private(set) var appleSignedIn = false
     private(set) var downloadPercent = 0
     private(set) var installPercent = 0
     private(set) var activeSlug = ""
@@ -78,6 +85,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         self.pairingRecord = pairingRecord
         self.changes = changes
         super.init()
+        self.appleSignedIn = hasSavedSession() == 1
         vpnObserver = NotificationCenter.default.addObserver(
             forName: .NEVPNStatusDidChange,
             object: nil,
@@ -121,7 +129,6 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         let normalized = "https://\(host)"
         if endpoint != normalized {
             endpoint = normalized
-            triedRestoring = false
             changes()
         }
     }
@@ -253,9 +260,9 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
 
     // MARK: - Local Loopback VPN Detection
 
-    func checkVPN(onReady: (() -> Void)? = nil) {
+    func checkVPN(onResult: ((Bool) -> Void)? = nil) {
         guard phase != "install-connecting", phase != "installing" else { return }
-        if let onReady { afterVPNCheck = onReady }
+        if let onResult { afterVPNCheck = onResult }
         guard vpnProbes.isEmpty else { return }
 
         vpnProbeToken += 1
@@ -321,7 +328,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         let continuation = afterVPNCheck
         afterVPNCheck = nil
         setVPNStatus(status)
-        if status == "reachable" { continuation?() }
+        continuation?(status == "reachable")
     }
 
     private func setVPNStatus(_ value: String) {
@@ -332,18 +339,20 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
 
     // MARK: - Apple Account Authorization
 
-    func restore(deviceID: String) {
-        guard !triedRestoring,
-              phase == "idle" || phase == "installed" || phase == "error",
-              timer == nil,
-              let endpoint else { return }
-        triedRestoring = true
-        lastError = ""
-        _ = begin(["operation": "resume", "deviceId": deviceID, "metadataUrl": endpoint])
+    func refreshSavedSession() {
+        let saved = hasSavedSession() == 1
+        if saved && !appleSignedIn {
+            appleSignedIn = true
+            changes()
+        }
     }
 
     func authorize(deviceID: String) {
-        guard let endpoint, timer == nil, sheet == nil, let presenter else { return }
+        guard let endpoint, sheet == nil, let presenter else { return }
+        stopPolling()
+        signingCancel()
+        workerAwaitingSign = false
+        awaitingSignTransition = false
         lastError = ""
         let browser = InstallSignInSheet()
         browser.onSubmit = { [weak self] fields in
@@ -384,7 +393,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
     }
 
     private func check(deviceID: String, endpoint: String) {
-        guard timer == nil else { return }
+        stopPolling()
         sheet?.show("working", note: "Connecting to signing service…")
         if !begin(["operation": "check", "deviceId": deviceID, "metadataUrl": endpoint], phase: "checking") {
             sheet?.show("retry", note: "Couldn’t reach your signing sandbox. Try again.")
@@ -392,7 +401,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
     }
 
     private func startAuthorization(email: String, password: String, deviceID: String, endpoint: String) {
-        guard timer == nil else { return }
+        stopPolling()
         guard !email.isEmpty, !password.isEmpty else {
             sheet?.show("credentials", note: "Enter your Apple Account email and password.")
             return
@@ -420,6 +429,10 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
             fail("Enable Disposabl Local VPN so this iPhone can install signed apps.")
             return
         }
+        guard appleSignedIn || workerAwaitingSign else {
+            fail("Sign in with your Apple Account first.")
+            return
+        }
         if phase == "downloading" || phase == "signing" || phase == "provisioning-device" ||
             phase == "install-connecting" || phase == "installing" {
             return
@@ -429,45 +442,47 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         activeSlug = slug
         downloadPercent = 0
         installPercent = 0
-        let target = PendingRemoteInstall(
+        let target = RemoteInstall(
             slug: slug,
             appName: appName,
             url: url,
             buildNumber: buildNumber,
-            deviceID: deviceID
+            deviceID: deviceID,
+            stagedIPAPath: nil
         )
-        pendingRemote = target
-
-        // If the signing worker is already waiting in `authorized`, go straight to download.
-        if phase == "authorized", work != nil {
-            startDownload(target)
-            return
-        }
-
-        // Otherwise resume the saved Apple session first, then download once `authorized`.
-        guard let endpoint else {
-            fail("Preparing signing service… tap Install again in a moment.")
-            return
-        }
-        triedRestoring = true
-        if !begin(["operation": "resume", "deviceId": deviceID, "metadataUrl": endpoint]) {
-            fail("Couldn’t resume your Apple Account session. Sign in again.")
-        }
+        activeInstall = target
+        startDownload(target)
     }
 
-    private func startDownload(_ target: PendingRemoteInstall) {
-        guard work != nil else {
-            fail("Temporary workspace unavailable.")
-            return
+    private func downloadDirectory() throws -> URL {
+        let base = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first
+            ?? FileManager.default.temporaryDirectory
+        let dir = base.appendingPathComponent("disposabl-installer", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try FileManager.default.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
+            )
         }
+        return dir
+    }
+
+    private func startDownload(_ target: RemoteInstall) {
         downloadTask?.cancel()
         downloadSession?.invalidateAndCancel()
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 30
+        let config = URLSessionConfiguration.default
+        config.requestCachePolicy = .reloadIgnoringLocalCacheData
+        config.urlCache = nil
+        config.waitsForConnectivity = true
+        config.timeoutIntervalForRequest = 45
         config.timeoutIntervalForResource = 300
         let session = URLSession(configuration: config, delegate: self, delegateQueue: .main)
         downloadSession = session
-        let task = session.downloadTask(with: target.url)
+        var request = URLRequest(url: target.url)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        request.setValue("Disposabl-iOS/1.0", forHTTPHeaderField: "User-Agent")
+        let task = session.downloadTask(with: request)
         downloadTask = task
         downloadPercent = 0
         setPhase("downloading")
@@ -477,21 +492,20 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        guard session === downloadSession, totalBytesExpectedToWrite > 0 else { return }
-        let pct = min(99, max(0, Int((totalBytesWritten * 100) / totalBytesExpectedToWrite)))
-        if pct != downloadPercent {
-            downloadPercent = pct
-            changes()
+        guard session === downloadSession else { return }
+        if totalBytesExpectedToWrite > 0 {
+            let pct = min(99, max(1, Int((totalBytesWritten * 100) / totalBytesExpectedToWrite)))
+            if pct != downloadPercent {
+                downloadPercent = pct
+                changes()
+            }
         }
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didFinishDownloadingTo location: URL) {
-        guard session === downloadSession, let work else { return }
+        guard session === downloadSession, var current = activeInstall else { return }
         let limit = maxIPABytes()
-        let input = work.appendingPathComponent("Unsigned.ipa")
-        let candidate = work.appendingPathComponent("Download.ipa")
-        defer { try? FileManager.default.removeItem(at: candidate) }
         do {
             if let http = downloadTask.response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                 throw NSError(domain: "Disposabl", code: http.statusCode,
@@ -501,30 +515,29 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
             let size = UInt64(max(0, values.fileSize ?? 0))
             guard size > 0, size <= limit else {
                 throw NSError(domain: "Disposabl", code: 1,
-                              userInfo: [NSLocalizedDescriptionKey: "Downloaded build size is invalid."])
+                              userInfo: [NSLocalizedDescriptionKey: "Downloaded build size is invalid (\(size) bytes)."])
             }
-            if FileManager.default.fileExists(atPath: candidate.path) {
-                try FileManager.default.removeItem(at: candidate)
+            let dir = try downloadDirectory()
+            let dest = dir.appendingPathComponent("downloaded-\(UUID().uuidString).ipa")
+            if FileManager.default.fileExists(atPath: dest.path) {
+                try FileManager.default.removeItem(at: dest)
             }
-            try FileManager.default.moveItem(at: location, to: candidate)
-            guard let pointer = candidate.path.withCString(inspectIPA) else {
+            try FileManager.default.moveItem(at: location, to: dest)
+            guard let pointer = dest.path.withCString(inspectIPA) else {
+                try? FileManager.default.removeItem(at: dest)
                 throw NSError(domain: "Disposabl", code: 2,
                               userInfo: [NSLocalizedDescriptionKey: "Downloaded file is not a valid iPhone IPA."])
             }
             defer { signingFree(pointer) }
             let metadata = try JSONDecoder().decode(AppMetadata.self, from: Data(String(cString: pointer).utf8))
-            if FileManager.default.fileExists(atPath: input.path) {
-                _ = try FileManager.default.replaceItemAt(input, withItemAt: candidate)
-            } else {
-                try FileManager.default.moveItem(at: candidate, to: input)
-            }
             stagedApp = metadata
+            current.stagedIPAPath = dest
+            activeInstall = current
             downloadPercent = 100
-            downloadTask.cancel()
             self.downloadTask = nil
             downloadSession?.finishTasksAndInvalidate()
             downloadSession = nil
-            signStagedIPA()
+            proceedToSignAfterDownload(current, ipaURL: dest)
         } catch {
             self.downloadTask = nil
             downloadSession?.invalidateAndCancel()
@@ -542,19 +555,57 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         fail("Couldn’t download the app build: \(error.localizedDescription)")
     }
 
-    private func signStagedIPA() {
-        guard let work else {
-            fail("Signing workspace expired.")
+    private func proceedToSignAfterDownload(_ target: RemoteInstall, ipaURL: URL) {
+        if workerAwaitingSign, work != nil {
+            sendSignCommand(ipaURL: ipaURL)
             return
         }
+        guard let endpoint else {
+            try? FileManager.default.removeItem(at: ipaURL)
+            activeInstall?.stagedIPAPath = nil
+            fail("Signing service is still waking up. Tap Install again in a moment.")
+            return
+        }
+        stopPolling()
+        workerAwaitingSign = false
+        awaitingSignTransition = false
+        if !begin(["operation": "resume", "deviceId": target.deviceID, "metadataUrl": endpoint], phase: "signing") {
+            try? FileManager.default.removeItem(at: ipaURL)
+            activeInstall?.stagedIPAPath = nil
+            fail("Couldn’t resume your Apple Account session. Tap Install again.")
+        }
+    }
+
+    private func sendSignCommand(ipaURL: URL) {
+        guard let work else {
+            try? FileManager.default.removeItem(at: ipaURL)
+            activeInstall?.stagedIPAPath = nil
+            fail("Signing workspace expired. Tap Install again.")
+            return
+        }
+        workerAwaitingSign = false
+        activeInstall?.stagedIPAPath = nil
         let input = work.appendingPathComponent("Unsigned.ipa")
         let output = work.appendingPathComponent("Signed.ipa")
+        do {
+            if FileManager.default.fileExists(atPath: input.path) {
+                try FileManager.default.removeItem(at: input)
+            }
+            try FileManager.default.moveItem(at: ipaURL, to: input)
+        } catch {
+            try? FileManager.default.removeItem(at: ipaURL)
+            fail("Couldn’t stage downloaded build: \(error.localizedDescription)")
+            return
+        }
+        awaitingSignTransition = true
         guard send(["action": "sign", "input": input.path, "output": output.path], to: signingReply) else {
-            fail("Couldn’t start signing the app.")
+            awaitingSignTransition = false
+            fail("Couldn’t start signing the app. Tap Install again.")
             return
         }
         self.output = output
         setPhase("signing")
+        watch()
     }
 
     private func installSignedIPA() {
@@ -589,7 +640,7 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
             try FileManager.default.createDirectory(
                 at: directory,
                 withIntermediateDirectories: false,
-                attributes: [.protectionKey: FileProtectionType.complete]
+                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication]
             )
         } catch {
             return false
@@ -636,87 +687,130 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
                 }
             case "installed":
                 stopPolling()
-                if let remote = pendingRemote {
-                    recordInstalledBuild(slug: remote.slug, buildNumber: remote.buildNumber)
+                if let current = activeInstall {
+                    recordInstalledBuild(slug: current.slug, buildNumber: current.buildNumber)
                 }
-                pendingRemote = nil
+                activeInstall = nil
                 clearWork()
-                triedRestoring = false
                 lastError = ""
                 setPhase("installed")
             default:
                 stopPolling()
+                activeInstall = nil
+                clearWork()
                 if next == "install-connect" {
                     setVPNStatus("unreachable")
                     fail("Couldn’t reach this iPhone over Local VPN. Tap Enable VPN and try again.")
                 } else {
-                    fail(Self.message(for: next))
+                    fail(Self.formatError(phase: next, result: result))
                 }
             }
             return
         }
 
-        // While downloading in Swift, Rust worker stays in `authorized` waiting for `sign`.
+        // While downloading in Swift, leave phase as `downloading`.
         if phase == "downloading" {
             return
         }
 
+        // Ignore the brief stale `authorized` snapshot right after sending `Reply::Sign`.
+        if awaitingSignTransition {
+            if next == "authorized" {
+                return
+            }
+            awaitingSignTransition = false
+        }
+
         let checking = phase == "checking"
         let processingIPA = phase == "signing" || phase == "provisioning-device"
-        setPhase(next)
         switch next {
         case "checking":
-            break
+            setPhase(next)
         case "ready":
             stopPolling()
             clearWork()
+            setPhase(next)
             sheet?.show("credentials")
         case "verification":
+            setPhase(next)
             let step = result["acceptsCode"] as? Bool == true ? "verification" : "devices"
             let note = result["codeRejected"] as? Bool == true ? "Try a new code." : ""
             sheet?.show(step, note: note)
         case "authorized":
+            appleSignedIn = true
             sheet?.dismiss(animated: true)
             sheet = nil
             lastError = ""
-            if let target = pendingRemote {
-                startDownload(target)
+            if let staged = activeInstall?.stagedIPAPath {
+                sendSignCommand(ipaURL: staged)
+            } else {
+                workerAwaitingSign = true
+                setPhase("authorized")
             }
         case "provisioning-device", "signing":
+            workerAwaitingSign = false
             sheet?.dismiss(animated: true)
             sheet = nil
+            setPhase(next)
         case "authorizing":
-            sheet?.show("working")
+            if activeInstall?.stagedIPAPath != nil {
+                // Resuming saved session silently after IPA download; keep UI on signing phase.
+                setPhase("signing")
+            } else {
+                setPhase(next)
+                sheet?.show("working")
+            }
         case "developer-token":
+            setPhase(next)
             sheet?.show("working", note: "Requesting developer signing access…")
         case "signed":
             stopPolling()
+            workerAwaitingSign = false
             if let work { try? FileManager.default.removeItem(at: work.appendingPathComponent("Unsigned.ipa")) }
-            checkVPN { [weak self] in self?.installSignedIPA() }
+            setPhase("signed")
+            checkVPN { [weak self] reachable in
+                guard let self else { return }
+                if reachable {
+                    self.installSignedIPA()
+                } else {
+                    self.fail("Disposabl Local VPN disconnected. Enable VPN and tap Install again.")
+                }
+            }
         default:
             stopPolling()
-            if next == "idle" || next == "reauthorize" || next == "resume-unavailable" {
-                let hadPending = pendingRemote != nil
-                pendingRemote = nil
+            workerAwaitingSign = false
+            awaitingSignTransition = false
+            if let staged = activeInstall?.stagedIPAPath {
+                try? FileManager.default.removeItem(at: staged)
+            }
+            if next == "reauthorize" || (next == "idle" && activeInstall?.stagedIPAPath != nil) {
+                clearSavedSession()
+                appleSignedIn = false
+                let hadInstall = activeInstall != nil
+                activeInstall = nil
                 clearWork()
                 setPhase("idle")
-                if hadPending {
-                    lastError = "Sign in with your Apple Account to sign and install apps."
+                if hadInstall {
+                    lastError = "Your Apple Account session expired. Sign in again to continue."
                     changes()
                 }
-            } else {
-                let message = Self.message(for: next)
-                let note: String
-                if let code = result["errorCode"] as? Int, let kind = result["errorKind"] as? String {
-                    note = "\(message) (\(kind) \(code))"
+            } else if next == "resume-unavailable" || next == "idle" {
+                let hadInstall = activeInstall != nil
+                activeInstall = nil
+                clearWork()
+                if hadInstall {
+                    fail("Couldn’t reach your signing service to resume your Apple session. Tap Install to retry.")
                 } else {
-                    note = message
+                    setPhase("idle")
                 }
+            } else {
+                let note = Self.formatError(phase: next, result: result)
                 if sheet != nil && !processingIPA {
                     sheet?.show(checking ? "retry" : "credentials", note: note)
                     clearWork()
+                    setPhase(next)
                 } else {
-                    pendingRemote = nil
+                    activeInstall = nil
                     clearWork()
                     fail(note)
                 }
@@ -729,18 +823,34 @@ final class InstallSigning: NSObject, URLSessionDownloadDelegate {
         downloadTask = nil
         downloadSession?.invalidateAndCancel()
         downloadSession = nil
-        pendingRemote = nil
+        if let staged = activeInstall?.stagedIPAPath {
+            try? FileManager.default.removeItem(at: staged)
+        }
+        activeInstall = nil
+        workerAwaitingSign = false
+        awaitingSignTransition = false
         signingCancel()
         stopPolling()
         sheet = nil
         lastError = ""
-        setPhase("idle")
+        setPhase(appleSignedIn ? "authorized" : "idle")
     }
 
     private func fail(_ message: String) {
         lastError = message
         setPhase("error")
         changes()
+    }
+
+    private static func formatError(phase: String, result: [String: Any]) -> String {
+        let base = message(for: phase)
+        if let code = result["errorCode"] as? Int, let kind = result["errorKind"] as? String {
+            return "\(base) (\(kind) \(code))"
+        }
+        if let detail = result["errorDetail"] as? String, !detail.isEmpty {
+            return "\(base) (\(detail))"
+        }
+        return base
     }
 
     private static func message(for phase: String) -> String {

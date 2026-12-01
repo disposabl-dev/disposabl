@@ -43,9 +43,12 @@ impl SideloadingStorage for DeviceKeychain {
             access_control::{ProtectionMode, SecAccessControl},
             passwords::set_generic_password_options,
         };
+        // Delete any existing entry first: SecItemUpdate on iOS rejects kSecAttrAccessControl
+        // in the query dictionary (-50 errSecParam), whereas a fresh SecItemAdd always succeeds.
+        let _ = self.delete(key);
         let mut options = self.options(key);
         let protection = SecAccessControl::create_with_protection(
-            Some(ProtectionMode::AccessibleWhenUnlockedThisDeviceOnly),
+            Some(ProtectionMode::AccessibleAfterFirstUnlockThisDeviceOnly),
             0,
         )?;
         options.set_access_control(protection);
