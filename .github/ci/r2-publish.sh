@@ -41,8 +41,16 @@ make_superbase_app() {
     import { resolve } from "node:path";
     const [exact, plat] = process.argv.slice(1);
     const sub = plat === "android" ? "android" : "apple";
+    // Exclusions: Android @exact/push requires a per-app Firebase google-services.json;
+    // macOS Vision packages import Accelerate.vecLib.BNNS unavailable in the Linux Swift cross-SDK.
+    const skip = new Set(
+      plat === "android" ? ["push"] :
+      plat === "macos" ? ["barcode-detection", "face-detection", "text-detection"] :
+      []
+    );
     const out = [];
     for (const name of readdirSync(resolve(exact, "packages")).sort()) {
+      if (skip.has(name)) continue;
       const f = resolve(exact, "packages", name, sub, "exact.json");
       if (!existsSync(f)) continue;
       const meta = JSON.parse(readFileSync(f, "utf8"));
