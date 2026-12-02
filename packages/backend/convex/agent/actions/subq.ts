@@ -122,7 +122,7 @@ export function formatSubqTelemetry(model: string, effort: string, totals: SubqU
 // Self-contained Bun runner installed inside Boat sandboxes at ~/.local/lib/disposabl/subq-runner.mjs.
 // Runs Codex CLI against a localhost telemetry/compat proxy targeting https://api.subq.ai/v1.
 export const subqRunnerScript = `#!/usr/bin/env bun
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 const RUNTIME = "/dev/shm/disposabl";
@@ -135,12 +135,14 @@ if (!inputPath) {
 
 mkdirSync(RUNS_DIR, { recursive: true });
 const input = JSON.parse(readFileSync(inputPath, "utf8"));
+unlinkSync(inputPath);
 const {
   runId,
   cwd,
   prompt,
   model = ${JSON.stringify(DEFAULT_SUBQ_MODEL)},
   reasoningEffort = ${JSON.stringify(DEFAULT_SUBQ_REASONING_EFFORT)},
+  useSkills = true,
   codexThreadId: initialThreadId,
 } = input;
 
@@ -375,6 +377,7 @@ const commonConfig = [
   "-c", 'model_providers.subq.env_key="SUBQ_PROXY_TOKEN"',
   "-c", 'model_providers.subq.wire_api="responses"',
   "-c", "suppress_unstable_features_warning=true",
+  ...(!useSkills ? ["--ignore-user-config", "--disable", "plugins", "--disable", "skill_search", "--enable", "skip_host_skill_discovery", "--enable", "omit_skill_descriptions"] : []),
 ];
 
 const homeDir = process.env.HOME || "/home/user";
@@ -394,6 +397,8 @@ if (!existsSync(codexBin)) {
   proxy.stop(true);
   process.exit(1);
 }
+const isolatedCodexHome = RUNTIME + "/codex-without-skills";
+if (!useSkills) mkdirSync(isolatedCodexHome, { recursive: true, mode: 0o700 });
 const args = initialThreadId
   ? [codexBin, "exec", "resume", ...commonConfig, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", initialThreadId, "-"]
   : [codexBin, "exec", ...commonConfig, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "-"];
@@ -408,6 +413,7 @@ const child = Bun.spawn(args, {
   env: {
     ...process.env,
     SUBQ_PROXY_TOKEN: proxyToken,
+    ...(!useSkills ? { CODEX_HOME: isolatedCodexHome } : {}),
     PATH: searchPath,
   },
 });
