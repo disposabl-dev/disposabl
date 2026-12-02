@@ -73,6 +73,11 @@ struct HelperState {
     download_cancel: Option<Arc<Notify>>,
     last_query_slug: String,
     last_query_build: i64,
+    active_prompt_seq: u64,
+    last_handled_prompt_seq: u64,
+    last_sms_number_id: Option<u32>,
+    last_sms_active: bool,
+    trusted_numbers: Vec<(u32, String)>,
 }
 
 impl HelperState {
@@ -100,6 +105,11 @@ impl HelperState {
             download_cancel: None,
             last_query_slug: String::new(),
             last_query_build: 0,
+            active_prompt_seq: 0,
+            last_handled_prompt_seq: 0,
+            last_sms_number_id: None,
+            last_sms_active: false,
+            trusted_numbers: Vec::new(),
         }
     }
 
@@ -180,6 +190,11 @@ impl HelperState {
         self.active_slug.clear();
         self.auth_stage.clear();
         self.auth_prompt.clear();
+        self.active_prompt_seq = 0;
+        self.last_handled_prompt_seq = 0;
+        self.last_sms_number_id = None;
+        self.last_sms_active = false;
+        self.trusted_numbers.clear();
         self.output_ipa = None;
         self.work_dir = None;
         self.phase = "idle".to_owned();
@@ -242,10 +257,21 @@ fn format_error(phase: &str, result: &Value) -> String {
             "Couldn’t set up Apple machine authentication. Try again.".to_owned()
         }
         "credentials" => "Sign in with your Apple Account to continue.".to_owned(),
-        "invalid-credentials" => "Apple rejected that email or password. Try again.".to_owned(),
-        "two-factor-failed" => "Apple didn’t accept that verification code. Try again.".to_owned(),
-        "no-team" => "This Apple Account doesn’t have a signing team available.".to_owned(),
-        "device-registration" => {
+        "apple-account" | "invalid-credentials" => {
+            if !detail.is_empty() {
+                format!("Apple Account sign-in failed: {detail}")
+            } else {
+                "Apple rejected that email or password. Try again.".to_owned()
+            }
+        }
+        "apple-developer-token" => {
+            "Apple sign-in succeeded, but requesting developer signing access failed. Try again."
+                .to_owned()
+        }
+        "team-service" | "team" | "no-team" => {
+            "This Apple Account doesn’t have a signing team available.".to_owned()
+        }
+        "provisioning" | "device-registration" => {
             "Couldn’t register this iPhone with your Apple Account. Make sure Developer Mode is enabled on the iPhone."
                 .to_owned()
         }
@@ -517,40 +543,121 @@ fn spawn_poller(
 
                 changed = true;
                 match worker_phase {
-                    "checking" | "authorizing" => {
-                        guard.phase = worker_phase.to_owned();
+                    "checking" | "authorizing" | "developer-token" => {
+                        guard.phase = if worker_phase == "developer-token" {
+                            "authorizing".to_owned()
+                        } else {
+                            worker_phase.to_owned()
+                        };
                         if !guard.auth_stage.is_empty() {
                             guard.auth_stage = "working".to_owned();
+                            if worker_phase == "developer-token" {
+                                guard.auth_prompt =
+                                    "Requesting developer signing access from Apple…".to_owned();
+                            }
                         }
                     }
-                    "two-factor" => {
+                    "verification" => {
+                        let seq = raw_val
+                            .get("promptSeq")
+                            .and_then(Value::as_u64)
+                            .unwrap_or(0);
+                        if seq > 0 && seq <= guard.last_handled_prompt_seq {
+                            continue;
+                        }
+                        guard.active_prompt_seq = seq;
                         guard.phase = "two-factor".to_owned();
                         guard.auth_stage = "two-factor".to_owned();
-                        let method = raw_val
-                            .get("method")
+                        let is_sms = raw_val
+                            .get("sms")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let accepts_code = raw_val
+                            .get("acceptsCode")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(true);
+                        let selected_id = raw_val
+                            .get("selectedNumberId")
+                            .and_then(Value::as_u64)
+                            .map(|id| id as u32);
+                        let numbers: Vec<(u32, String)> = raw_val
+                            .get("numbers")
+                            .and_then(Value::as_array)
+                            .map(|arr| {
+                                arr.iter()
+                                    .filter_map(|item| {
+                                        let id = item.get("id").and_then(Value::as_u64)? as u32;
+                                        let label = item
+                                            .get("numberWithDialCode")
+                                            .and_then(Value::as_str)
+                                            .map(str::to_owned)
+                                            .or_else(|| {
+                                                item.get("lastTwoDigits")
+                                                    .and_then(Value::as_str)
+                                                    .map(|d| format!("••••{d}"))
+                                            })
+                                            .unwrap_or_else(|| format!("Phone #{id}"));
+                                        Some((id, label))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let selected_label = selected_id.and_then(|id| {
+                            numbers
+                                .iter()
+                                .find(|(n_id, _)| *n_id == id)
+                                .map(|(_, label)| label.clone())
+                        });
+                        guard.last_sms_active = is_sms;
+                        guard.last_sms_number_id = selected_id;
+                        guard.trusted_numbers = numbers;
+
+                        let last_err = raw_val
+                            .get("lastError")
                             .and_then(Value::as_str)
-                            .unwrap_or("device");
-                        guard.auth_prompt = if method == "sms" {
-                            "Enter the 6-digit SMS verification code Apple sent to your phone."
+                            .unwrap_or("")
+                            .trim();
+                        let base_prompt = if !accepts_code {
+                            "Click Send SMS instead to request a verification code from Apple."
                                 .to_owned()
+                        } else if is_sms {
+                            if let Some(label) = selected_label {
+                                format!("Enter the 6-digit SMS verification code sent to {label}.")
+                            } else {
+                                "Enter the 6-digit SMS verification code Apple sent to your phone."
+                                    .to_owned()
+                            }
                         } else {
-                            "Enter the 6-digit verification code shown on your iPhone or trusted Apple device."
+                            "Enter the 6-digit verification code shown on your trusted Apple device, or click Send SMS instead."
                                 .to_owned()
+                        };
+                        guard.auth_prompt = if !last_err.is_empty() {
+                            format!("Apple rejected that code ({last_err}). {base_prompt}")
+                        } else if raw_val
+                            .get("codeRejected")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false)
+                        {
+                            format!("Apple didn’t accept that code. {base_prompt}")
+                        } else {
+                            base_prompt
                         };
                     }
                     "ready" => {
-                        // Either a check finished (ready for credentials), OR authorization finished!
-                        if guard.phase == "checking" {
-                            guard.phase = "idle".to_owned();
-                            guard.auth_stage = "credentials".to_owned();
-                            guard.auth_prompt =
-                                "Sign in with your Apple Account (sent directly to Apple, never saved)."
-                                    .to_owned();
-                        } else if guard.awaiting_sign_transition || guard.active_install.is_some() {
-                            // Worker authorized & is ready to sign!
-                            guard.apple_signed_in = has_saved_session_flag() || true;
-                            guard.auth_stage.clear();
-                            guard.auth_prompt.clear();
+                        guard.phase = "idle".to_owned();
+                        guard.auth_stage = "credentials".to_owned();
+                        guard.auth_prompt =
+                            "Sign in with your Apple Account (sent directly to Apple, never saved)."
+                                .to_owned();
+                    }
+                    "authorized" => {
+                        guard.apple_signed_in = true;
+                        guard.auth_stage.clear();
+                        guard.auth_prompt.clear();
+                        guard.active_prompt_seq = 0;
+                        guard.last_handled_prompt_seq = 0;
+                        guard.last_error.clear();
+                        if guard.awaiting_sign_transition || guard.active_install.is_some() {
                             guard.awaiting_sign_transition = false;
                             let mut started_sign = false;
                             if let (Some(work), Some(output)) =
@@ -562,7 +669,7 @@ fn spawn_poller(
                                     guard.worker_awaiting_sign = true;
                                     let _ = reply_request_json(
                                         &json!({
-                                            "reply": "sign",
+                                            "action": "sign",
                                             "input": input.to_string_lossy(),
                                             "output": output.to_string_lossy(),
                                         })
@@ -575,16 +682,12 @@ fn spawn_poller(
                                 guard.phase = "idle".to_owned();
                             }
                         } else {
-                            // Pure authorize succeeded!
-                            guard.apple_signed_in = true;
-                            guard.auth_stage.clear();
-                            guard.auth_prompt.clear();
                             guard.phase = "idle".to_owned();
-                            let _ = reply_request_json(&json!({ "reply": "abort" }).to_string());
+                            let _ = reply_request_json(&json!({ "action": "abort" }).to_string());
                         }
                     }
-                    "signing" => {
-                        guard.phase = "signing".to_owned();
+                    "provisioning-device" | "signing" => {
+                        guard.phase = worker_phase.to_owned();
                     }
                     "signed" => {
                         guard.worker_awaiting_sign = false;
@@ -612,6 +715,9 @@ fn spawn_poller(
                             guard.phase = "idle".to_owned();
                         }
                     }
+                    "install-connecting" => {
+                        guard.phase = "installing".to_owned();
+                    }
                     "installing" => {
                         guard.phase = "installing".to_owned();
                         if let Some(pct) = raw_val.get("percent").and_then(Value::as_i64) {
@@ -635,8 +741,8 @@ fn spawn_poller(
                         guard.output_ipa = None;
                         guard.work_dir = None;
                     }
-                    "credentials" => {
-                        // Session expired or not signed in yet during resume -> ask for Apple Account!
+                    "reauthorize" | "credentials" => {
+                        clear_saved_session_store();
                         guard.apple_signed_in = false;
                         guard.awaiting_sign_transition = false;
                         guard.phase = "idle".to_owned();
@@ -645,24 +751,19 @@ fn spawn_poller(
                             "Sign in with your Apple Account (sent directly to Apple, never saved)."
                                 .to_owned();
                     }
-                    "invalid-credentials" => {
+                    "apple-account" | "invalid-credentials" => {
                         guard.phase = "idle".to_owned();
                         guard.auth_stage = "credentials".to_owned();
-                        guard.auth_prompt =
-                            "Apple rejected that email or password. Try again.".to_owned();
-                        guard.last_error = format_error(worker_phase, &raw_val);
-                    }
-                    "two-factor-failed" => {
-                        guard.phase = "idle".to_owned();
-                        guard.auth_stage = "two-factor".to_owned();
-                        guard.auth_prompt =
-                            "Apple didn’t accept that verification code. Try again.".to_owned();
-                        guard.last_error = format_error(worker_phase, &raw_val);
+                        let err = format_error(worker_phase, &raw_val);
+                        guard.auth_prompt = err.clone();
+                        guard.last_error = err;
                     }
                     "cancelled" => {
                         guard.phase = "idle".to_owned();
                         guard.auth_stage.clear();
                         guard.auth_prompt.clear();
+                        guard.active_prompt_seq = 0;
+                        guard.last_handled_prompt_seq = 0;
                         guard.active_install = None;
                         guard.download_percent = 0;
                         guard.install_percent = 0;
@@ -792,6 +893,8 @@ fn main() {
                     let endpoint = guard.endpoint.clone();
                     let resuming_install = guard.active_install.is_some();
                     guard.awaiting_sign_transition = resuming_install;
+                    guard.active_prompt_seq = 0;
+                    guard.last_handled_prompt_seq = 0;
                     guard.auth_stage = "working".to_owned();
                     guard.auth_prompt = "Signing in with Apple…".to_owned();
                     if !begin_worker(
@@ -825,9 +928,12 @@ fn main() {
                     guard.auth_prompt = err.to_owned();
                     response = json!({ "ok": false, "error": err });
                 } else {
+                    guard.last_handled_prompt_seq = guard.active_prompt_seq;
                     guard.auth_stage = "working".to_owned();
                     guard.auth_prompt = "Verifying code with Apple…".to_owned();
-                    if !reply_request_json(&json!({ "reply": "code", "code": digits }).to_string()) {
+                    if !reply_request_json(&json!({ "action": "code", "code": digits }).to_string())
+                    {
+                        guard.last_handled_prompt_seq = 0;
                         guard.auth_stage = "two-factor".to_owned();
                         let err = "Could not deliver verification code. Try signing in again.";
                         guard.last_error = err.to_owned();
@@ -838,8 +944,48 @@ fn main() {
             }
             "resend-sms" => {
                 let mut guard = state.lock().unwrap();
-                let _ = reply_request_json(&json!({ "reply": "sms" }).to_string());
-                guard.auth_prompt = "Requested an SMS verification code from Apple…".to_owned();
+                let target_id = if guard.last_sms_active && guard.trusted_numbers.len() > 1 {
+                    let next = guard
+                        .last_sms_number_id
+                        .and_then(|cur| {
+                            guard
+                                .trusted_numbers
+                                .iter()
+                                .position(|(id, _)| *id == cur)
+                                .map(|idx| guard.trusted_numbers[(idx + 1) % guard.trusted_numbers.len()].0)
+                        })
+                        .or_else(|| guard.trusted_numbers.first().map(|(id, _)| *id));
+                    next
+                } else {
+                    guard
+                        .last_sms_number_id
+                        .or_else(|| guard.trusted_numbers.first().map(|(id, _)| *id))
+                };
+                let payload = match target_id {
+                    Some(id) => json!({ "action": "sms", "numberId": id }),
+                    None => json!({ "action": "sms" }),
+                };
+                guard.last_handled_prompt_seq = guard.active_prompt_seq;
+                guard.auth_stage = "working".to_owned();
+                guard.auth_prompt = "Requesting an SMS verification code from Apple…".to_owned();
+                if !reply_request_json(&payload.to_string()) {
+                    guard.last_handled_prompt_seq = 0;
+                    guard.auth_stage = "two-factor".to_owned();
+                    let err = "Couldn’t request an SMS verification code. Try again.";
+                    guard.last_error = err.to_owned();
+                    response = json!({ "ok": false, "error": err });
+                }
+                notify_changed = true;
+            }
+            "send-to-devices" => {
+                let mut guard = state.lock().unwrap();
+                guard.last_handled_prompt_seq = guard.active_prompt_seq;
+                guard.auth_stage = "working".to_owned();
+                guard.auth_prompt = "Sending verification code to your Apple devices…".to_owned();
+                if !reply_request_json(&json!({ "action": "devices" }).to_string()) {
+                    guard.last_handled_prompt_seq = 0;
+                    guard.auth_stage = "two-factor".to_owned();
+                }
                 notify_changed = true;
             }
             "install-remote" => {

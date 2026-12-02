@@ -1092,7 +1092,7 @@ component AppDetailView
                 column gap=8 padding=12 border-radius=12 background-color="-exact-fill" testId="desktop-ios-2fa-form"
                   if desktopAuthPrompt != ""
                     text desktopAuthPrompt class=Muted font="-exact-footnote"
-                  input id="desktop-apple-code" value=appleCode input=editAppleCode submit=submitAppleCode maxlength=6 placeholder=t("desktopIos.codePlaceholder") aria-label=t("desktopIos.codePlaceholder") testId="desktop-apple-code"
+                  input id="desktop-apple-code" value=appleCode input=editAppleCode submit=submitAppleCode maxlength=16 placeholder=t("desktopIos.codePlaceholder") aria-label=t("desktopIos.codePlaceholder") testId="desktop-apple-code"
                   row gap=8
                     button press=submitAppleCode disabled=(desktopPending or appleCode.trim() == "") buttonStyle="filled" testId="desktop-apple-verify"
                       text t("desktopIos.verifyCode")

@@ -37,7 +37,10 @@ use std::{
     ffi::{CStr, CString, c_char},
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, OnceLock},
+    sync::{
+        Arc, Mutex, OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{Mutex as AsyncMutex, RwLock, mpsc, oneshot};
@@ -119,10 +122,23 @@ impl SigningSession {
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "lowercase")]
 enum Reply {
-    Code { code: String },
+    Code {
+        code: String,
+    },
     Devices,
-    Sign { input: PathBuf, output: PathBuf },
+    Sms {
+        #[serde(default, rename = "numberId")]
+        number_id: Option<u32>,
+    },
+    Resend,
+    Abort,
+    Sign {
+        input: PathBuf,
+        output: PathBuf,
+    },
 }
+
+static VERIFICATION_PROMPT_SEQ: AtomicU64 = AtomicU64::new(1);
 
 fn job() -> &'static Mutex<Option<Job>> {
     static JOB: OnceLock<Mutex<Option<Job>>> = OnceLock::new();
@@ -133,23 +149,58 @@ fn status(state: &Shared, phase: &str) {
     *state.lock().unwrap() = json!({ "phase": phase });
 }
 
+fn verification_state(params: &TwoFactorCallbackParams, prompt_seq: u64) -> Value {
+    json!({
+        "phase": "verification",
+        "promptSeq": prompt_seq,
+        "acceptsCode": !params.unknown,
+        "unknown": params.unknown,
+        "sms": params.sms,
+        "numbers": params.numbers,
+        "selectedNumberId": params.selected_number_id,
+        "codeRejected": params.last_error.is_some(),
+        "lastError": params.last_error,
+    })
+}
+
+fn map_two_factor_reply(
+    reply: Option<Reply>,
+    params: &TwoFactorCallbackParams,
+) -> TwoFactorCallbackResponse {
+    match reply {
+        Some(Reply::Code { code }) if !params.unknown => {
+            let digits: String = code.chars().filter(char::is_ascii_digit).collect();
+            if digits.len() == 6 {
+                TwoFactorCallbackResponse::SubmitCode(digits)
+            } else {
+                TwoFactorCallbackResponse::Abort
+            }
+        }
+        Some(Reply::Sms { number_id }) => {
+            let resolved = number_id
+                .or(params.selected_number_id)
+                .or_else(|| params.numbers.first().map(|n| n.id));
+            match resolved {
+                Some(id) => TwoFactorCallbackResponse::SendSms(id),
+                None => TwoFactorCallbackResponse::SendToDevices,
+            }
+        }
+        Some(Reply::Devices) => TwoFactorCallbackResponse::SendToDevices,
+        Some(Reply::Resend) if !params.unknown => TwoFactorCallbackResponse::ResendCode,
+        Some(Reply::Resend) => TwoFactorCallbackResponse::SendToDevices,
+        _ => TwoFactorCallbackResponse::Abort,
+    }
+}
+
 async fn verify(
     params: TwoFactorCallbackParams,
     state: Shared,
     replies: Replies,
 ) -> Result<TwoFactorCallbackResponse, Report> {
-    *state.lock().unwrap() = json!({
-        "phase": "verification",
-        "acceptsCode": !params.unknown,
-        "codeRejected": params.last_error.is_some(),
-    });
-    let result = match replies.lock().await.recv().await {
-        Some(Reply::Code { code }) if !params.unknown => {
-            TwoFactorCallbackResponse::SubmitCode(code)
-        }
-        Some(Reply::Devices) => TwoFactorCallbackResponse::SendToDevices,
-        _ => TwoFactorCallbackResponse::Abort,
-    };
+    let prompt_seq = VERIFICATION_PROMPT_SEQ.fetch_add(1, Ordering::Relaxed);
+    *state.lock().unwrap() = verification_state(&params, prompt_seq);
+    let reply = replies.lock().await.recv().await;
+    let result = map_two_factor_reply(reply, &params);
     status(&state, "authorizing");
     Ok(result)
 }
@@ -620,6 +671,38 @@ pub unsafe extern "C" fn il_sign_start(input: *const c_char) -> i32 {
     1
 }
 
+fn apply_reply(job: &Job, value: Reply) -> bool {
+    let mut state = job.state.lock().unwrap();
+    let current_phase = state.get("phase").and_then(Value::as_str).unwrap_or("");
+    let next_phase = match &value {
+        Reply::Code { .. } | Reply::Devices | Reply::Sms { .. } | Reply::Resend => {
+            if current_phase != "verification" {
+                return false;
+            }
+            Some("authorizing")
+        }
+        Reply::Sign { .. } => {
+            if current_phase != "authorized" {
+                return false;
+            }
+            Some("signing")
+        }
+        Reply::Abort => {
+            if current_phase != "verification" && current_phase != "authorized" {
+                return false;
+            }
+            None
+        }
+    };
+    if job.reply.try_send(value).is_err() {
+        return false;
+    }
+    if let Some(phase) = next_phase {
+        *state = json!({ "phase": phase });
+    }
+    true
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn il_sign_reply(input: *const c_char) -> i32 {
     let Some(value) = (unsafe { decode::<Reply>(input) }) else {
@@ -630,7 +713,7 @@ pub unsafe extern "C" fn il_sign_reply(input: *const c_char) -> i32 {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|job| job.reply.try_send(value).is_ok()),
+            .is_some_and(|job| apply_reply(job, value)),
     )
 }
 
@@ -802,5 +885,93 @@ mod tests {
             "Validated and repackaged {} ({})",
             result.name, result.bundle_id
         );
+    }
+
+    #[test]
+    fn apply_reply_transitions_state_atomically_and_rejects_duplicates() {
+        let state = Arc::new(Mutex::new(json!({
+            "phase": "verification",
+            "promptSeq": 7,
+            "acceptsCode": true,
+            "sms": true,
+        })));
+        let (tx, mut rx) = mpsc::channel(1);
+        let job = Job {
+            state: state.clone(),
+            reply: tx,
+            cancel: None,
+        };
+
+        assert!(apply_reply(
+            &job,
+            Reply::Code {
+                code: "123 456".into(),
+            }
+        ));
+        assert_eq!(state.lock().unwrap()["phase"], "authorizing");
+        // A duplicate reply arriving while authorizing must be rejected so it
+        // cannot sit buffered for a subsequent prompt.
+        assert!(!apply_reply(
+            &job,
+            Reply::Code {
+                code: "654321".into(),
+            }
+        ));
+        assert!(matches!(rx.try_recv(), Ok(Reply::Code { code }) if code == "123 456"));
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn maps_two_factor_replies_and_serializes_trusted_numbers() {
+        let params = TwoFactorCallbackParams {
+            last_error: Some("-21669 - Incorrect Verification Code".into()),
+            unknown: false,
+            sms: false,
+            numbers: vec![
+                isideload::auth::apple_account::TrustedNumber {
+                    number_with_dial_code: "+1 (•••) •••-••42".into(),
+                    last_two_digits: "42".into(),
+                    push_mode: "sms".into(),
+                    id: 1,
+                },
+                isideload::auth::apple_account::TrustedNumber {
+                    number_with_dial_code: "+1 (•••) •••-••99".into(),
+                    last_two_digits: "99".into(),
+                    push_mode: "sms".into(),
+                    id: 2,
+                },
+            ],
+            selected_number_id: None,
+        };
+
+        let payload = verification_state(&params, 42);
+        assert_eq!(payload["phase"], "verification");
+        assert_eq!(payload["promptSeq"], 42);
+        assert_eq!(payload["acceptsCode"], true);
+        assert_eq!(payload["sms"], false);
+        assert_eq!(payload["codeRejected"], true);
+        assert_eq!(payload["lastError"], "-21669 - Incorrect Verification Code");
+        assert_eq!(payload["numbers"].as_array().unwrap().len(), 2);
+
+        assert!(matches!(
+            map_two_factor_reply(Some(Reply::Code { code: " 123-456\n".into() }), &params),
+            TwoFactorCallbackResponse::SubmitCode(code) if code == "123456"
+        ));
+        assert!(matches!(
+            map_two_factor_reply(Some(Reply::Sms { number_id: Some(2) }), &params),
+            TwoFactorCallbackResponse::SendSms(2)
+        ));
+        assert!(matches!(
+            map_two_factor_reply(Some(Reply::Sms { number_id: None }), &params),
+            TwoFactorCallbackResponse::SendSms(1)
+        ));
+        assert!(matches!(
+            map_two_factor_reply(Some(Reply::Resend), &params),
+            TwoFactorCallbackResponse::ResendCode
+        ));
+        assert!(matches!(
+            map_two_factor_reply(Some(Reply::Devices), &params),
+            TwoFactorCallbackResponse::SendToDevices
+        ));
     }
 }
