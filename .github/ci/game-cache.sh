@@ -163,7 +163,7 @@ PY
   printf '%s\n' "$seed_dir"
 }
 
-warm_game_platform() {
+warm_game_platform() (
   local platform=$1
   validate_platform "$platform"
   : "${EXACT:?Expected EXACT}"
@@ -176,7 +176,7 @@ warm_game_platform() {
   local work seed_dir pin web_tc
   mkdir -p "${RUNNER_TEMP:-/tmp}"
   work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/exact-game-seed.XXXXXX")
-  trap 'rm -rf "$work"' RETURN
+  trap 'rm -rf -- "$work"' EXIT
   seed_dir=$(create_game_seed "$work")
   pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
 
@@ -238,7 +238,7 @@ warm_game_platform() {
   # Remove seed-specific artifacts so only shared exact/game* & registry artifacts remain in the target dir.
   find "$CARGO_TARGET_DIR" -maxdepth 5 \( -name '*exactgameseed*' -o -name '*exact_game_seed*' -o -name '*exact-game-seed*' \) -exec rm -rf {} + 2>/dev/null || true
   echo "game-cache: warmed ${platform} in $(( $(date +%s) - t0 ))s"
-}
+)
 
 publish_game_cache() {
   local platform=$1 slot=${2:-$(default_slot "$1")}
