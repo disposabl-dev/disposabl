@@ -34,6 +34,7 @@ export const messagesResult = vStreamUIMessagesReturnValue.extend({
 
 export const abortArgs = { ...conversationArgs, messageId: v.string() };
 export const turnArgs = { userId: v.id("users"), messageId: v.string() };
+export const sandboxSession = v.object({ tokenHash: v.string(), expiresAt: v.number(), messageId: v.string() });
 export const boatPrompt = v.object({ promptId: v.string(), conversationId: v.string() });
 export const providerWait = v.object({ provider, expiresAt: v.number() });
 export const activeTurn = v.object({

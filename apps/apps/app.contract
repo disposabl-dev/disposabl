@@ -92,6 +92,10 @@ shape AppChoice
   slug: string
   name: string
 
+shape ActiveBuild
+  threadId: string
+  label: string
+
 shape ChatMessage
   id: string
   body: string
@@ -302,6 +306,7 @@ component Apps
   resource surface = exactPage() as shape Surface
   resource viewport = exactViewport() as shape Viewport
   resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
+  resource activeBuilds = loadActiveBuilds(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape ActiveBuild[] else empty()
   derive route = top(nav)
   derive mobile = surface.platform == "ios" or surface.platform == "android"
   derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
@@ -387,6 +392,10 @@ component Apps
     if value != "" and value != appSlug
       draft = ""
       follow(mobile ? path("projectChat", value) : path("project", value))
+  action chooseBuild(value: string)
+    if value != "" and value != thread
+      draft = ""
+      follow(path("build", value))
   action viewProviders
     if hasThread
       returnToChat = route.url
@@ -594,7 +603,12 @@ component Apps
                     row width="100%" gap=9 align-items="center"
                       image "symbol:layers" width="1rem" height="1rem" aria-hidden=true
                       text t("nav.apps")
-                  if signedIn and pendingBuild != "" and not hasThread
+                  if signedIn and activeBuilds.length > 0
+                    select value=thread change=chooseBuild aria-label=t("chat.activeBuilds") testId="active-builds" width="100%"
+                      option t("chat.activeBuilds") value=""
+                      for build in activeBuilds key=build.threadId
+                        option (build.label != "" ? build.label : t("chat.resume")) value=build.threadId
+                  else if signedIn and pendingBuild != "" and not hasThread
                     button class=NavigationButton press=follow(path("build", pendingBuild)) testId="resume-build"
                       row width="100%" gap=9 align-items="center"
                         image "symbol:messages" width="1rem" height="1rem" aria-hidden=true

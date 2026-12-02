@@ -384,7 +384,6 @@ export function clearWorkspace(ctx: ActionCtx, ref: SandboxRef, turnId: string) 
     rm -f ${runtime}/convex.json ${runtime}/subq.json
   fi
   if grep -Fq '"turnId":"${turnId}"' /tmp/disposabl-session.json 2>/dev/null; then
-    rm -f /tmp/disposabl-session.json
-  fi
-  rm -f /tmp/disposabl-convex.json /tmp/disposabl-github.json /tmp/disposabl-subq.json`);
+    rm -f /tmp/disposabl-session.json /tmp/disposabl-convex.json /tmp/disposabl-github.json /tmp/disposabl-subq.json
+  fi`);
 }

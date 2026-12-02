@@ -9,6 +9,7 @@ import type { appRef } from "../apps/validators";
 import { findConnection } from "../connections/internal";
 import { convexAccount, githubAccount } from "../connections/validators";
 import { abortArgs, abortResult, activeTurn, boatPrompt, messagesArgs, messagesResult, providerWait, sandboxPhase, sendArgs, sendResult, turnArgs } from "./validators";
+import { findAppTurn, findMessageTurn, findThreadTurn, findWorkspace, saveTurn } from "./workspaces";
 
 const identity = { userId: v.id("users") };
 const turnLifetime = 30 * 60_000;
@@ -39,21 +40,20 @@ export const sendMessage = internalMutation({
     const resolvedModel = model ?? "codex";
 
     const target = await conversation(ctx, userId, ref, suppliedThread);
-    if (user.agentTurn) {
-      if (user.agentTurn.cancelled || !target.threadId || user.agentTurn.threadId !== target.threadId) {
-        throw new ConvexError("AGENT_BUSY");
-      }
+    const stored = target.threadId ? await findThreadTurn(ctx, userId, target.threadId)
+      : target.app ? await findAppTurn(ctx, userId, target.app.slug) : null;
+    if (stored) {
+      const { turn } = stored;
+      if (turn.cancelled) throw new ConvexError("AGENT_BUSY");
       const now = Date.now();
-      const { messageId } = await saveMessage(ctx, components.agent, { threadId: target.threadId, userId, prompt: text });
-      const pendingSteers = [...(user.agentTurn.pendingSteers ?? []), text];
-      await ctx.db.patch("users", userId, {
-        agentTurn: { ...user.agentTurn, pendingSteers, finishedAt: undefined, deadline: now + turnLifetime },
-      });
+      const { messageId } = await saveMessage(ctx, components.agent, { threadId: turn.threadId, userId, prompt: text });
+      const pendingSteers = [...(turn.pendingSteers ?? []), text];
+      await saveTurn(ctx, userId, stored, { ...turn, pendingSteers, finishedAt: undefined, deadline: now + turnLifetime });
       const linkedApp = target.app ?? await ctx.db.query("apps")
-        .withIndex("by_agentThreadId", q => q.eq("agentThreadId", target.threadId)).first();
+        .withIndex("by_agentThreadId", q => q.eq("agentThreadId", turn.threadId)).first();
       if (linkedApp?.userId === userId) await ctx.db.patch("apps", linkedApp._id, { lastPromptAt: now });
-      await ctx.scheduler.runAfter(0, internal.agent.actions.run.steerTurn, { userId, messageId: user.agentTurn.messageId });
-      return { threadId: target.threadId, messageId, assistantMessageId: user.agentTurn.assistantMessageId };
+      await ctx.scheduler.runAfter(0, internal.agent.actions.run.steerTurn, { userId, messageId: turn.messageId });
+      return { threadId: turn.threadId, messageId, assistantMessageId: turn.assistantMessageId };
     }
 
     const threadId = target.threadId ?? await createThread(ctx, components.agent, { userId, title: target.app?.name });
@@ -78,7 +78,10 @@ export const sendMessage = internalMutation({
     const startedAt = Date.now();
     const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, useSkills, messageId, assistantMessageId, streamId,
       startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime };
-    await ctx.db.patch("users", userId, { agentTurn: turn });
+    const workspace = await findWorkspace(ctx, userId, threadId);
+    const label = app?.name ?? workspace?.label ?? text.replace(/\s+/g, " ").slice(0, 80);
+    if (workspace) await ctx.db.patch("agentWorkspaces", workspace._id, { activeTurn: turn, label });
+    else await ctx.db.insert("agentWorkspaces", { userId, threadId, label, activeTurn: turn });
     await ctx.db.insert("turnTimings", { threadId, assistantMessageId, startedAt });
     if (app?.userId === userId) await ctx.db.patch("apps", app._id, { lastPromptAt: startedAt });
     const run = internal.agent.actions.run.processTurn;
@@ -96,8 +99,7 @@ export const getMessages = internalQuery({
   handler: async (ctx, { userId, threadId: suppliedThread, paginationOpts, streamArgs, includeWorkspace, ...ref }) => {
     const { app, threadId } = await conversation(ctx, userId, ref, suppliedThread);
     if (!threadId) return { page: [], isDone: true, continueCursor: "" };
-    const userTurn = includeWorkspace ? (await ctx.db.get("users", userId))?.agentTurn : undefined;
-    const turn = userTurn?.threadId === threadId ? userTurn : undefined;
+    const turn = includeWorkspace ? (await findThreadTurn(ctx, userId, threadId))?.turn : undefined;
     const linked = app ?? (includeWorkspace ? await ctx.db.query("apps")
       .withIndex("by_agentThreadId", q => q.eq("agentThreadId", threadId)).first() : null);
     const timings = includeWorkspace
@@ -133,28 +135,31 @@ export const abortMessage = internalMutation({
   returns: abortResult,
   handler: async (ctx, { userId, threadId: suppliedThread, messageId, ...ref }) => {
     const { threadId } = await conversation(ctx, userId, ref, suppliedThread);
-    const turn = await active(ctx, { userId, messageId });
-    if (!turn || turn.threadId !== threadId) return { accepted: false };
-    await ctx.db.patch("users", userId, { agentTurn: { ...turn, cancelled: true, tokenHash: undefined } });
+    const stored = await findMessageTurn(ctx, { userId, messageId });
+    if (!stored || stored.turn.threadId !== threadId) return { accepted: false };
+    await saveTurn(ctx, userId, stored, { ...stored.turn, cancelled: true, tokenHash: undefined });
     return { accepted: true };
   },
 });
 
-async function active(ctx: QueryCtx, { userId, messageId }: { userId: Id<"users">; messageId: string }) {
-  const turn = (await ctx.db.get("users", userId))?.agentTurn;
-  return turn?.messageId === messageId ? turn : null;
-}
-
-export const getTurn = query({ args: turnArgs, returns: v.union(activeTurn, v.null()), handler: active });
+export const getTurn = query({
+  args: turnArgs,
+  returns: v.union(activeTurn.extend({ sandboxKey: v.optional(v.string()) }), v.null()),
+  handler: async (ctx, ref) => {
+    const stored = await findMessageTurn(ctx, ref);
+    if (!stored) return null;
+    return { ...stored.turn, sandboxKey: stored.workspaceId ? `workspace-${stored.turn.threadId}` : undefined };
+  },
+});
 
 export const takePendingSteers = mutation({
   args: turnArgs,
   returns: v.array(v.string()),
   handler: async (ctx, ref) => {
-    const turn = await active(ctx, ref);
-    if (!turn || turn.cancelled || !turn.pendingSteers?.length) return [];
-    const steers = turn.pendingSteers;
-    await ctx.db.patch("users", ref.userId, { agentTurn: { ...turn, pendingSteers: undefined } });
+    const stored = await findMessageTurn(ctx, ref);
+    if (!stored || stored.turn.cancelled || !stored.turn.pendingSteers?.length) return [];
+    const steers = stored.turn.pendingSteers;
+    await saveTurn(ctx, ref.userId, stored, { ...stored.turn, pendingSteers: undefined });
     return steers;
   },
 });
@@ -163,10 +168,10 @@ export const setPrompt = mutation({
   args: { ...turnArgs, prompt: boatPrompt },
   returns: v.null(),
   handler: async (ctx, { prompt, ...ref }) => {
-    const turn = await active(ctx, ref);
-    if (turn && !turn.cancelled) {
-      await ctx.db.patch("users", ref.userId, {
-        agentTurn: { ...turn, prompt, finishedAt: undefined, waitingForConnection: undefined },
+    const stored = await findMessageTurn(ctx, ref);
+    if (stored && !stored.turn.cancelled) {
+      await saveTurn(ctx, ref.userId, stored, {
+        ...stored.turn, prompt, finishedAt: undefined, waitingForConnection: undefined,
       });
     }
     return null;
@@ -177,9 +182,9 @@ export const setSandboxPhase = mutation({
   args: { ...turnArgs, phase: sandboxPhase },
   returns: v.null(),
   handler: async (ctx, { phase, ...ref }) => {
-    const turn = await active(ctx, ref);
-    if (turn && !turn.cancelled) {
-      await ctx.db.patch("users", ref.userId, { agentTurn: { ...turn, sandboxPhase: phase, waitingForConnection: undefined } });
+    const stored = await findMessageTurn(ctx, ref);
+    if (stored && !stored.turn.cancelled) {
+      await saveTurn(ctx, ref.userId, stored, { ...stored.turn, sandboxPhase: phase, waitingForConnection: undefined });
     }
     return null;
   },
@@ -190,7 +195,7 @@ export const getConversation = query({
   returns: v.union(v.null(), v.object({ repository: v.optional(v.string()), prompt: v.string(),
     history: v.array(v.object({ role: v.string(), text: v.string() })) })),
   handler: async (ctx, args) => {
-    const turn = await active(ctx, args);
+    const turn = (await findMessageTurn(ctx, args))?.turn;
     if (!turn) return null;
     const { userId } = args;
     const app = turn.appSlug && await ownedApp(ctx, userId, { appSlug: turn.appSlug });
@@ -213,14 +218,13 @@ export const authorize = mutation({
   args: { ...turnArgs, tokenHash: v.string() },
   returns: v.union(v.null(), v.number()),
   handler: async (ctx, { tokenHash, ...ref }) => {
-    const turn = await active(ctx, ref);
+    const stored = await findMessageTurn(ctx, ref);
     const now = Date.now();
-    if (!turn || turn.cancelled || turn.deadline <= now) return null;
+    if (!stored || stored.turn.cancelled || stored.turn.deadline <= now) return null;
     const expiresAt = now + sandboxSessionLifetime;
-    await ctx.db.patch("users", ref.userId, {
-      agentTurn: { ...turn, tokenHash: undefined },
-      sandboxSession: { tokenHash, expiresAt, messageId: ref.messageId },
-    });
+    const session = { tokenHash, expiresAt, messageId: ref.messageId };
+    if (stored.workspaceId) await ctx.db.patch("agentWorkspaces", stored.workspaceId, { sandboxSession: session });
+    else await ctx.db.patch("users", ref.userId, { agentTurn: { ...stored.turn, tokenHash: undefined }, sandboxSession: session });
     return expiresAt;
   },
 });
@@ -231,8 +235,9 @@ export const update = mutation({
     finishedAt: v.optional(v.number()), delay: v.number(), finish: v.optional(v.boolean()) },
   returns: v.null(),
   handler: async (ctx, { prompt, cursor, waitingForConnection, text, activity, finishedAt, delay, finish, ...ref }) => {
-    const current = await active(ctx, ref);
-    if (!current) return null;
+    const stored = await findMessageTurn(ctx, ref);
+    if (!stored) return null;
+    const current = stored.turn;
     const turn = { ...current };
     if (cursor) turn.cursor = cursor;
     if (waitingForConnection) turn.waitingForConnection = waitingForConnection;
@@ -261,10 +266,10 @@ export const update = mutation({
       const timing = await ctx.db.query("turnTimings")
         .withIndex("by_assistantMessageId", q => q.eq("assistantMessageId", turn.assistantMessageId)).first();
       if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: Date.now() });
-      await ctx.db.patch("users", ref.userId, { agentTurn: undefined });
+      await saveTurn(ctx, ref.userId, stored);
     } else {
       if (waitingForConnection || parts.length || turn.prompt !== current.prompt || turn.cursor !== current.cursor || turn.finishedAt !== current.finishedAt || turn.activity !== current.activity) {
-        await ctx.db.patch("users", ref.userId, { agentTurn: turn });
+        await saveTurn(ctx, ref.userId, stored, turn);
       }
       await ctx.runMutation(components.agent.streams.heartbeat, { streamId: turn.streamId });
       await ctx.scheduler.runAfter(delay, internal.agent.actions.run.processTurn, ref);
@@ -280,6 +285,15 @@ export const getSandboxSession = query({
     turn: v.optional(v.object({ messageId: v.string(), appSlug: v.optional(v.string()), threadId: v.string() })),
   })),
   handler: async (ctx, { tokenHash, now }) => {
+    const workspace = await ctx.db.query("agentWorkspaces")
+      .withIndex("by_sandboxSession_tokenHash", q => q.eq("sandboxSession.tokenHash", tokenHash)).unique();
+    if (workspace?.sandboxSession) {
+      if (workspace.sandboxSession.expiresAt <= now) return null;
+      const active = workspace.activeTurn;
+      const turn = active && !active.cancelled && active.deadline > now && active.messageId === workspace.sandboxSession.messageId
+        ? { messageId: active.messageId, appSlug: active.appSlug, threadId: workspace.threadId } : undefined;
+      return { userId: workspace.userId, turn };
+    }
     const user = await ctx.db.query("users")
       .withIndex("by_sandboxSession_tokenHash", q => q.eq("sandboxSession.tokenHash", tokenHash)).unique();
     if (user && (!user.sandboxSession || user.sandboxSession.expiresAt <= now)) return null;
@@ -301,12 +315,14 @@ export const linkApp = mutation({
   handler: async (ctx, { userId, appSlug, threadId }) => {
     const app = await ownedApp(ctx, userId, { appSlug });
     if (!app) return;
-    const turn = (await ctx.db.get("users", userId))?.agentTurn;
-    const startedAt = turn?.threadId === threadId ? turn.startedAt : undefined;
+    if (app.agentThreadId && app.agentThreadId !== threadId) return;
+    const stored = await findThreadTurn(ctx, userId, threadId);
+    const startedAt = stored?.turn.startedAt;
     const patch: { agentThreadId?: string; lastPromptAt?: number } = {};
     if (!app.agentThreadId) patch.agentThreadId = threadId;
     if (startedAt && (!app.lastPromptAt || startedAt > app.lastPromptAt)) patch.lastPromptAt = startedAt;
     if (Object.keys(patch).length) await ctx.db.patch("apps", app._id, patch);
+    if (stored?.workspaceId) await ctx.db.patch("agentWorkspaces", stored.workspaceId, { label: app.name });
   },
 });
 
@@ -314,11 +330,15 @@ export const claimApp = mutation({
   args: { ...turnArgs, appSlug: v.string() },
   returns: v.boolean(),
   handler: async (ctx, { appSlug, ...ref }) => {
-    const turn = await active(ctx, ref);
-    if (!turn || turn.cancelled || turn.deadline <= Date.now()) return false;
+    const stored = await findMessageTurn(ctx, ref);
+    if (!stored || stored.turn.cancelled || stored.turn.deadline <= Date.now()) return false;
+    const { turn } = stored;
     if (turn.appSlug) return turn.appSlug === appSlug;
     if (appSlug.length > 63 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(appSlug)) return false;
-    await ctx.db.patch("users", ref.userId, { agentTurn: { ...turn, appSlug } });
+    const existing = await ownedApp(ctx, ref.userId, { appSlug });
+    if (existing?.agentThreadId && existing.agentThreadId !== turn.threadId) return false;
+    if (await findAppTurn(ctx, ref.userId, appSlug)) return false;
+    await saveTurn(ctx, ref.userId, stored, { ...turn, appSlug });
     return true;
   },
 });
