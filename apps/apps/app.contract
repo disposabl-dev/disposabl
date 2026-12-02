@@ -323,6 +323,7 @@ component Apps
   state historyTarget = ""
   state historyLoaded = false
   state draft = ""
+  state selectedModel = "codex" persist
   state pendingBuild = "" persist
   state returnToChat = ""
   state submitAfterSignIn = false
@@ -372,6 +373,9 @@ component Apps
     previewOpen = not previewOpen
   action editDraft(value: string)
     draft = value
+  action chooseModel(value: string)
+    if value == "codex" or value == "subq-savant-1.4"
+      selectedModel = value
   action follow(url: string)
     nav = go(nav, url)
     menuOpen = false
@@ -403,14 +407,14 @@ component Apps
   action sendDraft
     if draft.trim() != "" and draft.length <= 32000 and not busySending
       if signedIn
-        send sent = sendPrompt(slug, thread, draft.trim())
+        send sent = sendPrompt(slug, thread, draft.trim(), selectedModel)
       else
         requestSignIn()
   action resumePrompt
     submitAfterSignIn = false
     if route.name == "signin" and draft.trim() != ""
       nav = replace(nav, signInReturn)
-      send sent = sendPrompt(signInSlug, signInThread, draft.trim())
+      send sent = sendPrompt(signInSlug, signInThread, draft.trim(), selectedModel)
   action afterSend
     match sent
       case some(result)
@@ -659,7 +663,7 @@ component Apps
                     scroll flex=1 min-height=0
                       column width="100%" max-width="48rem" margin-left="auto" margin-right="auto" box-sizing="border-box" padding=(large ? "96px 32px 40px" : "56px 20px 32px") gap=16
                         text (e.name == "home" ? t("home.headline") : t("nav.new")) class=PageTitle testId="landing-title"
-                        Composer(draft=draft, busy=busySending, landing=true, edit=editDraft, submit=sendDraft)
+                        Composer(draft=draft, model=selectedModel, busy=busySending, landing=true, edit=editDraft, selectModel=chooseModel, submit=sendDraft)
                         if sendError != "" or failed(sent)
                           text (sendError != "" ? sendError : t("chat.sendError")) color="-exact-system-red" role="alert" testId="send-error"
                         if e.name == "home"
@@ -721,7 +725,7 @@ component Apps
                                   text t("chat.stop")
                           if sendError != "" or failed(sent) or failed(stopped)
                             text (failed(stopped) ? t("chat.stopError") : sendError != "" ? sendError : t("chat.sendError")) color="-exact-system-red" role="alert"
-                          Composer(draft=draft, busy=busySending, landing=false, edit=editDraft, submit=sendDraft)
+                          Composer(draft=draft, model=selectedModel, busy=busySending, landing=false, edit=editDraft, selectModel=chooseModel, submit=sendDraft)
                       if showPreview
                         column width=(viewport.width >= 1100 ? "46%" : "42%") min-width=0 min-height=0 border-left="1px solid -exact-separator" background-color="-exact-secondary-background"
                           row gap=8 min-height=46 padding="6px 12px" align-items="center"
@@ -1200,23 +1204,29 @@ component AppDetailView
 component Composer
   props
     draft: string
+    model: string
     busy: bool
     landing: bool
     edit: action
+    selectModel: action
     submit: action
   action composerKey(key: string, event: KeyboardEvent)
     if key == "Enter" and not event.shiftKey
       preventDefault()
       submit()
   view
-    row class=Panel gap=6 align-items="flex-end" padding="6px 8px 6px 14px"
+    column class=Panel gap=6 padding="8px 10px 8px 14px"
       textarea id="composer" value=draft input=edit key=composerKey rows=(landing ? 3 : 1) maxlength=32000
-        field-sizing="content" min-height=(landing ? 84 : 40) max-height=140 placeholder=(landing ? t("chat.describe") : t("chat.followUp")) aria-label=t("chat.prompt")
-        testId="composer" flex=1 min-width=0 padding="10px 0" border="none" background-color="transparent"
-      button press=submit disabled=(draft.trim() == "" or busy) buttonStyle="filled" aria-label=t("chat.send") testId="send-prompt"
-        image "symbol:send"
-        if landing
-          text t("chat.build")
+        field-sizing="content" min-height=(landing ? 76 : 40) max-height=140 placeholder=(landing ? t("chat.describe") : t("chat.followUp")) aria-label=t("chat.prompt")
+        testId="composer" width="100%" min-width=0 padding="6px 0" border="none" background-color="transparent"
+      row gap=8 align-items="center" justify-content="space-between"
+        select value=model change=selectModel aria-label=t("chat.model") testId="model-picker"
+          option t("chat.modelCodex") value="codex"
+          option t("chat.modelSubq") value="subq-savant-1.4"
+        button press=submit disabled=(draft.trim() == "" or busy) buttonStyle="filled" aria-label=t("chat.send") testId="send-prompt"
+          image "symbol:send"
+          if landing
+            text t("chat.build")
 
 component BuildBadge
   props

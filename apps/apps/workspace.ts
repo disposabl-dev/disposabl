@@ -241,9 +241,12 @@ export function createWorkspaceSources(client: ConvexClient) {
         ...target(slug, thread), paginationOpts: paginationOpts(cursor, 32),
       }, store));
     },
-    async sendPrompt([slug, thread, prompt], store) {
+    async sendPrompt([slug, thread, prompt, model], store) {
       try {
-        const result = await callPlatform<{ threadId: string }>('agent/internal:sendMessage', { ...target(slug, thread), prompt }, store);
+        const selectedModel = model === 'subq-savant-1.4' ? 'subq-savant-1.4' : 'codex';
+        const result = await callPlatform<{ threadId: string }>('agent/internal:sendMessage', {
+          ...target(slug, thread), prompt, model: selectedModel,
+        }, store);
         return { thread: result.threadId, error: '' };
       } catch (error) {
         if (signInRequired(error)) return { thread: '', error: 'sign-in' };

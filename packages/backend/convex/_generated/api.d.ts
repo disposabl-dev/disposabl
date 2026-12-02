@@ -11,6 +11,8 @@
 import type * as agent_actions_boat from "../agent/actions/boat.js";
 import type * as agent_actions_credentials from "../agent/actions/credentials.js";
 import type * as agent_actions_run from "../agent/actions/run.js";
+import type * as agent_actions_skillsV5 from "../agent/actions/skillsV5.js";
+import type * as agent_actions_subq from "../agent/actions/subq.js";
 import type * as agent_actions_workspace from "../agent/actions/workspace.js";
 import type * as agent_http from "../agent/http.js";
 import type * as agent_index from "../agent/index.js";
@@ -65,6 +67,8 @@ declare const fullApi: ApiFromModules<{
   "agent/actions/boat": typeof agent_actions_boat;
   "agent/actions/credentials": typeof agent_actions_credentials;
   "agent/actions/run": typeof agent_actions_run;
+  "agent/actions/skillsV5": typeof agent_actions_skillsV5;
+  "agent/actions/subq": typeof agent_actions_subq;
   "agent/actions/workspace": typeof agent_actions_workspace;
   "agent/http": typeof agent_http;
   "agent/index": typeof agent_index;
@@ -145,5 +149,4 @@ export declare const components: {
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
-  authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
 };
