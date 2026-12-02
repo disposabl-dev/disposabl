@@ -472,6 +472,12 @@
           "appSlug": {
             "type": "string"
           },
+          "model": {
+            "enum": [
+              "codex",
+              "subq-savant-1.4"
+            ]
+          },
           "prompt": {
             "type": "string"
           },

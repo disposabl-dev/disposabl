@@ -135,6 +135,21 @@ export async function sandboxHydrating(id: string) {
   return status?.sandbox?.hydrated === false;
 }
 
+export function runPrompt(id: string, prompt: string, conversationId?: string) {
+  return request<Prompt>(path(id) + "/prompt", {
+    provider: "codex",
+    model: env.BOAT_AGENT_MODEL || "gpt-6.2-sol",
+    speed: "ultrafast",
+    prompt,
+    ...(conversationId ? { conversationId } : { new: true }),
+  });
+}
+
+export async function interrupt(id: string, conversationId: string) {
+  const query = new URLSearchParams({ conversation: conversationId });
+  await request(`${path(id)}/interrupt?${query.toString()}`, {});
+}
+
 export type SubqPollEvent = {
   id: string;
   timestamp: number;

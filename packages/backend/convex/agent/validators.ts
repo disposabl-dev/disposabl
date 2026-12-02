@@ -4,8 +4,9 @@ import { v } from "convex/values";
 import { appRef } from "../apps/references";
 import { provider } from "../connections/validators";
 
+export const agentModel = v.union(v.literal("codex"), v.literal("subq-savant-1.4"));
 export const conversationArgs = { ...appRef.fields, threadId: v.optional(v.string()) };
-export const sendArgs = { ...conversationArgs, prompt: v.string() };
+export const sendArgs = { ...conversationArgs, prompt: v.string(), model: v.optional(agentModel) };
 export const sendResult = v.object({ threadId: v.string(), messageId: v.string(), assistantMessageId: v.string() });
 
 export const sandboxPhase = v.union(v.literal("starting"), v.literal("restoring"), v.literal("preparing"));
@@ -38,6 +39,7 @@ export const providerWait = v.object({ provider, expiresAt: v.number() });
 export const activeTurn = v.object({
   threadId: v.string(),
   appSlug: v.optional(v.string()),
+  model: v.optional(agentModel),
   messageId: v.string(),
   assistantMessageId: v.string(),
   streamId: v.string(),

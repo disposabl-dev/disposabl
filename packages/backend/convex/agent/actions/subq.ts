@@ -294,7 +294,7 @@ const proxy = Bun.serve({
     const headers = new Headers();
     for (const [k, v] of req.headers.entries()) {
       const lower = k.toLowerCase();
-      if (lower === "host" || lower === "authorization" || lower === "content-length") continue;
+      if (lower === "host" || lower === "authorization" || lower === "content-length" || lower === "accept-encoding" || lower === "connection") continue;
       headers.set(k, v);
     }
     headers.set("Authorization", "Bearer " + apiKey);
@@ -377,7 +377,23 @@ const commonConfig = [
   "-c", "suppress_unstable_features_warning=true",
 ];
 
-const codexBin = Bun.which("codex") || "/usr/local/bin/codex";
+const homeDir = process.env.HOME || "/home/user";
+const extraPaths = [
+  homeDir + "/.local/bin",
+  homeDir + "/.npm-global/bin",
+  homeDir + "/.bun/bin",
+  "/usr/local/bin",
+  "/usr/bin",
+];
+const searchPath = [...extraPaths, ...(process.env.PATH || "").split(":")].filter(Boolean).join(":");
+const codexBin = Bun.which("codex", { PATH: searchPath }) || "/usr/local/bin/codex";
+if (!existsSync(codexBin)) {
+  const errMsg = "codex binary not found in sandbox PATH (" + searchPath + ")";
+  emit("error", { content: errMsg });
+  saveState({ status: "failed", done: true, error: errMsg, finishedAt: Date.now() });
+  proxy.stop(true);
+  process.exit(1);
+}
 const args = initialThreadId
   ? [codexBin, "exec", "resume", ...commonConfig, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", initialThreadId, "-"]
   : [codexBin, "exec", ...commonConfig, "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check", "--json", "-"];
@@ -385,14 +401,14 @@ const args = initialThreadId
 saveState({ status: "running", done: false });
 
 const child = Bun.spawn(args, {
-  cwd: existsSync(cwd) ? cwd : process.env.HOME || "/home/user",
+  cwd: existsSync(cwd) ? cwd : homeDir,
   stdin: new Blob([prompt]),
   stdout: "pipe",
   stderr: "pipe",
   env: {
     ...process.env,
     SUBQ_PROXY_TOKEN: proxyToken,
-    PATH: (process.env.HOME || "/home/user") + "/.local/bin:" + (process.env.PATH || ""),
+    PATH: searchPath,
   },
 });
 
@@ -454,10 +470,14 @@ const stdoutPromise = (async () => {
 })();
 
 const exitCode = await child.exited;
-await Promise.all([stdoutPromise, stderrPromise]);
+const [, stderrText] = await Promise.all([stdoutPromise, stderrPromise]);
 // Allow final proxy tee readers to flush.
 await Bun.sleep(250);
 proxy.stop(true);
+
+if (exitCode !== 0 && !interrupted && stderrText && stderrText.trim()) {
+  emit("error", { content: stderrText.trim().slice(-1500) });
+}
 
 const finishedAt = Date.now();
 const wallMs = finishedAt - startedAt;

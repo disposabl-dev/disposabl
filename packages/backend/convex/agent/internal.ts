@@ -31,11 +31,12 @@ export const sendMessage = internalMutation({
   description: "Send a message to the coding agent.",
   args: { ...identity, ...sendArgs },
   returns: sendResult,
-  handler: async (ctx, { userId, threadId: suppliedThread, prompt, ...ref }) => {
+  handler: async (ctx, { userId, threadId: suppliedThread, prompt, model, ...ref }) => {
     const text = prompt.trim();
     if (!text || text.length > 32_000) throw new ConvexError("Message must be 1–32,000 characters.");
     const user = await ctx.db.get("users", userId);
     if (!user) throw new ConvexError("Account not found.");
+    const resolvedModel = model ?? "codex";
 
     const target = await conversation(ctx, userId, ref, suppliedThread);
     if (user.agentTurn) {
@@ -67,13 +68,15 @@ export const sendMessage = internalMutation({
     });
     const streamId = await ctx.runMutation(components.agent.streams.create, {
       threadId, userId, order: message.order, stepOrder: assistant.stepOrder,
-      agentName: "SubQ Savant", provider: "subq", format: "UIMessageChunk",
+      agentName: resolvedModel === "subq-savant-1.4" ? "SubQ Savant" : "Codex",
+      provider: resolvedModel === "subq-savant-1.4" ? "subq" : "openai",
+      format: "UIMessageChunk",
     });
     await ctx.runMutation(components.agent.streams.addDelta, {
       streamId, start: 0, end: 2, parts: [{ type: "start", messageId: `stream:${streamId}` }, { type: "text-start", id: textId }],
     });
     const startedAt = Date.now();
-    const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, messageId, assistantMessageId, streamId,
+    const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, messageId, assistantMessageId, streamId,
       startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime };
     await ctx.db.patch("users", userId, { agentTurn: turn });
     await ctx.db.insert("turnTimings", { threadId, assistantMessageId, startedAt });
