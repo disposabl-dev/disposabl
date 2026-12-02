@@ -50,6 +50,16 @@ case "$phase" in
     esac
     # The SDK installers and cache transfer are independent. Rust uses the restored tree.
     if [[ -n "$restore" ]]; then wait "$restore"; trap - EXIT; fi
+    if [[ -f app.json ]] && jq -e '.game != null' app.json >/dev/null 2>&1; then
+      export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$CARGO_TARGET_DIR}"
+      if [[ "${3:-}" == restore && "${EXACT_GAME_CACHE_READY:-0}" != 1 && -x "$ci_dir/game-cache.sh" ]]; then
+        bash "$ci_dir/game-cache.sh" restore "$platform"
+        export EXACT_GAME_CACHE_READY=1
+      fi
+      if [[ -n "${GITHUB_ENV:-}" ]]; then
+        printf 'CARGO_BUILD_BUILD_DIR=%s\nEXACT_GAME_APP=1\n' "$CARGO_BUILD_BUILD_DIR" >> "$GITHUB_ENV"
+      fi
+    fi
     if [[ "$platform" == windows ]]; then
       source "$ci_dir/windows-linux.sh"
       windows_linux prepare

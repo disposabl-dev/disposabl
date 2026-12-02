@@ -20,6 +20,7 @@ exact_root="$HOME/.local/share/exact-boat"
 export EXACT="$exact_root/sdk"
 export CARGO_HOME="$exact_root/cargo" RUSTUP_HOME="$exact_root/rustup"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$exact_root/target}"
+export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$CARGO_TARGET_DIR}"
 export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=3
 export ANDROID_HOME="$exact_root/android" ANDROID_SDK_ROOT="$exact_root/android"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
@@ -76,12 +77,29 @@ CLI
   exact setup --platform web
   bash "$0" prepare-android
   install -m 755 "$0" "$root/boat-smoke.sh"
-  for file in native.sh apple-linux.sh apple-linux-compat.py swift-6-release.asc; do
+  for file in native.sh apple-linux.sh apple-linux-compat.py swift-6-release.asc game-cache.sh r2-prune.sh; do
     install -m 644 "$script_dir/$file" "$root/$file"
   done
+  chmod +x "$root/game-cache.sh" "$root/r2-prune.sh"
   for platform in ios macos; do bash "$root/native.sh" prepare "$platform"; done
   bash "$0" register-apple
   bash "$root/boat-smoke.sh" smoke "$ref" all
+  # Always pull/pre-warm the Exact game cache (all exact/game* crates) in the Boat snapshot.
+  EXACT_REF="$ref" GAME_CACHE_DEST_HOME="$HOME" bash "$root/game-cache.sh" restore web || true
+  if [[ -d "$HOME/.cargo/registry" && ! -d "$CARGO_HOME/registry" ]]; then
+    cp -a "$HOME/.cargo/registry" "$CARGO_HOME/registry" 2>/dev/null || true
+  fi
+  if [[ -x "$HOME/.cargo/bin/wasm-bindgen" && ! -x "$CARGO_HOME/bin/wasm-bindgen" ]]; then
+    cp -p "$HOME/.cargo/bin/wasm-bindgen" "$CARGO_HOME/bin/wasm-bindgen" 2>/dev/null || true
+  fi
+  rm -rf "$HOME/.cache/exact-native" "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
+  for game_plat in web android ios macos; do
+    bash "$root/game-cache.sh" warm "$game_plat"
+    if [[ "$game_plat" == android ]]; then
+      (cd "$EXACT/host/android" && ./gradlew --stop) || true
+    fi
+  done
+  printf '%s\n' "$ref" > "$root/game-warmed"
   printf '%s\n' "$ref" > "$root/prepared"
   exit
 fi
@@ -203,7 +221,8 @@ wait_for() {
 producer=$(boat new --type default --no-env --ttl 10800 --name exact-snapshot-producer --json \
   --file "/tmp/exact-boat.sh=$script_dir/boat.sh" --file "/tmp/checkout.sh=$script_dir/checkout.sh" --file "/tmp/android-tools.sh=$script_dir/android-tools.sh" \
   --file "/tmp/native.sh=$script_dir/native.sh" --file "/tmp/apple-linux.sh=$script_dir/apple-linux.sh" \
-  --file "/tmp/apple-linux-compat.py=$script_dir/apple-linux-compat.py" --file "/tmp/swift-6-release.asc=$script_dir/swift-6-release.asc" | ready_id)
+  --file "/tmp/apple-linux-compat.py=$script_dir/apple-linux-compat.py" --file "/tmp/swift-6-release.asc=$script_dir/swift-6-release.asc" \
+  --file "/tmp/game-cache.sh=$script_dir/game-cache.sh" --file "/tmp/r2-prune.sh=$script_dir/r2-prune.sh" | ready_id)
 wait_for "$producer" '.sandbox.hydrated == true'
 boat exec --timeout 7200 --stream "$producer" -- bash /tmp/exact-boat.sh prepare "$ref" "$bun_version"
 boat stop "$producer"
@@ -219,6 +238,9 @@ boat exec --timeout 5400 --stream "$sandbox" -- bash -lc '
   test "$EXACT" = "$root/sdk"
   test "$ANDROID_HOME" = "$root/android"
   test "$RUSTUP_HOME" = "$root/rustup"
+  test "$CARGO_BUILD_BUILD_DIR" = "$CARGO_TARGET_DIR"
+  test "$(cat "$root/game-warmed")" = "$1"
+  test -x "$CARGO_HOME/bin/wasm-bindgen"
   test "$(command -v rustup)" = "$root/cargo/bin/rustup"
   test -x "$EXACT_APPLE_ROOT/swift/usr/bin/swiftc"
   test -x "$EXACT_APPLE_ROOT/bin/xtool"

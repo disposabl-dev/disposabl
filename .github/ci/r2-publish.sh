@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Builds and publishes the compact Exact R2 repack kit + Universal SuperBases (iOS, macOS, Android, Linux, Windows)
-# to Cloudflare R2 under versioned paths (strictly retaining 2 versions per platform).
-# Usage: bash .github/ci/r2-publish.sh <common|ios|macos|android|linux|windows>
+# + pre-warmed Exact game engine caches (all exact/game* crates) to Cloudflare R2 under versioned paths
+# (strictly retaining 2 versions per platform).
+# Usage: bash .github/ci/r2-publish.sh <common|ios|macos|android|linux|windows|game-web|game-android|game-ios|game-macos|game-linux|game-windows>
 set -euo pipefail
 
-PART=${1:?Expected common|ios|macos|android|linux|windows}
+PART=${1:?Expected common|ios|macos|android|linux|windows|game-*}
 : "${EXACT:?}" "${EXACT_REF:?}" "${R2_ACCESS_KEY_ID:?}" "${R2_SECRET_ACCESS_KEY:?}" "${R2_ENDPOINT:?}" "${R2_BUCKET:?}"
 R2_PREFIX=${R2_PREFIX:-v2}
 R2_KEEP_VERSIONS=${R2_KEEP_VERSIONS:-2}
@@ -217,7 +218,10 @@ CODESIGN
     [[ -d "$HOME/.cache/exact/binaryen" ]] && cp -a "$HOME/.cache/exact/binaryen" "$WORK/web-tools/binaryen"
     (cd "$WORK/web-tools" && tar -cf - . | zstd -T0 -3 -o "$WORK/web-tools.tar.zst")
     r2_upload "$WORK/web-tools.tar.zst" "${VERSION_PREFIX}/web-tools.tar.zst"
-    r2_publish_pointer_and_prune ;;
+    r2_publish_pointer_and_prune
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      bash "$SCRIPT_DIR/game-cache.sh" publish web
+    fi ;;
 
   ios)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -250,7 +254,10 @@ PY
     fi
     r2_upload "$WORK/ios-repack-base.ipa" "${VERSION_PREFIX}/ios-repack-base.ipa"
     r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/ios-base-extensions.json"
-    r2_publish_pointer_and_prune ;;
+    r2_publish_pointer_and_prune
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      bash "$SCRIPT_DIR/game-cache.sh" publish ios
+    fi ;;
 
   macos)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -285,7 +292,10 @@ PY
     (cd "$WORK" && tar -cf - TemplateBase.app | zstd -T0 -3 -o "$WORK/macos-repack-base.tar.zst")
     r2_upload "$WORK/macos-repack-base.tar.zst" "${VERSION_PREFIX}/macos-repack-base.tar.zst"
     r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/macos-base-extensions.json"
-    r2_publish_pointer_and_prune ;;
+    r2_publish_pointer_and_prune
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      bash "$SCRIPT_DIR/game-cache.sh" publish macos
+    fi ;;
 
   android)
     make_superbase_app "$WORK/template-base" android
@@ -301,7 +311,10 @@ PY
     r2_upload "$WORK/android-repack-base.apk" "${VERSION_PREFIX}/android-repack-base.apk"
     r2_upload "$WORK/base-AndroidManifest.xml" "${VERSION_PREFIX}/base-AndroidManifest.xml"
     r2_upload "$WORK/template-base/base-extensions.json" "${VERSION_PREFIX}/android-base-extensions.json"
-    r2_publish_pointer_and_prune ;;
+    r2_publish_pointer_and_prune
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      bash "$SCRIPT_DIR/game-cache.sh" publish android
+    fi ;;
 
   linux|windows)
     ci_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -547,7 +560,13 @@ PY
       r2_upload "$WORK/windows-repack-base.tar.zst" "${VERSION_PREFIX}/windows-repack-base.tar.zst"
       r2_upload "$WORK/windows-base-extensions.json" "${VERSION_PREFIX}/windows-base-extensions.json"
       r2_publish_pointer_and_prune
+    fi
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      bash "$SCRIPT_DIR/game-cache.sh" publish "$PART"
     fi ;;
+
+  game-web|game-android|game-ios|game-macos|game-linux|game-windows)
+    bash "$SCRIPT_DIR/game-cache.sh" publish "${PART#game-}" "$PART" ;;
   *)
     echo "Unknown part: $PART" >&2; exit 2 ;;
 esac

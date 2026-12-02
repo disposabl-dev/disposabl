@@ -180,8 +180,17 @@ fi
 KIT_READY=false
 if [[ "${EXACT_FAST_REPACK:-1}" == "1" ]]; then
   targets=()
-  [[ "$WEB" == true ]] && targets+=(web)
-  [[ "$RUN_NATIVE" == true ]] && targets+=(${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"})
+  if [[ "$IS_GAME" == true ]]; then
+    # Game apps skip non-game native SuperBase repacks; pull web tools + pre-warmed game-web cache instead.
+    if [[ "$WEB" == true ]]; then
+      targets+=(web game-web)
+    elif [[ "$RUN_NATIVE" == true ]]; then
+      targets+=(web)
+    fi
+  else
+    [[ "$WEB" == true ]] && targets+=(web)
+    [[ "$RUN_NATIVE" == true ]] && targets+=(${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"})
+  fi
   if (( ${#targets[@]} > 0 )); then
     if bash "$ci_dir/r2-kit.sh" "$(IFS=,; echo "${targets[*]}")"; then
       source "${RUNNER_TEMP}/exact-r2-kit/env.sh"

@@ -104,7 +104,21 @@ case "$PHASE" in
     else
       echo "::notice::No matching R2 macOS ${PLATFORM} cache for ${EXACT_REF:0:10} (found: ${remote_ref:-none}); building cold."
     fi
-    setup_sdk_and_rust ;;
+    is_game=false
+    if [[ "${EXACT_GAME_CACHE:-0}" == 1 ]] || bash "$ci_dir/game-cache.sh" is-game "${GITHUB_WORKSPACE:-.}/apps/apps/app.json"; then
+      is_game=true
+      CARGO_TARGET_DIR="$CARGO_TARGET_DIR" CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" \
+        bash "$ci_dir/game-cache.sh" restore "$PLATFORM" "macos-game-cache-${PLATFORM}"
+    fi
+    setup_sdk_and_rust
+    if [[ "$is_game" == true ]]; then
+      pin=$(EXACT="$EXACT" bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
+      rustup component add --toolchain "$pin" rustfmt clippy >/dev/null 2>&1 || true
+      rustup target add --toolchain "$pin" wasm32-unknown-unknown >/dev/null 2>&1 || true
+      if [[ -n "${GITHUB_ENV:-}" ]]; then
+        printf 'CARGO_BUILD_BUILD_DIR=%s\nEXACT_GAME_APP=1\n' "$CARGO_TARGET_DIR" >> "$GITHUB_ENV"
+      fi
+    fi ;;
 
   publish)
     : "${R2_ACCESS_KEY_ID:?}" "${R2_SECRET_ACCESS_KEY:?}" "${R2_ENDPOINT:?}" "${R2_BUCKET:?}"
@@ -166,7 +180,11 @@ case "$PHASE" in
       '{slot: $slot, version: $ver, ref: $ref, prefix: $prefix}' > "$work/current.json"
     r2_upload "$work/current.json" "current/${slot}.json"
     bash "$ci_dir/r2-prune.sh" slot "$slot" "${R2_KEEP_VERSIONS:-2}"
-    echo "Published macOS ${PLATFORM} R2 release cache for ${EXACT_REF:0:10}" ;;
+    echo "Published macOS ${PLATFORM} R2 release cache for ${EXACT_REF:0:10}"
+    if [[ "${EXACT_SKIP_GAME_CACHE:-0}" != 1 ]]; then
+      CARGO_TARGET_DIR="$CARGO_TARGET_DIR" CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" \
+        bash "$ci_dir/game-cache.sh" publish "$PLATFORM" "macos-game-cache-${PLATFORM}"
+    fi ;;
 
   *)
     echo "Unknown phase: $PHASE" >&2; exit 2 ;;

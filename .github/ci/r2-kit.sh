@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Fast Cloudflare R2 repack-kit bootstrapper for GitHub Actions & Boat CI.
 # Downloads the compact common kit (~100 MB) + requested platform base(s) in parallel (~3-5s on GHA).
-# Usage: bash .github/ci/r2-kit.sh <all|web|android|ios|macos|linux|windows> [kit-dir]
+# Usage: bash .github/ci/r2-kit.sh <all|web|android|ios|macos|linux|windows|game-web> [kit-dir]
 set -euo pipefail
 
-TARGET=${1:?Expected all|web|android|ios|macos|linux|windows}
+TARGET=${1:?Expected all|web|android|ios|macos|linux|windows|game-web}
 KIT_DIR=${2:-${RUNNER_TEMP:-/tmp}/exact-r2-kit}
 R2_BASE=${EXACT_R2_BASE_URL:-https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2}
 
@@ -57,6 +57,22 @@ fi
 
 # 2. Platform repack bases in parallel
 need() { [[ "$TARGET" == all || "$TARGET" == *"$1"* ]]; }
+
+# 2a. Pre-warmed Exact game-web cache (pulled when `game` is in app.json or requested explicitly)
+if ( [[ "$TARGET" == *"game-web"* || "${EXACT_GAME_CACHE:-0}" == 1 ]] ) && [[ ! -f "$KIT_DIR/.game-web-ready" ]]; then
+  (
+    ptr=$(curl -fsSL --max-time 8 "$R2_BASE/current/game-web.json" 2>/dev/null || true)
+    prefix=$(jq -r '.prefix // empty' <<< "$ptr" 2>/dev/null || true)
+    game_ref=$(jq -r '.ref // empty' <<< "$ptr" 2>/dev/null || true)
+    common_ref=$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null | jq -r '.ref // empty' 2>/dev/null || true)
+    if [[ -n "$prefix" && ( -z "$common_ref" || -z "$game_ref" || "$game_ref" == "$common_ref" ) ]]; then
+      if curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/$prefix/game-web.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$HOME" 2>/dev/null; then
+        touch "$KIT_DIR/.game-web-ready"
+      fi
+    fi
+  ) &
+  pids+=("$!")
+fi
 
 if need android && [[ ! -s "$KIT_DIR/bases/android-repack-base.apk" ]]; then
   (
@@ -256,6 +272,13 @@ if [[ -n "$HERMES_DIR" && "$(basename "$HERMES_DIR")" == bin ]]; then
   HERMES_DIR=$(dirname "$HERMES_DIR")
 fi
 
+CARGO_DIR_EXPORT="$KIT_DIR/target"
+GAME_CACHE_READY=0
+if [[ -f "$KIT_DIR/.game-web-ready" && -d "$HOME/.cache/exact-native/cargo" ]]; then
+  CARGO_DIR_EXPORT="$HOME/.cache/exact-native/cargo"
+  GAME_CACHE_READY=1
+fi
+
 # Export for GitHub Actions and/or eval in shell
 if [[ -n "${GITHUB_ENV:-}" ]]; then
   {
@@ -266,10 +289,14 @@ if [[ -n "${GITHUB_ENV:-}" ]]; then
     echo "EXACT_GRAPH_TOOL=$KIT_DIR/tools/exact-bake"
     echo "EXACT_OTA_TOOLS_READY=1"
     echo "EXACT_REPACK_NO_RUST=1"
-    [[ -x "$KIT_DIR/tools/exact-filesystem" ]] && echo "EXACT_FS_TOOL=$KIT_DIR/tools/exact-filesystem"
+    if [[ -x "$KIT_DIR/tools/exact-filesystem" ]]; then echo "EXACT_FS_TOOL=$KIT_DIR/tools/exact-filesystem"; fi
     echo "EXACT_APPLE_ROOT=$KIT_DIR/apple"
-    echo "CARGO_TARGET_DIR=$KIT_DIR/target"
-    [[ -n "$HERMES_DIR" ]] && echo "HERMES_LEAN_SYS_DIR=$HERMES_DIR"
+    echo "CARGO_TARGET_DIR=$CARGO_DIR_EXPORT"
+    if [[ "$GAME_CACHE_READY" == 1 ]]; then
+      echo "CARGO_BUILD_BUILD_DIR=$CARGO_DIR_EXPORT"
+      echo "EXACT_GAME_CACHE_READY=1"
+    fi
+    if [[ -n "$HERMES_DIR" ]]; then echo "HERMES_LEAN_SYS_DIR=$HERMES_DIR"; fi
   } >> "$GITHUB_ENV"
 fi
 
@@ -277,6 +304,7 @@ if [[ -n "${GITHUB_PATH:-}" ]]; then
   {
     echo "$KIT_DIR/apple/bin"
     echo "$KIT_DIR/tools"
+    if [[ "$GAME_CACHE_READY" == 1 && -d "$HOME/.cargo/bin" ]]; then echo "$HOME/.cargo/bin"; fi
   } >> "$GITHUB_PATH"
 fi
 
@@ -290,9 +318,12 @@ export EXACT_OTA_TOOLS_READY=1
 export EXACT_REPACK_NO_RUST=1
 ${KIT_DIR:+export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"}
 export EXACT_APPLE_ROOT="$KIT_DIR/apple"
-export CARGO_TARGET_DIR="$KIT_DIR/target"
+export CARGO_TARGET_DIR="$CARGO_DIR_EXPORT"
 ${HERMES_DIR:+export HERMES_LEAN_SYS_DIR="$HERMES_DIR"}
-export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\$PATH"
+export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:$(if [[ "$GAME_CACHE_READY" == 1 ]]; then printf '%s:' "$HOME/.cargo/bin"; fi)\$PATH"
 EOF
+if [[ "$GAME_CACHE_READY" == 1 ]]; then
+  printf 'export CARGO_BUILD_BUILD_DIR="%s"\nexport EXACT_GAME_CACHE_READY=1\n' "$CARGO_DIR_EXPORT" >> "$KIT_DIR/env.sh"
+fi
 
 echo "R2 kit ready at $KIT_DIR (EXACT_REF=${EXACT_REF:0:10})"

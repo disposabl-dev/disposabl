@@ -15,7 +15,7 @@ shift || true
 
 : "${R2_ACCESS_KEY_ID:?}" "${R2_SECRET_ACCESS_KEY:?}" "${R2_ENDPOINT:?}" "${R2_BUCKET:?}"
 R2_PREFIX=${R2_PREFIX:-v2}
-KNOWN_SLOTS=(common android ios macos linux windows macos-cache-ios macos-cache-macos)
+KNOWN_SLOTS=(common android ios macos linux windows macos-cache-ios macos-cache-macos game-web game-android game-ios game-macos game-linux game-windows macos-game-cache-ios macos-game-cache-macos)
 
 r2_rclone() {
   RCLONE_CONFIG_R2_TYPE=s3 \

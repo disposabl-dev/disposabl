@@ -145,6 +145,9 @@ fi
 wait "$pid_checkout"
 load_env "$FB_ENV"
 export CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+if [[ "$IS_GAME" == true ]]; then
+  export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
+fi
 mkdir -p "$root/apps/apps/.exact"
 ln -sfn "$EXACT" "$root/apps/apps/.exact/checkout"
 (cd "$root/apps/apps" && bun install --frozen-lockfile --silent) &

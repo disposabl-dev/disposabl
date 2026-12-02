@@ -76,6 +76,16 @@ prepare_game_web() {
   [[ "${EXACT_GAME_WEB_READY:-0}" == 1 ]] && return 0
   local pin web_tc bindgen bg_bin bg_tmp bg_url bin_dir
   unset EXACT_REPACK_NO_RUST
+  export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$HOME/.cache/exact-native/cargo}"
+  export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$CARGO_TARGET_DIR}"
+  if [[ "${EXACT_GAME_CACHE_READY:-0}" != 1 && -x "$ci_dir/game-cache.sh" ]]; then
+    if [[ "$CARGO_TARGET_DIR" != "$HOME/.cache/exact-native/cargo" && ! -d "$CARGO_TARGET_DIR/wasm32-unknown-unknown" ]]; then
+      export CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+      export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR"
+    fi
+    bash "$ci_dir/game-cache.sh" restore web || true
+    if [[ -d "$HOME/.cache/exact-native/cargo" ]]; then export EXACT_GAME_CACHE_READY=1; fi
+  fi
   pin=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/rust-toolchain.toml").text()).toolchain.channel)')
   web_tc=$(bun -e 'const { WEB_TOOLCHAIN } = await import(process.env.EXACT + "/scripts/cargo-check.mjs"); console.log(WEB_TOOLCHAIN);')
   bindgen=$(bun -e 'console.log(Bun.TOML.parse(await Bun.file(process.env.EXACT + "/game/Cargo.toml").text()).workspace.dependencies["wasm-bindgen"].replace(/^=/, ""))')

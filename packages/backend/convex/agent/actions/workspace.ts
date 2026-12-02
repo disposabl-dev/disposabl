@@ -41,13 +41,21 @@ const bootstrapR2Kit = (r2BaseUrl: string) => `set -eu
 KIT_DIR="${kitDir}"
 R2_BASE='${r2BaseUrl}'
 mkdir -p "$KIT_DIR" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
-export PATH="$HOME/.local/bin:$PATH"
-if [ ! -f "$KIT_DIR/.common-ready" ]; then
+export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+if [ ! -f "$KIT_DIR/.common-ready" ] || [ ! -f "$KIT_DIR/.game-web-ready" ]; then
   if ! command -v zstd >/dev/null 2>&1; then
     sudo -n apt-get -qq update >/dev/null 2>&1 || true
     sudo -n DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends zstd >/dev/null 2>&1 || true
   fi
-  COMMON_PREFIX="$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
+fi
+pid_common=""
+pid_web=""
+pid_game=""
+COMMON_REF=""
+if [ ! -f "$KIT_DIR/.common-ready" ]; then
+  COMMON_PTR="$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null || true)"
+  COMMON_PREFIX="$(printf '%s' "$COMMON_PTR" | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
+  COMMON_REF="$(printf '%s' "$COMMON_PTR" | bun -e 'try { const r = JSON.parse(await Bun.stdin.text()).ref; if (typeof r === "string") process.stdout.write(r); } catch {}' 2>/dev/null || true)"
   COMMON_BASE="$R2_BASE"
   if [ -n "$COMMON_PREFIX" ]; then COMMON_BASE="$R2_BASE/$COMMON_PREFIX"; fi
   (
@@ -63,9 +71,26 @@ if [ ! -f "$KIT_DIR/.common-ready" ]; then
     fi
   ) &
   pid_web=$!
-  wait "$pid_common" || true
-  wait "$pid_web" || true
+else
+  COMMON_REF="$(cat "$KIT_DIR/EXACT_REF" 2>/dev/null || true)"
 fi
+# Always pull the pre-warmed Exact game cache (all exact/game* crates) in Boat sandboxes.
+if [ ! -f "$KIT_DIR/.game-web-ready" ]; then
+  (
+    GAME_PTR="$(curl -fsSL --max-time 8 "$R2_BASE/current/game-web.json" 2>/dev/null || true)"
+    GAME_PREFIX="$(printf '%s' "$GAME_PTR" | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
+    GAME_REF="$(printf '%s' "$GAME_PTR" | bun -e 'try { const r = JSON.parse(await Bun.stdin.text()).ref; if (typeof r === "string") process.stdout.write(r); } catch {}' 2>/dev/null || true)"
+    if [ -n "$GAME_PREFIX" ] && { [ -z "$COMMON_REF" ] || [ -z "$GAME_REF" ] || [ "$GAME_REF" = "$COMMON_REF" ]; }; then
+      if curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/$GAME_PREFIX/game-web.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$HOME" 2>/dev/null; then
+        printf '%s\\n' "$GAME_REF" > "$KIT_DIR/.game-web-ready"
+      fi
+    fi
+  ) &
+  pid_game=$!
+fi
+[ -z "$pid_common" ] || wait "$pid_common" || true
+[ -z "$pid_web" ] || wait "$pid_web" || true
+[ -z "$pid_game" ] || wait "$pid_game" || true
 [ -f "$KIT_DIR/.common-ready" ] || exit 0
 mkdir -p "$HOME/work/_temp"
 ln -sfn "$KIT_DIR/sdk" "$HOME/work/_temp/exact-sdk"
@@ -100,6 +125,18 @@ if [ -n "$HERMES_BIN" ]; then
   HERMES_DIR="$(dirname "$HERMES_BIN")"
   if [ "$(basename "$HERMES_DIR")" = "bin" ]; then HERMES_DIR="$(dirname "$HERMES_DIR")"; fi
 fi
+BOAT_GAME_WARMED="$(cat /home/user/.local/share/exact-boat/game-warmed 2>/dev/null || true)"
+CARGO_TARGET_EXPORT="$KIT_DIR/target"
+CARGO_HOME_EXPORT=""
+GAME_CACHE_EXPORT=0
+if [ -n "$EXACT_REF" ] && [ "$BOAT_GAME_WARMED" = "$EXACT_REF" ] && [ -d /home/user/.local/share/exact-boat/target ]; then
+  CARGO_TARGET_EXPORT="/home/user/.local/share/exact-boat/target"
+  GAME_CACHE_EXPORT=1
+elif [ -f "$KIT_DIR/.game-web-ready" ] && [ -d "$HOME/.cache/exact-native/cargo" ]; then
+  CARGO_TARGET_EXPORT="$HOME/.cache/exact-native/cargo"
+  CARGO_HOME_EXPORT="$HOME/.cargo"
+  GAME_CACHE_EXPORT=1
+fi
 cat > "$KIT_DIR/env.sh" <<EOF
 export EXACT="$KIT_DIR/sdk"
 export EXACT_REF="$EXACT_REF"
@@ -111,10 +148,17 @@ export EXACT_OTA_TOOLS_READY=1
 export EXACT_REPACK_NO_RUST=1
 [ ! -x "$KIT_DIR/tools/exact-filesystem" ] || export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"
 export EXACT_APPLE_ROOT="$KIT_DIR/apple"
-export CARGO_TARGET_DIR="$KIT_DIR/target"
+export CARGO_TARGET_DIR="$CARGO_TARGET_EXPORT"
+export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_EXPORT"
 [ -z "$HERMES_DIR" ] || export HERMES_LEAN_SYS_DIR="$HERMES_DIR"
-export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\\$HOME/.local/bin:\\$PATH"
+export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\\$HOME/.cargo/bin:\\$HOME/.local/bin:\\$PATH"
 EOF
+if [ -n "$CARGO_HOME_EXPORT" ]; then
+  printf 'export CARGO_HOME="%s"\\n' "$CARGO_HOME_EXPORT" >> "$KIT_DIR/env.sh"
+fi
+if [ "$GAME_CACHE_EXPORT" = "1" ]; then
+  printf 'export EXACT_GAME_CACHE_READY=1\\n' >> "$KIT_DIR/env.sh"
+fi
 hook='[ ! -r "$HOME/.local/share/exact-r2-kit/env.sh" ] || . "$HOME/.local/share/exact-r2-kit/env.sh"'
 for profile in "$HOME/.profile" "$HOME/.bashrc"; do
   touch "$profile"
@@ -253,7 +297,7 @@ export async function installWorkspace(
   }
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
-  await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 120);
+  await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 180);
   try {
     await command(ctx, ref, `set -eu
       cd "$HOME"
