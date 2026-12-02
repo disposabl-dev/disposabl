@@ -183,6 +183,38 @@ if [[ ${1:-} == register-apple ]]; then
   swift_sdks="${swift_sdks:-$HOME/.swiftpm}/swift-sdks"
   mkdir -p "$swift_sdks"
   ln -sfnT "$EXACT_APPLE_ROOT" "$swift_sdks/darwin.artifactbundle"
+  # Exact's game packager verifies preserved Mach-O assets with codesign.
+  cat > "$EXACT_APPLE_ROOT/bin/codesign" <<'CODESIGN'
+#!/usr/bin/env bash
+exec bun --no-env-file -e '
+  const { spawnSync } = await import("node:child_process");
+  const argv = process.argv.slice(1);
+  if (argv.length === 3 && argv[0] === "--verify" && argv[1] === "--strict") {
+    const verifier = process.env.EXACT_APPLE_CODESIGN ?? "rcodesign";
+    const result = spawnSync(verifier, ["verify", argv[2]], { encoding: "utf8" });
+    if (result.error) throw result.error;
+    if (result.status === 0) process.exit(0);
+    const emptyCms = ["CMS error: missing further values (at position 0)", "no cryptographic signature present"]
+      .includes(result.stdout.trim());
+    // rcodesign reports an empty CMS as an error even for a valid ad-hoc signature.
+    // Accept that sole diagnostic only after confirming the signature is ad hoc.
+    if (result.status === 1 && emptyCms) {
+      const info = spawnSync(verifier, ["print-signature-info", "--config-file", "/dev/null", argv[2]], { encoding: "utf8" });
+      const flags = /^\s*flags: CodeSignatureFlags\([^\n)]*\bADHOC\b[^\n)]*\)$/m;
+      if (info.status === 0 && flags.test(info.stdout) && /^\s*cms: null$/m.test(info.stdout)) process.exit(0);
+    }
+    process.stderr.write(`${result.stdout}${result.stderr}`);
+    process.exit(result.status ?? 1);
+  }
+  const { appleCommand } = await import(`${process.env.EXACT}/host/apple/toolchain.mjs`);
+  const [command, args, options] = appleCommand("codesign", argv, { stdio: "inherit" });
+  if (command === "codesign") throw new Error("Unsupported Boat codesign arguments");
+  const result = spawnSync(command, args, options);
+  if (result.error) throw result.error;
+  process.exit(result.status ?? 1);
+' -- "$@"
+CODESIGN
+  chmod 755 "$EXACT_APPLE_ROOT/bin/codesign"
   exit
 fi
 
