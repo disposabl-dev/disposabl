@@ -67,7 +67,7 @@ export const sendMessage = internalMutation({
     });
     const streamId = await ctx.runMutation(components.agent.streams.create, {
       threadId, userId, order: message.order, stepOrder: assistant.stepOrder,
-      agentName: "Codex", provider: "openai", format: "UIMessageChunk",
+      agentName: "SubQ Savant", provider: "subq", format: "UIMessageChunk",
     });
     await ctx.runMutation(components.agent.streams.addDelta, {
       streamId, start: 0, end: 2, parts: [{ type: "start", messageId: `stream:${streamId}` }, { type: "text-start", id: textId }],

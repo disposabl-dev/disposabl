@@ -31,14 +31,14 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly ANISETTE_V3_URL: string | undefined;
-  readonly AUTH_GOOGLE_CLIENT_ID: string;
-  readonly AUTH_GOOGLE_CLIENT_SECRET: string;
+  readonly AUTH_GOOGLE_CLIENT_ID: string | undefined;
+  readonly AUTH_GOOGLE_CLIENT_SECRET: string | undefined;
   readonly AUTUMN_SECRET_KEY: string | undefined;
   readonly BOAT_AGENT_ALLOW_UNPROXIED: string | undefined;
   readonly BOAT_AGENT_ENVIRONMENT: string | undefined;
   readonly BOAT_AGENT_MODEL: string | undefined;
   readonly BOAT_AGENT_SNAPSHOT: string | undefined;
-  readonly BOAT_API_KEY: string;
+  readonly BOAT_API_KEY: string | undefined;
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;
@@ -48,6 +48,10 @@ type Env = {
   readonly GITHUB_OAUTH_CLIENT_ID: string | undefined;
   readonly GITHUB_OAUTH_CLIENT_SECRET: string | undefined;
   readonly PUBLIC_SITE_URL: string | undefined;
+  readonly SUBQ_API_KEY: string | undefined;
+  readonly SUBQ_BASE_URL: string | undefined;
+  readonly SUBQ_MODEL: string | undefined;
+  readonly SUBQ_REASONING_EFFORT: string | undefined;
 };
 
 /**
