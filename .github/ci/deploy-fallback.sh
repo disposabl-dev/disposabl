@@ -182,7 +182,8 @@ if [[ -n "${CONVEX_SELF_HOSTED_URL:-}" ]]; then unset CONVEX_DEPLOY_KEY CONVEX_D
 cd "$root/apps/apps"
 
 # 2. Configure manifest and build env for this platform
-plan_json=$(jq -c --arg p "$plat" '.[$p] // {}' <<< "${FALLBACK_PLANS_JSON:-{}}")
+plans_raw=${FALLBACK_PLANS_JSON:-'{}'}
+plan_json=$(jq -c --arg p "$plat" '.[$p] // {}' <<< "$plans_raw")
 plan_channel=$(jq -r '.channel // empty' <<< "$plan_json")
 plan_version=$(jq -r '.version // empty' <<< "$plan_json")
 plan_trust=$(jq -r '.trust // "production"' <<< "$plan_json")
