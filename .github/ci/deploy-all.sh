@@ -44,6 +44,9 @@ finalize_unreported_errors() {
   wait_for_start_reports
   for plat in web ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     [[ -f "$STATUS_DIR/$plat.reported" ]] && continue
+    if [[ "${EXACT_DEFER_FALLBACKS:-0}" == 1 && "${DEFERRED_FALLBACKS_READY:-0}" == 1 && "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || true)" == fallback ]]; then
+      continue
+    fi
     local mode="" site=""
     if [[ -f "$STATUS_DIR/$plat-plan.out" && "$(kv mode "$STATUS_DIR/$plat-plan.out")" == update ]]; then
       mode=update
@@ -56,6 +59,7 @@ finalize_unreported_errors() {
   done
 }
 NATIVE_PLATFORMS=()
+DEFERRED_FALLBACKS_READY=0
 pid_web_start="" pids_native_start=()
 trap finalize_unreported_errors EXIT
 
@@ -410,13 +414,46 @@ if (( ${#pids[@]} > 0 )); then
   done
 fi
 
-# 4. Sequential full-build fallback ONLY for native platforms that exited 3 (custom Rust/Swift/Kotlin/GPU/Widgets)
+# 4. Full-build fallback ONLY for native platforms that exited 3 (custom Rust/Swift/Kotlin/GPU/Widgets/Games).
+# When EXACT_DEFER_FALLBACKS=1 (GitHub Actions deploy.yml), defer fallbacks to parallel per-platform matrix runners.
+fallback_platforms_json='[]'
+fallback_plans_json='{}'
 if [[ "$RUN_NATIVE" == true ]]; then
   fallback_plats=()
   for plat in ${NATIVE_PLATFORMS[@]+"${NATIVE_PLATFORMS[@]}"}; do
     [[ "$(cat "$STATUS_DIR/$plat.result" 2>/dev/null || true)" == fallback ]] && fallback_plats+=("$plat")
   done
-  if (( ${#fallback_plats[@]} > 0 )); then
+  if (( ${#fallback_plats[@]} > 0 )) && [[ "${EXACT_DEFER_FALLBACKS:-0}" == 1 ]]; then
+    if (( overall_rc == 0 )); then
+      ensure_fallback_cache_meta
+      fallback_platforms_json=$(printf '%s\n' "${fallback_plats[@]}" | jq -R . | jq -cs .)
+      for plat in "${fallback_plats[@]}"; do
+        plan_env="$STATUS_DIR/$plat-plan.env"
+        ch=""; ver=""; trust="production"; genesis=""; win_fp=""
+        if [[ -f "$plan_env" ]]; then
+          ch=$(kv EXACT_UPDATE_CHANNEL "$plan_env")
+          ver=$(kv EXACT_VERSION "$plan_env")
+          trust=$(kv EXACT_UPDATE_TRUST "$plan_env"); trust=${trust:-production}
+          genesis=$(kv EXACT_UPDATE_GENESIS "$plan_env")
+          win_fp=$(kv EXACT_WINDOWS_FINGERPRINT "$plan_env")
+        fi
+        fallback_plans_json=$(jq -cn \
+          --argjson acc "$fallback_plans_json" \
+          --arg p "$plat" \
+          --arg channel "$ch" \
+          --arg version "$ver" \
+          --arg trust "$trust" \
+          --arg genesis "$genesis" \
+          --arg windowsFingerprint "$win_fp" \
+          --arg game "$IS_GAME" \
+          '$acc + {($p): {channel: $channel, version: $version, trust: $trust, genesis: $genesis, windowsFingerprint: $windowsFingerprint, game: ($game == "true")}}')
+        echo "::notice::Deferring full native build for $plat to a dedicated parallel runner."
+      done
+      DEFERRED_FALLBACKS_READY=1
+    else
+      echo "::warning::Skipping deferred fallback fan-out because the primary deploy job failed."
+    fi
+  elif (( ${#fallback_plats[@]} > 0 )); then
     # Reclaim runner disk before sequential full builds so multi-platform fallbacks never exhaust /.
     # Keep exact-r2-kit/tools for updates.mjs seed while dropping multi-GB SuperBase/SDK/target copies.
     if [[ -d "$RUNNER_TEMP/exact-r2-kit" ]]; then
@@ -430,91 +467,91 @@ if [[ "$RUN_NATIVE" == true ]]; then
       sudo rm -rf "${free_dirs[@]}" 2>/dev/null || true
       df -h / "$RUNNER_TEMP" || true
     fi
+    fb_total=${#fallback_plats[@]}
+    fb_idx=0
+    for plat in ${fallback_plats[@]+"${fallback_plats[@]}"}; do
+      fb_idx=$((fb_idx + 1))
+      echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
+      echo "::group::Fallback full build: $plat"
+      rc=0
+      set +e
+      (
+        set -euo pipefail
+        ensure_fallback_cache_meta
+        # Strip R2 kit env vars (especially EXACT_APPLE_ROOT) so fallback builds match cache-build.sh paths & Cargo fingerprints.
+        unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST EXACT_APPLE_COMPAT_READY EXACT_APPLE_ROOT EXACT_R2_KIT
+        if [[ -n "${RUNNER_TEMP:-}" ]]; then
+          PATH="${PATH//${RUNNER_TEMP}\/exact-r2-kit\/apple\/bin:/}"
+          export PATH
+        fi
+        export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
+        FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
+        GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
+        load_env "$FB_ENV"
+        export CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
+        # Clear Exact's per-worktree crate-ownership marker before each sequential fallback platform build.
+        rm -rf "$CARGO_TARGET_DIR/.exact-crates"
+        wt="$RUNNER_TEMP/wt-$plat"
+        if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
+          load_env "$STATUS_DIR/$plat-plan.env"
+        else
+          export EXACT_UPDATE_TRUST=production
+          if [[ "$IS_GAME" != true ]]; then export EXACT_UPDATE_GENESIS=1; fi
+          export EXACT_VERSION=$(jq -er '.version // "0.1.0"' "$wt/apps/apps/app.json")
+        fi
+        ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"
+        cd "$wt/apps/apps"
+        case "$plat" in
+          android) plat_triple=aarch64-linux-android ;;
+          ios) plat_triple=aarch64-apple-ios ;;
+          macos) plat_triple=aarch64-apple-darwin ;;
+          linux) plat_triple=x86_64-unknown-linux-gnu ;;
+          windows) plat_triple=x86_64-pc-windows-msvc ;;
+        esac
+        warm_marker="$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
+        if [[ -f "$warm_marker" && -d "$CARGO_TARGET_DIR/$plat_triple/release/deps" ]]; then
+          echo "::notice::Using warm repo native cache for $plat ($EXACT_REF)"
+          bash "$ci_dir/native.sh" prepare "$plat"
+        else
+          bash "$ci_dir/native.sh" prepare "$plat" restore
+        fi
+        if [[ "$plat" == android ]]; then
+          bash "$ci_dir/with-signing.sh" ANDROID_APK_SIGNING bash "$ci_dir/native.sh" build "$plat"
+        else
+          env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL \
+            bash "$ci_dir/native.sh" build "$plat"
+        fi
+        publish_and_seed "$plat"
+        mkdir -p "$CARGO_TARGET_DIR"
+        touch "$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
+      )
+      rc=$?
+      set -e
+      echo "::endgroup::"
+      # Reclaim per-platform worktree/artifacts; only purge target dir if another fallback platform follows,
+      # so actions/cache can persist the final platform's warm Cargo target for fast future deploys.
+      git -C "$root" worktree remove --force "$RUNNER_TEMP/wt-$plat" 2>/dev/null || rm -rf "$RUNNER_TEMP/wt-$plat" || true
+      rm -rf "$RUNNER_TEMP/$plat-artifacts" || true
+      rm -rf "$HOME/.cache/exact-windows/wineprefix" 2>/dev/null || true
+      find "$HOME/.cache/exact-native/cargo" -maxdepth 3 -type d -name incremental -exec rm -rf {} + 2>/dev/null || true
+      if (( fb_idx < fb_total )); then
+        case "$plat" in
+          macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" "$HOME/.cache/exact-native/cargo/.disposabl-warm-macos-"* 2>/dev/null || true ;;
+          ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" "$HOME/.cache/exact-native/cargo/.disposabl-warm-ios-"* 2>/dev/null || true ;;
+          linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" "$HOME/.cache/exact-native/cargo/.disposabl-warm-linux-"* 2>/dev/null || true ;;
+          windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" "$HOME/.cache/exact-native/cargo/.disposabl-warm-windows-"* 2>/dev/null || true ;;
+        esac
+      fi
+      if (( rc == 0 )); then
+        report_platform "$plat" '' done build
+        echo "ok" > "$STATUS_DIR/$plat.result"
+      else
+        report_platform "$plat" '' error build
+        echo "fail" > "$STATUS_DIR/$plat.result"
+        overall_rc=1
+      fi
+    done
   fi
-  fb_total=${#fallback_plats[@]}
-  fb_idx=0
-  for plat in ${fallback_plats[@]+"${fallback_plats[@]}"}; do
-    fb_idx=$((fb_idx + 1))
-    echo "::notice::Platform $plat requires full native compilation; running automatic fallback."
-    echo "::group::Fallback full build: $plat"
-    rc=0
-    set +e
-    (
-      set -euo pipefail
-      ensure_fallback_cache_meta
-      # Strip R2 kit env vars (especially EXACT_APPLE_ROOT) so fallback builds match cache-build.sh paths & Cargo fingerprints.
-      unset HERMES_LEAN_SYS_DIR EXACT_REPACK_NO_RUST EXACT_APPLE_COMPAT_READY EXACT_APPLE_ROOT EXACT_R2_KIT
-      if [[ -n "${RUNNER_TEMP:-}" ]]; then
-        PATH="${PATH//${RUNNER_TEMP}\/exact-r2-kit\/apple\/bin:/}"
-        export PATH
-      fi
-      export PLATFORM="$plat" EXACT_REF="$FALLBACK_EXACT_REF"
-      FB_ENV="$RUNNER_TEMP/fb-$plat.env"; : > "$FB_ENV"
-      GITHUB_ENV="$FB_ENV" bash "$ci_dir/setup.sh" "$plat" checkout
-      load_env "$FB_ENV"
-      export CARGO_TARGET_DIR="$HOME/.cache/exact-native/cargo"
-      # Clear Exact's per-worktree crate-ownership marker before each sequential fallback platform build.
-      rm -rf "$CARGO_TARGET_DIR/.exact-crates"
-      wt="$RUNNER_TEMP/wt-$plat"
-      if [[ -f "$STATUS_DIR/$plat-plan.env" ]]; then
-        load_env "$STATUS_DIR/$plat-plan.env"
-      else
-        export EXACT_UPDATE_TRUST=production
-        if [[ "$IS_GAME" != true ]]; then export EXACT_UPDATE_GENESIS=1; fi
-        export EXACT_VERSION=$(jq -er '.version // "0.1.0"' "$wt/apps/apps/app.json")
-      fi
-      ln -sfn "$EXACT" "$wt/apps/apps/.exact/checkout"
-      cd "$wt/apps/apps"
-      case "$plat" in
-        android) plat_triple=aarch64-linux-android ;;
-        ios) plat_triple=aarch64-apple-ios ;;
-        macos) plat_triple=aarch64-apple-darwin ;;
-        linux) plat_triple=x86_64-unknown-linux-gnu ;;
-        windows) plat_triple=x86_64-pc-windows-msvc ;;
-      esac
-      warm_marker="$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
-      if [[ -f "$warm_marker" && -d "$CARGO_TARGET_DIR/$plat_triple/release/deps" ]]; then
-        echo "::notice::Using warm repo native cache for $plat ($EXACT_REF)"
-        bash "$ci_dir/native.sh" prepare "$plat"
-      else
-        bash "$ci_dir/native.sh" prepare "$plat" restore
-      fi
-      if [[ "$plat" == android ]]; then
-        bash "$ci_dir/with-signing.sh" ANDROID_APK_SIGNING bash "$ci_dir/native.sh" build "$plat"
-      else
-        env -u CONVEX_DEPLOY_KEY -u CONVEX_SELF_HOSTED_ADMIN_KEY -u CONVEX_SELF_HOSTED_URL \
-          bash "$ci_dir/native.sh" build "$plat"
-      fi
-      publish_and_seed "$plat"
-      mkdir -p "$CARGO_TARGET_DIR"
-      touch "$CARGO_TARGET_DIR/.disposabl-warm-$plat-$EXACT_REF"
-    )
-    rc=$?
-    set -e
-    echo "::endgroup::"
-    # Reclaim per-platform worktree/artifacts; only purge target dir if another fallback platform follows,
-    # so actions/cache can persist the final platform's warm Cargo target for fast future deploys.
-    git -C "$root" worktree remove --force "$RUNNER_TEMP/wt-$plat" 2>/dev/null || rm -rf "$RUNNER_TEMP/wt-$plat" || true
-    rm -rf "$RUNNER_TEMP/$plat-artifacts" || true
-    rm -rf "$HOME/.cache/exact-windows/wineprefix" 2>/dev/null || true
-    find "$HOME/.cache/exact-native/cargo" -maxdepth 3 -type d -name incremental -exec rm -rf {} + 2>/dev/null || true
-    if (( fb_idx < fb_total )); then
-      case "$plat" in
-        macos) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-darwin" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/macos" "$HOME/.cache/exact-native/cargo/.disposabl-warm-macos-"* 2>/dev/null || true ;;
-        ios) rm -rf "$HOME/.cache/exact-native/cargo/aarch64-apple-ios" "$HOME/.cache/exact-native/cargo/apple-modules" "$RUNNER_TEMP/exact-apple/ios" "$HOME/.cache/exact-native/cargo/.disposabl-warm-ios-"* 2>/dev/null || true ;;
-        linux) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-unknown-linux-gnu" "$HOME/.cache/exact-native/cargo/.disposabl-warm-linux-"* 2>/dev/null || true ;;
-        windows) rm -rf "$HOME/.cache/exact-native/cargo/x86_64-pc-windows-msvc" "$HOME/.cache/exact-windows" "$HOME/.cache/exact-native/cargo/.disposabl-warm-windows-"* 2>/dev/null || true ;;
-      esac
-    fi
-    if (( rc == 0 )); then
-      report_platform "$plat" '' done build
-      echo "ok" > "$STATUS_DIR/$plat.result"
-    else
-      report_platform "$plat" '' error build
-      echo "fail" > "$STATUS_DIR/$plat.result"
-      overall_rc=1
-    fi
-  done
 fi
 
 for f in "$STATUS_DIR"/summary-*.md; do if [[ -f "$f" ]]; then cat "$f" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; fi; done
@@ -526,12 +563,18 @@ if [[ -n "${GITHUB_OUTPUT:-}" ]]; then
       --arg u "$(cat "$STATUS_DIR/$plat.url" 2>/dev/null || true)" \
       '$acc + {($p): {result: $r, url: $u}}')
   done
-  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\nnative_results=%s\nexact_ref=%s\n' \
+  printf 'web_site=%s\nweb_url=%s\nweb_result=%s\nnative_results=%s\nexact_ref=%s\nfallback_platforms=%s\nfallback_plans=%s\nfallback_exact_ref=%s\nfallback_cache_tags=%s\nconvex_origin=%s\nconvex_site_origin=%s\n' \
     "$(cat "$STATUS_DIR/web.site" 2>/dev/null || true)" \
     "$(cat "$STATUS_DIR/web.url" 2>/dev/null || true)" \
     "$(cat "$STATUS_DIR/web.result" 2>/dev/null || echo skipped)" \
     "$native_results" \
-    "${EXACT_REF:-${FALLBACK_EXACT_REF:-}}" >> "$GITHUB_OUTPUT"
+    "${EXACT_REF:-${FALLBACK_EXACT_REF:-}}" \
+    "$fallback_platforms_json" \
+    "$fallback_plans_json" \
+    "${FALLBACK_EXACT_REF:-}" \
+    "${EXACT_CACHE_TAGS:-}" \
+    "${CONVEX_ORIGIN:-}" \
+    "${CONVEX_SITE_ORIGIN:-}" >> "$GITHUB_OUTPUT"
 fi
 
 exit "$overall_rc"

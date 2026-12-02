@@ -40,7 +40,9 @@ for platform in $(jq -r '.[]' <<< "${NATIVE_PLATFORMS:-[]}"); do
   if [[ "${REPORT_FINISHED:-}" == true ]]; then
     res=$(jq -r --arg p "$platform" '.[$p].result // ""' <<< "$native_results")
     url=$(jq -r --arg p "$platform" '.[$p].url // ""' <<< "$native_results")
-    if [[ "$res" == ok && -n "$url" ]]; then
+    if [[ "$res" == fallback && "${REPORT_SKIP_FALLBACK:-}" == true ]]; then
+      continue
+    elif [[ "$res" == ok && -n "$url" ]]; then
       status=done
     else
       status=error url=

@@ -25,6 +25,16 @@ jobs:
     if: github.repository != 'disposabl-dev/create-disposabl-app'
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write }
+    outputs:
+      build_number: ${{ steps.platforms.outputs.build_number }}
+      report: ${{ steps.platforms.outputs.report }}
+      report_origin: ${{ steps.platforms.outputs.report_origin }}
+      fallback_platforms: ${{ steps.run.outputs.fallback_platforms || '[]' }}
+      fallback_plans: ${{ steps.run.outputs.fallback_plans || '{}' }}
+      fallback_exact_ref: ${{ steps.run.outputs.fallback_exact_ref }}
+      fallback_cache_tags: ${{ steps.run.outputs.fallback_cache_tags }}
+      convex_origin: ${{ steps.run.outputs.convex_origin }}
+      convex_site_origin: ${{ steps.run.outputs.convex_site_origin }}
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
@@ -71,6 +81,7 @@ jobs:
         if: github.event_name == 'push' || steps.platforms.outputs.web == 'true' || steps.platforms.outputs.native != '[]'
         env:
           GH_TOKEN: ${{ github.token }}
+          EXACT_DEFER_FALLBACKS: '1'
           WEB: ${{ steps.platforms.outputs.web }}
           WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
           NATIVE_JSON: ${{ steps.platforms.outputs.native }}
@@ -204,7 +215,49 @@ jobs:
           NATIVE_PLATFORMS: ${{ steps.platforms.outputs.native }}
           REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
           REPORT_FINISHED: true
+          REPORT_SKIP_FALLBACK: ${{ steps.run.outcome == 'success' && 'true' || 'false' }}
           WEB_RESULT: ${{ steps.run.outputs.web_result }}
           WEB_URL: ${{ steps.run.outputs.web_url }}
           NATIVE_RESULTS: ${{ steps.run.outputs.native_results }}
         run: bash "$CI_SCRIPTS/report-pr.sh"
+
+  native-fallback:
+    needs: deploy
+    if: ${{ github.repository != 'disposabl-dev/create-disposabl-app' && needs.deploy.outputs.fallback_platforms != '' && needs.deploy.outputs.fallback_platforms != '[]' }}
+    runs-on: ubuntu-24.04
+    permissions: { contents: write, id-token: write }
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.deploy.outputs.fallback_platforms) }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with: { persist-credentials: false }
+      - if: github.repository != 'disposabl-dev/create-disposabl-app'
+        uses: actions/checkout@v7.0.1
+        with:
+          repository: disposabl-dev/create-disposabl-app
+          ref: main
+          path: .disposabl-ci
+          sparse-checkout: |
+            .github/ci
+            packages/disposabl-kit/server
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with: { bun-version: '1.4.5' }
+      - name: Build & publish ${{ matrix.platform }} on dedicated runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+          EXACT_BUILD_NUMBER: ${{ needs.deploy.outputs.build_number }}
+          EXACT_REF: ${{ needs.deploy.outputs.fallback_exact_ref }}
+          EXACT_CACHE_TAGS: ${{ needs.deploy.outputs.fallback_cache_tags }}
+          FALLBACK_PLANS_JSON: ${{ needs.deploy.outputs.fallback_plans }}
+          CONVEX_ORIGIN: ${{ needs.deploy.outputs.convex_origin }}
+          CONVEX_SITE_ORIGIN: ${{ needs.deploy.outputs.convex_site_origin }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          REPORT_PR: ${{ needs.deploy.outputs.report }}
+          REPORT_ORIGIN: ${{ needs.deploy.outputs.report_origin }}
+          CONVEX_DEPLOY_KEY: ${{ secrets[github.event_name == 'pull_request' && 'CONVEX_DEPLOY_KEY_PREVIEW' || 'CONVEX_DEPLOY_KEY'] }}
+          DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
+        run: bash "$CI_SCRIPTS/deploy-fallback.sh" "$PLATFORM"

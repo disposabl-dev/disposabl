@@ -237,8 +237,12 @@ export async function deliver({ origin, sdk, app, platform, channel, signer, env
 
 async function main() {
   const [phase, platform, ...extra] = process.argv.slice(2);
-  if (!['plan', 'seed'].includes(phase) || !['android', 'ios', 'macos', 'linux'].includes(platform) || extra.length) {
-    throw Error('Expected plan|seed android|ios|macos|linux');
+  const isConfigure = phase === 'configure' && extra.length === 1;
+  if ((!['plan', 'seed'].includes(phase) || extra.length) && !isConfigure) {
+    throw Error('Expected plan|seed <platform> or configure <platform> <channel>');
+  }
+  if (!['android', 'ios', 'macos', 'linux'].includes(platform)) {
+    throw Error('Expected platform android|ios|macos|linux');
   }
   const seed = process.env.EXACT_UPDATE_SEED;
   const publishKey = process.env.DISPOSABL_PUBLISH_KEY;
@@ -300,6 +304,19 @@ async function main() {
     return deliver({ origin, sdk: { ...appApi, ...publisher, preparePublisher, cachedPublisherTools }, app, platform, channel, signer,
       env: candidateEnv, fingerprint: inputs.fingerprint, seed: phase === 'seed', beforePublish });
   };
+
+  if (phase === 'configure') {
+    const channel = extra[0];
+    if (channelPattern.exec(channel ?? '')?.[1] !== platform) {
+      throw Error(`Invalid CI update channel for ${platform}: ${channel}`);
+    }
+    writeFileSync('app.json', configure(channel));
+    if (env.GITHUB_ENV) {
+      appendFileSync(env.GITHUB_ENV, `EXACT_UPDATE_CHANNEL=${channel}\nEXACT_UPDATE_TRUST=production\nEXACT_VERSION=${manifest.version}\nEXACT_UPDATE_GENESIS=1\n`);
+    }
+    console.log(platform, 'configured native base', channel);
+    return;
+  }
 
   if (phase === 'seed') {
     const channel = env.EXACT_UPDATE_CHANNEL;
