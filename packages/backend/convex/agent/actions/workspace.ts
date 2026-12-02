@@ -316,6 +316,7 @@ export async function installWorkspace(
     convexToken?: string;
     github?: { owner: string; token: string; expiresAt: number };
     subq?: { apiKey: string; baseUrl?: string };
+    installSkills?: boolean;
     r2BaseUrl?: string;
   },
 ) {
@@ -328,8 +329,10 @@ export async function installWorkspace(
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
     writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
-    writeFile(ctx, ref, "/tmp/disposabl-skills-v5.json", JSON.stringify(SKILLS_V5)),
   ];
+  if (credentials?.installSkills !== false) {
+    writes.push(writeFile(ctx, ref, "/tmp/disposabl-skills-v5.json", JSON.stringify(SKILLS_V5)));
+  }
   if (credentials?.convexToken) {
     writes.push(writeFile(ctx, ref, "/tmp/disposabl-convex.json", JSON.stringify({ accessToken: credentials.convexToken })));
   }

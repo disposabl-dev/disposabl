@@ -31,7 +31,7 @@ export const sendMessage = internalMutation({
   description: "Send a message to the coding agent.",
   args: { ...identity, ...sendArgs },
   returns: sendResult,
-  handler: async (ctx, { userId, threadId: suppliedThread, prompt, model, ...ref }) => {
+  handler: async (ctx, { userId, threadId: suppliedThread, prompt, model, useSkills, ...ref }) => {
     const text = prompt.trim();
     if (!text || text.length > 32_000) throw new ConvexError("Message must be 1–32,000 characters.");
     const user = await ctx.db.get("users", userId);
@@ -76,7 +76,7 @@ export const sendMessage = internalMutation({
       streamId, start: 0, end: 2, parts: [{ type: "start", messageId: `stream:${streamId}` }, { type: "text-start", id: textId }],
     });
     const startedAt = Date.now();
-    const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, messageId, assistantMessageId, streamId,
+    const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, useSkills, messageId, assistantMessageId, streamId,
       startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime };
     await ctx.db.patch("users", userId, { agentTurn: turn });
     await ctx.db.insert("turnTimings", { threadId, assistantMessageId, startedAt });

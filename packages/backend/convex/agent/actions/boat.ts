@@ -168,20 +168,24 @@ export type SubqPollResult = {
 export async function runSubqPrompt(
   ctx: ActionCtx,
   ref: SandboxRef,
-  opts: { runId: string; cwd: string; prompt: string; codexThreadId?: string },
+  opts: { runId: string; cwd: string; prompt: string; codexThreadId?: string; useSkills?: boolean },
 ): Promise<Prompt> {
   if (!/^[a-zA-Z0-9_-]+$/.test(opts.runId)) throw new Error("Malformed SubQ run identifier.");
-  const model = env.SUBQ_MODEL?.trim() || env.BOAT_AGENT_MODEL?.trim() || DEFAULT_SUBQ_MODEL;
+  const model = env.SUBQ_MODEL?.trim() || DEFAULT_SUBQ_MODEL;
   const reasoningEffort = normalizeSubqReasoningEffort(env.SUBQ_REASONING_EFFORT || DEFAULT_SUBQ_REASONING_EFFORT);
   const inputPath = `/dev/shm/disposabl/runs/${opts.runId}.input.json`;
-  await writeFile(ctx, ref, inputPath, JSON.stringify({
+  // Boat's file API only accepts paths under /tmp and the sandbox home.
+  const stagingPath = `/tmp/disposabl-${opts.runId}.input.json`;
+  await writeFile(ctx, ref, stagingPath, JSON.stringify({
     runId: opts.runId,
     cwd: opts.cwd,
     prompt: opts.prompt,
     model,
     reasoningEffort,
+    useSkills: opts.useSkills,
     ...(opts.codexThreadId ? { codexThreadId: opts.codexThreadId } : {}),
   }));
+  await command(ctx, ref, `install -m 600 '${stagingPath}' '${inputPath}' && rm -f '${stagingPath}'`);
   await whenReady(() => boat.spawn(ctx, {
     ...ref,
     cwd: opts.cwd,
