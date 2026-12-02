@@ -204,11 +204,11 @@ elif [[ "$plat" == windows ]]; then
   export EXACT_UPDATE_TRUST="$plan_trust"
   export EXACT_VERSION="${plan_version:-$(jq -er '.version // "0.1.0"' app.json)}"
   [[ -n "$plan_win_fp" ]] && export EXACT_WINDOWS_FINGERPRINT="$plan_win_fp"
-  bun --no-env-file -e '
+  UPDATES_MJS="$ci_dir/updates.mjs" bun --no-env-file -e '
     import { readFileSync } from "node:fs";
-    const { ensureAppEntry } = await import(process.argv[1]);
+    const { ensureAppEntry } = await import(process.env.UPDATES_MJS);
     ensureAppEntry(process.cwd(), JSON.parse(readFileSync("app.json", "utf8")));
-  ' "$ci_dir/updates.mjs"
+  '
 else
   if [[ -n "$plan_channel" ]]; then
     CFG_ENV="$RUNNER_TEMP/cfg-$plat.env"; : > "$CFG_ENV"
