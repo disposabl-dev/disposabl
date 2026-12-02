@@ -39,7 +39,7 @@ esac
 export CHROME=/usr/bin/google-chrome
 # Exact's browser profile lock requires real directories, separate from the SDK cache symlink.
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache/exact-boat}"
-mkdir -p "$HOME/.cache" "$XDG_CACHE_HOME"
+mkdir -p "$HOME/.cache" "$XDG_CACHE_HOME" "$RUNNER_TEMP"
 ln -sfnT "$exact_root/cache" "$HOME/.cache/exact"
 ENV
   login_hook='[ ! -r "$HOME/.local/share/exact-boat/env.sh" ] || . "$HOME/.local/share/exact-boat/env.sh"'

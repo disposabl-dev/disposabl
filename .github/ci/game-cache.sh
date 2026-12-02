@@ -64,7 +64,7 @@ ensure_game_toolchains() {
       rustup toolchain install "$web_tc" --profile minimal --component rust-src --component llvm-tools --component clippy --target wasm32-unknown-unknown
       if [[ "$(wasm-bindgen --version 2>/dev/null || true)" != "wasm-bindgen $bindgen" ]]; then
         bg_bin="$cargo_home/bin"
-        mkdir -p "$bg_bin"
+        mkdir -p "$bg_bin" "${RUNNER_TEMP:-/tmp}"
         bg_tmp=$(mktemp -d "${RUNNER_TEMP:-/tmp}/wasm-bindgen.XXXXXXXX")
         bg_url="https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${bindgen}/wasm-bindgen-${bindgen}-x86_64-unknown-linux-musl.tar.gz"
         if [[ "$(uname -s):$(uname -m)" == "Linux:x86_64" ]] && curl -fsSL --retry 3 --connect-timeout 10 "$bg_url" | tar -xz -C "$bg_tmp" --strip-components=1 && [[ -x "$bg_tmp/wasm-bindgen" ]]; then
@@ -174,6 +174,7 @@ warm_game_platform() {
   ensure_game_toolchains "$platform"
 
   local work seed_dir pin web_tc
+  mkdir -p "${RUNNER_TEMP:-/tmp}"
   work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/exact-game-seed.XXXXXX")
   trap 'rm -rf "$work"' RETURN
   seed_dir=$(create_game_seed "$work")
@@ -251,6 +252,7 @@ publish_game_cache() {
   warm_game_platform "$platform"
 
   local work archive rel_target paths=() p
+  mkdir -p "${RUNNER_TEMP:-/tmp}"
   work=$(mktemp -d "${RUNNER_TEMP:-/tmp}/game-cache-pub.XXXXXX")
   trap 'rm -rf "$work"' RETURN
 
