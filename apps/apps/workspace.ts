@@ -43,6 +43,7 @@ type WorkspacePayload = {
   app: App | null;
   latestWebPreview?: { status: string; url?: string };
 };
+type ActiveBuild = { threadId: string; label: string };
 type ConnectionStatus = { github: { connected: boolean; owner?: string }; convex: { connected: boolean; teamId?: number } };
 
 const paginationOpts = (cursor: string | null, numItems: number) => ({ cursor, numItems });
@@ -59,6 +60,7 @@ type PublicAppPayload = {
 };
 
 const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<App>>('apps/index:list');
+const listActiveBuildsRef = makeFunctionReference<'query', Record<string, never>, ActiveBuild[]>('agent/index:listActiveBuilds');
 const getAppRef = makeFunctionReference<'query', { appSlug: string }, App | null>('apps/index:get');
 const getPublicAppRef = makeFunctionReference<'query', { appSlug: string }, PublicAppPayload>('apps/index:getPublic');
 const getWorkspaceRef = makeFunctionReference<'query', { appSlug?: string; threadId?: string; paginationOpts: { cursor: string | null; numItems: number } }, WorkspacePayload>('agent/index:getWorkspace');
@@ -217,6 +219,9 @@ export function createWorkspaceSources(client: ConvexClient) {
     loadApps([rev]) {
       return client.query(rev, listAppsRef, { paginationOpts: paginationOpts(null, 100) }, shapeApps);
     },
+    loadActiveBuilds([rev]) {
+      return client.query(rev, listActiveBuildsRef, {}, builds => builds);
+    },
     loadAppDetail([rev, slug]) {
       return client.query(rev, getAppRef, { appSlug: slug }, shapeAppDetail);
     },
@@ -268,5 +273,5 @@ export function createWorkspaceSources(client: ConvexClient) {
       if (!url) throw new Error('Invalid connection URL');
       return { url, provider };
     },
-  } satisfies Pick<Sources, 'loadApps' | 'loadAppDetail' | 'loadPublicApp' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+  } satisfies Pick<Sources, 'loadApps' | 'loadActiveBuilds' | 'loadAppDetail' | 'loadPublicApp' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
 }

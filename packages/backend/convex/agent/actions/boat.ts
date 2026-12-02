@@ -4,7 +4,7 @@ import { env, type ActionCtx } from "../../_generated/server";
 import { DEFAULT_SUBQ_MODEL, DEFAULT_SUBQ_REASONING_EFFORT, normalizeSubqReasoningEffort } from "./subq";
 
 export const boat = new Boat(components.boat);
-export const sandboxRef = (userId: string): SandboxRef => ({ ownerId: userId, key: "workspace" });
+export const sandboxRef = (userId: string, key = "workspace"): SandboxRef => ({ ownerId: userId, key });
 export const getSandbox = (ctx: ActionCtx, ref: SandboxRef) => ctx.runQuery(components.boat.sandboxes.get, ref);
 
 type Prompt = { promptId: string; conversationId: string };

@@ -59,9 +59,9 @@ function summarizeActivity(events: BoatEvent[]): string | undefined {
   return undefined;
 }
 
-async function finish(ctx: ActionCtx, ref: TurnRef, sandboxId?: string, text?: string, cursor?: string) {
+async function finish(ctx: ActionCtx, ref: TurnRef, sandbox?: ReturnType<typeof sandboxRef>, text?: string, cursor?: string) {
   await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 0, finish: true });
-  if (sandboxId) await clearWorkspace(ctx, sandboxRef(ref.userId), ref.messageId).catch(() => {});
+  if (sandbox) await clearWorkspace(ctx, sandbox, ref.messageId).catch(() => {});
   return null;
 }
 
@@ -113,7 +113,7 @@ export const processTurn = internalAction({
     if (!turn || turn.deadline <= Date.now()) return null;
     const isSubq = turn.model === "subq-savant-1.4";
     const useV5Skills = isSubq && turn.useSkills !== false;
-    const sandbox = sandboxRef(ref.userId);
+    const sandbox = sandboxRef(ref.userId, turn.sandboxKey);
     let sandboxId: string | undefined;
     try {
       if (turn.prompt || turn.cancelled) sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
@@ -122,7 +122,7 @@ export const processTurn = internalAction({
           if (isSubq) await interruptSubqRun(ctx, sandbox, turn.prompt.promptId);
           else await interrupt(sandboxId, turn.prompt.conversationId);
         }
-        return await finish(ctx, ref, sandboxId, "Stopped by user.");
+        return await finish(ctx, ref, sandboxId ? sandbox : undefined, "Stopped by user.");
       }
       if (!turn.prompt) {
         const { github, convex } = await ctx.runQuery(internal.connections.internal.status, { userId: ref.userId });
@@ -134,7 +134,9 @@ export const processTurn = internalAction({
             await ctx.runMutation(state.update, { ...ref, delay: connectionCheckDelay });
             return null;
           }
-          const { url } = await ctx.runAction(internal.connections.actions.oauth.start, { userId: ref.userId, provider });
+          // Parallel builds share one account connection flow per provider.
+          const url = turn.sandboxKey ? new URL("/connections", siteOrigin()).href
+            : (await ctx.runAction(internal.connections.actions.oauth.start, { userId: ref.userId, provider })).url;
           const label = provider === "github" ? "GitHub" : "Convex";
           await ctx.runMutation(state.update, {
             ...ref,
@@ -171,7 +173,7 @@ export const processTurn = internalAction({
         const tokenHash = createHash("sha256").update(token).digest("hex");
         const expiresAt = await ctx.runMutation(state.authorize, { ...ref, tokenHash });
         if (!expiresAt) {
-          return await finish(ctx, ref, sandboxId, "Stopped by user.");
+          return await finish(ctx, ref, sandbox, "Stopped by user.");
         }
         const { repository, history, prompt: userPrompt } = conversation;
         const directory = await installWorkspace(
@@ -185,7 +187,7 @@ export const processTurn = internalAction({
           },
         );
         const current = await ctx.runQuery(state.getTurn, ref);
-        if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
+        if (!current || current.cancelled) return await finish(ctx, ref, sandbox, "Stopped by user.");
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
         const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq, useV5Skills);
@@ -256,7 +258,7 @@ export const processTurn = internalAction({
           return null;
         }
         const note = status === "failed" ? "The coding agent reported an error." : "";
-        return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
+        return await finish(ctx, ref, sandbox, [text, note].filter(Boolean).join("\n\n"), cursor);
       }
       const pollDelay = nextCursor ? 0 : hydrating ? 2_500 : (events.length > 0 || text.length > 0) ? (isSubq ? 1_000 : 750) : (isSubq ? 2_000 : 1_500);
       await ctx.runMutation(state.update, { ...ref, cursor, text, activity, finishedAt, delay: pollDelay });
@@ -267,7 +269,7 @@ export const processTurn = internalAction({
         return null;
       }
       const code = error instanceof BoatError ? error.code : undefined;
-      return await finish(ctx, ref, sandboxId, code === "unsafe_environment" ? "The sandbox needs a Boat environment with proxied AI access."
+      return await finish(ctx, ref, sandboxId ? sandbox : undefined, code === "unsafe_environment" ? "The sandbox needs a Boat environment with proxied AI access."
         : code === "disposabl_session_unavailable" ? "The coding sandbox could not activate its Disposabl session. Send another message to retry."
         : code === "subq_not_configured" ? "SUBQ_API_KEY is not configured in Convex."
         : code === "provider_not_configured" || code === "ultrafast_not_supported" ? "Codex Ultrafast is unavailable in Boat."
@@ -283,7 +285,7 @@ export const steerTurn = internalAction({
     const turn = await ctx.runQuery(state.getTurn, ref);
     if (!turn || turn.cancelled || !turn.prompt || !turn.pendingSteers?.length) return null;
     const isSubq = turn.model === "subq-savant-1.4";
-    const sandbox = sandboxRef(ref.userId);
+    const sandbox = sandboxRef(ref.userId, turn.sandboxKey);
     const sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
     if (!sandboxId) return null;
     const steers = await ctx.runMutation(state.takePendingSteers, ref);
@@ -325,12 +327,12 @@ export const expire = internalAction({
     const turn = await ctx.runQuery(state.getTurn, ref);
     if (!turn) return null;
     const isSubq = turn.model === "subq-savant-1.4";
-    const sandbox = sandboxRef(ref.userId);
+    const sandbox = sandboxRef(ref.userId, turn.sandboxKey);
     const sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
     if (sandboxId && turn.prompt) {
       if (isSubq) await interruptSubqRun(ctx, sandbox, turn.prompt.promptId).catch(() => {});
       else await interrupt(sandboxId, turn.prompt.conversationId).catch(() => {});
     }
-    return await finish(ctx, ref, sandboxId, turn.cancelled ? "Stopped by user." : "The coding agent timed out.");
+    return await finish(ctx, ref, sandboxId ? sandbox : undefined, turn.cancelled ? "Stopped by user." : "The coding agent timed out.");
   },
 });

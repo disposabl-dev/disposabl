@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
 import { acceptsRelease, platformField, recordResult, releaseRun, report } from "./validation";
 import { findConnection } from "../connections/internal";
+import { findMessageTurn } from "../agent/workspaces";
 
 export const relayTarget = internalQuery({
   args: { repositoryId: v.number(), sandboxMessage: v.optional(v.string()), now: v.optional(v.number()) },
@@ -13,8 +14,8 @@ export const relayTarget = internalQuery({
     const app = await ctx.db.query("apps").withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", repositoryId)).unique();
     if (!app?.publishKeyId) return null;
     if (sandboxMessage) {
-      const turn = (await ctx.db.get("users", app.userId))?.agentTurn;
-      if (!turn || turn.cancelled || !now || turn.deadline <= now || turn.messageId !== sandboxMessage || turn.appSlug !== app.slug) return null;
+      const turn = (await findMessageTurn(ctx, { userId: app.userId, messageId: sandboxMessage }))?.turn;
+      if (!turn || turn.cancelled || !now || turn.deadline <= now || turn.appSlug !== app.slug) return null;
     }
     const connection = await findConnection(ctx, app.userId);
     if (!connection?.convex || connection.github?.owner.toLowerCase() !== app.githubOwner.toLowerCase()) return null;
