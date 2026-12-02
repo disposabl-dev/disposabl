@@ -4,22 +4,30 @@ import { createHash, randomBytes } from "node:crypto";
 import { v } from "convex/values";
 import { siteOrigin } from "../../../../disposabl-kit/server/authSettings";
 import { internal } from "../../_generated/api";
-import { internalAction, type ActionCtx } from "../../_generated/server";
+import { env, internalAction, type ActionCtx } from "../../_generated/server";
 import type { Id } from "../../_generated/dataModel";
 import { connectionLinkLifetime } from "../../connections/validators";
 import { decryptConvexToken } from "../../connections/actions/crypto";
 import { turnArgs } from "../validators";
-import { BoatError, boat, getSandbox, interrupt, readySandbox, runPrompt, sandboxHydrating, sandboxRef } from "./boat";
+import {
+  BoatError,
+  getSandbox,
+  interruptSubqRun,
+  pollSubqRun,
+  readySandbox,
+  runSubqPrompt,
+  sandboxHydrating,
+  sandboxRef,
+  type SubqPollEvent,
+} from "./boat";
 import { mintGithubAccess } from "./credentials";
-import { clearWorkspace, defaultR2BaseUrl, installWorkspace } from "./workspace";
+import { clearWorkspace, defaultR2BaseUrl, installWorkspace, skillsV5Dir } from "./workspace";
 
 const state = internal.agent.internal;
 const connectionCheckDelay = 5_000;
 type TurnRef = { userId: Id<"users">; messageId: string };
-type BoatTool = { name?: string; type?: string; result?: { content?: unknown } };
-type BoatEvent = { id: string; timestamp: number; type: string; data?: { content?: unknown; tools?: BoatTool[] } };
 
-function summarizeActivity(events: BoatEvent[]): string | undefined {
+function summarizeActivity(events: SubqPollEvent[]): string | undefined {
   for (let i = events.length - 1; i >= 0; i--) {
     const tools = events[i].data?.tools;
     if (!Array.isArray(tools) || tools.length === 0) continue;
@@ -64,7 +72,7 @@ export const processTurn = internalAction({
     try {
       if (turn.prompt || turn.cancelled) sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
       if (turn.cancelled) {
-        if (sandboxId && turn.prompt) await interrupt(sandboxId, turn.prompt.conversationId);
+        if (sandboxId && turn.prompt) await interruptSubqRun(ctx, sandbox, turn.prompt.promptId);
         return await finish(ctx, ref, sandboxId, "Stopped by user.");
       }
       if (!turn.prompt) {
@@ -89,6 +97,10 @@ export const processTurn = internalAction({
         }
         const conversation = await ctx.runQuery(state.getConversation, ref);
         if (!conversation) return null;
+        const subqApiKey = env.SUBQ_API_KEY?.trim();
+        if (!subqApiKey) {
+          throw new BoatError("subq_not_configured");
+        }
         const origin = siteOrigin();
         const userConnection = await ctx.runQuery(state.getUserConnection, { userId: ref.userId });
         const convexToken = userConnection?.convex
@@ -115,20 +127,41 @@ export const processTurn = internalAction({
         const { repository, history, prompt: userPrompt } = conversation;
         const directory = await installWorkspace(
           ctx, sandbox, { origin, token, expiresAt, turnId: ref.messageId }, turn.threadId, turn.appSlug, repository,
-          { convexToken, github: githubAccess, r2BaseUrl: defaultR2BaseUrl },
+          {
+            convexToken,
+            github: githubAccess,
+            subq: { apiKey: subqApiKey, baseUrl: env.SUBQ_BASE_URL?.trim() },
+            r2BaseUrl: defaultR2BaseUrl,
+          },
         );
         const current = await ctx.runQuery(state.getTurn, ref);
         if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
-        const prompt = await runPrompt(sandboxId, `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
-Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
-Fast workflow: only enable the platforms the user explicitly asked for in \`--platforms\` (e.g., "on ios" -> \`--platforms ios\`; "mac and ios" -> \`--platforms macos,ios\`; "web app" -> \`--platforms web\`; \`web\` is always included automatically). If the user asks for an app or game without naming platforms, default to \`--platforms android,ios\` — never enable \`macos\`, \`linux\`, \`windows\`, \`cli\`, \`api\`, \`mcp\`, or plugins unless asked. Build apps and games using Exact Contract + Canvas2D (standard \`app.contract\` + TypeScript) — do NOT enable \`"game"\` in \`app.json\` or add custom Rust/Swift/Kotlin native modules unless explicitly asked, so CI ships via fast repack + OTAs. For touch games, use separate \`box\` controls with \`touch-action="none"\` and \`pointerdown\`/\`pointermove\`/\`pointerup\`/\`pointercancel\` tracking independent \`pointerId\`s for movement vs jump/fire so simultaneous multi-touch always works on mobile web and iOS. Verify web (\`bun exact.mjs web-build\`) and backend/tests locally in Boat, then push to \`main\` so GitHub Actions builds and publishes only the enabled platforms — do NOT compile native binaries locally inside Boat.
+        const runId = `subq_${Date.now()}_${randomBytes(4).toString("hex")}`;
+        const prompt = await runSubqPrompt(ctx, sandbox, {
+          runId,
+          cwd: directory,
+          prompt: `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
+Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there).
+The latest Disposabl Skills v5 suite is pre-installed in ${skillsV5Dir} (and in ~/.codex/skills and ~/.agents/skills):
+- disposabl-build-app/SKILL.md
+- disposabl-studio/SKILL.md
+- disposabl-taste-brand/SKILL.md
+- disposabl-product-craft/SKILL.md
+- disposabl-pricing-monetization/SKILL.md
+- disposabl-gtm-growth/SKILL.md
+- disposabl-game-studio/SKILL.md
+- disposabl-visual-qa/SKILL.md
+Read ALL applicable Skills v5 SKILL.md files from ${skillsV5Dir} BEFORE writing code, copy all 8 skill folders into .agents/skills/ and .claude/skills/ inside the app repository, and follow every v5 law strictly (Calm Budget, server-enforced workspace isolation, immutable shares table, honest seeds, real execution, Subtraction Pass, Calm Meter audit, and 4-step deploy proof). Do NOT fetch older skills from GitHub main.
+Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
+Platform selection: only enable the platforms the user explicitly asked for in \`--platforms\` (e.g., "on ios" -> \`--platforms ios\`; "mac and ios" -> \`--platforms macos,ios\`; "web app" -> \`--platforms web\`; \`web\` is always included automatically). If the user asks for an app without naming platforms, default to \`--platforms android,ios\`. Verify web (\`bun exact.mjs forma check .\`, \`bun exact.mjs contract build app.contract\`, \`bun exact.mjs web-build\`, \`bun exact.mjs test web\`, \`bun exact.mjs verify web\`) and backend typecheck/lint locally in Boat, then push to \`main\` so GitHub Actions builds and publishes the enabled platforms — do NOT compile iOS/macOS/Android native binaries locally inside Boat.
 Send a brief one-sentence progress update before starting, after scaffolding, before verifying web/tests, and when pushing to GitHub Actions.
 Earlier conversation for context:
 ${JSON.stringify(history)}
 Current user request:
-${userPrompt}${steerBlock}`);
+${userPrompt}${steerBlock}`,
+        });
         await ctx.runMutation(state.update, { ...ref, prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId }, delay: 0 });
         return null;
       }
@@ -141,29 +174,35 @@ ${userPrompt}${steerBlock}`);
       if (turn.sandboxPhase === "restoring" && !hydrating) {
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "preparing" });
       }
-      const result: { done: boolean; status: string } = await boat.promptStatus(ctx, { ...sandbox, promptId: turn.prompt.promptId });
-      const page = await boat.events(ctx, { ...sandbox, conversation: turn.prompt.conversationId, cursor: turn.cursor });
-      // Boat can replay earlier events when a prompt finishes. Keep the cursor moving forward.
+      const polled = await pollSubqRun(ctx, sandbox, turn.prompt.promptId, turn.cursor);
+      if (polled.codexThreadId && polled.codexThreadId !== turn.prompt.conversationId) {
+        await ctx.runMutation(state.setPrompt, {
+          ...ref,
+          prompt: { promptId: turn.prompt.promptId, conversationId: polled.codexThreadId },
+        });
+      }
       const after = turn.cursor ? Buffer.from(turn.cursor, "base64url").toString() : "";
-      const events = (page.events as BoatEvent[]).filter(event => `${event.timestamp}:${event.id}` > after);
+      const events = polled.events.filter(event => `${event.timestamp}:${event.id}` > after);
       const last = events.at(-1);
-      const cursor = last ? page.nextCursor ?? Buffer.from(`${last.timestamp}:${last.id}`).toString("base64url") : turn.cursor;
-      const text = events.flatMap(event => event.type === "response" && typeof event.data?.content === "string"
-        ? [event.data.content] : []).join("\n\n");
+      const cursor = last ? polled.nextCursor ?? Buffer.from(`${last.timestamp}:${last.id}`).toString("base64url") : turn.cursor;
+      const text = events.flatMap(event =>
+        (event.type === "response" || event.type === "error") && typeof event.data?.content === "string"
+          ? [event.type === "error" ? `Error: ${event.data.content}` : event.data.content]
+          : [],
+      ).join("\n\n");
       const activity = text ? "" : summarizeActivity(events) || undefined;
-      // Boat can publish the response after reporting the prompt as finished.
-      const finishedAt = result.done && !turn.pendingSteers?.length ? turn.finishedAt ?? Date.now() : undefined;
+      const finishedAt = polled.done && !turn.pendingSteers?.length ? turn.finishedAt ?? Date.now() : undefined;
       const hasResponse = turn.size > 0 || text.length > 0;
-      if (finishedAt && !page.nextCursor && (hasResponse || result.status !== "finished" || Date.now() - finishedAt >= 30_000)) {
+      if (finishedAt && !polled.nextCursor && (hasResponse || polled.status !== "finished" || Date.now() - finishedAt >= 10_000)) {
         const latest = await ctx.runQuery(state.getTurn, ref);
         if (latest?.pendingSteers?.length) {
           await ctx.runMutation(state.update, { ...ref, cursor, text, activity, delay: 500 });
           return null;
         }
-        const note = result.status === "failed" ? "The coding agent reported an error." : "";
+        const note = polled.status === "failed" ? "The coding agent reported an error." : "";
         return await finish(ctx, ref, sandboxId, [text, note].filter(Boolean).join("\n\n"), cursor);
       }
-      const pollDelay = page.nextCursor ? 0 : hydrating ? 2_500 : (events.length > 0 || text.length > 0) ? 750 : 1_500;
+      const pollDelay = polled.nextCursor ? 0 : hydrating ? 2_500 : (events.length > 0 || text.length > 0) ? 1_000 : 2_000;
       await ctx.runMutation(state.update, { ...ref, cursor, text, activity, finishedAt, delay: pollDelay });
       return null;
     } catch (error) {
@@ -174,7 +213,7 @@ ${userPrompt}${steerBlock}`);
       const code = error instanceof BoatError ? error.code : undefined;
       return await finish(ctx, ref, sandboxId, code === "unsafe_environment" ? "The sandbox needs a Boat environment with proxied AI access."
         : code === "disposabl_session_unavailable" ? "The coding sandbox could not activate its Disposabl session. Send another message to retry."
-        : code === "provider_not_configured" || code === "ultrafast_not_supported" ? "Codex Ultrafast is unavailable in Boat."
+        : code === "subq_not_configured" ? "SUBQ_API_KEY is not configured in Convex."
         : "The coding agent could not start. Send another message to try again.");
     }
   },
@@ -186,22 +225,21 @@ export const steerTurn = internalAction({
   handler: async (ctx, ref): Promise<null> => {
     const turn = await ctx.runQuery(state.getTurn, ref);
     if (!turn || turn.cancelled || !turn.prompt || !turn.pendingSteers?.length) return null;
-    const sandboxId = (await getSandbox(ctx, sandboxRef(ref.userId)))?.sandboxId;
+    const sandbox = sandboxRef(ref.userId);
+    const sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
     if (!sandboxId) return null;
     const steers = await ctx.runMutation(state.takePendingSteers, ref);
     if (!steers.length) return null;
     const steerText = steers.join("\n\n");
-    const conversationId = turn.prompt.conversationId;
-    let prompt;
-    try {
-      prompt = await runPrompt(sandboxId, steerText, conversationId);
-    } catch {
-      await interrupt(sandboxId, conversationId).catch(() => {});
-      prompt = await runPrompt(sandboxId, steerText, conversationId);
-    }
+    await interruptSubqRun(ctx, sandbox, turn.prompt.promptId);
+    const parent = `/home/user/disposabl-workspaces/${turn.threadId}`;
+    const cwd = turn.appSlug ? `${parent}/${turn.appSlug}` : parent;
+    const codexThreadId = turn.prompt.conversationId !== turn.prompt.promptId ? turn.prompt.conversationId : undefined;
+    const runId = `subq_${Date.now()}_${randomBytes(4).toString("hex")}`;
+    const prompt = await runSubqPrompt(ctx, sandbox, { runId, cwd, prompt: steerText, codexThreadId });
     await ctx.runMutation(state.setPrompt, {
       ...ref,
-      prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId || conversationId },
+      prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId },
     });
     return null;
   },
@@ -213,8 +251,9 @@ export const expire = internalAction({
   handler: async (ctx, ref): Promise<null> => {
     const turn = await ctx.runQuery(state.getTurn, ref);
     if (!turn) return null;
-    const sandboxId = (await getSandbox(ctx, sandboxRef(ref.userId)))?.sandboxId;
-    if (sandboxId && turn.prompt) await interrupt(sandboxId, turn.prompt.conversationId).catch(() => {});
+    const sandbox = sandboxRef(ref.userId);
+    const sandboxId = (await getSandbox(ctx, sandbox))?.sandboxId;
+    if (sandboxId && turn.prompt) await interruptSubqRun(ctx, sandbox, turn.prompt.promptId).catch(() => {});
     return await finish(ctx, ref, sandboxId, turn.cancelled ? "Stopped by user." : "The coding agent timed out.");
   },
 });

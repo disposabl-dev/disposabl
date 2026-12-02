@@ -1,14 +1,17 @@
 import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
 import { BoatError, command, writeFile } from "./boat";
+import { SKILLS_V5 } from "./skillsV5";
+import { DEFAULT_SUBQ_BASE_URL, subqRunnerScript } from "./subq";
 
 export const defaultR2BaseUrl = "https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2";
+export const skillsV5Dir = "$HOME/.local/share/disposabl-skills-v5";
 const workspace = "/home/user/disposabl-workspaces";
 const runtime = "/dev/shm/disposabl";
 const kitDir = "$HOME/.local/share/exact-r2-kit";
 const install = `set -eu
 umask 077
-install -d -m 700 ${runtime} "$HOME/.local/lib/disposabl" "$HOME/.local/bin" "$HOME/.convex" "${workspace}"
+install -d -m 700 ${runtime} ${runtime}/runs "$HOME/.local/lib/disposabl" "$HOME/.local/bin" "$HOME/.convex" "${workspace}"
 export PATH="$HOME/.local/bin:$PATH"
 case "$(bun --version 2>/dev/null || echo 0.0.0)" in
   0.*|1.[0-3].*) npm install --no-audit --no-fund --prefix "$HOME/.local/lib/disposabl" bun@1.4.5
@@ -25,8 +28,39 @@ if [ -f /tmp/disposabl-github.json ]; then
   install -m 600 /tmp/disposabl-github.json ${runtime}/github.json
   rm -f /tmp/disposabl-github.json
 fi
+if [ -f /tmp/disposabl-subq.json ]; then
+  install -m 600 /tmp/disposabl-subq.json ${runtime}/subq.json
+  rm -f /tmp/disposabl-subq.json
+fi
 install -m 700 /tmp/disposabl-workspace.mjs "$HOME/.local/lib/disposabl/workspace.mjs"
 rm -f /tmp/disposabl-workspace.mjs
+if [ -f /tmp/disposabl-subq-runner.mjs ]; then
+  install -m 700 /tmp/disposabl-subq-runner.mjs "$HOME/.local/lib/disposabl/subq-runner.mjs"
+  rm -f /tmp/disposabl-subq-runner.mjs
+fi
+if [ -f /tmp/disposabl-skills-v5.json ]; then
+  bun -e '
+    import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+    import { join } from "node:path";
+    const home = process.env.HOME || "/home/user";
+    const skills = JSON.parse(readFileSync("/tmp/disposabl-skills-v5.json", "utf8"));
+    const roots = [
+      join(home, ".local/share/disposabl-skills-v5"),
+      join(home, ".codex/skills"),
+      join(home, ".agents/skills"),
+      join(home, ".claude/skills"),
+      join(home, ".config/opencode/skills"),
+    ];
+    for (const root of roots) {
+      for (const [name, content] of skills) {
+        const dir = join(root, name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "SKILL.md"), content);
+      }
+    }
+  '
+  rm -f /tmp/disposabl-skills-v5.json
+fi
 git config --global user.name "Disposabl Agent"
 git config --global user.email disposabl-agent@users.noreply.github.com
 git config --global credential.https://github.com.useHttpPath true
@@ -278,7 +312,12 @@ export async function installWorkspace(
   threadId: string,
   appSlug?: string,
   repository?: string,
-  credentials?: { convexToken?: string; github?: { owner: string; token: string; expiresAt: number }; r2BaseUrl?: string },
+  credentials?: {
+    convexToken?: string;
+    github?: { owner: string; token: string; expiresAt: number };
+    subq?: { apiKey: string; baseUrl?: string };
+    r2BaseUrl?: string;
+  },
 ) {
   if (!/^[a-zA-Z0-9]+$/.test(threadId)) throw new Error("Malformed conversation identifier.");
   if (repository && !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repository)) throw new Error("Malformed GitHub repository.");
@@ -288,12 +327,20 @@ export async function installWorkspace(
   const writes = [
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
+    writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
+    writeFile(ctx, ref, "/tmp/disposabl-skills-v5.json", JSON.stringify(SKILLS_V5)),
   ];
   if (credentials?.convexToken) {
     writes.push(writeFile(ctx, ref, "/tmp/disposabl-convex.json", JSON.stringify({ accessToken: credentials.convexToken })));
   }
   if (credentials?.github) {
     writes.push(writeFile(ctx, ref, "/tmp/disposabl-github.json", JSON.stringify(credentials.github)));
+  }
+  if (credentials?.subq?.apiKey) {
+    writes.push(writeFile(ctx, ref, "/tmp/disposabl-subq.json", JSON.stringify({
+      apiKey: credentials.subq.apiKey,
+      baseUrl: credentials.subq.baseUrl || DEFAULT_SUBQ_BASE_URL,
+    })));
   }
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
@@ -331,10 +378,10 @@ export async function installWorkspace(
 export function clearWorkspace(ctx: ActionCtx, ref: SandboxRef, turnId: string) {
   if (!/^[a-zA-Z0-9]+$/.test(turnId)) throw new Error("Malformed turn identifier.");
   return command(ctx, ref, `if grep -Fq '"turnId":"${turnId}"' ${runtime}/session.json 2>/dev/null; then
-    rm -f ${runtime}/convex.json
+    rm -f ${runtime}/convex.json ${runtime}/subq.json
   fi
   if grep -Fq '"turnId":"${turnId}"' /tmp/disposabl-session.json 2>/dev/null; then
     rm -f /tmp/disposabl-session.json
   fi
-  rm -f /tmp/disposabl-convex.json /tmp/disposabl-github.json`);
+  rm -f /tmp/disposabl-convex.json /tmp/disposabl-github.json /tmp/disposabl-subq.json`);
 }
