@@ -126,6 +126,10 @@ CLI
   log_step "prepare Apple Linux cross-SDKs (ios, macos)"
   for platform in ios macos; do bash "$root/native.sh" prepare "$platform"; done
   bash "$0" register-apple
+  # The first source runs before the shared Darwin SDK exists on a fresh VM.
+  # Refresh this shell's Apple tool paths for the game builds below.
+  source "$root/env.sh"
+  test -x "$EXACT_APPLE_LLVM_BIN/llvm-otool" || { echo 'Apple cross-build setup did not provide llvm-otool.' >&2; exit 1; }
   log_done "Apple Linux cross-SDKs"
 
   log_step "smoke build (android, ios, macos, web)"
