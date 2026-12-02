@@ -483,6 +483,9 @@
           },
           "threadId": {
             "type": "string"
+          },
+          "useSkills": {
+            "type": "boolean"
           }
         },
         "required": [

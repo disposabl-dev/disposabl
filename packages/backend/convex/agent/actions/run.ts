@@ -71,6 +71,7 @@ function buildAgentPrompt(
   history: Array<{ role: string; text: string }>,
   userPrompt: string,
   steerBlock: string,
+  isSubq: boolean,
   useV5Skills: boolean,
 ) {
   if (useV5Skills) {
@@ -95,7 +96,7 @@ Current user request:
 ${userPrompt}${steerBlock}`;
   }
   return `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
-Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there). Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md. Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
+Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there). ${isSubq ? "This run has skills disabled. Do not open, fetch, or follow skill files, including any provided by the generator." : "Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md."} Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
 Fast workflow: only enable the platforms the user explicitly asked for in \`--platforms\` (e.g., "on ios" -> \`--platforms ios\`; "mac and ios" -> \`--platforms macos,ios\`; "web app" -> \`--platforms web\`; \`web\` is always included automatically). If the user asks for an app or game without naming platforms, default to \`--platforms android,ios\` — never enable \`macos\`, \`linux\`, \`windows\`, \`cli\`, \`api\`, \`mcp\`, or plugins unless asked. Build apps and games using Exact Contract + Canvas2D (standard \`app.contract\` + TypeScript) — do NOT enable \`"game"\` in \`app.json\` or add custom Rust/Swift/Kotlin native modules unless explicitly asked, so CI ships via fast repack + OTAs. For touch games, use separate \`box\` controls with \`touch-action="none"\` and \`pointerdown\`/\`pointermove\`/\`pointerup\`/\`pointercancel\` tracking independent \`pointerId\`s for movement vs jump/fire so simultaneous multi-touch always works on mobile web and iOS. Verify web (\`bun exact.mjs web-build\`) and backend/tests locally in Boat, then push to \`main\` so GitHub Actions builds and publishes only the enabled platforms — do NOT compile native binaries locally inside Boat.
 Send a brief one-sentence progress update before starting, after scaffolding, before verifying web/tests, and when pushing to GitHub Actions.
 Earlier conversation for context:
@@ -111,6 +112,7 @@ export const processTurn = internalAction({
     const turn = await ctx.runQuery(state.getTurn, ref);
     if (!turn || turn.deadline <= Date.now()) return null;
     const isSubq = turn.model === "subq-savant-1.4";
+    const useV5Skills = isSubq && turn.useSkills !== false;
     const sandbox = sandboxRef(ref.userId);
     let sandboxId: string | undefined;
     try {
@@ -177,6 +179,7 @@ export const processTurn = internalAction({
           {
             convexToken,
             github: githubAccess,
+            installSkills: !isSubq || useV5Skills,
             ...(subqApiKey ? { subq: { apiKey: subqApiKey, baseUrl: env.SUBQ_BASE_URL?.trim() } } : {}),
             r2BaseUrl: defaultR2BaseUrl,
           },
@@ -185,12 +188,13 @@ export const processTurn = internalAction({
         if (!current || current.cancelled) return await finish(ctx, ref, sandboxId, "Stopped by user.");
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
-        const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq);
+        const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq, useV5Skills);
         const prompt = isSubq
           ? await runSubqPrompt(ctx, sandbox, {
             runId: `subq_${Date.now()}_${randomBytes(4).toString("hex")}`,
             cwd: directory,
             prompt: fullPrompt,
+            useSkills: useV5Skills,
           })
           : await runPrompt(sandboxId, fullPrompt);
         await ctx.runMutation(state.update, { ...ref, prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId }, delay: 0 });
@@ -291,7 +295,7 @@ export const steerTurn = internalAction({
       const cwd = turn.appSlug ? `${parent}/${turn.appSlug}` : parent;
       const codexThreadId = turn.prompt.conversationId !== turn.prompt.promptId ? turn.prompt.conversationId : undefined;
       const runId = `subq_${Date.now()}_${randomBytes(4).toString("hex")}`;
-      const prompt = await runSubqPrompt(ctx, sandbox, { runId, cwd, prompt: steerText, codexThreadId });
+      const prompt = await runSubqPrompt(ctx, sandbox, { runId, cwd, prompt: steerText, codexThreadId, useSkills: turn.useSkills });
       await ctx.runMutation(state.setPrompt, {
         ...ref,
         prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId },
