@@ -196,6 +196,9 @@ test('an upstream revision changes the source fingerprint without rotating the s
   assert.notEqual(first.fingerprint, second.fingerprint);
   assert.equal(appInputs(env, 'a'.repeat(40), { platform: 'android' }).fingerprint,
     appInputs(env, 'b'.repeat(40), { platform: 'android' }).fingerprint);
+  assert.equal(appInputs(env, 'a'.repeat(40), { platform: 'windows' }).fingerprint,
+    appInputs(env, 'b'.repeat(40), { platform: 'windows' }).fingerprint);
+  assert.equal(windowsFingerprint(env, 'a'.repeat(40)), windowsFingerprint(env, 'b'.repeat(40)));
   assert.deepEqual(first.native, second.native);
   assert.equal(updateSigner(key, signerScope({ ...env, EXACT_REF: 'a'.repeat(40) }, 'ios', first.native), canonical).publicKey,
     updateSigner(key, signerScope({ ...env, EXACT_REF: 'b'.repeat(40) }, 'ios', second.native), canonical).publicKey);

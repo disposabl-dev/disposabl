@@ -10,7 +10,14 @@ import { tmpdir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 
 const TARGET = 'x86_64-pc-windows-msvc';
-const CACHE_RELEASE_TAG = 'desktop-signing-engine-v1';
+const SIGNING_ENGINE_RELEASE_TAG = 'desktop-signing-engine-v1';
+const GENERIC_BASE_RELEASE_TAG = 'exact-windows-repack-base-v1';
+
+export function cacheReleaseTag(appDir) {
+  return existsSync(resolve(appDir, 'scripts/signing-engine'))
+    ? SIGNING_ENGINE_RELEASE_TAG
+    : GENERIC_BASE_RELEASE_TAG;
+}
 
 function walkRustFiles(dir, onFile) {
   if (!existsSync(dir)) return;
@@ -103,13 +110,13 @@ export function windowsHelperTag(appDir) {
   return `disposabl-ios-helper-windows-x64-${hash.digest('hex').slice(0, 12)}.exe`;
 }
 
-export function downloadCachedReleaseAsset(assetName, destPath, env = process.env) {
+export function downloadCachedReleaseAsset(assetName, destPath, env = process.env, releaseTag = SIGNING_ENGINE_RELEASE_TAG) {
   if (!assetName || !env.GH_TOKEN || !env.GITHUB_REPOSITORY) return false;
   const dlDir = mkdtempSync(resolve(tmpdir(), 'win-cache-dl-'));
   try {
     const dl = spawnSync(
       'gh',
-      ['release', 'download', CACHE_RELEASE_TAG, '-p', assetName, '-D', dlDir, '-R', env.GITHUB_REPOSITORY, '--clobber'],
+      ['release', 'download', releaseTag, '-p', assetName, '-D', dlDir, '-R', env.GITHUB_REPOSITORY, '--clobber'],
       { env, encoding: 'utf8' },
     );
     const downloaded = resolve(dlDir, assetName);
@@ -127,10 +134,11 @@ export function downloadCustomWindowsBase(appDir, exactRef, destExePath, env = p
   const customPkgs = discoverCustomWindowsPackages(appDir);
   const tag = customWindowsBaseTag(appDir, exactRef, customPkgs);
   if (!tag) return null;
+  const releaseTag = cacheReleaseTag(appDir);
   const work = mkdtempSync(resolve(tmpdir(), 'win-custom-base-dl-'));
   try {
     const zstPath = resolve(work, tag);
-    if (!downloadCachedReleaseAsset(tag, zstPath, env)) return null;
+    if (!downloadCachedReleaseAsset(tag, zstPath, env, releaseTag)) return null;
     const dec = spawnSync('zstd', ['-dc', zstPath, '-o', destExePath], { env, encoding: 'utf8' });
     if (dec.status !== 0 || !existsSync(destExePath)) return null;
     return { tag, extensions: customPkgs.map((p) => p.extension) };
@@ -139,18 +147,52 @@ export function downloadCustomWindowsBase(appDir, exactRef, destExePath, env = p
   }
 }
 
-function releaseHasAsset(assetName, env = process.env) {
+function getReleaseAssets(releaseTag, env = process.env) {
   const r = spawnSync(
     'gh',
-    ['release', 'view', CACHE_RELEASE_TAG, '-R', env.GITHUB_REPOSITORY, '--json', 'assets'],
+    ['release', 'view', releaseTag, '-R', env.GITHUB_REPOSITORY, '--json', 'assets'],
     { env, encoding: 'utf8' },
   );
-  if (r.status !== 0) return false;
+  if (r.status !== 0) return null;
   try {
     const parsed = JSON.parse(r.stdout);
-    return Array.isArray(parsed.assets) && parsed.assets.some((a) => a?.name === assetName);
+    return Array.isArray(parsed.assets) ? parsed.assets : [];
   } catch {
-    return false;
+    return [];
+  }
+}
+
+function ensureCacheRelease(releaseTag, env = process.env) {
+  const existing = getReleaseAssets(releaseTag, env);
+  if (existing !== null) return existing;
+  const create = spawnSync(
+    'gh',
+    [
+      'release', 'create', releaseTag,
+      '-R', env.GITHUB_REPOSITORY,
+      '--title', 'Exact Windows Custom Repack Base Cache',
+      '--notes', 'Automated cache of custom Windows EXACT_REPACK_V1 base executables for fast CI repacking.',
+      '--prerelease',
+      '--latest=false',
+    ],
+    { env, encoding: 'utf8' },
+  );
+  if (create.status !== 0) {
+    throw new Error(`gh release create ${releaseTag} failed: ${create.stderr}`);
+  }
+  return [];
+}
+
+function pruneOldCustomBases(releaseTag, keepAssetName, env = process.env) {
+  const assets = getReleaseAssets(releaseTag, env);
+  if (!assets) return;
+  const bases = assets
+    .filter((a) => typeof a?.name === 'string' && /^disposabl-windows-repack-base-[a-f0-9]+\.exe\.zst$/.test(a.name))
+    .sort((a, b) => String(b.updatedAt ?? '').localeCompare(String(a.updatedAt ?? '')));
+  const keep = new Set([keepAssetName, ...bases.slice(0, 2).map((a) => a.name)]);
+  for (const asset of bases) {
+    if (keep.has(asset.name)) continue;
+    spawnSync('gh', ['release', 'delete-asset', releaseTag, asset.name, '-R', env.GITHUB_REPOSITORY, '--yes'], { env, encoding: 'utf8' });
   }
 }
 
@@ -283,8 +325,10 @@ export async function buildAndUploadCustomWindowsBase({ appDir, exactDir, exactR
   const tag = customWindowsBaseTag(appDir, exactRef, customPkgs);
   if (!tag) return false;
 
-  if (releaseHasAsset(tag, env)) {
-    console.error(`Custom Windows repack base ${tag} already cached on ${CACHE_RELEASE_TAG}`);
+  const releaseTag = cacheReleaseTag(appDir);
+  const existingAssets = getReleaseAssets(releaseTag, env);
+  if (existingAssets?.some((a) => a?.name === tag)) {
+    console.error(`Custom Windows repack base ${tag} already cached on ${releaseTag}`);
     return true;
   }
 
@@ -408,15 +452,17 @@ ${patchBlock}
       throw new Error(`zstd compression failed: ${comp.stderr}`);
     }
 
+    ensureCacheRelease(releaseTag, env);
     const up = spawnSync(
       'gh',
-      ['release', 'upload', CACHE_RELEASE_TAG, zstOut, '-R', env.GITHUB_REPOSITORY, '--clobber'],
+      ['release', 'upload', releaseTag, zstOut, '-R', env.GITHUB_REPOSITORY, '--clobber'],
       { env, encoding: 'utf8' },
     );
     if (up.status !== 0) {
       throw new Error(`gh release upload failed: ${up.stderr}`);
     }
-    console.error(`Uploaded custom Windows repack base ${tag} to ${CACHE_RELEASE_TAG}`);
+    pruneOldCustomBases(releaseTag, tag, env);
+    console.error(`Uploaded custom Windows repack base ${tag} to ${releaseTag}`);
     return true;
   } finally {
     rmSync(work, { recursive: true, force: true });

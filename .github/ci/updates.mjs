@@ -46,8 +46,8 @@ export function appInputs(env, exactRef, { dir = process.cwd(), generatedEntry =
     .split('\0').filter(Boolean);
   const path = row => row.slice(row.indexOf('\t') + 1);
   const sources = rows.filter(row => !docs(path(row)));
-  // A refreshed SDK does not justify replacing the installed APK if the app itself is unchanged.
-  const fingerprintInputs = platform === 'android' ? [sources] : [exactRef, sources];
+  // A refreshed SDK does not justify replacing the installed APK or Windows zip if the app itself is unchanged.
+  const fingerprintInputs = (platform === 'android' || platform === 'windows') ? [sources] : [exactRef, sources];
   if (generatedEntry && !sources.some(row => path(row) === 'app.ts')) {
     fingerprintInputs.push(['app.ts', sha256(offlineEntry)]);
   }
