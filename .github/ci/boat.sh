@@ -9,19 +9,51 @@ if [[ ${1:-} == prepare ]]; then
   ref=${2:?Expected an Exact commit}
   bun_version=${3:?Expected a Bun version}
   [[ $ref =~ ^[0-9a-f]{40}$ && $bun_version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+  prep_started=$SECONDS
+  step_t0=$SECONDS
+  log_step() {
+    local now=$SECONDS
+    printf '==> [boat prepare +%ds] %s\n' "$((now - prep_started))" "$1"
+    step_t0=$now
+  }
+  log_done() {
+    local now=$SECONDS
+    printf '    done (%ds, total +%ds): %s\n' "$((now - step_t0))" "$((now - prep_started))" "$1"
+  }
+
   root="$HOME/.local/share/exact-boat"
   bin="$HOME/.local/bin"
   mkdir -p "$root" "$bin" "$HOME/.cache"
   export BUN_INSTALL="$HOME/.local"
-  curl -fsSL --retry 3 https://bun.sh/install | bash -s "bun-v$bun_version"
+
+  log_step "Ensure Bun $bun_version and Exact SDK $ref"
+  if [[ "$("$bin/bun" --version 2>/dev/null || true)" != "$bun_version" ]]; then
+    curl -fsSL --retry 3 https://bun.sh/install | bash -s "bun-v$bun_version"
+  fi
+  if [[ -d "$root/sdk/.git" ]]; then
+    # Update the existing checkout in-place so unchanged source files keep their mtimes
+    # and Cargo/Swift/Bun reuse existing build artifacts and node_modules on warm snapshots.
+    if ! (
+      git -C "$root/sdk" fetch -q --depth=1 "$upstream" "$ref" &&
+      git -C "$root/sdk" checkout -q --force --detach FETCH_HEAD &&
+      git -C "$root/sdk" clean -fdq
+    ); then
+      rm -rf -- "$root/sdk"
+    fi
+  fi
   bash "$script_dir/checkout.sh" "$ref" "$root/sdk"
+  log_done "Bun + Exact checkout"
+
   cat > "$root/env.sh" <<'ENV'
 exact_root="$HOME/.local/share/exact-boat"
 export EXACT="$exact_root/sdk"
 export CARGO_HOME="$exact_root/cargo" RUSTUP_HOME="$exact_root/rustup"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$exact_root/target}"
 export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$CARGO_TARGET_DIR}"
-export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS=3
+boat_jobs=$(nproc 2>/dev/null || echo 4)
+if (( boat_jobs > 1 )); then boat_jobs=$((boat_jobs - 1)); fi
+export CARGO_INCREMENTAL=0 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$boat_jobs}"
+unset boat_jobs
 export ANDROID_HOME="$exact_root/android" ANDROID_SDK_ROOT="$exact_root/android"
 export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
 export GRADLE_USER_HOME="$exact_root/gradle"
@@ -47,9 +79,11 @@ ENV
     grep -Fqx "$login_hook" "$profile" || printf '\n%s\n' "$login_hook" >> "$profile"
   done
   mkdir -p "$root/cache" "$root/cargo/bin"
-  install -m 755 "$(command -v rustup)" "$root/cargo/bin/rustup"
+  if [[ ! -x "$root/cargo/bin/rustup" ]]; then
+    install -m 755 "$(command -v rustup)" "$root/cargo/bin/rustup"
+  fi
   for tool in cargo rustc rustdoc rustfmt cargo-fmt cargo-clippy clippy-driver; do
-    ln "$root/cargo/bin/rustup" "$root/cargo/bin/$tool"
+    ln -f "$root/cargo/bin/rustup" "$root/cargo/bin/$tool"
   done
   source "$root/env.sh"
   cat > "$bin/exact" <<'CLI'
@@ -74,33 +108,58 @@ esac
 CLI
   chmod +x "$bin/exact"
   cd "$EXACT"
+
+  log_step "exact setup --platform web"
   exact setup --platform web
+  log_done "exact setup --platform web"
+
+  log_step "prepare-android"
   bash "$0" prepare-android
+  log_done "prepare-android"
+
   install -m 755 "$0" "$root/boat-smoke.sh"
   for file in native.sh apple-linux.sh apple-linux-compat.py swift-6-release.asc game-cache.sh r2-prune.sh; do
     install -m 644 "$script_dir/$file" "$root/$file"
   done
   chmod +x "$root/game-cache.sh" "$root/r2-prune.sh"
+
+  log_step "prepare Apple Linux cross-SDKs (ios, macos)"
   for platform in ios macos; do bash "$root/native.sh" prepare "$platform"; done
   bash "$0" register-apple
+  log_done "Apple Linux cross-SDKs"
+
+  log_step "smoke build (android, ios, macos, web)"
   bash "$root/boat-smoke.sh" smoke "$ref" all
+  log_done "smoke build"
+
   # Always pull/pre-warm the Exact game cache (all exact/game* crates) in the Boat snapshot.
-  EXACT_REF="$ref" GAME_CACHE_DEST_HOME="$HOME" bash "$root/game-cache.sh" restore web || true
-  if [[ -d "$HOME/.cargo/registry" && ! -d "$CARGO_HOME/registry" ]]; then
-    cp -a "$HOME/.cargo/registry" "$CARGO_HOME/registry" 2>/dev/null || true
+  # On fresh snapshots, hydrate Cargo registry + wasm-bindgen from R2 before warming.
+  if [[ ! -d "$CARGO_HOME/registry" || ! -x "$CARGO_HOME/bin/wasm-bindgen" ]]; then
+    log_step "hydrate Cargo registry & wasm-bindgen from R2 game-web"
+    EXACT_REF="$ref" GAME_CACHE_DEST_HOME="$HOME" bash "$root/game-cache.sh" restore web || true
+    if [[ -d "$HOME/.cargo/registry" && ! -d "$CARGO_HOME/registry" ]]; then
+      cp -a "$HOME/.cargo/registry" "$CARGO_HOME/registry" 2>/dev/null || true
+    fi
+    if [[ -x "$HOME/.cargo/bin/wasm-bindgen" && ! -x "$CARGO_HOME/bin/wasm-bindgen" ]]; then
+      cp -p "$HOME/.cargo/bin/wasm-bindgen" "$CARGO_HOME/bin/wasm-bindgen" 2>/dev/null || true
+    fi
+    rm -rf "$HOME/.cache/exact-native" "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
+    log_done "hydrate from R2 game-web"
   fi
-  if [[ -x "$HOME/.cargo/bin/wasm-bindgen" && ! -x "$CARGO_HOME/bin/wasm-bindgen" ]]; then
-    cp -p "$HOME/.cargo/bin/wasm-bindgen" "$CARGO_HOME/bin/wasm-bindgen" 2>/dev/null || true
-  fi
-  rm -rf "$HOME/.cache/exact-native" "$HOME/.cargo/registry" "$HOME/.cargo/git" 2>/dev/null || true
   for game_plat in web android ios macos; do
+    log_step "game-cache warm $game_plat"
     bash "$root/game-cache.sh" warm "$game_plat"
     if [[ "$game_plat" == android ]]; then
       (cd "$EXACT/host/android" && ./gradlew --stop) || true
     fi
+    log_done "game-cache warm $game_plat"
   done
+  rm -rf "$RUNNER_TEMP"/exact-game-seed.* "$RUNNER_TEMP"/game-cache-* "$RUNNER_TEMP"/wasm-bindgen.* 2>/dev/null || true
   printf '%s\n' "$ref" > "$root/game-warmed"
   printf '%s\n' "$ref" > "$root/prepared"
+  printf '==> Boat snapshot disk summary (total prepare %ds, CARGO_BUILD_JOBS=%s):\n' "$((SECONDS - prep_started))" "${CARGO_BUILD_JOBS:-unset}"
+  df -h "$HOME" || true
+  du -sh "$root"/* 2>/dev/null || true
   exit
 fi
 
@@ -126,21 +185,37 @@ fi
 if [[ ${1:-} == prepare-android ]]; then
   source "$HOME/.local/share/exact-boat/env.sh"
   mkdir -p "$GRADLE_USER_HOME"
-  printf '%s\n' 'org.gradle.jvmargs=-Xmx3g -Dfile.encoding=UTF-8' 'org.gradle.workers.max=2' > "$GRADLE_USER_HOME/gradle.properties"
+  cpus=$(nproc 2>/dev/null || echo 4)
+  gradle_workers=2
+  gradle_xmx=3g
+  if (( cpus >= 8 )); then
+    gradle_workers=4
+    gradle_xmx=4g
+  fi
+  printf '%s\n' "org.gradle.jvmargs=-Xmx${gradle_xmx} -Dfile.encoding=UTF-8" "org.gradle.workers.max=${gradle_workers}" > "$GRADLE_USER_HOME/gradle.properties"
   work=$(mktemp -d)
   trap 'rm -rf "$work"' EXIT
-  sudo -n apt-get -q -o Acquire::Retries=3 update
-  sudo -n apt-get -qy -o Acquire::Retries=3 install --no-install-recommends openjdk-21-jdk-headless
+  if [[ ! -x "$JAVA_HOME/bin/java" ]]; then
+    sudo -n apt-get -q -o Acquire::Retries=3 update
+    sudo -n apt-get -qy -o Acquire::Retries=3 install --no-install-recommends openjdk-21-jdk-headless
+  fi
   tools="$ANDROID_HOME/cmdline-tools/latest"
-  mkdir -p "$(dirname "$tools")"
-  curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip -o "$work/android.zip"
-  printf '%s  %s\n' e025545c62a8e64c7559119566a569fb1dec5f60 "$work/android.zip" | sha1sum -c -
-  unzip -q "$work/android.zip" -d "$work"
-  mv "$work/cmdline-tools" "$tools"
+  if [[ ! -x "$tools/bin/sdkmanager" ]]; then
+    mkdir -p "$(dirname "$tools")"
+    curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-16111833_latest.zip -o "$work/android.zip"
+    printf '%s  %s\n' e025545c62a8e64c7559119566a569fb1dec5f60 "$work/android.zip" | sha1sum -c -
+    unzip -q "$work/android.zip" -d "$work"
+    rm -rf -- "$tools"
+    mv "$work/cmdline-tools" "$tools"
+  fi
   sdk="$tools/bin/sdkmanager"
-  (set +o pipefail; yes | "$sdk" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
-  "$sdk" --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-37.2' 'ndk;27.3.13750724'
-  bash "$script_dir/android-tools.sh" install
+  if [[ ! -x "$ANDROID_HOME/platform-tools/adb" || ! -d "$ANDROID_HOME/platforms/android-37.2" || ! -d "$ANDROID_HOME/ndk/27.3.13750724" ]]; then
+    (set +o pipefail; yes | "$sdk" --sdk_root="$ANDROID_HOME" --licenses >/dev/null)
+    "$sdk" --sdk_root="$ANDROID_HOME" 'platform-tools' 'platforms;android-37.2' 'ndk;27.3.13750724'
+  fi
+  if ! bash "$script_dir/android-tools.sh" path >/dev/null 2>&1; then
+    bash "$script_dir/android-tools.sh" install
+  fi
   cd "$EXACT"
   rustup target add aarch64-linux-android x86_64-linux-android
   cargo run --locked --manifest-path vendor/ibex/crates/hermes-lean-sys-installer/Cargo.toml -- \
@@ -149,8 +224,11 @@ if [[ ${1:-} == prepare-android ]]; then
 fi
 
 if [[ ${1:-} == smoke ]]; then
-  test "$(nproc)" -eq 4
-  awk '/MemTotal/ {exit !($2 >= 7000000 && $2 <= 9000000)}' /proc/meminfo
+  expected_cpus=${BOAT_EXPECTED_CPUS:-8}
+  expected_mem_min=${BOAT_EXPECTED_MEM_MIN_KB:-14000000}
+  expected_mem_max=${BOAT_EXPECTED_MEM_MAX_KB:-18000000}
+  test "$(nproc)" -eq "$expected_cpus"
+  awk -v min="$expected_mem_min" -v max="$expected_mem_max" '/MemTotal/ {exit !($2 >= min && $2 <= max)}' /proc/meminfo
   source "$HOME/.local/share/exact-boat/env.sh"
   test "$(git -C "$EXACT" rev-parse HEAD)" = "$2"
   for path in "$HOME"/{.netrc,.git-credentials,.config/gh/hosts.yml,.codex/auth.json,.claude/.credentials.json,.local/share/x86sim/runtimes}; do
@@ -172,20 +250,20 @@ if [[ ${1:-} == smoke ]]; then
     apk=$(jq -er '.path | select(endswith(".apk"))' android.json)
     test -s "$apk"
     unzip -tq "$apk"
-    # Release the Android build daemons before compiling Swift on the 8 GB VM.
+    # Release the Android build daemons before compiling Swift.
     (cd "$EXACT/host/android" && ./gradlew --stop)
   fi
   if [[ ${3:-} == all ]]; then
     export RUNNER_TEMP="$fixture/runner"
     mkdir -p "$RUNNER_TEMP"
-    bun exact.mjs ios --device --release --unsigned --archive "$fixture/app.ipa" --json > "$fixture/ios.json"
+    time bun exact.mjs ios --device --release --unsigned --archive "$fixture/app.ipa" --json > "$fixture/ios.json"
     unzip -tq "$fixture/app.ipa" >/dev/null
     unzip -q "$fixture/app.ipa" 'Payload/*' -d "$fixture/ios"
     bundles=("$fixture"/ios/Payload/*.app)
     [[ ${#bundles[@]} == 1 && -d "${bundles[0]}" ]]
     source "$script_dir/apple-linux.sh"
     apple_verify_bundle "${bundles[0]}" ios "$fixture"
-    EXACT_IDENTITY=- bun exact.mjs mac --release --json > "$fixture/mac.json"
+    time EXACT_IDENTITY=- bun exact.mjs mac --release --json > "$fixture/mac.json"
     bundle=$(jq -er '.path | select(endswith(".app"))' "$fixture/mac.json")
     test -d "$bundle"
     apple_verify_bundle "$bundle" macos "$fixture"
@@ -201,6 +279,19 @@ if [[ -n ${BOAT_API_KEY:-} ]]; then
 fi
 ref=${EXACT_REF:-$(git ls-remote "$upstream" HEAD | cut -f1)}
 bun_version=${BUN_VERSION:-1.4.5}
+machine_type=${BOAT_MACHINE_TYPE:-large}
+case "$machine_type" in
+  large)
+    expected_cpus=8 expected_mem_min=14000000 expected_mem_max=18000000 machine_desc='8 vCPU, 16 GB' ;;
+  default)
+    expected_cpus=4 expected_mem_min=7000000 expected_mem_max=9000000 machine_desc='4 vCPU, 8 GB' ;;
+  xlarge)
+    expected_cpus=16 expected_mem_min=28000000 expected_mem_max=36000000 machine_desc='16 vCPU, 32 GB' ;;
+  *)
+    echo "Unsupported BOAT_MACHINE_TYPE: $machine_type" >&2; exit 2 ;;
+esac
+
+total_started=$SECONDS
 producer=
 sandbox=
 trap 'if [[ -n $sandbox ]]; then boat stop "$sandbox" >&2 || true; fi
@@ -218,18 +309,48 @@ wait_for() {
   echo "Boat timeout waiting for $predicate on $id" >&2
   return 1
 }
-producer=$(boat new --type default --no-env --ttl 10800 --name exact-snapshot-producer --json \
-  --file "/tmp/exact-boat.sh=$script_dir/boat.sh" --file "/tmp/checkout.sh=$script_dir/checkout.sh" --file "/tmp/android-tools.sh=$script_dir/android-tools.sh" \
-  --file "/tmp/native.sh=$script_dir/native.sh" --file "/tmp/apple-linux.sh=$script_dir/apple-linux.sh" \
-  --file "/tmp/apple-linux-compat.py=$script_dir/apple-linux-compat.py" --file "/tmp/swift-6-release.asc=$script_dir/swift-6-release.asc" \
-  --file "/tmp/game-cache.sh=$script_dir/game-cache.sh" --file "/tmp/r2-prune.sh=$script_dir/r2-prune.sh" | ready_id)
+
+common_files=(
+  --file "/tmp/exact-boat.sh=$script_dir/boat.sh"
+  --file "/tmp/checkout.sh=$script_dir/checkout.sh"
+  --file "/tmp/android-tools.sh=$script_dir/android-tools.sh"
+  --file "/tmp/native.sh=$script_dir/native.sh"
+  --file "/tmp/apple-linux.sh=$script_dir/apple-linux.sh"
+  --file "/tmp/apple-linux-compat.py=$script_dir/apple-linux-compat.py"
+  --file "/tmp/swift-6-release.asc=$script_dir/swift-6-release.asc"
+  --file "/tmp/game-cache.sh=$script_dir/game-cache.sh"
+  --file "/tmp/r2-prune.sh=$script_dir/r2-prune.sh"
+)
+
+build_mode=fresh
+if [[ "${BOAT_FRESH:-0}" != "1" ]] && boat snapshot shares "$name" --json >/dev/null 2>&1; then
+  echo "Warm-starting producer ($machine_type: $machine_desc) from saved snapshot '$name'..."
+  if producer=$(boat new --from "$name" --type "$machine_type" --no-env --ttl 10800 --name exact-snapshot-producer --json "${common_files[@]}" | ready_id); then
+    build_mode=incremental
+  else
+    echo "Failed to warm-start from saved snapshot '$name'; falling back to fresh $machine_type VM." >&2
+    producer=
+  fi
+fi
+if [[ -z "$producer" ]]; then
+  echo "Starting fresh producer ($machine_type: $machine_desc)..."
+  producer=$(boat new --type "$machine_type" --no-env --ttl 10800 --name exact-snapshot-producer --json "${common_files[@]}" | ready_id)
+  build_mode=fresh
+fi
+
 wait_for "$producer" '.sandbox.hydrated == true'
-boat exec --timeout 7200 --stream "$producer" -- bash /tmp/exact-boat.sh prepare "$ref" "$bun_version"
+prep_t0=$SECONDS
+boat exec --timeout 7200 --stream "$producer" -- env \
+  BOAT_EXPECTED_CPUS="$expected_cpus" \
+  BOAT_EXPECTED_MEM_MIN_KB="$expected_mem_min" \
+  BOAT_EXPECTED_MEM_MAX_KB="$expected_mem_max" \
+  bash /tmp/exact-boat.sh prepare "$ref" "$bun_version"
+prep_elapsed=$((SECONDS - prep_t0))
 boat stop "$producer"
 wait_for "$producer" '.sandbox.state == "stopped" and .sandbox.stop.status == "completed" and .sandbox.holdsCreatorLogins == false'
 
 started=$SECONDS
-sandbox=$(boat fork --wait --no-env --no-snapshots --type default --ttl 7200 --json "$producer" | ready_id)
+sandbox=$(boat fork --wait --no-env --no-snapshots --type "$machine_type" --ttl 7200 --json "$producer" | ready_id)
 echo "Boat shell ready in $((SECONDS - started))s"
 wait_for "$sandbox" '.sandbox.hydrated == true'
 boat exec --timeout 5400 --stream "$sandbox" -- bash -lc '
@@ -246,24 +367,28 @@ boat exec --timeout 5400 --stream "$sandbox" -- bash -lc '
   test -x "$EXACT_APPLE_ROOT/bin/xtool"
   test -r "$EXACT_APPLE_SDK/ios/swift-sdk.json" && test -r "$EXACT_APPLE_SDK/macos/swift-sdk.json"
   test "$(command -v xcrun)" = "$EXACT_APPLE_ROOT/bin/xcrun"
-  exec bash "$root/boat-smoke.sh" smoke "$1" all
-' boat-smoke "$ref"
-echo "Boat Android, Apple, and web builds and hydration verified by $((SECONDS - started))s"
+  exec env BOAT_EXPECTED_CPUS="$2" BOAT_EXPECTED_MEM_MIN_KB="$3" BOAT_EXPECTED_MEM_MAX_KB="$4" \
+    bash "$root/boat-smoke.sh" smoke "$1" all
+' boat-smoke "$ref" "$expected_cpus" "$expected_mem_min" "$expected_mem_max"
+verify_elapsed=$((SECONDS - started))
+echo "Boat Android, Apple, and web builds and hydration verified in ${verify_elapsed}s (mode=${build_mode}, prepare=${prep_elapsed}s, total=$((SECONDS - total_started))s)"
 boat stop "$sandbox"
 sandbox=
 
 boat snapshot "$producer" "$name"
 producer=
+total_elapsed=$((SECONDS - total_started))
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
   {
-    printf 'Exact %s passed a fresh 4 vCPU, 8 GB Boat restore.\n\n' "$ref"
+    printf 'Exact `%s` passed a `%s` Boat build & restore (`%s`: %s) in **%ds** (prepare %ds, fork+verify %ds).\n\n' \
+      "$ref" "$build_mode" "$machine_type" "$machine_desc" "$total_elapsed" "$prep_elapsed" "$verify_elapsed"
     shares=$(boat snapshot shares "$name" --json)
     if jq -e 'any(.shares[]; .status == "active")' <<<"$shares" >/dev/null; then
       printf 'The existing share code now deploys this snapshot.\n\n'
-      printf '```sh\nboat new --type default --no-env --from "$EXACT_BOAT_SHARE_CODE"\n```\n'
+      printf '```sh\nboat new --type %s --no-env --from "$EXACT_BOAT_SHARE_CODE"\n```\n' "$machine_type"
     else
       share_code=$(boat snapshot share "$name" --json | jq -er '.shareCode | select(startswith("bsh_"))')
-      printf '```sh\nboat new --type default --no-env --from %s\n```\n' "$share_code"
+      printf '```sh\nboat new --type %s --no-env --from %s\n```\n' "$machine_type" "$share_code"
     fi
   } >> "$GITHUB_STEP_SUMMARY"
 fi

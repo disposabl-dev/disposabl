@@ -161,6 +161,9 @@ test('Boat workspace bootstrap always pulls game-web cache and sets CARGO_BUILD_
   assert.match(boatSh, /game-cache\.sh" restore web/);
   assert.match(boatSh, /for game_plat in web android ios macos;/);
   assert.match(boatSh, /game-cache\.sh" warm "\$game_plat"/);
+  assert.match(boatSh, /machine_type=\$\{BOAT_MACHINE_TYPE:-large\}/);
+  assert.match(boatSh, /boat new --from "\$name" --type "\$machine_type"/);
+  assert.match(boatSh, /BOAT_FRESH:-0/);
 });
 
 test('all modified CI shell scripts pass bash -n syntax validation', () => {
