@@ -67,7 +67,7 @@ prune_slot() {
   done <<< "$versions_raw"
 
   echo "r2-prune: ${slot}: keeping ${#kept[@]}/${keep} (${kept[*]:-none}), pruning ${#to_delete[@]}"
-  for v in "${to_delete[@]}"; do
+  for v in ${to_delete[@]+"${to_delete[@]}"}; do
     echo "  purging ${R2_PREFIX}/versions/${slot}/${v}"
     r2_rclone purge "r2:${R2_BUCKET}/${R2_PREFIX}/versions/${slot}/${v}"
   done

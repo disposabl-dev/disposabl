@@ -200,10 +200,10 @@ warm_game_platform() {
         bun --no-env-file exact.mjs test-rust
         # 2. Shipping web wasm build (warms web profile + -Zbuild-std + exact-game-render + exact-game-audio + exact-web)
         EXACT_WEB_DIST="$work/dist-web" bun --no-env-file exact.mjs web-build
-        test -s "$work/dist-web/shell.html"
+        test -s "$work/dist-web/index.html"
         # 3. Dev-loop gpu-dev wasm profile (warms `bun exact.mjs web` for Boat agents with exact SDK flags)
         EXACT_GAME_PROOF_PROFILE=gpu-dev EXACT_WEB_DIST="$work/dist-web-dev" bun --no-env-file exact.mjs web-build
-        test -s "$work/dist-web-dev/shell.html"
+        test -s "$work/dist-web-dev/index.html"
         ;;
       android)
         keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$work/ephemeral.p12" \
