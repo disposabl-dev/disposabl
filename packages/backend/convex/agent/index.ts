@@ -29,6 +29,25 @@ export const getMessages = query({
     ctx.runQuery(internal.agent.internal.getMessages, { ...args, userId: await requireUserId(ctx) }),
 });
 
+export const listActiveBuilds = query({
+  args: {},
+  returns: v.array(v.object({ threadId: v.string(), label: v.string() })),
+  handler: async (ctx) => {
+    const userId = await requireUserId(ctx);
+    const [workspaces, user] = await Promise.all([
+      ctx.db.query("agentWorkspaces")
+        .withIndex("by_userId_and_activeTurn_messageId", q => q.eq("userId", userId).gt("activeTurn.messageId", undefined))
+        .take(24),
+      ctx.db.get("users", userId),
+    ]);
+    const builds = workspaces
+      .sort((left, right) => (right.activeTurn?.startedAt ?? 0) - (left.activeTurn?.startedAt ?? 0))
+      .map(({ threadId, label }) => ({ threadId, label }));
+    if (user?.agentTurn) builds.push({ threadId: user.agentTurn.threadId, label: user.agentTurn.appSlug ?? "" });
+    return builds;
+  },
+});
+
 export const getWorkspace = query({
   args: { ...conversationArgs, paginationOpts: paginationOptsValidator },
   returns: workspaceResult,

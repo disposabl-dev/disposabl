@@ -1,6 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { activeTurn } from "./agent/validators";
+import { activeTurn, sandboxSession } from "./agent/validators";
 import { convexAccount, flow, githubAccount } from "./connections/validators";
 import { releaseMode, releaseRun, releaseStatus } from "./deployments/validation";
 
@@ -42,10 +42,22 @@ export default defineSchema({
   users: defineTable({
     name: v.optional(v.string()),
     agentTurn: v.optional(activeTurn),
-    sandboxSession: v.optional(v.object({ tokenHash: v.string(), expiresAt: v.number(), messageId: v.string() })),
+    sandboxSession: v.optional(sandboxSession),
   })
     .index("by_sandboxSession_tokenHash", ["sandboxSession.tokenHash"])
     .index("by_agentTurn_tokenHash", ["agentTurn.tokenHash"]),
+
+  agentWorkspaces: defineTable({
+    userId: v.id("users"),
+    threadId: v.string(),
+    label: v.string(),
+    activeTurn: v.optional(activeTurn),
+    sandboxSession: v.optional(sandboxSession),
+  })
+    .index("by_userId_and_threadId", ["userId", "threadId"])
+    .index("by_userId_and_activeTurn_messageId", ["userId", "activeTurn.messageId"])
+    .index("by_userId_and_activeTurn_appSlug", ["userId", "activeTurn.appSlug"])
+    .index("by_sandboxSession_tokenHash", ["sandboxSession.tokenHash"]),
 
   apps: defineTable({
     userId: v.id("users"),

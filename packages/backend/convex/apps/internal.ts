@@ -5,6 +5,7 @@ import { appOrigin, brandedResult } from "../../../disposabl-kit/server/domains"
 import { components, internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env, type QueryCtx } from "../_generated/server";
+import { findAppTurn, findThreadTurn, findWorkspace } from "../agent/workspaces";
 import { findConnection } from "../connections/internal";
 import { acceptsRelease, platformField } from "../deployments/validation";
 import {
@@ -204,9 +205,8 @@ export const prepareRemoval = internalQuery({
     const row = await ownedApp(ctx, userId, ref);
     if (!row) return null;
     if (row.live !== null) throw new ConvexError("An app with live data cannot be deleted.");
-    if (row.agentThreadId) {
-      const user = await ctx.db.get("users", userId);
-      if (user?.agentTurn?.threadId === row.agentThreadId) throw new ConvexError("Stop the coding turn before deleting this app.");
+    if (await findAppTurn(ctx, userId, row.slug) || (row.agentThreadId && await findThreadTurn(ctx, userId, row.agentThreadId))) {
+      throw new ConvexError("Stop the coding turn before deleting this app.");
     }
     const connection = await findConnection(ctx, userId);
     if (!connection?.github || connection.github.owner.toLowerCase() !== row.githubOwner.toLowerCase()) {
@@ -237,10 +237,13 @@ export const finalizeRemoval = internalMutation({
     if (!row) return null;
     if (row.live !== null) throw new ConvexError("An app with live data cannot be deleted.");
 
+    if (await findAppTurn(ctx, userId, row.slug) || (row.agentThreadId && await findThreadTurn(ctx, userId, row.agentThreadId))) {
+      throw new ConvexError("Stop the coding turn before deleting this app.");
+    }
     if (row.agentThreadId) {
-      const user = await ctx.db.get("users", userId);
-      if (user?.agentTurn?.threadId === row.agentThreadId) throw new ConvexError("Stop the coding turn before deleting this app.");
       const threadId = row.agentThreadId;
+      const workspace = await findWorkspace(ctx, userId, threadId);
+      if (workspace) await ctx.db.delete("agentWorkspaces", workspace._id);
       for (const timing of await ctx.db.query("turnTimings").withIndex("by_threadId", q => q.eq("threadId", threadId)).collect()) {
         await ctx.db.delete("turnTimings", timing._id);
       }
