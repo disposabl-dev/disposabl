@@ -107,22 +107,6 @@ prepare_pr_manifest() {
   export EXACT_VERSION=$(jq -er '.version // "0.1.0"' app.json)
 }
 
-ensure_pr_android_signing() {
-  local existing dir pw ks
-  existing=$(source "$ci_dir/convex-env.sh" && convex_env get ANDROID_APK_SIGNING)
-  if [[ -n "$existing" ]]; then return 0; fi
-  dir=$(mktemp -d "$RUNNER_TEMP/pr-ks.XXXXXX")
-  pw=$(openssl rand -hex 16)
-  [[ -z "${GITHUB_ACTIONS:-}" ]] || printf '::add-mask::%s\n' "$pw"
-  keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$dir/key.p12" \
-    -storepass "$pw" -keypass "$pw" -alias android -keyalg RSA -keysize 2048 \
-    -dname "CN=Disposabl PR $PR_NUMBER" -validity 30 >/dev/null 2>&1
-  ks=$(base64 -w0 "$dir/key.p12")
-  rm -rf "$dir"
-  jq -cn --arg password "$pw" --arg keystore "$ks" '{password: $password, keystore: $keystore}' |
-    (source "$ci_dir/convex-env.sh" && convex_env set ANDROID_APK_SIGNING)
-}
-
 # 1. Reclaim runner disk bloat + bootstrap SDK checkout, backend deps, app deps, appdrop CLI, and OTA tools in parallel
 pid_disk="" pid_checkout="" pid_backend="" pid_app="" pid_appdrop="" pid_ota=""
 ORIGINS_ENV=""
@@ -192,7 +176,6 @@ plan_win_fp=$(jq -r '.windowsFingerprint // empty' <<< "$plan_json")
 
 if [[ "$IS_PR" == true ]]; then
   prepare_pr_manifest
-  [[ "$plat" == android ]] && ensure_pr_android_signing
 elif [[ "$IS_GAME" == true ]]; then
   export EXACT_UPDATE_TRUST="$plan_trust" EXACT_GAME_APP=1
   export EXACT_VERSION="${plan_version:-$(jq -er '.version // "0.1.0"' app.json)}"

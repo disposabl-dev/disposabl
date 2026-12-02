@@ -17,8 +17,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   EXACT_FEEDBACK: '0'
-  EXACT_FAST_REPACK: ${{ vars.EXACT_FAST_REPACK || '1' }}
-  EXACT_R2_BASE_URL: ${{ vars.EXACT_R2_BASE_URL || 'https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2' }}
+  EXACT_FAST_REPACK: '1'
+  EXACT_R2_BASE_URL: 'https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2'
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   deploy:
