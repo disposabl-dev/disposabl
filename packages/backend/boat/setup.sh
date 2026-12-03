@@ -442,6 +442,39 @@ ready_id() {
   jq -ers 'map(select(.event == "ready") | .id) | first // error("Boat did not become ready")' "$1"
 }
 
+wait_for_device_shell() {
+  local phase=$1 started=$2 target state log deadline
+  shift 2
+  deadline=$((started + 180))
+  log="$local_work/$phase-sandbox.jsonl"
+  "$@" >"$log" 2>&1 &
+  launch_client=$!
+  while ((SECONDS < deadline)); do
+    target=$(jq -Rrs 'split("\n") | map(fromjson? | select(.event == "accepted" or .event == "created")) | first.id // empty' "$log")
+    if [[ -n "$target" ]]; then
+      test_box=$target
+      state=$(boat info "$test_box" --json | jq -r '.sandbox.state // empty') || state=
+      case "$state" in
+        ready|idle|running)
+          echo "$phase shell ready in $((SECONDS - started))s from Boat API"
+          # The CLI separately waits for its own connection. Convex launches at API readiness.
+          if jobs -pr | grep -Fxq -- "$launch_client"; then kill "$launch_client" 2>/dev/null || true; fi
+          wait "$launch_client" 2>/dev/null || true
+          launch_client=
+          cat "$log"
+          return 0
+          ;;
+      esac
+    elif ! kill -0 "$launch_client" 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+  cat "$log" >&2
+  echo "$phase sandbox did not become ready through the Boat API." >&2
+  return 1
+}
+
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
   if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
@@ -570,10 +603,8 @@ qualify() {
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
-  boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
-    --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
-  test_box=$(ready_id "$local_work/qualification.jsonl")
-  echo "Create shell ready in $((SECONDS - started))s"
+  wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
+    --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
   boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
@@ -609,8 +640,7 @@ qualify() {
   while ((SECONDS < retained_until)); do sleep 5; done
 
   started=$SECONDS
-  boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
-  echo "Resume shell ready in $((SECONDS - started))s"
+  wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
   boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
@@ -712,9 +742,14 @@ builder=
 test_box=
 trained_box=
 candidate=
+launch_client=
 cleanup() {
   local sandbox
-  test_box=${test_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/qualification.jsonl" 2>/dev/null || true)}
+  if [[ -n "$launch_client" ]]; then
+    if jobs -pr | grep -Fxq -- "$launch_client"; then kill "$launch_client" 2>/dev/null || true; fi
+    wait "$launch_client" 2>/dev/null || true
+  fi
+  test_box=${test_box:-$(jq -Rrs 'split("\n") | map(fromjson? | select(.event == "created")) | first.id // empty' "$local_work/Create-sandbox.jsonl" 2>/dev/null || true)}
   builder=${builder:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/builder.jsonl" 2>/dev/null || true)}
   trained_box=${trained_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/training.jsonl" 2>/dev/null || true)}
   for sandbox in "$test_box" "$builder" "$trained_box"; do
