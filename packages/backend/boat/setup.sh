@@ -505,15 +505,22 @@ verify_mobile_fixtures() {
   fi
 
   if [[ "$phase" == Create ]]; then
-    (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/mobile.sha256" || return
+    (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/sha256sums" || return
     boat exec "$sandbox" -- mkdir -p "$remote" >/dev/null || return
+    local -a sources=("$local_work/sha256sums")
     for artifact in "${artifacts[@]}"; do
-      boat scp "$fixtures/$artifact" "$sandbox:$remote/$artifact" &
-      jobs+=("$!")
+      sources+=("$fixtures/$artifact")
     done
-    for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
-    ((failed == 0)) || return 1
-    boat scp "$local_work/mobile.sha256" "$sandbox:$remote/sha256sums" || return
+    if [[ -n ${BOAT_FIXTURE_UPLOAD_API_KEY:-${BOAT_API_KEY:-}} ]]; then
+      bun "$script_dir/upload-fixtures.ts" "$sandbox" "$remote" "${sources[@]}" || return
+    else
+      for artifact in "${sources[@]}"; do
+        boat scp "$artifact" "$sandbox:$remote/${artifact##*/}" &
+        jobs+=("$!")
+      done
+      for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
+      ((failed == 0)) || return 1
+    fi
   fi
   boat exec "$sandbox" -- bash -c 'cd "$1" && sha256sum -c sha256sums' boat-mobile "$remote" || return
 
@@ -716,8 +723,10 @@ case "${1:-build}" in
       fi
     fi
     recipe_commit=$(git rev-parse HEAD)
-    git diff --quiet HEAD -- "$script_dir/setup.sh" "$script_dir/devices.ts" "$script_dir/exact.ts"
-    git ls-files --error-unmatch "$script_dir/exact.ts" >/dev/null
+    if ! git diff --quiet HEAD -- "$script_dir" || [[ -n $(git ls-files --others --exclude-standard "$script_dir") ]]; then
+      echo "Commit the Boat recipe and fixtures before building a snapshot." >&2
+      exit 1
+    fi
     r2_base=$(bun -e 'import { defaultR2BaseUrl } from "./exact.ts"; console.log(defaultR2BaseUrl)')
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     exact_ref=$(jq -er '.ref | select(test("^[a-f0-9]{40}$"))' <<<"$common_pointer")
