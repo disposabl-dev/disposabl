@@ -460,8 +460,9 @@ measure_devices() {
     image=$(jq -er .image <<<"$status")
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
     jq -e ".image_present and (.translator_mismatch == null)" <<<"$status" >/dev/null
-    seed="$root/x86sim-seed/jc-$2/$image"
-    cache="/var/tmp/disposabl-devices-$(id -u)/xdg-cache/x86sim/jc-$2/$image"
+    scratch="/var/tmp/disposabl-devices-$(id -u)"
+    seed="$scratch/ios-stage/seed/jc-$2/$image"
+    cache="$scratch/xdg-cache/x86sim/jc-$2/$image"
     test -s "$seed"
     test "$(readlink -f "$cache")" = "$seed"
     xtool --version
