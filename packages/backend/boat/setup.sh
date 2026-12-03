@@ -393,6 +393,16 @@ if [[ ${1:-} == prepare ]]; then
 fi
 
 if [[ ${1:-} == pack-device-state ]]; then
+  # A saved template can expose the old paths through the lazy filesystem.
+  # Wait for the builder's system files before replacing directories with links.
+  deadline=$((SECONDS + 600))
+  while grep -q ' - fuse ascii-lazyfs-sys ' /proc/self/mountinfo; do
+    if ((SECONDS >= deadline)); then
+      echo "System files did not finish restoring before packing device state." >&2
+      exit 1
+    fi
+    sleep 2
+  done
   pack_device_state
   exit 0
 fi
@@ -920,6 +930,31 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
+  bake-device-state)
+    source=${2:-}
+    [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
+      echo "Usage: bash setup.sh bake-device-state ${candidate_prefix}<id>" >&2
+      exit 2
+    }
+    git diff --quiet HEAD -- "$script_dir/setup.sh"
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- pack-device-state\n'
+      tail -n +2 "$script_dir/setup.sh"
+    } > "$local_work/pack-state.sh"
+    echo "Packing writable device state for $source with recipe $(git rev-parse HEAD)"
+    boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-device-state-builder \
+      --from "$source" --setup-file "$local_work/pack-state.sh" --json | tee "$local_work/builder.jsonl"
+    builder=$(ready_id "$local_work/builder.jsonl")
+    snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
+    wait_setup "$builder"
+    wait_stopped "$builder"
+    snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
+    candidate="$candidate_prefix${builder#bx_}"
+    boat snapshot "$builder" "$candidate"
+    echo "Private benchmark snapshot: $candidate"
+    candidate=
+    ;;
   train)
     source=${2:-}
     [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
@@ -933,7 +968,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
     exit 2
     ;;
 esac
