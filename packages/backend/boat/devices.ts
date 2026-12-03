@@ -12,7 +12,9 @@ if [[ -e "$marker" || -e "$legacy_marker" ]]; then
   if [[ -e "$marker" ]]; then
     grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
       grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
-      [[ -f "$root/android/quick-boot" ]] || exit ${deviceImageMissingExit}
+      grep -Fqx 'device-state=ephemeral' "$root/versions.txt" &&
+      [[ -f "$root/android/quick-boot" && -f "$root/ephemeral-device-state" &&
+        -d "$root/ios-device-seed" && -L "$root/agent-sim-home/installs" ]] || exit ${deviceImageMissingExit}
   fi
   if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
     [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" &&
@@ -50,6 +52,11 @@ IOS_DEVICE=disposabl-duo
 IOS_BOOT_UNIT=disposabl-iphone-boot
 IOS_RUNTIME_UNIT=disposabl-iphone-runtime
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
+if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+  ANDROID_AVD_HOME="$CACHE_ROOT/android/avd"
+else
+  ANDROID_AVD_HOME="$ANDROID_AVD_BASE"
+fi
 
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
@@ -57,7 +64,7 @@ export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUN
 android_env() {
   export ANDROID_HOME="$ANDROID_SDK"
   export ANDROID_SDK_ROOT="$ANDROID_SDK"
-  export ANDROID_AVD_HOME="$ANDROID_AVD_BASE"
+  export ANDROID_AVD_HOME
   export ANDROID_USER_HOME="$CACHE_ROOT/android/user"
   export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
   export PATH="$JAVA_HOME/bin:$ANDROID_SDK/platform-tools:$DEVICES_ROOT/bin:$PATH"
@@ -89,6 +96,16 @@ ios_env() {
   else
     export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
   fi
+}
+
+mount_scratch_overlay() {
+  local lower=$1 layers=$2 merged=$3 options
+  mkdir -p "$layers/upper" "$layers/work" "$merged" || return
+  if ! mountpoint -q "$merged"; then
+    sudo -n mount -t overlay overlay -o "lowerdir=$lower,upperdir=$layers/upper,workdir=$layers/work" "$merged" || return
+  fi
+  options=$(findmnt -nr -o FS-OPTIONS -M "$merged") || return
+  [[ ",$options," == *",lowerdir=$lower,"* && ",$options," == *",upperdir=$layers/upper,"* ]]
 }
 
 ios_stage_assets() {
@@ -171,10 +188,13 @@ ios_mount_runtime_parts() {
 }
 
 ios_mount_darling() {
-  local stage="$CACHE_ROOT/ios-stage"
-  if ! mountpoint -q /opt/x86sim/darling 2>/dev/null; then
-    sudo -n mkdir -p /opt/x86sim/darling || return
-    sudo -n mount -t squashfs -o loop,ro "$stage/darling.sqsh" /opt/x86sim/darling || return
+  local stage="$CACHE_ROOT/ios-stage" target=/opt/x86sim/darling
+  if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+    target="$CACHE_ROOT/ios-runtime/darling"
+  fi
+  if ! mountpoint -q "$target" 2>/dev/null; then
+    sudo -n mkdir -p "$target" || return
+    sudo -n mount -t squashfs -o loop,ro "$stage/darling.sqsh" "$target" || return
   fi
 }
 
@@ -183,7 +203,11 @@ ios_mount_runtime() {
   rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
   if [[ -n "$rt_name" && ( -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ) ]]; then
     local rr layers="$CACHE_ROOT/ios-runtime"
-    rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot") || return
+    if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+      rr="$layers/root"
+    else
+      rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot") || return
+    fi
     if ! mountpoint -q "$rr" 2>/dev/null; then
       mkdir -p "$rr" "$layers/lower" "$layers/upper" "$layers/work" || return
       if ! mountpoint -q "$layers/lower"; then
@@ -222,6 +246,14 @@ android_start() {
     fi
     if [[ ! -f "$ANDROID_USER_HOME/adbkey" && -f "$ANDROID_USER_BASE/adbkey" ]]; then
       cp -a "$ANDROID_USER_BASE/." "$ANDROID_USER_HOME/"
+    fi
+    if [[ "$ANDROID_AVD_HOME" != "$ANDROID_AVD_BASE" ]]; then
+      mount_scratch_overlay "$ANDROID_AVD_BASE" "$state/avd-layer" "$ANDROID_AVD_HOME" || exit 1
+      local ini="$ANDROID_AVD_HOME/$ANDROID_NAME.ini" path="path=$ANDROID_AVD_HOME/$ANDROID_NAME.avd"
+      if ! grep -Fxq "$path" "$ini"; then
+        sed -i "s#^path=.*#$path#" "$ini" || exit 1
+        grep -Fxq "$path" "$ini" || exit 1
+      fi
     fi
     local adb="$ANDROID_SDK/platform-tools/adb"
     local -a snapshot=(-no-snapshot-save)
@@ -350,6 +382,10 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
+    if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+      mkdir -p "$state/installs" || exit 1
+      mount_scratch_overlay "$DEVICES_ROOT/ios-device-seed" "$state/device-layer" "$state/device" || exit 1
+    fi
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0
       ios_mount_runtime &

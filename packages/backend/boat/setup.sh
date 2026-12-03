@@ -156,6 +156,29 @@ XML
 XML
 }
 
+pack_device_state() {
+  local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
+  local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
+  local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_root darling_root
+  runtime_root=$(readlink -f "$runtime/RuntimeRoot")
+  darling_root=$(readlink -f /opt/x86sim/darling)
+  [[ "$runtime_root" == "$runtime/"* && "$darling_root" == /opt/x86sim/darling-* ]]
+  [[ -d "$phone" && ! -L "$phone" && ! -e "$root/ios-device-seed" ]]
+
+  rmdir -- "$runtime_root"
+  ln -s "$scratch/ios-runtime/root" "$runtime_root"
+  sudo -n rmdir -- "$darling_root"
+  sudo -n ln -s "$scratch/ios-runtime/darling" "$darling_root"
+  mv -- "$phone" "$root/ios-device-seed"
+  ln -s "$scratch/iphone-duo/device" "$phone"
+  if [[ -d "$root/agent-sim-home/installs" ]]; then
+    rmdir -- "$root/agent-sim-home/installs"
+  fi
+  ln -s "$scratch/iphone-duo/installs" "$root/agent-sim-home/installs"
+  touch "$root/ephemeral-device-state"
+  printf '%s\n' 'device-state=ephemeral' >> "$root/versions.txt"
+}
+
 pack() {
   AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
   X86SIM_DATA="$ios_data/x86sim"
@@ -228,7 +251,7 @@ pack() {
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
   } | tee /opt/disposabl-devices/versions.txt
-
+  pack_device_state
 }
 
 prepare() {
@@ -366,6 +389,11 @@ INI
 }
 if [[ ${1:-} == prepare ]]; then
   prepare
+  exit 0
+fi
+
+if [[ ${1:-} == pack-device-state ]]; then
+  pack_device_state
   exit 0
 fi
 
@@ -543,6 +571,15 @@ measure_devices() {
     if grep -Fqx "ios-seed-layout=squashfs" "$root/versions.txt"; then
       test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-stage/seed")" = squashfs
     fi
+    if [[ -f "$root/ephemeral-device-state" ]]; then
+      test "$(findmnt -nr -o FSTYPE -M "$scratch/android/avd")" = overlay
+      test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device")" = overlay
+      test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-runtime/root")" = overlay
+      test "$(readlink "$device_data")" = "$scratch/iphone-duo/device"
+      test ! -e "$scratch/android/avd/.qualification-device-state"
+      test ! -e "$device_data/data/.qualification-device-state"
+      echo "Android and iPhone booted from clean device state in scratch storage"
+    fi
     xtool --version
   ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
@@ -569,7 +606,7 @@ measure_devices() {
 
 verify_mobile_fixtures() {
   local sandbox=$1 phase=$2 fixtures=$3 artifact platform pid failed=0
-  local remote=/home/user/.boat-mobile-fixtures
+  local remote=/tmp/disposabl-mobile-fixtures
   local game=tennis marker=TENNIS
   local -a artifacts=(paperstack.apk Paperstack.app.tar.gz) jobs=()
   if [[ -s "$fixtures/star-catch.apk" && -s "$fixtures/StarCatch.app.tar.gz" ]]; then
@@ -580,23 +617,21 @@ verify_mobile_fixtures() {
     artifacts+=(tennis.apk Tennis.app.tar.gz)
   fi
 
-  if [[ "$phase" == Create ]]; then
-    (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/sha256sums" || return
-    boat exec "$sandbox" -- mkdir -p "$remote" >/dev/null || return
-    local -a sources=("$local_work/sha256sums")
-    for artifact in "${artifacts[@]}"; do
-      sources+=("$fixtures/$artifact")
+  (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/sha256sums" || return
+  boat exec "$sandbox" -- bash -c 'test ! -e "$1/sha256sums" && mkdir -p "$1"' boat-mobile "$remote" >/dev/null || return
+  local -a sources=("$local_work/sha256sums")
+  for artifact in "${artifacts[@]}"; do
+    sources+=("$fixtures/$artifact")
+  done
+  if [[ -n ${BOAT_FIXTURE_UPLOAD_API_KEY:-${BOAT_API_KEY:-}} ]]; then
+    bun "$script_dir/upload-fixtures.ts" "$sandbox" "$remote" "${sources[@]}" || return
+  else
+    for artifact in "${sources[@]}"; do
+      boat scp "$artifact" "$sandbox:$remote/${artifact##*/}" &
+      jobs+=("$!")
     done
-    if [[ -n ${BOAT_FIXTURE_UPLOAD_API_KEY:-${BOAT_API_KEY:-}} ]]; then
-      bun "$script_dir/upload-fixtures.ts" "$sandbox" "$remote" "${sources[@]}" || return
-    else
-      for artifact in "${sources[@]}"; do
-        boat scp "$artifact" "$sandbox:$remote/${artifact##*/}" &
-        jobs+=("$!")
-      done
-      for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
-      ((failed == 0)) || return 1
-    fi
+    for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
+    ((failed == 0)) || return 1
   fi
   boat exec "$sandbox" -- bash -c 'cd "$1" && sha256sum -c sha256sums' boat-mobile "$remote" || return
 
@@ -604,7 +639,7 @@ verify_mobile_fixtures() {
   for platform in android ios; do
     (
       boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
-        boat-mobile "$platform" "$remote" "/home/user/.boat-mobile-evidence/$phase" "$game" \
+        boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" \
         | tee "$local_work/$phase-$platform.jsonl" || exit 1
       jq -es --arg platform "$platform" --arg game "$marker" '
         (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
@@ -653,6 +688,11 @@ qualify() {
     chmod +x "$HOME/.local/bin/boat-qualification-user-tool"
     cat /proc/sys/kernel/random/boot_id > .git/qualification-boot-id
     sha256sum app.txt settings.txt assets/untracked.bin > .git/qualification-files
+    if [[ -f /opt/disposabl-devices/ephemeral-device-state ]]; then
+      scratch="/var/tmp/disposabl-devices-$(id -u)"
+      touch "$scratch/android/avd/.qualification-device-state" \
+        "$scratch/iphone-duo/device/data/.qualification-device-state"
+    fi
   ' >/dev/null
   wait_stopped "$test_box"
   # Boat may retain the VM for ten minutes after stop completes.

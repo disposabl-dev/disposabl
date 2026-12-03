@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_DEVICE_SNAPSHOT, deviceImageCheck, deviceImageMissingExit, deviceLauncher, deviceSetupScript } from "../boat/devices";
@@ -115,7 +115,7 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
     expect(check(false)).toBe(0);
     expect(check(true)).toBe(deviceImageMissingExit);
     expect(check(false)).toBe(deviceImageMissingExit);
-    for (const path of ["android/sdk/emulator", "agent-sim/bin", "runtime-parts"]) {
+    for (const path of ["android/sdk/emulator", "agent-sim/bin", "runtime-parts", "ios-device-seed", "agent-sim-home"]) {
       mkdirSync(join(root, path), { recursive: true });
     }
     for (const path of ["android/sdk/emulator/emulator", "agent-sim/bin/agent-sim"]) {
@@ -123,10 +123,11 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
     }
     writeFileSync(join(root, "versions.txt"), "ios-input=touch\n");
     expect(check(false)).toBe(deviceImageMissingExit);
-    writeFileSync(join(root, "versions.txt"), "ios-input=touch\nios-runtime-layout=nbd-parts-32m\n");
-    for (const path of ["android/quick-boot", "runtime-parts/part-0000", "runtime-parts.py", "runtime-parts.sha256"]) {
+    writeFileSync(join(root, "versions.txt"), "ios-input=touch\nios-runtime-layout=nbd-parts-32m\ndevice-state=ephemeral\n");
+    for (const path of ["android/quick-boot", "runtime-parts/part-0000", "runtime-parts.py", "runtime-parts.sha256", "ephemeral-device-state"]) {
       writeFileSync(join(root, path), "test payload");
     }
+    symlinkSync(join(home, "scratch"), join(root, "agent-sim-home/installs"));
     expect(check(false)).toBe(0);
     rmSync(join(home, ".local/share/disposabl-device-image-v2-required"));
     writeFileSync(join(home, ".local/share/disposabl-device-image-required"), "");
