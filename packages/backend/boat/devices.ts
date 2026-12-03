@@ -452,6 +452,14 @@ ios_seed_caches() {
   done
 }
 
+ios_touch_ready() {
+  local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
+  if [[ ! -f "$DEVICES_ROOT/iphone-headless" ]]; then
+    python3 -I -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect(sys.argv[1])' \\
+      "$device/data/simhid.sock" 2>/dev/null || return 1
+  fi
+}
+
 ios_ready() {
   ios_env
   local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
@@ -469,10 +477,7 @@ ios_ready() {
       return 1
     fi
   fi
-  if [[ ! -f "$DEVICES_ROOT/iphone-headless" ]]; then
-    python3 -I -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect(sys.argv[1])' \\
-      "$device/data/simhid.sock" 2>/dev/null || return 1
-  fi
+  ios_touch_ready || return 1
   [[ -n "\${invocation:-}" ]] ||
     X86SIM_DEVICE="$device" SIMFB_RING_LINUX="$ring" timeout 3 "$app" x86sim wait home 1 >/dev/null 2>&1
 }
@@ -499,6 +504,32 @@ ios_wait_app_service() {
     sleep 1
   done
   echo "The iPhone home screen loaded, but the app service did not respond." >&2
+  return 1
+}
+
+ios_wait_for_home() {
+  local wait_seconds="\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}"
+  local phone="$AGENT_SIM_DIR/scripts/phone.sh"
+  if [[ "\${DISPOSABL_IOS_TRACE:-0}" != 1 ]]; then
+    TIMEOUT="$wait_seconds" bash "$phone" wait "$IOS_DEVICE"
+    return
+  fi
+  # Agent-sim's waiter can restart the phone after a blocked restore read.
+  # Keep the original boot until the training trace can capture it.
+  local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
+  local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
+  local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
+  local deadline=$((SECONDS + wait_seconds))
+  while ((SECONDS < deadline)) && systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; do
+    if [[ -f "$ring" ]] && ios_touch_ready &&
+      X86SIM_DEVICE="$device" SIMFB_RING_LINUX="$ring" timeout 3 "$app" x86sim wait home 1 >/dev/null 2>&1; then
+      # The upstream waiter also applies the app accessibility preferences.
+      TIMEOUT=45 timeout 55 bash "$phone" wait "$IOS_DEVICE"
+      return
+    fi
+    sleep 1
+  done
+  echo "The iPhone did not reach home with touch during cache training." >&2
   return 1
 }
 
@@ -545,7 +576,7 @@ ios_start() {
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
     printf 'iPhone service started in %ss from launcher start\\n' "$((SECONDS - started))"
-    TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
+    ios_wait_for_home 9>&- || exit 1
     printf 'iPhone home and input ready in %ss\\n' "$((SECONDS - started))"
     ios_wait_app_service "$state"
   )
