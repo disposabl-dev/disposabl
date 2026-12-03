@@ -71,12 +71,75 @@ install_android_package() {
   mkdir -p "$unpack" "$(dirname "$ANDROID_HOME/$package")"
   curl -fsSL --retry 3 --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
   printf '%s  %s\n' "$sha1" "$work/android-package.zip" | sha1sum -c -
-  unzip -q "$work/android-package.zip" -d "$unpack"
+  unzip -q -o "$work/android-package.zip" -d "$unpack"
   contents=("$unpack"/*)
   [[ ${#contents[@]} == 1 && -f "${contents[0]}/source.properties" ]]
   mv "${contents[0]}" "$ANDROID_HOME/$package"
   rm -f "$work/android-package.zip"
   rmdir "$unpack"
+}
+
+android_revision() {
+  sed -nE 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*([0-9.]+)[[:space:]]*$/\1/p' "$ANDROID_HOME/$1/source.properties"
+}
+
+register_android_packages() {
+  # SDK Manager normally writes package.xml alongside the contents of each ZIP.
+  local package directory major minor micro
+  for package in platform-tools emulator "build-tools/$android_build_tools" "ndk/$android_ndk"; do
+    directory="$ANDROID_HOME/$package"
+    IFS=. read -r major minor micro <<< "$(android_revision "$package")"
+    [[ -n "$major" && -n "$minor" && -n "$micro" ]]
+    cat > "$directory/package.xml" <<XML
+<repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/02"
+ xmlns:generic="http://schemas.android.com/repository/android/generic/02"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="${package//\//;}" obsolete="false">
+    <type-details xsi:type="generic:genericDetailsType"/>
+    <revision><major>$major</major><minor>$minor</minor><micro>$micro</micro></revision>
+    <display-name>$package</display-name>
+  </localPackage>
+</repo:repository>
+XML
+  done
+
+  # Minor API levels need the current schema's platform and system image types.
+  local platform="$ANDROID_HOME/platforms/$android_sdk"
+  local image="$ANDROID_HOME/system-images/$android_runtime/default/x86_64"
+  cat > "$platform/package.xml" <<XML
+<repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/02"
+ xmlns:platform="http://schemas.android.com/sdk/android/repo/repository2/04"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="platforms;$android_sdk" obsolete="false">
+    <type-details xsi:type="platform:platformDetailsType">
+      <api-level>${android_sdk#android-}</api-level>
+      <extension-level>24</extension-level>
+      <base-extension>true</base-extension>
+      <layoutlib api="15"/>
+    </type-details>
+    <revision><major>2</major></revision>
+    <display-name>Android SDK Platform ${android_sdk#android-}</display-name>
+  </localPackage>
+</repo:repository>
+XML
+  cat > "$image/package.xml" <<XML
+<repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/02"
+ xmlns:sysimg="http://schemas.android.com/sdk/android/repo/sys-img2/05"
+ xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <localPackage path="$android_image" obsolete="false">
+    <type-details xsi:type="sysimg:sysImgDetailsType">
+      <api-level>${android_runtime#android-}</api-level>
+      <extension-level>22</extension-level>
+      <base-extension>true</base-extension>
+      <tag><id>default</id><display>Default Android System Image</display></tag>
+      <abi>x86_64</abi>
+      <abis>x86_64</abis>
+    </type-details>
+    <revision><major>$system_image_revision</major></revision>
+    <display-name>Android x86_64 System Image</display-name>
+  </localPackage>
+</repo:repository>
+XML
 }
 
 pack() {
@@ -132,9 +195,9 @@ pack() {
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   touch /opt/disposabl-devices/iphone-headless
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=$DISPOSABL_RECIPE_COMMIT"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
-      printf '%s %s\n' "$component" "$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/$component/source.properties")"
+      printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
   } | tee /opt/disposabl-devices/versions.txt
 
@@ -212,8 +275,9 @@ prepare() {
   install_android_package "build-tools/$android_build_tools" build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe
   install_android_package "ndk/$android_ndk" android-ndk-r27d-linux.zip 22105e410cf29afcf163760cc95522b9fb981121
   install_android_package "system-images/$android_runtime/default/x86_64" sys-img/android/x86_64-37.0_r06.zip 8842a57a6b146423debb46c1496a9c0986aa1b9e
+  register_android_packages
   for package in "platform-tools:$platform_tools_revision" "emulator:$emulator_revision" "system-images/$android_runtime/default/x86_64:$system_image_revision"; do
-    actual=$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/${package%:*}/source.properties")
+    actual=$(android_revision "${package%:*}")
     [[ "$actual" == "${package##*:}" ]] || { echo "Unexpected revision of ${package%:*}: $actual (expected ${package##*:})" >&2; exit 1; }
   done
   "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force \
@@ -507,11 +571,15 @@ case "${1:-build}" in
       echo "Exact $EXACT_REF has no published R2 kit (current kit is $exact_ref)" >&2
       exit 1
     fi
+    if [[ -n ${EXACT_KIT_PREFIX:-} && "$exact_prefix" != "$EXACT_KIT_PREFIX" ]]; then
+      echo "Published Exact kit changed before Boat setup" >&2
+      exit 1
+    fi
     recipe_sha=$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
-      printf 'DISPOSABL_EXACT_REF=%q\n' "$exact_ref"
+      printf 'DISPOSABL_EXACT_REF=%q\nDISPOSABL_EXACT_PREFIX=%q\n' "$exact_ref" "$exact_prefix"
       printf 'prepare_exact() {\n(\n'
       bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl, process.argv[1]))' "$exact_prefix"
       printf ')\n}\n'
@@ -539,17 +607,10 @@ case "${1:-build}" in
     boat snapshot "$builder" "$candidate"
     qualify "$candidate" "$runtime_environment"
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
-    jq -e --arg ref "$exact_ref" '.ref == $ref' <<<"$common_pointer" >/dev/null || {
+    jq -e --arg ref "$exact_ref" --arg prefix "$exact_prefix" '.ref == $ref and .prefix == $prefix' <<<"$common_pointer" >/dev/null || {
       echo "Published Exact kit changed during Boat qualification" >&2
       exit 1
     }
-    if [[ ${BOAT_REQUIRE_LATEST_EXACT:-} == 1 ]]; then
-      latest_ref=$(git ls-remote https://github.com/expo/exact.git refs/heads/main | cut -f1)
-      [[ "$latest_ref" == "$exact_ref" ]] || {
-        echo "Exact advanced to $latest_ref during Boat qualification" >&2
-        exit 1
-      }
-    fi
     require_private_snapshot_name "$snapshot_name"
     boat snapshot "$builder" "$snapshot_name"
     echo "Published private Boat snapshot $snapshot_name"
