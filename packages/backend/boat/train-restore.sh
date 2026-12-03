@@ -33,12 +33,18 @@ printf '__system__%s\n' "${restore_files[@]}" > /tmp/disposabl-restore-training.
 # runtime parts the devices actually open while the snapshot hydrates.
 restore_jobs=()
 for path in "${restore_files[@]}"; do
-  head -c 1 -- "$path" >/dev/null &
+  if [[ "$path" == "$root"/runtime-parts/part-* ]]; then
+    # SquashFS mounts read the first and last parts, including its metadata.
+    cat -- "$path" >/dev/null &
+  else
+    head -c 1 -- "$path" >/dev/null &
+  fi
   restore_jobs+=("$!")
 done
 # Training can wait for the whole snapshot to download. Restarting a phone
 # blocked on restore I/O loses its boot trace and can race the next session.
-AGENT_SIM_WATCH=0 DISPOSABL_IOS_WAIT_TIMEOUT=540 DISPOSABL_IOS_TRACE=1 install_restore_launcher
+export AGENT_SIM_WATCH=0 DISPOSABL_IOS_WAIT_TIMEOUT=540 DISPOSABL_IOS_TRACE=1
+install_restore_launcher
 for job in "${restore_jobs[@]}"; do wait "$job"; done
 device="$HOME/.local/bin/disposabl-device"
 deadline=$((SECONDS + 600))

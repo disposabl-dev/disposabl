@@ -154,6 +154,9 @@ ios_env() {
   else
     export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
   fi
+  if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
+    export AGENT_SIM_WATCH=0 A64_STALL_IDLE=480
+  fi
 }
 
 mount_scratch_overlay() {
@@ -217,7 +220,8 @@ ios_stage_assets() {
 
 ios_mount_runtime_parts() {
   local layers=$1 socket="$1/parts.sock" block=/dev/nbd0
-  local owner_file="$layers/nbd-client.pid" connected server_pid server_running=0
+  local owner_file="$layers/nbd-client.pid" connected server_pid server_running=0 request_timeout=150
+  if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then request_timeout=420; fi
   sudo -n modprobe nbd nbds_max=4 max_part=0 || return
   chmod 700 "$layers" || return
   if [[ -s "$layers/nbdkit.pid" ]]; then
@@ -286,7 +290,7 @@ ios_mount_runtime_parts() {
     fi
     sleep 0.1
   done
-  sudo -n nbd-client -unix "$socket" "$block" -timeout 90 || return
+  sudo -n nbd-client -unix "$socket" "$block" -timeout "$request_timeout" || return
   cat /sys/block/nbd0/pid > "$owner_file" || return
   sudo -n mount -t squashfs -o ro,threads=4 "$block" "$layers/lower"
 }
