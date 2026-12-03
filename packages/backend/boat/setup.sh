@@ -684,8 +684,24 @@ verify_mobile_fixtures() {
   ((failed == 0))
 }
 
+verify_resumed_workspace() {
+  local sandbox=$1 started=$2
+  boat exec --stream "$sandbox" -- bash -c '
+    set -eu
+    cd "$HOME/disposabl-workspaces/boat-qualification"
+    sha256sum -c .git/qualification-files
+    test "$(git show HEAD:app.txt)" = "committed source"
+    test "$(git show :settings.txt)" = "staged settings edit"
+    test "$(git status --porcelain --untracked-files=all)" = "$(printf " M app.txt\nM  settings.txt\n?? assets/untracked.bin")"
+    test "$("$HOME/.local/bin/boat-qualification-user-tool")" = restored-user-tool
+    test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
+    echo "Workspace files, Git history, index and user-installed tool survived a cold resume"
+  ' || return
+  echo "Resume workspace verified in $((SECONDS - started))s from request"
+}
+
 qualify() {
-  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until workspace_probe
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
@@ -734,23 +750,18 @@ qualify() {
 
   started=$SECONDS
   wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --no-wait --json
-  launch_qualification_devices Resume "$started" "$local_work/check-resume.sh"
+  verify_resumed_workspace "$test_box" "$started" &
+  workspace_probe=$!
+  if ! launch_qualification_devices Resume "$started" "$local_work/check-resume.sh"; then
+    wait "$workspace_probe" || true
+    return 1
+  fi
   measure_devices "$test_box" "$started" Resume || resume_status=$?
+  wait "$workspace_probe" || resume_status=1
   verify_toolchain "$test_box" || resume_status=1
   if [[ -n "$fixtures" ]]; then
     verify_mobile_fixtures "$test_box" Resume "$fixtures" || resume_status=1
   fi
-  boat exec --stream "$test_box" -- bash -c '
-    set -eu
-    cd "$HOME/disposabl-workspaces/boat-qualification"
-    sha256sum -c .git/qualification-files
-    test "$(git show HEAD:app.txt)" = "committed source"
-    test "$(git show :settings.txt)" = "staged settings edit"
-    test "$(git status --porcelain --untracked-files=all)" = "$(printf " M app.txt\nM  settings.txt\n?? assets/untracked.bin")"
-    test "$("$HOME/.local/bin/boat-qualification-user-tool")" = restored-user-tool
-    test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
-    echo "Workspace files, Git history, index and user-installed tool survived a cold resume"
-  '
   ((create_status == 0 && resume_status == 0)) || return 1
   if [[ -n "$environment" ]]; then
     boat prompt "$test_box" --provider codex --model gpt-6.2-sol --ultrafast --new --json \
