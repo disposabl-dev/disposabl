@@ -18,6 +18,9 @@ if [[ -e "$marker" || -e "$legacy_marker" ]]; then
     [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" &&
       -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
   fi
+  if grep -Fqx 'ios-seed-layout=squashfs' "$root/versions.txt"; then
+    [[ -s "$root/seed.sqsh" ]] || exit ${deviceImageMissingExit}
+  fi
 fi
 `;
 }
@@ -99,7 +102,11 @@ ios_stage_assets() {
         cp --reflink=auto -- "$DEVICES_ROOT/runtime.sqsh" "$work/runtime.sqsh" &
         runtime_pid=$!
       fi
-      cp -a --reflink=auto -- "$X86SIM_SEED" "$work/seed" &
+      if [[ -s "$DEVICES_ROOT/seed.sqsh" ]]; then
+        cp --reflink=auto -- "$DEVICES_ROOT/seed.sqsh" "$work/seed.sqsh" &
+      else
+        cp -a --reflink=auto -- "$X86SIM_SEED" "$work/seed" &
+      fi
       seed_pid=$!
       cp --reflink=auto -- "$DEVICES_ROOT/darling.sqsh" "$work/darling.sqsh" &
       darling_pid=$!
@@ -111,6 +118,10 @@ ios_stage_assets() {
     ) || return
   fi
   X86SIM_SEED="$stage/seed"
+  if [[ -s "$stage/seed.sqsh" ]] && ! mountpoint -q "$X86SIM_SEED"; then
+    mkdir -p "$X86SIM_SEED" || return
+    sudo -n mount -t squashfs -o loop,ro "$stage/seed.sqsh" "$X86SIM_SEED" || return
+  fi
   ios_env
 }
 

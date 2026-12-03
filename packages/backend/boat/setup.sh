@@ -177,6 +177,11 @@ pack() {
   for d in mesa_shader_cache metal2vulkan; do
     [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
   done
+  test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
+  sudo mksquashfs /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/seed.sqsh \
+    -comp zstd -Xcompression-level 3 -b 1048576 -processors "$(nproc)" -noappend -no-progress
+  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/seed.sqsh
+  rm -rf -- /opt/disposabl-devices/x86sim-seed
 
   echo "==> Pruning build trees & packing SquashFS images"
   rm -rf /opt/disposabl-devices/agent-sim-home/src /opt/disposabl-devices/agent-sim-home/build
@@ -217,9 +222,8 @@ pack() {
   echo "$rt_name" > /opt/disposabl-devices/runtime-name.txt
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
-  test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "recipe=$DISPOSABL_RECIPE_COMMIT"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
@@ -373,8 +377,12 @@ if [[ ${1:-} == train-restore ]]; then
     "$avd/snapshots/default_boot/ram.bin"
     "$sdk/system-images/$android_runtime/default/x86_64/system.img"
     "$root/darling.sqsh"
-    "$root"/x86sim-seed/jc-"$runtime_build"/*.aot
   )
+  if [[ -s "$root/seed.sqsh" ]]; then
+    restore_files+=("$root/seed.sqsh")
+  else
+    restore_files+=("$root"/x86sim-seed/jc-"$runtime_build"/*.aot)
+  fi
   if [[ -d "$root/runtime-parts" ]]; then
     parts=("$root"/runtime-parts/part-*)
     restore_files+=("${parts[0]}" "${parts[${#parts[@]} - 1]}")
@@ -522,6 +530,9 @@ measure_devices() {
     cache="$scratch/xdg-cache/x86sim/jc-$2/$image"
     test -s "$seed"
     test "$(readlink -f "$cache")" = "$seed"
+    if grep -Fqx "ios-seed-layout=squashfs" "$root/versions.txt"; then
+      test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-stage/seed")" = squashfs
+    fi
     xtool --version
   ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
