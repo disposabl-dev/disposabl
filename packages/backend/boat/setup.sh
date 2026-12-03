@@ -910,6 +910,27 @@ require_private_snapshot_name() {
   fi
 }
 
+package_native_setup() {
+  local source=$1 target=$2 bytes
+  {
+    cat <<'BOOTSTRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+recipe=$(mktemp)
+trap 'rm -f -- "$recipe"' EXIT
+base64 --decode <<'DISPOSABL_SETUP' | gzip -dc > "$recipe"
+BOOTSTRAP
+    gzip -n -c "$source" | base64 | fold -w 76
+    printf '\nDISPOSABL_SETUP\nbash "$recipe" "$@"\n'
+  } > "$target"
+  bytes=$(wc -c < "$target")
+  if ((bytes > 65536)); then
+    echo "Packaged Boat setup exceeds 64 KiB (${bytes} bytes)." >&2
+    return 1
+  fi
+  echo "Packaged Boat setup in ${bytes} bytes"
+}
+
 train_restore_order() {
   local source=$1 deadline status
   {
@@ -929,9 +950,10 @@ train_restore_order() {
     printf '\nDISPOSABL_TRAINED_RUNTIME_READER\n}\n'
     tail -n +2 "$script_dir/train-restore.sh"
   } > "$local_work/train.sh"
+  package_native_setup "$local_work/train.sh" "$local_work/train-native.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
   boat new --type large --environment "$build_environment" --ttl 900 --name disposabl-devices-restore-training \
-    --from "$source" --setup-file "$local_work/train.sh" --json | tee "$local_work/training.jsonl"
+    --from "$source" --setup-file "$local_work/train-native.sh" --json | tee "$local_work/training.jsonl"
   trained_box=$(ready_id "$local_work/training.jsonl")
   deadline=$((SECONDS + 600))
   while ((SECONDS < deadline)); do
@@ -1039,6 +1061,7 @@ case "${1:-build}" in
       printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
+    package_native_setup "$local_work/prepare.sh" "$local_work/prepare-native.sh"
     echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha) with Exact $exact_ref"
     boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err" || true
     if jq -e --arg name "$build_environment" '.error | strings | startswith("no environment named " + ($name | @json))' \
@@ -1060,7 +1083,7 @@ case "${1:-build}" in
       exit 1
     }
     boat new --type large --environment "$build_environment" --ttl 10800 --name disposabl-devices-builder \
-      --setup-file "$local_work/prepare.sh" --json | tee "$local_work/builder.jsonl"
+      --setup-file "$local_work/prepare-native.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     wait_setup "$builder"
@@ -1109,9 +1132,10 @@ case "${1:-build}" in
       printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- %q\n' "pack-${1#bake-}"
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"
+    package_native_setup "$local_work/pack-state.sh" "$local_work/pack-state-native.sh"
     echo "Running $1 for $source with recipe $(git rev-parse HEAD)"
     boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-device-state-builder \
-      --from "$source" --setup-file "$local_work/pack-state.sh" --json | tee "$local_work/builder.jsonl"
+      --from "$source" --setup-file "$local_work/pack-state-native.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     deadline=$((SECONDS + 600))
