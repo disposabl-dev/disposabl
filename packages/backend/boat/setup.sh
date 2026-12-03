@@ -363,6 +363,7 @@ if [[ ${1:-} == train-restore ]]; then
     "$root"/x86sim-seed/jc-"$runtime_build"/*.aot
   )
   for path in "${restore_files[@]}"; do test -s "$path"; done
+  printf '__system__%s\n' "${restore_files[@]}" > /tmp/disposabl-restore-training.paths
 
   # Boat learns which files are opened first while a snapshot is restoring.
   # Request the boot payloads concurrently and leave the device state untouched.
@@ -690,7 +691,12 @@ case "${1:-build}" in
         exit 1
       fi
       if jq -e '.sandbox | .setupStatus == "done" and .hydrated == true' <<<"$status" >/dev/null; then
-        boat exec "$test_box" -- bash -c 'test -s "$HOME/.ascii/playbook.json"'
+        boat exec "$test_box" -- jq -e --rawfile training /tmp/disposabl-restore-training.paths '
+          (.order | map(.p)) as $recorded
+          | ($training | split("\n") | map(select(length > 0))) as $expected
+          | ($expected | length > 0)
+            and all($expected[]; . as $path | $recorded | index($path) != null)
+        ' /home/user/.ascii/playbook.json >/dev/null
         echo "Restore training recorded for $source"
         exit 0
       fi
