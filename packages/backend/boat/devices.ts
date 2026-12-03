@@ -19,7 +19,7 @@ if [[ -e "$marker" || -e "$v2_marker" || -e "$legacy_marker" ]]; then
     scratch="/var/tmp/disposabl-devices-$(id -u)"
     grep -Fqx 'device-state=ephemeral' "$root/versions.txt" &&
       [[ -f "$root/ephemeral-device-state" &&
-        -d "$root/ios-device-seed" &&
+        ( -s "$root/ios-device-seed.sqsh" || -d "$root/ios-device-seed" ) &&
         $(readlink "$root/ios/x86sim/var/device-a64-disposabl-duo") == "$scratch/iphone-duo/device" &&
         $(readlink "$root/agent-sim-home/installs") == "$scratch/iphone-duo/installs" ]] || exit ${deviceImageMissingExit}
   fi
@@ -119,7 +119,7 @@ ios_stage_assets() {
   local stage="$CACHE_ROOT/ios-stage"
   if [[ ! -d "$stage" ]]; then
     (
-      local work runtime_pid seed_pid darling_pid failed=0
+      local work runtime_pid seed_pid darling_pid device_pid failed=0
       work=$(mktemp -d "$CACHE_ROOT/ios-stage.XXXXXX")
       trap 'rm -rf -- "$work"' EXIT
       if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
@@ -134,7 +134,12 @@ ios_stage_assets() {
       seed_pid=$!
       cp --reflink=auto -- "$DEVICES_ROOT/darling.sqsh" "$work/darling.sqsh" &
       darling_pid=$!
+      if [[ -s "$DEVICES_ROOT/ios-device-seed.sqsh" ]]; then
+        cp --reflink=auto -- "$DEVICES_ROOT/ios-device-seed.sqsh" "$work/ios-device-seed.sqsh" &
+        device_pid=$!
+      fi
       if [[ -n "\${runtime_pid:-}" ]]; then wait "$runtime_pid" || failed=1; fi
+      if [[ -n "\${device_pid:-}" ]]; then wait "$device_pid" || failed=1; fi
       wait "$seed_pid" || failed=1
       wait "$darling_pid" || failed=1
       ((failed == 0)) || { echo "Could not stage the iOS runtime and caches." >&2; exit 1; }
@@ -203,6 +208,20 @@ ios_mount_darling() {
     sudo -n mkdir -p "$target" || return
     sudo -n mount -t squashfs -o loop,ro "$stage/darling.sqsh" "$target" || return
   fi
+}
+
+ios_mount_device() {
+  local state=$1 lower="$DEVICES_ROOT/ios-device-seed"
+  local archive="$CACHE_ROOT/ios-stage/ios-device-seed.sqsh"
+  mkdir -p "$state/installs" || return
+  if [[ -s "$archive" ]]; then
+    lower="$state/device-layer/lower"
+    mkdir -p "$lower" || return
+    if ! mountpoint -q "$lower"; then
+      sudo -n mount -t squashfs -o loop,ro "$archive" "$lower" || return
+    fi
+  fi
+  mount_scratch_overlay "$lower" "$state/device-layer" "$state/device"
 }
 
 ios_mount_runtime() {
@@ -387,10 +406,6 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
-      mkdir -p "$state/installs" || exit 1
-      mount_scratch_overlay "$DEVICES_ROOT/ios-device-seed" "$state/device-layer" "$state/device" || exit 1
-    fi
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0
       ios_mount_runtime &
@@ -408,6 +423,9 @@ ios_start() {
         sleep 2
         waited=$((waited + 2))
       done
+    fi
+    if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+      ios_mount_device "$state" || exit 1
     fi
     ios_seed_caches
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then

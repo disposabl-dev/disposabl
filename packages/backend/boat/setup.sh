@@ -156,10 +156,23 @@ XML
 XML
 }
 
+pack_phone_seed() {
+  local source=$1 archive=/opt/disposabl-devices/ios-device-seed.sqsh
+  sudo -n mksquashfs "$source" "$archive" -comp zstd -Xcompression-level 3 \
+    -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo -n chown "$(id -u):$(id -g)" "$archive"
+  test -s "$archive"
+  sudo -n rm -rf -- "$source"
+}
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
   local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_root darling_root
+  if [[ -f "$root/ephemeral-device-state" && -d "$root/ios-device-seed" ]]; then
+    pack_phone_seed "$root/ios-device-seed"
+    return
+  fi
   runtime_root=$(readlink -f "$runtime/RuntimeRoot")
   darling_root=$(readlink -f /opt/x86sim/darling)
   [[ "$runtime_root" == "$runtime/"* && "$darling_root" == /opt/x86sim/darling-* ]]
@@ -169,7 +182,7 @@ pack_device_state() {
   ln -s "$scratch/ios-runtime/root" "$runtime_root"
   sudo -n rmdir -- "$darling_root"
   sudo -n ln -s "$scratch/ios-runtime/darling" "$darling_root"
-  mv -- "$phone" "$root/ios-device-seed"
+  pack_phone_seed "$phone"
   ln -s "$scratch/iphone-duo/device" "$phone"
   if [[ -d "$root/agent-sim-home/installs" ]]; then
     rmdir -- "$root/agent-sim-home/installs"
@@ -420,6 +433,9 @@ if [[ ${1:-} == train-restore ]]; then
   else
     restore_files+=("$root"/x86sim-seed/jc-"$runtime_build"/*.aot)
   fi
+  if [[ -s "$root/ios-device-seed.sqsh" ]]; then
+    restore_files+=("$root/ios-device-seed.sqsh")
+  fi
   if [[ -d "$root/runtime-parts" ]]; then
     parts=("$root"/runtime-parts/part-*)
     restore_files+=("${parts[0]}" "${parts[${#parts[@]} - 1]}")
@@ -587,6 +603,9 @@ measure_devices() {
       test "$(readlink "$device_data")" = "$scratch/iphone-duo/device"
       test "$(readlink -f "$3/x86sim/runtimes/$(<"$root/runtime-name.txt")/RuntimeRoot")" = "$scratch/ios-runtime/root"
       test "$(readlink -f /opt/x86sim/darling)" = "$scratch/ios-runtime/darling"
+      if [[ -s "$root/ios-device-seed.sqsh" ]]; then
+        test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device-layer/lower")" = squashfs
+      fi
       test ! -e "$scratch/android/avd/.qualification-device-state"
       test ! -e "$device_data/data/.qualification-device-state"
       echo "Android and iPhone booted from clean device state in scratch storage"
