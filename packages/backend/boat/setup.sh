@@ -486,8 +486,45 @@ measure_devices() {
   ((ready < startup_budget))
 }
 
+verify_mobile_fixtures() {
+  local sandbox=$1 phase=$2 fixtures=$3 artifact platform pid failed=0
+  local remote=/home/user/.boat-mobile-fixtures
+  local -a artifacts=(paperstack.apk tennis.apk Paperstack.app.tar.gz Tennis.app.tar.gz) jobs=()
+
+  if [[ "$phase" == Create ]]; then
+    (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/mobile.sha256" || return
+    boat exec "$sandbox" -- mkdir -p "$remote" >/dev/null || return
+    for artifact in "${artifacts[@]}"; do
+      boat scp "$fixtures/$artifact" "$sandbox:$remote/$artifact" &
+      jobs+=("$!")
+    done
+    for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
+    ((failed == 0)) || return 1
+    boat scp "$local_work/mobile.sha256" "$sandbox:$remote/sha256sums" || return
+  fi
+  boat exec "$sandbox" -- bash -c 'cd "$1" && sha256sum -c sha256sums' boat-mobile "$remote" || return
+
+  jobs=()
+  for platform in android ios; do
+    (
+      boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
+        boat-mobile "$platform" "$remote" "/home/user/.boat-mobile-evidence/$phase" \
+        | tee "$local_work/$phase-$platform.jsonl" || exit 1
+      jq -es --arg platform "$platform" '
+        (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
+        | ("BOAT_SMOKE_" + ($platform | ascii_upcase) + "_") as $prefix
+        | any(.[]; .type == "exit" and .exitCode == 0)
+          and all(["PAPERSTACK", "TENNIS"][]; . as $app | $lines | index($prefix + $app) != null)
+      ' "$local_work/$phase-$platform.jsonl" >/dev/null
+    ) &
+    jobs+=("$!")
+  done
+  for pid in "${jobs[@]}"; do wait "$pid" || failed=1; done
+  ((failed == 0))
+}
+
 qualify() {
-  local source=$1 environment=${2:-} started create_status=0 resume_status=0 retained_until
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 retained_until
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
@@ -496,6 +533,9 @@ qualify() {
   test_box=$(ready_id "$local_work/qualification.jsonl")
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
+  if [[ -n "$fixtures" ]]; then
+    verify_mobile_fixtures "$test_box" Create "$fixtures" || create_status=1
+  fi
 
   boat exec "$test_box" -- bash -c '
     set -eu
@@ -530,6 +570,9 @@ qualify() {
   boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
+  if [[ -n "$fixtures" ]]; then
+    verify_mobile_fixtures "$test_box" Resume "$fixtures" || resume_status=1
+  fi
   boat exec --stream "$test_box" -- bash -c '
     set -eu
     cd "$HOME/disposabl-workspaces/boat-qualification"
@@ -669,7 +712,7 @@ case "${1:-build}" in
     echo "Published private Boat snapshot $snapshot_name"
     ;;
   verify)
-    qualify "${2:-$snapshot_name}" "${3:-}"
+    qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
   train)
     source=${2:-}
@@ -710,7 +753,7 @@ case "${1:-build}" in
     exit 1
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
     exit 2
     ;;
 esac
