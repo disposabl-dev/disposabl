@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DEFAULT_DEVICE_SNAPSHOT, deviceLauncher, deviceSetupScript } from "../boat/devices";
+import { DEFAULT_DEVICE_SNAPSHOT, deviceImageCheck, deviceImageMissingExit, deviceLauncher, deviceSetupScript } from "../boat/devices";
 import { bootstrapR2Kit, defaultR2BaseUrl } from "../boat/exact";
 import { boat, readySandbox, sandboxRef } from "../convex/agent/actions/boat";
 import type { ActionCtx } from "../convex/_generated/server";
@@ -15,6 +15,7 @@ test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat 
   for (const [label, script] of [
     ["deviceLauncher", deviceLauncher],
     ["deviceSetupScript", deviceSetupScript],
+    ["deviceImageCheck", deviceImageCheck(true)],
     ["workspace Exact kit", bootstrapR2Kit(defaultR2BaseUrl)],
     ["pinned Exact kit", bootstrapR2Kit(defaultR2BaseUrl, "versions/common/20261202200047-bd165a5e53")],
     ["snapshot setup", readFileSync(join(import.meta.dir, "../boat/setup.sh"), "utf8")],
@@ -44,7 +45,7 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(workspaceSrc).toContain("bootstrapR2Kit(r2BaseUrl)");
   expect(bootstrapR2Kit(defaultR2BaseUrl)).toContain("$HOME/.cache/exact-r2-kit");
   expect(bootstrapR2Kit(defaultR2BaseUrl)).toContain("$HOME/.boatignore");
-  expect(boatSrc).toContain("if (reused || resumed) await command(ctx, ref, deviceSetupScript)");
+  expect(boatSrc).toContain("deviceImageCheck(!reused)");
   expect(runSrc).toContain("disposabl-device status");
   expect(runSrc).toContain("--prefetch-game-cache");
 });
@@ -69,7 +70,7 @@ test("a workspace stopping during a new turn resumes the same sandbox and starts
       ...ref,
       options: { noEnv: true, type: "large", ttlSeconds: 1800, env: { DISPOSABL_SANDBOX_ORIGIN: "https://example.invalid" } },
     });
-    expect(exec).toHaveBeenCalledWith(ctx, { ...ref, command: deviceSetupScript, timeoutSeconds: 30 });
+    expect(exec).toHaveBeenCalledWith(ctx, { ...ref, command: deviceImageCheck(false) + deviceSetupScript, timeoutSeconds: 30 });
   } finally {
     refresh.mockRestore();
     resume.mockRestore();
@@ -99,6 +100,22 @@ test("a missing device snapshot fails creation without trying a plain sandbox", 
     else process.env.BOAT_AGENT_ENVIRONMENT = previousEnvironment;
     if (previousKey === undefined) delete process.env.SUBQ_API_KEY;
     else process.env.SUBQ_API_KEY = previousKey;
+  }
+});
+
+test("a device payload missing on a fresh allocation still fails on retry", () => {
+  const home = mkdtempSync(join(tmpdir(), "boat-device-image-"));
+  try {
+    const env = { ...process.env, HOME: home };
+    const check = (fresh: boolean) => spawnSync("bash", ["-s"], {
+      input: deviceImageCheck(fresh).replace("/opt/disposabl-devices", join(home, "missing-device-payload")),
+      env,
+    }).status;
+    expect(check(false)).toBe(0);
+    expect(check(true)).toBe(deviceImageMissingExit);
+    expect(check(false)).toBe(deviceImageMissingExit);
+  } finally {
+    rmSync(home, { recursive: true, force: true });
   }
 });
 

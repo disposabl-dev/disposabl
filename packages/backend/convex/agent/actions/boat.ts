@@ -1,7 +1,7 @@
 import { Boat, type SandboxRef } from "@boatdev/convex";
 import { components } from "../../_generated/api";
 import { env, type ActionCtx } from "../../_generated/server";
-import { DEFAULT_DEVICE_SNAPSHOT, deviceSetupScript } from "../../../boat/devices";
+import { DEFAULT_DEVICE_SNAPSHOT, deviceImageCheck, deviceImageMissingExit, deviceSetupScript } from "../../../boat/devices";
 import { DEFAULT_SUBQ_MODEL, DEFAULT_SUBQ_REASONING_EFFORT, normalizeSubqReasoningEffort } from "./subq";
 
 export const boat = new Boat(components.boat);
@@ -105,8 +105,12 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
   const deadline = Date.now() + 3 * 60_000;
   while (sandbox && Date.now() < deadline) {
     if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) {
-      if (reused || resumed) await command(ctx, ref, deviceSetupScript);
-      else if (sandbox.sandbox?.setupStatus === "failed") throw new BoatError("device_setup_failed");
+      const setup = deviceImageCheck(!reused) + (reused || resumed ? deviceSetupScript : "");
+      const result = await whenReady(() => boat.exec(ctx, { ...ref, command: setup, timeoutSeconds: 30 }));
+      if (result.exitCode === deviceImageMissingExit) throw new BoatError("device_snapshot_unavailable");
+      if (result.exitCode !== 0 || result.timedOut || (!reused && sandbox.sandbox?.setupStatus === "failed")) {
+        throw new BoatError("device_setup_failed");
+      }
       return sandbox.sandboxId;
     }
     if (!resumed && ["stopped", "archived", "error"].includes(sandbox.state)) {

@@ -11,6 +11,34 @@ mkdir -p "$evidence"
 android() { "$device" android adb "$@"; }
 ios() { "$device" iphone-duo sim "$@"; }
 
+verify_tennis_court() {
+  local frame="$evidence/$platform-tennis.png" deadline=$((SECONDS + 25))
+  until ((SECONDS >= deadline)); do
+    if [[ "$platform" == android ]]; then
+      android exec-out screencap -p > "$frame"
+    else
+      ios screenshot -o "$frame"
+    fi
+    if python3 - "$frame" <<'PY'
+import sys
+from PIL import Image
+
+with Image.open(sys.argv[1]) as image:
+    width, height = image.size
+    court = image.crop((width // 4, height * 2 // 5, width * 3 // 4, height * 3 // 5))
+    colors = list(court.convert('RGB').resize((40, 40)).getdata())
+    blue_pixels = sum(blue >= 85 and blue - red >= 30 and green - red >= 15 for red, green, blue in colors)
+    sys.exit(0 if blue_pixels >= len(colors) // 8 else 1)
+PY
+    then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "$platform Tennis did not render the court" >&2
+  return 1
+}
+
 android_open() {
   local bundle=$1 activity
   activity=$(android shell cmd package resolve-activity --brief \
@@ -74,7 +102,7 @@ case "$platform" in
     android_open com.exact.tennis
     android_tap 'Play offline'
     android_find 'Offline opponent' >/dev/null
-    android exec-out screencap -p > "$evidence/android-tennis.png"
+    verify_tennis_court
     android_tap 'Pause'
     android_find 'Paused' >/dev/null
     android exec-out screencap -p > "$evidence/android-tennis-paused.png"
@@ -96,7 +124,7 @@ case "$platform" in
     ios wait 'Play offline' --timeout 35
     ios tap 'Play offline'
     ios wait 'Offline opponent' --timeout 30
-    ios screenshot -o "$evidence/ios-tennis.png"
+    verify_tennis_court
     ios tap 'Pause'
     ios wait 'Paused' --timeout 20
     ios screenshot -o "$evidence/ios-tennis-paused.png"

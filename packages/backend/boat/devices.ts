@@ -1,4 +1,16 @@
 export const DEFAULT_DEVICE_SNAPSHOT = "disposabl-devices";
+export const deviceImageMissingExit = 42;
+
+export function deviceImageCheck(fresh: boolean) {
+  return `set -e
+marker="$HOME/.local/share/disposabl-device-image-required"
+${fresh ? 'mkdir -p "$HOME/.local/share"\ntouch "$marker"' : ''}
+if [[ -e "$marker" ]]; then
+  root=/opt/disposabl-devices
+  [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
+fi
+`;
+}
 
 export const deviceLauncher = `#!/usr/bin/env bash
 set -euo pipefail
