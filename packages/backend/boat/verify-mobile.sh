@@ -16,7 +16,7 @@ capture() {
   if [[ "$platform" == android ]]; then
     android exec-out screencap -p > "$1"
   else
-    ios screenshot -o "$1"
+    ios screenshot -o "$1" >/dev/null
   fi
 }
 
