@@ -471,6 +471,12 @@ measure_devices() {
     xtool --version
   ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
+      if [[ "$frame" == *'Android package manager ready'* ]]; then
+        echo "$phase Android ready in $((SECONDS - started))s from request"
+      fi
+      if [[ "$frame" == *'iPhone home screen ready'* ]]; then
+        echo "$phase iPhone ready in $((SECONDS - started))s from request"
+      fi
       if [[ "$frame" == *'BOAT_DEVICES_READY'* && ! -e "$local_work/$phase.ready" ]]; then
         printf '%s\n' "$((SECONDS - started))" > "$local_work/$phase.ready"
       fi
@@ -531,6 +537,7 @@ qualify() {
   boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
+  boat exec "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
   if [[ -n "$fixtures" ]]; then
@@ -566,8 +573,7 @@ qualify() {
 
   started=$SECONDS
   boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
-  # Convex starts the same launcher during workspace installation on resume.
-  boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
+  boat exec "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
   if [[ -n "$fixtures" ]]; then
@@ -646,6 +652,8 @@ trap cleanup EXIT
 script_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$script_dir"
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
+bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
+bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 case "${1:-build}" in
   build|bake)

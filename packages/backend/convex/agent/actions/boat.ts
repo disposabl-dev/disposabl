@@ -105,12 +105,10 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
   const deadline = Date.now() + 3 * 60_000;
   while (sandbox && Date.now() < deadline) {
     if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) {
-      const setup = deviceImageCheck(!reused) + (reused || resumed ? deviceSetupScript : "");
+      const setup = deviceImageCheck(!reused) + deviceSetupScript;
       const result = await whenReady(() => boat.exec(ctx, { ...ref, command: setup, timeoutSeconds: 30 }));
       if (result.exitCode === deviceImageMissingExit) throw new BoatError("device_snapshot_unavailable");
-      if (result.exitCode !== 0 || result.timedOut || (!reused && sandbox.sandbox?.setupStatus === "failed")) {
-        throw new BoatError("device_setup_failed");
-      }
+      if (result.exitCode !== 0 || result.timedOut) throw new BoatError("device_setup_failed");
       return sandbox.sandboxId;
     }
     if (!resumed && ["stopped", "archived", "error"].includes(sandbox.state)) {
