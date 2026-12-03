@@ -34,10 +34,10 @@ for path in "${restore_files[@]}"; do
   head -c 1 -- "$path" >/dev/null &
   restore_jobs+=("$!")
 done
-install_restore_launcher
+DISPOSABL_IOS_WAIT_TIMEOUT=360 install_restore_launcher
 for job in "${restore_jobs[@]}"; do wait "$job"; done
 device="$HOME/.local/bin/disposabl-device"
-deadline=$((SECONDS + 240))
+deadline=$((SECONDS + 420))
 until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo ready; do
   if ((SECONDS >= deadline)); then
     tail -n 40 /var/tmp/disposabl-devices-"$(id -u)"/*-boot.log >&2 || true
