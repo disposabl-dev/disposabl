@@ -3,20 +3,20 @@ export const DEFAULT_DEVICE_SNAPSHOT = "disposabl-devices";
 export const deviceLauncher = `#!/usr/bin/env bash
 set -euo pipefail
 
-ANDROID_SDK=/opt/disposabl-devices/android/sdk
-ANDROID_AVD_BASE=/opt/disposabl-devices/android/avd
-ANDROID_USER_BASE=/opt/disposabl-devices/android/user
-AGENT_SIM_DIR=/opt/disposabl-devices/agent-sim
-AGENT_SIM_HOME_DIR=/opt/disposabl-devices/agent-sim-home
-X86SIM_XDG_DATA=/opt/disposabl-devices/x86sim-data
-X86SIM_SEED=/opt/disposabl-devices/x86sim-seed
-SHADER_SEED=/opt/disposabl-devices/shader-cache
+DEVICES_ROOT=/opt/disposabl-devices
+ANDROID_SDK="$DEVICES_ROOT/android/sdk"
+ANDROID_AVD_BASE="$DEVICES_ROOT/android/avd"
+ANDROID_USER_BASE="$DEVICES_ROOT/android/user"
+AGENT_SIM_DIR="$DEVICES_ROOT/agent-sim"
+AGENT_SIM_HOME_DIR="$DEVICES_ROOT/agent-sim-home"
+X86SIM_XDG_DATA="$DEVICES_ROOT/x86sim-data"
+X86SIM_SEED="$DEVICES_ROOT/x86sim-seed"
+SHADER_SEED="$DEVICES_ROOT/shader-cache"
 
 ANDROID_NAME=disposabl_android
 ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
 IOS_DEVICE=disposabl-duo
-IOS_RUNTIME_BUILD=24B91016s
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
 
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -28,19 +28,45 @@ android_env() {
   export ANDROID_AVD_HOME="$ANDROID_AVD_BASE"
   export ANDROID_USER_HOME="$CACHE_ROOT/android/user"
   export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
-  export PATH="$JAVA_HOME/bin:$ANDROID_SDK/platform-tools:$PATH"
+  export PATH="$JAVA_HOME/bin:$ANDROID_SDK/platform-tools:$DEVICES_ROOT/bin:$PATH"
 }
 
 ios_env() {
   export AGENT_SIM_HOME="$AGENT_SIM_HOME_DIR"
   export AGENT_SIM_SCRIPTS="$AGENT_SIM_DIR/scripts"
   export XDG_DATA_HOME="$X86SIM_XDG_DATA"
+  export X86SIM_DATA="$X86SIM_XDG_DATA/x86sim"
   export X86SIM_DH="$X86SIM_XDG_DATA/x86sim"
   export XDG_CACHE_HOME="$CACHE_ROOT/xdg-cache"
+  export X86SIM_CACHE="$XDG_CACHE_HOME/x86sim"
   export X86SIM_SCRATCH="$XDG_CACHE_HOME/x86sim"
-  export A64_DPREFIX="/var/tmp/disposabl-ios-$(id -u)"
   export LP_NUM_THREADS="\${LP_NUM_THREADS:-4}"
-  export X86SIM_VERSION=0.5.2
+  if [[ -s "$DEVICES_ROOT/x86sim-version.txt" ]]; then
+    export X86SIM_VERSION="$(<"$DEVICES_ROOT/x86sim-version.txt")"
+  else
+    # Existing user sandboxes may still contain the original image.
+    export X86SIM_VERSION=0.5.2
+    export A64_DPREFIX="/var/tmp/disposabl-ios-$(id -u)"
+  fi
+  export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
+  export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
+}
+
+ios_mount_squashfs() {
+  if [[ -f "$DEVICES_ROOT/darling.sqsh" ]] && ! mountpoint -q /opt/x86sim/darling 2>/dev/null; then
+    sudo -n mkdir -p /opt/x86sim/darling
+    sudo -n mount -t squashfs -o loop,ro "$DEVICES_ROOT/darling.sqsh" /opt/x86sim/darling
+  fi
+  local rt_name
+  rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
+  if [[ -n "$rt_name" && -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+    local rr
+    rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot")
+    if ! mountpoint -q "$rr" 2>/dev/null; then
+      mkdir -p "$rr"
+      sudo -n mount -t squashfs -o loop,ro "$DEVICES_ROOT/runtime.sqsh" "$rr"
+    fi
+  fi
 }
 
 android_ready() {
@@ -68,21 +94,30 @@ android_start() {
       cp -a "$ANDROID_USER_BASE/." "$ANDROID_USER_HOME/"
     fi
     local adb="$ANDROID_SDK/platform-tools/adb"
-    local pid
-    pid=$(cat "$state/emulator.pid" 2>/dev/null || true)
-    if [[ -z "$pid" ]] || ! kill -0 "$pid" 2>/dev/null; then
+    local -a snapshot=(-no-snapshot-save)
+    # The Android 17 snapshot restores on the writable, sandbox-local AVD.
+    # Keep the original flags for sandboxes provisioned from older images.
+    if [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then snapshot+=(-read-only); fi
+    local pid boot_id current_boot
+    if [[ -r "$state/emulator.pid" ]]; then
+      read -r pid boot_id < "$state/emulator.pid" || true
+    fi
+    current_boot=$(</proc/sys/kernel/random/boot_id)
+    if [[ -z "\${pid:-}" || "\${boot_id:-}" != "$current_boot" ]] ||
+      ! grep -aq 'qemu-system' "/proc/$pid/cmdline" 2>/dev/null; then
       "$adb" start-server >/dev/null 2>&1 9>&- || true
       nohup "$ANDROID_SDK/emulator/emulator" "@$ANDROID_NAME" -port "$ANDROID_PORT" \\
-        -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot-save -read-only \\
+        -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect "\${snapshot[@]}" \\
         </dev/null >"$state/emulator.log" 2>&1 9>&- &
-      echo "$!" > "$state/emulator.pid"
+      pid=$!
+      printf '%s %s\\n' "$pid" "$current_boot" > "$state/emulator.pid"
     fi
     for ((i = 0; i < 90; i++)); do
       if android_ready; then
         echo "$ANDROID_SERIAL ready"
         exit 0
       fi
-      if ! kill -0 "$(cat "$state/emulator.pid" 2>/dev/null || echo 0)" 2>/dev/null; then
+      if ! kill -0 "$pid" 2>/dev/null; then
         break
       fi
       sleep 1
@@ -100,23 +135,30 @@ android_stop() {
 
 ios_seed_caches() {
   ios_env
-  mkdir -p "$XDG_CACHE_HOME/x86sim/jc-\${IOS_RUNTIME_BUILD}" "$XDG_CACHE_HOME/x86sim/metal-framework-extract"
-  if [[ -d "$X86SIM_SEED/jc-\${IOS_RUNTIME_BUILD}" ]]; then
-    local f
-    for f in "$X86SIM_SEED/jc-\${IOS_RUNTIME_BUILD}"/*; do
+  mkdir -p "$X86SIM_CACHE/metal-framework-extract"
+  local d f base
+  for d in "$X86SIM_SEED"/jc-*; do
+    [[ -d "$d" ]] || continue
+    base=$(basename "$d")
+    mkdir -p "$X86SIM_CACHE/$base"
+    for f in "$d"/*; do
       [[ -e "$f" ]] || continue
-      ln -sfn "$f" "$XDG_CACHE_HOME/x86sim/jc-\${IOS_RUNTIME_BUILD}/$(basename "$f")"
+      ln -sfn "$f" "$X86SIM_CACHE/$base/$(basename "$f")"
     done
+  done
+  if [[ -d "$X86SIM_SEED/metal-framework-extract" && -z "$(ls -A "$X86SIM_CACHE/metal-framework-extract" 2>/dev/null || true)" ]]; then
+    cp -a "$X86SIM_SEED/metal-framework-extract/." "$X86SIM_CACHE/metal-framework-extract/"
   fi
-  if [[ -d "$X86SIM_SEED/metal-framework-extract" && -z "$(ls -A "$XDG_CACHE_HOME/x86sim/metal-framework-extract" 2>/dev/null || true)" ]]; then
-    cp -a "$X86SIM_SEED/metal-framework-extract/." "$XDG_CACHE_HOME/x86sim/metal-framework-extract/"
-  fi
-  local d
   for d in mesa_shader_cache metal2vulkan; do
     if [[ -d "$SHADER_SEED/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
       cp -a "$SHADER_SEED/$d" "$XDG_CACHE_HOME/$d"
     fi
   done
+}
+
+ios_ready() {
+  [[ -f "$XDG_RUNTIME_DIR/disposabl-duo-ready" ]] &&
+    systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"
 }
 
 ios_start() {
@@ -127,24 +169,32 @@ ios_start() {
   (
     exec 9>"$state/start.lock"
     flock 9
-    # Wait for Boat lazyfs->ext4 swap on /opt/disposabl-devices before launching Darling/x86sim.
-    local waited=0
-    while [[ $(findmnt -n -o SOURCE -T /opt/disposabl-devices 2>/dev/null | tr "\\n" ",") == *lazyfs* ]]; do
-      (( waited < 300 )) || { echo "Timed out waiting for /opt/disposabl-devices hydration." >&2; exit 1; }
-      sleep 2
-      waited=$((waited + 2))
-    done
+    ios_ready && exit 0
+    rm -f "$XDG_RUNTIME_DIR/disposabl-duo-ready"
+    if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+      ios_mount_squashfs
+    else
+      # Darling on the original image needs the real filesystem.
+      local waited=0
+      while [[ $(findmnt -n -o SOURCE -T /opt/disposabl-devices 2>/dev/null) == *lazyfs* ]]; do
+        (( waited < 300 )) || { echo "Timed out waiting for device files to restore." >&2; exit 1; }
+        sleep 2
+        waited=$((waited + 2))
+      done
+    fi
     ios_seed_caches
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
     TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&-
+    touch "$XDG_RUNTIME_DIR/disposabl-duo-ready"
   )
 }
 
 ios_stop() {
   ios_env
-  systemctl --user stop "agent-sim-phone-$IOS_DEVICE" 2>/dev/null || true
+  rm -f "$XDG_RUNTIME_DIR/disposabl-duo-ready"
+  bash "$AGENT_SIM_DIR/scripts/phone.sh" stop "$IOS_DEVICE" >/dev/null 2>&1 || true
 }
 
 cmd=\${1:-}
@@ -199,8 +249,9 @@ case "$cmd" in
       start) ios_start ;;
       stop) ios_stop ;;
       status) ios_env; exec bash "$AGENT_SIM_DIR/scripts/phone.sh" status "$IOS_DEVICE" ;;
+      ready) ios_ready ;;
       sim)
-        ios_seed_caches
+        ios_env
         exec "$AGENT_SIM_DIR/bin/agent-sim" --device "$IOS_DEVICE" "$@"
         ;;
       *) echo "Usage: disposabl-device iphone-duo start|stop|status|sim [args...]" >&2; exit 2 ;;
@@ -216,8 +267,11 @@ esac
 export const deviceSetupScript = `#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$HOME/.local/bin"
-cat > "$HOME/.local/bin/disposabl-device" <<'DISPOSABL_DEVICE_LAUNCHER_EOF'
+launcher=$(mktemp "$HOME/.local/bin/disposabl-device.XXXXXX")
+trap 'rm -f -- "$launcher"' EXIT
+cat > "$launcher" <<'DISPOSABL_DEVICE_LAUNCHER_EOF'
 ${deviceLauncher}DISPOSABL_DEVICE_LAUNCHER_EOF
-chmod 755 "$HOME/.local/bin/disposabl-device"
+chmod 755 "$launcher"
+mv -f -- "$launcher" "$HOME/.local/bin/disposabl-device"
 "$HOME/.local/bin/disposabl-device" start-bg
 `;

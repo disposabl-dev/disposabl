@@ -74,8 +74,8 @@ apple_linux() (
         tar --no-same-owner -xzf "$work/input.tgz" -C "$work" "$sdk_name" darwin
         rm "$work/input.tgz"
       ) & jobs+=("$!")
-      download https://github.com/xtool-org/darwin-tools-linux-llvm/releases/download/v1.1.0/toolset-x86_64.tar.gz "$work/tools.tgz" \
-        a5166f2d56ac45707e5ef2f3c20a41a94af8ef0c0456354224dd08656e874188 & jobs+=("$!")
+      download https://github.com/xtool-org/darwin-tools-linux-llvm/releases/download/v1.2.0/toolset-x86_64.tar.gz "$work/tools.tgz" \
+        652499a83fb316b0c13fb9f0caa83b7f6a8718b9b278fe7809b596e68e0b12e3 & jobs+=("$!")
       download https://github.com/xtool-org/OpenAppleMacros/releases/download/v1.4.1/OpenAppleMacrosServer-x86_64.tar.gz "$work/macros.tgz" \
         2d80c922d0873dd8b0a85e19d10bd7f42a1aea3db3a85f7b6edf56fe9b687a21 & jobs+=("$!")
     fi
@@ -150,7 +150,9 @@ XCRUN
       ln -s "$resource_path/clang/include" "$resources/clang/include"
 
       tar --no-same-owner -xzf "$work/tools.tgz" -C "$tools"
-      mv "$tools/bin/libtool" "$tools/bin/llvm-lib"
+      if [[ -e "$tools/bin/libtool" && ! -e "$tools/bin/llvm-lib" ]]; then
+        mv "$tools/bin/libtool" "$tools/bin/llvm-lib"
+      fi
       tar --no-same-owner -xzf "$work/macros.tgz" -C "$work/macros"
       mv "$work/macros/OpenAppleMacrosServer" "$tools/bin/"
       mkdir "$tools/plugins"

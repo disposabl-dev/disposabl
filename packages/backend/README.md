@@ -41,13 +41,19 @@ Use `--appSlug` or `--appId` to address an existing app's conversation. Otherwis
 
 The generator prints the GitHub connection link first and the Convex link next. The assistant includes the current link in its reply. Open the link wherever you're signed into the provider, then continue the same conversation. Connections are saved on your Disposabl account.
 
-Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user (or per parallel thread). `BOAT_AGENT_SNAPSHOT` defaults to `disposabl-devices` (set `BOAT_AGENT_SNAPSHOT=none` to opt out); `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
+Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user (or per parallel thread). New workspaces use the private `disposabl-devices` snapshot from the Boat account that owns `BOAT_API_KEY`. `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
 
-The private `disposabl-devices` Boat snapshot pre-installs a clean Android API 36 x86_64 Quick Boot emulator and an AOT pre-translated iPhone Duo (`agent-sim` + `x86sim`) under `/opt/disposabl-devices`, keeping `/home/user` lean for user files only. Exact SDK and web tools are restored fresh from R2 into `~/.cache/exact-r2-kit` while `~/.boatignore` excludes project build outputs and dependency caches from user snapshots. Both devices auto-start in the background via Boat's `setupScript` on create and `installWorkspace` on resume:
+The snapshot includes Android 17, xtool v2, and iPhone Duo with an AOT-prepared iOS runtime and Darling under `/opt/disposabl-devices`. Exact SDK and game caches are restored from R2 by the backend. The backend starts both devices on create and resume. Check readiness with the launcher:
 
 - `disposabl-device status` checks Android (`emulator-5558`) and iPhone Duo (`disposabl-duo`) readiness.
 - `disposabl-device android adb ...` drives the Android emulator (e.g. `install -r <apk>`, `shell`, `exec-out screencap -p`).
 - `disposabl-device iphone-duo sim ...` drives iPhone Duo (e.g. `install <app.ipa>`, `launch <bundle-id>`, `snapshot`, `screenshot`, `tap`, `type`, `scroll`).
+
+### Refresh the Boat snapshot
+
+Run **Refresh shared Exact cache** in `disposabl-dev/create-disposabl-app` with `boat_devices_only` selected. The job uses the repository's Boat API key in the same account as the backend deployment. To run the same job locally, use a Mac with Xcode 27.2, authenticate the Boat CLI to that account, and run `bash packages/backend/boat/setup.sh` from the repository.
+
+Update the tool versions and archive checksums at the top of [the setup file](boat/setup.sh) when refreshing dependencies. The setup extracts the simulator components from Xcode and copies them directly to a private builder in the credential-free `disposabl-snapshot-build` environment. The builder records installed versions in `/opt/disposabl-devices/versions.txt`. The job tests a fresh create and a cold resume after ten stopped minutes, checks workspace persistence, and runs a Codex smoke prompt with the runtime environment. The stable snapshot is replaced only after both devices are ready in under one minute on each path. Run `bash packages/backend/boat/setup.sh verify` to repeat the checks against the stable snapshot.
 
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 

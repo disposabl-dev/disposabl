@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { DEFAULT_DEVICE_SNAPSHOT, deviceLauncher, deviceSetupScript } from "../convex/agent/actions/devices";
+import { DEFAULT_DEVICE_SNAPSHOT, deviceLauncher, deviceSetupScript } from "../boat/devices";
 
 test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat setupScript limits", () => {
   expect(DEFAULT_DEVICE_SNAPSHOT).toBe("disposabl-devices");
@@ -16,11 +16,12 @@ test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat 
     expect(res.status, `${label} failed bash -n: ${res.stderr}`).toBe(0);
   }
 
-  expect(deviceLauncher).toContain("-no-snapshot-save -read-only");
+  expect(deviceLauncher).toContain("android/quick-boot");
+  expect(deviceLauncher).toContain("-read-only");
   expect(deviceLauncher).toContain("9>&-");
   expect(deviceLauncher).toContain("/opt/disposabl-devices");
   expect(deviceLauncher).toContain("/var/tmp/disposabl-devices-");
-  expect(deviceLauncher).toContain("findmnt -n -o SOURCE -T /opt/disposabl-devices");
+  expect(deviceLauncher).toContain("runtime.sqsh");
   expect(deviceSetupScript).toContain("disposabl-device\" start-bg");
 });
 
@@ -34,7 +35,7 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(boatSrc).toContain("setupScript: deviceSetupScript");
   expect(workspaceSrc).toContain("$HOME/.cache/exact-r2-kit");
   expect(workspaceSrc).toContain("$HOME/.boatignore");
-  expect(workspaceSrc).toContain("disposabl-device\" start-bg");
+  expect(boatSrc).toContain("if (reused) await command(ctx, ref, deviceSetupScript)");
   expect(runSrc).toContain("disposabl-device status");
   expect(runSrc).toContain("--prefetch-game-cache");
 });

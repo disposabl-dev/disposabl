@@ -1,7 +1,7 @@
 import { Boat, type SandboxRef } from "@boatdev/convex";
 import { components } from "../../_generated/api";
 import { env, type ActionCtx } from "../../_generated/server";
-import { DEFAULT_DEVICE_SNAPSHOT, deviceSetupScript } from "./devices";
+import { DEFAULT_DEVICE_SNAPSHOT, deviceSetupScript } from "../../../boat/devices";
 import { DEFAULT_SUBQ_MODEL, DEFAULT_SUBQ_REASONING_EFFORT, normalizeSubqReasoningEffort } from "./subq";
 
 export const boat = new Boat(components.boat);
@@ -41,15 +41,11 @@ async function request<T>(path: string, body?: object, timeout = 75_000) {
 
 export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: string, extraEnv: Record<string, string> = {}) {
   const environment = env.BOAT_AGENT_ENVIRONMENT?.trim();
-  const configuredSnapshot = env.BOAT_AGENT_SNAPSHOT?.trim();
-  const snapshot = configuredSnapshot === "none" ? undefined : (configuredSnapshot || DEFAULT_DEVICE_SNAPSHOT);
   const hasSubqKey = Boolean(env.SUBQ_API_KEY?.trim());
 
   let options: {
     environment?: string;
     noEnv?: boolean;
-    from?: string;
-    setupScript?: string;
     type: "large";
     ttlSeconds: number;
     env: Record<string, string>;
@@ -72,8 +68,6 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
     if (!proxied && !unproxied && !subqIsolated) throw new BoatError("unsafe_environment");
     options = {
       environment,
-      ...(snapshot ? { from: snapshot } : {}),
-      setupScript: deviceSetupScript,
       type: "large" as const,
       ttlSeconds: 1800,
       env: { DISPOSABL_SANDBOX_ORIGIN: origin, ...extraEnv },
@@ -82,8 +76,6 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
     // SubQ uses its own API key written securely to /dev/shm/disposabl/subq.json; no Boat AI env needed.
     options = {
       noEnv: true,
-      ...(snapshot ? { from: snapshot } : {}),
-      setupScript: deviceSetupScript,
       type: "large" as const,
       ttlSeconds: 1800,
       env: { DISPOSABL_SANDBOX_ORIGIN: origin, ...extraEnv },
@@ -93,29 +85,25 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
   }
 
   let sandbox = await getSandbox(ctx, ref);
-  if (sandbox?.sandboxId) {
+  const reused = Boolean(sandbox?.sandboxId);
+  if (reused) {
     sandbox = await boat.refresh(ctx, ref);
   } else {
-    try {
-      sandbox = await boat.create(ctx, { ...ref, options });
-    } catch (error) {
-      // Fall back gracefully if the default snapshot name is absent on a self-hosted Boat account.
-      if (!configuredSnapshot && options.from) {
-        const { from: _from, ...fallbackOptions } = options;
-        sandbox = await boat.create(ctx, { ...ref, options: fallbackOptions });
-      } else {
-        throw error;
-      }
-    }
+    sandbox = await boat.create(ctx, {
+      ...ref,
+      options: { ...options, from: DEFAULT_DEVICE_SNAPSHOT, setupScript: deviceSetupScript },
+    });
   }
   if (sandbox.state === "archived" || sandbox.state === "error") {
-    const { from: _from, setupScript: _setupScript, ...resumeOptions } = options;
-    sandbox = await boat.resume(ctx, { ...ref, options: resumeOptions });
+    sandbox = await boat.resume(ctx, { ...ref, options });
   }
 
   const deadline = Date.now() + 3 * 60_000;
   while (sandbox && Date.now() < deadline) {
-    if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) return sandbox.sandboxId;
+    if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) {
+      if (reused) await command(ctx, ref, deviceSetupScript);
+      return sandbox.sandboxId;
+    }
     if (["archived", "error", "cancelled"].includes(sandbox.state)) break;
     // The component tracks transitions after create, refresh, or resume.
     await delay(1_500);

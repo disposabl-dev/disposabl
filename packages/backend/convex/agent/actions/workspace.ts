@@ -1,7 +1,6 @@
 import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
-import { BoatError, boat, command, writeFile } from "./boat";
-import { deviceLauncher } from "./devices";
+import { BoatError, command, writeFile } from "./boat";
 import { SKILLS_V5 } from "./skillsV5";
 import { DEFAULT_SUBQ_BASE_URL, subqRunnerScript } from "./subq";
 
@@ -35,10 +34,6 @@ if [ -f /tmp/disposabl-subq.json ]; then
 fi
 install -m 700 /tmp/disposabl-workspace.mjs "$HOME/.local/lib/disposabl/workspace.mjs"
 rm -f /tmp/disposabl-workspace.mjs
-if [ -f /tmp/disposabl-device ]; then
-  install -m 755 /tmp/disposabl-device "$HOME/.local/bin/disposabl-device"
-  rm -f /tmp/disposabl-device
-fi
 if [ -f /tmp/disposabl-subq-runner.mjs ]; then
   install -m 700 /tmp/disposabl-subq-runner.mjs "$HOME/.local/lib/disposabl/subq-runner.mjs"
   rm -f /tmp/disposabl-subq-runner.mjs
@@ -181,6 +176,12 @@ export CARGO_TARGET_DIR="$KIT_DIR/target"
 export CARGO_BUILD_BUILD_DIR="$KIT_DIR/target"
 [ -z "$HERMES_DIR" ] || export HERMES_LEAN_SYS_DIR="$HERMES_DIR"
 export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\\$HOME/.cargo/bin:\\$HOME/.local/bin:\\$PATH"
+if [ -x /opt/disposabl-devices/android/sdk/platform-tools/adb ]; then
+  export ANDROID_HOME="\\\${ANDROID_HOME:-/opt/disposabl-devices/android/sdk}"
+  export ANDROID_SDK_ROOT="\\\${ANDROID_SDK_ROOT:-\\$ANDROID_HOME}"
+  export JAVA_HOME="\\\${JAVA_HOME:-/usr/lib/jvm/java-21-openjdk-amd64}"
+  export PATH="\\$ANDROID_HOME/platform-tools:\\$PATH"
+fi
 EOF
 cat > "$LEGACY_KIT/env.sh" <<'ENV'
 [ ! -r "$HOME/.cache/exact-r2-kit/env.sh" ] || . "$HOME/.cache/exact-r2-kit/env.sh"
@@ -358,7 +359,6 @@ export async function installWorkspace(
   const writes = [
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
-    writeFile(ctx, ref, "/tmp/disposabl-device", deviceLauncher),
     writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
   ];
   if (credentials?.installSkills !== false) {
@@ -378,8 +378,6 @@ export async function installWorkspace(
   }
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
-  // Start pre-installed Android Emulator and iPhone Duo in the background on every create and resume.
-  await boat.spawn(ctx, { ...ref, command: '"$HOME/.local/bin/disposabl-device" start-bg' }).catch(() => {});
   await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 180);
   try {
     await command(ctx, ref, `set -eu

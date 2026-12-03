@@ -22,7 +22,6 @@ const app = defineApp({
     BOAT_AGENT_ENVIRONMENT: v.optional(v.string()),
     BOAT_AGENT_ALLOW_UNPROXIED: v.optional(v.string()),
     BOAT_AGENT_MODEL: v.optional(v.string()),
-    BOAT_AGENT_SNAPSHOT: v.optional(v.string()),
     SUBQ_API_KEY: v.optional(v.string()),
     SUBQ_MODEL: v.optional(v.string()),
     SUBQ_REASONING_EFFORT: v.optional(v.string()),

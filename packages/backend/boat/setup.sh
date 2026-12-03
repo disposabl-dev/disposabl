@@ -1,0 +1,439 @@
+#!/usr/bin/env bash
+# Build and qualify the private Disposabl development snapshot on Boat.
+set -euo pipefail
+
+bun_version=1.4.5
+agent_sim_ref=ec950df6ff5cabcd38726b9f59d3bc6987ef05b0
+xtool_version=2.0.0-beta.2
+xtool_sha=512fce299d48b0c59e7bd32787a07ecd018d61a529ed17757b9019d709a667fd
+x86sim_version=0.10.1
+x86sim_sha=79b5db7366e5a6006168534da4e32b9034137b27919156922630fb1e0762a004
+xcode_package_sha=435531105e32242f2603518686161f27f637d521ceaa0f7931afc5cec1ea5db9
+applesim_extractor_sha=f08e47a4d61ca3c11e3fc8597811bfc99820f20d57ade6c6437d67e642a08346
+devicetypes_extractor_sha=750432ca95744b0d3fb0ae70c9e46293bc51ee81b991d777493a89c8c9c1b859
+android_tools=17093898
+android_tools_sha=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
+android_sdk=android-37.2
+android_runtime=android-37.0
+android_image="system-images;$android_runtime;default;x86_64"
+android_build_tools=37.0.0
+android_ndk=27.3.13750724
+platform_tools_revision=37.0.3
+emulator_revision=37.3.10
+system_image_revision=6
+runtime_build=24B91016s
+ios_model="iPhone Duo"
+
+if [[ ${1:-} == prepare ]]; then
+  apple_parts=$2
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"; rm -f -- "$apple_parts"' EXIT
+  t0=$SECONDS
+  echo "==> Installing OS packages + Java 21 + Bun $bun_version"
+  sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+  sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -yqq --no-install-recommends --no-upgrade \
+    openjdk-21-jdk-headless unzip zip zstd squashfs-tools python3 python3-pil python3-dnspython curl openssl jq \
+    mesa-vulkan-drivers ffmpeg clang cmake ninja-build git libboost-dev \
+    libpulse0 libnss3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64 \
+    libgl1 libegl1 libxkbcommon0 libxcb-cursor0 ca-certificates >/dev/null
+  sudo update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java >/dev/null 2>&1 || true
+  export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
+  export PATH="$JAVA_HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+
+  if [[ "$(bun --version 2>/dev/null || true)" != "$bun_version" ]]; then
+    export BUN_INSTALL="$HOME/.local"
+    curl -fsSL --retry 3 https://bun.sh/install | bash -s "bun-v$bun_version" >/dev/null
+  fi
+
+  sudo mkdir -p /opt/disposabl-devices/{bin,android,agent-sim,agent-sim-home,x86sim-data/x86sim,x86sim-seed,shader-cache}
+  sudo chown -R "$(id -u):$(id -g)" /opt/disposabl-devices
+
+  echo "==> Installing xtool $xtool_version"
+  tmp_xt="$work/xtool"
+  mkdir "$tmp_xt"
+  curl -fsSL --retry 3 https://github.com/xtool-org/xtool/releases/download/$xtool_version/xtool-x86_64.AppImage -o "$tmp_xt/xtool.AppImage"
+  printf '%s  %s\n' "$xtool_sha" "$tmp_xt/xtool.AppImage" | sha256sum -c -
+  chmod +x "$tmp_xt/xtool.AppImage"
+  (cd "$tmp_xt" && ./xtool.AppImage --appimage-extract >/dev/null)
+  rm -rf /opt/disposabl-devices/xtool
+  mv "$tmp_xt/squashfs-root" /opt/disposabl-devices/xtool
+  ln -sfn /opt/disposabl-devices/xtool/AppRun /opt/disposabl-devices/bin/xtool
+  sudo ln -sfn /opt/disposabl-devices/bin/xtool /usr/local/bin/xtool
+  /opt/disposabl-devices/bin/xtool --version
+  rm -rf "$tmp_xt"
+
+  echo "==> Building agent-sim $agent_sim_ref"
+  if ! command -v cargo >/dev/null 2>&1; then
+    curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal >/dev/null
+  fi
+  agent_src="$work/agent-sim"
+  git init -q "$agent_src"
+  git -C "$agent_src" fetch --depth 1 https://github.com/Developing-Gamer/agent-sim.git "$agent_sim_ref"
+  git -C "$agent_src" checkout -q FETCH_HEAD
+  cargo build --locked --release --manifest-path "$agent_src/Cargo.toml" --target-dir "$work/target"
+  install -Dm755 "$work/target/release/agent-sim" /opt/disposabl-devices/agent-sim/bin/agent-sim
+  cp -a "$agent_src"/{scripts,patches,hooks} /opt/disposabl-devices/agent-sim/
+
+  echo "==> Installing Android $android_sdk SDK and $android_runtime Quick Boot AVD"
+  ANDROID_HOME=/opt/disposabl-devices/android/sdk
+  ANDROID_AVD_HOME=/opt/disposabl-devices/android/avd
+  ANDROID_USER_HOME=/opt/disposabl-devices/android/user
+  export ANDROID_HOME ANDROID_SDK_ROOT=$ANDROID_HOME ANDROID_AVD_HOME ANDROID_USER_HOME
+  mkdir -p "$ANDROID_HOME/cmdline-tools" "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+  curl -fsSL --retry 3 https://dl.google.com/android/repository/commandlinetools-linux-${android_tools}_latest.zip -o "$work/cmdline-tools.zip"
+  printf '%s  %s\n' "$android_tools_sha" "$work/cmdline-tools.zip" | sha256sum -c -
+  unzip -q -o "$work/cmdline-tools.zip" -d "$work/cmdline-unpack"
+  rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+  mv "$work/cmdline-unpack/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+  rm -rf "$work/cmdline-tools.zip" "$work/cmdline-unpack"
+  { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
+  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 \
+    platform-tools emulator "platforms;$android_sdk" "build-tools;$android_build_tools" "ndk;$android_ndk" "$android_image"
+  for package in "platform-tools:$platform_tools_revision" "emulator:$emulator_revision" "system-images/$android_runtime/default/x86_64:$system_image_revision"; do
+    actual=$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/${package%:*}/source.properties")
+    [[ "$actual" == "${package##*:}" ]] || { echo "Unexpected revision of ${package%:*}: $actual (expected ${package##*:})" >&2; exit 1; }
+  done
+  "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force \
+    -n disposabl_android -k "$android_image" --device pixel_6 <<< no
+  avd_config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
+  sed -i -E '/^(hw\.(ramSize|cpu\.ncore|gpu\.(enabled|mode)|audio(Input|Output))|fastboot\.(forceColdBoot|forceFastBoot))=/d' "$avd_config"
+  cat >> "$avd_config" <<'INI'
+hw.ramSize=4096
+hw.cpu.ncore=4
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+fastboot.forceColdBoot=no
+fastboot.forceFastBoot=yes
+hw.audioInput=no
+hw.audioOutput=no
+INI
+  "$ANDROID_HOME/platform-tools/adb" start-server
+  nohup "$ANDROID_HOME/emulator/emulator" -avd disposabl_android -port 5558 \
+    -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+    -no-snapshot-load -wipe-data > /tmp/android-cold.log 2>&1 </dev/null &
+  emu_pid=$!
+  booted=0
+  for ((i = 0; i < 180; i++)); do
+    if [[ "$(timeout 3 "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" == 1 ]]; then
+      booted=1
+      break
+    fi
+    kill -0 "$emu_pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [[ "$booted" != 1 ]]; then
+    tail -80 /tmp/android-cold.log >&2
+    exit 1
+  fi
+  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global window_animation_scale 0
+  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global transition_animation_scale 0
+  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global animator_duration_scale 0
+  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global stay_on_while_plugged_in 7
+  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 emu kill || true
+  wait "$emu_pid" || true
+  "$ANDROID_HOME/platform-tools/adb" kill-server || true
+  test -s "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
+  touch /opt/disposabl-devices/android/quick-boot
+
+  bash "$0" prepare-ios "$apple_parts"
+  bash "$0" pack
+
+  echo "==> Prepared disposabl-devices in $((SECONDS - t0))s"
+  exit 0
+fi
+
+if [[ ${1:-} == prepare-ios ]]; then
+  apple_parts=${2:-}
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  echo "==> Preparing iOS with x86Sim $x86sim_version"
+  python3 - /opt/disposabl-devices/agent-sim/scripts/phone.sh <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+old = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_*)"
+new = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_* | XDG_DATA_HOME | XDG_CACHE_HOME | AGENT_SIM_HOME)"
+if new not in s:
+    assert old in s, "Could not find passthrough line in phone.sh"
+    p.write_text(s.replace(old, new, 1))
+PY
+
+  export AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
+  export XDG_DATA_HOME=/opt/disposabl-devices/x86sim-data
+  export X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  export XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
+  export X86SIM_CACHE=/var/tmp/disposabl-ios-build-xdg/x86sim
+  export DEVICE=disposabl-duo MODEL="$ios_model"
+  export FIDELITY=fast RUNTIME_BUILD="$runtime_build"
+  export X86SIM_VERSION="$x86sim_version"
+  export AGENT_SIM_PATCH_X86SIM=0
+  export AGENT_SIM_HOST_MEMORY=1
+  mkdir -p "$X86SIM_DATA" "$X86SIM_CACHE"
+  x86sim_root="$AGENT_SIM_HOME/x86sim-$x86sim_version"
+  if [[ ! -x "$x86sim_root/AppRun" ]]; then
+    curl -fsSL --retry 3 "https://github.com/x86sim/x86sim/releases/download/v$x86sim_version/x86sim-$x86sim_version-x86_64.AppImage" \
+      -o "$work/x86sim.AppImage"
+    printf '%s  %s\n' "$x86sim_sha" "$work/x86sim.AppImage" | sha256sum -c -
+    chmod +x "$work/x86sim.AppImage"
+    (cd "$work" && ./x86sim.AppImage --appimage-extract >/dev/null)
+    mv "$work/squashfs-root" "$x86sim_root"
+  fi
+  if [[ -n "$apple_parts" ]]; then tar -xzf "$apple_parts" -C "$X86SIM_DATA"; fi
+  test -x "$X86SIM_DATA/applesim/Platforms/iphoneos/usr/libexec/CoreSimulatorBridge"
+  test -r "$X86SIM_DATA/applesim/Platforms/iphoneos/Library/Frameworks/SimulatorHID.framework/SimulatorHID"
+  bash /opt/disposabl-devices/agent-sim/scripts/setup-vm.sh
+  bash /opt/disposabl-devices/agent-sim/scripts/phone.sh stop "$DEVICE"
+  exit 0
+fi
+
+if [[ ${1:-} == pack ]]; then
+  AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
+  X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
+  X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
+  echo "==> Preserving AOT seed and Mesa shader cache"
+  rm -rf /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
+  mkdir -p /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
+  for d in "$X86SIM_CACHE"/jc-*; do
+    [[ -d "$d" ]] || continue
+    base=$(basename "$d")
+    mkdir -p "/opt/disposabl-devices/x86sim-seed/$base"
+    for f in "$d"/*.aot*; do [[ -e "$f" ]] && cp -a "$f" "/opt/disposabl-devices/x86sim-seed/$base/"; done
+  done
+  [[ -d "$X86SIM_CACHE/metal-framework-extract" ]] && cp -a "$X86SIM_CACHE/metal-framework-extract" /opt/disposabl-devices/x86sim-seed/
+  for d in mesa_shader_cache metal2vulkan; do
+    [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
+  done
+
+  echo "==> Pruning build trees & packing SquashFS images"
+  rm -rf /opt/disposabl-devices/agent-sim-home/src /opt/disposabl-devices/agent-sim-home/build
+  rm -rf -- "$AGENT_SIM_HOME/x86sim-$x86sim_version/usr/share/x86sim/darling"
+  rm -rf -- "$X86SIM_DATA/app/$x86sim_version/darling"
+  rm -rf /var/tmp/disposabl-ios-build-xdg /tmp/android-cold.log
+
+  runtime_dirs=("$X86SIM_DATA"/runtimes/*-"$runtime_build"-arm64)
+  [[ ${#runtime_dirs[@]} == 1 && -d ${runtime_dirs[0]}/RuntimeRoot ]]
+  rt_dir=${runtime_dirs[0]}
+  rt_name=$(basename "$rt_dir")
+  real_rr=$(readlink -f "$rt_dir/RuntimeRoot")
+  test -x "$real_rr/usr/bin/defaults"
+  sudo mksquashfs "$real_rr" /opt/disposabl-devices/runtime.sqsh \
+    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/runtime.sqsh
+  [[ "$real_rr" == "$rt_dir/"* ]] || { echo "Unexpected RuntimeRoot: $real_rr" >&2; exit 1; }
+  sudo rm -rf -- "$real_rr" "$rt_dir/bundle"
+  mkdir -p "$real_rr"
+
+  darling_root=$(readlink -f /opt/x86sim/darling)
+  [[ "$darling_root" == /opt/x86sim/darling-* && -s "$darling_root/.x86sim-complete" ]]
+  sudo mksquashfs "$darling_root" /opt/disposabl-devices/darling.sqsh \
+    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/darling.sqsh
+  sudo rm -rf -- "$darling_root"
+  sudo mkdir -p "$darling_root"
+  echo "$rt_name" > /opt/disposabl-devices/runtime-name.txt
+  ANDROID_HOME=/opt/disposabl-devices/android/sdk
+  printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
+  {
+    printf '%s\n' "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build"
+    for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
+      printf '%s %s\n' "$component" "$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/$component/source.properties")"
+    done
+  } | tee /opt/disposabl-devices/versions.txt
+
+  exit 0
+fi
+
+snapshot_metadata() {
+  local source
+  source=$(boat info "$1" --json)
+  jq -er '.sandbox | {state, hydrated, holdsCreatorLogins, stop: .stop.status}' <<<"$source"
+}
+
+wait_stopped() {
+  local id=$1 deadline=$((SECONDS + 900)) state
+  boat stop "$id" >/dev/null
+  while (( SECONDS < deadline )); do
+    state=$(snapshot_metadata "$id")
+    if jq -e '.state == "stopped" and .stop == "completed"' <<<"$state" >/dev/null; then
+      return 0
+    fi
+    if jq -e '.state == "error" or .stop == "failed"' <<<"$state" >/dev/null; then break; fi
+    sleep 3
+  done
+  echo "Boat failed to save a clean stop snapshot for $id" >&2
+  return 1
+}
+
+ready_id() {
+  jq -ers 'map(select(.event == "ready") | .id) | first // error("Boat did not become ready")' "$1"
+}
+
+measure_devices() {
+  local id=$1 started=$2 phase=$3 ready
+  echo "$phase shell ready in $((SECONDS - started))s"
+  if ! boat exec --timeout 150 --stream "$id" -- bash -c '
+    set -euo pipefail
+    device="$HOME/.local/bin/disposabl-device"
+    started=$SECONDS
+    android= ios=
+    until [[ -n $android && -n $ios ]]; do
+      if [[ -z $android ]] && "$device" android status >/dev/null 2>&1; then
+        android=$((SECONDS - started))
+        echo "Android package manager ready (observed ${android}s after shell probe started)"
+      fi
+      if [[ -z $ios ]] && timeout 2 "$device" iphone-duo ready >/dev/null 2>&1; then
+        ios=$((SECONDS - started))
+        echo "iPhone home screen ready (observed ${ios}s after shell probe started)"
+      fi
+      if ((SECONDS - started >= 120)); then
+        tail -60 /var/tmp/disposabl-devices-"$(id -u)"/*-boot.log 2>/dev/null || true
+        exit 1
+      fi
+      if [[ -z $android || -z $ios ]]; then sleep 1; fi
+    done
+    grep -E "Successfully loaded snapshot|Boot completed in" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log || true
+    root=/opt/disposabl-devices
+    if [[ -r "$root/versions.txt" ]]; then
+      device_data=$root/x86sim-data/x86sim/var/device-a64-disposabl-duo
+      test "$(cat "$device_data/model")" = "$1"
+      [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
+      cat "$root/versions.txt"
+      xtool --version
+    fi
+  ' boat-device-qualification "$ios_model" "$runtime_build"; then
+    echo "$phase device readiness check failed" >&2
+    return 1
+  fi
+  ready=$((SECONDS - started))
+  echo "$phase both devices verified in ${ready}s"
+  ((ready < 60))
+}
+
+qualify() {
+  local source=$1 environment=${2:-} started create_status=0 resume_status=0 retained_until
+  local -a env_args=(--no-env)
+  if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
+  started=$SECONDS
+  boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
+    --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
+  test_box=$(ready_id "$local_work/qualification.jsonl")
+  measure_devices "$test_box" "$started" Create || create_status=$?
+
+  boat exec "$test_box" -- bash -c '
+    set -e
+    directory="$HOME/disposabl-workspaces/boat-qualification"
+    mkdir -p "$directory"
+    cat /proc/sys/kernel/random/boot_id > "$directory/boot-id"
+    printf "workspace survives a cold resume\n" > "$directory/state"
+  ' >/dev/null
+  wait_stopped "$test_box"
+  # Boat may retain the VM for ten minutes after stop completes.
+  retained_until=$((SECONDS + 605))
+  echo "Waiting past Boat’s ten-minute retention window for $test_box"
+  while ((SECONDS < retained_until)); do sleep 5; done
+
+  started=$SECONDS
+  boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
+  # Convex starts the same launcher during workspace installation on resume.
+  boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
+  measure_devices "$test_box" "$started" Resume || resume_status=$?
+  boat exec --stream "$test_box" -- bash -c '
+    set -e
+    directory="$HOME/disposabl-workspaces/boat-qualification"
+    test "$(cat "$directory/state")" = "workspace survives a cold resume"
+    test "$(cat "$directory/boot-id")" != "$(cat /proc/sys/kernel/random/boot_id)"
+    echo "Workspace persisted and boot ID changed after cold resume"
+  '
+  ((create_status == 0 && resume_status == 0)) || return 1
+  if [[ -n "$environment" ]]; then
+    boat prompt "$test_box" --provider codex --model gpt-6.2-sol --ultrafast --new --json \
+      "Reply with BOAT_SNAPSHOT_OK and take no other action." > "$local_work/codex-smoke.jsonl"
+    jq -es '(map(select(.event == "text_delta") | .data.text) | join("") | test("^\\s*BOAT_SNAPSHOT_OK\\s*$")) and
+      any(.[]; .event == "done" and .data.status == "finished")' "$local_work/codex-smoke.jsonl" >/dev/null
+    echo "Codex Ultrafast completed a smoke prompt in $environment"
+  fi
+}
+
+require_private_snapshot_name() {
+  local shares
+  if shares=$(boat snapshot shares "$1" --json 2>&1); then
+    jq -e 'all(.shares[]; .status != "active")' <<<"$shares" >/dev/null || {
+      echo "Remove active share codes for $1 before replacing it" >&2
+      return 1
+    }
+  else
+    jq -e '.code == "not_found"' <<<"$shares" >/dev/null || { echo "$shares" >&2; return 1; }
+  fi
+}
+
+local_work=$(mktemp -d)
+builder=
+test_box=
+candidate=
+cleanup() {
+  local sandbox
+  test_box=${test_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/qualification.jsonl" 2>/dev/null || true)}
+  builder=${builder:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/builder.jsonl" 2>/dev/null || true)}
+  for sandbox in "$test_box" "$builder"; do
+    if [[ -n "$sandbox" ]]; then boat stop "$sandbox" >&2 || true; fi
+  done
+  if [[ -n "$candidate" ]]; then boat snapshot rm "$candidate" >&2 || true; fi
+  rm -rf -- "$local_work"
+}
+trap cleanup EXIT
+
+script_dir=$(cd "$(dirname "$0")" && pwd)
+cd "$script_dir"
+bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
+snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
+case "${1:-build}" in
+  build)
+    build_environment=disposabl-snapshot-build
+    runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
+    xcode_package="${XCODE_SYSTEM_RESOURCES_PKG:-$(xcode-select -p)/../Resources/Packages/XcodeSystemResources.pkg}"
+    printf '%s  %s\n' "$xcode_package_sha" "$xcode_package" | shasum -a 256 -c -
+    # Extract on the macOS runner so the package and its contents go straight to the private builder.
+    extractor_url="https://raw.githubusercontent.com/x86sim/x86sim/v$x86sim_version/tools"
+    mkdir "$local_work/applesim" "$local_work/devicetypes"
+    curl -fsSL --retry 3 "$extractor_url/applesim/extract-applesim.py" -o "$local_work/applesim/extract-applesim.py"
+    curl -fsSL --retry 3 "$extractor_url/devicetypes/extract-devicetypes.py" -o "$local_work/devicetypes/extract-devicetypes.py"
+    printf '%s  %s\n' "$applesim_extractor_sha" "$local_work/applesim/extract-applesim.py" \
+      "$devicetypes_extractor_sha" "$local_work/devicetypes/extract-devicetypes.py" | shasum -a 256 -c -
+    mkdir "$local_work/input"
+    python3 "$local_work/applesim/extract-applesim.py" "$xcode_package" --out "$local_work/input/applesim"
+    COPYFILE_DISABLE=1 tar -czf "$local_work/parts.tgz" -C "$local_work/input" applesim
+    if ! boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err"; then
+      boat env new "$build_environment" --safe-for-third-parties true >/dev/null
+      boat env info "$build_environment" --json >"$local_work/build-env.json"
+    fi
+    jq -e '.environment | .safeForThirdParties and
+      (.variables == 0 and (.secretFiles | length == 0) and (.selectedRepositories | length == 0)) and
+      .proxyAiCredentials == false and
+      (.effective | .passAgentsCredentials == false and .passGithub == false and .passSecrets == false and
+       .passSandboxCredentials == false)' "$local_work/build-env.json" >/dev/null
+    boat new --type large --environment "$build_environment" --ttl 10800 --name disposabl-devices-builder \
+      --file "/tmp/disposabl-boat-setup.sh=$script_dir/setup.sh" --json | tee "$local_work/builder.jsonl"
+    builder=$(ready_id "$local_work/builder.jsonl")
+    snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
+    boat scp "$local_work/parts.tgz" "$builder:/tmp/disposabl-applesim.tgz"
+    boat exec --timeout 5400 --stream "$builder" -- bash /tmp/disposabl-boat-setup.sh prepare /tmp/disposabl-applesim.tgz
+    boat exec "$builder" -- rm -f /tmp/disposabl-boat-setup.sh
+    wait_stopped "$builder"
+    snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
+    candidate="$snapshot_name-candidate-${builder#bx_}"
+    boat snapshot "$builder" "$candidate"
+    qualify "$candidate" "$runtime_environment"
+    require_private_snapshot_name "$snapshot_name"
+    boat snapshot "$builder" "$snapshot_name"
+    echo "Published private Boat snapshot $snapshot_name"
+    ;;
+  verify)
+    qualify "${2:-$snapshot_name}" "${3:-}"
+    ;;
+  *)
+    echo "Usage: bash setup.sh [build | verify [snapshot [environment]]]" >&2
+    exit 2
+    ;;
+esac
