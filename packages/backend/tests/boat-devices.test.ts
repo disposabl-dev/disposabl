@@ -128,6 +128,11 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
       writeFileSync(join(root, path), "test payload");
     }
     expect(check(false)).toBe(0);
+    rmSync(join(home, ".local/share/disposabl-device-image-v2-required"));
+    writeFileSync(join(home, ".local/share/disposabl-device-image-required"), "");
+    writeFileSync(join(root, "versions.txt"), "ios-input=headless\n");
+    expect(check(false)).toBe(0);
+    expect(check(true)).toBe(deviceImageMissingExit);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

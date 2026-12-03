@@ -456,7 +456,7 @@ wait_for_device_shell() {
       state=$(boat info "$test_box" --json | jq -r '.sandbox.state // empty') || state=
       case "$state" in
         ready|idle|running)
-          echo "$phase shell ready in $((SECONDS - started))s from Boat API"
+          echo "$phase Boat API ready in $((SECONDS - started))s from request"
           # The CLI separately waits for its own connection. Convex launches at API readiness.
           if jobs -pr | grep -Fxq -- "$launch_client"; then kill "$launch_client" 2>/dev/null || true; fi
           wait "$launch_client" 2>/dev/null || true
@@ -606,6 +606,7 @@ qualify() {
   wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
     --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
   boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
+  echo "Create device launcher confirmed in $((SECONDS - started))s from request"
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
   if [[ -n "$fixtures" ]]; then
@@ -642,6 +643,7 @@ qualify() {
   started=$SECONDS
   wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
   boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
+  echo "Resume device launcher confirmed in $((SECONDS - started))s from request"
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
   if [[ -n "$fixtures" ]]; then

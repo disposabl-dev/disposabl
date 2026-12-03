@@ -3,15 +3,21 @@ export const deviceImageMissingExit = 42;
 
 export function deviceImageCheck(fresh: boolean) {
   return `set -e
-marker="$HOME/.local/share/disposabl-device-image-required"
+marker="$HOME/.local/share/disposabl-device-image-v2-required"
+legacy_marker="$HOME/.local/share/disposabl-device-image-required"
 ${fresh ? 'mkdir -p "$HOME/.local/share"\ntouch "$marker"' : ''}
-if [[ -e "$marker" ]]; then
+if [[ -e "$marker" || -e "$legacy_marker" ]]; then
   root=/opt/disposabl-devices
   [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
-  grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
-    grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
-    [[ -f "$root/android/quick-boot" && -s "$root/runtime-parts/part-0000" &&
-      -s "$root/runtime-parts.py" && -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
+  if [[ -e "$marker" ]]; then
+    grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
+      grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
+      [[ -f "$root/android/quick-boot" ]] || exit ${deviceImageMissingExit}
+  fi
+  if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
+    [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" &&
+      -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
+  fi
 fi
 `;
 }
@@ -36,6 +42,7 @@ ANDROID_NAME=disposabl_android
 ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
 ANDROID_UNIT=disposabl-android-emulator
+ANDROID_BOOT_UNIT=disposabl-android-boot
 IOS_DEVICE=disposabl-duo
 IOS_BOOT_UNIT=disposabl-iphone-boot
 IOS_RUNTIME_UNIT=disposabl-iphone-runtime
@@ -249,6 +256,7 @@ android_start() {
 
 android_stop() {
   android_env
+  systemctl --user stop "$ANDROID_BOOT_UNIT" >/dev/null 2>&1 || true
   "$ANDROID_SDK/platform-tools/adb" -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
   systemctl --user stop "$ANDROID_UNIT" >/dev/null 2>&1 || true
   rm -f "$CACHE_ROOT/android/emulator.pid"
@@ -364,16 +372,23 @@ ios_stop() {
   bash "$AGENT_SIM_DIR/scripts/phone.sh" stop "$IOS_DEVICE" >/dev/null 2>&1 || true
 }
 
-ios_start_background() {
+submit_device_boot() (
+  local unit=$1 log=$2
+  shift 2
+  exec 8>"$CACHE_ROOT/$unit.submit.lock"
+  flock 8
   # The launch request can exit while snapshot files are still staging.
-  if systemctl --user is-active --quiet "$IOS_BOOT_UNIT"; then return 0; fi
-  systemd-run --user --quiet --collect --unit "$IOS_BOOT_UNIT" --service-type exec \\
-    --property "StandardOutput=append:$CACHE_ROOT/ios-boot.log" --property StandardError=inherit \\
+  if systemctl --user is-active --quiet "$unit"; then return 0; fi
+  systemd-run --user --quiet --collect --unit "$unit" --service-type exec \\
+    --property "StandardOutput=append:$log" --property StandardError=inherit "$@" 8>&-
+)
+
+ios_start_background() {
+  submit_device_boot "$IOS_BOOT_UNIT" "$CACHE_ROOT/ios-boot.log" \\
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
     --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" \\
-    --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start || \\
-    systemctl --user is-active --quiet "$IOS_BOOT_UNIT"
+    --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }
 
 cmd=\${1:-}
@@ -384,7 +399,8 @@ case "$cmd" in
     ;;
   start-bg)
     mkdir -p "$CACHE_ROOT"
-    [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] || nohup "$0" android start >"$CACHE_ROOT/android-boot.log" 2>&1 </dev/null &
+    [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] ||
+      submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" -- "$0" android start
     [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || ios_start_background
     ;;
   stop)
