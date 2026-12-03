@@ -55,6 +55,7 @@ ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
 ANDROID_UNIT=disposabl-android-emulator
 ANDROID_BOOT_UNIT=disposabl-android-boot
+ANDROID_ADB_UNIT=disposabl-android-adb
 IOS_DEVICE=disposabl-duo
 IOS_BOOT_UNIT=disposabl-iphone-boot
 IOS_RUNTIME_UNIT=disposabl-iphone-runtime
@@ -270,10 +271,14 @@ ios_mount_runtime() {
   fi
 }
 
+android_adb_listening() {
+  timeout 1 bash -c ': </dev/tcp/127.0.0.1/5037' 2>/dev/null
+}
+
 android_ready() {
   android_env
   local adb="$ANDROID_SDK/platform-tools/adb"
-  [[ -x "$adb" ]] &&
+  [[ -x "$adb" ]] && systemctl --user is-active --quiet "$ANDROID_ADB_UNIT" && android_adb_listening 9>&- &&
     [[ $(timeout 5 "$adb" 9>&- -s "$ANDROID_SERIAL" shell getprop sys.boot_completed 2>/dev/null | tr -d "\\r") == 1 ]] &&
     timeout 5 "$adb" 9>&- -s "$ANDROID_SERIAL" shell cmd package path android 2>/dev/null | grep -q "^package:"
 }
@@ -287,12 +292,21 @@ android_start() {
   (
     exec 9>"$state/start.lock"
     flock 9
+    if [[ ! -f "$ANDROID_USER_HOME/adbkey" && -f "$ANDROID_USER_BASE/adbkey" ]]; then
+      cp -a "$ANDROID_USER_BASE/." "$ANDROID_USER_HOME/"
+    fi
+    local adb="$ANDROID_SDK/platform-tools/adb"
+    if ! systemctl --user is-active --quiet "$ANDROID_ADB_UNIT"; then
+      # The boot unit exits after readiness, so keep its ADB server in a
+      # separate service. Replace a server started by an older launcher.
+      if android_adb_listening 9>&-; then "$adb" kill-server 9>&-; fi
+      systemd-run --user --quiet --collect --unit "$ANDROID_ADB_UNIT" --service-type exec \\
+        --property Restart=always --property RestartSec=1s \\
+        --setenv "ANDROID_USER_HOME=$ANDROID_USER_HOME" -- "$adb" nodaemon server 9>&-
+    fi
     if android_ready; then
       echo "$ANDROID_SERIAL ready"
       exit 0
-    fi
-    if [[ ! -f "$ANDROID_USER_HOME/adbkey" && -f "$ANDROID_USER_BASE/adbkey" ]]; then
-      cp -a "$ANDROID_USER_BASE/." "$ANDROID_USER_HOME/"
     fi
     if [[ "$ANDROID_AVD_HOME" != "$ANDROID_AVD_BASE" ]]; then
       mount_scratch_overlay "$ANDROID_AVD_BASE" "$state/avd-layer" "$ANDROID_AVD_HOME" || exit 1
@@ -302,7 +316,6 @@ android_start() {
         grep -Fxq "$path" "$ini" || exit 1
       fi
     fi
-    local adb="$ANDROID_SDK/platform-tools/adb"
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.
     # Keep the original flags for sandboxes provisioned from older images.
@@ -314,7 +327,6 @@ android_start() {
     current_boot=$(</proc/sys/kernel/random/boot_id)
     if [[ -z "\${pid:-}" || "\${boot_id:-}" != "$current_boot" ]] ||
       ! grep -aq 'qemu-system' "/proc/$pid/cmdline" 2>/dev/null; then
-      "$adb" start-server >/dev/null 2>&1 9>&- || true
       if ! systemctl --user is-active --quiet "$ANDROID_UNIT"; then
         : > "$state/emulator.log"
         systemd-run --user --quiet --collect --unit "$ANDROID_UNIT" --service-type exec \\
@@ -347,8 +359,11 @@ android_start() {
 android_stop() {
   android_env
   systemctl --user stop "$ANDROID_BOOT_UNIT" >/dev/null 2>&1 || true
-  "$ANDROID_SDK/platform-tools/adb" -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
+  if android_adb_listening; then
+    "$ANDROID_SDK/platform-tools/adb" -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
+  fi
   systemctl --user stop "$ANDROID_UNIT" >/dev/null 2>&1 || true
+  systemctl --user stop "$ANDROID_ADB_UNIT" >/dev/null 2>&1 || true
   rm -f "$CACHE_ROOT/android/emulator.pid"
 }
 
