@@ -192,10 +192,15 @@ ios_mount_runtime_parts() {
   if ((!server_running)); then
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
+    local -a nbd_filters=() nbd_log=()
+    if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
+      nbd_filters+=(--filter=log)
+      nbd_log+=("logfile=$layers/boot-reads.log")
+    fi
     systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\
       --property "StandardOutput=append:$layers/nbdkit.log" --property StandardError=inherit -- \\
-      /usr/bin/nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
-      dir="$DEVICES_ROOT/runtime-parts" 9>&- || return
+      /usr/bin/nbdkit -f -r -U "$socket" "\${nbd_filters[@]}" python "$DEVICES_ROOT/runtime-parts.py" \\
+      dir="$DEVICES_ROOT/runtime-parts" "\${nbd_log[@]}" 9>&- || return
     server_pid=$(systemctl --user show "$IOS_RUNTIME_UNIT" -p MainPID --value)
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
@@ -500,6 +505,7 @@ ios_start_background() {
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
     --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
+    --setenv "DISPOSABL_IOS_TRACE=\${DISPOSABL_IOS_TRACE:-0}" \\
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }
 

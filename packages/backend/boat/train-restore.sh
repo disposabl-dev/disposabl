@@ -34,7 +34,7 @@ for path in "${restore_files[@]}"; do
   head -c 1 -- "$path" >/dev/null &
   restore_jobs+=("$!")
 done
-DISPOSABL_IOS_WAIT_TIMEOUT=360 install_restore_launcher
+DISPOSABL_IOS_WAIT_TIMEOUT=360 DISPOSABL_IOS_TRACE=1 install_restore_launcher
 for job in "${restore_jobs[@]}"; do wait "$job"; done
 device="$HOME/.local/bin/disposabl-device"
 deadline=$((SECONDS + 420))
@@ -45,6 +45,7 @@ until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo
   fi
   sleep 1
 done
+summarize_ios_boot_reads "/var/tmp/disposabl-devices-$(id -u)/ios-runtime/boot-reads.log"
 "$device" stop
 
 # Launch Services stores absolute paths. The seed installed by the original

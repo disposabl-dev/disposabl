@@ -880,6 +880,9 @@ train_restore_order() {
     tail -n +2 "$local_work/start.sh"
     printf '\n)\n'
     printf 'android_runtime=%q\nruntime_build=%q\n' "$android_runtime" "$runtime_build"
+    printf 'summarize_ios_boot_reads() {\npython3 - "$1" <<'\''DISPOSABL_NBD_READS'\''\n'
+    cat "$script_dir/runtime-reads.py"
+    printf '\nDISPOSABL_NBD_READS\n}\n'
     tail -n +2 "$script_dir/train-restore.sh"
   } > "$local_work/train.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
