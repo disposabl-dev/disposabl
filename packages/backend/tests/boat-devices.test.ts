@@ -19,6 +19,7 @@ test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat 
     ["workspace Exact kit", bootstrapR2Kit(defaultR2BaseUrl)],
     ["pinned Exact kit", bootstrapR2Kit(defaultR2BaseUrl, "versions/common/20261202200047-bd165a5e53")],
     ["snapshot setup", readFileSync(join(import.meta.dir, "../boat/setup.sh"), "utf8")],
+    ["restore training", readFileSync(join(import.meta.dir, "../boat/train-restore.sh"), "utf8")],
     ["mobile qualification", readFileSync(join(import.meta.dir, "../boat/verify-mobile.sh"), "utf8")],
   ]) {
     const res = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
@@ -47,7 +48,7 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(bootstrapR2Kit(defaultR2BaseUrl)).toContain("$HOME/.boatignore");
   expect(boatSrc).toContain("deviceImageCheck(!reused)");
   expect(runSrc).toContain("disposabl-device status");
-  expect(runSrc).toContain("--prefetch-game-cache");
+  expect(runSrc).not.toContain("--prefetch-game-cache");
 });
 
 test("a workspace stopping during a new turn resumes the same sandbox and starts its devices", async () => {

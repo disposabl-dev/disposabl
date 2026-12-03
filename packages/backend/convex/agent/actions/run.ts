@@ -28,7 +28,6 @@ import { clearWorkspace, defaultR2BaseUrl, installWorkspace, skillsV5Dir } from 
 
 const state = internal.agent.internal;
 const connectionCheckDelay = 5_000;
-const gameCacheWarmupBudget = 40_000;
 type TurnRef = { userId: Id<"users">; messageId: string };
 type BoatEvent = SubqPollEvent;
 
@@ -170,7 +169,6 @@ export const processTurn = internalAction({
           ...(convexToken ? { CONVEX_ACCESS_TOKEN: convexToken } : {}),
           ...(githubAccess ? { GH_TOKEN: githubAccess.token, GITHUB_TOKEN: githubAccess.token } : {}),
         };
-        const sandboxStartedAt = Date.now();
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "starting" });
         sandboxId = await readySandbox(ctx, sandbox, origin, extraEnv);
         const hydrating = await sandboxHydrating(sandboxId);
@@ -206,9 +204,6 @@ export const processTurn = internalAction({
           })
           : await runPrompt(sandboxId, fullPrompt);
         await ctx.runMutation(state.update, { ...ref, prompt: { promptId: prompt.promptId, conversationId: prompt.conversationId }, delay: 0 });
-        if (Date.now() - sandboxStartedAt <= gameCacheWarmupBudget) {
-          await boat.spawn(ctx, { ...sandbox, command: 'nice -n 10 "$HOME/.local/bin/exact" --prefetch-game-cache' }).catch(() => {});
-        }
         return null;
       }
 

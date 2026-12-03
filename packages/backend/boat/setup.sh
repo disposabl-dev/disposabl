@@ -175,14 +175,30 @@ XML
 XML
 }
 
-pack_phone_seed() {
+pack_phone_seed() (
   local source=$1 archive=/opt/disposabl-devices/ios-device-seed.sqsh
-  sudo -n mksquashfs "$source" "$archive" -comp zstd -Xcompression-level 3 \
-    -b 131072 -processors "$(nproc)" -noappend -no-progress
-  sudo -n chown "$(id -u):$(id -g)" "$archive"
-  test -s "$archive"
-  sudo -n rm -rf -- "$source"
-}
+  local staged assets=data/private/var/MobileAsset/AssetsV2
+  staged=$(mktemp "$archive.XXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  # The training boot downloads offline Siri and Search models that the
+  # apps service profile does not use. Keep the rest of the device seed.
+  sudo -n mksquashfs "$source" "$staged" -comp zstd -Xcompression-level 3 \
+    -b 131072 -processors "$(nproc)" -noappend -no-progress -wildcards \
+    -e "$assets/com_apple_MobileAsset_UAF_Siri_Understanding*" \
+       "$assets/com_apple_MobileAsset_UAF_SearchQueryUnderstanding*" || return
+  sudo -n chown "$(id -u):$(id -g)" "$staged" || return
+  test -s "$staged" && mv -f -- "$staged" "$archive"
+)
+
+repack_phone_seed() (
+  local archive=$1 stage
+  stage=$(mktemp -d /var/tmp/disposabl-phone-seed.XXXXXX)
+  trap 'sudo -n umount "$stage/lower" 2>/dev/null || true; rm -rf -- "$stage"' EXIT
+  cp --reflink=auto -- "$archive" "$stage/seed.sqsh"
+  mkdir "$stage/lower"
+  sudo -n mount -t squashfs -o loop,ro "$stage/seed.sqsh" "$stage/lower"
+  pack_phone_seed "$stage/lower"
+)
 
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
@@ -201,7 +217,12 @@ pack_device_state() {
     "device-state-recipe-sha256=$DISPOSABL_RECIPE_SHA256" 'ios-runtime-state=ephemeral' >> "$root/versions.txt"
 
   if [[ -f "$root/ephemeral-device-state" ]]; then
-    if [[ -d "$root/ios-device-seed" ]]; then pack_phone_seed "$root/ios-device-seed"; fi
+    if [[ -d "$root/ios-device-seed" ]]; then
+      pack_phone_seed "$root/ios-device-seed"
+      sudo -n rm -rf -- "$root/ios-device-seed"
+    elif [[ -s "$root/ios-device-seed.sqsh" ]]; then
+      repack_phone_seed "$root/ios-device-seed.sqsh"
+    fi
     return
   fi
   darling_root=$(readlink -f /opt/x86sim/darling)
@@ -211,6 +232,7 @@ pack_device_state() {
   sudo -n rmdir -- "$darling_root"
   sudo -n ln -s "$scratch/ios-runtime/darling" "$darling_root"
   pack_phone_seed "$phone"
+  sudo -n rm -rf -- "$phone"
   ln -s "$scratch/iphone-duo/device" "$phone"
   if [[ -d "$root/agent-sim-home/installs" ]]; then
     rmdir -- "$root/agent-sim-home/installs"
