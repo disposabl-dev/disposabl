@@ -5,8 +5,10 @@ validate_training_image
 root=/opt/disposabl-devices
 avd=$root/android/avd/disposabl_android.avd
 sdk=$root/android/sdk
+android_memory="$avd/snapshots/default_boot/ram.bin"
+if [[ -s "$android_memory.zst" ]]; then android_memory+=.zst; fi
 restore_files=(
-  "$avd/snapshots/default_boot/ram.bin"
+  "$android_memory"
   "$sdk/system-images/$android_runtime/default/x86_64/system.img"
   "$root/darling.sqsh"
 )

@@ -307,6 +307,29 @@ android_ready() {
     timeout 5 "$adb" 9>&- -s "$ANDROID_SERIAL" shell cmd package path android 2>/dev/null | grep -q "^package:"
 }
 
+android_restore_quick_boot_memory() {
+  local state=$1 snapshot="$ANDROID_AVD_HOME/$ANDROID_NAME.avd/snapshots/default_boot"
+  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes
+  [[ -s "$snapshot/ram.bin.zst" ]] || return 0
+  if mountpoint -q "$memory"; then return 0; fi
+  bytes=$(<"$snapshot/ram-size.txt")
+  [[ "$bytes" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+  mkdir -p "$store"
+  if ! mountpoint -q "$store"; then
+    sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$store" || return
+  fi
+  if [[ ! -s "$store/ram.bin" ]]; then
+    if ! zstd -dq -c -- "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
+      [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
+      rm -f -- "$store/ram.bin.part"
+      return 1
+    fi
+    mv -f -- "$store/ram.bin.part" "$store/ram.bin" || return
+  fi
+  touch "$memory" || return
+  sudo -n mount --bind "$store/ram.bin" "$memory"
+}
+
 android_start() {
   android_env
   [[ -x "$ANDROID_SDK/emulator/emulator" ]] || { echo "Android emulator is not preinstalled in this sandbox." >&2; return 1; }
@@ -339,6 +362,7 @@ android_start() {
         sed -i "s#^path=.*#$path#" "$ini" || exit 1
         grep -Fxq "$path" "$ini" || exit 1
       fi
+      android_restore_quick_boot_memory "$state" || exit 1
     fi
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.

@@ -225,11 +225,27 @@ pack_toolchain() {
   if [[ -d "$root/runtime-parts" ]]; then install_runtime_reader "$root/runtime-parts.py"; fi
 }
 
+pack_android_quick_boot_memory() (
+  local snapshot=/opt/disposabl-devices/android/avd/disposabl_android.avd/snapshots/default_boot
+  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" staged bytes
+  if [[ ! -s "$memory" && -s "$archive" ]]; then return 0; fi
+  bytes=$(stat -c %s "$memory")
+  staged=$(mktemp "$snapshot/ram.bin.zst.XXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  zstd -T2 -1 -q -c -- "$memory" > "$staged"
+  zstd -tq -- "$staged"
+  printf '%s\n' "$bytes" > "$snapshot/ram-size.txt"
+  mv -f -- "$staged" "$archive"
+  rm -f -- "$memory"
+  printf 'Packed Android Quick Boot memory from %s to %s bytes\n' "$bytes" "$(stat -c %s "$archive")"
+)
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
   local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_target runtime_root darling_root
   patch_phone_script
+  pack_android_quick_boot_memory
   sudo -n rm -rf -- "$ios_data/x86sim/var/run-a64-device"
   runtime_target=$(readlink "$runtime/RuntimeRoot")
   [[ "$runtime_target" == extracted/*.simruntime/Contents/Resources/RuntimeRoot ]]
@@ -642,6 +658,10 @@ measure_devices() {
     echo BOAT_DEVICES_READY
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
+    if [[ -s "$root/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin.zst" ]]; then
+      memory="/var/tmp/disposabl-devices-$(id -u)/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin"
+      test "$(findmnt -nr -o FSTYPE -M "$memory")" = tmpfs
+    fi
     cat "$root/versions.txt"
     grep -Fx "ios-input=touch" "$root/versions.txt"
     device_data="$3/x86sim/var/device-a64-disposabl-duo"
