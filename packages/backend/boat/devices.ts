@@ -257,6 +257,11 @@ case "$cmd" in
       stop) ios_stop ;;
       status) ios_env; exec bash "$AGENT_SIM_DIR/scripts/phone.sh" status "$IOS_DEVICE" ;;
       ready) ios_ready ;;
+      aot-status)
+        ios_env
+        exec "$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun" aot --device \\
+          "$X86SIM_DATA/var/device-a64-$IOS_DEVICE" status --json
+        ;;
       sim)
         ios_env
         exec "$AGENT_SIM_DIR/bin/agent-sim" --device "$IOS_DEVICE" "$@"

@@ -90,7 +90,8 @@ pack() {
   rm -rf /opt/disposabl-devices/agent-sim-home/src /opt/disposabl-devices/agent-sim-home/build
   rm -rf -- "$AGENT_SIM_HOME/x86sim-$x86sim_version/usr/share/x86sim/darling"
   rm -rf -- "$X86SIM_DATA/app/$x86sim_version/darling"
-  rm -rf /var/tmp/disposabl-ios-build-xdg /tmp/android-cold.log
+  sudo -n rm -rf -- /var/tmp/disposabl-ios-build-xdg
+  rm -f -- /tmp/android-cold.log
 
   runtime_dirs=("$X86SIM_DATA"/runtimes/*-"$runtime_build"-arm64)
   [[ ${#runtime_dirs[@]} == 1 && -d ${runtime_dirs[0]}/RuntimeRoot ]]
@@ -295,7 +296,7 @@ ready_id() {
 
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
-  echo "$phase shell ready in $(($(date +%s) - started))s"
+  echo "$phase shell ready in $((SECONDS - started))s"
   if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
     set -euo pipefail
     device="$HOME/.local/bin/disposabl-device"
@@ -316,35 +317,42 @@ measure_devices() {
       fi
       if [[ -z $android || -z $ios ]]; then sleep 1; fi
     done
-    grep -E "Successfully loaded snapshot|Boot completed in" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log || true
-    echo "both_ready_at=$(date +%s)"
+    echo BOAT_DEVICES_READY
+    grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
-    if [[ -r "$root/versions.txt" ]]; then
-      grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
-      image=$(find "$root/x86sim-seed/jc-$2" -maxdepth 1 -name "*.aot" -type f -size +0c -print -quit)
-      test -n "$image"
-      device_data=$root/x86sim-data/x86sim/var/device-a64-disposabl-duo
-      test "$(cat "$device_data/model")" = "$1"
-      [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
-      cat "$root/versions.txt"
-      xtool --version
-    fi
-  ' boat-device-qualification "$ios_model" "$runtime_build" | tee "$local_work/$phase.jsonl"; then
-    echo "$phase device readiness check failed" >&2
+    cat "$root/versions.txt"
+    device_data=$root/x86sim-data/x86sim/var/device-a64-disposabl-duo
+    test "$(cat "$device_data/model")" = "$1"
+    [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
+    status=$("$device" iphone-duo aot-status)
+    image=$(jq -er .image <<<"$status")
+    [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
+    jq -e ".image_present and (.translator_mismatch == null)" <<<"$status" >/dev/null
+    seed="$root/x86sim-seed/jc-$2/$image"
+    cache="/var/tmp/disposabl-devices-$(id -u)/xdg-cache/x86sim/jc-$2/$image"
+    test -s "$seed"
+    test "$(readlink -f "$cache")" = "$seed"
+    xtool --version
+  ' boat-device-qualification "$ios_model" "$runtime_build" | tee "$local_work/$phase.jsonl" |
+    while IFS= read -r frame; do
+      if [[ "$frame" == *'BOAT_DEVICES_READY'* && ! -e "$local_work/$phase.ready" ]]; then
+        printf '%s\n' "$((SECONDS - started))" > "$local_work/$phase.ready"
+      fi
+      printf '%s\n' "$frame"
+    done; then
+    echo "$phase device qualification failed" >&2
     return 1
   fi
-  measured=$(jq -ers 'map(select(.type == "stdout") | .data) | join("") |
-    capture("both_ready_at=(?<epoch>[0-9]+)").epoch | tonumber' "$local_work/$phase.jsonl")
-  ready=$((measured - started))
+  read -r ready < "$local_work/$phase.ready"
   echo "$phase both devices verified in ${ready}s"
-  ((ready >= 0 && ready < 60))
+  ((ready < 60))
 }
 
 qualify() {
   local source=$1 environment=${2:-} started create_status=0 resume_status=0 retained_until
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
-  started=$(date +%s)
+  started=$SECONDS
   boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
@@ -363,7 +371,7 @@ qualify() {
   echo "Waiting past Boat’s ten-minute retention window for $test_box"
   while ((SECONDS < retained_until)); do sleep 5; done
 
-  started=$(date +%s)
+  started=$SECONDS
   boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
   # Convex starts the same launcher during workspace installation on resume.
   boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
