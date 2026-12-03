@@ -233,7 +233,9 @@ prepare_boat_bake_tools() (
   . "$HOME/.local/share/exact-r2-kit/env.sh"
   cd "$kit/sdk"
   export CARGO_TARGET_DIR="$work/exact-host-tools" CARGO_BUILD_BUILD_DIR="$work/exact-host-tools"
-  unset EXACT_REPACK_NO_RUST
+  # The published repack kit can include a compiler without its native headers.
+  # Let Exact verify or repopulate its pinned host bundle in the kit's Cargo cache.
+  unset EXACT_REPACK_NO_RUST HERMES_LEAN_SYS_DIR HERMES_LEAN_SYS_DIR_x86_64_unknown_linux_gnu
   cargo build --locked --release -p exact-bake -p exact-js-bake --bins
   install -m 0755 "$CARGO_TARGET_DIR/release/"{exact-bake,exact-js-bake} "$kit/tools/"
 )
