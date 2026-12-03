@@ -233,7 +233,9 @@ prepare_boat_bake_tools() (
   . "$HOME/.local/share/exact-r2-kit/env.sh"
   cd "$kit/sdk"
   export CARGO_TARGET_DIR="$work/exact-host-tools" CARGO_BUILD_BUILD_DIR="$work/exact-host-tools"
-  unset EXACT_REPACK_NO_RUST
+  # The published repack kit can include a compiler without its native headers.
+  # Let Exact verify or repopulate its pinned host bundle in the kit's Cargo cache.
+  unset EXACT_REPACK_NO_RUST HERMES_LEAN_SYS_DIR HERMES_LEAN_SYS_DIR_x86_64_unknown_linux_gnu
   cargo build --locked --release -p exact-bake -p exact-js-bake --bins
   install -m 0755 "$CARGO_TARGET_DIR/release/"{exact-bake,exact-js-bake} "$kit/tools/"
 )
@@ -729,6 +731,8 @@ measure_devices() {
       fi
       test ! -e "$scratch/android/avd/.qualification-device-state"
       test ! -e "$device_data/data/.qualification-device-state"
+      test ! -e "$scratch/android/avd-layer/.qualification-device-state"
+      test ! -e "$scratch/iphone-duo/device-layer/.qualification-device-state"
       if grep -Fqx 'ios-runtime-state=ephemeral' "$root/versions.txt"; then
         test -s "$scratch/iphone-duo/runtime-state/launchd.log"
         test ! -d "$3/x86sim/var/run-a64-device"
@@ -836,7 +840,7 @@ verify_resumed_workspace() {
 }
 
 qualify() {
-  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until workspace_probe toolchain_probe
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started toolchain_probe
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
@@ -873,21 +877,31 @@ qualify() {
     sha256sum app.txt settings.txt assets/untracked.bin > .git/qualification-files
     if [[ -f /opt/disposabl-devices/ephemeral-device-state ]]; then
       scratch="/var/tmp/disposabl-devices-$(id -u)"
-      touch "$scratch/android/avd/.qualification-device-state" \
-        "$scratch/iphone-duo/device/data/.qualification-device-state"
+      for layer in "$scratch/android/avd-layer" "$scratch/iphone-duo/device-layer"; do
+        if [[ -d "$layer" ]]; then touch "$layer/.qualification-device-state"; fi
+      done
     fi
     echo "Created the workspace and device state used to verify cold resume"
   '
   stop_started=$SECONDS
   wait_stopped "$test_box"
   echo "Workspace stop snapshot completed in $((SECONDS - stop_started))s from stop request"
+  qualify_released_resume "$environment" "$fixtures" || resume_status=$?
+  ((create_status == 0 && resume_status == 0)) || return 1
+  verify_agent_credential "$environment"
+}
+
+qualify_released_resume() {
+  local environment=$1 fixtures=$2 retention_wait=${3:-605} retained_until started workspace_probe toolchain_probe resume_status=0
+  local -a env_args=(--no-env)
+  if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   # Boat may retain the VM for ten minutes after stop completes.
-  retained_until=$((SECONDS + 605))
+  retained_until=$((SECONDS + retention_wait))
   echo "Waiting past Boat’s ten-minute retention window for $test_box"
   while ((SECONDS < retained_until)); do sleep 5; done
 
   started=$SECONDS
-  wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --no-wait --json
+  wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --no-wait --json || return
   verify_resumed_workspace "$test_box" "$started" &
   workspace_probe=$!
   if ! launch_qualification_devices Resume "$started" "$local_work/check-resume.sh"; then
@@ -902,12 +916,16 @@ qualify() {
   if [[ -n "$fixtures" ]]; then
     verify_mobile_fixtures "$test_box" Resume "$fixtures" "$started" || resume_status=1
   fi
-  ((create_status == 0 && resume_status == 0)) || return 1
+  ((resume_status == 0))
+}
+
+verify_agent_credential() {
+  local environment=$1
   if [[ -n "$environment" ]]; then
     boat prompt "$test_box" --provider codex --model gpt-6.2-sol --ultrafast --new --json \
-      "Reply with BOAT_SNAPSHOT_OK and take no other action." > "$local_work/codex-smoke.jsonl"
+      "Reply with BOAT_SNAPSHOT_OK and take no other action." > "$local_work/codex-smoke.jsonl" || return
     jq -es '(map(select(.event == "text_delta") | .data.text) | join("") | test("^\\s*BOAT_SNAPSHOT_OK\\s*$")) and
-      any(.[]; .event == "done" and .data.status == "finished")' "$local_work/codex-smoke.jsonl" >/dev/null
+      any(.[]; .event == "done" and .data.status == "finished")' "$local_work/codex-smoke.jsonl" >/dev/null || return
     echo "Codex Ultrafast completed a smoke prompt in $environment"
   fi
 }
@@ -1162,6 +1180,19 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
+  verify-resume)
+    stopped_box=${2:?Specify a stopped Boat qualification sandbox}
+    runtime_environment=${3:-}
+    retention_wait=$(boat info "$stopped_box" --json | jq -er --arg environment "$runtime_environment" '
+      .sandbox | select(.name == "disposabl-devices-qualification" and .access == "owner" and
+        .state == "stopped" and .stop.status == "completed" and .snapshotAvailable == true and
+        ($environment == "" or .environment == $environment)) | .stop.endedAt |
+      sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601 | (605 + . - now | ceil) | [., 0] | max
+    ')
+    test_box=$stopped_box
+    qualify_released_resume "$runtime_environment" "${4:-}" "$retention_wait"
+    verify_agent_credential "$runtime_environment"
+    ;;
   bake-device-state|bake-toolchain)
     source=${2:-}
     [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
@@ -1218,7 +1249,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | verify-resume sandbox [environment [fixture-directory]] | train candidate]" >&2
     exit 2
     ;;
 esac
