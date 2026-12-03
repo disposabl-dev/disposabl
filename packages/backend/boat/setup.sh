@@ -576,7 +576,7 @@ cd "$script_dir"
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 case "${1:-build}" in
-  build)
+  build|bake)
     build_environment=disposabl-snapshot-build
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
     recipe_commit=$(git rev-parse HEAD)
@@ -624,6 +624,11 @@ case "${1:-build}" in
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$snapshot_name-candidate-${builder#bx_}"
     boat snapshot "$builder" "$candidate"
+    if [[ ${1:-build} == bake ]]; then
+      echo "Private benchmark snapshot: $candidate"
+      candidate=
+      exit 0
+    fi
     qualify "$candidate" "$runtime_environment"
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     jq -e --arg ref "$exact_ref" --arg prefix "$exact_prefix" '.ref == $ref and .prefix == $prefix' <<<"$common_pointer" >/dev/null || {
@@ -638,7 +643,7 @@ case "${1:-build}" in
     qualify "${2:-$snapshot_name}" "${3:-}"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | verify [snapshot [environment]]]" >&2
+    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment]]]" >&2
     exit 2
     ;;
 esac
