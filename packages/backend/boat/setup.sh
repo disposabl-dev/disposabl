@@ -664,7 +664,7 @@ verify_mobile_fixtures() {
 }
 
 qualify() {
-  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 retained_until
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
@@ -703,7 +703,9 @@ qualify() {
         "$scratch/iphone-duo/device/data/.qualification-device-state"
     fi
   ' >/dev/null
+  stop_started=$SECONDS
   wait_stopped "$test_box"
+  echo "Workspace stop snapshot completed in $((SECONDS - stop_started))s from stop request"
   # Boat may retain the VM for ten minutes after stop completes.
   retained_until=$((SECONDS + 605))
   echo "Waiting past Boat’s ten-minute retention window for $test_box"
