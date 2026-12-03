@@ -43,6 +43,14 @@ The generator prints the GitHub connection link first and the Convex link next. 
 
 Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user. Set `BOAT_AGENT_SNAPSHOT` to a clean tools image if desired. `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
 
+
+The shared cache refresh in `disposabl-dev/create-disposabl-app` builds separate clean Android and iPhone Duo bundles. A Boat workspace downloads them in the background into `~/.cache/disposabl-devices`. They contain no user apps or device data. Start a device only when you need to test, using the same workspace VM:
+
+- `disposabl-device android start` starts the Android emulator. Use `disposabl-device android adb install <apk>` to install a test build.
+- `disposabl-device iphone-duo start` starts the Duo. Use `disposabl-device iphone-duo sim install <simulator-app>` to install a test build.
+
+Initial device setup downloads the platform runtimes directly from Google and Apple. iPhone Duo also initializes and pretranslates the runtime on first use. Keep the sandbox alive while installing or interacting with an app. Cold starts create fresh device data, and retained VMs can reuse their running devices.
+
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 
 Disposabl sets the service origin on Boat create and resume. Before each agent turn it rotates a 30-day session in memory and verifies `disposabl login status`. Provider and app operations require an active turn. Git and `gh` obtain a GitHub App token for the linked repository with Contents, Pull requests, and Workflows write access and Actions read access. The agent follows the app-building skill, publishes to `main` by default, and uses a worktree and pull request when asked for a preview.

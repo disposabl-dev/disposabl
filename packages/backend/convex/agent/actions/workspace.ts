@@ -1,6 +1,7 @@
 import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
-import { BoatError, command, writeFile } from "./boat";
+import { BoatError, boat, command, writeFile } from "./boat";
+import { deviceLauncher } from "./devices";
 import { SKILLS_V5 } from "./skillsV5";
 import { DEFAULT_SUBQ_BASE_URL, subqRunnerScript } from "./subq";
 
@@ -34,6 +35,8 @@ if [ -f /tmp/disposabl-subq.json ]; then
 fi
 install -m 700 /tmp/disposabl-workspace.mjs "$HOME/.local/lib/disposabl/workspace.mjs"
 rm -f /tmp/disposabl-workspace.mjs
+install -m 755 /tmp/disposabl-device "$HOME/.local/bin/disposabl-device"
+rm -f /tmp/disposabl-device
 if [ -f /tmp/disposabl-subq-runner.mjs ]; then
   install -m 700 /tmp/disposabl-subq-runner.mjs "$HOME/.local/lib/disposabl/subq-runner.mjs"
   rm -f /tmp/disposabl-subq-runner.mjs
@@ -329,6 +332,7 @@ export async function installWorkspace(
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
     writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
+    writeFile(ctx, ref, "/tmp/disposabl-device", deviceLauncher(r2BaseUrl)),
   ];
   if (credentials?.installSkills !== false) {
     writes.push(writeFile(ctx, ref, "/tmp/disposabl-skills-v5.json", JSON.stringify(SKILLS_V5)));
@@ -347,6 +351,12 @@ export async function installWorkspace(
   }
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
+  await boat.spawn(ctx, { ...ref, command: `
+    "$HOME/.local/bin/disposabl-device" android cache & android=$!
+    "$HOME/.local/bin/disposabl-device" iphone-duo cache & duo=$!
+    wait "$android"; android_status=$?
+    wait "$duo" && exit "$android_status"
+  ` }).catch(() => {});
   await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 180);
   try {
     await command(ctx, ref, `set -eu
