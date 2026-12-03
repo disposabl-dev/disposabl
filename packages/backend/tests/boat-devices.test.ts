@@ -1,6 +1,7 @@
 import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DEFAULT_DEVICE_SNAPSHOT, deviceLauncher, deviceSetupScript } from "../boat/devices";
 import { bootstrapR2Kit, defaultR2BaseUrl } from "../boat/exact";
@@ -76,5 +77,25 @@ test("a workspace stopping during a new turn resumes the same sandbox and starts
     else process.env.BOAT_AGENT_ENVIRONMENT = previousEnvironment;
     if (previousKey === undefined) delete process.env.SUBQ_API_KEY;
     else process.env.SUBQ_API_KEY = previousKey;
+  }
+});
+
+test("Exact runs from the baked kit after Boat discards the workspace cache", () => {
+  const home = mkdtempSync(join(tmpdir(), "boat-exact-"));
+  const kit = join(home, ".local/share/disposabl-exact-kit");
+  try {
+    mkdirSync(join(kit, "sdk/scripts"), { recursive: true });
+    for (const marker of [".common-ready", ".web-tools-ready"]) writeFileSync(join(kit, marker), "");
+    writeFileSync(join(kit, "EXACT_REF"), "b".repeat(40));
+    writeFileSync(join(kit, "sdk/scripts/exact.mjs"), 'console.log("Exact from the snapshot")');
+    const env = { ...process.env, HOME: home };
+    const bootstrap = spawnSync("bash", ["-s"], { input: bootstrapR2Kit(defaultR2BaseUrl), encoding: "utf8", env });
+    expect(bootstrap.status, bootstrap.stderr).toBe(0);
+    rmSync(join(home, ".cache"), { recursive: true });
+    const exact = spawnSync(join(home, ".local/bin/exact"), ["--help"], { encoding: "utf8", env });
+    expect(exact.status, exact.stderr).toBe(0);
+    expect(exact.stdout.trim()).toBe("Exact from the snapshot");
+  } finally {
+    rmSync(home, { recursive: true });
   }
 });
