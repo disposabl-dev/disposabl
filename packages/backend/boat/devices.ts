@@ -371,7 +371,7 @@ android_restore_quick_boot_memory() {
     sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$store" || return
   fi
   if [[ ! -s "$store/ram.bin" ]]; then
-    if ! zstd -dq -c -- "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
+    if ! zstd -dq -c < "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
       [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
       rm -f -- "$store/ram.bin.part"
       return 1
