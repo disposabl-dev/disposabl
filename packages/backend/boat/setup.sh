@@ -173,18 +173,22 @@ pack_phone_seed() {
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
-  local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_root darling_root
-  if [[ -f "$root/ephemeral-device-state" && -d "$root/ios-device-seed" ]]; then
-    pack_phone_seed "$root/ios-device-seed"
+  local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_target runtime_root darling_root
+  runtime_target=$(readlink "$runtime/RuntimeRoot")
+  [[ "$runtime_target" == extracted/*.simruntime/Contents/Resources/RuntimeRoot ]]
+  runtime_root="$runtime/$runtime_target"
+  install -m 0644 "${runtime_root%/Resources/RuntimeRoot}/Info.plist" "$root/ios-runtime-info.plist"
+  if [[ ! -L "$runtime_root" ]]; then rmdir -- "$runtime_root"; fi
+  ln -sfn -- "$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot" "$runtime_root"
+
+  if [[ -f "$root/ephemeral-device-state" ]]; then
+    if [[ -d "$root/ios-device-seed" ]]; then pack_phone_seed "$root/ios-device-seed"; fi
     return
   fi
-  runtime_root=$(readlink -f "$runtime/RuntimeRoot")
   darling_root=$(readlink -f /opt/x86sim/darling)
-  [[ "$runtime_root" == "$runtime/"* && "$darling_root" == /opt/x86sim/darling-* ]]
+  [[ "$darling_root" == /opt/x86sim/darling-* ]]
   [[ -d "$phone" && ! -L "$phone" && ! -e "$root/ios-device-seed" ]]
 
-  rmdir -- "$runtime_root"
-  ln -s "$scratch/ios-runtime/root" "$runtime_root"
   sudo -n rmdir -- "$darling_root"
   sudo -n ln -s "$scratch/ios-runtime/darling" "$darling_root"
   pack_phone_seed "$phone"
@@ -602,11 +606,16 @@ measure_devices() {
       test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-stage/seed")" = squashfs
     fi
     if [[ -f "$root/ephemeral-device-state" ]]; then
+      runtime_root="$scratch/ios-runtime/root"
+      if [[ -s "$root/ios-runtime-info.plist" ]]; then
+        runtime_root="$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot"
+        cmp "$root/ios-runtime-info.plist" "${runtime_root%/Resources/RuntimeRoot}/Info.plist"
+      fi
       test "$(findmnt -nr -o FSTYPE -M "$scratch/android/avd")" = overlay
       test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device")" = overlay
-      test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-runtime/root")" = overlay
+      test "$(findmnt -nr -o FSTYPE -M "$runtime_root")" = overlay
       test "$(readlink "$device_data")" = "$scratch/iphone-duo/device"
-      test "$(readlink -f "$3/x86sim/runtimes/$(<"$root/runtime-name.txt")/RuntimeRoot")" = "$scratch/ios-runtime/root"
+      test "$(readlink -f "$3/x86sim/runtimes/$(<"$root/runtime-name.txt")/RuntimeRoot")" = "$runtime_root"
       test "$(readlink -f /opt/x86sim/darling)" = "$scratch/ios-runtime/darling"
       if [[ -s "$root/ios-device-seed.sqsh" ]]; then
         test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device-layer/lower")" = squashfs

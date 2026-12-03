@@ -149,7 +149,7 @@ ios_stage_assets() {
   X86SIM_SEED="$stage/seed"
   if [[ -s "$stage/seed.sqsh" ]] && ! mountpoint -q "$X86SIM_SEED"; then
     mkdir -p "$X86SIM_SEED" || return
-    sudo -n mount -t squashfs -o loop,ro "$stage/seed.sqsh" "$X86SIM_SEED" || return
+    sudo -n mount -t squashfs -o loop,ro,threads=4 "$stage/seed.sqsh" "$X86SIM_SEED" || return
   fi
   ios_env
 }
@@ -172,7 +172,7 @@ ios_mount_runtime_parts() {
       return 1
     fi
     if ((server_ready)); then
-      sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
+      sudo -n mount -t squashfs -o ro,threads=4 "$block" "$layers/lower"
       return
     fi
     sudo -n nbd-client -d "$block" || return
@@ -196,7 +196,7 @@ ios_mount_runtime_parts() {
   done
   sudo -n nbd-client -unix "$socket" "$block" -timeout 90 || return
   cat /sys/block/nbd0/pid > "$owner_file" || return
-  sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
+  sudo -n mount -t squashfs -o ro,threads=4 "$block" "$layers/lower"
 }
 
 ios_mount_darling() {
@@ -218,7 +218,7 @@ ios_mount_device() {
     lower="$state/device-layer/lower"
     mkdir -p "$lower" || return
     if ! mountpoint -q "$lower"; then
-      sudo -n mount -t squashfs -o loop,ro "$archive" "$lower" || return
+      sudo -n mount -t squashfs -o loop,ro,threads=4 "$archive" "$lower" || return
     fi
   fi
   mount_scratch_overlay "$lower" "$state/device-layer" "$state/device"
@@ -229,7 +229,15 @@ ios_mount_runtime() {
   rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
   if [[ -n "$rt_name" && ( -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ) ]]; then
     local rr layers="$CACHE_ROOT/ios-runtime"
-    if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+    if [[ -s "$DEVICES_ROOT/ios-runtime-info.plist" ]]; then
+      # dyld_sim expects the resolved RuntimeRoot to sit inside a .simruntime bundle.
+      local contents="$layers/iOS.simruntime/Contents"
+      mkdir -p "$contents/Resources" || return
+      if [[ ! -f "$contents/Info.plist" ]]; then
+        install -m 0644 "$DEVICES_ROOT/ios-runtime-info.plist" "$contents/Info.plist" || return
+      fi
+      rr="$contents/Resources/RuntimeRoot"
+    elif [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
       rr="$layers/root"
     else
       rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot") || return
@@ -406,12 +414,13 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
+    local started=$SECONDS
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0
       ios_mount_runtime &
       runtime_pid=$!
       ios_stage_assets || failed=1
-      wait "$runtime_pid" || failed=1
+      wait "$runtime_pid" || { echo "Could not mount the iPhone runtime." >&2; failed=1; }
       ((failed == 0)) && ios_mount_darling || exit 1
     elif [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
       ios_stage_assets && ios_mount_runtime && ios_mount_darling || exit 1
@@ -427,11 +436,13 @@ ios_start() {
     if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
       ios_mount_device "$state" || exit 1
     fi
+    printf 'iPhone runtime and device storage mounted in %ss\\n' "$((SECONDS - started))"
     ios_seed_caches
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
     TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
+    printf 'iPhone home and input ready in %ss\\n' "$((SECONDS - started))"
     ios_wait_app_service "$state"
   )
 }
