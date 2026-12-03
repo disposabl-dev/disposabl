@@ -95,6 +95,10 @@ ios_env() {
     export A64_DPREFIX="/var/tmp/disposabl-ios-$(id -u)"
   fi
   export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
+  # x86Sim 0.8.1 can use the AOT image for SpringBoard and apps with accessibility enabled.
+  if [[ "$X86SIM_VERSION" == 0.8.1 ]]; then
+    export AGENT_SIM_JIT_LIVE="\${AGENT_SIM_JIT_LIVE:-0}"
+  fi
   if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
     export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"
   fi
