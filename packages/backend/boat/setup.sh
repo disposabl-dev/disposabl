@@ -464,43 +464,6 @@ if [[ ${1:-} == pack-device-state ]]; then
   exit 0
 fi
 
-if [[ ${1:-} == train-restore ]]; then
-  root=/opt/disposabl-devices
-  avd=$root/android/avd/disposabl_android.avd
-  sdk=$root/android/sdk
-  restore_files=(
-    "$avd/snapshots/default_boot/ram.bin"
-    "$sdk/system-images/$android_runtime/default/x86_64/system.img"
-    "$root/darling.sqsh"
-  )
-  if [[ -s "$root/seed.sqsh" ]]; then
-    restore_files+=("$root/seed.sqsh")
-  else
-    restore_files+=("$root"/x86sim-seed/jc-"$runtime_build"/*.aot)
-  fi
-  if [[ -s "$root/ios-device-seed.sqsh" ]]; then
-    restore_files+=("$root/ios-device-seed.sqsh")
-  fi
-  if [[ -d "$root/runtime-parts" ]]; then
-    parts=("$root"/runtime-parts/part-*)
-    restore_files+=("${parts[0]}" "${parts[${#parts[@]} - 1]}")
-  else
-    restore_files+=("$root/runtime.sqsh")
-  fi
-  for path in "${restore_files[@]}"; do test -s "$path"; done
-  printf '__system__%s\n' "${restore_files[@]}" > /tmp/disposabl-restore-training.paths
-
-  # Boat learns which files are opened first while a snapshot is restoring.
-  # Request the boot payloads concurrently and leave the device state untouched.
-  restore_jobs=()
-  for path in "${restore_files[@]}"; do
-    head -c 1 -- "$path" >/dev/null &
-    restore_jobs+=("$!")
-  done
-  for job in "${restore_jobs[@]}"; do wait "$job"; done
-  exit 0
-fi
-
 snapshot_metadata() {
   local source
   source=$(boat info "$1" --json)
@@ -866,8 +829,11 @@ train_restore_order() {
   local source=$1 deadline status
   {
     printf '#!/usr/bin/env bash\n'
-    printf 'if [[ $# == 0 ]]; then set -- train-restore; fi\n'
-    tail -n +2 "$script_dir/setup.sh"
+    printf 'install_restore_launcher() (\n'
+    tail -n +2 "$local_work/start.sh"
+    printf '\n)\n'
+    printf 'android_runtime=%q\nruntime_build=%q\n' "$android_runtime" "$runtime_build"
+    tail -n +2 "$script_dir/train-restore.sh"
   } > "$local_work/train.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
   boat new --type large --environment "$build_environment" --ttl 900 --name disposabl-devices-restore-training \
