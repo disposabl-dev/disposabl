@@ -592,7 +592,13 @@ toolchain_start() {
     if ! mountpoint -q "$layers/lower"; then
       # A packed toolchain can be mounted directly after Boat restores it.
       # Avoid a second copy on the same disk that is serving the simulators.
-      sudo -n mount -t squashfs -o loop,ro,threads=4 "$archive" "$layers/lower"
+      if ! sudo -n mount -t squashfs -o loop,ro,threads=4 "$archive" "$layers/lower"; then
+        if [[ ! -s "$layers/source.sqsh" ]]; then
+          cp --reflink=auto -- "$archive" "$layers/source.sqsh.part"
+          mv -f -- "$layers/source.sqsh.part" "$layers/source.sqsh"
+        fi
+        sudo -n mount -t squashfs -o loop,ro,threads=4 "$layers/source.sqsh" "$layers/lower"
+      fi
     fi
     if [[ "$component" == exact ]]; then
       mount_scratch_overlay "$layers/lower" "$layers" "$target"
@@ -611,7 +617,9 @@ case "$cmd" in
   start-bg)
     mkdir -p "$CACHE_ROOT"
     [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] ||
-      submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" -- "$0" android start
+      submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" \\
+        --property Restart=on-failure --property RestartSec=1s \\
+        --property StartLimitIntervalSec=5min --property StartLimitBurst=2 -- "$0" android start
     [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || ios_start_background
     [[ ! -s "$DEVICES_ROOT/exact-kit.sqsh" ]] ||
       submit_device_boot disposabl-exact-kit "$CACHE_ROOT/exact-kit-boot.log" -- "$0" toolchain exact

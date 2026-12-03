@@ -613,13 +613,18 @@ wait_for_device_shell() {
 }
 
 launch_qualification_devices() {
-  local phase=$1 started=$2 check=$3
+  local phase=$1 started=$2 check=$3 attempt
   local log="$local_work/$phase-launch.jsonl"
-  if ! boat exec --stream --json "$test_box" -- bash -c "$(cat "$check" "$local_work/start.sh")" >"$log" 2>&1; then
-    cat "$log" >&2
-    return 1
-  fi
-  echo "$phase device launcher confirmed in $((SECONDS - started))s from request"
+  for attempt in 1 2 3 4 5; do
+    if boat exec --timeout 30 --stream --json "$test_box" -- bash -c "$(cat "$check" "$local_work/start.sh")" >"$log" 2>&1; then
+      echo "$phase device launcher confirmed in $((SECONDS - started))s from request"
+      return 0
+    fi
+    if ((attempt == 5)) || ! grep -Eq 'sandbox_starting|sandbox_not_ready|sandbox_direct_failed' "$log"; then break; fi
+    sleep "$attempt"
+  done
+  cat "$log" >&2
+  return 1
 }
 
 measure_devices() {
@@ -739,7 +744,7 @@ measure_devices() {
 }
 
 verify_mobile_fixtures() {
-  local sandbox=$1 phase=$2 fixtures=$3 artifact platform pid failed=0
+  local sandbox=$1 phase=$2 fixtures=$3 started=$4 artifact platform pid failed=0
   local remote=/tmp/disposabl-mobile-fixtures
   local game=tennis marker=TENNIS
   local -a artifacts=(paperstack.apk Paperstack.app.tar.gz) jobs=()
@@ -772,9 +777,15 @@ verify_mobile_fixtures() {
   jobs=()
   for platform in android ios; do
     (
-      boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
+      boat exec --timeout 420 --stream --json "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
         boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" "$phase" \
-        | tee "$local_work/$phase-$platform.jsonl" || exit 1
+        | tee "$local_work/$phase-$platform.jsonl" | while IFS= read -r frame; do
+          printf '%s\n' "$frame"
+          case "$frame" in
+            *BOAT_SMOKE_*_PAPERSTACK*) echo "$phase $platform app interaction verified in $((SECONDS - started))s from request" ;;
+            *BOAT_SMOKE_*_"$marker"*) echo "$phase $platform game interaction verified in $((SECONDS - started))s from request" ;;
+          esac
+        done || exit 1
       jq -es --arg platform "$platform" --arg game "$marker" '
         (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
         | ("BOAT_SMOKE_" + ($platform | ascii_upcase) + "_") as $prefix
@@ -821,7 +832,7 @@ qualify() {
   measure_devices "$test_box" "$started" Create || create_status=$?
   wait "$toolchain_probe" || create_status=1
   if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Create "$fixtures" || create_status=1
+    verify_mobile_fixtures "$test_box" Create "$fixtures" "$started" || create_status=1
   fi
 
   boat exec "$test_box" -- bash -c '
@@ -872,7 +883,7 @@ qualify() {
   wait "$workspace_probe" || resume_status=1
   wait "$toolchain_probe" || resume_status=1
   if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Resume "$fixtures" || resume_status=1
+    verify_mobile_fixtures "$test_box" Resume "$fixtures" "$started" || resume_status=1
   fi
   ((create_status == 0 && resume_status == 0)) || return 1
   if [[ -n "$environment" ]]; then
