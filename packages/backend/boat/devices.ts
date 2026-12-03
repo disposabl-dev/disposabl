@@ -70,6 +70,38 @@ export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
 RAM_CACHE="$XDG_RUNTIME_DIR/disposabl-device-images"
 
+mount_boot_assets() {
+  local marker="$DEVICES_ROOT/docker-boot-assets" target="$CACHE_ROOT/boot-assets" image pid
+  [[ -s "$marker" ]] || return 0
+  image=$(<"$marker")
+  [[ "$image" =~ ^sha256:[a-f0-9]{64}$ ]] || return 1
+  mkdir -p "$target" || return
+  (
+    exec 7>"$CACHE_ROOT/boot-assets.lock" || exit 1
+    flock 7 || exit 1
+    if mountpoint -q "$target"; then exit 0; fi
+    deadline=$((SECONDS + 65))
+    until docker image inspect "$image" >/dev/null 2>&1; do
+      if ((SECONDS >= deadline)); then
+        echo "Boat did not restore the cached device assets image." >&2
+        exit 1
+      fi
+      sleep 1
+    done
+    local container=disposabl-boot-assets
+    if docker container inspect "$container" >/dev/null 2>&1; then
+      [[ $(docker inspect --format '{{.Image}}' "$container") == "$image" ]] || exit 1
+      docker start "$container" >/dev/null 7>&- || exit 1
+    else
+      docker run --detach --name "$container" --read-only --network none --cap-drop ALL \\
+        --security-opt no-new-privileges "$image" /hold >/dev/null 7>&- || exit 1
+    fi
+    pid=$(docker inspect --format '{{.State.Pid}}' "$container") || exit 1
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
+    sudo -n mount --bind "/proc/$pid/root/assets" "$target"
+  )
+}
+
 android_env() {
   export ANDROID_HOME="$ANDROID_SDK"
   export ANDROID_SDK_ROOT="$ANDROID_SDK"
@@ -349,6 +381,7 @@ android_start() {
   (
     exec 9>"$state/start.lock"
     flock 9
+    mount_boot_assets || exit 1
     if [[ ! -f "$ANDROID_USER_HOME/adbkey" && -f "$ANDROID_USER_BASE/adbkey" ]]; then
       cp -a "$ANDROID_USER_BASE/." "$ANDROID_USER_HOME/"
     fi
@@ -507,6 +540,7 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
+    mount_boot_assets || exit 1
     local started=$SECONDS
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0

@@ -253,6 +253,33 @@ pack_android_quick_boot_memory() (
   printf 'Packed Android Quick Boot memory from %s to %s bytes\n' "$bytes" "$(stat -c %s "$archive")"
 )
 
+pack_docker_boot_assets() (
+  local root=/opt/disposabl-devices stage file image=disposabl-boot-assets:packed-v1
+  local -a assets=(
+    "$root/ios-runtime-boot.bin"
+    "$root/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin.zst"
+  )
+  stage=$(mktemp -d /var/tmp/disposabl-boot-assets.XXXXXX)
+  trap 'rm -rf -- "$stage"' EXIT
+  mkdir -p "$stage/root/assets"
+  for file in "${assets[@]}"; do
+    test -s "$file"
+    ln -- "$file" "$stage/root/assets/" || cp --reflink=auto -- "$file" "$stage/root/assets/"
+  done
+  cat > "$stage/hold.c" <<'C'
+#include <unistd.h>
+int main(void) {
+    for (;;) pause();
+}
+C
+  cc -static -Os -s "$stage/hold.c" -o "$stage/root/hold"
+  tar -C "$stage/root" -cf - . | docker import - "$image"
+  docker image inspect --format '{{.Id}}' "$image" > "$root/docker-boot-assets"
+  for file in "${assets[@]}"; do
+    ln -sfn -- "/var/tmp/disposabl-devices-$(id -u)/boot-assets/$(basename "$file")" "$file"
+  done
+)
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
@@ -521,7 +548,7 @@ if [[ ${1:-} == prepare ]]; then
   exit 0
 fi
 
-if [[ ${1:-} == pack-device-state || ${1:-} == pack-toolchain ]]; then
+if [[ ${1:-} == pack-device-state || ${1:-} == pack-toolchain || ${1:-} == pack-docker-assets ]]; then
   # The publisher signals after Boat confirms the template's files are restored.
   deadline=$((SECONDS + 600))
   until [[ -f /tmp/disposabl-system-files-restored ]]; do
@@ -533,6 +560,10 @@ if [[ ${1:-} == pack-device-state || ${1:-} == pack-toolchain ]]; then
   done
   if [[ $1 == pack-toolchain ]]; then
     pack_toolchain
+    exit 0
+  fi
+  if [[ $1 == pack-docker-assets ]]; then
+    pack_docker_boot_assets
     exit 0
   fi
   export ANDROID_HOME=/opt/disposabl-devices/android/sdk
@@ -1161,7 +1192,7 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
-  bake-device-state|bake-toolchain)
+  bake-device-state|bake-toolchain|bake-docker-assets)
     source=${2:-}
     [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
       echo "Usage: bash setup.sh $1 ${candidate_prefix}<id>" >&2
@@ -1217,7 +1248,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | bake-docker-assets candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
     exit 2
     ;;
 esac
