@@ -200,6 +200,27 @@ repack_phone_seed() (
   pack_phone_seed "$stage/lower"
 )
 
+pack_immutable_tools() (
+  local source=$1 archive=$2 staged
+  [[ ! -s "$archive" ]] || return 0
+  staged=$(mktemp "$archive.XXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  sudo -n mksquashfs "$source" "$staged" -comp zstd -Xcompression-level 3 \
+    -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo -n chown "$(id -u):$(id -g)" "$staged"
+  unsquashfs -s "$staged" >/dev/null
+  mv -f -- "$staged" "$archive"
+  sudo -n rm -rf -- "$source"
+  mkdir -p "$source"
+)
+
+pack_toolchain() {
+  local root=/opt/disposabl-devices
+  pack_immutable_tools "$HOME/.local/share/disposabl-exact-kit" "$root/exact-kit.sqsh"
+  pack_immutable_tools "$root/android/sdk/ndk/$android_ndk" "$root/android-ndk.sqsh"
+  printf '%s\n' "$android_ndk" > "$root/android-ndk-version.txt"
+}
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
@@ -315,6 +336,7 @@ pack() {
     done
   } | tee /opt/disposabl-devices/versions.txt
   pack_device_state
+  pack_toolchain
 }
 
 bake_android_quick_boot() {
@@ -464,7 +486,7 @@ if [[ ${1:-} == prepare ]]; then
   exit 0
 fi
 
-if [[ ${1:-} == pack-device-state ]]; then
+if [[ ${1:-} == pack-device-state || ${1:-} == pack-toolchain ]]; then
   # The publisher signals after Boat confirms the template's files are restored.
   deadline=$((SECONDS + 600))
   until [[ -f /tmp/disposabl-system-files-restored ]]; do
@@ -474,6 +496,10 @@ if [[ ${1:-} == pack-device-state ]]; then
     fi
     sleep 2
   done
+  if [[ $1 == pack-toolchain ]]; then
+    pack_toolchain
+    exit 0
+  fi
   export ANDROID_HOME=/opt/disposabl-devices/android/sdk
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
   export ANDROID_AVD_HOME=/opt/disposabl-devices/android/avd
@@ -837,6 +863,12 @@ verify_toolchain() {
   boat exec --timeout "$remaining" --stream "$id" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    if [[ -s /opt/disposabl-devices/exact-kit.sqsh ]]; then
+      disposabl-device toolchain exact
+      disposabl-device toolchain ndk
+      ndk=$(cat /opt/disposabl-devices/android-ndk-version.txt)
+      "/opt/disposabl-devices/android/sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+    fi
     exact --help >/dev/null
     . "$HOME/.local/share/exact-r2-kit/env.sh"
     grep -Fx "exact=$EXACT_REF" /opt/disposabl-devices/versions.txt
@@ -1049,10 +1081,10 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
-  bake-device-state)
+  bake-device-state|bake-toolchain)
     source=${2:-}
     [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
-      echo "Usage: bash setup.sh bake-device-state ${candidate_prefix}<id>" >&2
+      echo "Usage: bash setup.sh $1 ${candidate_prefix}<id>" >&2
       exit 2
     }
     require_committed_recipe
@@ -1061,10 +1093,10 @@ case "${1:-build}" in
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
-      printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- pack-device-state\n'
+      printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- %q\n' "pack-${1#bake-}"
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"
-    echo "Packing writable device state for $source with recipe $(git rev-parse HEAD)"
+    echo "Running $1 for $source with recipe $(git rev-parse HEAD)"
     boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-device-state-builder \
       --from "$source" --setup-file "$local_work/pack-state.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
@@ -1101,7 +1133,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
     exit 2
     ;;
 esac

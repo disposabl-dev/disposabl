@@ -533,6 +533,43 @@ ios_start_background() {
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }
 
+toolchain_start() {
+  local component=$1 archive target version layers="$CACHE_ROOT/toolchain-$1"
+  case "$component" in
+    exact)
+      archive="$DEVICES_ROOT/exact-kit.sqsh"
+      target="$HOME/.local/share/disposabl-exact-kit"
+      ;;
+    ndk)
+      archive="$DEVICES_ROOT/android-ndk.sqsh"
+      [[ -s "$archive" ]] || return 0
+      version=$(<"$DEVICES_ROOT/android-ndk-version.txt")
+      [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || return 1
+      target="$ANDROID_SDK/ndk/$version"
+      ;;
+    *) return 2 ;;
+  esac
+  [[ -s "$archive" ]] || return 0
+  mkdir -p "$layers/lower" "$target"
+  (
+    exec 9>"$layers/start.lock"
+    flock 9
+    if mountpoint -q "$target"; then return 0; fi
+    if [[ ! -s "$layers/source.sqsh" ]]; then
+      cp --reflink=auto -- "$archive" "$layers/source.sqsh.part"
+      mv -f -- "$layers/source.sqsh.part" "$layers/source.sqsh"
+    fi
+    if ! mountpoint -q "$layers/lower"; then
+      sudo -n mount -t squashfs -o loop,ro,threads=4 "$layers/source.sqsh" "$layers/lower"
+    fi
+    if [[ "$component" == exact ]]; then
+      mount_scratch_overlay "$layers/lower" "$layers" "$target"
+    else
+      sudo -n mount --bind "$layers/lower" "$target"
+    fi
+  )
+}
+
 cmd=\${1:-}
 case "$cmd" in
   start)
@@ -544,7 +581,12 @@ case "$cmd" in
     [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] ||
       submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" -- "$0" android start
     [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || ios_start_background
+    [[ ! -s "$DEVICES_ROOT/exact-kit.sqsh" ]] ||
+      submit_device_boot disposabl-exact-kit "$CACHE_ROOT/exact-kit-boot.log" -- "$0" toolchain exact
+    [[ ! -s "$DEVICES_ROOT/android-ndk.sqsh" ]] ||
+      submit_device_boot disposabl-android-ndk "$CACHE_ROOT/android-ndk-boot.log" -- "$0" toolchain ndk
     ;;
+  toolchain) toolchain_start "\${2:?Specify exact or ndk}" ;;
   stop)
     android_stop
     ios_stop
