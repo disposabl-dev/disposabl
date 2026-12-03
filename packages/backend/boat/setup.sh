@@ -681,7 +681,11 @@ case "${1:-build}" in
     boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err" || true
     if jq -e --arg name "$build_environment" '.error | strings | startswith("no environment named " + ($name | @json))' \
       "$local_work/build-env.json" >/dev/null; then
-      boat env new "$build_environment" --safe-for-third-parties true --json >"$local_work/build-env-new.json"
+      if ! boat env new "$build_environment" --safe-for-third-parties true --json >"$local_work/build-env-new.json"; then
+        echo "Boat could not create the credential-free environment $build_environment." >&2
+        jq -r '.error // empty' "$local_work/build-env-new.json" >&2 || true
+        exit 1
+      fi
       boat env info "$build_environment" --json >"$local_work/build-env.json"
     fi
     jq -e '.environment | .safeForThirdParties and
