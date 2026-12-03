@@ -160,11 +160,11 @@ pack() {
   XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
   X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
   echo "==> Preserving AOT seed and Mesa shader cache"
-  grep ' agentsim-live-room$' "$X86SIM_CACHE/a64-penv" > /opt/disposabl-devices/x86sim-seed/live-room.txt
   aot_image=$(find "$X86SIM_CACHE/jc-$runtime_build" -maxdepth 1 -name '*.aot' -type f -size +0c -print -quit)
   test -n "$aot_image"
   rm -rf /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
   mkdir -p /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
+  grep ' agentsim-live-room$' "$X86SIM_CACHE/a64-penv" > /opt/disposabl-devices/x86sim-seed/live-room.txt
   for d in "$X86SIM_CACHE"/jc-*; do
     [[ -d "$d" ]] || continue
     base=$(basename "$d")
@@ -207,6 +207,7 @@ pack() {
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   touch /opt/disposabl-devices/iphone-headless
+  test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   {
     printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
