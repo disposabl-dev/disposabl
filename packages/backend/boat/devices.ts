@@ -438,9 +438,11 @@ ios_start() {
     fi
     printf 'iPhone runtime and device storage mounted in %ss\\n' "$((SECONDS - started))"
     ios_seed_caches
+    printf 'iPhone caches prepared in %ss from launcher start\\n' "$((SECONDS - started))"
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
+    printf 'iPhone service started in %ss from launcher start\\n' "$((SECONDS - started))"
     TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
     printf 'iPhone home and input ready in %ss\\n' "$((SECONDS - started))"
     ios_wait_app_service "$state"

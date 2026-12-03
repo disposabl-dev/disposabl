@@ -180,6 +180,9 @@ pack_device_state() {
   install -m 0644 "${runtime_root%/Resources/RuntimeRoot}/Info.plist" "$root/ios-runtime-info.plist"
   if [[ ! -L "$runtime_root" ]]; then rmdir -- "$runtime_root"; fi
   ln -sfn -- "$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot" "$runtime_root"
+  sed -i '/^device-state-recipe=/d; /^device-state-recipe-sha256=/d' "$root/versions.txt"
+  printf '%s\n' "device-state-recipe=$DISPOSABL_RECIPE_COMMIT" \
+    "device-state-recipe-sha256=$DISPOSABL_RECIPE_SHA256" >> "$root/versions.txt"
 
   if [[ -f "$root/ephemeral-device-state" ]]; then
     if [[ -d "$root/ios-device-seed" ]]; then pack_phone_seed "$root/ios-device-seed"; fi
@@ -268,7 +271,7 @@ pack() {
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT" "recipe-sha256=$DISPOSABL_RECIPE_SHA256"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
@@ -574,6 +577,9 @@ measure_devices() {
       if ((SECONDS - started >= 120)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
         tail -60 "$cache"/*-boot.log 2>/dev/null || true
+        if [[ -f "$cache/xdg-cache/x86sim/rings/x86sim-a64-disposabl-duo-simfb.ring" ]]; then echo "iPhone framebuffer ring created"; fi
+        if [[ -S "$3/x86sim/var/device-a64-disposabl-duo/data/simhid.sock" ]]; then echo "iPhone touch socket created"; fi
+        tail -20 "$3/x86sim/var/device-a64-disposabl-duo/data/var/log/x86sim-openurl.log" 2>/dev/null || true
         grep -Ei "loading snapshot|snapshot.*(failed|loaded)|successfully loaded snapshot" "$cache/android/emulator.log" 2>/dev/null | tail -12 || true
         journalctl --user --unit disposabl-iphone-boot --unit disposabl-iphone-runtime \
           --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
@@ -984,8 +990,11 @@ case "${1:-build}" in
       exit 2
     }
     git diff --quiet HEAD -- "$script_dir/setup.sh"
+    recipe_commit=$(git rev-parse HEAD)
+    recipe_sha=$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')
     {
       printf '#!/usr/bin/env bash\n'
+      printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
       printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- pack-device-state\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"
