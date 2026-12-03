@@ -152,12 +152,15 @@ ios_mount_runtime_parts() {
   sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
 }
 
-ios_mount_squashfs() {
+ios_mount_darling() {
   local stage="$CACHE_ROOT/ios-stage"
   if ! mountpoint -q /opt/x86sim/darling 2>/dev/null; then
     sudo -n mkdir -p /opt/x86sim/darling || return
     sudo -n mount -t squashfs -o loop,ro "$stage/darling.sqsh" /opt/x86sim/darling || return
   fi
+}
+
+ios_mount_runtime() {
   local rt_name
   rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
   if [[ -n "$rt_name" && ( -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ) ]]; then
@@ -169,7 +172,7 @@ ios_mount_squashfs() {
         if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
           ios_mount_runtime_parts "$layers" || return
         else
-          sudo -n mount -t squashfs -o loop,ro "$stage/runtime.sqsh" "$layers/lower" || return
+          sudo -n mount -t squashfs -o loop,ro "$CACHE_ROOT/ios-stage/runtime.sqsh" "$layers/lower" || return
         fi
       fi
       # x86Sim rebuilds LaunchAngels in RuntimeRoot on each boot.
@@ -328,9 +331,15 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    if [[ -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ]]; then
-      ios_stage_assets || exit 1
-      ios_mount_squashfs || exit 1
+    if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
+      local runtime_pid failed=0
+      ios_mount_runtime &
+      runtime_pid=$!
+      ios_stage_assets || failed=1
+      wait "$runtime_pid" || failed=1
+      ((failed == 0)) && ios_mount_darling || exit 1
+    elif [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+      ios_stage_assets && ios_mount_runtime && ios_mount_darling || exit 1
     else
       # Darling on the original image needs the real filesystem.
       local waited=0
