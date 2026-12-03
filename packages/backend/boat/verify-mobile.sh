@@ -6,11 +6,29 @@ platform=${1:?Specify android or ios}
 fixtures=${2:?Specify the fixture directory}
 evidence=${3:?Specify the evidence directory}
 game=${4:-tennis}
+phase=${5:-Create}
 device="$HOME/.local/bin/disposabl-device"
 mkdir -p "$evidence"
 
 android() { "$device" android adb "$@"; }
 ios() { "$device" iphone-duo sim "$@"; }
+
+assert_clean_device() {
+  local apps game_bundle=com.exact.tennis
+  if [[ "$game" == star-catch ]]; then game_bundle=dev.boat.starcatch; fi
+  if [[ "$platform" == android ]]; then
+    apps=$(android shell cmd package list packages | tr -d '\r' | sed 's/^package://')
+    grep -Fxq android <<< "$apps" || return 1
+  else
+    apps=$(ios apps --all | cut -f1)
+    grep -Fxq com.apple.Preferences <<< "$apps" || return 1
+  fi
+  if grep -Fxq -e dev.disposabl.fresh.paperstack -e "$game_bundle" <<< "$apps"; then
+    echo "$platform kept installed test apps across a cold resume" >&2
+    return 1
+  fi
+  echo "$platform started without the previous session's installed test apps"
+}
 
 capture() {
   if [[ "$platform" == android ]]; then
@@ -160,6 +178,10 @@ android_tap() {
   read -r x y <<< "$point"
   android shell input tap "$x" "$y"
 }
+
+if [[ "$phase" == Resume && -f /opt/disposabl-devices/ephemeral-device-state ]]; then
+  assert_clean_device
+fi
 
 case "$platform" in
   android)

@@ -585,6 +585,8 @@ measure_devices() {
       test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device")" = overlay
       test "$(findmnt -nr -o FSTYPE -M "$scratch/ios-runtime/root")" = overlay
       test "$(readlink "$device_data")" = "$scratch/iphone-duo/device"
+      test "$(readlink -f "$3/x86sim/runtimes/$(<"$root/runtime-name.txt")/RuntimeRoot")" = "$scratch/ios-runtime/root"
+      test "$(readlink -f /opt/x86sim/darling)" = "$scratch/ios-runtime/darling"
       test ! -e "$scratch/android/avd/.qualification-device-state"
       test ! -e "$device_data/data/.qualification-device-state"
       echo "Android and iPhone booted from clean device state in scratch storage"
@@ -648,7 +650,7 @@ verify_mobile_fixtures() {
   for platform in android ios; do
     (
       boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
-        boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" \
+        boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" "$phase" \
         | tee "$local_work/$phase-$platform.jsonl" || exit 1
       jq -es --arg platform "$platform" --arg game "$marker" '
         (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
@@ -956,7 +958,8 @@ case "${1:-build}" in
       fi
       sleep 2
     done
-    jq -e '.hydrated and .holdsCreatorLogins == false' <<<"$metadata" >/dev/null
+    jq -e '.hydrated and .holdsCreatorLogins == false and
+      (.state == "idle" or .state == "running" or .state == "ready")' <<<"$metadata" >/dev/null
     boat exec "$builder" -- touch /tmp/disposabl-system-files-restored >/dev/null
     wait_setup "$builder"
     wait_stopped "$builder"

@@ -115,7 +115,7 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
     expect(check(false)).toBe(0);
     expect(check(true)).toBe(deviceImageMissingExit);
     expect(check(false)).toBe(deviceImageMissingExit);
-    for (const path of ["android/sdk/emulator", "agent-sim/bin", "runtime-parts", "ios-device-seed", "agent-sim-home"]) {
+    for (const path of ["android/sdk/emulator", "agent-sim/bin", "runtime-parts", "ios-device-seed", "agent-sim-home", "ios/x86sim/var"]) {
       mkdirSync(join(root, path), { recursive: true });
     }
     for (const path of ["android/sdk/emulator/emulator", "agent-sim/bin/agent-sim"]) {
@@ -127,9 +127,18 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
     for (const path of ["android/quick-boot", "runtime-parts/part-0000", "runtime-parts.py", "runtime-parts.sha256", "ephemeral-device-state"]) {
       writeFileSync(join(root, path), "test payload");
     }
-    symlinkSync(join(home, "scratch"), join(root, "agent-sim-home/installs"));
+    const scratch = `/var/tmp/disposabl-devices-${process.getuid?.()}/iphone-duo`;
+    symlinkSync(join(scratch, "device"), join(root, "ios/x86sim/var/device-a64-disposabl-duo"));
+    symlinkSync(join(scratch, "installs"), join(root, "agent-sim-home/installs"));
     expect(check(false)).toBe(0);
-    rmSync(join(home, ".local/share/disposabl-device-image-v2-required"));
+    rmSync(join(home, ".local/share/disposabl-device-image-ephemeral-required"));
+    const v2Marker = join(home, ".local/share/disposabl-device-image-v2-required");
+    writeFileSync(v2Marker, "");
+    writeFileSync(join(root, "versions.txt"), "ios-input=touch\nios-runtime-layout=nbd-parts-32m\n");
+    expect(check(false)).toBe(0);
+    expect(check(true)).toBe(deviceImageMissingExit);
+    rmSync(v2Marker);
+    rmSync(join(home, ".local/share/disposabl-device-image-ephemeral-required"));
     writeFileSync(join(home, ".local/share/disposabl-device-image-required"), "");
     writeFileSync(join(root, "versions.txt"), "ios-input=headless\n");
     expect(check(false)).toBe(0);

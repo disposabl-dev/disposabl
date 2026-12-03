@@ -3,18 +3,25 @@ export const deviceImageMissingExit = 42;
 
 export function deviceImageCheck(fresh: boolean) {
   return `set -e
-marker="$HOME/.local/share/disposabl-device-image-v2-required"
+marker="$HOME/.local/share/disposabl-device-image-ephemeral-required"
+v2_marker="$HOME/.local/share/disposabl-device-image-v2-required"
 legacy_marker="$HOME/.local/share/disposabl-device-image-required"
 ${fresh ? 'mkdir -p "$HOME/.local/share"\ntouch "$marker"' : ''}
-if [[ -e "$marker" || -e "$legacy_marker" ]]; then
+if [[ -e "$marker" || -e "$v2_marker" || -e "$legacy_marker" ]]; then
   root=/opt/disposabl-devices
   [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
-  if [[ -e "$marker" ]]; then
+  if [[ -e "$marker" || -e "$v2_marker" ]]; then
     grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
       grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
-      grep -Fqx 'device-state=ephemeral' "$root/versions.txt" &&
-      [[ -f "$root/android/quick-boot" && -f "$root/ephemeral-device-state" &&
-        -d "$root/ios-device-seed" && -L "$root/agent-sim-home/installs" ]] || exit ${deviceImageMissingExit}
+      [[ -f "$root/android/quick-boot" ]] || exit ${deviceImageMissingExit}
+  fi
+  if [[ -e "$marker" ]]; then
+    scratch="/var/tmp/disposabl-devices-$(id -u)"
+    grep -Fqx 'device-state=ephemeral' "$root/versions.txt" &&
+      [[ -f "$root/ephemeral-device-state" &&
+        -d "$root/ios-device-seed" &&
+        $(readlink "$root/ios/x86sim/var/device-a64-disposabl-duo") == "$scratch/iphone-duo/device" &&
+        $(readlink "$root/agent-sim-home/installs") == "$scratch/iphone-duo/installs" ]] || exit ${deviceImageMissingExit}
   fi
   if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
     [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" &&
@@ -208,18 +215,16 @@ ios_mount_runtime() {
     else
       rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot") || return
     fi
-    if ! mountpoint -q "$rr" 2>/dev/null; then
-      mkdir -p "$rr" "$layers/lower" "$layers/upper" "$layers/work" || return
-      if ! mountpoint -q "$layers/lower"; then
-        if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
-          ios_mount_runtime_parts "$layers" || return
-        else
-          sudo -n mount -t squashfs -o loop,ro "$CACHE_ROOT/ios-stage/runtime.sqsh" "$layers/lower" || return
-        fi
+    mkdir -p "$layers/lower" || return
+    if ! mountpoint -q "$layers/lower"; then
+      if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
+        ios_mount_runtime_parts "$layers" || return
+      else
+        sudo -n mount -t squashfs -o loop,ro "$CACHE_ROOT/ios-stage/runtime.sqsh" "$layers/lower" || return
       fi
-      # x86Sim rebuilds LaunchAngels in RuntimeRoot on each boot.
-      sudo -n mount -t overlay overlay -o "lowerdir=$layers/lower,upperdir=$layers/upper,workdir=$layers/work" "$rr"
     fi
+    # x86Sim rebuilds LaunchAngels in RuntimeRoot on each boot.
+    mount_scratch_overlay "$layers/lower" "$layers" "$rr"
   fi
 }
 
