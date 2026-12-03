@@ -869,12 +869,16 @@ train_restore_order() {
       return 1
     fi
     if jq -e '.sandbox | .setupStatus == "done" and .hydrated == true' <<<"$status" >/dev/null; then
-      boat exec "$trained_box" -- jq -e --rawfile training /tmp/disposabl-restore-training.paths '
+      boat exec --stream "$trained_box" -- jq -e --rawfile training /tmp/disposabl-restore-training.paths '
         (.order | map(.p)) as $recorded
         | ($training | split("\n") | map(select(length > 0))) as $expected
-        | ($expected | length > 0)
-          and all($expected[]; . as $path | $recorded | index($path) != null)
-      ' /home/user/.ascii/playbook.json >/dev/null
+        | ($recorded | map(select(startswith("__system__/opt/disposabl-devices/runtime-parts/part-")))) as $runtime
+        | select(($expected | length > 0)
+          and all($expected[]; . as $path | $recorded | index($path) != null))
+        | if any($expected[]; contains("/runtime-parts/part-")) and ($runtime - $expected | length) == 0
+          then error("restore playbook has no additional iPhone boot parts")
+          else {iosRuntimeParts: ($runtime | length), additionalBootParts: ($runtime - $expected | length)} end
+      ' /home/user/.ascii/playbook.json
       wait_stopped "$trained_box"
       snapshot_metadata "$trained_box" | jq -e '.holdsCreatorLogins == false' >/dev/null
       echo "Restore training recorded for $source"

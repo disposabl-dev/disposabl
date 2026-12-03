@@ -167,13 +167,13 @@ ios_stage_assets() {
 
 ios_mount_runtime_parts() {
   local layers=$1 socket="$1/parts.sock" block=/dev/nbd0
-  local owner_file="$layers/nbd-client.pid" connected server_pid server_ready=0
+  local owner_file="$layers/nbd-client.pid" connected server_pid server_running=0
   sudo -n modprobe nbd nbds_max=4 max_part=0 || return
   chmod 700 "$layers" || return
-  if [[ -S "$socket" && -s "$layers/nbdkit.pid" ]]; then
+  if [[ -s "$layers/nbdkit.pid" ]]; then
     server_pid=$(<"$layers/nbdkit.pid")
     if [[ "$server_pid" =~ ^[0-9]+$ ]] && grep -zFqx -- "$socket" "/proc/$server_pid/cmdline" 2>/dev/null; then
-      server_ready=1
+      server_running=1
     fi
   fi
   connected=$(cat /sys/block/nbd0/pid 2>/dev/null || true)
@@ -182,14 +182,14 @@ ios_mount_runtime_parts() {
       echo "The iPhone runtime block device is already in use." >&2
       return 1
     fi
-    if ((server_ready)); then
+    if ((server_running)); then
       sudo -n mount -t squashfs -o ro,threads=4 "$block" "$layers/lower"
       return
     fi
     sudo -n nbd-client -d "$block" || return
     rm -f "$owner_file"
   fi
-  if ((!server_ready)); then
+  if ((!server_running)); then
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
     systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\
