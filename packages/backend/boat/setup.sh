@@ -882,7 +882,7 @@ qualify() {
     verify_mobile_fixtures "$test_box" Create "$fixtures" "$started" || create_status=1
   fi
 
-  boat exec "$test_box" -- bash -c '
+  boat exec --timeout 180 --stream "$test_box" -- bash -c '
     set -eu
     directory="$HOME/disposabl-workspaces/boat-qualification"
     mkdir -p "$directory"
@@ -907,7 +907,8 @@ qualify() {
       touch "$scratch/android/avd/.qualification-device-state" \
         "$scratch/iphone-duo/device/data/.qualification-device-state"
     fi
-  ' >/dev/null
+    echo "Created the workspace and device state used to verify cold resume"
+  '
   stop_started=$SECONDS
   wait_stopped "$test_box"
   echo "Workspace stop snapshot completed in $((SECONDS - stop_started))s from stop request"
