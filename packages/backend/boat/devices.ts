@@ -454,7 +454,7 @@ ios_start() {
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
     printf 'iPhone service started in %ss from launcher start\\n' "$((SECONDS - started))"
-    TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
+    TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
     printf 'iPhone home and input ready in %ss\\n' "$((SECONDS - started))"
     ios_wait_app_service "$state"
   )
@@ -481,7 +481,7 @@ ios_start_background() {
   submit_device_boot "$IOS_BOOT_UNIT" "$CACHE_ROOT/ios-boot.log" \\
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
-    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" \\
+    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }
 

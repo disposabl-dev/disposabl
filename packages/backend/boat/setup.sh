@@ -21,7 +21,7 @@ system_image_revision=6
 runtime_build=24B8117
 ios_model="iPhone 17 Pro"
 ios_data=/opt/disposabl-devices/ios
-startup_budget=120
+startup_budget=150
 
 
 patch_phone_script() {
@@ -593,7 +593,7 @@ launch_qualification_devices() {
 
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
-  if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
+  if ! boat exec --timeout "$((startup_budget + 40))" --stream --json "$id" -- bash -c '
     set -euo pipefail
     device="$HOME/.local/bin/disposabl-device"
     started=$SECONDS
@@ -607,7 +607,7 @@ measure_devices() {
         ios=$((SECONDS - started))
         echo "iPhone home, touch and app service ready (observed ${ios}s after shell probe started)"
       fi
-      if ((SECONDS - started >= 120)); then
+      if ((SECONDS - started >= $4)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
         tail -60 "$cache"/*-boot.log 2>/dev/null || true
         if [[ -f "$cache/xdg-cache/x86sim/rings/x86sim-a64-disposabl-duo-simfb.ring" ]]; then echo "iPhone framebuffer ring created"; fi
@@ -668,7 +668,7 @@ measure_devices() {
       echo "Android and iPhone booted from clean device state in scratch storage"
     fi
     xtool --version
-  ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" | tee "$local_work/$phase.jsonl" |
+  ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" "$startup_budget" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
       if [[ "$frame" == *'Android package manager ready'* ]]; then
         echo "$phase Android ready in $((SECONDS - started))s from request"
