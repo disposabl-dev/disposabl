@@ -678,15 +678,21 @@ case "${1:-build}" in
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
     echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha) with Exact $exact_ref"
-    if ! boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err"; then
-      boat env new "$build_environment" --safe-for-third-parties true >/dev/null
+    boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err" || true
+    if jq -e --arg name "$build_environment" '.error | strings | startswith("no environment named " + ($name | @json))' \
+      "$local_work/build-env.json" >/dev/null; then
+      boat env new "$build_environment" --safe-for-third-parties true --json >"$local_work/build-env-new.json"
       boat env info "$build_environment" --json >"$local_work/build-env.json"
     fi
     jq -e '.environment | .safeForThirdParties and
       (.variables == 0 and (.secretFiles | length == 0) and (.selectedRepositories | length == 0)) and
       .proxyAiCredentials == false and
       (.effective | .passAgentsCredentials == false and .passGithub == false and .passSecrets == false and
-       .passSandboxCredentials == false)' "$local_work/build-env.json" >/dev/null
+       .passSandboxCredentials == false)' "$local_work/build-env.json" >/dev/null || {
+      echo "Boat environment $build_environment could not be verified as credential-free." >&2
+      jq -r '.error // empty' "$local_work/build-env.json" >&2 || true
+      exit 1
+    }
     boat new --type large --environment "$build_environment" --ttl 10800 --name disposabl-devices-builder \
       --setup-file "$local_work/prepare.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
