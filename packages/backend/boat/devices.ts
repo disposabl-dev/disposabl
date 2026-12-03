@@ -192,15 +192,24 @@ ios_mount_runtime_parts() {
   if ((!server_running)); then
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
-    local -a nbd_filters=() nbd_log=()
+    local -a nbd_filters=() nbd_options=()
     if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
       nbd_filters+=(--filter=log)
-      nbd_log+=("logfile=$layers/boot-reads.log")
+      nbd_options+=("logfile=$layers/boot-reads.log")
+    fi
+    local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
+    if [[ -s "$boot_source" ]]; then
+      nbd_options+=("boot-cache=$boot_cache" "runtime-sha=$(<"$DEVICES_ROOT/runtime-parts.sha256")")
+      if [[ ! -s "$boot_cache" ]]; then
+        systemd-run --user --quiet --collect --unit disposabl-iphone-boot-pages --service-type exec -- \\
+          bash -c 'set -e; cp --reflink=auto -- "$1" "$2.part"; mv -f -- "$2.part" "$2"' \\
+          ios-boot-pages "$boot_source" "$boot_cache" 9>&- || true
+      fi
     fi
     systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\
       --property "StandardOutput=append:$layers/nbdkit.log" --property StandardError=inherit -- \\
       /usr/bin/nbdkit -f -r -U "$socket" "\${nbd_filters[@]}" python "$DEVICES_ROOT/runtime-parts.py" \\
-      dir="$DEVICES_ROOT/runtime-parts" "\${nbd_log[@]}" 9>&- || return
+      dir="$DEVICES_ROOT/runtime-parts" "\${nbd_options[@]}" 9>&- || return
     server_pid=$(systemctl --user show "$IOS_RUNTIME_UNIT" -p MainPID --value)
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return

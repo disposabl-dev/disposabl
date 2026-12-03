@@ -45,8 +45,9 @@ until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo
   fi
   sleep 1
 done
-summarize_ios_boot_reads "/var/tmp/disposabl-devices-$(id -u)/ios-runtime/boot-reads.log"
 "$device" stop
+bake_ios_boot_cache "/var/tmp/disposabl-devices-$(id -u)/ios-runtime/boot-reads.log" "$root"
+install_trained_runtime_reader "$root/runtime-parts.py"
 
 # Launch Services stores absolute paths. The seed installed by the original
 # builder predates the scratch mount, so it makes lsd index the runtime again.
