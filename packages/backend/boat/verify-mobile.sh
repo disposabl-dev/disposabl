@@ -5,20 +5,25 @@ set -euo pipefail
 platform=${1:?Specify android or ios}
 fixtures=${2:?Specify the fixture directory}
 evidence=${3:?Specify the evidence directory}
+game=${4:-tennis}
 device="$HOME/.local/bin/disposabl-device"
 mkdir -p "$evidence"
 
 android() { "$device" android adb "$@"; }
 ios() { "$device" iphone-duo sim "$@"; }
 
+capture() {
+  if [[ "$platform" == android ]]; then
+    android exec-out screencap -p > "$1"
+  else
+    ios screenshot -o "$1"
+  fi
+}
+
 verify_tennis_court() {
   local frame="$evidence/$platform-tennis.png" deadline=$((SECONDS + 25))
   until ((SECONDS >= deadline)); do
-    if [[ "$platform" == android ]]; then
-      android exec-out screencap -p > "$frame"
-    else
-      ios screenshot -o "$frame"
-    fi
+    capture "$frame"
     if python3 - "$frame" <<'PY'
 import sys
 from PIL import Image
@@ -37,6 +42,69 @@ PY
   done
   echo "$platform Tennis did not render the court" >&2
   return 1
+}
+
+star_position() {
+  local frame=$1 deadline=$((SECONDS + 20)) position
+  until ((SECONDS >= deadline)); do
+    capture "$frame"
+    if position=$(python3 - "$frame" <<'PY'
+import sys
+from PIL import Image
+
+with Image.open(sys.argv[1]) as image:
+    image = image.convert('RGB')
+    image.thumbnail((240, 240))
+    pixels = [
+        (i % image.width, i // image.width)
+        for i, (red, green, blue) in enumerate(image.getdata())
+        if red >= 246 and 205 <= green <= 223 and 98 <= blue <= 116
+    ]
+    if len(pixels) < 10:
+        sys.exit(1)
+    x, y = (sum(axis) / len(pixels) for axis in zip(*pixels))
+    print(round(100 * x / image.width), round(100 * y / image.height))
+PY
+    ); then
+      printf '%s\n' "$position"
+      return 0
+    fi
+    sleep 1
+  done
+  echo "$platform Star Catch did not render the star" >&2
+  return 1
+}
+
+verify_star_catch() {
+  local before after reset
+  if [[ "$platform" == android ]]; then
+    android install -r "$fixtures/star-catch.apk"
+    android_open dev.boat.starcatch
+    android_find 'Stars collected: 0' >/dev/null
+    before=$(star_position "$evidence/$platform-star-catch-start.png")
+    android_tap 'CATCH A STAR'
+    android_find 'Stars collected: 1' >/dev/null
+    after=$(star_position "$evidence/$platform-star-catch-moved.png")
+    android_tap 'Start over'
+    android_find 'Stars collected: 0' >/dev/null
+  else
+    ios install "$fixtures/StarCatch.app.tar.gz"
+    ios terminate dev.boat.starcatch >/dev/null 2>&1 || true
+    ios launch dev.boat.starcatch
+    ios wait 'Stars collected: 0' --timeout 35
+    before=$(star_position "$evidence/$platform-star-catch-start.png")
+    ios tap 'CATCH A STAR'
+    ios wait 'Stars collected: 1' --timeout 20
+    after=$(star_position "$evidence/$platform-star-catch-moved.png")
+    ios tap 'Start over'
+    ios wait 'Stars collected: 0' --timeout 20
+  fi
+  reset=$(star_position "$evidence/$platform-star-catch-reset.png")
+  if [[ "$before" == "$after" || "$before" != "$reset" ]]; then
+    echo "$platform Star Catch did not move and reset the visible star" >&2
+    return 1
+  fi
+  echo "BOAT_SMOKE_$(tr '[:lower:]' '[:upper:]' <<< "$platform")_STAR_CATCH"
 }
 
 android_open() {
@@ -98,6 +166,7 @@ case "$platform" in
     android exec-out screencap -p > "$evidence/android-paperstack.png"
     echo 'BOAT_SMOKE_ANDROID_PAPERSTACK'
 
+    if [[ "$game" == star-catch ]]; then verify_star_catch; exit; fi
     android install -r "$fixtures/tennis.apk"
     android_open com.exact.tennis
     android_tap 'Play offline'
@@ -118,6 +187,7 @@ case "$platform" in
     ios screenshot -o "$evidence/ios-paperstack.png"
     echo 'BOAT_SMOKE_IOS_PAPERSTACK'
 
+    if [[ "$game" == star-catch ]]; then verify_star_catch; exit; fi
     ios install "$fixtures/Tennis.app.tar.gz"
     ios terminate com.exact.tennis >/dev/null 2>&1 || true
     ios launch com.exact.tennis

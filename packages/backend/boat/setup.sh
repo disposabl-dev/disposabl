@@ -426,7 +426,6 @@ ready_id() {
 
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
-  echo "$phase shell ready in $((SECONDS - started))s"
   if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
     set -euo pipefail
     device="$HOME/.local/bin/disposabl-device"
@@ -495,7 +494,15 @@ measure_devices() {
 verify_mobile_fixtures() {
   local sandbox=$1 phase=$2 fixtures=$3 artifact platform pid failed=0
   local remote=/home/user/.boat-mobile-fixtures
-  local -a artifacts=(paperstack.apk tennis.apk Paperstack.app.tar.gz Tennis.app.tar.gz) jobs=()
+  local game=tennis marker=TENNIS
+  local -a artifacts=(paperstack.apk Paperstack.app.tar.gz) jobs=()
+  if [[ -s "$fixtures/star-catch.apk" && -s "$fixtures/StarCatch.app.tar.gz" ]]; then
+    game=star-catch
+    marker=STAR_CATCH
+    artifacts+=(star-catch.apk StarCatch.app.tar.gz)
+  else
+    artifacts+=(tennis.apk Tennis.app.tar.gz)
+  fi
 
   if [[ "$phase" == Create ]]; then
     (cd "$fixtures" && shasum -a 256 "${artifacts[@]}") > "$local_work/mobile.sha256" || return
@@ -514,13 +521,13 @@ verify_mobile_fixtures() {
   for platform in android ios; do
     (
       boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
-        boat-mobile "$platform" "$remote" "/home/user/.boat-mobile-evidence/$phase" \
+        boat-mobile "$platform" "$remote" "/home/user/.boat-mobile-evidence/$phase" "$game" \
         | tee "$local_work/$phase-$platform.jsonl" || exit 1
-      jq -es --arg platform "$platform" '
+      jq -es --arg platform "$platform" --arg game "$marker" '
         (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
         | ("BOAT_SMOKE_" + ($platform | ascii_upcase) + "_") as $prefix
         | any(.[]; .type == "exit" and .exitCode == 0)
-          and all(["PAPERSTACK", "TENNIS"][]; . as $app | $lines | index($prefix + $app) != null)
+          and all(["PAPERSTACK", $game][]; . as $app | $lines | index($prefix + $app) != null)
       ' "$local_work/$phase-$platform.jsonl" >/dev/null
     ) &
     jobs+=("$!")
@@ -537,7 +544,8 @@ qualify() {
   boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
-  boat exec "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
+  echo "Create shell ready in $((SECONDS - started))s"
+  boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
   if [[ -n "$fixtures" ]]; then
@@ -573,7 +581,8 @@ qualify() {
 
   started=$SECONDS
   boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
-  boat exec "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
+  echo "Resume shell ready in $((SECONDS - started))s"
+  boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
   if [[ -n "$fixtures" ]]; then
@@ -633,15 +642,53 @@ require_private_snapshot_name() {
   fi
 }
 
+train_restore_order() {
+  local source=$1 deadline status
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'if [[ $# == 0 ]]; then set -- train-restore; fi\n'
+    tail -n +2 "$script_dir/setup.sh"
+  } > "$local_work/train.sh"
+  echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
+  boat new --type large --environment "$build_environment" --ttl 900 --name disposabl-devices-restore-training \
+    --from "$source" --setup-file "$local_work/train.sh" --json | tee "$local_work/training.jsonl"
+  trained_box=$(ready_id "$local_work/training.jsonl")
+  deadline=$((SECONDS + 600))
+  while ((SECONDS < deadline)); do
+    status=$(boat info "$trained_box" --json)
+    if jq -e '.sandbox.setupStatus == "failed"' <<<"$status" >/dev/null; then
+      jq -r '.sandbox.setupError' <<<"$status" >&2
+      return 1
+    fi
+    if jq -e '.sandbox | .setupStatus == "done" and .hydrated == true' <<<"$status" >/dev/null; then
+      boat exec "$trained_box" -- jq -e --rawfile training /tmp/disposabl-restore-training.paths '
+        (.order | map(.p)) as $recorded
+        | ($training | split("\n") | map(select(length > 0))) as $expected
+        | ($expected | length > 0)
+          and all($expected[]; . as $path | $recorded | index($path) != null)
+      ' /home/user/.ascii/playbook.json >/dev/null
+      wait_stopped "$trained_box"
+      snapshot_metadata "$trained_box" | jq -e '.holdsCreatorLogins == false' >/dev/null
+      echo "Restore training recorded for $source"
+      return 0
+    fi
+    sleep 3
+  done
+  echo "Restore training did not finish for $source" >&2
+  return 1
+}
+
 local_work=$(mktemp -d)
 builder=
 test_box=
+trained_box=
 candidate=
 cleanup() {
   local sandbox
   test_box=${test_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/qualification.jsonl" 2>/dev/null || true)}
   builder=${builder:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/builder.jsonl" 2>/dev/null || true)}
-  for sandbox in "$test_box" "$builder"; do
+  trained_box=${trained_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/training.jsonl" 2>/dev/null || true)}
+  for sandbox in "$test_box" "$builder" "$trained_box"; do
     if [[ -n "$sandbox" ]]; then boat stop "$sandbox" >&2 || true; fi
   done
   if [[ -n "$candidate" ]]; then boat snapshot rm "$candidate" >&2 || true; fi
@@ -651,14 +698,23 @@ trap cleanup EXIT
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$script_dir"
+build_environment=disposabl-snapshot-build
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 case "${1:-build}" in
   build|bake)
-    build_environment=disposabl-snapshot-build
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
+    fixtures=${BOAT_MOBILE_FIXTURES:-}
+    if [[ ${1:-build} == build ]]; then
+      if [[ "$fixtures" != /* ]] || [[ ! -s "$fixtures/paperstack.apk" || ! -s "$fixtures/Paperstack.app.tar.gz" ]] ||
+        { [[ ! -s "$fixtures/star-catch.apk" || ! -s "$fixtures/StarCatch.app.tar.gz" ]] &&
+          [[ ! -s "$fixtures/tennis.apk" || ! -s "$fixtures/Tennis.app.tar.gz" ]]; }; then
+        echo "BOAT_MOBILE_FIXTURES must point to the Android and iPhone app and game fixtures before publication." >&2
+        exit 1
+      fi
+    fi
     recipe_commit=$(git rev-parse HEAD)
     git diff --quiet HEAD -- "$script_dir/setup.sh" "$script_dir/devices.ts" "$script_dir/exact.ts"
     git ls-files --error-unmatch "$script_dir/exact.ts" >/dev/null
@@ -719,14 +775,16 @@ case "${1:-build}" in
       candidate=
       exit 0
     fi
-    qualify "$candidate" "$runtime_environment"
+    train_restore_order "$candidate"
+    boat snapshot "$trained_box" "$candidate"
+    qualify "$candidate" "$runtime_environment" "$fixtures"
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     jq -e --arg ref "$exact_ref" --arg prefix "$exact_prefix" '.ref == $ref and .prefix == $prefix' <<<"$common_pointer" >/dev/null || {
       echo "Published Exact kit changed during Boat qualification" >&2
       exit 1
     }
     require_private_snapshot_name "$snapshot_name"
-    boat snapshot "$builder" "$snapshot_name"
+    boat snapshot "$trained_box" "$snapshot_name"
     echo "Published private Boat snapshot $snapshot_name"
     ;;
   verify)
@@ -739,36 +797,10 @@ case "${1:-build}" in
       exit 2
     }
     git diff --quiet HEAD -- "$script_dir/setup.sh"
-    {
-      printf '#!/usr/bin/env bash\n'
-      printf 'if [[ $# == 0 ]]; then set -- train-restore; fi\n'
-      tail -n +2 "$script_dir/setup.sh"
-    } > "$local_work/train.sh"
-    echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
-    boat new --type large --no-env --ttl 900 --name disposabl-devices-restore-training \
-      --from "$source" --setup-file "$local_work/train.sh" --json | tee "$local_work/qualification.jsonl"
-    test_box=$(ready_id "$local_work/qualification.jsonl")
-    deadline=$((SECONDS + 600))
-    while ((SECONDS < deadline)); do
-      status=$(boat info "$test_box" --json)
-      if jq -e '.sandbox.setupStatus == "failed"' <<<"$status" >/dev/null; then
-        jq -r '.sandbox.setupError' <<<"$status" >&2
-        exit 1
-      fi
-      if jq -e '.sandbox | .setupStatus == "done" and .hydrated == true' <<<"$status" >/dev/null; then
-        boat exec "$test_box" -- jq -e --rawfile training /tmp/disposabl-restore-training.paths '
-          (.order | map(.p)) as $recorded
-          | ($training | split("\n") | map(select(length > 0))) as $expected
-          | ($expected | length > 0)
-            and all($expected[]; . as $path | $recorded | index($path) != null)
-        ' /home/user/.ascii/playbook.json >/dev/null
-        echo "Restore training recorded for $source"
-        exit 0
-      fi
-      sleep 3
-    done
-    echo "Restore training did not finish for $source" >&2
-    exit 1
+    train_restore_order "$source"
+    trained_name="$snapshot_name-candidate-${trained_box#bx_}"
+    boat snapshot "$trained_box" "$trained_name"
+    echo "Private trained snapshot: $trained_name"
     ;;
   *)
     echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
