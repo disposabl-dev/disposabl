@@ -1030,10 +1030,10 @@ train_restore_order() {
   } > "$local_work/train.sh"
   package_native_setup "$local_work/train.sh" "$local_work/train-native.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
-  boat new --type large --environment "$build_environment" --ttl 900 --name disposabl-devices-restore-training \
+  boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-devices-restore-training \
     --from "$source" --setup-file "$local_work/train-native.sh" --json | tee "$local_work/training.jsonl"
   trained_box=$(ready_id "$local_work/training.jsonl")
-  deadline=$((SECONDS + 600))
+  deadline=$((SECONDS + 900))
   while ((SECONDS < deadline)); do
     status=$(boat info "$trained_box" --json)
     if jq -e '.sandbox.setupStatus == "failed"' <<<"$status" >/dev/null; then
