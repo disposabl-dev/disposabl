@@ -609,7 +609,7 @@ measure_devices() {
       fi
       if ((SECONDS - started >= $4)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
-        tail -60 "$cache"/*-boot.log 2>/dev/null || true
+        tail -n 60 "$cache"/*-boot.log "$cache/ios-runtime/nbdkit.log" 2>/dev/null || true
         if [[ -f "$cache/xdg-cache/x86sim/rings/x86sim-a64-disposabl-duo-simfb.ring" ]]; then echo "iPhone framebuffer ring created"; fi
         if [[ -S "$3/x86sim/var/device-a64-disposabl-duo/data/simhid.sock" ]]; then echo "iPhone touch socket created"; fi
         tail -20 "$3/x86sim/var/device-a64-disposabl-duo/data/var/log/x86sim-openurl.log" 2>/dev/null || true

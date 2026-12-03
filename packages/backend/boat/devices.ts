@@ -200,9 +200,13 @@ ios_mount_runtime_parts() {
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
   fi
-  local attempt
-  for ((attempt = 0; attempt < 60; attempt++)); do
-    [[ ! -S "$socket" ]] || break
+  # nbdkit scans the snapshot-backed parts before binding the socket.
+  local deadline=$((SECONDS + 25))
+  while [[ ! -S "$socket" ]]; do
+    if ((SECONDS >= deadline)) || ! kill -0 "$server_pid" 2>/dev/null; then
+      echo "The iPhone runtime block server did not open its socket." >&2
+      return 1
+    fi
     sleep 0.1
   done
   sudo -n nbd-client -unix "$socket" "$block" -timeout 90 || return
@@ -479,6 +483,8 @@ submit_device_boot() (
 
 ios_start_background() {
   submit_device_boot "$IOS_BOOT_UNIT" "$CACHE_ROOT/ios-boot.log" \\
+    --property Restart=on-failure --property RestartSec=1s \\
+    --property StartLimitIntervalSec=5min --property StartLimitBurst=2 \\
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
     --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
