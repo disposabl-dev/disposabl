@@ -178,6 +178,7 @@ test('all modified CI shell scripts pass bash -n syntax validation', () => {
     'web.sh',
     'native.sh',
     'boat.sh',
+    'boat-devices.sh',
   ]) {
     const res = spawnSync('bash', ['-n', join(ciDir, script)], { encoding: 'utf8' });
     assert.equal(res.status, 0, `${script} failed bash -n: ${res.stderr}`);
