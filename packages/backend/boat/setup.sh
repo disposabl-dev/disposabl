@@ -75,8 +75,13 @@ PY
     (cd "$work" && ./x86sim.AppImage --appimage-extract >/dev/null)
     mv "$work/squashfs-root" "$x86sim_root"
   fi
-  bash /opt/disposabl-devices/agent-sim/scripts/setup-vm.sh
-  bash /opt/disposabl-devices/agent-sim/scripts/phone.sh stop "$DEVICE"
+  local agent_scripts=/opt/disposabl-devices/agent-sim/scripts
+  if ! bash "$agent_scripts/setup-vm.sh"; then
+    echo "iPhone preparation failed. Stopping the builder's phone and retrying once." >&2
+    bash "$agent_scripts/phone.sh" stop "$DEVICE" || true
+    bash "$agent_scripts/setup-vm.sh"
+  fi
+  bash "$agent_scripts/phone.sh" stop "$DEVICE"
 }
 
 install_android_package() {
