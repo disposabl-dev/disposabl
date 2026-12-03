@@ -81,13 +81,15 @@ ios_stage_assets() {
       local work runtime_pid seed_pid darling_pid failed=0
       work=$(mktemp -d "$CACHE_ROOT/ios-stage.XXXXXX")
       trap 'rm -rf -- "$work"' EXIT
-      cp --reflink=auto -- "$DEVICES_ROOT/runtime.sqsh" "$work/runtime.sqsh" &
-      runtime_pid=$!
+      if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+        cp --reflink=auto -- "$DEVICES_ROOT/runtime.sqsh" "$work/runtime.sqsh" &
+        runtime_pid=$!
+      fi
       cp -a --reflink=auto -- "$X86SIM_SEED" "$work/seed" &
       seed_pid=$!
       cp --reflink=auto -- "$DEVICES_ROOT/darling.sqsh" "$work/darling.sqsh" &
       darling_pid=$!
-      wait "$runtime_pid" || failed=1
+      if [[ -n "\${runtime_pid:-}" ]]; then wait "$runtime_pid" || failed=1; fi
       wait "$seed_pid" || failed=1
       wait "$darling_pid" || failed=1
       ((failed == 0)) || { echo "Could not stage the iOS runtime and caches." >&2; exit 1; }
@@ -98,6 +100,35 @@ ios_stage_assets() {
   ios_env
 }
 
+ios_mount_runtime_parts() {
+  local layers=$1 socket="$1/parts.sock" block=/dev/nbd0
+  sudo -n modprobe nbd nbds_max=4 max_part=0 || return
+  chmod 700 "$layers" || return
+  if [[ -S "$socket" && -s "$layers/nbdkit.pid" ]] &&
+    kill -0 "$(<"$layers/nbdkit.pid")" 2>/dev/null; then
+    if [[ -n $(cat /sys/block/nbd0/pid 2>/dev/null || true) ]]; then
+      sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
+      return
+    fi
+  else
+    if [[ -n $(cat /sys/block/nbd0/pid 2>/dev/null || true) ]]; then
+      echo "The iPhone runtime block device is already in use." >&2
+      return 1
+    fi
+    rm -f "$socket"
+    nohup nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
+      dir="$DEVICES_ROOT/runtime-parts" >"$layers/nbdkit.log" 2>&1 </dev/null 9>&- &
+    printf '%s\\n' "$!" > "$layers/nbdkit.pid"
+  fi
+  local attempt
+  for ((attempt = 0; attempt < 60; attempt++)); do
+    [[ ! -S "$socket" ]] || break
+    sleep 0.1
+  done
+  sudo -n nbd-client -unix "$socket" "$block" -timeout 90 || return
+  sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
+}
+
 ios_mount_squashfs() {
   local stage="$CACHE_ROOT/ios-stage"
   if ! mountpoint -q /opt/x86sim/darling 2>/dev/null; then
@@ -106,13 +137,17 @@ ios_mount_squashfs() {
   fi
   local rt_name
   rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
-  if [[ -n "$rt_name" && -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+  if [[ -n "$rt_name" && ( -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ) ]]; then
     local rr layers="$CACHE_ROOT/ios-runtime"
     rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot") || return
     if ! mountpoint -q "$rr" 2>/dev/null; then
       mkdir -p "$rr" "$layers/lower" "$layers/upper" "$layers/work" || return
       if ! mountpoint -q "$layers/lower"; then
-        sudo -n mount -t squashfs -o loop,ro "$stage/runtime.sqsh" "$layers/lower" || return
+        if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
+          ios_mount_runtime_parts "$layers" || return
+        else
+          sudo -n mount -t squashfs -o loop,ro "$stage/runtime.sqsh" "$layers/lower" || return
+        fi
       fi
       # x86Sim rebuilds LaunchAngels in RuntimeRoot on each boot.
       sudo -n mount -t overlay overlay -o "lowerdir=$layers/lower,upperdir=$layers/upper,workdir=$layers/work" "$rr"
@@ -227,7 +262,7 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
+    if [[ -f "$DEVICES_ROOT/runtime.sqsh" || -d "$DEVICES_ROOT/runtime-parts" ]]; then
       ios_stage_assets || exit 1
       ios_mount_squashfs || exit 1
     else

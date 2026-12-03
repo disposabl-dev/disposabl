@@ -194,6 +194,15 @@ pack() {
   sudo mksquashfs "$real_rr" /opt/disposabl-devices/runtime.sqsh \
     -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
   sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/runtime.sqsh
+  (
+    cd /opt/disposabl-devices
+    mkdir runtime-parts
+    split -b 32M -d -a 4 runtime.sqsh runtime-parts/part-
+    sha256sum runtime.sqsh | cut -d' ' -f1 > runtime-parts.sha256
+    test "$(cat runtime-parts/part-* | sha256sum | cut -d' ' -f1)" = "$(cat runtime-parts.sha256)"
+    install_runtime_reader "$PWD/runtime-parts.py"
+    rm runtime.sqsh
+  )
   [[ "$real_rr" == "$rt_dir/"* ]] || { echo "Unexpected RuntimeRoot: $real_rr" >&2; exit 1; }
   sudo rm -rf -- "$real_rr" "$rt_dir/bundle"
   mkdir -p "$real_rr"
@@ -210,7 +219,7 @@ pack() {
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "recipe=$DISPOSABL_RECIPE_COMMIT"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
@@ -228,10 +237,13 @@ prepare() {
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -yqq --no-install-recommends --no-upgrade \
     openjdk-21-jdk-headless unzip zip zstd squashfs-tools python3 python3-pil python3-dnspython curl openssl jq \
+    nbdkit nbdkit-plugin-python nbd-client \
     mesa-vulkan-drivers ffmpeg clang cmake ninja-build git libboost-dev \
     libpulse0 libnss3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64 \
     libgl1 libegl1 libxkbcommon0 libxcb-cursor0 ca-certificates >/dev/null
   sudo update-alternatives --set java /usr/lib/jvm/java-21-openjdk-amd64/bin/java >/dev/null 2>&1 || true
+  sudo modprobe nbd nbds_max=4 max_part=0
+  test -b /dev/nbd0
   export JAVA_HOME=/usr/lib/jvm/java-21-openjdk-amd64
   export PATH="$JAVA_HOME/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 
@@ -360,9 +372,15 @@ if [[ ${1:-} == train-restore ]]; then
   restore_files=(
     "$avd/snapshots/default_boot/ram.bin"
     "$sdk/system-images/$android_runtime/default/x86_64/system.img"
-    "$root/runtime.sqsh" "$root/darling.sqsh"
+    "$root/darling.sqsh"
     "$root"/x86sim-seed/jc-"$runtime_build"/*.aot
   )
+  if [[ -d "$root/runtime-parts" ]]; then
+    parts=("$root"/runtime-parts/part-*)
+    restore_files+=("${parts[0]}" "${parts[${#parts[@]} - 1]}")
+  else
+    restore_files+=("$root/runtime.sqsh")
+  fi
   for path in "${restore_files[@]}"; do test -s "$path"; done
   printf '__system__%s\n' "${restore_files[@]}" > /tmp/disposabl-restore-training.paths
 
@@ -463,6 +481,10 @@ measure_devices() {
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
     jq -e ".image_present and (.translator_mismatch == null)" <<<"$status" >/dev/null
     scratch="/var/tmp/disposabl-devices-$(id -u)"
+    if grep -Fqx "ios-runtime-layout=nbd-parts-32m" "$root/versions.txt"; then
+      test -s "$root/runtime-parts.sha256"
+      test "$(findmnt -nr -o SOURCE,FSTYPE -M "$scratch/ios-runtime/lower")" = "/dev/nbd0 squashfs"
+    fi
     seed="$scratch/ios-stage/seed/jc-$2/$image"
     cache="$scratch/xdg-cache/x86sim/jc-$2/$image"
     test -s "$seed"
@@ -747,6 +769,9 @@ case "${1:-build}" in
       printf 'prepare_exact() {\n(\n'
       bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl, process.argv[1]))' "$exact_prefix"
       printf ')\n}\n'
+      printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+      cat "$script_dir/runtime-parts.py"
+      printf '\nDISPOSABL_RUNTIME_READER\n}\n'
       printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
