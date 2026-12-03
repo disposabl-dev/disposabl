@@ -79,7 +79,7 @@ mount_boot_assets() {
   (
     exec 7>"$CACHE_ROOT/boot-assets.lock" || exit 1
     flock 7 || exit 1
-    if mountpoint -q "$target"; then exit 0; fi
+    if [[ -f "$target/.complete" ]]; then exit 0; fi
     deadline=$((SECONDS + 65))
     until docker image inspect "$image" >/dev/null 2>&1; do
       if ((SECONDS >= deadline)); then
@@ -98,7 +98,13 @@ mount_boot_assets() {
     fi
     pid=$(docker inspect --format '{{.State.Pid}}' "$container") || exit 1
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
-    sudo -n mount --bind "/proc/$pid/root/assets" "$target"
+    # The container's overlay cannot be bind-mounted across its mount namespace.
+    if ! mountpoint -q "$target"; then
+      sudo -n mount -t tmpfs -o "size=2G,mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$target" || exit 1
+    fi
+    sudo -n cp -a -- "/proc/$pid/root/assets/"{ios-runtime-boot.bin,ram.bin.zst} "$target/" || exit 1
+    touch "$target/.complete" || exit 1
+    sudo -n mount -o remount,ro "$target" || { rm -f "$target/.complete"; exit 1; }
   )
 }
 
@@ -246,7 +252,11 @@ ios_mount_runtime_parts() {
     if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
       # Keep boot pages off the disk Boat is busy restoring. A failed copy is
       # harmless because the reader can always use the canonical runtime parts.
-      if [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
+      if [[ -s "$DEVICES_ROOT/docker-boot-assets" ]]; then
+        if printf '%s  %s\\n' "$(<"$boot_hash")" "$boot_source" | sha256sum -c --quiet; then
+          boot_cache="$boot_source"
+        fi
+      elif [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
         boot_cache="$RAM_CACHE/iphone-boot.bin"
       fi
       digest=$(<"$boot_hash")
