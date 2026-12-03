@@ -22,6 +22,7 @@ runtime_build=24B8117
 ios_model="iPhone 17 Pro"
 ios_data=/opt/disposabl-devices/ios
 startup_budget=150
+builder_stop_budget=2700
 
 
 patch_phone_script() {
@@ -553,7 +554,8 @@ snapshot_metadata() {
 }
 
 wait_stopped() {
-  local id=$1 deadline=$((SECONDS + 900)) state
+  local id=$1 timeout=${2:-900} state
+  local deadline=$((SECONDS + timeout))
   boat stop "$id" >/dev/null
   while (( SECONDS < deadline )); do
     state=$(snapshot_metadata "$id")
@@ -1018,7 +1020,7 @@ train_restore_order() {
           then error("restore playbook has no additional iPhone boot parts")
           else {iosRuntimeParts: ($runtime | length), additionalBootParts: ($runtime - $expected | length)} end
       ' /home/user/.ascii/playbook.json
-      wait_stopped "$trained_box"
+      wait_stopped "$trained_box" "$builder_stop_budget"
       snapshot_metadata "$trained_box" | jq -e '.holdsCreatorLogins == false' >/dev/null
       echo "Restore training recorded for $source"
       return 0
@@ -1132,7 +1134,7 @@ case "${1:-build}" in
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     wait_setup "$builder"
-    wait_stopped "$builder"
+    wait_stopped "$builder" "$builder_stop_budget"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$candidate_prefix${builder#bx_}"
     boat snapshot "$builder" "$candidate"
@@ -1195,7 +1197,7 @@ case "${1:-build}" in
       (.state == "idle" or .state == "running" or .state == "ready")' <<<"$metadata" >/dev/null
     boat exec "$builder" -- touch /tmp/disposabl-system-files-restored >/dev/null
     wait_setup "$builder"
-    wait_stopped "$builder"
+    wait_stopped "$builder" "$builder_stop_budget"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$candidate_prefix${builder#bx_}"
     boat snapshot "$builder" "$candidate"
