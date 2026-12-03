@@ -369,6 +369,7 @@ wait_stopped() {
     sleep 3
   done
   echo "Boat failed to save a clean stop snapshot for $id" >&2
+  snapshot_metadata "$id" >&2 || true
   return 1
 }
 
@@ -415,7 +416,10 @@ measure_devices() {
         echo "iPhone home screen ready (observed ${ios}s after shell probe started)"
       fi
       if ((SECONDS - started >= 120)); then
-        tail -60 /var/tmp/disposabl-devices-"$(id -u)"/*-boot.log 2>/dev/null || true
+        cache="/var/tmp/disposabl-devices-$(id -u)"
+        tail -60 "$cache"/*-boot.log 2>/dev/null || true
+        grep -Ei "loading snapshot|snapshot.*(failed|loaded)|successfully loaded snapshot" "$cache/android/emulator.log" 2>/dev/null | tail -12 || true
+        journalctl --user --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
         exit 1
       fi
       if [[ -z $android || -z $ios ]]; then sleep 1; fi
@@ -444,6 +448,8 @@ measure_devices() {
       printf '%s\n' "$frame"
     done; then
     echo "$phase device qualification failed" >&2
+    boat info "$id" --json |
+      jq -c '.sandbox | {state, hydrated, hydration, setupStatus, setupError}' >&2 || true
     return 1
   fi
   read -r ready < "$local_work/$phase.ready"
