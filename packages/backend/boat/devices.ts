@@ -173,7 +173,7 @@ ios_ready() {
 
 ios_start() {
   ios_env
-  [[ -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || { echo "iPhone Duo is not preinstalled in this sandbox." >&2; return 1; }
+  [[ -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || { echo "An iPhone simulator is not preinstalled in this sandbox." >&2; return 1; }
   local state="$CACHE_ROOT/iphone-duo"
   mkdir -p "$state"
   (

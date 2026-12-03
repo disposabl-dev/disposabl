@@ -6,8 +6,8 @@ bun_version=1.4.5
 agent_sim_ref=ec950df6ff5cabcd38726b9f59d3bc6987ef05b0
 xtool_version=2.0.0-beta.2
 xtool_sha=512fce299d48b0c59e7bd32787a07ecd018d61a529ed17757b9019d709a667fd
-x86sim_version=0.10.1
-x86sim_sha=79b5db7366e5a6006168534da4e32b9034137b27919156922630fb1e0762a004
+x86sim_version=0.8.1
+x86sim_sha=b4b37b3a94c8cae9b414c4f7104e31db85a4eb9cca63240831f3420490fcb1ba
 android_tools=17093898
 android_tools_sha=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
 android_sdk=android-37.2
@@ -18,8 +18,8 @@ android_ndk=27.3.13750724
 platform_tools_revision=37.0.3
 emulator_revision=37.3.10
 system_image_revision=6
-runtime_build=24B91016s
-ios_model="iPhone Duo"
+runtime_build=24B8117
+ios_model="iPhone 17 Pro"
 
 
 prepare_ios() {
@@ -49,7 +49,7 @@ PY
   export DEVICE=disposabl-duo MODEL="$ios_model"
   export FIDELITY=fast RUNTIME_BUILD="$runtime_build"
   export X86SIM_VERSION="$x86sim_version"
-  export AGENT_SIM_PATCH_X86SIM=0
+  export AGENT_SIM_PATCH_X86SIM=1
   export AGENT_SIM_HOST_MEMORY=1 AGENT_SIM_WATCH=0 X86SIM_HID=0
   mkdir -p "$X86SIM_DATA" "$X86SIM_CACHE"
   x86sim_root="$AGENT_SIM_HOME/x86sim-$x86sim_version"
@@ -118,7 +118,7 @@ pack() {
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   touch /opt/disposabl-devices/iphone-headless
   {
-    printf '%s\n' "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=${DISPOSABL_RECIPE_COMMIT:-unknown}"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/$component/source.properties")"
     done
@@ -237,6 +237,12 @@ INI
   "$ANDROID_HOME/platform-tools/adb" kill-server || true
   test -s "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
   touch /opt/disposabl-devices/android/quick-boot
+
+  echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
+  prepare_exact
+  test -f "$HOME/.cache/exact-r2-kit/.web-tools-ready"
+  test "$(cat "$HOME/.cache/exact-r2-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+  "$HOME/.local/bin/exact" --help >/dev/null
 
   prepare_ios
   pack
@@ -357,13 +363,25 @@ qualify() {
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
   measure_devices "$test_box" "$started" Create || create_status=$?
+  verify_toolchain "$test_box"
 
   boat exec "$test_box" -- bash -c '
-    set -e
+    set -eu
     directory="$HOME/disposabl-workspaces/boat-qualification"
     mkdir -p "$directory"
-    cat /proc/sys/kernel/random/boot_id > "$directory/boot-id"
-    printf "workspace survives a cold resume\n" > "$directory/state"
+    cd "$directory"
+    git init -q
+    printf "committed source\n" > app.txt
+    printf "original settings\n" > settings.txt
+    git add app.txt settings.txt
+    git -c user.name=Boat -c user.email=boat@example.invalid commit -qm Initial
+    printf "unstaged source edit\n" >> app.txt
+    printf "staged settings edit\n" > settings.txt
+    git add settings.txt
+    mkdir -p assets
+    head -c 4096 /dev/urandom > assets/untracked.bin
+    cat /proc/sys/kernel/random/boot_id > .git/qualification-boot-id
+    sha256sum app.txt settings.txt assets/untracked.bin > .git/qualification-files
   ' >/dev/null
   wait_stopped "$test_box"
   # Boat may retain the VM for ten minutes after stop completes.
@@ -376,12 +394,16 @@ qualify() {
   # Convex starts the same launcher during workspace installation on resume.
   boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
+  verify_toolchain "$test_box"
   boat exec --stream "$test_box" -- bash -c '
-    set -e
-    directory="$HOME/disposabl-workspaces/boat-qualification"
-    test "$(cat "$directory/state")" = "workspace survives a cold resume"
-    test "$(cat "$directory/boot-id")" != "$(cat /proc/sys/kernel/random/boot_id)"
-    echo "Workspace persisted and boot ID changed after cold resume"
+    set -eu
+    cd "$HOME/disposabl-workspaces/boat-qualification"
+    sha256sum -c .git/qualification-files
+    test "$(git show HEAD:app.txt)" = "committed source"
+    test "$(git show :settings.txt)" = "staged settings edit"
+    test "$(git status --porcelain --untracked-files=all)" = "$(printf " M app.txt\nM  settings.txt\n?? assets/untracked.bin")"
+    test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
+    echo "Workspace files, Git history and index survived a cold resume"
   '
   ((create_status == 0 && resume_status == 0)) || return 1
   if [[ -n "$environment" ]]; then
@@ -391,6 +413,27 @@ qualify() {
       any(.[]; .event == "done" and .data.status == "finished")' "$local_work/codex-smoke.jsonl" >/dev/null
     echo "Codex Ultrafast completed a smoke prompt in $environment"
   fi
+}
+
+verify_toolchain() {
+  boat exec --stream "$1" -- bash -c '
+    set -eu
+    export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    . "$HOME/.local/share/exact-r2-kit/env.sh"
+    grep -Fx "exact=$EXACT_REF" /opt/disposabl-devices/versions.txt
+    [[ -z $1 || $EXACT_REF == "$1" ]]
+    test -s "$EXACT/scripts/exact.mjs"
+    test -f "$EXACT_R2_KIT/.web-tools-ready"
+    test -x "$EXACT_BAKE_TOOL"
+    test -x "$EXACT_GRAPH_TOOL"
+    exact --help >/dev/null
+    bun --version
+    java -version
+    cargo --version
+    adb version
+    xtool --version
+    echo "Exact and its build tools are ready"
+  ' toolchain-qualification "${exact_ref:-}"
 }
 
 require_private_snapshot_name() {
@@ -430,15 +473,28 @@ case "${1:-build}" in
     build_environment=disposabl-snapshot-build
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
     recipe_commit=$(git rev-parse HEAD)
-    git diff --quiet HEAD -- "$script_dir/setup.sh" "$script_dir/devices.ts"
+    git diff --quiet HEAD -- "$script_dir/setup.sh" "$script_dir/devices.ts" "$script_dir/exact.ts"
+    git ls-files --error-unmatch "$script_dir/exact.ts" >/dev/null
+    r2_base=$(bun -e 'import { defaultR2BaseUrl } from "./exact.ts"; console.log(defaultR2BaseUrl)')
+    common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
+    exact_ref=$(jq -er '.ref | select(test("^[a-f0-9]{40}$"))' <<<"$common_pointer")
+    exact_prefix=$(jq -er '.prefix | select(test("^versions/common/[a-zA-Z0-9_-]+$"))' <<<"$common_pointer")
+    if [[ -n ${EXACT_REF:-} && "$exact_ref" != "$EXACT_REF" ]]; then
+      echo "Exact $EXACT_REF has no published R2 kit (current kit is $exact_ref)" >&2
+      exit 1
+    fi
     recipe_sha=$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
+      printf 'DISPOSABL_EXACT_REF=%q\n' "$exact_ref"
+      printf 'prepare_exact() {\n(\n'
+      bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl, process.argv[1]))' "$exact_prefix"
+      printf ')\n}\n'
       printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
-    echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha)"
+    echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha) with Exact $exact_ref"
     if ! boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err"; then
       boat env new "$build_environment" --safe-for-third-parties true >/dev/null
       boat env info "$build_environment" --json >"$local_work/build-env.json"
@@ -458,6 +514,11 @@ case "${1:-build}" in
     candidate="$snapshot_name-candidate-${builder#bx_}"
     boat snapshot "$builder" "$candidate"
     qualify "$candidate" "$runtime_environment"
+    common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
+    jq -e --arg ref "$exact_ref" '.ref == $ref' <<<"$common_pointer" >/dev/null || {
+      echo "Published Exact kit changed during Boat qualification" >&2
+      exit 1
+    }
     require_private_snapshot_name "$snapshot_name"
     boat snapshot "$builder" "$snapshot_name"
     echo "Published private Boat snapshot $snapshot_name"
