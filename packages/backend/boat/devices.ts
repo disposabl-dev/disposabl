@@ -68,6 +68,7 @@ fi
 
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+RAM_CACHE="$XDG_RUNTIME_DIR/disposabl-device-images"
 
 android_env() {
   export ANDROID_HOME="$ANDROID_SDK"
@@ -201,13 +202,18 @@ ios_mount_runtime_parts() {
     local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
     local boot_hash="$DEVICES_ROOT/ios-runtime-boot.sha256" digest
     if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
+      # Keep boot pages off the disk Boat is busy restoring. A failed copy is
+      # harmless because the reader can always use the canonical runtime parts.
+      if [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
+        boot_cache="$RAM_CACHE/iphone-boot.bin"
+      fi
       digest=$(<"$boot_hash")
       nbd_options+=("boot-cache=$boot_cache" "runtime-sha=$(<"$DEVICES_ROOT/runtime-parts.sha256")")
       if [[ ! -s "$boot_cache" ]]; then
         systemd-run --user --quiet --collect --unit disposabl-iphone-boot-pages --service-type exec -- \\
-          bash -c 'set -e; cp --reflink=auto -- "$1" "$2.part";
-            printf "%s  %s\\n" "$3" "$2.part" | sha256sum -c --quiet;
-            mv -f -- "$2.part" "$2"' \\
+          bash -c 'cp --reflink=auto -- "$1" "$2.part" &&
+            printf "%s  %s\\n" "$3" "$2.part" | sha256sum -c --quiet &&
+            mv -f -- "$2.part" "$2" || { rm -f -- "$2.part"; exit 1; }' \\
           ios-boot-pages "$boot_source" "$boot_cache" "$digest" 9>&- || true
       fi
     fi
@@ -559,12 +565,10 @@ toolchain_start() {
     exec 9>"$layers/start.lock"
     flock 9
     if mountpoint -q "$target"; then return 0; fi
-    if [[ ! -s "$layers/source.sqsh" ]]; then
-      cp --reflink=auto -- "$archive" "$layers/source.sqsh.part"
-      mv -f -- "$layers/source.sqsh.part" "$layers/source.sqsh"
-    fi
     if ! mountpoint -q "$layers/lower"; then
-      sudo -n mount -t squashfs -o loop,ro,threads=4 "$layers/source.sqsh" "$layers/lower"
+      # A packed toolchain can be mounted directly after Boat restores it.
+      # Avoid a second copy on the same disk that is serving the simulators.
+      sudo -n mount -t squashfs -o loop,ro,threads=4 "$archive" "$layers/lower"
     fi
     if [[ "$component" == exact ]]; then
       mount_scratch_overlay "$layers/lower" "$layers" "$target"
