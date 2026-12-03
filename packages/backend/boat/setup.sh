@@ -24,8 +24,7 @@ ios_data=/opt/disposabl-devices/ios
 startup_budget=120
 
 
-prepare_ios() {
-  echo "==> Preparing iOS with x86Sim $x86sim_version"
+patch_phone_script() {
   python3 - /opt/disposabl-devices/agent-sim/scripts/phone.sh <<'PY'
 from pathlib import Path
 import sys
@@ -52,9 +51,24 @@ replacement = """if [[ -r "${AGENT_SIM_LIVE_ROOM_SEED:-}" ]]; then
 if replacement not in s:
     assert original in s, "Could not find the runtime bundle discovery in phone.sh"
     s = s.replace(original, replacement, 1)
+original = 'start)\n\tstop_phone\n\tfix_prefix'
+replacement = '''start)
+	# A cold sandbox has no Darling prefix or running phone to tear down.
+	if [ "${AGENT_SIM_SKIP_COLD_STOP:-0}" != 1 ] || [ -e "$CACHE/a64prefix-$DEVICE" ] ||
+		[ -e "$CACHE/a64prefix-$DEVICE.workdir" ] || systemctl --user is-active --quiet "$UNIT"; then
+		stop_phone
+	fi
+	fix_prefix'''
+if replacement not in s:
+    assert original in s, "Could not find the phone startup cleanup in phone.sh"
+    s = s.replace(original, replacement, 1)
 p.write_text(s)
 PY
+}
 
+prepare_ios() {
+  echo "==> Preparing iOS with x86Sim $x86sim_version"
+  patch_phone_script
   export AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
   export XDG_DATA_HOME="$ios_data"
   export X86SIM_DATA="$ios_data/x86sim"
@@ -174,6 +188,7 @@ pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
   local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_target runtime_root darling_root
+  patch_phone_script
   runtime_target=$(readlink "$runtime/RuntimeRoot")
   [[ "$runtime_target" == extracted/*.simruntime/Contents/Resources/RuntimeRoot ]]
   runtime_root="$runtime/$runtime_target"
@@ -279,6 +294,41 @@ pack() {
   pack_device_state
 }
 
+bake_android_quick_boot() {
+  local emu_pid booted i
+  local adb="$ANDROID_HOME/platform-tools/adb"
+  local avd_config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
+  sed -i -e 's/^hw\.ramSize=.*/hw.ramSize=2048/' -e 's/^hw\.cpu\.ncore=.*/hw.cpu.ncore=2/' "$avd_config"
+  "$adb" start-server
+  nohup "$ANDROID_HOME/emulator/emulator" -avd disposabl_android -port 5558 \
+    -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
+    -no-snapshot-load -wipe-data > /tmp/android-cold.log 2>&1 </dev/null &
+  emu_pid=$!
+  booted=0
+  for ((i = 0; i < 180; i++)); do
+    if [[ "$(timeout 3 "$adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" == 1 ]]; then
+      booted=1
+      break
+    fi
+    kill -0 "$emu_pid" 2>/dev/null || break
+    sleep 1
+  done
+  if [[ "$booted" != 1 ]]; then
+    tail -80 /tmp/android-cold.log >&2
+    exit 1
+  fi
+  "$adb" -s emulator-5558 shell settings put global window_animation_scale 0
+  "$adb" -s emulator-5558 shell settings put global transition_animation_scale 0
+  "$adb" -s emulator-5558 shell settings put global animator_duration_scale 0
+  "$adb" -s emulator-5558 shell settings put global stay_on_while_plugged_in 7
+  "$adb" -s emulator-5558 emu kill || true
+  wait "$emu_pid" || true
+  "$adb" kill-server || true
+  test -s "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
+  touch /opt/disposabl-devices/android/quick-boot
+  stat -c "Android Quick Boot RAM image: %s bytes" "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
+}
+
 prepare() {
   work=$(mktemp -d)
   trap 'rm -rf -- "$work"' EXIT
@@ -364,8 +414,8 @@ prepare() {
   avd_config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
   sed -i -E '/^(hw\.(ramSize|cpu\.ncore|gpu\.(enabled|mode)|audio(Input|Output))|fastboot\.(forceColdBoot|forceFastBoot))=/d' "$avd_config"
   cat >> "$avd_config" <<'INI'
-hw.ramSize=4096
-hw.cpu.ncore=4
+hw.ramSize=2048
+hw.cpu.ncore=2
 hw.gpu.enabled=yes
 hw.gpu.mode=swiftshader_indirect
 fastboot.forceColdBoot=no
@@ -373,33 +423,7 @@ fastboot.forceFastBoot=yes
 hw.audioInput=no
 hw.audioOutput=no
 INI
-  "$ANDROID_HOME/platform-tools/adb" start-server
-  nohup "$ANDROID_HOME/emulator/emulator" -avd disposabl_android -port 5558 \
-    -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect \
-    -no-snapshot-load -wipe-data > /tmp/android-cold.log 2>&1 </dev/null &
-  emu_pid=$!
-  booted=0
-  for ((i = 0; i < 180; i++)); do
-    if [[ "$(timeout 3 "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r\n')" == 1 ]]; then
-      booted=1
-      break
-    fi
-    kill -0 "$emu_pid" 2>/dev/null || break
-    sleep 1
-  done
-  if [[ "$booted" != 1 ]]; then
-    tail -80 /tmp/android-cold.log >&2
-    exit 1
-  fi
-  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global window_animation_scale 0
-  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global transition_animation_scale 0
-  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global animator_duration_scale 0
-  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 shell settings put global stay_on_while_plugged_in 7
-  "$ANDROID_HOME/platform-tools/adb" -s emulator-5558 emu kill || true
-  wait "$emu_pid" || true
-  "$ANDROID_HOME/platform-tools/adb" kill-server || true
-  test -s "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
-  touch /opt/disposabl-devices/android/quick-boot
+  bake_android_quick_boot
 
   echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
   prepare_exact
@@ -427,6 +451,14 @@ if [[ ${1:-} == pack-device-state ]]; then
     fi
     sleep 2
   done
+  export ANDROID_HOME=/opt/disposabl-devices/android/sdk
+  export ANDROID_SDK_ROOT="$ANDROID_HOME"
+  export ANDROID_AVD_HOME=/opt/disposabl-devices/android/avd
+  export ANDROID_USER_HOME=/opt/disposabl-devices/android/user
+  config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
+  if ! grep -Fxq 'hw.ramSize=2048' "$config" || ! grep -Fxq 'hw.cpu.ncore=2' "$config"; then
+    bake_android_quick_boot
+  fi
   pack_device_state
   exit 0
 fi

@@ -99,6 +99,9 @@ ios_env() {
   if [[ "$X86SIM_VERSION" == 0.8.1 ]]; then
     export AGENT_SIM_JIT_LIVE="\${AGENT_SIM_JIT_LIVE:-0}"
   fi
+  if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
+    export AGENT_SIM_SKIP_COLD_STOP=1
+  fi
   if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
     export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"
   fi
