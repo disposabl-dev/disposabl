@@ -54,9 +54,29 @@ registry="$scratch/iphone-duo/device/data/var/db/lsd"
 runtime="/Volumes/SystemRoot$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot"
 shopt -s nullglob
 stores=("$registry"/{,SystemDataOnly-}com.apple.LaunchServices-*-v2.csstore)
-(( ${#stores[@]} == 2 ))
-for store in "${stores[@]}"; do grep -aFq -- "$runtime" "$store"; done
+if (( ${#stores[@]} != 2 )); then
+  echo "Launch Services did not initialize both simulator stores." >&2
+  exit 1
+fi
+stage=$(mktemp -d "$scratch/launch-services-seed.XXXXXX")
 seed=$(mktemp "$root/ios-launch-services-seed.XXXXXX")
-trap 'rm -f -- "$seed"' EXIT
-tar --zstd -cf "$seed" -C "$registry" "${stores[0]##*/}" "${stores[1]##*/}"
+trap 'rm -rf -- "$stage"; rm -f -- "$seed"' EXIT
+for store in "${stores[@]}"; do
+  source=$store
+  if ! grep -aFq -- "$runtime" "$store"; then
+    # x86Sim can leave the completed swap file behind on an overlay mount.
+    replacements=("${store%.csstore}"\(*~\).csstore)
+    if (( ${#replacements[@]} != 1 )); then
+      echo "Could not find the updated simulator store ${store##*/}." >&2
+      exit 1
+    fi
+    source=${replacements[0]}
+  fi
+  if [[ $(head -c 4 "$source") != bdsl ]] || ! grep -aFq -- "$runtime" "$source"; then
+    echo "The simulator store ${source##*/} is missing its final runtime path." >&2
+    exit 1
+  fi
+  install -m 0660 "$source" "$stage/${store##*/}"
+done
+tar --zstd -cf "$seed" -C "$stage" "${stores[0]##*/}" "${stores[1]##*/}"
 mv -f -- "$seed" "$root/ios-launch-services-seed.tar.zst"
