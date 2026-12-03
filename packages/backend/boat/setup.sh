@@ -982,6 +982,23 @@ verify_toolchain() {
     test -f "$EXACT_R2_KIT/.web-tools-ready"
     test -x "$EXACT_BAKE_TOOL"
     test -x "$EXACT_GRAPH_TOOL"
+    workspace=$(mktemp -d /tmp/disposabl-host-tool-check.XXXXXX)
+    trap "rm -rf -- \"$workspace\"" EXIT
+    cat > "$workspace/app.contract" <<CONTRACT
+component App
+  resource message = message() as shape string
+  view
+    text message
+CONTRACT
+    cat > "$workspace/app.ts" <<APP
+export const appId = "dev.disposabl.boat.toolcheck";
+export const grants = "";
+export const answer = () => "Boat tool check";
+APP
+    cd "$EXACT"
+    EXACT_UPDATE_TRUST=development "$EXACT_BAKE_TOOL" "$workspace" --out "$workspace/baked" >/dev/null
+    test -s "$workspace/baked/app.hbc"
+    test -s "$workspace/baked/app.plan"
     bun --version
     java -version
     cargo --version
