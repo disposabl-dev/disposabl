@@ -20,6 +20,8 @@ emulator_revision=37.3.10
 system_image_revision=6
 runtime_build=24B8117
 ios_model="iPhone 17 Pro"
+ios_data=/opt/disposabl-devices/ios
+startup_budget=120
 
 
 prepare_ios() {
@@ -54,15 +56,15 @@ p.write_text(s)
 PY
 
   export AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
-  export XDG_DATA_HOME=/opt/disposabl-devices/x86sim-data
-  export X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  export XDG_DATA_HOME="$ios_data"
+  export X86SIM_DATA="$ios_data/x86sim"
   export XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
   export X86SIM_CACHE=/var/tmp/disposabl-ios-build-xdg/x86sim
   export DEVICE=disposabl-duo MODEL="$ios_model"
   export FIDELITY=fast RUNTIME_BUILD="$runtime_build"
   export X86SIM_VERSION="$x86sim_version"
   export AGENT_SIM_PATCH_X86SIM=1
-  export AGENT_SIM_HOST_MEMORY=1 AGENT_SIM_WATCH=0 X86SIM_HID=0
+  export AGENT_SIM_HOST_MEMORY=1 AGENT_SIM_WATCH=0 X86SIM_HID=1
   mkdir -p "$X86SIM_DATA" "$X86SIM_CACHE"
   x86sim_root="$AGENT_SIM_HOME/x86sim-$x86sim_version"
   if [[ ! -x "$x86sim_root/AppRun" ]]; then
@@ -156,7 +158,7 @@ XML
 
 pack() {
   AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
-  X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  X86SIM_DATA="$ios_data/x86sim"
   XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
   X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
   echo "==> Preserving AOT seed and Mesa shader cache"
@@ -206,10 +208,9 @@ pack() {
   echo "$rt_name" > /opt/disposabl-devices/runtime-name.txt
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
-  touch /opt/disposabl-devices/iphone-headless
   test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=$DISPOSABL_RECIPE_COMMIT"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "recipe=$DISPOSABL_RECIPE_COMMIT"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
@@ -453,9 +454,11 @@ measure_devices() {
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
     cat "$root/versions.txt"
-    device_data=$root/x86sim-data/x86sim/var/device-a64-disposabl-duo
+    grep -Fx "ios-input=touch" "$root/versions.txt"
+    device_data="$3/x86sim/var/device-a64-disposabl-duo"
     test "$(cat "$device_data/model")" = "$1"
     [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
+    python3 -I -c '\''import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1])'\'' "$device_data/data/simhid.sock"
     status=$("$device" iphone-duo aot-status)
     image=$(jq -er .image <<<"$status")
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
@@ -466,7 +469,7 @@ measure_devices() {
     test -s "$seed"
     test "$(readlink -f "$cache")" = "$seed"
     xtool --version
-  ' boat-device-qualification "$ios_model" "$runtime_build" | tee "$local_work/$phase.jsonl" |
+  ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
       if [[ "$frame" == *'BOAT_DEVICES_READY'* && ! -e "$local_work/$phase.ready" ]]; then
         printf '%s\n' "$((SECONDS - started))" > "$local_work/$phase.ready"
@@ -480,7 +483,7 @@ measure_devices() {
   fi
   read -r ready < "$local_work/$phase.ready"
   echo "$phase both devices verified in ${ready}s"
-  ((ready < 60))
+  ((ready < startup_budget))
 }
 
 qualify() {

@@ -9,7 +9,10 @@ ANDROID_AVD_BASE="$DEVICES_ROOT/android/avd"
 ANDROID_USER_BASE="$DEVICES_ROOT/android/user"
 AGENT_SIM_DIR="$DEVICES_ROOT/agent-sim"
 AGENT_SIM_HOME_DIR="$DEVICES_ROOT/agent-sim-home"
-X86SIM_XDG_DATA="$DEVICES_ROOT/x86sim-data"
+# The guest adds /Volumes/SystemRoot to device paths. Keep the HID socket
+# within Darwin's 103-byte limit, while still opening older snapshots.
+X86SIM_XDG_DATA="$DEVICES_ROOT/ios"
+[[ -d "$X86SIM_XDG_DATA/x86sim" ]] || X86SIM_XDG_DATA="$DEVICES_ROOT/x86sim-data"
 X86SIM_SEED="$DEVICES_ROOT/x86sim-seed"
 SHADER_SEED="$DEVICES_ROOT/shader-cache"
 
@@ -49,11 +52,11 @@ ios_env() {
     export A64_DPREFIX="/var/tmp/disposabl-ios-$(id -u)"
   fi
   export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
+  if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
+    export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"
+  fi
   if [[ -f "$DEVICES_ROOT/iphone-headless" ]]; then
     export X86SIM_HID=0 AGENT_SIM_WATCH=0
-    if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
-      export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"
-    fi
   else
     export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
   fi
