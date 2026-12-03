@@ -101,6 +101,10 @@ ios_env() {
   fi
   if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
     export AGENT_SIM_SKIP_COLD_STOP=1
+    export A64_STATE="$CACHE_ROOT/iphone-duo/runtime-state"
+    export X86SIM_STATE="$A64_STATE"
+    # The runtime is read lazily after Boat releases the old VM. A blocked read can look idle.
+    export A64_STALL_IDLE="\${A64_STALL_IDLE:-60}"
   fi
   if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
     export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"

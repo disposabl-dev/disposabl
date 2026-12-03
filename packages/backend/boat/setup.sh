@@ -189,15 +189,16 @@ pack_device_state() {
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
   local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_target runtime_root darling_root
   patch_phone_script
+  sudo -n rm -rf -- "$ios_data/x86sim/var/run-a64-device"
   runtime_target=$(readlink "$runtime/RuntimeRoot")
   [[ "$runtime_target" == extracted/*.simruntime/Contents/Resources/RuntimeRoot ]]
   runtime_root="$runtime/$runtime_target"
   install -m 0644 "${runtime_root%/Resources/RuntimeRoot}/Info.plist" "$root/ios-runtime-info.plist"
   if [[ ! -L "$runtime_root" ]]; then rmdir -- "$runtime_root"; fi
   ln -sfn -- "$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot" "$runtime_root"
-  sed -i '/^device-state-recipe=/d; /^device-state-recipe-sha256=/d' "$root/versions.txt"
+  sed -i '/^ios-runtime-state=/d; /^device-state-recipe=/d; /^device-state-recipe-sha256=/d' "$root/versions.txt"
   printf '%s\n' "device-state-recipe=$DISPOSABL_RECIPE_COMMIT" \
-    "device-state-recipe-sha256=$DISPOSABL_RECIPE_SHA256" >> "$root/versions.txt"
+    "device-state-recipe-sha256=$DISPOSABL_RECIPE_SHA256" 'ios-runtime-state=ephemeral' >> "$root/versions.txt"
 
   if [[ -f "$root/ephemeral-device-state" ]]; then
     if [[ -d "$root/ios-device-seed" ]]; then pack_phone_seed "$root/ios-device-seed"; fi
@@ -660,6 +661,10 @@ measure_devices() {
       fi
       test ! -e "$scratch/android/avd/.qualification-device-state"
       test ! -e "$device_data/data/.qualification-device-state"
+      if grep -Fqx 'ios-runtime-state=ephemeral' "$root/versions.txt"; then
+        test -s "$scratch/iphone-duo/runtime-state/launchd.log"
+        test ! -d "$3/x86sim/var/run-a64-device"
+      fi
       echo "Android and iPhone booted from clean device state in scratch storage"
     fi
     xtool --version
