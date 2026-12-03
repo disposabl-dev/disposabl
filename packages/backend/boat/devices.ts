@@ -384,8 +384,13 @@ ios_ready() {
   [[ -f "$ring" && -x "$app" ]] && systemctl --user is-active --quiet "$unit" || return 1
   if grep -Fqx 'ios-input=touch' "$DEVICES_ROOT/versions.txt" 2>/dev/null; then
     invocation=$(systemctl --user show "$unit" -p InvocationID --value)
-    [[ -n "$invocation" && -r "$CACHE_ROOT/iphone-duo/app-service.ready" ]] &&
-      [[ $(<"$CACHE_ROOT/iphone-duo/app-service.ready") == "$invocation" ]] || return 1
+    local stamp="$CACHE_ROOT/iphone-duo/app-service.ready"
+    [[ -n "$invocation" && -r "$stamp" ]] || return 1
+    if [[ $(<"$stamp") != "$invocation" ]]; then
+      # The phone watchdog can restart the unit outside our launcher.
+      ios_start_background || true
+      return 1
+    fi
   fi
   if [[ ! -f "$DEVICES_ROOT/iphone-headless" ]]; then
     python3 -I -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect(sys.argv[1])' \\

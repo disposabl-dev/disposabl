@@ -735,8 +735,10 @@ verify_mobile_fixtures() {
 }
 
 verify_resumed_workspace() {
-  local sandbox=$1 started=$2
-  boat exec --stream "$sandbox" -- bash -c '
+  local sandbox=$1 started=$2 remaining elapsed
+  remaining=$((startup_budget - (SECONDS - started)))
+  ((remaining > 0)) || return 1
+  boat exec --timeout "$remaining" --stream "$sandbox" -- bash -c '
     set -eu
     cd "$HOME/disposabl-workspaces/boat-qualification"
     sha256sum -c .git/qualification-files
@@ -747,7 +749,7 @@ verify_resumed_workspace() {
     test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
     echo "Workspace files, Git history, index and user-installed tool survived a cold resume"
   ' || return
-  local elapsed=$((SECONDS - started))
+  elapsed=$((SECONDS - started))
   echo "Resume workspace verified in ${elapsed}s from request"
   ((elapsed < startup_budget))
 }
@@ -829,8 +831,10 @@ qualify() {
 }
 
 verify_toolchain() {
-  local id=$1 started=$2 phase=$3 elapsed
-  boat exec --stream "$id" -- bash -c '
+  local id=$1 started=$2 phase=$3 remaining elapsed
+  remaining=$((startup_budget - (SECONDS - started)))
+  ((remaining > 0)) || return 1
+  boat exec --timeout "$remaining" --stream "$id" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     exact --help >/dev/null
