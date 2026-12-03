@@ -147,13 +147,13 @@ test('r2-prune.sh registers all game cache slots so retention never purges them'
   }
 });
 
-test('Boat workspace bootstrap always pulls game-web cache and sets CARGO_BUILD_BUILD_DIR', () => {
-  const workspacePath = join(repoRoot, 'packages/backend/convex/agent/actions/workspace.ts');
-  if (existsSync(workspacePath)) {
-    const workspaceSrc = readFileSync(workspacePath, 'utf8');
-    assert.match(workspaceSrc, /current\/game-web\.json/);
-    assert.match(workspaceSrc, /game-web\.tar\.zst/);
-    assert.match(workspaceSrc, /CARGO_BUILD_BUILD_DIR=/);
+test('Boat workspaces and CI restore the game cache and set CARGO_BUILD_BUILD_DIR', () => {
+  const bootstrapPath = join(repoRoot, 'packages/backend/boat/exact.ts');
+  if (existsSync(bootstrapPath)) {
+    const bootstrap = readFileSync(bootstrapPath, 'utf8');
+    assert.match(bootstrap, /current\/game-web\.json/);
+    assert.match(bootstrap, /game-web\.tar\.zst/);
+    assert.match(bootstrap, /CARGO_BUILD_BUILD_DIR=/);
   }
 
   const boatSh = readFileSync(join(ciDir, 'boat.sh'), 'utf8');
