@@ -41,7 +41,13 @@ Use `--appSlug` or `--appId` to address an existing app's conversation. Otherwis
 
 The generator prints the GitHub connection link first and the Convex link next. The assistant includes the current link in its reply. Open the link wherever you're signed into the provider, then continue the same conversation. Connections are saved on your Disposabl account.
 
-Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user. Set `BOAT_AGENT_SNAPSHOT` to a clean tools image if desired. `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
+Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user (or per parallel thread). `BOAT_AGENT_SNAPSHOT` defaults to `disposabl-devices` (set `BOAT_AGENT_SNAPSHOT=none` to opt out); `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
+
+The private `disposabl-devices` Boat snapshot pre-installs a clean Android API 36 x86_64 Quick Boot emulator and an AOT pre-translated iPhone Duo (`agent-sim` + `x86sim`) under `/opt/disposabl-devices`, keeping `/home/user` lean for user files only. Exact SDK and web tools are restored fresh from R2 into `~/.cache/exact-r2-kit` while `~/.boatignore` excludes project build outputs and dependency caches from user snapshots. Both devices auto-start in the background via Boat's `setupScript` on create and `installWorkspace` on resume:
+
+- `disposabl-device status` checks Android (`emulator-5558`) and iPhone Duo (`disposabl-duo`) readiness.
+- `disposabl-device android adb ...` drives the Android emulator (e.g. `install -r <apk>`, `shell`, `exec-out screencap -p`).
+- `disposabl-device iphone-duo sim ...` drives iPhone Duo (e.g. `install <app.ipa>`, `launch <bundle-id>`, `snapshot`, `screenshot`, `tap`, `type`, `scroll`).
 
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 

@@ -15,5 +15,5 @@ jobs:
         with: { bun-version: '1.4.5' }
       - run: |
           bun install --frozen-lockfile
-          bun test packages/backend/tests/config.test.ts packages/backend/tests/agent-onboarding.test.ts packages/backend/tests/deployments.test.ts packages/backend/tests/platform-compat.test.ts
+          bun test packages/backend/tests/boat-devices.test.ts packages/backend/tests/config.test.ts packages/backend/tests/agent-onboarding.test.ts packages/backend/tests/deployments.test.ts packages/backend/tests/platform-compat.test.ts
           node --test .github/ci/plugins.test.mjs .github/ci/game-cache.test.mjs

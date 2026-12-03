@@ -1,6 +1,7 @@
 import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
-import { BoatError, command, writeFile } from "./boat";
+import { BoatError, boat, command, writeFile } from "./boat";
+import { deviceLauncher } from "./devices";
 import { SKILLS_V5 } from "./skillsV5";
 import { DEFAULT_SUBQ_BASE_URL, subqRunnerScript } from "./subq";
 
@@ -8,7 +9,7 @@ export const defaultR2BaseUrl = "https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2
 export const skillsV5Dir = "$HOME/.local/share/disposabl-skills-v5";
 const workspace = "/home/user/disposabl-workspaces";
 const runtime = "/dev/shm/disposabl";
-const kitDir = "$HOME/.local/share/exact-r2-kit";
+const kitDir = "$HOME/.cache/exact-r2-kit";
 const install = `set -eu
 umask 077
 install -d -m 700 ${runtime} ${runtime}/runs "$HOME/.local/lib/disposabl" "$HOME/.local/bin" "$HOME/.convex" "${workspace}"
@@ -34,6 +35,10 @@ if [ -f /tmp/disposabl-subq.json ]; then
 fi
 install -m 700 /tmp/disposabl-workspace.mjs "$HOME/.local/lib/disposabl/workspace.mjs"
 rm -f /tmp/disposabl-workspace.mjs
+if [ -f /tmp/disposabl-device ]; then
+  install -m 755 /tmp/disposabl-device "$HOME/.local/bin/disposabl-device"
+  rm -f /tmp/disposabl-device
+fi
 if [ -f /tmp/disposabl-subq-runner.mjs ]; then
   install -m 700 /tmp/disposabl-subq-runner.mjs "$HOME/.local/lib/disposabl/subq-runner.mjs"
   rm -f /tmp/disposabl-subq-runner.mjs
@@ -71,61 +76,62 @@ printf '%s\\n' '#!/bin/sh' 'exec bun x --bun --package @disposabl/cli@latest dis
 chmod 700 "$HOME/.local/bin/gh" "$HOME/.local/bin/disposabl-preview" "$HOME/.local/bin/disposabl"
 `;
 
-const bootstrapR2Kit = (r2BaseUrl: string) => `set -eu
+const bootstrapR2Kit = (r2BaseUrl: string) => `set -euo pipefail
 KIT_DIR="${kitDir}"
 R2_BASE='${r2BaseUrl}'
-mkdir -p "$KIT_DIR" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
+LEGACY_KIT="$HOME/.local/share/exact-r2-kit"
+mkdir -p "$KIT_DIR" "$LEGACY_KIT" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
-if [ ! -f "$KIT_DIR/.common-ready" ] || [ ! -f "$KIT_DIR/.game-web-ready" ]; then
+touch "$HOME/.boatignore"
+for pattern in \\
+  '/disposabl-workspaces/**/node_modules/' \\
+  '/disposabl-workspaces/**/.next/cache/' \\
+  '/disposabl-workspaces/**/.gradle/' \\
+  '/disposabl-workspaces/**/apps/apps/target/' \\
+  '/disposabl-workspaces/**/apps/apps/dist/' \\
+  '/.cargo/registry/' '/.cargo/git/' '/.gradle/caches/' '/.npm/_cacache/'; do
+  grep -Fqx "$pattern" "$HOME/.boatignore" || printf '\\n%s\\n' "$pattern" >> "$HOME/.boatignore"
+done
+if [ ! -f "$KIT_DIR/.common-ready" ] || [ ! -f "$KIT_DIR/.web-tools-ready" ]; then
   if ! command -v zstd >/dev/null 2>&1; then
     sudo -n apt-get -qq update >/dev/null 2>&1 || true
     sudo -n DEBIAN_FRONTEND=noninteractive apt-get -qq install -y --no-install-recommends zstd >/dev/null 2>&1 || true
   fi
-fi
-pid_common=""
-pid_web=""
-pid_game=""
-COMMON_REF=""
-if [ ! -f "$KIT_DIR/.common-ready" ]; then
+  pid_common=""
+  pid_web=""
   COMMON_PTR="$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null || true)"
   COMMON_PREFIX="$(printf '%s' "$COMMON_PTR" | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
-  COMMON_REF="$(printf '%s' "$COMMON_PTR" | bun -e 'try { const r = JSON.parse(await Bun.stdin.text()).ref; if (typeof r === "string") process.stdout.write(r); } catch {}' 2>/dev/null || true)"
   COMMON_BASE="$R2_BASE"
   if [ -n "$COMMON_PREFIX" ]; then COMMON_BASE="$R2_BASE/$COMMON_PREFIX"; fi
-  (
-    if curl -fsSL --retry 3 --connect-timeout 10 "$COMMON_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"; then
-      touch "$KIT_DIR/.common-ready"
-    fi
-  ) &
-  pid_common=$!
-  (
-    mkdir -p "$KIT_DIR/web-tools"
-    if curl -fsSL --retry 2 --connect-timeout 8 "$COMMON_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
-      touch "$KIT_DIR/.web-tools-ready"
-    fi
-  ) &
-  pid_web=$!
-else
-  COMMON_REF="$(cat "$KIT_DIR/EXACT_REF" 2>/dev/null || true)"
-fi
-# Always pull the pre-warmed Exact game cache (all exact/game* crates) in Boat sandboxes.
-if [ ! -f "$KIT_DIR/.game-web-ready" ]; then
-  (
-    GAME_PTR="$(curl -fsSL --max-time 8 "$R2_BASE/current/game-web.json" 2>/dev/null || true)"
-    GAME_PREFIX="$(printf '%s' "$GAME_PTR" | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
-    GAME_REF="$(printf '%s' "$GAME_PTR" | bun -e 'try { const r = JSON.parse(await Bun.stdin.text()).ref; if (typeof r === "string") process.stdout.write(r); } catch {}' 2>/dev/null || true)"
-    if [ -n "$GAME_PREFIX" ] && { [ -z "$COMMON_REF" ] || [ -z "$GAME_REF" ] || [ "$GAME_REF" = "$COMMON_REF" ]; }; then
-      if curl -fsSL --retry 3 --connect-timeout 10 "$R2_BASE/$GAME_PREFIX/game-web.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$HOME" 2>/dev/null; then
-        printf '%s\\n' "$GAME_REF" > "$KIT_DIR/.game-web-ready"
+  if [ ! -f "$KIT_DIR/.common-ready" ]; then
+    (
+      if curl -fsSL --retry 3 --connect-timeout 10 "$COMMON_BASE/repack-kit-common.tar.zst" | zstd -dc | tar -xf - -C "$KIT_DIR"; then
+        touch "$KIT_DIR/.common-ready"
       fi
-    fi
-  ) &
-  pid_game=$!
+    ) &
+    pid_common=$!
+  fi
+  if [ ! -f "$KIT_DIR/.web-tools-ready" ]; then
+    (
+      mkdir -p "$KIT_DIR/web-tools"
+      if curl -fsSL --retry 2 --connect-timeout 8 "$COMMON_BASE/web-tools.tar.zst" 2>/dev/null | zstd -dc 2>/dev/null | tar -xf - -C "$KIT_DIR/web-tools" 2>/dev/null; then
+        touch "$KIT_DIR/.web-tools-ready"
+      fi
+    ) &
+    pid_web=$!
+  fi
+  [ -z "$pid_common" ] || wait "$pid_common" || true
+  [ -z "$pid_web" ] || wait "$pid_web" || true
 fi
-[ -z "$pid_common" ] || wait "$pid_common" || true
-[ -z "$pid_web" ] || wait "$pid_web" || true
-[ -z "$pid_game" ] || wait "$pid_game" || true
 [ -f "$KIT_DIR/.common-ready" ] || exit 0
+# Move any legacy snapshot-persisted R2 kit out of ~/.local/share into excluded ~/.cache storage.
+legacy_backup=""
+for old in "$LEGACY_KIT"/{sdk,tools,hermes,apple,web-tools,target,EXACT_REF,.common-ready,.web-tools-ready,.game-web-ready,game-web-*}; do
+  if [[ -e "$old" || -L "$old" ]]; then
+    [ -n "$legacy_backup" ] || legacy_backup="$(mktemp -d "$HOME/.cache/exact-r2-legacy.XXXXXX")"
+    mv -- "$old" "$legacy_backup/"
+  fi
+done
 mkdir -p "$HOME/work/_temp"
 ln -sfn "$KIT_DIR/sdk" "$HOME/work/_temp/exact-sdk"
 if [ ! -d /home/user/.local/share/exact-boat/sdk/node_modules ]; then
@@ -159,18 +165,6 @@ if [ -n "$HERMES_BIN" ]; then
   HERMES_DIR="$(dirname "$HERMES_BIN")"
   if [ "$(basename "$HERMES_DIR")" = "bin" ]; then HERMES_DIR="$(dirname "$HERMES_DIR")"; fi
 fi
-BOAT_GAME_WARMED="$(cat /home/user/.local/share/exact-boat/game-warmed 2>/dev/null || true)"
-CARGO_TARGET_EXPORT="$KIT_DIR/target"
-CARGO_HOME_EXPORT=""
-GAME_CACHE_EXPORT=0
-if [ -n "$EXACT_REF" ] && [ "$BOAT_GAME_WARMED" = "$EXACT_REF" ] && [ -d /home/user/.local/share/exact-boat/target ]; then
-  CARGO_TARGET_EXPORT="/home/user/.local/share/exact-boat/target"
-  GAME_CACHE_EXPORT=1
-elif [ -f "$KIT_DIR/.game-web-ready" ] && [ -d "$HOME/.cache/exact-native/cargo" ]; then
-  CARGO_TARGET_EXPORT="$HOME/.cache/exact-native/cargo"
-  CARGO_HOME_EXPORT="$HOME/.cargo"
-  GAME_CACHE_EXPORT=1
-fi
 cat > "$KIT_DIR/env.sh" <<EOF
 export EXACT="$KIT_DIR/sdk"
 export EXACT_REF="$EXACT_REF"
@@ -180,19 +174,17 @@ export EXACT_BAKE_TOOL="$KIT_DIR/tools/exact-js-bake"
 export EXACT_GRAPH_TOOL="$KIT_DIR/tools/exact-bake"
 export EXACT_OTA_TOOLS_READY=1
 export EXACT_REPACK_NO_RUST=1
+unset EXACT_GAME_CACHE_READY
 [ ! -x "$KIT_DIR/tools/exact-filesystem" ] || export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"
 export EXACT_APPLE_ROOT="$KIT_DIR/apple"
-export CARGO_TARGET_DIR="$CARGO_TARGET_EXPORT"
-export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_EXPORT"
+export CARGO_TARGET_DIR="$KIT_DIR/target"
+export CARGO_BUILD_BUILD_DIR="$KIT_DIR/target"
 [ -z "$HERMES_DIR" ] || export HERMES_LEAN_SYS_DIR="$HERMES_DIR"
 export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\\$HOME/.cargo/bin:\\$HOME/.local/bin:\\$PATH"
 EOF
-if [ -n "$CARGO_HOME_EXPORT" ]; then
-  printf 'export CARGO_HOME="%s"\\n' "$CARGO_HOME_EXPORT" >> "$KIT_DIR/env.sh"
-fi
-if [ "$GAME_CACHE_EXPORT" = "1" ]; then
-  printf 'export EXACT_GAME_CACHE_READY=1\\n' >> "$KIT_DIR/env.sh"
-fi
+cat > "$LEGACY_KIT/env.sh" <<'ENV'
+[ ! -r "$HOME/.cache/exact-r2-kit/env.sh" ] || . "$HOME/.cache/exact-r2-kit/env.sh"
+ENV
 hook='[ ! -r "$HOME/.local/share/exact-r2-kit/env.sh" ] || . "$HOME/.local/share/exact-r2-kit/env.sh"'
 for profile in "$HOME/.profile" "$HOME/.bashrc"; do
   touch "$profile"
@@ -202,7 +194,45 @@ cat > "$HOME/.local/bin/exact" <<'CLI'
 #!/usr/bin/env bash
 set -euo pipefail
 [ ! -r "$HOME/.local/share/exact-r2-kit/env.sh" ] || . "$HOME/.local/share/exact-r2-kit/env.sh"
+use_game_cache() {
+  [[ \${EXACT_REF:-} =~ ^[a-f0-9]{40}$ ]] || return 1
+  local cache="$EXACT_R2_KIT/game-web-$EXACT_REF"
+  if [[ ! -d $cache ]]; then
+    (
+      flock -w 180 9 || exit 1
+      [[ ! -d $cache ]] || exit 0
+      pointer=$(curl -fsSL --max-time 8 "$EXACT_R2_BASE_URL/current/game-web.json") || exit 1
+      prefix=$(printf '%s' "$pointer" | bun -e 'const p = await Bun.stdin.json(); if (p.ref !== process.env.EXACT_REF || !/^versions\\/game-web\\/[a-zA-Z0-9_-]+$/.test(p.prefix)) process.exit(1); console.log(p.prefix)') || exit 1
+      stage=$(mktemp -d "$cache.XXXXXX") || exit 1
+      trap 'rm -rf -- "$stage"' EXIT
+      curl -fsSL --retry 2 --retry-max-time 240 --connect-timeout 10 --max-time 240 "$EXACT_R2_BASE_URL/$prefix/game-web.tar.zst" |
+        zstd -dc | tar -xf - -C "$stage" || exit 1
+      [[ -d $stage/.cargo && -d $stage/.cache/exact-native/cargo ]] || exit 1
+      mv "$stage" "$cache"
+    ) 9>"$cache.lock" || return 1
+  fi
+  export CARGO_HOME="$cache/.cargo" CARGO_TARGET_DIR="$cache/.cache/exact-native/cargo"
+  export CARGO_BUILD_BUILD_DIR="$CARGO_TARGET_DIR" EXACT_GAME_CACHE_READY=1
+  export PATH="$CARGO_HOME/bin:$PATH"
+}
+if [[ \${1:-} == --prefetch-game-cache ]]; then
+  use_game_cache
+  exit 0
+fi
 if [ -f exact.mjs ]; then
+  case "\${1:-}" in
+    dev|web|web-build|test|test-rust|prove|run|android|ios|mac|linux|windows)
+      if [[ " $* " != *' --help '* && " $* " != *' -h '* ]] && bun -e '
+        const manifest = await Bun.file("app.json").json().catch(() => null);
+        if (manifest?.game) process.exit(0);
+        if (!(await Bun.file("logic/src/lib.rs").exists())) process.exit(1);
+        const { gameDefaults } = await import(process.env.EXACT + "/game/app/shells.mjs");
+        process.exit(gameDefaults(process.cwd()) ? 0 : 1);
+      ' 2>/dev/null; then
+        use_game_cache || echo 'Exact game cache unavailable. Building with the installed toolchain.' >&2
+      fi
+      ;;
+  esac
   exec bun exact.mjs "$@"
 fi
 exec bun "$EXACT/scripts/exact.mjs" "$@"
@@ -328,6 +358,7 @@ export async function installWorkspace(
   const writes = [
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
+    writeFile(ctx, ref, "/tmp/disposabl-device", deviceLauncher),
     writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
   ];
   if (credentials?.installSkills !== false) {
@@ -347,6 +378,8 @@ export async function installWorkspace(
   }
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
+  // Start pre-installed Android Emulator and iPhone Duo in the background on every create and resume.
+  await boat.spawn(ctx, { ...ref, command: '"$HOME/.local/bin/disposabl-device" start-bg' }).catch(() => {});
   await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 180);
   try {
     await command(ctx, ref, `set -eu
