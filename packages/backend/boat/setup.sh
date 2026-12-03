@@ -8,9 +8,6 @@ xtool_version=2.0.0-beta.2
 xtool_sha=512fce299d48b0c59e7bd32787a07ecd018d61a529ed17757b9019d709a667fd
 x86sim_version=0.10.1
 x86sim_sha=79b5db7366e5a6006168534da4e32b9034137b27919156922630fb1e0762a004
-xcode_package_sha=435531105e32242f2603518686161f27f637d521ceaa0f7931afc5cec1ea5db9
-applesim_extractor_sha=f08e47a4d61ca3c11e3fc8597811bfc99820f20d57ade6c6437d67e642a08346
-devicetypes_extractor_sha=750432ca95744b0d3fb0ae70c9e46293bc51ee81b991d777493a89c8c9c1b859
 android_tools=17093898
 android_tools_sha=c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3
 android_sdk=android-37.2
@@ -24,10 +21,115 @@ system_image_revision=6
 runtime_build=24B91016s
 ios_model="iPhone Duo"
 
-if [[ ${1:-} == prepare ]]; then
-  apple_parts=$2
+
+prepare_ios() {
+  echo "==> Preparing iOS with x86Sim $x86sim_version"
+  python3 - /opt/disposabl-devices/agent-sim/scripts/phone.sh <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+s = p.read_text()
+old = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_*)"
+new = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_* | XDG_DATA_HOME | XDG_CACHE_HOME | AGENT_SIM_HOME)"
+if new not in s:
+    assert old in s, "Could not find passthrough line in phone.sh"
+    s = s.replace(old, new, 1)
+guard = '[[ ${X86SIM_HID:-1} != 0 ]] || return 0'
+if guard not in s:
+    assert "simhid_up() {\n" in s, "Could not find the agent-sim input probe"
+    s = s.replace("simhid_up() {\n", f"simhid_up() {{\n\t{guard}\n", 1)
+p.write_text(s)
+PY
+
+  export AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
+  export XDG_DATA_HOME=/opt/disposabl-devices/x86sim-data
+  export X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  export XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
+  export X86SIM_CACHE=/var/tmp/disposabl-ios-build-xdg/x86sim
+  export DEVICE=disposabl-duo MODEL="$ios_model"
+  export FIDELITY=fast RUNTIME_BUILD="$runtime_build"
+  export X86SIM_VERSION="$x86sim_version"
+  export AGENT_SIM_PATCH_X86SIM=0
+  export AGENT_SIM_HOST_MEMORY=1 AGENT_SIM_WATCH=0 X86SIM_HID=0
+  mkdir -p "$X86SIM_DATA" "$X86SIM_CACHE"
+  x86sim_root="$AGENT_SIM_HOME/x86sim-$x86sim_version"
+  if [[ ! -x "$x86sim_root/AppRun" ]]; then
+    curl -fsSL --retry 3 "https://github.com/x86sim/x86sim/releases/download/v$x86sim_version/x86sim-$x86sim_version-x86_64.AppImage" \
+      -o "$work/x86sim.AppImage"
+    printf '%s  %s\n' "$x86sim_sha" "$work/x86sim.AppImage" | sha256sum -c -
+    chmod +x "$work/x86sim.AppImage"
+    (cd "$work" && ./x86sim.AppImage --appimage-extract >/dev/null)
+    mv "$work/squashfs-root" "$x86sim_root"
+  fi
+  bash /opt/disposabl-devices/agent-sim/scripts/setup-vm.sh
+  bash /opt/disposabl-devices/agent-sim/scripts/phone.sh stop "$DEVICE"
+}
+
+pack() {
+  AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
+  X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
+  XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
+  X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
+  echo "==> Preserving AOT seed and Mesa shader cache"
+  aot_image=$(find "$X86SIM_CACHE/jc-$runtime_build" -maxdepth 1 -name '*.aot' -type f -size +0c -print -quit)
+  test -n "$aot_image"
+  rm -rf /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
+  mkdir -p /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
+  for d in "$X86SIM_CACHE"/jc-*; do
+    [[ -d "$d" ]] || continue
+    base=$(basename "$d")
+    mkdir -p "/opt/disposabl-devices/x86sim-seed/$base"
+    for f in "$d"/*.aot*; do [[ -e "$f" ]] && cp -a "$f" "/opt/disposabl-devices/x86sim-seed/$base/"; done
+  done
+  [[ -d "$X86SIM_CACHE/metal-framework-extract" ]] && cp -a "$X86SIM_CACHE/metal-framework-extract" /opt/disposabl-devices/x86sim-seed/
+  for d in mesa_shader_cache metal2vulkan; do
+    [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
+  done
+
+  echo "==> Pruning build trees & packing SquashFS images"
+  rm -rf /opt/disposabl-devices/agent-sim-home/src /opt/disposabl-devices/agent-sim-home/build
+  rm -rf -- "$AGENT_SIM_HOME/x86sim-$x86sim_version/usr/share/x86sim/darling"
+  rm -rf -- "$X86SIM_DATA/app/$x86sim_version/darling"
+  rm -rf /var/tmp/disposabl-ios-build-xdg /tmp/android-cold.log
+
+  runtime_dirs=("$X86SIM_DATA"/runtimes/*-"$runtime_build"-arm64)
+  [[ ${#runtime_dirs[@]} == 1 && -d ${runtime_dirs[0]}/RuntimeRoot ]]
+  rt_dir=${runtime_dirs[0]}
+  rt_name=$(basename "$rt_dir")
+  real_rr=$(readlink -f "$rt_dir/RuntimeRoot")
+  test -x "$real_rr/usr/bin/defaults"
+  sudo mksquashfs "$real_rr" /opt/disposabl-devices/runtime.sqsh \
+    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/runtime.sqsh
+  [[ "$real_rr" == "$rt_dir/"* ]] || { echo "Unexpected RuntimeRoot: $real_rr" >&2; exit 1; }
+  sudo rm -rf -- "$real_rr" "$rt_dir/bundle"
+  mkdir -p "$real_rr"
+
+  darling_root=$(readlink -f /opt/x86sim/darling)
+  [[ "$darling_root" == /opt/x86sim/darling-* && -s "$darling_root/.x86sim-complete" ]]
+  sudo mksquashfs "$darling_root" /opt/disposabl-devices/darling.sqsh \
+    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/darling.sqsh
+  sudo rm -rf -- "$darling_root"
+  sudo mkdir -p "$darling_root"
+  echo "$rt_name" > /opt/disposabl-devices/runtime-name.txt
+  ANDROID_HOME=/opt/disposabl-devices/android/sdk
+  printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
+  touch /opt/disposabl-devices/iphone-headless
+  {
+    printf '%s\n' "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=headless" "recipe=${DISPOSABL_RECIPE_COMMIT:-unknown}"
+    for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
+      printf '%s %s\n' "$component" "$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/$component/source.properties")"
+    done
+  } | tee /opt/disposabl-devices/versions.txt
+
+}
+
+prepare() {
   work=$(mktemp -d)
-  trap 'rm -rf -- "$work"; rm -f -- "$apple_parts"' EXIT
+  trap 'rm -rf -- "$work"' EXIT
+  exec > >(tee /tmp/disposabl-setup.log) 2>&1
+  echo "Boat setup recipe ${DISPOSABL_RECIPE_COMMIT:-unknown} sha256=${DISPOSABL_RECIPE_SHA256:-unknown}"
   t0=$SECONDS
   echo "==> Installing OS packages + Java 21 + Bun $bun_version"
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
@@ -135,113 +237,13 @@ INI
   test -s "$ANDROID_AVD_HOME/disposabl_android.avd/snapshots/default_boot/ram.bin"
   touch /opt/disposabl-devices/android/quick-boot
 
-  bash "$0" prepare-ios "$apple_parts"
-  bash "$0" pack
+  prepare_ios
+  pack
 
   echo "==> Prepared disposabl-devices in $((SECONDS - t0))s"
-  exit 0
-fi
-
-if [[ ${1:-} == prepare-ios ]]; then
-  apple_parts=${2:-}
-  work=$(mktemp -d)
-  trap 'rm -rf -- "$work"' EXIT
-  echo "==> Preparing iOS with x86Sim $x86sim_version"
-  python3 - /opt/disposabl-devices/agent-sim/scripts/phone.sh <<'PY'
-from pathlib import Path
-import sys
-p = Path(sys.argv[1])
-s = p.read_text()
-old = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_*)"
-new = "X86SIM_* | A64_* | LP_* | VK_* | MESA_* | SIMFB_* | DSERVER_* | XDG_DATA_HOME | XDG_CACHE_HOME | AGENT_SIM_HOME)"
-if new not in s:
-    assert old in s, "Could not find passthrough line in phone.sh"
-    p.write_text(s.replace(old, new, 1))
-PY
-
-  export AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
-  export XDG_DATA_HOME=/opt/disposabl-devices/x86sim-data
-  export X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
-  export XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
-  export X86SIM_CACHE=/var/tmp/disposabl-ios-build-xdg/x86sim
-  export DEVICE=disposabl-duo MODEL="$ios_model"
-  export FIDELITY=fast RUNTIME_BUILD="$runtime_build"
-  export X86SIM_VERSION="$x86sim_version"
-  export AGENT_SIM_PATCH_X86SIM=0
-  export AGENT_SIM_HOST_MEMORY=1
-  mkdir -p "$X86SIM_DATA" "$X86SIM_CACHE"
-  x86sim_root="$AGENT_SIM_HOME/x86sim-$x86sim_version"
-  if [[ ! -x "$x86sim_root/AppRun" ]]; then
-    curl -fsSL --retry 3 "https://github.com/x86sim/x86sim/releases/download/v$x86sim_version/x86sim-$x86sim_version-x86_64.AppImage" \
-      -o "$work/x86sim.AppImage"
-    printf '%s  %s\n' "$x86sim_sha" "$work/x86sim.AppImage" | sha256sum -c -
-    chmod +x "$work/x86sim.AppImage"
-    (cd "$work" && ./x86sim.AppImage --appimage-extract >/dev/null)
-    mv "$work/squashfs-root" "$x86sim_root"
-  fi
-  if [[ -n "$apple_parts" ]]; then tar -xzf "$apple_parts" -C "$X86SIM_DATA"; fi
-  test -x "$X86SIM_DATA/applesim/Platforms/iphoneos/usr/libexec/CoreSimulatorBridge"
-  test -r "$X86SIM_DATA/applesim/Platforms/iphoneos/Library/Frameworks/SimulatorHID.framework/SimulatorHID"
-  bash /opt/disposabl-devices/agent-sim/scripts/setup-vm.sh
-  bash /opt/disposabl-devices/agent-sim/scripts/phone.sh stop "$DEVICE"
-  exit 0
-fi
-
-if [[ ${1:-} == pack ]]; then
-  AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
-  X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
-  XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
-  X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
-  echo "==> Preserving AOT seed and Mesa shader cache"
-  rm -rf /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
-  mkdir -p /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
-  for d in "$X86SIM_CACHE"/jc-*; do
-    [[ -d "$d" ]] || continue
-    base=$(basename "$d")
-    mkdir -p "/opt/disposabl-devices/x86sim-seed/$base"
-    for f in "$d"/*.aot*; do [[ -e "$f" ]] && cp -a "$f" "/opt/disposabl-devices/x86sim-seed/$base/"; done
-  done
-  [[ -d "$X86SIM_CACHE/metal-framework-extract" ]] && cp -a "$X86SIM_CACHE/metal-framework-extract" /opt/disposabl-devices/x86sim-seed/
-  for d in mesa_shader_cache metal2vulkan; do
-    [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
-  done
-
-  echo "==> Pruning build trees & packing SquashFS images"
-  rm -rf /opt/disposabl-devices/agent-sim-home/src /opt/disposabl-devices/agent-sim-home/build
-  rm -rf -- "$AGENT_SIM_HOME/x86sim-$x86sim_version/usr/share/x86sim/darling"
-  rm -rf -- "$X86SIM_DATA/app/$x86sim_version/darling"
-  rm -rf /var/tmp/disposabl-ios-build-xdg /tmp/android-cold.log
-
-  runtime_dirs=("$X86SIM_DATA"/runtimes/*-"$runtime_build"-arm64)
-  [[ ${#runtime_dirs[@]} == 1 && -d ${runtime_dirs[0]}/RuntimeRoot ]]
-  rt_dir=${runtime_dirs[0]}
-  rt_name=$(basename "$rt_dir")
-  real_rr=$(readlink -f "$rt_dir/RuntimeRoot")
-  test -x "$real_rr/usr/bin/defaults"
-  sudo mksquashfs "$real_rr" /opt/disposabl-devices/runtime.sqsh \
-    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
-  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/runtime.sqsh
-  [[ "$real_rr" == "$rt_dir/"* ]] || { echo "Unexpected RuntimeRoot: $real_rr" >&2; exit 1; }
-  sudo rm -rf -- "$real_rr" "$rt_dir/bundle"
-  mkdir -p "$real_rr"
-
-  darling_root=$(readlink -f /opt/x86sim/darling)
-  [[ "$darling_root" == /opt/x86sim/darling-* && -s "$darling_root/.x86sim-complete" ]]
-  sudo mksquashfs "$darling_root" /opt/disposabl-devices/darling.sqsh \
-    -comp zstd -Xcompression-level 3 -b 131072 -processors "$(nproc)" -noappend -no-progress
-  sudo chown "$(id -u):$(id -g)" /opt/disposabl-devices/darling.sqsh
-  sudo rm -rf -- "$darling_root"
-  sudo mkdir -p "$darling_root"
-  echo "$rt_name" > /opt/disposabl-devices/runtime-name.txt
-  ANDROID_HOME=/opt/disposabl-devices/android/sdk
-  printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
-  {
-    printf '%s\n' "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build"
-    for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
-      printf '%s %s\n' "$component" "$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/$component/source.properties")"
-    done
-  } | tee /opt/disposabl-devices/versions.txt
-
+}
+if [[ ${1:-} == prepare ]]; then
+  prepare
   exit 0
 fi
 
@@ -266,14 +268,35 @@ wait_stopped() {
   return 1
 }
 
+wait_setup() {
+  local id=$1 deadline=$((SECONDS + 5400)) state
+  while ((SECONDS < deadline)); do
+    state=$(boat info "$id" --json | jq -r '.sandbox.setupStatus')
+    case "$state" in
+      done)
+        boat exec --stream "$id" -- cat /tmp/disposabl-setup.log
+        return 0
+        ;;
+      failed)
+        boat exec --stream "$id" -- tail -100 /tmp/disposabl-setup.log || true
+        boat info "$id" --json | jq -r '.sandbox.setupError' >&2
+        return 1
+        ;;
+    esac
+    sleep 10
+  done
+  echo "Boat setup did not finish for $id" >&2
+  return 1
+}
+
 ready_id() {
   jq -ers 'map(select(.event == "ready") | .id) | first // error("Boat did not become ready")' "$1"
 }
 
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
-  echo "$phase shell ready in $((SECONDS - started))s"
-  if ! boat exec --timeout 150 --stream "$id" -- bash -c '
+  echo "$phase shell ready in $(($(date +%s) - started))s"
+  if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
     set -euo pipefail
     device="$HOME/.local/bin/disposabl-device"
     started=$SECONDS
@@ -294,28 +317,34 @@ measure_devices() {
       if [[ -z $android || -z $ios ]]; then sleep 1; fi
     done
     grep -E "Successfully loaded snapshot|Boot completed in" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log || true
+    echo "both_ready_at=$(date +%s)"
     root=/opt/disposabl-devices
     if [[ -r "$root/versions.txt" ]]; then
+      grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
+      image=$(find "$root/x86sim-seed/jc-$2" -maxdepth 1 -name "*.aot" -type f -size +0c -print -quit)
+      test -n "$image"
       device_data=$root/x86sim-data/x86sim/var/device-a64-disposabl-duo
       test "$(cat "$device_data/model")" = "$1"
       [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
       cat "$root/versions.txt"
       xtool --version
     fi
-  ' boat-device-qualification "$ios_model" "$runtime_build"; then
+  ' boat-device-qualification "$ios_model" "$runtime_build" | tee "$local_work/$phase.jsonl"; then
     echo "$phase device readiness check failed" >&2
     return 1
   fi
-  ready=$((SECONDS - started))
+  measured=$(jq -ers 'map(select(.type == "stdout") | .data) | join("") |
+    capture("both_ready_at=(?<epoch>[0-9]+)").epoch | tonumber' "$local_work/$phase.jsonl")
+  ready=$((measured - started))
   echo "$phase both devices verified in ${ready}s"
-  ((ready < 60))
+  ((ready >= 0 && ready < 60))
 }
 
 qualify() {
   local source=$1 environment=${2:-} started create_status=0 resume_status=0 retained_until
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
-  started=$SECONDS
+  started=$(date +%s)
   boat new --type large "${env_args[@]}" --ttl 1800 --name disposabl-devices-qualification \
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
@@ -334,7 +363,7 @@ qualify() {
   echo "Waiting past Boat’s ten-minute retention window for $test_box"
   while ((SECONDS < retained_until)); do sleep 5; done
 
-  started=$SECONDS
+  started=$(date +%s)
   boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
   # Convex starts the same launcher during workspace installation on resume.
   boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
@@ -392,18 +421,16 @@ case "${1:-build}" in
   build)
     build_environment=disposabl-snapshot-build
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
-    xcode_package="${XCODE_SYSTEM_RESOURCES_PKG:-$(xcode-select -p)/../Resources/Packages/XcodeSystemResources.pkg}"
-    printf '%s  %s\n' "$xcode_package_sha" "$xcode_package" | shasum -a 256 -c -
-    # Extract on the macOS runner so the package and its contents go straight to the private builder.
-    extractor_url="https://raw.githubusercontent.com/x86sim/x86sim/v$x86sim_version/tools"
-    mkdir "$local_work/applesim" "$local_work/devicetypes"
-    curl -fsSL --retry 3 "$extractor_url/applesim/extract-applesim.py" -o "$local_work/applesim/extract-applesim.py"
-    curl -fsSL --retry 3 "$extractor_url/devicetypes/extract-devicetypes.py" -o "$local_work/devicetypes/extract-devicetypes.py"
-    printf '%s  %s\n' "$applesim_extractor_sha" "$local_work/applesim/extract-applesim.py" \
-      "$devicetypes_extractor_sha" "$local_work/devicetypes/extract-devicetypes.py" | shasum -a 256 -c -
-    mkdir "$local_work/input"
-    python3 "$local_work/applesim/extract-applesim.py" "$xcode_package" --out "$local_work/input/applesim"
-    COPYFILE_DISABLE=1 tar -czf "$local_work/parts.tgz" -C "$local_work/input" applesim
+    recipe_commit=$(git rev-parse HEAD)
+    git diff --quiet HEAD -- "$script_dir/setup.sh" "$script_dir/devices.ts"
+    recipe_sha=$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
+      printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
+      tail -n +2 "$script_dir/setup.sh"
+    } > "$local_work/prepare.sh"
+    echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha)"
     if ! boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err"; then
       boat env new "$build_environment" --safe-for-third-parties true >/dev/null
       boat env info "$build_environment" --json >"$local_work/build-env.json"
@@ -414,12 +441,10 @@ case "${1:-build}" in
       (.effective | .passAgentsCredentials == false and .passGithub == false and .passSecrets == false and
        .passSandboxCredentials == false)' "$local_work/build-env.json" >/dev/null
     boat new --type large --environment "$build_environment" --ttl 10800 --name disposabl-devices-builder \
-      --file "/tmp/disposabl-boat-setup.sh=$script_dir/setup.sh" --json | tee "$local_work/builder.jsonl"
+      --setup-file "$local_work/prepare.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
-    boat scp "$local_work/parts.tgz" "$builder:/tmp/disposabl-applesim.tgz"
-    boat exec --timeout 5400 --stream "$builder" -- bash /tmp/disposabl-boat-setup.sh prepare /tmp/disposabl-applesim.tgz
-    boat exec "$builder" -- rm -f /tmp/disposabl-boat-setup.sh
+    wait_setup "$builder"
     wait_stopped "$builder"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$snapshot_name-candidate-${builder#bx_}"

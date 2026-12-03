@@ -49,7 +49,11 @@ ios_env() {
     export A64_DPREFIX="/var/tmp/disposabl-ios-$(id -u)"
   fi
   export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
-  export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
+  if [[ -f "$DEVICES_ROOT/iphone-headless" ]]; then
+    export X86SIM_HID=0 AGENT_SIM_WATCH=0
+  else
+    export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
+  fi
 }
 
 ios_mount_squashfs() {
@@ -157,8 +161,14 @@ ios_seed_caches() {
 }
 
 ios_ready() {
-  [[ -f "$XDG_RUNTIME_DIR/disposabl-duo-ready" ]] &&
-    systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"
+  ios_env
+  local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
+  local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
+  local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
+  [[ -f "$ring" && -x "$app" ]] &&
+    systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE" &&
+    { [[ -f "$DEVICES_ROOT/iphone-headless" ]] || [[ -S "$device/data/simhid.sock" ]]; } &&
+    X86SIM_DEVICE="$device" SIMFB_RING_LINUX="$ring" timeout 3 "$app" x86sim wait home 1 >/dev/null 2>&1
 }
 
 ios_start() {
@@ -170,7 +180,6 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    rm -f "$XDG_RUNTIME_DIR/disposabl-duo-ready"
     if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
       ios_mount_squashfs
     else
@@ -187,13 +196,11 @@ ios_start() {
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
     TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&-
-    touch "$XDG_RUNTIME_DIR/disposabl-duo-ready"
   )
 }
 
 ios_stop() {
   ios_env
-  rm -f "$XDG_RUNTIME_DIR/disposabl-duo-ready"
   bash "$AGENT_SIM_DIR/scripts/phone.sh" stop "$IOS_DEVICE" >/dev/null 2>&1 || true
 }
 

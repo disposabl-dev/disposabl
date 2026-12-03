@@ -94,17 +94,20 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
       options: { ...options, from: DEFAULT_DEVICE_SNAPSHOT, setupScript: deviceSetupScript },
     });
   }
-  if (sandbox.state === "archived" || sandbox.state === "error") {
-    sandbox = await boat.resume(ctx, { ...ref, options });
-  }
-
+  let resumed = false;
   const deadline = Date.now() + 3 * 60_000;
   while (sandbox && Date.now() < deadline) {
     if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) {
-      if (reused) await command(ctx, ref, deviceSetupScript);
+      if (reused || resumed) await command(ctx, ref, deviceSetupScript);
       return sandbox.sandboxId;
     }
-    if (["archived", "error", "cancelled"].includes(sandbox.state)) break;
+    if (sandbox.state === "archived" || sandbox.state === "error") {
+      if (resumed) break;
+      resumed = true;
+      sandbox = await boat.resume(ctx, { ...ref, options });
+      continue;
+    }
+    if (sandbox.state === "cancelled") break;
     // The component tracks transitions after create, refresh, or resume.
     await delay(1_500);
     sandbox = await getSandbox(ctx, ref);

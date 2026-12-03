@@ -11,6 +11,7 @@ test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat 
   for (const [label, script] of [
     ["deviceLauncher", deviceLauncher],
     ["deviceSetupScript", deviceSetupScript],
+    ["snapshot setup", readFileSync(join(import.meta.dir, "../boat/setup.sh"), "utf8")],
   ]) {
     const res = spawnSync("bash", ["-n"], { input: script, encoding: "utf8" });
     expect(res.status, `${label} failed bash -n: ${res.stderr}`).toBe(0);
@@ -35,7 +36,7 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(boatSrc).toContain("setupScript: deviceSetupScript");
   expect(workspaceSrc).toContain("$HOME/.cache/exact-r2-kit");
   expect(workspaceSrc).toContain("$HOME/.boatignore");
-  expect(boatSrc).toContain("if (reused) await command(ctx, ref, deviceSetupScript)");
+  expect(boatSrc).toContain("if (reused || resumed) await command(ctx, ref, deviceSetupScript)");
   expect(runSrc).toContain("disposabl-device status");
   expect(runSrc).toContain("--prefetch-game-cache");
 });
