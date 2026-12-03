@@ -34,6 +34,7 @@ SHADER_SEED="$DEVICES_ROOT/shader-cache"
 ANDROID_NAME=disposabl_android
 ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
+ANDROID_UNIT=disposabl-android-emulator
 IOS_DEVICE=disposabl-duo
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
 
@@ -206,10 +207,18 @@ android_start() {
     if [[ -z "\${pid:-}" || "\${boot_id:-}" != "$current_boot" ]] ||
       ! grep -aq 'qemu-system' "/proc/$pid/cmdline" 2>/dev/null; then
       "$adb" start-server >/dev/null 2>&1 9>&- || true
-      nohup "$ANDROID_SDK/emulator/emulator" "@$ANDROID_NAME" -port "$ANDROID_PORT" \\
-        -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect "\${snapshot[@]}" \\
-        </dev/null >"$state/emulator.log" 2>&1 9>&- &
-      pid=$!
+      if ! systemctl --user is-active --quiet "$ANDROID_UNIT"; then
+        : > "$state/emulator.log"
+        systemd-run --user --quiet --collect --unit "$ANDROID_UNIT" --service-type exec \\
+          --property "StandardOutput=append:$state/emulator.log" --property StandardError=inherit \\
+          --setenv "ANDROID_HOME=$ANDROID_HOME" --setenv "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT" \\
+          --setenv "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" --setenv "ANDROID_USER_HOME=$ANDROID_USER_HOME" \\
+          --setenv "JAVA_HOME=$JAVA_HOME" --setenv "PATH=$PATH" -- \\
+          "$ANDROID_SDK/emulator/emulator" "@$ANDROID_NAME" -port "$ANDROID_PORT" \\
+          -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect "\${snapshot[@]}" 9>&-
+      fi
+      pid=$(systemctl --user show "$ANDROID_UNIT" -p MainPID --value)
+      [[ "$pid" =~ ^[1-9][0-9]*$ ]] || exit 1
       printf '%s %s\\n' "$pid" "$current_boot" > "$state/emulator.pid"
     fi
     for ((i = 0; i < 90; i++)); do
@@ -230,6 +239,7 @@ android_start() {
 android_stop() {
   android_env
   "$ANDROID_SDK/platform-tools/adb" -s "$ANDROID_SERIAL" emu kill >/dev/null 2>&1 || true
+  systemctl --user stop "$ANDROID_UNIT" >/dev/null 2>&1 || true
   rm -f "$CACHE_ROOT/android/emulator.pid"
 }
 
