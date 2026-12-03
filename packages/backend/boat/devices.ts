@@ -51,9 +51,9 @@ ios_env() {
   export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
   if [[ -f "$DEVICES_ROOT/iphone-headless" ]]; then
     export X86SIM_HID=0 AGENT_SIM_WATCH=0
-    # x86Sim 0.8.1 supports the prepared AOT image in apps as well as daemons.
-    # This also skips scanning bundle metadata while Boat restores the runtime.
-    if [[ "$X86SIM_VERSION" == 0.8.1 ]]; then export AGENT_SIM_JIT_LIVE=0; fi
+    if [[ -s "$X86SIM_SEED/live-room.txt" ]]; then
+      export AGENT_SIM_LIVE_ROOM_SEED="$X86SIM_SEED/live-room.txt"
+    fi
   else
     export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
   fi

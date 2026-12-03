@@ -38,6 +38,18 @@ guard = '[[ ${X86SIM_HID:-1} != 0 ]] || return 0'
 if guard not in s:
     assert "simhid_up() {\n" in s, "Could not find the agent-sim input probe"
     s = s.replace("simhid_up() {\n", f"simhid_up() {{\n\t{guard}\n", 1)
+original = 'rr=$(runtime_root) || rr=\n\tpython3 -I - "$rr" "$DIR/data/Containers/Bundle/Application"'
+replacement = """if [[ -r "${AGENT_SIM_LIVE_ROOM_SEED:-}" ]]; then
+		cat "$AGENT_SIM_LIVE_ROOM_SEED" >> "$PENV"
+		rr=
+	else
+		rr=$(runtime_root) || rr=
+	fi
+	python3 -I - "$rr" "$DIR/data/Containers/Bundle/Application"
+""".rstrip()
+if replacement not in s:
+    assert original in s, "Could not find the runtime bundle discovery in phone.sh"
+    s = s.replace(original, replacement, 1)
 p.write_text(s)
 PY
 
@@ -148,6 +160,7 @@ pack() {
   XDG_CACHE_HOME=/var/tmp/disposabl-ios-build-xdg
   X86SIM_CACHE=$XDG_CACHE_HOME/x86sim
   echo "==> Preserving AOT seed and Mesa shader cache"
+  grep ' agentsim-live-room$' "$X86SIM_CACHE/a64-penv" > /opt/disposabl-devices/x86sim-seed/live-room.txt
   aot_image=$(find "$X86SIM_CACHE/jc-$runtime_build" -maxdepth 1 -name '*.aot' -type f -size +0c -print -quit)
   test -n "$aot_image"
   rm -rf /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/shader-cache
