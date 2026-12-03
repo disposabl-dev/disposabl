@@ -101,16 +101,15 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
       if (reused || resumed) await command(ctx, ref, deviceSetupScript);
       return sandbox.sandboxId;
     }
-    if (sandbox.state === "archived" || sandbox.state === "error") {
-      if (resumed) break;
+    if (!resumed && ["stopped", "archived", "error"].includes(sandbox.state)) {
       resumed = true;
       sandbox = await boat.resume(ctx, { ...ref, options });
       continue;
     }
-    if (sandbox.state === "cancelled") break;
-    // The component tracks transitions after create, refresh, or resume.
+    if (sandbox.state === "cancelled" || sandbox.state === "error") break;
+    // Poll Boat directly because the component does not track every transitional state.
     await delay(1_500);
-    sandbox = await getSandbox(ctx, ref);
+    sandbox = sandbox.sandboxId ? await boat.refresh(ctx, ref) : await getSandbox(ctx, ref);
   }
   throw new Error("Sandbox did not become ready.");
 }

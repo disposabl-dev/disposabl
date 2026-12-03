@@ -65,6 +65,20 @@ PY
   bash /opt/disposabl-devices/agent-sim/scripts/phone.sh stop "$DEVICE"
 }
 
+install_android_package() {
+  local package=$1 archive=$2 sha1=$3 unpack="$work/android-package"
+  local -a contents
+  mkdir -p "$unpack" "$(dirname "$ANDROID_HOME/$package")"
+  curl -fsSL --retry 3 --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
+  printf '%s  %s\n' "$sha1" "$work/android-package.zip" | sha1sum -c -
+  unzip -q "$work/android-package.zip" -d "$unpack"
+  contents=("$unpack"/*)
+  [[ ${#contents[@]} == 1 && -f "${contents[0]}/source.properties" ]]
+  mv "${contents[0]}" "$ANDROID_HOME/$package"
+  rm -f "$work/android-package.zip"
+  rmdir "$unpack"
+}
+
 pack() {
   AGENT_SIM_HOME=/opt/disposabl-devices/agent-sim-home
   X86SIM_DATA=/opt/disposabl-devices/x86sim-data/x86sim
@@ -190,8 +204,14 @@ prepare() {
   mv "$work/cmdline-unpack/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
   rm -rf "$work/cmdline-tools.zip" "$work/cmdline-unpack"
   { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
-  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --channel=0 \
-    platform-tools emulator "platforms;$android_sdk" "build-tools;$android_build_tools" "ndk;$android_ndk" "$android_image"
+  # SDK Manager package names resolve to the latest revision, including for system images.
+  # Install the exact Google repository archives used to qualify Quick Boot.
+  install_android_package platform-tools platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed
+  install_android_package emulator emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7
+  install_android_package "platforms/$android_sdk" platform-37.2_r02.zip d52b3062af96f7c4dfdca5a479cd1db33ae83762
+  install_android_package "build-tools/$android_build_tools" build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe
+  install_android_package "ndk/$android_ndk" android-ndk-r27d-linux.zip 22105e410cf29afcf163760cc95522b9fb981121
+  install_android_package "system-images/$android_runtime/default/x86_64" sys-img/android/x86_64-37.0_r06.zip 8842a57a6b146423debb46c1496a9c0986aa1b9e
   for package in "platform-tools:$platform_tools_revision" "emulator:$emulator_revision" "system-images/$android_runtime/default/x86_64:$system_image_revision"; do
     actual=$(sed -n 's/^Pkg.Revision=//p' "$ANDROID_HOME/${package%:*}/source.properties")
     [[ "$actual" == "${package##*:}" ]] || { echo "Unexpected revision of ${package%:*}: $actual (expected ${package##*:})" >&2; exit 1; }
@@ -380,6 +400,9 @@ qualify() {
     git add settings.txt
     mkdir -p assets
     head -c 4096 /dev/urandom > assets/untracked.bin
+    mkdir -p "$HOME/.local/bin"
+    printf "#!/bin/sh\necho restored-user-tool\n" > "$HOME/.local/bin/boat-qualification-user-tool"
+    chmod +x "$HOME/.local/bin/boat-qualification-user-tool"
     cat /proc/sys/kernel/random/boot_id > .git/qualification-boot-id
     sha256sum app.txt settings.txt assets/untracked.bin > .git/qualification-files
   ' >/dev/null
@@ -402,8 +425,9 @@ qualify() {
     test "$(git show HEAD:app.txt)" = "committed source"
     test "$(git show :settings.txt)" = "staged settings edit"
     test "$(git status --porcelain --untracked-files=all)" = "$(printf " M app.txt\nM  settings.txt\n?? assets/untracked.bin")"
+    test "$("$HOME/.local/bin/boat-qualification-user-tool")" = restored-user-tool
     test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
-    echo "Workspace files, Git history and index survived a cold resume"
+    echo "Workspace files, Git history, index and user-installed tool survived a cold resume"
   '
   ((create_status == 0 && resume_status == 0)) || return 1
   if [[ -n "$environment" ]]; then
@@ -519,6 +543,13 @@ case "${1:-build}" in
       echo "Published Exact kit changed during Boat qualification" >&2
       exit 1
     }
+    if [[ ${BOAT_REQUIRE_LATEST_EXACT:-} == 1 ]]; then
+      latest_ref=$(git ls-remote https://github.com/expo/exact.git refs/heads/main | cut -f1)
+      [[ "$latest_ref" == "$exact_ref" ]] || {
+        echo "Exact advanced to $latest_ref during Boat qualification" >&2
+        exit 1
+      }
+    fi
     require_private_snapshot_name "$snapshot_name"
     boat snapshot "$builder" "$snapshot_name"
     echo "Published private Boat snapshot $snapshot_name"

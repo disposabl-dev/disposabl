@@ -1,9 +1,11 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { DEFAULT_DEVICE_SNAPSHOT, deviceLauncher, deviceSetupScript } from "../boat/devices";
 import { bootstrapR2Kit, defaultR2BaseUrl } from "../boat/exact";
+import { boat, readySandbox, sandboxRef } from "../convex/agent/actions/boat";
+import type { ActionCtx } from "../convex/_generated/server";
 
 test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat setupScript limits", () => {
   expect(DEFAULT_DEVICE_SNAPSHOT).toBe("disposabl-devices");
@@ -43,4 +45,36 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(boatSrc).toContain("if (reused || resumed) await command(ctx, ref, deviceSetupScript)");
   expect(runSrc).toContain("disposabl-device status");
   expect(runSrc).toContain("--prefetch-game-cache");
+});
+
+test("a workspace stopping during a new turn resumes the same sandbox and starts its devices", async () => {
+  const ref = sandboxRef("user");
+  const record = { ...ref, sandboxId: "bx_workspace", updatedAt: 0 };
+  const ctx = { runQuery: async () => ({ ...record, state: "ready" }) } as unknown as ActionCtx;
+  const refresh = spyOn(boat, "refresh").mockResolvedValueOnce({ ...record, state: "stopping" })
+    .mockResolvedValueOnce({ ...record, state: "stopped" })
+    .mockResolvedValue({ ...record, state: "ready" });
+  const resume = spyOn(boat, "resume").mockResolvedValue({ ...record, state: "resuming" });
+  const exec = spyOn(boat, "exec").mockResolvedValue({ exitCode: 0, stdout: "", stderr: "", timedOut: false });
+  const previousEnvironment = process.env.BOAT_AGENT_ENVIRONMENT;
+  const previousKey = process.env.SUBQ_API_KEY;
+  delete process.env.BOAT_AGENT_ENVIRONMENT;
+  process.env.SUBQ_API_KEY = "local-test";
+  try {
+    expect(await readySandbox(ctx, ref, "https://example.invalid")).toBe(record.sandboxId);
+    expect(refresh).toHaveBeenCalledTimes(3);
+    expect(resume).toHaveBeenCalledWith(ctx, {
+      ...ref,
+      options: { noEnv: true, type: "large", ttlSeconds: 1800, env: { DISPOSABL_SANDBOX_ORIGIN: "https://example.invalid" } },
+    });
+    expect(exec).toHaveBeenCalledWith(ctx, { ...ref, command: deviceSetupScript, timeoutSeconds: 30 });
+  } finally {
+    refresh.mockRestore();
+    resume.mockRestore();
+    exec.mockRestore();
+    if (previousEnvironment === undefined) delete process.env.BOAT_AGENT_ENVIRONMENT;
+    else process.env.BOAT_AGENT_ENVIRONMENT = previousEnvironment;
+    if (previousKey === undefined) delete process.env.SUBQ_API_KEY;
+    else process.env.SUBQ_API_KEY = previousKey;
+  }
 });
