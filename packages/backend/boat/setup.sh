@@ -393,10 +393,9 @@ if [[ ${1:-} == prepare ]]; then
 fi
 
 if [[ ${1:-} == pack-device-state ]]; then
-  # A saved template can expose the old paths through the lazy filesystem.
-  # Wait for the builder's system files before replacing directories with links.
+  # The publisher signals after Boat confirms the template's files are restored.
   deadline=$((SECONDS + 600))
-  while grep -q ' - fuse ascii-lazyfs-sys ' /proc/self/mountinfo; do
+  until [[ -f /tmp/disposabl-system-files-restored ]]; do
     if ((SECONDS >= deadline)); then
       echo "System files did not finish restoring before packing device state." >&2
       exit 1
@@ -947,6 +946,16 @@ case "${1:-build}" in
       --from "$source" --setup-file "$local_work/pack-state.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
+    deadline=$((SECONDS + 600))
+    while ((SECONDS < deadline)); do
+      metadata=$(snapshot_metadata "$builder")
+      if jq -e '.hydrated and (.state == "idle" or .state == "running" or .state == "ready")' <<<"$metadata" >/dev/null; then
+        break
+      fi
+      sleep 2
+    done
+    jq -e '.hydrated and .holdsCreatorLogins == false' <<<"$metadata" >/dev/null
+    boat exec "$builder" -- touch /tmp/disposabl-system-files-restored >/dev/null
     wait_setup "$builder"
     wait_stopped "$builder"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
