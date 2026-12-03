@@ -199,12 +199,16 @@ ios_mount_runtime_parts() {
       nbd_options+=("logfile=$layers/boot-reads.log")
     fi
     local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
-    if [[ -s "$boot_source" ]]; then
+    local boot_hash="$DEVICES_ROOT/ios-runtime-boot.sha256" digest
+    if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
+      digest=$(<"$boot_hash")
       nbd_options+=("boot-cache=$boot_cache" "runtime-sha=$(<"$DEVICES_ROOT/runtime-parts.sha256")")
       if [[ ! -s "$boot_cache" ]]; then
         systemd-run --user --quiet --collect --unit disposabl-iphone-boot-pages --service-type exec -- \\
-          bash -c 'set -e; cp --reflink=auto -- "$1" "$2.part"; mv -f -- "$2.part" "$2"' \\
-          ios-boot-pages "$boot_source" "$boot_cache" 9>&- || true
+          bash -c 'set -e; cp --reflink=auto -- "$1" "$2.part";
+            printf "%s  %s\\n" "$3" "$2.part" | sha256sum -c --quiet;
+            mv -f -- "$2.part" "$2"' \\
+          ios-boot-pages "$boot_source" "$boot_cache" "$digest" 9>&- || true
       fi
     fi
     systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\

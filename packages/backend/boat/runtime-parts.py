@@ -91,19 +91,25 @@ def pread(handle, buffer, offset, flags):
     local = boot_cache()
     filled = 0
     while filled < len(buffer):
+        uncached = len(buffer) - filled
         if local:
             fd, starts, locations = local
             position = bisect_right(starts, offset + filled) - 1
             if position >= 0 and offset + filled < locations[position][0]:
                 end, payload = locations[position]
                 size = min(len(buffer) - filled, end - offset - filled)
-                data = os.pread(fd, size, payload + offset + filled - starts[position])
+                try:
+                    data = os.pread(fd, size, payload + offset + filled - starts[position])
+                except OSError:
+                    data = b""
                 if len(data) == size:
                     buffer[filled:filled + size] = data
                     filled += size
                     continue
+            if position + 1 < len(starts):
+                uncached = min(uncached, starts[position + 1] - offset - filled)
         index, part_offset = divmod(offset + filled, PART_SIZE)
-        count = min(len(buffer) - filled, PART_SIZE - part_offset)
+        count = min(uncached, PART_SIZE - part_offset)
         descriptor = os.open(parts[index], os.O_RDONLY)
         try:
             data = os.pread(descriptor, count, part_offset)

@@ -219,6 +219,10 @@ pack_toolchain() {
   pack_immutable_tools "$HOME/.local/share/disposabl-exact-kit" "$root/exact-kit.sqsh"
   pack_immutable_tools "$root/android/sdk/ndk/$android_ndk" "$root/android-ndk.sqsh"
   printf '%s\n' "$android_ndk" > "$root/android-ndk-version.txt"
+  if [[ -s "$root/ios-runtime-boot.bin" && ! -s "$root/ios-runtime-boot.sha256" ]]; then
+    sha256sum "$root/ios-runtime-boot.bin" | cut -d " " -f1 > "$root/ios-runtime-boot.sha256"
+  fi
+  if [[ -d "$root/runtime-parts" ]]; then install_runtime_reader "$root/runtime-parts.py"; fi
 }
 
 pack_device_state() {
@@ -609,7 +613,7 @@ measure_devices() {
     device="$HOME/.local/bin/disposabl-device"
     started=$SECONDS
     android= ios=
-    until [[ -n $android && -n $ios ]]; do
+    while true; do
       if [[ -z $android ]] && "$device" android status >/dev/null 2>&1; then
         android=$((SECONDS - started))
         echo "Android package manager ready (observed ${android}s after shell probe started)"
@@ -617,6 +621,10 @@ measure_devices() {
       if [[ -z $ios ]] && timeout 2 "$device" iphone-duo ready >/dev/null 2>&1; then
         ios=$((SECONDS - started))
         echo "iPhone home, touch and app service ready (observed ${ios}s after shell probe started)"
+      fi
+      if [[ -n $android && -n $ios ]] &&
+        "$device" android status >/dev/null 2>&1 && timeout 3 "$device" iphone-duo ready; then
+        break
       fi
       if ((SECONDS - started >= $4)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
@@ -629,7 +637,7 @@ measure_devices() {
           --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
         exit 1
       fi
-      if [[ -z $android || -z $ios ]]; then sleep 1; fi
+      sleep 1
     done
     echo BOAT_DEVICES_READY
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
@@ -860,12 +868,13 @@ verify_toolchain() {
   local id=$1 started=$2 phase=$3 remaining elapsed
   remaining=$((startup_budget - (SECONDS - started)))
   ((remaining > 0)) || return 1
+  boat exec --timeout "$remaining" --stream "$id" -- bash -c "$(cat "$local_work/bootstrap-exact.sh")" || return
+  remaining=$((startup_budget - (SECONDS - started)))
+  ((remaining > 0)) || return 1
   boat exec --timeout "$remaining" --stream "$id" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     if [[ -s /opt/disposabl-devices/exact-kit.sqsh ]]; then
-      disposabl-device toolchain exact
-      disposabl-device toolchain ndk
       ndk=$(cat /opt/disposabl-devices/android-ndk-version.txt)
       "/opt/disposabl-devices/android/sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
     fi
@@ -988,6 +997,7 @@ build_environment=disposabl-snapshot-build
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
+bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl))' > "$local_work/bootstrap-exact.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 candidate_prefix=disposabl-devices-candidate-
 case "${1:-build}" in
@@ -1093,6 +1103,9 @@ case "${1:-build}" in
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
+      printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+      cat "$script_dir/runtime-parts.py"
+      printf '\nDISPOSABL_RUNTIME_READER\n}\n'
       printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- %q\n' "pack-${1#bake-}"
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"

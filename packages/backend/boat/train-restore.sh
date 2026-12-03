@@ -47,6 +47,7 @@ until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo
 done
 "$device" stop
 bake_ios_boot_cache "/var/tmp/disposabl-devices-$(id -u)/ios-runtime/boot-reads.log" "$root"
+sha256sum "$root/ios-runtime-boot.bin" | cut -d " " -f1 > "$root/ios-runtime-boot.sha256"
 install_trained_runtime_reader "$root/runtime-parts.py"
 
 # Launch Services stores absolute paths. The seed installed by the original

@@ -8,6 +8,7 @@ R2_BASE='${r2BaseUrl}'
 COMMON_PREFIX='${prefix}'
 if [[ -s /opt/disposabl-devices/exact-kit.sqsh ]]; then
   "$HOME/.local/bin/disposabl-device" toolchain exact
+  "$HOME/.local/bin/disposabl-device" toolchain ndk
 fi
 if [ -n "$COMMON_PREFIX" ] || {
   [ "$R2_BASE" = '${defaultR2BaseUrl}' ] &&
