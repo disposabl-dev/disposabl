@@ -89,16 +89,24 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
   if (reused) {
     sandbox = await boat.refresh(ctx, ref);
   } else {
-    sandbox = await boat.create(ctx, {
-      ...ref,
-      options: { ...options, from: DEFAULT_DEVICE_SNAPSHOT, setupScript: deviceSetupScript },
-    });
+    try {
+      sandbox = await boat.create(ctx, {
+        ...ref,
+        options: { ...options, from: DEFAULT_DEVICE_SNAPSHOT, setupScript: deviceSetupScript },
+      });
+    } catch (error) {
+      if (error instanceof Error && /\bBoat API 404 (?:snapshot_not_found|not_found)\b/.test(error.message)) {
+        throw new BoatError("device_snapshot_unavailable");
+      }
+      throw error;
+    }
   }
   let resumed = false;
   const deadline = Date.now() + 3 * 60_000;
   while (sandbox && Date.now() < deadline) {
     if (sandbox.sandboxId && ["ready", "idle", "running"].includes(sandbox.state)) {
       if (reused || resumed) await command(ctx, ref, deviceSetupScript);
+      else if (sandbox.sandbox?.setupStatus === "failed") throw new BoatError("device_setup_failed");
       return sandbox.sandboxId;
     }
     if (!resumed && ["stopped", "archived", "error"].includes(sandbox.state)) {

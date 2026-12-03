@@ -41,11 +41,11 @@ Use `--appSlug` or `--appId` to address an existing app's conversation. Otherwis
 
 The generator prints the GitHub connection link first and the Convex link next. The assistant includes the current link in its reply. Open the link wherever you're signed into the provider, then continue the same conversation. Connections are saved on your Disposabl account.
 
-Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. The Boat Convex component tracks one `workspace` sandbox per user (or per parallel thread). New workspaces use the private `disposabl-devices` snapshot from the Boat account that owns `BOAT_API_KEY`. `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
+Configure `BOAT_API_KEY` and `BOAT_AGENT_ENVIRONMENT` in the service's Convex deployment. Use a Boat environment marked safe for third parties with proxied AI credentials enabled and a Codex profile with Ultrafast access. The Boat key needs access to read that environment and manage its sandboxes, commands, files, and agent prompts. A key scoped to environments must also include `disposabl-snapshot-build` to read the private `disposabl-devices` image created there. New workspaces require that image. The Boat Convex component tracks one `workspace` sandbox per user (or per parallel thread) and resumes it with its existing files. `BOAT_AGENT_MODEL` defaults to `gpt-6.2-sol`. See [Boat AI credentials and proxying](https://docs.boat.dev/ai-credentials).
 
 The snapshot includes the published Exact SDK and web tools, Android 17 with Quick Boot, xtool v2, and a touch-enabled iPhone simulator with an AOT-prepared iOS runtime. The backend stages iOS images and caches on local disk before mounting them and starts both devices on create and resume.
 
-- `disposabl-device status` checks Android (`emulator-5558`) and the iPhone simulator (`disposabl-duo`).
+- `disposabl-device status` checks Android (`emulator-5558`) and the iPhone simulator (`disposabl-duo`). It distinguishes missing device files in older workspaces from an installed device still starting.
 - `disposabl-device android adb ...` drives the Android emulator (e.g. `install -r <apk>`, `shell`, `exec-out screencap -p`).
 - `disposabl-device iphone-duo sim ...` runs iPhone simulator commands such as `install`, `launch`, `snapshot`, `screenshot`, and `tap`. Legacy headless snapshots support launch and inspection.
 

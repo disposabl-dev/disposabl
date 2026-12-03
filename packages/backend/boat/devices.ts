@@ -256,13 +256,20 @@ case "$cmd" in
     ios_stop
     ;;
   status)
-    android_ready && echo "android: $ANDROID_SERIAL ready" || echo "android: stopped"
-    ios_env
-    echo -n "iphone-duo: "
-    if [[ -x "$AGENT_SIM_DIR/scripts/phone.sh" ]]; then
-      bash "$AGENT_SIM_DIR/scripts/phone.sh" status "$IOS_DEVICE" || true
+    if [[ ! -x "$ANDROID_SDK/emulator/emulator" ]]; then
+      echo "android: unavailable (emulator files missing)"
+    elif android_ready; then
+      echo "android: $ANDROID_SERIAL ready"
     else
-      echo "unavailable"
+      echo "android: not ready (run disposabl-device android start to wait)"
+    fi
+    ios_env
+    if [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]]; then
+      echo "iphone-duo: unavailable (simulator files missing)"
+    elif ios_ready; then
+      echo "iphone-duo: $IOS_DEVICE ready"
+    else
+      echo "iphone-duo: not ready (run disposabl-device iphone-duo start to wait)"
     fi
     ;;
   android)

@@ -81,6 +81,27 @@ test("a workspace stopping during a new turn resumes the same sandbox and starts
   }
 });
 
+test("a missing device snapshot fails creation without trying a plain sandbox", async () => {
+  const ctx = { runQuery: async () => null } as unknown as ActionCtx;
+  const ref = sandboxRef("user");
+  const create = spyOn(boat, "create").mockRejectedValue(new Error("Boat API 404 snapshot_not_found: Snapshot not found"));
+  const previousEnvironment = process.env.BOAT_AGENT_ENVIRONMENT;
+  const previousKey = process.env.SUBQ_API_KEY;
+  delete process.env.BOAT_AGENT_ENVIRONMENT;
+  process.env.SUBQ_API_KEY = "local-test";
+  try {
+    expect(await readySandbox(ctx, ref, "https://example.invalid").catch(error => error.code)).toBe("device_snapshot_unavailable");
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(create.mock.calls[0]?.[1].options?.from).toBe(DEFAULT_DEVICE_SNAPSHOT);
+  } finally {
+    create.mockRestore();
+    if (previousEnvironment === undefined) delete process.env.BOAT_AGENT_ENVIRONMENT;
+    else process.env.BOAT_AGENT_ENVIRONMENT = previousEnvironment;
+    if (previousKey === undefined) delete process.env.SUBQ_API_KEY;
+    else process.env.SUBQ_API_KEY = previousKey;
+  }
+});
+
 test("Exact runs from the baked kit after Boat discards the workspace cache", () => {
   const home = mkdtempSync(join(tmpdir(), "boat-exact-"));
   const kit = join(home, ".local/share/disposabl-exact-kit");
