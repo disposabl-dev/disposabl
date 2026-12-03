@@ -324,8 +324,8 @@ INI
 
   echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
   prepare_exact
-  test -f "$HOME/.cache/exact-r2-kit/.web-tools-ready"
-  test "$(cat "$HOME/.cache/exact-r2-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+  test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
+  test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
   "$HOME/.local/bin/exact" --help >/dev/null
 
   prepare_ios
@@ -447,7 +447,7 @@ qualify() {
     --from "$source" --setup-file "$local_work/start.sh" --json | tee "$local_work/qualification.jsonl"
   test_box=$(ready_id "$local_work/qualification.jsonl")
   measure_devices "$test_box" "$started" Create || create_status=$?
-  verify_toolchain "$test_box"
+  verify_toolchain "$test_box" || create_status=1
 
   boat exec "$test_box" -- bash -c '
     set -eu
@@ -481,7 +481,7 @@ qualify() {
   # Convex starts the same launcher during workspace installation on resume.
   boat exec "$test_box" -- bash -c "$(cat "$local_work/start.sh")" >/dev/null
   measure_devices "$test_box" "$started" Resume || resume_status=$?
-  verify_toolchain "$test_box"
+  verify_toolchain "$test_box" || resume_status=1
   boat exec --stream "$test_box" -- bash -c '
     set -eu
     cd "$HOME/disposabl-workspaces/boat-qualification"
@@ -507,6 +507,7 @@ verify_toolchain() {
   boat exec --stream "$1" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    exact --help >/dev/null
     . "$HOME/.local/share/exact-r2-kit/env.sh"
     grep -Fx "exact=$EXACT_REF" /opt/disposabl-devices/versions.txt
     [[ -z $1 || $EXACT_REF == "$1" ]]
@@ -514,7 +515,6 @@ verify_toolchain() {
     test -f "$EXACT_R2_KIT/.web-tools-ready"
     test -x "$EXACT_BAKE_TOOL"
     test -x "$EXACT_GRAPH_TOOL"
-    exact --help >/dev/null
     bun --version
     java -version
     cargo --version

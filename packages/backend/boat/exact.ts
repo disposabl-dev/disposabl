@@ -1,10 +1,19 @@
-export const kitDir = "$HOME/.cache/exact-r2-kit";
+export const bakedKitDir = "$HOME/.local/share/disposabl-exact-kit";
 export const defaultR2BaseUrl = "https://pub-f4c4a6b85d864ef19dbe7298c3a06658.r2.dev/v2";
 export const bootstrapR2Kit = (r2BaseUrl: string, prefix = "") => `set -euo pipefail
-KIT_DIR="${kitDir}"
+CACHE_DIR="$HOME/.cache/exact-r2-kit"
+KIT_DIR="$CACHE_DIR"
+BAKED_KIT="${bakedKitDir}"
 R2_BASE='${r2BaseUrl}'
+COMMON_PREFIX='${prefix}'
+if [ -n "$COMMON_PREFIX" ] || {
+  [ "$R2_BASE" = '${defaultR2BaseUrl}' ] &&
+    [ -f "$BAKED_KIT/.common-ready" ] && [ -f "$BAKED_KIT/.web-tools-ready" ];
+}; then
+  KIT_DIR="$BAKED_KIT"
+fi
 LEGACY_KIT="$HOME/.local/share/exact-r2-kit"
-mkdir -p "$KIT_DIR" "$LEGACY_KIT" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
+mkdir -p "$KIT_DIR" "$CACHE_DIR" "$LEGACY_KIT" "$HOME/.cache/exact" "$HOME/.cargo" "$HOME/.local/bin"
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
 touch "$HOME/.boatignore"
 for pattern in \\
@@ -23,7 +32,6 @@ if [ ! -f "$KIT_DIR/.common-ready" ] || [ ! -f "$KIT_DIR/.web-tools-ready" ]; th
   fi
   pid_common=""
   pid_web=""
-  COMMON_PREFIX='${prefix}'
   if [ -z "$COMMON_PREFIX" ]; then
     COMMON_PTR="$(curl -fsSL --max-time 5 "$R2_BASE/current/common.json" 2>/dev/null || true)"
     COMMON_PREFIX="$(printf '%s' "$COMMON_PTR" | bun -e 'try { const p = JSON.parse(await Bun.stdin.text()).prefix; if (typeof p === "string") process.stdout.write(p.replace(/^\\/+|\\/+$/g, "")); } catch {}' 2>/dev/null || true)"
@@ -92,7 +100,7 @@ if [ -n "$HERMES_BIN" ]; then
   HERMES_DIR="$(dirname "$HERMES_BIN")"
   if [ "$(basename "$HERMES_DIR")" = "bin" ]; then HERMES_DIR="$(dirname "$HERMES_DIR")"; fi
 fi
-cat > "$KIT_DIR/env.sh" <<EOF
+cat > "$LEGACY_KIT/env.sh" <<EOF
 export EXACT="$KIT_DIR/sdk"
 export EXACT_REF="$EXACT_REF"
 export EXACT_R2_KIT="$KIT_DIR"
@@ -104,8 +112,8 @@ export EXACT_REPACK_NO_RUST=1
 unset EXACT_GAME_CACHE_READY
 [ ! -x "$KIT_DIR/tools/exact-filesystem" ] || export EXACT_FS_TOOL="$KIT_DIR/tools/exact-filesystem"
 export EXACT_APPLE_ROOT="$KIT_DIR/apple"
-export CARGO_TARGET_DIR="$KIT_DIR/target"
-export CARGO_BUILD_BUILD_DIR="$KIT_DIR/target"
+export CARGO_TARGET_DIR="$CACHE_DIR/target"
+export CARGO_BUILD_BUILD_DIR="$CACHE_DIR/target"
 [ -z "$HERMES_DIR" ] || export HERMES_LEAN_SYS_DIR="$HERMES_DIR"
 export PATH="$KIT_DIR/apple/bin:$KIT_DIR/tools:\\$HOME/.cargo/bin:\\$HOME/.local/bin:\\$PATH"
 if [ -x /opt/disposabl-devices/android/sdk/platform-tools/adb ]; then
@@ -115,9 +123,6 @@ if [ -x /opt/disposabl-devices/android/sdk/platform-tools/adb ]; then
   export PATH="\\$ANDROID_HOME/platform-tools:\\$PATH"
 fi
 EOF
-cat > "$LEGACY_KIT/env.sh" <<'ENV'
-[ ! -r "$HOME/.cache/exact-r2-kit/env.sh" ] || . "$HOME/.cache/exact-r2-kit/env.sh"
-ENV
 hook='[ ! -r "$HOME/.local/share/exact-r2-kit/env.sh" ] || . "$HOME/.local/share/exact-r2-kit/env.sh"'
 for profile in "$HOME/.profile" "$HOME/.bashrc"; do
   touch "$profile"
@@ -129,7 +134,7 @@ set -euo pipefail
 [ ! -r "$HOME/.local/share/exact-r2-kit/env.sh" ] || . "$HOME/.local/share/exact-r2-kit/env.sh"
 use_game_cache() {
   [[ \${EXACT_REF:-} =~ ^[a-f0-9]{40}$ ]] || return 1
-  local cache="$EXACT_R2_KIT/game-web-$EXACT_REF"
+  local cache="$HOME/.cache/exact-r2-kit/game-web-$EXACT_REF"
   if [[ ! -d $cache ]]; then
     (
       flock -w 180 9 || exit 1

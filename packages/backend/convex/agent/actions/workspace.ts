@@ -1,4 +1,4 @@
-import { bootstrapR2Kit, defaultR2BaseUrl, kitDir } from "../../../boat/exact";
+import { bootstrapR2Kit, defaultR2BaseUrl } from "../../../boat/exact";
 import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
 import { BoatError, command, writeFile } from "./boat";
@@ -229,9 +229,9 @@ export async function installWorkspace(
       if [ ! -d '${directory}/.git' ] && [ ! -d '${directory}' ]; then
         GIT_TERMINAL_PROMPT=0 git clone '${origin}' '${directory}'
       fi
-      if [ -d '${directory}/apps/apps' ] && [ -d "${kitDir}/sdk" ]; then
+      if [ -d '${directory}/apps/apps' ] && [ -d "$HOME/work/_temp/exact-sdk" ]; then
         mkdir -p '${directory}/apps/apps/.exact'
-        ln -sfn "${kitDir}/sdk" '${directory}/apps/apps/.exact/checkout'
+        ln -sfn "$(readlink -f "$HOME/work/_temp/exact-sdk")" '${directory}/apps/apps/.exact/checkout'
       fi`, 60);
   } else {
     await command(ctx, ref, `mkdir -p '${parent}'`);
