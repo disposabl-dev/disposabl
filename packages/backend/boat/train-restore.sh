@@ -5,8 +5,10 @@ validate_training_image
 root=/opt/disposabl-devices
 avd=$root/android/avd/disposabl_android.avd
 sdk=$root/android/sdk
+android_memory="$avd/snapshots/default_boot/ram.bin"
+if [[ -s "$android_memory.zst" ]]; then android_memory+=.zst; fi
 restore_files=(
-  "$avd/snapshots/default_boot/ram.bin"
+  "$android_memory"
   "$sdk/system-images/$android_runtime/default/x86_64/system.img"
   "$root/darling.sqsh"
 )
@@ -34,7 +36,7 @@ for path in "${restore_files[@]}"; do
   head -c 1 -- "$path" >/dev/null &
   restore_jobs+=("$!")
 done
-DISPOSABL_IOS_WAIT_TIMEOUT=360 install_restore_launcher
+DISPOSABL_IOS_WAIT_TIMEOUT=360 DISPOSABL_IOS_TRACE=1 install_restore_launcher
 for job in "${restore_jobs[@]}"; do wait "$job"; done
 device="$HOME/.local/bin/disposabl-device"
 deadline=$((SECONDS + 420))
@@ -46,6 +48,9 @@ until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo
   sleep 1
 done
 "$device" stop
+bake_ios_boot_cache "/var/tmp/disposabl-devices-$(id -u)/ios-runtime/boot-reads.log" "$root"
+sha256sum "$root/ios-runtime-boot.bin" | cut -d " " -f1 > "$root/ios-runtime-boot.sha256"
+install_trained_runtime_reader "$root/runtime-parts.py"
 
 # Launch Services stores absolute paths. The seed installed by the original
 # builder predates the scratch mount, so it makes lsd index the runtime again.

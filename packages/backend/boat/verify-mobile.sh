@@ -179,6 +179,7 @@ android_tap() {
   android shell input tap "$x" "$y"
 }
 
+if [[ "$platform" == android ]]; then "$device" android status >/dev/null; fi
 if [[ "$phase" == Resume && -f /opt/disposabl-devices/ephemeral-device-state ]]; then
   assert_clean_device
 fi

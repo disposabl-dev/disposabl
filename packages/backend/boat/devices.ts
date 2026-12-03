@@ -68,6 +68,7 @@ fi
 
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 export DBUS_SESSION_BUS_ADDRESS="\${DBUS_SESSION_BUS_ADDRESS:-unix:path=$XDG_RUNTIME_DIR/bus}"
+RAM_CACHE="$XDG_RUNTIME_DIR/disposabl-device-images"
 
 android_env() {
   export ANDROID_HOME="$ANDROID_SDK"
@@ -129,10 +130,19 @@ mount_scratch_overlay() {
 
 ios_stage_assets() {
   local stage="$CACHE_ROOT/ios-stage"
-  if [[ ! -d "$stage" ]]; then
+  if [[ ! -d "$stage" || -f "$stage/.pending" ]]; then
     (
-      local work runtime_pid seed_pid darling_pid device_pid failed=0
-      work=$(mktemp -d "$CACHE_ROOT/ios-stage.XXXXXX")
+      local work runtime_pid seed_pid darling_pid device_pid failed=0 bytes
+      mkdir -p "$stage" || exit 1
+      if [[ -d "$DEVICES_ROOT/runtime-parts" && -s "$DEVICES_ROOT/seed.sqsh" &&
+        -s "$DEVICES_ROOT/ios-device-seed.sqsh" ]] && ! mountpoint -q "$stage"; then
+        bytes=$(stat -c %s "$DEVICES_ROOT"/{seed,darling,ios-device-seed}.sqsh | awk '{sum += $1} END {printf "%.0f", sum}') || exit 1
+        if ((bytes < 2 * 1024 * 1024 * 1024)); then
+          sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$stage" || true
+        fi
+      fi
+      touch "$stage/.pending" || exit 1
+      work=$(mktemp -d "$stage/pending.XXXXXX") || exit 1
       trap 'rm -rf -- "$work"' EXIT
       if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
         cp --reflink=auto -- "$DEVICES_ROOT/runtime.sqsh" "$work/runtime.sqsh" &
@@ -155,7 +165,8 @@ ios_stage_assets() {
       wait "$seed_pid" || failed=1
       wait "$darling_pid" || failed=1
       ((failed == 0)) || { echo "Could not stage the iOS runtime and caches." >&2; exit 1; }
-      mv -T -- "$work" "$stage"
+      mv -- "$work"/* "$stage/" || exit 1
+      rm -f -- "$stage/.pending"
     ) || return
   fi
   X86SIM_SEED="$stage/seed"
@@ -193,10 +204,33 @@ ios_mount_runtime_parts() {
   if ((!server_running)); then
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
+    local -a nbd_filters=() nbd_options=()
+    if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
+      nbd_filters+=(--filter=log)
+      nbd_options+=("logfile=$layers/boot-reads.log")
+    fi
+    local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
+    local boot_hash="$DEVICES_ROOT/ios-runtime-boot.sha256" digest
+    if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
+      # Keep boot pages off the disk Boat is busy restoring. A failed copy is
+      # harmless because the reader can always use the canonical runtime parts.
+      if [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
+        boot_cache="$RAM_CACHE/iphone-boot.bin"
+      fi
+      digest=$(<"$boot_hash")
+      nbd_options+=("boot-cache=$boot_cache" "runtime-sha=$(<"$DEVICES_ROOT/runtime-parts.sha256")")
+      if [[ ! -s "$boot_cache" ]]; then
+        systemd-run --user --quiet --collect --unit disposabl-iphone-boot-pages --service-type exec -- \\
+          bash -c 'cp --reflink=auto -- "$1" "$2.part" &&
+            printf "%s  %s\\n" "$3" "$2.part" | sha256sum -c --quiet &&
+            mv -f -- "$2.part" "$2" || { rm -f -- "$2.part"; exit 1; }' \\
+          ios-boot-pages "$boot_source" "$boot_cache" "$digest" 9>&- || true
+      fi
+    fi
     systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\
       --property "StandardOutput=append:$layers/nbdkit.log" --property StandardError=inherit -- \\
-      /usr/bin/nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
-      dir="$DEVICES_ROOT/runtime-parts" 9>&- || return
+      /usr/bin/nbdkit -f -r -U "$socket" "\${nbd_filters[@]}" python "$DEVICES_ROOT/runtime-parts.py" \\
+      dir="$DEVICES_ROOT/runtime-parts" "\${nbd_options[@]}" 9>&- || return
     server_pid=$(systemctl --user show "$IOS_RUNTIME_UNIT" -p MainPID --value)
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
@@ -283,6 +317,29 @@ android_ready() {
     timeout 5 "$adb" 9>&- -s "$ANDROID_SERIAL" shell cmd package path android 2>/dev/null | grep -q "^package:"
 }
 
+android_restore_quick_boot_memory() {
+  local state=$1 snapshot="$ANDROID_AVD_HOME/$ANDROID_NAME.avd/snapshots/default_boot"
+  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes
+  [[ -s "$snapshot/ram.bin.zst" ]] || return 0
+  if mountpoint -q "$memory"; then return 0; fi
+  bytes=$(<"$snapshot/ram-size.txt")
+  [[ "$bytes" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
+  mkdir -p "$store"
+  if ! mountpoint -q "$store"; then
+    sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$store" || return
+  fi
+  if [[ ! -s "$store/ram.bin" ]]; then
+    if ! zstd -dq -c -- "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
+      [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
+      rm -f -- "$store/ram.bin.part"
+      return 1
+    fi
+    mv -f -- "$store/ram.bin.part" "$store/ram.bin" || return
+  fi
+  touch "$memory" || return
+  sudo -n mount --bind "$store/ram.bin" "$memory"
+}
+
 android_start() {
   android_env
   [[ -x "$ANDROID_SDK/emulator/emulator" ]] || { echo "Android emulator is not preinstalled in this sandbox." >&2; return 1; }
@@ -315,6 +372,7 @@ android_start() {
         sed -i "s#^path=.*#$path#" "$ini" || exit 1
         grep -Fxq "$path" "$ini" || exit 1
       fi
+      android_restore_quick_boot_memory "$state" || exit 1
     fi
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.
@@ -515,7 +573,49 @@ ios_start_background() {
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
     --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
+    --setenv "DISPOSABL_IOS_TRACE=\${DISPOSABL_IOS_TRACE:-0}" \\
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
+}
+
+toolchain_start() {
+  local component=$1 archive target version layers="$CACHE_ROOT/toolchain-$1"
+  case "$component" in
+    exact)
+      archive="$DEVICES_ROOT/exact-kit.sqsh"
+      target="$HOME/.local/share/disposabl-exact-kit"
+      ;;
+    ndk)
+      archive="$DEVICES_ROOT/android-ndk.sqsh"
+      [[ -s "$archive" ]] || return 0
+      version=$(<"$DEVICES_ROOT/android-ndk-version.txt")
+      [[ "$version" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]] || return 1
+      target="$ANDROID_SDK/ndk/$version"
+      ;;
+    *) return 2 ;;
+  esac
+  [[ -s "$archive" ]] || return 0
+  mkdir -p "$layers/lower" "$target"
+  (
+    exec 9>"$layers/start.lock"
+    flock 9
+    if mountpoint -q "$target"; then return 0; fi
+    if ! mountpoint -q "$layers/lower"; then
+      # A packed toolchain can be mounted directly after Boat restores it.
+      # Avoid a second copy on the same disk that is serving the simulators.
+      if ! sudo -n mount -t squashfs -o loop,ro,threads=4 "$archive" "$layers/lower"; then
+        if [[ ! -s "$layers/source.sqsh" ]]; then
+          cp --reflink=auto -- "$archive" "$layers/source.sqsh.part"
+          mv -f -- "$layers/source.sqsh.part" "$layers/source.sqsh"
+        fi
+        sudo -n mount -t squashfs -o loop,ro,threads=4 "$layers/source.sqsh" "$layers/lower"
+      fi
+    fi
+    if [[ "$component" == exact ]]; then
+      mount_scratch_overlay "$layers/lower" "$layers" "$target"
+    else
+      sudo -n mount --bind "$layers/lower" "$target"
+    fi
+  )
 }
 
 cmd=\${1:-}
@@ -527,9 +627,16 @@ case "$cmd" in
   start-bg)
     mkdir -p "$CACHE_ROOT"
     [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] ||
-      submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" -- "$0" android start
+      submit_device_boot "$ANDROID_BOOT_UNIT" "$CACHE_ROOT/android-boot.log" \\
+        --property Restart=on-failure --property RestartSec=1s \\
+        --property StartLimitIntervalSec=5min --property StartLimitBurst=2 -- "$0" android start
     [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || ios_start_background
+    [[ ! -s "$DEVICES_ROOT/exact-kit.sqsh" ]] ||
+      submit_device_boot disposabl-exact-kit "$CACHE_ROOT/exact-kit-boot.log" -- "$0" toolchain exact
+    [[ ! -s "$DEVICES_ROOT/android-ndk.sqsh" ]] ||
+      submit_device_boot disposabl-android-ndk "$CACHE_ROOT/android-ndk-boot.log" -- "$0" toolchain ndk
     ;;
+  toolchain) toolchain_start "\${2:?Specify exact or ndk}" ;;
   stop)
     android_stop
     ios_stop

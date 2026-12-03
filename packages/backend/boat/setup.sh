@@ -22,6 +22,7 @@ runtime_build=24B8117
 ios_model="iPhone 17 Pro"
 ios_data=/opt/disposabl-devices/ios
 startup_budget=150
+builder_stop_budget=2700
 
 
 patch_phone_script() {
@@ -200,11 +201,64 @@ repack_phone_seed() (
   pack_phone_seed "$stage/lower"
 )
 
+pack_immutable_tools() (
+  local source=$1 archive=$2 staged
+  [[ ! -s "$archive" ]] || return 0
+  staged=$(mktemp "$archive.XXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  sudo -n mksquashfs "$source" "$staged" -comp zstd -Xcompression-level 3 \
+    -b 131072 -processors "$(nproc)" -noappend -no-progress
+  sudo -n chown "$(id -u):$(id -g)" "$staged"
+  unsquashfs -s "$staged" >/dev/null
+  mv -f -- "$staged" "$archive"
+  sudo -n rm -rf -- "$source"
+  mkdir -p "$source"
+)
+
+pack_toolchain() {
+  local root=/opt/disposabl-devices
+  pack_immutable_tools "$HOME/.local/share/disposabl-exact-kit" "$root/exact-kit.sqsh"
+  pack_immutable_tools "$root/android/sdk/ndk/$android_ndk" "$root/android-ndk.sqsh"
+  printf '%s\n' "$android_ndk" > "$root/android-ndk-version.txt"
+  if [[ -s "$root/ios-runtime-boot.bin" && ! -s "$root/ios-runtime-boot.sha256" ]]; then
+    sha256sum "$root/ios-runtime-boot.bin" | cut -d " " -f1 > "$root/ios-runtime-boot.sha256"
+  fi
+  if [[ -d "$root/runtime-parts" ]]; then install_runtime_reader "$root/runtime-parts.py"; fi
+}
+
+prepare_boat_bake_tools() (
+  local kit="$HOME/.local/share/disposabl-exact-kit"
+  # The Exact producers embed the SDK and Hermes paths used to compile them.
+  # Bake them once at the paths they will use in a restored Boat sandbox.
+  . "$HOME/.local/share/exact-r2-kit/env.sh"
+  cd "$kit/sdk"
+  export CARGO_TARGET_DIR="$work/exact-host-tools" CARGO_BUILD_BUILD_DIR="$work/exact-host-tools"
+  unset EXACT_REPACK_NO_RUST
+  cargo build --locked --release -p exact-bake -p exact-js-bake --bins
+  install -m 0755 "$CARGO_TARGET_DIR/release/"{exact-bake,exact-js-bake} "$kit/tools/"
+)
+
+pack_android_quick_boot_memory() (
+  local snapshot=/opt/disposabl-devices/android/avd/disposabl_android.avd/snapshots/default_boot
+  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" staged bytes
+  if [[ ! -s "$memory" && -s "$archive" ]]; then return 0; fi
+  bytes=$(stat -c %s "$memory")
+  staged=$(mktemp "$snapshot/ram.bin.zst.XXXXXX")
+  trap 'rm -f -- "$staged"' EXIT
+  zstd -T2 -1 -q -c -- "$memory" > "$staged"
+  zstd -tq -- "$staged"
+  printf '%s\n' "$bytes" > "$snapshot/ram-size.txt"
+  mv -f -- "$staged" "$archive"
+  rm -f -- "$memory"
+  printf 'Packed Android Quick Boot memory from %s to %s bytes\n' "$bytes" "$(stat -c %s "$archive")"
+)
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
   local phone="$ios_data/x86sim/var/device-a64-disposabl-duo" runtime_target runtime_root darling_root
   patch_phone_script
+  pack_android_quick_boot_memory
   sudo -n rm -rf -- "$ios_data/x86sim/var/run-a64-device"
   runtime_target=$(readlink "$runtime/RuntimeRoot")
   [[ "$runtime_target" == extracted/*.simruntime/Contents/Resources/RuntimeRoot ]]
@@ -315,6 +369,7 @@ pack() {
     done
   } | tee /opt/disposabl-devices/versions.txt
   pack_device_state
+  pack_toolchain
 }
 
 bake_android_quick_boot() {
@@ -452,6 +507,8 @@ INI
   prepare_exact
   test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
   test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+  echo "==> Building Exact host tools for the Boat SDK paths"
+  prepare_boat_bake_tools
   "$HOME/.local/bin/exact" --help >/dev/null
 
   prepare_ios
@@ -464,7 +521,7 @@ if [[ ${1:-} == prepare ]]; then
   exit 0
 fi
 
-if [[ ${1:-} == pack-device-state ]]; then
+if [[ ${1:-} == pack-device-state || ${1:-} == pack-toolchain ]]; then
   # The publisher signals after Boat confirms the template's files are restored.
   deadline=$((SECONDS + 600))
   until [[ -f /tmp/disposabl-system-files-restored ]]; do
@@ -474,6 +531,10 @@ if [[ ${1:-} == pack-device-state ]]; then
     fi
     sleep 2
   done
+  if [[ $1 == pack-toolchain ]]; then
+    pack_toolchain
+    exit 0
+  fi
   export ANDROID_HOME=/opt/disposabl-devices/android/sdk
   export ANDROID_SDK_ROOT="$ANDROID_HOME"
   export ANDROID_AVD_HOME=/opt/disposabl-devices/android/avd
@@ -493,7 +554,8 @@ snapshot_metadata() {
 }
 
 wait_stopped() {
-  local id=$1 deadline=$((SECONDS + 900)) state
+  local id=$1 timeout=${2:-900} state
+  local deadline=$((SECONDS + timeout))
   boat stop "$id" >/dev/null
   while (( SECONDS < deadline )); do
     state=$(snapshot_metadata "$id")
@@ -567,13 +629,18 @@ wait_for_device_shell() {
 }
 
 launch_qualification_devices() {
-  local phase=$1 started=$2 check=$3
+  local phase=$1 started=$2 check=$3 attempt
   local log="$local_work/$phase-launch.jsonl"
-  if ! boat exec --stream --json "$test_box" -- bash -c "$(cat "$check" "$local_work/start.sh")" >"$log" 2>&1; then
-    cat "$log" >&2
-    return 1
-  fi
-  echo "$phase device launcher confirmed in $((SECONDS - started))s from request"
+  for attempt in 1 2 3 4 5; do
+    if boat exec --timeout 30 --stream --json "$test_box" -- bash -c "$(cat "$check" "$local_work/start.sh")" >"$log" 2>&1; then
+      echo "$phase device launcher confirmed in $((SECONDS - started))s from request"
+      return 0
+    fi
+    if ((attempt == 5)) || ! grep -Eq 'sandbox_starting|sandbox_not_ready|sandbox_direct_failed' "$log"; then break; fi
+    sleep "$attempt"
+  done
+  cat "$log" >&2
+  return 1
 }
 
 measure_devices() {
@@ -583,7 +650,7 @@ measure_devices() {
     device="$HOME/.local/bin/disposabl-device"
     started=$SECONDS
     android= ios=
-    until [[ -n $android && -n $ios ]]; do
+    while true; do
       if [[ -z $android ]] && "$device" android status >/dev/null 2>&1; then
         android=$((SECONDS - started))
         echo "Android package manager ready (observed ${android}s after shell probe started)"
@@ -591,6 +658,10 @@ measure_devices() {
       if [[ -z $ios ]] && timeout 2 "$device" iphone-duo ready >/dev/null 2>&1; then
         ios=$((SECONDS - started))
         echo "iPhone home, touch and app service ready (observed ${ios}s after shell probe started)"
+      fi
+      if [[ -n $android && -n $ios ]] &&
+        "$device" android status >/dev/null 2>&1 && timeout 3 "$device" iphone-duo ready; then
+        break
       fi
       if ((SECONDS - started >= $4)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
@@ -603,11 +674,15 @@ measure_devices() {
           --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
         exit 1
       fi
-      if [[ -z $android || -z $ios ]]; then sleep 1; fi
+      sleep 1
     done
     echo BOAT_DEVICES_READY
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
+    if [[ -s "$root/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin.zst" ]]; then
+      memory="/var/tmp/disposabl-devices-$(id -u)/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin"
+      test "$(findmnt -nr -o FSTYPE -M "$memory")" = tmpfs
+    fi
     cat "$root/versions.txt"
     grep -Fx "ios-input=touch" "$root/versions.txt"
     device_data="$3/x86sim/var/device-a64-disposabl-duo"
@@ -685,7 +760,7 @@ measure_devices() {
 }
 
 verify_mobile_fixtures() {
-  local sandbox=$1 phase=$2 fixtures=$3 artifact platform pid failed=0
+  local sandbox=$1 phase=$2 fixtures=$3 started=$4 artifact platform pid failed=0
   local remote=/tmp/disposabl-mobile-fixtures
   local game=tennis marker=TENNIS
   local -a artifacts=(paperstack.apk Paperstack.app.tar.gz) jobs=()
@@ -718,9 +793,15 @@ verify_mobile_fixtures() {
   jobs=()
   for platform in android ios; do
     (
-      boat exec --timeout 420 --stream "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
+      boat exec --timeout 420 --stream --json "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
         boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" "$phase" \
-        | tee "$local_work/$phase-$platform.jsonl" || exit 1
+        | tee "$local_work/$phase-$platform.jsonl" | while IFS= read -r frame; do
+          printf '%s\n' "$frame"
+          case "$frame" in
+            *BOAT_SMOKE_*_PAPERSTACK*) echo "$phase $platform app interaction verified in $((SECONDS - started))s from request" ;;
+            *BOAT_SMOKE_*_"$marker"*) echo "$phase $platform game interaction verified in $((SECONDS - started))s from request" ;;
+          esac
+        done || exit 1
       jq -es --arg platform "$platform" --arg game "$marker" '
         (map(select(.type == "stdout") | .data) | join("") | split("\n")) as $lines
         | ("BOAT_SMOKE_" + ($platform | ascii_upcase) + "_") as $prefix
@@ -767,7 +848,7 @@ qualify() {
   measure_devices "$test_box" "$started" Create || create_status=$?
   wait "$toolchain_probe" || create_status=1
   if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Create "$fixtures" || create_status=1
+    verify_mobile_fixtures "$test_box" Create "$fixtures" "$started" || create_status=1
   fi
 
   boat exec "$test_box" -- bash -c '
@@ -818,7 +899,7 @@ qualify() {
   wait "$workspace_probe" || resume_status=1
   wait "$toolchain_probe" || resume_status=1
   if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Resume "$fixtures" || resume_status=1
+    verify_mobile_fixtures "$test_box" Resume "$fixtures" "$started" || resume_status=1
   fi
   ((create_status == 0 && resume_status == 0)) || return 1
   if [[ -n "$environment" ]]; then
@@ -834,9 +915,16 @@ verify_toolchain() {
   local id=$1 started=$2 phase=$3 remaining elapsed
   remaining=$((startup_budget - (SECONDS - started)))
   ((remaining > 0)) || return 1
+  boat exec --timeout "$remaining" --stream "$id" -- bash -c "$(cat "$local_work/bootstrap-exact.sh")" || return
+  remaining=$((startup_budget - (SECONDS - started)))
+  ((remaining > 0)) || return 1
   boat exec --timeout "$remaining" --stream "$id" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+    if [[ -s /opt/disposabl-devices/exact-kit.sqsh ]]; then
+      ndk=$(cat /opt/disposabl-devices/android-ndk-version.txt)
+      "/opt/disposabl-devices/android/sdk/ndk/$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/clang" --version
+    fi
     exact --help >/dev/null
     . "$HOME/.local/share/exact-r2-kit/env.sh"
     grep -Fx "exact=$EXACT_REF" /opt/disposabl-devices/versions.txt
@@ -869,6 +957,27 @@ require_private_snapshot_name() {
   fi
 }
 
+package_native_setup() {
+  local source=$1 target=$2 bytes
+  {
+    cat <<'BOOTSTRAP'
+#!/usr/bin/env bash
+set -euo pipefail
+recipe=$(mktemp)
+trap 'rm -f -- "$recipe"' EXIT
+base64 --decode <<'DISPOSABL_SETUP' | gzip -dc > "$recipe"
+BOOTSTRAP
+    gzip -n -c "$source" | base64 | fold -w 76
+    printf '\nDISPOSABL_SETUP\nbash "$recipe" "$@"\n'
+  } > "$target"
+  bytes=$(wc -c < "$target")
+  if ((bytes > 65536)); then
+    echo "Packaged Boat setup exceeds 64 KiB (${bytes} bytes)." >&2
+    return 1
+  fi
+  echo "Packaged Boat setup in ${bytes} bytes"
+}
+
 train_restore_order() {
   local source=$1 deadline status
   {
@@ -880,11 +989,18 @@ train_restore_order() {
     tail -n +2 "$local_work/start.sh"
     printf '\n)\n'
     printf 'android_runtime=%q\nruntime_build=%q\n' "$android_runtime" "$runtime_build"
+    printf 'bake_ios_boot_cache() {\npython3 - "$@" <<'\''DISPOSABL_NBD_READS'\''\n'
+    cat "$script_dir/runtime-reads.py"
+    printf '\nDISPOSABL_NBD_READS\n}\n'
+    printf 'install_trained_runtime_reader() {\ncat > "$1" <<'\''DISPOSABL_TRAINED_RUNTIME_READER'\''\n'
+    cat "$script_dir/runtime-parts.py"
+    printf '\nDISPOSABL_TRAINED_RUNTIME_READER\n}\n'
     tail -n +2 "$script_dir/train-restore.sh"
   } > "$local_work/train.sh"
+  package_native_setup "$local_work/train.sh" "$local_work/train-native.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
   boat new --type large --environment "$build_environment" --ttl 900 --name disposabl-devices-restore-training \
-    --from "$source" --setup-file "$local_work/train.sh" --json | tee "$local_work/training.jsonl"
+    --from "$source" --setup-file "$local_work/train-native.sh" --json | tee "$local_work/training.jsonl"
   trained_box=$(ready_id "$local_work/training.jsonl")
   deadline=$((SECONDS + 600))
   while ((SECONDS < deadline)); do
@@ -904,7 +1020,7 @@ train_restore_order() {
           then error("restore playbook has no additional iPhone boot parts")
           else {iosRuntimeParts: ($runtime | length), additionalBootParts: ($runtime - $expected | length)} end
       ' /home/user/.ascii/playbook.json
-      wait_stopped "$trained_box"
+      wait_stopped "$trained_box" "$builder_stop_budget"
       snapshot_metadata "$trained_box" | jq -e '.holdsCreatorLogins == false' >/dev/null
       echo "Restore training recorded for $source"
       return 0
@@ -950,6 +1066,7 @@ build_environment=disposabl-snapshot-build
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
+bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl))' > "$local_work/bootstrap-exact.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 candidate_prefix=disposabl-devices-candidate-
 case "${1:-build}" in
@@ -991,6 +1108,7 @@ case "${1:-build}" in
       printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
+    package_native_setup "$local_work/prepare.sh" "$local_work/prepare-native.sh"
     echo "Building Boat snapshot from $recipe_commit (setup SHA-256 $recipe_sha) with Exact $exact_ref"
     boat env info "$build_environment" --json >"$local_work/build-env.json" 2>"$local_work/build-env.err" || true
     if jq -e --arg name "$build_environment" '.error | strings | startswith("no environment named " + ($name | @json))' \
@@ -1012,11 +1130,11 @@ case "${1:-build}" in
       exit 1
     }
     boat new --type large --environment "$build_environment" --ttl 10800 --name disposabl-devices-builder \
-      --setup-file "$local_work/prepare.sh" --json | tee "$local_work/builder.jsonl"
+      --setup-file "$local_work/prepare-native.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     wait_setup "$builder"
-    wait_stopped "$builder"
+    wait_stopped "$builder" "$builder_stop_budget"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$candidate_prefix${builder#bx_}"
     boat snapshot "$builder" "$candidate"
@@ -1043,10 +1161,10 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
-  bake-device-state)
+  bake-device-state|bake-toolchain)
     source=${2:-}
     [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
-      echo "Usage: bash setup.sh bake-device-state ${candidate_prefix}<id>" >&2
+      echo "Usage: bash setup.sh $1 ${candidate_prefix}<id>" >&2
       exit 2
     }
     require_committed_recipe
@@ -1055,12 +1173,16 @@ case "${1:-build}" in
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
-      printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- pack-device-state\n'
+      printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+      cat "$script_dir/runtime-parts.py"
+      printf '\nDISPOSABL_RUNTIME_READER\n}\n'
+      printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- %q\n' "pack-${1#bake-}"
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"
-    echo "Packing writable device state for $source with recipe $(git rev-parse HEAD)"
+    package_native_setup "$local_work/pack-state.sh" "$local_work/pack-state-native.sh"
+    echo "Running $1 for $source with recipe $(git rev-parse HEAD)"
     boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-device-state-builder \
-      --from "$source" --setup-file "$local_work/pack-state.sh" --json | tee "$local_work/builder.jsonl"
+      --from "$source" --setup-file "$local_work/pack-state-native.sh" --json | tee "$local_work/builder.jsonl"
     builder=$(ready_id "$local_work/builder.jsonl")
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     deadline=$((SECONDS + 600))
@@ -1075,7 +1197,7 @@ case "${1:-build}" in
       (.state == "idle" or .state == "running" or .state == "ready")' <<<"$metadata" >/dev/null
     boat exec "$builder" -- touch /tmp/disposabl-system-files-restored >/dev/null
     wait_setup "$builder"
-    wait_stopped "$builder"
+    wait_stopped "$builder" "$builder_stop_budget"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
     candidate="$candidate_prefix${builder#bx_}"
     boat snapshot "$builder" "$candidate"
@@ -1095,7 +1217,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | train candidate]" >&2
     exit 2
     ;;
 esac
