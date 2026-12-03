@@ -9,7 +9,7 @@ import { boat, readySandbox, sandboxRef } from "../convex/agent/actions/boat";
 import type { ActionCtx } from "../convex/_generated/server";
 
 test("deviceLauncher and deviceSetupScript pass bash syntax checks and fit Boat setupScript limits", () => {
-  expect(DEFAULT_DEVICE_SNAPSHOT).toBe("disposabl-devices");
+  expect(DEFAULT_DEVICE_SNAPSHOT).toBe("disposabl-devices-v2");
   expect(Buffer.byteLength(deviceSetupScript, "utf8")).toBeLessThan(64 * 1024);
 
   for (const [label, script] of [
@@ -107,13 +107,27 @@ test("a device payload missing on a fresh allocation still fails on retry", () =
   const home = mkdtempSync(join(tmpdir(), "boat-device-image-"));
   try {
     const env = { ...process.env, HOME: home };
+    const root = join(home, "device-payload");
     const check = (fresh: boolean) => spawnSync("bash", ["-s"], {
-      input: deviceImageCheck(fresh).replace("/opt/disposabl-devices", join(home, "missing-device-payload")),
+      input: deviceImageCheck(fresh).replace("/opt/disposabl-devices", root),
       env,
     }).status;
     expect(check(false)).toBe(0);
     expect(check(true)).toBe(deviceImageMissingExit);
     expect(check(false)).toBe(deviceImageMissingExit);
+    for (const path of ["android/sdk/emulator", "agent-sim/bin", "runtime-parts"]) {
+      mkdirSync(join(root, path), { recursive: true });
+    }
+    for (const path of ["android/sdk/emulator/emulator", "agent-sim/bin/agent-sim"]) {
+      writeFileSync(join(root, path), "", { mode: 0o755 });
+    }
+    writeFileSync(join(root, "versions.txt"), "ios-input=touch\n");
+    expect(check(false)).toBe(deviceImageMissingExit);
+    writeFileSync(join(root, "versions.txt"), "ios-input=touch\nios-runtime-layout=nbd-parts-32m\n");
+    for (const path of ["android/quick-boot", "runtime-parts/part-0000", "runtime-parts.py", "runtime-parts.sha256"]) {
+      writeFileSync(join(root, path), "test payload");
+    }
+    expect(check(false)).toBe(0);
   } finally {
     rmSync(home, { recursive: true, force: true });
   }

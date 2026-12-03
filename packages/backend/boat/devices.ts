@@ -1,4 +1,4 @@
-export const DEFAULT_DEVICE_SNAPSHOT = "disposabl-devices";
+export const DEFAULT_DEVICE_SNAPSHOT = "disposabl-devices-v2";
 export const deviceImageMissingExit = 42;
 
 export function deviceImageCheck(fresh: boolean) {
@@ -8,9 +8,10 @@ ${fresh ? 'mkdir -p "$HOME/.local/share"\ntouch "$marker"' : ''}
 if [[ -e "$marker" ]]; then
   root=/opt/disposabl-devices
   [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
-  if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
-    [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" && -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
-  fi
+  grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
+    grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
+    [[ -f "$root/android/quick-boot" && -s "$root/runtime-parts/part-0000" &&
+      -s "$root/runtime-parts.py" && -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
 fi
 `;
 }
@@ -36,6 +37,8 @@ ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
 ANDROID_UNIT=disposabl-android-emulator
 IOS_DEVICE=disposabl-duo
+IOS_BOOT_UNIT=disposabl-iphone-boot
+IOS_RUNTIME_UNIT=disposabl-iphone-runtime
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
 
 export XDG_RUNTIME_DIR="\${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
@@ -129,10 +132,15 @@ ios_mount_runtime_parts() {
     rm -f "$owner_file"
   fi
   if ((!server_ready)); then
+    systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
-    nohup nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
-      dir="$DEVICES_ROOT/runtime-parts" >"$layers/nbdkit.log" 2>&1 </dev/null 9>&- &
-    printf '%s\\n' "$!" > "$layers/nbdkit.pid"
+    systemd-run --user --quiet --collect --unit "$IOS_RUNTIME_UNIT" --service-type exec \\
+      --property "StandardOutput=append:$layers/nbdkit.log" --property StandardError=inherit -- \\
+      /usr/bin/nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
+      dir="$DEVICES_ROOT/runtime-parts" 9>&- || return
+    server_pid=$(systemctl --user show "$IOS_RUNTIME_UNIT" -p MainPID --value)
+    [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
+    printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
   fi
   local attempt
   for ((attempt = 0; attempt < 60; attempt++)); do
@@ -271,10 +279,44 @@ ios_ready() {
   local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
   local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
   local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
-  [[ -f "$ring" && -x "$app" ]] &&
-    systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE" &&
-    { [[ -f "$DEVICES_ROOT/iphone-headless" ]] || [[ -S "$device/data/simhid.sock" ]]; } &&
+  local unit="agent-sim-phone-$IOS_DEVICE" invocation
+  [[ -f "$ring" && -x "$app" ]] && systemctl --user is-active --quiet "$unit" || return 1
+  if grep -Fqx 'ios-input=touch' "$DEVICES_ROOT/versions.txt" 2>/dev/null; then
+    invocation=$(systemctl --user show "$unit" -p InvocationID --value)
+    [[ -n "$invocation" && -r "$CACHE_ROOT/iphone-duo/app-service.ready" ]] &&
+      [[ $(<"$CACHE_ROOT/iphone-duo/app-service.ready") == "$invocation" ]] || return 1
+  fi
+  if [[ ! -f "$DEVICES_ROOT/iphone-headless" ]]; then
+    python3 -I -c 'import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(0.4); s.connect(sys.argv[1])' \\
+      "$device/data/simhid.sock" 2>/dev/null || return 1
+  fi
+  [[ -n "\${invocation:-}" ]] ||
     X86SIM_DEVICE="$device" SIMFB_RING_LINUX="$ring" timeout 3 "$app" x86sim wait home 1 >/dev/null 2>&1
+}
+
+ios_wait_app_service() {
+  local state=$1 unit="agent-sim-phone-$IOS_DEVICE" invocation deadline=$((SECONDS + 30))
+  local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
+  local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
+  grep -Fqx 'ios-input=touch' "$DEVICES_ROOT/versions.txt" 2>/dev/null || return 0
+  while ((SECONDS < deadline)); do
+    invocation=$(systemctl --user show "$unit" -p InvocationID --value)
+    if [[ -n "$invocation" && -r "$state/app-service.ready" ]] &&
+      [[ $(<"$state/app-service.ready") == "$invocation" ]]; then
+      return 0
+    fi
+    # Ask Launch Services through the same guest bridge used to install and launch apps.
+    if [[ -n "$invocation" && ! -e "$device/data/tmp/x86sim-openurl" ]] &&
+      X86SIM_DEVICE="$device" timeout 10 "$app" x86sim listapps --json |
+        jq -e 'has("com.apple.Preferences")' >/dev/null &&
+      [[ $(systemctl --user show "$unit" -p InvocationID --value) == "$invocation" ]]; then
+      printf '%s\\n' "$invocation" > "$state/app-service.ready"
+      return
+    fi
+    sleep 1
+  done
+  echo "The iPhone home screen loaded, but the app service did not respond." >&2
+  return 1
 }
 
 ios_start() {
@@ -302,13 +344,27 @@ ios_start() {
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
     fi
-    TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&-
+    TIMEOUT="\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" bash "$AGENT_SIM_DIR/scripts/phone.sh" wait "$IOS_DEVICE" 9>&- || exit 1
+    ios_wait_app_service "$state"
   )
 }
 
 ios_stop() {
   ios_env
+  systemctl --user stop "$IOS_BOOT_UNIT" >/dev/null 2>&1 || true
   bash "$AGENT_SIM_DIR/scripts/phone.sh" stop "$IOS_DEVICE" >/dev/null 2>&1 || true
+}
+
+ios_start_background() {
+  # The launch request can exit while snapshot files are still staging.
+  if systemctl --user is-active --quiet "$IOS_BOOT_UNIT"; then return 0; fi
+  systemd-run --user --quiet --collect --unit "$IOS_BOOT_UNIT" --service-type exec \\
+    --property "StandardOutput=append:$CACHE_ROOT/ios-boot.log" --property StandardError=inherit \\
+    --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
+    --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
+    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-120}" \\
+    --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start || \\
+    systemctl --user is-active --quiet "$IOS_BOOT_UNIT"
 }
 
 cmd=\${1:-}
@@ -320,7 +376,7 @@ case "$cmd" in
   start-bg)
     mkdir -p "$CACHE_ROOT"
     [[ ! -x "$ANDROID_SDK/emulator/emulator" ]] || nohup "$0" android start >"$CACHE_ROOT/android-boot.log" 2>&1 </dev/null &
-    [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || nohup "$0" iphone-duo start >"$CACHE_ROOT/ios-boot.log" 2>&1 </dev/null &
+    [[ ! -x "$AGENT_SIM_DIR/bin/agent-sim" ]] || ios_start_background
     ;;
   stop)
     android_stop

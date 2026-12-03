@@ -489,13 +489,14 @@ measure_devices() {
       fi
       if [[ -z $ios ]] && timeout 2 "$device" iphone-duo ready >/dev/null 2>&1; then
         ios=$((SECONDS - started))
-        echo "iPhone home screen ready (observed ${ios}s after shell probe started)"
+        echo "iPhone home, touch and app service ready (observed ${ios}s after shell probe started)"
       fi
       if ((SECONDS - started >= 120)); then
         cache="/var/tmp/disposabl-devices-$(id -u)"
         tail -60 "$cache"/*-boot.log 2>/dev/null || true
         grep -Ei "loading snapshot|snapshot.*(failed|loaded)|successfully loaded snapshot" "$cache/android/emulator.log" 2>/dev/null | tail -12 || true
-        journalctl --user --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
+        journalctl --user --unit disposabl-iphone-boot --unit disposabl-iphone-runtime \
+          --unit agent-sim-phone-disposabl-duo --no-pager -n 25 2>/dev/null || true
         exit 1
       fi
       if [[ -z $android || -z $ios ]]; then sleep 1; fi
@@ -508,7 +509,6 @@ measure_devices() {
     device_data="$3/x86sim/var/device-a64-disposabl-duo"
     test "$(cat "$device_data/model")" = "$1"
     [[ $(cat "$device_data/runtime") == *-"$2"-arm64 ]]
-    python3 -I -c '\''import socket, sys; s = socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1])'\'' "$device_data/data/simhid.sock"
     status=$("$device" iphone-duo aot-status)
     image=$(jq -er .image <<<"$status")
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
@@ -528,7 +528,7 @@ measure_devices() {
       if [[ "$frame" == *'Android package manager ready'* ]]; then
         echo "$phase Android ready in $((SECONDS - started))s from request"
       fi
-      if [[ "$frame" == *'iPhone home screen ready'* ]]; then
+      if [[ "$frame" == *'iPhone home, touch and app service ready'* ]]; then
         echo "$phase iPhone ready in $((SECONDS - started))s from request"
       fi
       if [[ "$frame" == *'BOAT_DEVICES_READY'* && ! -e "$local_work/$phase.ready" ]]; then
@@ -767,6 +767,7 @@ bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(d
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
+candidate_prefix=disposabl-devices-candidate-
 case "${1:-build}" in
   build|bake)
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
@@ -836,7 +837,7 @@ case "${1:-build}" in
     wait_setup "$builder"
     wait_stopped "$builder"
     snapshot_metadata "$builder" | jq -e '.holdsCreatorLogins == false' >/dev/null
-    candidate="$snapshot_name-candidate-${builder#bx_}"
+    candidate="$candidate_prefix${builder#bx_}"
     boat snapshot "$builder" "$candidate"
     if [[ ${1:-build} == bake ]]; then
       echo "Private benchmark snapshot: $candidate"
@@ -860,13 +861,13 @@ case "${1:-build}" in
     ;;
   train)
     source=${2:-}
-    [[ $# == 2 && "$source" == "$snapshot_name"-candidate-* ]] || {
-      echo "Usage: bash setup.sh train $snapshot_name-candidate-<id>" >&2
+    [[ $# == 2 && "$source" == "$candidate_prefix"* ]] || {
+      echo "Usage: bash setup.sh train ${candidate_prefix}<id>" >&2
       exit 2
     }
     git diff --quiet HEAD -- "$script_dir/setup.sh"
     train_restore_order "$source"
-    trained_name="$snapshot_name-candidate-${trained_box#bx_}"
+    trained_name="$candidate_prefix${trained_box#bx_}"
     boat snapshot "$trained_box" "$trained_name"
     echo "Private trained snapshot: $trained_name"
     ;;
