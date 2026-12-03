@@ -51,6 +51,9 @@ ios_env() {
   export AGENT_SIM_SERVICES="\${AGENT_SIM_SERVICES:-apps}"
   if [[ -f "$DEVICES_ROOT/iphone-headless" ]]; then
     export X86SIM_HID=0 AGENT_SIM_WATCH=0
+    # x86Sim 0.8.1 supports the prepared AOT image in apps as well as daemons.
+    # This also skips scanning bundle metadata while Boat restores the runtime.
+    if [[ "$X86SIM_VERSION" == 0.8.1 ]]; then export AGENT_SIM_JIT_LIVE=0; fi
   else
     export AGENT_SIM_WATCH="\${AGENT_SIM_WATCH:-1}"
   fi
@@ -64,11 +67,15 @@ ios_mount_squashfs() {
   local rt_name
   rt_name=$(cat "$DEVICES_ROOT/runtime-name.txt" 2>/dev/null || true)
   if [[ -n "$rt_name" && -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
-    local rr
+    local rr layers="$CACHE_ROOT/ios-runtime"
     rr=$(readlink -f "$X86SIM_XDG_DATA/x86sim/runtimes/$rt_name/RuntimeRoot")
     if ! mountpoint -q "$rr" 2>/dev/null; then
-      mkdir -p "$rr"
-      sudo -n mount -t squashfs -o loop,ro "$DEVICES_ROOT/runtime.sqsh" "$rr"
+      mkdir -p "$rr" "$layers/lower" "$layers/upper" "$layers/work"
+      if ! mountpoint -q "$layers/lower"; then
+        sudo -n mount -t squashfs -o loop,ro "$DEVICES_ROOT/runtime.sqsh" "$layers/lower"
+      fi
+      # x86Sim rebuilds LaunchAngels in RuntimeRoot on each boot.
+      sudo -n mount -t overlay overlay -o "lowerdir=$layers/lower,upperdir=$layers/upper,workdir=$layers/work" "$rr"
     fi
   fi
 }
