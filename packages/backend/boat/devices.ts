@@ -130,10 +130,19 @@ mount_scratch_overlay() {
 
 ios_stage_assets() {
   local stage="$CACHE_ROOT/ios-stage"
-  if [[ ! -d "$stage" ]]; then
+  if [[ ! -d "$stage" || -f "$stage/.pending" ]]; then
     (
-      local work runtime_pid seed_pid darling_pid device_pid failed=0
-      work=$(mktemp -d "$CACHE_ROOT/ios-stage.XXXXXX")
+      local work runtime_pid seed_pid darling_pid device_pid failed=0 bytes
+      mkdir -p "$stage" || exit 1
+      if [[ -d "$DEVICES_ROOT/runtime-parts" && -s "$DEVICES_ROOT/seed.sqsh" &&
+        -s "$DEVICES_ROOT/ios-device-seed.sqsh" ]] && ! mountpoint -q "$stage"; then
+        bytes=$(stat -c %s "$DEVICES_ROOT"/{seed,darling,ios-device-seed}.sqsh | awk '{sum += $1} END {printf "%.0f", sum}') || exit 1
+        if ((bytes < 2 * 1024 * 1024 * 1024)); then
+          sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$stage" || true
+        fi
+      fi
+      touch "$stage/.pending" || exit 1
+      work=$(mktemp -d "$stage/pending.XXXXXX") || exit 1
       trap 'rm -rf -- "$work"' EXIT
       if [[ -f "$DEVICES_ROOT/runtime.sqsh" ]]; then
         cp --reflink=auto -- "$DEVICES_ROOT/runtime.sqsh" "$work/runtime.sqsh" &
@@ -156,7 +165,8 @@ ios_stage_assets() {
       wait "$seed_pid" || failed=1
       wait "$darling_pid" || failed=1
       ((failed == 0)) || { echo "Could not stage the iOS runtime and caches." >&2; exit 1; }
-      mv -T -- "$work" "$stage"
+      mv -- "$work"/* "$stage/" || exit 1
+      rm -f -- "$stage/.pending"
     ) || return
   fi
   X86SIM_SEED="$stage/seed"
