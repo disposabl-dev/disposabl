@@ -7,6 +7,7 @@ fixtures=${2:?Specify the fixture directory}
 evidence=${3:?Specify the evidence directory}
 game=${4:-tennis}
 phase=${5:-Create}
+startup_budget=${6:-150}
 device="$HOME/.local/bin/disposabl-device"
 mkdir -p "$evidence"
 
@@ -179,7 +180,19 @@ android_tap() {
   android shell input tap "$x" "$y"
 }
 
-if [[ "$platform" == android ]]; then "$device" android status >/dev/null; fi
+case "$platform" in
+  android) ready=(android status) ;;
+  ios) ready=(iphone-duo ready) ;;
+  *) echo "Unknown mobile platform: $platform" >&2; exit 2 ;;
+esac
+deadline=$((SECONDS + startup_budget))
+until timeout 8 "$device" "${ready[@]}" >/dev/null 2>&1; do
+  if ((SECONDS >= deadline)); then
+    echo "$platform did not become ready for the app and game checks" >&2
+    exit 1
+  fi
+  sleep 1
+done
 if [[ "$phase" == Resume && -f /opt/disposabl-devices/ephemeral-device-state ]]; then
   assert_clean_device
 fi

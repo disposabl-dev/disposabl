@@ -798,12 +798,17 @@ verify_mobile_fixtures() {
   jobs=()
   for platform in android ios; do
     (
+      local app_elapsed
       boat exec --timeout 420 --stream --json "$sandbox" -- bash -c "$(cat "$script_dir/verify-mobile.sh")" \
-        boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" "$phase" \
+        boat-mobile "$platform" "$remote" "/tmp/disposabl-mobile-evidence/$phase" "$game" "$phase" "$startup_budget" \
         | tee "$local_work/$phase-$platform.jsonl" | while IFS= read -r frame; do
           printf '%s\n' "$frame"
           case "$frame" in
-            *BOAT_SMOKE_*_PAPERSTACK*) echo "$phase $platform app interaction verified in $((SECONDS - started))s from request" ;;
+            *BOAT_SMOKE_*_PAPERSTACK*)
+              app_elapsed=$((SECONDS - started))
+              printf '%s\n' "$app_elapsed" > "$local_work/$phase-$platform.app-ready"
+              echo "$phase $platform app interaction verified in ${app_elapsed}s from request"
+              ;;
             *BOAT_SMOKE_*_"$marker"*) echo "$phase $platform game interaction verified in $((SECONDS - started))s from request" ;;
           esac
         done || exit 1
@@ -812,7 +817,12 @@ verify_mobile_fixtures() {
         | ("BOAT_SMOKE_" + ($platform | ascii_upcase) + "_") as $prefix
         | any(.[]; .type == "exit" and .exitCode == 0)
           and all(["PAPERSTACK", $game][]; . as $app | $lines | index($prefix + $app) != null)
-      ' "$local_work/$phase-$platform.jsonl" >/dev/null
+      ' "$local_work/$phase-$platform.jsonl" >/dev/null || exit 1
+      read -r app_elapsed < "$local_work/$phase-$platform.app-ready" || exit 1
+      if ((app_elapsed >= startup_budget)); then
+        echo "$phase $platform app interaction exceeded the ${startup_budget}s startup deadline" >&2
+        exit 1
+      fi
     ) &
     jobs+=("$!")
   done
@@ -840,22 +850,8 @@ verify_resumed_workspace() {
   ((elapsed < startup_budget))
 }
 
-qualify() {
-  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started toolchain_probe
-  local -a env_args=(--no-env)
-  if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
-  started=$SECONDS
-  wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
-    --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
-  launch_qualification_devices Create "$started" "$local_work/check-create.sh"
-  verify_toolchain "$test_box" "$started" Create &
-  toolchain_probe=$!
-  measure_devices "$test_box" "$started" Create || create_status=$?
-  wait "$toolchain_probe" || create_status=1
-  if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Create "$fixtures" "$started" || create_status=1
-  fi
-
+verify_created_workspace() {
+  local started=$1 elapsed
   boat exec --timeout 180 --stream "$test_box" -- bash -c '
     set -eu
     directory="$HOME/disposabl-workspaces/boat-qualification"
@@ -876,13 +872,44 @@ qualify() {
     chmod +x "$HOME/.local/bin/boat-qualification-user-tool"
     cat /proc/sys/kernel/random/boot_id > .git/qualification-boot-id
     sha256sum app.txt settings.txt assets/untracked.bin > .git/qualification-files
+  ' || return
+  elapsed=$((SECONDS - started))
+  echo "Create workspace verified in ${elapsed}s from request"
+  ((elapsed < startup_budget))
+}
+
+qualify() {
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started workspace_probe toolchain_probe mobile_probe=
+  local -a env_args=(--no-env)
+  if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
+  started=$SECONDS
+  wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
+    --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
+  verify_created_workspace "$started" &
+  workspace_probe=$!
+  if ! launch_qualification_devices Create "$started" "$local_work/check-create.sh"; then
+    wait "$workspace_probe" || true
+    return 1
+  fi
+  verify_toolchain "$test_box" "$started" Create &
+  toolchain_probe=$!
+  if [[ -n "$fixtures" ]]; then
+    verify_mobile_fixtures "$test_box" Create "$fixtures" "$started" &
+    mobile_probe=$!
+  fi
+  measure_devices "$test_box" "$started" Create || create_status=$?
+  wait "$workspace_probe" || create_status=1
+  wait "$toolchain_probe" || create_status=1
+  if [[ -n "$mobile_probe" ]]; then wait "$mobile_probe" || create_status=1; fi
+
+  boat exec --timeout 30 --stream "$test_box" -- bash -c '
+    set -eu
     if [[ -f /opt/disposabl-devices/ephemeral-device-state ]]; then
       scratch="/var/tmp/disposabl-devices-$(id -u)"
       for layer in "$scratch/android/avd-layer" "$scratch/iphone-duo/device-layer"; do
         if [[ -d "$layer" ]]; then touch "$layer/.qualification-device-state"; fi
       done
     fi
-    echo "Created the workspace and device state used to verify cold resume"
   '
   stop_started=$SECONDS
   wait_stopped "$test_box"
@@ -893,7 +920,7 @@ qualify() {
 }
 
 qualify_released_resume() {
-  local environment=$1 fixtures=$2 retention_wait=${3:-605} retained_until started workspace_probe toolchain_probe resume_status=0
+  local environment=$1 fixtures=$2 retention_wait=${3:-605} retained_until started workspace_probe toolchain_probe mobile_probe= resume_status=0
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   # Boat may retain the VM for ten minutes after stop completes.
@@ -911,12 +938,14 @@ qualify_released_resume() {
   fi
   verify_toolchain "$test_box" "$started" Resume &
   toolchain_probe=$!
+  if [[ -n "$fixtures" ]]; then
+    verify_mobile_fixtures "$test_box" Resume "$fixtures" "$started" &
+    mobile_probe=$!
+  fi
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   wait "$workspace_probe" || resume_status=1
   wait "$toolchain_probe" || resume_status=1
-  if [[ -n "$fixtures" ]]; then
-    verify_mobile_fixtures "$test_box" Resume "$fixtures" "$started" || resume_status=1
-  fi
+  if [[ -n "$mobile_probe" ]]; then wait "$mobile_probe" || resume_status=1; fi
   ((resume_status == 0))
 }
 
