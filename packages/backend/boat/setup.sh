@@ -352,6 +352,29 @@ if [[ ${1:-} == prepare ]]; then
   exit 0
 fi
 
+if [[ ${1:-} == train-restore ]]; then
+  root=/opt/disposabl-devices
+  avd=$root/android/avd/disposabl_android.avd
+  sdk=$root/android/sdk
+  restore_files=(
+    "$avd/snapshots/default_boot/ram.bin"
+    "$sdk/system-images/$android_runtime/default/x86_64/system.img"
+    "$root/runtime.sqsh" "$root/darling.sqsh"
+    "$root"/x86sim-seed/jc-"$runtime_build"/*.aot
+  )
+  for path in "${restore_files[@]}"; do test -s "$path"; done
+
+  # Boat learns which files are opened first while a snapshot is restoring.
+  # Request the boot payloads concurrently and leave the device state untouched.
+  restore_jobs=()
+  for path in "${restore_files[@]}"; do
+    head -c 1 -- "$path" >/dev/null &
+    restore_jobs+=("$!")
+  done
+  for job in "${restore_jobs[@]}"; do wait "$job"; done
+  exit 0
+fi
+
 snapshot_metadata() {
   local source
   source=$(boat info "$1" --json)
@@ -643,8 +666,41 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}"
     ;;
+  train)
+    source=${2:-}
+    [[ $# == 2 && "$source" == "$snapshot_name"-candidate-* ]] || {
+      echo "Usage: bash setup.sh train $snapshot_name-candidate-<id>" >&2
+      exit 2
+    }
+    git diff --quiet HEAD -- "$script_dir/setup.sh"
+    {
+      printf '#!/usr/bin/env bash\n'
+      printf 'if [[ $# == 0 ]]; then set -- train-restore; fi\n'
+      tail -n +2 "$script_dir/setup.sh"
+    } > "$local_work/train.sh"
+    echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
+    boat new --type large --no-env --ttl 900 --name disposabl-devices-restore-training \
+      --from "$source" --setup-file "$local_work/train.sh" --json | tee "$local_work/qualification.jsonl"
+    test_box=$(ready_id "$local_work/qualification.jsonl")
+    deadline=$((SECONDS + 600))
+    while ((SECONDS < deadline)); do
+      status=$(boat info "$test_box" --json)
+      if jq -e '.sandbox.setupStatus == "failed"' <<<"$status" >/dev/null; then
+        jq -r '.sandbox.setupError' <<<"$status" >&2
+        exit 1
+      fi
+      if jq -e '.sandbox | .setupStatus == "done" and .hydrated == true' <<<"$status" >/dev/null; then
+        boat exec "$test_box" -- bash -c 'test -s "$HOME/.ascii/playbook.json"'
+        echo "Restore training recorded for $source"
+        exit 0
+      fi
+      sleep 3
+    done
+    echo "Restore training did not finish for $source" >&2
+    exit 1
+    ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment]]]" >&2
+    echo "Usage: bash setup.sh [build | bake | verify [snapshot [environment]] | train candidate]" >&2
     exit 2
     ;;
 esac
