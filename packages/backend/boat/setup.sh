@@ -617,6 +617,11 @@ measure_devices() {
     image=$(jq -er .image <<<"$status")
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
     jq -e ".image_present and (.translator_mismatch == null)" <<<"$status" >/dev/null
+    springboard_aot=0
+    for pid in $(pgrep -x SpringBoard); do
+      if grep -Fq -- "/$image" "/proc/$pid/maps" 2>/dev/null; then springboard_aot=1; break; fi
+    done
+    test "$springboard_aot" = 1
     scratch="/var/tmp/disposabl-devices-$(id -u)"
     if grep -Fqx "ios-runtime-layout=nbd-parts-32m" "$root/versions.txt"; then
       test -s "$root/runtime-parts.sha256"
@@ -742,19 +747,23 @@ verify_resumed_workspace() {
     test "$(cat .git/qualification-boot-id)" != "$(cat /proc/sys/kernel/random/boot_id)"
     echo "Workspace files, Git history, index and user-installed tool survived a cold resume"
   ' || return
-  echo "Resume workspace verified in $((SECONDS - started))s from request"
+  local elapsed=$((SECONDS - started))
+  echo "Resume workspace verified in ${elapsed}s from request"
+  ((elapsed < startup_budget))
 }
 
 qualify() {
-  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until workspace_probe
+  local source=$1 environment=${2:-} fixtures=${3:-} started create_status=0 resume_status=0 stop_started retained_until workspace_probe toolchain_probe
   local -a env_args=(--no-env)
   if [[ -n "$environment" ]]; then env_args=(--environment "$environment"); fi
   started=$SECONDS
   wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
     --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
   launch_qualification_devices Create "$started" "$local_work/check-create.sh"
+  verify_toolchain "$test_box" "$started" Create &
+  toolchain_probe=$!
   measure_devices "$test_box" "$started" Create || create_status=$?
-  verify_toolchain "$test_box" || create_status=1
+  wait "$toolchain_probe" || create_status=1
   if [[ -n "$fixtures" ]]; then
     verify_mobile_fixtures "$test_box" Create "$fixtures" || create_status=1
   fi
@@ -801,9 +810,11 @@ qualify() {
     wait "$workspace_probe" || true
     return 1
   fi
+  verify_toolchain "$test_box" "$started" Resume &
+  toolchain_probe=$!
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   wait "$workspace_probe" || resume_status=1
-  verify_toolchain "$test_box" || resume_status=1
+  wait "$toolchain_probe" || resume_status=1
   if [[ -n "$fixtures" ]]; then
     verify_mobile_fixtures "$test_box" Resume "$fixtures" || resume_status=1
   fi
@@ -818,7 +829,8 @@ qualify() {
 }
 
 verify_toolchain() {
-  boat exec --stream "$1" -- bash -c '
+  local id=$1 started=$2 phase=$3 elapsed
+  boat exec --stream "$id" -- bash -c '
     set -eu
     export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
     exact --help >/dev/null
@@ -835,7 +847,10 @@ verify_toolchain() {
     adb version
     xtool --version
     echo "Exact and its build tools are ready"
-  ' toolchain-qualification "${exact_ref:-}"
+  ' toolchain-qualification "${EXACT_REF:-}" || return
+  elapsed=$((SECONDS - started))
+  echo "$phase Exact toolchain verified in ${elapsed}s from request"
+  ((elapsed < startup_budget))
 }
 
 require_private_snapshot_name() {
@@ -1010,7 +1025,7 @@ case "${1:-build}" in
     boat snapshot "$trained_box" "$candidate"
     for pass in 1 2; do
       echo "Snapshot qualification pair $pass of 2"
-      bash "$script_dir/setup.sh" verify "$candidate" "$runtime_environment" "$fixtures"
+      EXACT_REF="$exact_ref" bash "$script_dir/setup.sh" verify "$candidate" "$runtime_environment" "$fixtures"
     done
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     jq -e --arg ref "$exact_ref" --arg prefix "$exact_prefix" '.ref == $ref and .prefix == $prefix' <<<"$common_pointer" >/dev/null || {
