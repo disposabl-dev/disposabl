@@ -46,3 +46,17 @@ until "$device" android status >/dev/null 2>&1 && timeout 4 "$device" iphone-duo
   sleep 1
 done
 "$device" stop
+
+# Launch Services stores absolute paths. The seed installed by the original
+# builder predates the scratch mount, so it makes lsd index the runtime again.
+scratch="/var/tmp/disposabl-devices-$(id -u)"
+registry="$scratch/iphone-duo/device/data/var/db/lsd"
+runtime="/Volumes/SystemRoot$scratch/ios-runtime/iOS.simruntime/Contents/Resources/RuntimeRoot"
+shopt -s nullglob
+stores=("$registry"/{,SystemDataOnly-}com.apple.LaunchServices-*-v2.csstore)
+(( ${#stores[@]} == 2 ))
+for store in "${stores[@]}"; do grep -aFq -- "$runtime" "$store"; done
+seed=$(mktemp "$root/ios-launch-services-seed.XXXXXX")
+trap 'rm -f -- "$seed"' EXIT
+tar --zstd -cf "$seed" -C "$registry" "${stores[0]##*/}" "${stores[1]##*/}"
+mv -f -- "$seed" "$root/ios-launch-services-seed.tar.zst"

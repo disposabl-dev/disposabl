@@ -644,6 +644,9 @@ measure_devices() {
       if [[ -s "$root/ios-device-seed.sqsh" ]]; then
         test "$(findmnt -nr -o FSTYPE -M "$scratch/iphone-duo/device-layer/lower")" = squashfs
       fi
+      if [[ -s "$root/ios-launch-services-seed.tar.zst" ]]; then
+        test -f "$scratch/iphone-duo/launch-services-seeded"
+      fi
       test ! -e "$scratch/android/avd/.qualification-device-state"
       test ! -e "$device_data/data/.qualification-device-state"
       if grep -Fqx 'ios-runtime-state=ephemeral' "$root/versions.txt"; then

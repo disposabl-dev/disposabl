@@ -450,6 +450,11 @@ ios_start() {
     fi
     if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
       ios_mount_device "$state" || exit 1
+      local registry_seed="$DEVICES_ROOT/ios-launch-services-seed.tar.zst"
+      if [[ -s "$registry_seed" && ! -f "$state/launch-services-seeded" ]]; then
+        tar --zstd -xf "$registry_seed" -C "$state/device/data/var/db/lsd" || exit 1
+        touch "$state/launch-services-seeded"
+      fi
     fi
     printf 'iPhone runtime and device storage mounted in %ss\\n' "$((SECONDS - started))"
     ios_seed_caches
