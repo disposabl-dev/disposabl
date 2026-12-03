@@ -184,6 +184,20 @@ pack_phone_seed() {
   sudo -n rm -rf -- "$source"
 }
 
+split_existing_runtime() {
+  local root=/opt/disposabl-devices parts stage
+  grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" || return 0
+  parts="$root/runtime-parts"
+  stage=$(mktemp -d "$root/runtime-parts.XXXXXX")
+  cat "$parts"/part-* | split -b 8M -d -a 4 - "$stage/part-"
+  test "$(cat "$stage"/part-* | sha256sum | cut -d' ' -f1)" = "$(cat "$root/runtime-parts.sha256")"
+  mv -T -- "$parts" "$root/runtime-parts.32m"
+  mv -T -- "$stage" "$parts"
+  install_runtime_reader "$root/runtime-parts.py"
+  sed -i 's/^ios-runtime-layout=nbd-parts-32m$/ios-runtime-layout=nbd-parts-8m/' "$root/versions.txt"
+  rm -rf -- "$root/runtime-parts.32m"
+}
+
 pack_device_state() {
   local root=/opt/disposabl-devices scratch="/var/tmp/disposabl-devices-$(id -u)"
   local runtime="$ios_data/x86sim/runtimes/$(<"$root/runtime-name.txt")"
@@ -266,7 +280,7 @@ pack() {
   (
     cd /opt/disposabl-devices
     mkdir runtime-parts
-    split -b 32M -d -a 4 runtime.sqsh runtime-parts/part-
+    split -b 8M -d -a 4 runtime.sqsh runtime-parts/part-
     sha256sum runtime.sqsh | cut -d' ' -f1 > runtime-parts.sha256
     test "$(cat runtime-parts/part-* | sha256sum | cut -d' ' -f1)" = "$(cat runtime-parts.sha256)"
     install_runtime_reader "$PWD/runtime-parts.py"
@@ -287,7 +301,7 @@ pack() {
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT" "recipe-sha256=$DISPOSABL_RECIPE_SHA256"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-8m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT" "recipe-sha256=$DISPOSABL_RECIPE_SHA256"
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
@@ -460,6 +474,7 @@ if [[ ${1:-} == pack-device-state ]]; then
   if ! grep -Fxq 'hw.ramSize=2048' "$config" || ! grep -Fxq 'hw.cpu.ncore=2' "$config"; then
     bake_android_quick_boot
   fi
+  split_existing_runtime
   pack_device_state
   exit 0
 fi
@@ -633,7 +648,7 @@ measure_devices() {
     [[ "$image" =~ ^[a-zA-Z0-9_.-]+\.aot$ ]]
     jq -e ".image_present and (.translator_mismatch == null)" <<<"$status" >/dev/null
     scratch="/var/tmp/disposabl-devices-$(id -u)"
-    if grep -Fqx "ios-runtime-layout=nbd-parts-32m" "$root/versions.txt"; then
+    if grep -Eqx "ios-runtime-layout=nbd-parts-(8|32)m" "$root/versions.txt"; then
       test -s "$root/runtime-parts.sha256"
       test "$(findmnt -nr -o SOURCE,FSTYPE -M "$scratch/ios-runtime/lower")" = "/dev/nbd0 squashfs"
     fi
@@ -929,6 +944,13 @@ bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(de
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
 snapshot_name=$(bun -e 'import { DEFAULT_DEVICE_SNAPSHOT } from "./devices.ts"; console.log(DEFAULT_DEVICE_SNAPSHOT)')
 candidate_prefix=disposabl-devices-candidate-
+
+write_runtime_reader_installer() {
+  printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+  cat "$script_dir/runtime-parts.py"
+  printf '\nDISPOSABL_RUNTIME_READER\n}\n'
+}
+
 case "${1:-build}" in
   build|bake)
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
@@ -965,9 +987,7 @@ case "${1:-build}" in
       printf 'prepare_exact() {\n(\n'
       bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl, process.argv[1]))' "$exact_prefix"
       printf ')\n}\n'
-      printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
-      cat "$script_dir/runtime-parts.py"
-      printf '\nDISPOSABL_RUNTIME_READER\n}\n'
+      write_runtime_reader_installer
       printf 'if [[ $# == 0 ]]; then set -- prepare; fi\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/prepare.sh"
@@ -1032,6 +1052,7 @@ case "${1:-build}" in
     {
       printf '#!/usr/bin/env bash\n'
       printf 'DISPOSABL_RECIPE_COMMIT=%q\nDISPOSABL_RECIPE_SHA256=%q\n' "$recipe_commit" "$recipe_sha"
+      write_runtime_reader_installer
       printf 'exec >/tmp/disposabl-setup.log 2>&1\nset -- pack-device-state\n'
       tail -n +2 "$script_dir/setup.sh"
     } > "$local_work/pack-state.sh"

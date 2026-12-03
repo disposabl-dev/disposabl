@@ -12,7 +12,7 @@ if [[ -e "$marker" || -e "$v2_marker" || -e "$legacy_marker" ]]; then
   [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
   if [[ -e "$marker" || -e "$v2_marker" ]]; then
     grep -Fqx 'ios-input=touch' "$root/versions.txt" &&
-      grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt" &&
+      grep -Eqx 'ios-runtime-layout=nbd-parts-(8|32)m' "$root/versions.txt" &&
       [[ -f "$root/android/quick-boot" ]] || exit ${deviceImageMissingExit}
   fi
   if [[ -e "$marker" ]]; then
@@ -23,7 +23,7 @@ if [[ -e "$marker" || -e "$v2_marker" || -e "$legacy_marker" ]]; then
         $(readlink "$root/ios/x86sim/var/device-a64-disposabl-duo") == "$scratch/iphone-duo/device" &&
         $(readlink "$root/agent-sim-home/installs") == "$scratch/iphone-duo/installs" ]] || exit ${deviceImageMissingExit}
   fi
-  if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
+  if grep -Eqx 'ios-runtime-layout=nbd-parts-(8|32)m' "$root/versions.txt"; then
     [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" &&
       -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
   fi
