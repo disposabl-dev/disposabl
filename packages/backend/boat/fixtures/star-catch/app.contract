@@ -1,0 +1,18 @@
+routes nav
+  tab home "/"
+
+component Game
+  state score = 0
+  action catchStar
+    score = score + 1
+  action restart
+    score = 0
+  view
+    main width="100%" height="100%" display="flex" flex-direction="column" align-items="center" justify-content="center" background-color="#081428" color="#ffffff" padding=20 gap=14
+      text "STAR CATCH" font-size=30 font-weight=700
+      text `Stars collected: ${score}` testId="score" font-size=20
+      canvas surface=sky(score) width=300 height=360 testId="sky"
+      button press=catchStar testId="catch" padding=16 background-color="#f6bf4f" border-radius=12
+        text "CATCH A STAR" color="#081428" font-size=18 font-weight=700
+      button press=restart testId="restart" padding=12
+        text "Start over" color="#a5c6e9" font-size=16
