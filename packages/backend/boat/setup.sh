@@ -737,10 +737,9 @@ case "${1:-build}" in
     runtime_environment=${BOAT_AGENT_ENVIRONMENT:-disposabl-exact-production}
     fixtures=${BOAT_MOBILE_FIXTURES:-}
     if [[ ${1:-build} == build ]]; then
-      if [[ "$fixtures" != /* ]] || [[ ! -s "$fixtures/paperstack.apk" || ! -s "$fixtures/Paperstack.app.tar.gz" ]] ||
-        { [[ ! -s "$fixtures/star-catch.apk" || ! -s "$fixtures/StarCatch.app.tar.gz" ]] &&
-          [[ ! -s "$fixtures/tennis.apk" || ! -s "$fixtures/Tennis.app.tar.gz" ]]; }; then
-        echo "BOAT_MOBILE_FIXTURES must point to the Android and iPhone app and game fixtures before publication." >&2
+      if [[ "$fixtures" != /* || ! -s "$fixtures/paperstack.apk" || ! -s "$fixtures/Paperstack.app.tar.gz" ||
+        ! -s "$fixtures/star-catch.apk" || ! -s "$fixtures/StarCatch.app.tar.gz" ]]; then
+        echo "BOAT_MOBILE_FIXTURES must point to the Android and iPhone Paperstack and Star Catch fixtures before publication." >&2
         exit 1
       fi
     fi

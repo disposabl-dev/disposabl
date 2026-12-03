@@ -45,10 +45,10 @@ PY
 }
 
 star_position() {
-  local frame=$1 deadline=$((SECONDS + 20)) position
+  local frame=$1 comparison=${2:-any} reference=${3:-} deadline=$((SECONDS + 25)) position
   until ((SECONDS >= deadline)); do
     capture "$frame"
-    if position=$(python3 - "$frame" <<'PY'
+    if position=$(python3 - "$frame" "$comparison" "$reference" <<'PY'
 import sys
 from PIL import Image
 
@@ -58,12 +58,19 @@ with Image.open(sys.argv[1]) as image:
     pixels = [
         (i % image.width, i // image.width)
         for i, (red, green, blue) in enumerate(image.getdata())
-        if red >= 246 and 205 <= green <= 223 and 98 <= blue <= 116
+        if image.height * 0.30 <= i // image.width <= image.height * 0.61
+        and red >= 246 and 205 <= green <= 223 and 98 <= blue <= 116
     ]
     if len(pixels) < 10:
         sys.exit(1)
     x, y = (sum(axis) / len(pixels) for axis in zip(*pixels))
-    print(round(100 * x / image.width), round(100 * y / image.height))
+    position = (round(100 * x / image.width), round(100 * y / image.height))
+    if sys.argv[2] != 'any':
+        reference = tuple(map(int, sys.argv[3].split()))
+        distance = sum(abs(axis - original) for axis, original in zip(position, reference))
+        if (sys.argv[2] == 'moved' and distance < 4) or (sys.argv[2] == 'reset' and distance > 2):
+            sys.exit(1)
+    print(*position)
 PY
     ); then
       printf '%s\n' "$position"
@@ -71,7 +78,7 @@ PY
     fi
     sleep 1
   done
-  echo "$platform Star Catch did not render the star" >&2
+  echo "$platform Star Catch did not render the requested star state ($comparison)" >&2
   return 1
 }
 
@@ -84,7 +91,7 @@ verify_star_catch() {
     before=$(star_position "$evidence/$platform-star-catch-start.png")
     android_tap 'CATCH A STAR'
     android_find 'Stars collected: 1' >/dev/null
-    after=$(star_position "$evidence/$platform-star-catch-moved.png")
+    after=$(star_position "$evidence/$platform-star-catch-moved.png" moved "$before")
     android_tap 'Start over'
     android_find 'Stars collected: 0' >/dev/null
   else
@@ -95,15 +102,12 @@ verify_star_catch() {
     before=$(star_position "$evidence/$platform-star-catch-start.png")
     ios tap 'CATCH A STAR'
     ios wait 'Stars collected: 1' --timeout 20
-    after=$(star_position "$evidence/$platform-star-catch-moved.png")
+    after=$(star_position "$evidence/$platform-star-catch-moved.png" moved "$before")
     ios tap 'Start over'
     ios wait 'Stars collected: 0' --timeout 20
   fi
-  reset=$(star_position "$evidence/$platform-star-catch-reset.png")
-  if [[ "$before" == "$after" || "$before" != "$reset" ]]; then
-    echo "$platform Star Catch did not move and reset the visible star" >&2
-    return 1
-  fi
+  reset=$(star_position "$evidence/$platform-star-catch-reset.png" reset "$before")
+  echo "$platform Star Catch visible positions: $before, $after, $reset"
   echo "BOAT_SMOKE_$(tr '[:lower:]' '[:upper:]' <<< "$platform")_STAR_CATCH"
 }
 

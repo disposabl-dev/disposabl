@@ -8,6 +8,9 @@ ${fresh ? 'mkdir -p "$HOME/.local/share"\ntouch "$marker"' : ''}
 if [[ -e "$marker" ]]; then
   root=/opt/disposabl-devices
   [[ -s "$root/versions.txt" && -x "$root/android/sdk/emulator/emulator" && -x "$root/agent-sim/bin/agent-sim" ]] || exit ${deviceImageMissingExit}
+  if grep -Fqx 'ios-runtime-layout=nbd-parts-32m' "$root/versions.txt"; then
+    [[ -s "$root/runtime-parts/part-0000" && -s "$root/runtime-parts.py" && -s "$root/runtime-parts.sha256" ]] || exit ${deviceImageMissingExit}
+  fi
 fi
 `;
 }
@@ -102,19 +105,29 @@ ios_stage_assets() {
 
 ios_mount_runtime_parts() {
   local layers=$1 socket="$1/parts.sock" block=/dev/nbd0
+  local owner_file="$layers/nbd-client.pid" connected server_pid server_ready=0
   sudo -n modprobe nbd nbds_max=4 max_part=0 || return
   chmod 700 "$layers" || return
-  if [[ -S "$socket" && -s "$layers/nbdkit.pid" ]] &&
-    kill -0 "$(<"$layers/nbdkit.pid")" 2>/dev/null; then
-    if [[ -n $(cat /sys/block/nbd0/pid 2>/dev/null || true) ]]; then
-      sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
-      return
+  if [[ -S "$socket" && -s "$layers/nbdkit.pid" ]]; then
+    server_pid=$(<"$layers/nbdkit.pid")
+    if [[ "$server_pid" =~ ^[0-9]+$ ]] && grep -zFqx -- "$socket" "/proc/$server_pid/cmdline" 2>/dev/null; then
+      server_ready=1
     fi
-  else
-    if [[ -n $(cat /sys/block/nbd0/pid 2>/dev/null || true) ]]; then
+  fi
+  connected=$(cat /sys/block/nbd0/pid 2>/dev/null || true)
+  if [[ -n "$connected" ]]; then
+    if [[ ! -r "$owner_file" || $(<"$owner_file") != "$connected" ]]; then
       echo "The iPhone runtime block device is already in use." >&2
       return 1
     fi
+    if ((server_ready)); then
+      sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
+      return
+    fi
+    sudo -n nbd-client -d "$block" || return
+    rm -f "$owner_file"
+  fi
+  if ((!server_ready)); then
     rm -f "$socket"
     nohup nbdkit -f -r -U "$socket" python "$DEVICES_ROOT/runtime-parts.py" \\
       dir="$DEVICES_ROOT/runtime-parts" >"$layers/nbdkit.log" 2>&1 </dev/null 9>&- &
@@ -126,6 +139,7 @@ ios_mount_runtime_parts() {
     sleep 0.1
   done
   sudo -n nbd-client -unix "$socket" "$block" -timeout 90 || return
+  cat /sys/block/nbd0/pid > "$owner_file" || return
   sudo -n mount -t squashfs -o ro "$block" "$layers/lower"
 }
 
