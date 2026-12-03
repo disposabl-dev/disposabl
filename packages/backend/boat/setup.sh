@@ -1005,7 +1005,10 @@ case "${1:-build}" in
     fi
     train_restore_order "$candidate"
     boat snapshot "$trained_box" "$candidate"
-    qualify "$candidate" "$runtime_environment" "$fixtures"
+    for pass in 1 2; do
+      echo "Snapshot qualification pair $pass of 2"
+      bash "$script_dir/setup.sh" verify "$candidate" "$runtime_environment" "$fixtures"
+    done
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     jq -e --arg ref "$exact_ref" --arg prefix "$exact_prefix" '.ref == $ref and .prefix == $prefix' <<<"$common_pointer" >/dev/null || {
       echo "Published Exact kit changed during Boat qualification" >&2

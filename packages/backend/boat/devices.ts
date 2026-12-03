@@ -476,7 +476,9 @@ submit_device_boot() (
   exec 8>"$CACHE_ROOT/$unit.submit.lock"
   flock 8
   # The launch request can exit while snapshot files are still staging.
-  if systemctl --user is-active --quiet "$unit"; then return 0; fi
+  case "$(systemctl --user show "$unit" -p ActiveState --value)" in
+    active|activating) return 0 ;;
+  esac
   systemd-run --user --quiet --collect --unit "$unit" --service-type exec \\
     --property "StandardOutput=append:$log" --property StandardError=inherit "$@" 8>&-
 )
