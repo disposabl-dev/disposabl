@@ -851,6 +851,9 @@ train_restore_order() {
   local source=$1 deadline status
   {
     printf '#!/usr/bin/env bash\n'
+    printf 'validate_training_image() (\n'
+    cat "$local_work/check-create.sh"
+    printf '\n)\n'
     printf 'install_restore_launcher() (\n'
     tail -n +2 "$local_work/start.sh"
     printf '\n)\n'
@@ -915,6 +918,12 @@ trap cleanup EXIT
 
 script_dir=$(cd "$(dirname "$0")" && pwd)
 cd "$script_dir"
+require_committed_recipe() {
+  if ! git diff --quiet HEAD -- "$script_dir" || [[ -n $(git ls-files --others --exclude-standard "$script_dir") ]]; then
+    echo "Commit the Boat recipe and fixtures before building a snapshot." >&2
+    return 1
+  fi
+}
 build_environment=disposabl-snapshot-build
 bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
@@ -932,11 +941,8 @@ case "${1:-build}" in
         exit 1
       fi
     fi
+    require_committed_recipe
     recipe_commit=$(git rev-parse HEAD)
-    if ! git diff --quiet HEAD -- "$script_dir" || [[ -n $(git ls-files --others --exclude-standard "$script_dir") ]]; then
-      echo "Commit the Boat recipe and fixtures before building a snapshot." >&2
-      exit 1
-    fi
     r2_base=$(bun -e 'import { defaultR2BaseUrl } from "./exact.ts"; console.log(defaultR2BaseUrl)')
     common_pointer=$(curl -fsSL --retry 3 --max-time 10 "$r2_base/current/common.json")
     exact_ref=$(jq -er '.ref | select(test("^[a-f0-9]{40}$"))' <<<"$common_pointer")
@@ -1018,7 +1024,7 @@ case "${1:-build}" in
       echo "Usage: bash setup.sh bake-device-state ${candidate_prefix}<id>" >&2
       exit 2
     }
-    git diff --quiet HEAD -- "$script_dir/setup.sh"
+    require_committed_recipe
     recipe_commit=$(git rev-parse HEAD)
     recipe_sha=$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')
     {
@@ -1057,7 +1063,7 @@ case "${1:-build}" in
       echo "Usage: bash setup.sh train ${candidate_prefix}<id>" >&2
       exit 2
     }
-    git diff --quiet HEAD -- "$script_dir/setup.sh"
+    require_committed_recipe
     train_restore_order "$source"
     trained_name="$candidate_prefix${trained_box#bx_}"
     boat snapshot "$trained_box" "$trained_name"

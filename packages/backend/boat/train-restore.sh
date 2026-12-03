@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+validate_training_image
 root=/opt/disposabl-devices
 avd=$root/android/avd/disposabl_android.avd
 sdk=$root/android/sdk
