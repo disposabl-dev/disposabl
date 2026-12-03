@@ -225,6 +225,18 @@ pack_toolchain() {
   if [[ -d "$root/runtime-parts" ]]; then install_runtime_reader "$root/runtime-parts.py"; fi
 }
 
+prepare_boat_bake_tools() (
+  local kit="$HOME/.local/share/disposabl-exact-kit"
+  # The Exact producers embed the SDK and Hermes paths used to compile them.
+  # Bake them once at the paths they will use in a restored Boat sandbox.
+  . "$HOME/.local/share/exact-r2-kit/env.sh"
+  cd "$kit/sdk"
+  export CARGO_TARGET_DIR="$work/exact-host-tools" CARGO_BUILD_BUILD_DIR="$work/exact-host-tools"
+  unset EXACT_REPACK_NO_RUST
+  cargo build --locked --release -p exact-bake -p exact-js-bake --bins
+  install -m 0755 "$CARGO_TARGET_DIR/release/"{exact-bake,exact-js-bake} "$kit/tools/"
+)
+
 pack_android_quick_boot_memory() (
   local snapshot=/opt/disposabl-devices/android/avd/disposabl_android.avd/snapshots/default_boot
   local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" staged bytes
@@ -494,6 +506,8 @@ INI
   prepare_exact
   test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
   test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+  echo "==> Building Exact host tools for the Boat SDK paths"
+  prepare_boat_bake_tools
   "$HOME/.local/bin/exact" --help >/dev/null
 
   prepare_ios
