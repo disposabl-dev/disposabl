@@ -483,6 +483,16 @@ wait_for_device_shell() {
   return 1
 }
 
+launch_qualification_devices() {
+  local phase=$1 started=$2 check=$3
+  local log="$local_work/$phase-launch.jsonl"
+  if ! boat exec --stream --json "$test_box" -- bash -c "$(cat "$check" "$local_work/start.sh")" >"$log" 2>&1; then
+    cat "$log" >&2
+    return 1
+  fi
+  echo "$phase device launcher confirmed in $((SECONDS - started))s from request"
+}
+
 measure_devices() {
   local id=$1 started=$2 phase=$3 ready
   if ! boat exec --timeout 150 --stream --json "$id" -- bash -c '
@@ -616,8 +626,7 @@ qualify() {
   started=$SECONDS
   wait_for_device_shell Create "$started" boat new --type large "${env_args[@]}" --ttl 1800 \
     --name disposabl-devices-qualification --from "$source" --setup-file "$local_work/start.sh" --json
-  boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-create.sh" "$local_work/start.sh")" >/dev/null
-  echo "Create device launcher confirmed in $((SECONDS - started))s from request"
+  launch_qualification_devices Create "$started" "$local_work/check-create.sh"
   measure_devices "$test_box" "$started" Create || create_status=$?
   verify_toolchain "$test_box" || create_status=1
   if [[ -n "$fixtures" ]]; then
@@ -652,9 +661,8 @@ qualify() {
   while ((SECONDS < retained_until)); do sleep 5; done
 
   started=$SECONDS
-  wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --json
-  boat exec --stream "$test_box" -- bash -c "$(cat "$local_work/check-resume.sh" "$local_work/start.sh")" >/dev/null
-  echo "Resume device launcher confirmed in $((SECONDS - started))s from request"
+  wait_for_device_shell Resume "$started" boat resume "$test_box" "${env_args[@]}" --type large --ttl 1800 --no-wait --json
+  launch_qualification_devices Resume "$started" "$local_work/check-resume.sh"
   measure_devices "$test_box" "$started" Resume || resume_status=$?
   verify_toolchain "$test_box" || resume_status=1
   if [[ -n "$fixtures" ]]; then
