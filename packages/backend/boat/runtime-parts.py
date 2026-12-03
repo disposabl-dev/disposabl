@@ -6,23 +6,22 @@ from pathlib import Path
 import nbdkit
 
 API_VERSION = 2
+PART_SIZE = 32 * 1024 * 1024
 parts = []
-part_size = 0
 image_size = 0
 
 
 def config(key, value):
-    global parts, part_size, image_size
+    global parts, image_size
     if key != "dir":
         raise RuntimeError("expected a runtime parts directory")
     parts = sorted(Path(value).glob("part-[0-9][0-9][0-9][0-9]"))
     sizes = [part.stat().st_size for part in parts]
-    part_size = sizes[0] if sizes else 0
     if (
-        part_size not in (8 * 1024 * 1024, 32 * 1024 * 1024)
+        not sizes
         or any(part.name != f"part-{index:04}" for index, part in enumerate(parts))
-        or any(size != part_size for size in sizes[:-1])
-        or not 0 < sizes[-1] <= part_size
+        or any(size != PART_SIZE for size in sizes[:-1])
+        or not 0 < sizes[-1] <= PART_SIZE
     ):
         raise RuntimeError("incomplete iOS runtime parts")
     image_size = sum(sizes)
@@ -43,8 +42,8 @@ def get_size(handle):
 def pread(handle, buffer, offset, flags):
     filled = 0
     while filled < len(buffer):
-        index, part_offset = divmod(offset + filled, part_size)
-        count = min(len(buffer) - filled, part_size - part_offset)
+        index, part_offset = divmod(offset + filled, PART_SIZE)
+        count = min(len(buffer) - filled, PART_SIZE - part_offset)
         descriptor = os.open(parts[index], os.O_RDONLY)
         try:
             data = os.pread(descriptor, count, part_offset)
