@@ -1,8 +1,7 @@
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
-import type { Doc, Id } from "../_generated/dataModel";
-import { env, internalAction, internalMutation, internalQuery } from "../_generated/server";
-import { boat } from "../agent/actions/boat";
+import type { Doc } from "../_generated/dataModel";
+import { env, internalAction, internalMutation, internalQuery, type ActionCtx } from "../_generated/server";
 
 const deviceSnapshot = "disposabl-dev-environment-devices";
 const buildSnapshot = "disposabl-dev-environment";
@@ -232,19 +231,115 @@ export const advance = internalAction({
   },
 });
 
+const startDevicesCommand = 'exec "$HOME/.local/bin/disposabl-device" start-bg';
+const sandboxKind = v.union(v.literal("workspace"), v.literal("devices"));
+type SandboxPair = Doc<"boatSandboxPairs">;
+
+export const reservePair = internalMutation({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }): Promise<SandboxPair> => {
+    const existing = await ctx.db.query("boatSandboxPairs").withIndex("by_user", q => q.eq("userId", userId)).unique();
+    if (existing) return existing;
+    const id = await ctx.db.insert("boatSandboxPairs", {
+      userId,
+      workspace: { generation: 0 },
+      devices: { generation: 0 },
+    });
+    return (await ctx.db.get("boatSandboxPairs", id))!;
+  },
+});
+
+export const setPairSandbox = internalMutation({
+  args: {
+    id: v.id("boatSandboxPairs"), kind: sandboxKind, generation: v.number(),
+    sandboxId: v.optional(v.string()),
+  },
+  handler: async (ctx, { id, kind, generation, sandboxId }): Promise<SandboxPair["workspace"]> => {
+    const pair = await ctx.db.get("boatSandboxPairs", id);
+    if (!pair) throw new Error("The Boat workspace pair no longer exists.");
+    const current = pair[kind];
+    if (current.generation !== generation) return current;
+    const next = sandboxId ? { generation, sandboxId } : { generation: generation + 1 };
+    await ctx.db.patch("boatSandboxPairs", id, { [kind]: next });
+    return next;
+  },
+});
+
+async function existingSandbox(id: string): Promise<Sandbox | null> {
+  try {
+    return await fetchSandbox(id);
+  } catch (error) {
+    if (error instanceof BoatRequestError && error.statusCode === 404) return null;
+    throw error;
+  }
+}
+
+async function provisionSandbox(
+  ctx: ActionCtx,
+  pair: SandboxPair,
+  kind: typeof sandboxKind.type,
+): Promise<Sandbox> {
+  const isDevices = kind === "devices";
+  const options = { type: isDevices ? "large" : "default", noEnv: true, ttlSeconds: 1800 };
+  let slot = pair[kind];
+  if (slot.sandboxId) {
+    const current = await existingSandbox(slot.sandboxId);
+    if (current?.state === "archived" && current.snapshotAvailable) {
+      const { sandbox } = await request<{ sandbox: Sandbox }>("POST", `${sandboxPath(current.id)}/resume`, options);
+      return sandbox;
+    }
+    if (current && current.state !== "archived") return current;
+    slot = await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
+      id: pair._id, kind, generation: slot.generation,
+    });
+    if (slot.sandboxId) return fetchSandbox(slot.sandboxId);
+  }
+
+  // Send the name at creation. The component's post-create rename requires a separate scope.
+  const { sandbox } = await request<{ sandbox: Sandbox }>("POST", "/sandboxes", {
+    ...options,
+    name: isDevices ? `${pair.userId}-devices` : pair.userId,
+    from: isDevices ? deviceSnapshot : buildSnapshot,
+  }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
+  await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
+    id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
+  });
+  return sandbox;
+}
+
+export const startDevices = internalAction({
+  args: { sandboxId: v.string(), attempt: v.optional(v.number()) },
+  returns: v.null(),
+  handler: async (ctx, { sandboxId, attempt = 0 }) => {
+    const sandbox = await existingSandbox(sandboxId);
+    if (!sandbox || ["archived", "cancelled", "error"].includes(sandbox.state)) return null;
+    try {
+      if (["ready", "idle", "running"].includes(sandbox.state)) {
+        const result = await request<{ exitCode: number }>("POST", `${sandboxPath(sandboxId)}/commands`, {
+          command: startDevicesCommand, timeoutSeconds: 15,
+        });
+        if (result.exitCode === 0) return null;
+      }
+    } catch (error) {
+      if (!(error instanceof BoatRequestError) || ![409, 429, 502, 503, 504].includes(error.statusCode)) throw error;
+    }
+    if (attempt >= 23) throw new Error("The device sandbox did not start its launcher.");
+    await ctx.scheduler.runAfter(5_000, internal.boat.deviceSnapshots.startDevices, { sandboxId, attempt: attempt + 1 });
+    return null;
+  },
+});
+
 export const provision = internalAction({
   args: { userId: v.id("users") },
-  handler: async (ctx, { userId }: { userId: Id<"users"> }) => {
-    const ttlSeconds = 1800;
-    const [workspace, devices] = await Promise.all([
-      boat.create(ctx, { ownerId: userId, key: "exact-workspace", options: {
-        name: userId, from: buildSnapshot, type: "default", noEnv: true, ttlSeconds,
-      } }),
-      boat.create(ctx, { ownerId: userId, key: "exact-devices", options: {
-        name: `${userId}-devices`, from: deviceSnapshot, type: "large", noEnv: true, ttlSeconds,
-        setupScript: "#!/usr/bin/env bash\nexec \"$HOME/.local/bin/disposabl-device\" start-bg\n",
-      } }),
+  handler: async (ctx, { userId }) => {
+    const pair: SandboxPair = await ctx.runMutation(internal.boat.deviceSnapshots.reservePair, { userId });
+    const [workspace, devices] = await Promise.allSettled([
+      provisionSandbox(ctx, pair, "workspace"),
+      provisionSandbox(ctx, pair, "devices"),
     ]);
-    return { workspace, devices };
+    if (workspace.status === "rejected") throw workspace.reason;
+    if (devices.status === "rejected") throw devices.reason;
+    await ctx.scheduler.runAfter(0, internal.boat.deviceSnapshots.startDevices, { sandboxId: devices.value.id });
+    return { workspace: workspace.value, devices: devices.value };
   },
 });

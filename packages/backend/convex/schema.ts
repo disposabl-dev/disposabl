@@ -75,6 +75,12 @@ export default defineSchema({
     error: v.optional(v.string()),
   }).index("by_active", ["active"]),
 
+  boatSandboxPairs: defineTable({
+    userId: v.id("users"),
+    workspace: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),
+    devices: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),
+  }).index("by_user", ["userId"]),
+
   apps: defineTable({
     userId: v.id("users"),
     slug: v.string(),
