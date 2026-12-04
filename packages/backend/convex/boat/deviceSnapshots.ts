@@ -233,6 +233,7 @@ export const advance = internalAction({
 
 const startDevicesCommand = 'exec "$HOME/.local/bin/disposabl-device" start-bg';
 const sandboxKind = v.union(v.literal("workspace"), v.literal("devices"));
+const endedDeviceStates = new Set(["archiving", "archived", "cancelled", "error"]);
 type SandboxPair = Doc<"boatSandboxPairs">;
 
 export const reservePair = internalMutation({
@@ -284,11 +285,16 @@ async function provisionSandbox(
   let slot = pair[kind];
   if (slot.sandboxId) {
     const current = await existingSandbox(slot.sandboxId);
-    if (current?.state === "archived" && current.snapshotAvailable) {
+    if (!isDevices && current?.state === "archived" && current.snapshotAvailable) {
       const { sandbox } = await request<{ sandbox: Sandbox }>("POST", `${sandboxPath(current.id)}/resume`, options);
       return sandbox;
     }
-    if (current && current.state !== "archived") return current;
+    if (current && isDevices) {
+      if (!endedDeviceStates.has(current.state)) return current;
+      await discard(current.id);
+    } else if (current && current.state !== "archived") {
+      return current;
+    }
     slot = await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
       id: pair._id, kind, generation: slot.generation,
     });
@@ -300,6 +306,7 @@ async function provisionSandbox(
     ...options,
     name: isDevices ? `${pair.userId}-devices` : pair.userId,
     from: isDevices ? deviceSnapshot : buildSnapshot,
+    ...(isDevices ? { snapshots: false } : {}),
   }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
   await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
     id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
@@ -312,7 +319,7 @@ export const startDevices = internalAction({
   returns: v.null(),
   handler: async (ctx, { sandboxId, attempt = 0 }) => {
     const sandbox = await existingSandbox(sandboxId);
-    if (!sandbox || ["archived", "cancelled", "error"].includes(sandbox.state)) return null;
+    if (!sandbox || endedDeviceStates.has(sandbox.state)) return null;
     try {
       if (["ready", "idle", "running"].includes(sandbox.state)) {
         const result = await request<{ exitCode: number }>("POST", `${sandboxPath(sandboxId)}/commands`, {
