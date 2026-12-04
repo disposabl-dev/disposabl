@@ -19,6 +19,7 @@ type Sandbox = {
   hydrated?: boolean;
   holdsCreatorLogins?: boolean;
   setupStatus?: string;
+  setupError?: string;
   stop?: { status: string };
 };
 type SavedSnapshot = { status: string; sourceSandboxId: string; snapshotId?: string };
@@ -29,14 +30,14 @@ class BoatRequestError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: object, key?: string): Promise<T> {
+async function request<T>(method: string, path: string, body?: object, headers?: Record<string, string>): Promise<T> {
   if (!env.BOAT_API_KEY?.trim()) throw new Error("Boat API key is missing.");
   const response = await fetch(`https://boat.dev/api/v1${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${env.BOAT_API_KEY.trim()}`,
       ...(body ? { "Content-Type": "application/json" } : {}),
-      ...(key ? { "Idempotency-Key": key } : {}),
+      ...headers,
     },
     body: body && JSON.stringify(body),
     redirect: "error",
@@ -80,6 +81,8 @@ export const update = internalMutation({
       status,
       builderId: v.optional(v.string()),
       testId: v.optional(v.string()),
+      qualificationStartedAt: v.optional(v.number()),
+      devicesReadyMs: v.optional(v.number()),
       snapshotId: v.optional(v.string()),
       error: v.optional(v.string()),
     }),
@@ -111,6 +114,7 @@ async function getSavedSnapshot(): Promise<SavedSnapshot | null> {
 
 const bootProbe = `set -eu
 dev="$HOME/.local/bin/disposabl-device"
+test "$(nproc)" -eq 8
 test -x "$dev"
 test ! -e "$HOME/.local/share/exact-boat"
 test -f /opt/disposabl-devices/ephemeral-device-state
@@ -125,13 +129,15 @@ async function step(job: Job): Promise<{
   status: Job["status"];
   builderId?: string;
   testId?: string;
+  qualificationStartedAt?: number;
+  devicesReadyMs?: number;
   snapshotId?: string;
 }> {
   if (!job.builderId && job.setupScript) {
     const { sandbox } = await request<{ sandbox: Sandbox }>("POST", "/sandboxes", {
       type: "large", name: `${deviceSnapshot}-builder`, noEnv: true,
       ttlSeconds: buildLifetimeSeconds, setupScript: job.setupScript,
-    }, `${job._id}-builder`);
+    }, { "Idempotency-Key": `${job._id}-builder` });
     return { status: "building", builderId: sandbox.id };
   }
   if (!job.builderId) throw new Error("Snapshot builder ID is missing.");
@@ -140,7 +146,7 @@ async function step(job: Job): Promise<{
     case "building": {
       const sandbox = await fetchSandbox(job.builderId);
       if (sandbox.state === "error" || sandbox.setupStatus === "failed") {
-        throw new Error("Boat device setup failed. See the builder setup log.");
+        throw new Error(sandbox.setupError?.slice(0, 500) || "Boat device setup failed.");
       }
       if (sandbox.setupStatus !== "done" || !sandbox.hydrated) return { status: job.status };
       if (sandbox.holdsCreatorLogins !== false) throw new Error("Snapshot builder is holding creator logins.");
@@ -153,10 +159,11 @@ async function step(job: Job): Promise<{
       return { status: sandbox.state === "stopped" && sandbox.stop?.status === "completed" ? "forking" : job.status };
     }
     case "forking": {
+      const qualificationStartedAt = Date.now();
       const { sandbox } = await request<{ sandbox: Sandbox }>("POST", `${builder}/fork`, {
         noEnv: true, snapshots: false, ttlSeconds: 900,
-      }, `${job._id}-qualification`);
-      return { status: "checking", testId: sandbox.id };
+      }, { "Idempotency-Key": `${job._id}-qualification` });
+      return { status: "checking", testId: sandbox.id, qualificationStartedAt };
     }
     case "checking": {
       if (!job.testId) throw new Error("Device qualification sandbox ID is missing.");
@@ -167,7 +174,7 @@ async function step(job: Job): Promise<{
         command: bootProbe, timeoutSeconds: 20,
       });
       if (exitCode !== 0) return { status: job.status };
-      return { status: "saving" };
+      return { status: "saving", devicesReadyMs: job.qualificationStartedAt ? Date.now() - job.qualificationStartedAt : undefined };
     }
     case "saving": {
       const current = await getSavedSnapshot();
@@ -187,7 +194,13 @@ async function step(job: Job): Promise<{
 }
 
 async function discard(id?: string) {
-  if (id) await request("DELETE", sandboxPath(id)).catch(() => undefined);
+  if (!id) return;
+  try {
+    await request("DELETE", sandboxPath(id), undefined, { "X-Ascii-Confirm-Delete": id });
+  } catch (error) {
+    if (error instanceof BoatRequestError && error.statusCode === 404) return;
+    console.warn("Boat cleanup failed", id, error instanceof Error ? error.message : "");
+  }
 }
 
 export const advance = internalAction({

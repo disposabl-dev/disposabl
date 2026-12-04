@@ -69,6 +69,8 @@ export default defineSchema({
     ),
     builderId: v.optional(v.string()),
     testId: v.optional(v.string()),
+    qualificationStartedAt: v.optional(v.number()),
+    devicesReadyMs: v.optional(v.number()),
     snapshotId: v.optional(v.string()),
     error: v.optional(v.string()),
   }).index("by_active", ["active"]),
