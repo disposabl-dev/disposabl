@@ -209,6 +209,9 @@ ios_mount_runtime_parts() {
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
     local -a nbd_filters=() nbd_options=()
+    if [[ -s "$DEVICES_ROOT/runtime-parts.bytes" ]]; then
+      nbd_options+=("image-size=$(<"$DEVICES_ROOT/runtime-parts.bytes")")
+    fi
     if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
       nbd_filters+=(--filter=log)
       nbd_options+=("logfile=$layers/boot-reads.log")
@@ -239,8 +242,8 @@ ios_mount_runtime_parts() {
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
   fi
-  # nbdkit scans the snapshot-backed parts before binding the socket.
-  local deadline=$((SECONDS + 25))
+  # Older templates enumerate the lazy parts before nbdkit binds its socket.
+  local deadline=$((SECONDS + 90))
   while [[ ! -S "$socket" ]]; do
     if ((SECONDS >= deadline)) || ! kill -0 "$server_pid" 2>/dev/null; then
       echo "The iPhone runtime block server did not open its socket." >&2
@@ -508,14 +511,16 @@ ios_wait_app_service() {
 }
 
 ios_wait_for_home() {
-  local wait_seconds="\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}"
+  local default_wait=150 wait_seconds
+  if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then default_wait=420; fi
+  wait_seconds="\${DISPOSABL_IOS_WAIT_TIMEOUT:-$default_wait}"
   local phone="$AGENT_SIM_DIR/scripts/phone.sh"
-  if [[ "\${DISPOSABL_IOS_TRACE:-0}" != 1 ]]; then
+  if [[ "\${DISPOSABL_IOS_TRACE:-0}" != 1 && ! -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
     TIMEOUT="$wait_seconds" bash "$phone" wait "$IOS_DEVICE"
     return
   fi
-  # Agent-sim's waiter can restart the phone after a blocked restore read.
-  # Keep the original boot until the training trace can capture it.
+  # During restore, idle CPU can mean the phone is waiting for runtime files.
+  # Let that boot finish before invoking agent-sim's stall-detecting waiter.
   local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
   local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
   local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
@@ -529,7 +534,7 @@ ios_wait_for_home() {
     fi
     sleep 1
   done
-  echo "The iPhone did not reach home with touch during cache training." >&2
+  echo "The iPhone did not reach home with touch within \${wait_seconds}s." >&2
   return 1
 }
 
@@ -607,7 +612,7 @@ ios_start_background() {
     --property StartLimitIntervalSec=5min --property StartLimitBurst=2 \\
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
-    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
+    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-}" \\
     --setenv "DISPOSABL_IOS_TRACE=\${DISPOSABL_IOS_TRACE:-0}" \\
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }

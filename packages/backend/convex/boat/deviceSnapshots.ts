@@ -6,6 +6,8 @@ import { env, internalAction, internalMutation, internalQuery, type ActionCtx } 
 const deviceSnapshot = "disposabl-dev-environment-devices";
 const buildSnapshot = "disposabl-dev-environment";
 const buildLifetimeSeconds = 3 * 60 * 60;
+const qualificationRuns = 2;
+const qualificationTimeoutMs = 7 * 60_000;
 const status = v.union(
   v.literal("building"), v.literal("stopping"), v.literal("forking"),
   v.literal("checking"), v.literal("saving"), v.literal("ready"), v.literal("failed"),
@@ -17,6 +19,7 @@ type Sandbox = {
   state: string;
   hydrated?: boolean;
   snapshotAvailable?: boolean;
+  snapshots?: boolean;
   holdsCreatorLogins?: boolean;
   setupStatus?: string;
   setupError?: string;
@@ -82,6 +85,7 @@ export const update = internalMutation({
       builderId: v.optional(v.string()),
       testId: v.optional(v.string()),
       qualificationStartedAt: v.optional(v.number()),
+      qualifiedRuns: v.optional(v.number()),
       devicesReadyMs: v.optional(v.number()),
       snapshotId: v.optional(v.string()),
       error: v.optional(v.string()),
@@ -130,6 +134,7 @@ async function step(job: Job): Promise<{
   builderId?: string;
   testId?: string;
   qualificationStartedAt?: number;
+  qualifiedRuns?: number;
   devicesReadyMs?: number;
   snapshotId?: string;
 }> {
@@ -164,19 +169,27 @@ async function step(job: Job): Promise<{
       const qualificationStartedAt = Date.now();
       const { sandbox } = await request<{ sandbox: Sandbox }>("POST", `${builder}/fork`, {
         noEnv: true, snapshots: false, ttlSeconds: 900,
-      }, { "Idempotency-Key": `${job._id}-qualification` });
+      }, { "Idempotency-Key": `${job._id}-qualification-${job.qualifiedRuns ?? 0}` });
       return { status: "checking", testId: sandbox.id, qualificationStartedAt };
     }
     case "checking": {
-      if (!job.testId) throw new Error("Device qualification sandbox ID is missing.");
+      if (!job.testId || !job.qualificationStartedAt) throw new Error("Device qualification did not start.");
+      if (Date.now() - job.qualificationStartedAt >= qualificationTimeoutMs) {
+        throw new Error("Android and iPhone did not become usable during a fresh qualification run.");
+      }
       const sandbox = await fetchSandbox(job.testId);
+      if (sandbox.snapshots !== false) throw new Error("Boat enabled snapshots on a device qualification worker.");
       if (sandbox.state === "error" || sandbox.state === "archived") throw new Error("Device qualification VM stopped.");
       if (!["ready", "idle", "running"].includes(sandbox.state)) return { status: job.status };
       const { exitCode } = await request<{ exitCode: number }>("POST", `${sandboxPath(job.testId)}/commands`, {
         command: bootProbe, timeoutSeconds: 20,
       });
       if (exitCode !== 0) return { status: job.status };
-      return { status: "saving", devicesReadyMs: job.qualificationStartedAt ? Date.now() - job.qualificationStartedAt : undefined };
+      const qualifiedRuns = (job.qualifiedRuns ?? 0) + 1;
+      const devicesReadyMs = Math.max(job.devicesReadyMs ?? 0, Date.now() - job.qualificationStartedAt);
+      if (qualifiedRuns >= qualificationRuns) return { status: "saving", qualifiedRuns, devicesReadyMs };
+      await discard(job.testId);
+      return { status: "forking", qualifiedRuns, devicesReadyMs };
     }
     case "saving": {
       const current = await getSavedSnapshot();
@@ -292,7 +305,7 @@ async function provisionSandbox(
       return sandbox;
     }
     if (current && isDevices) {
-      if (!endedDeviceStates.has(current.state)) return current;
+      if (current.snapshots === false && !endedDeviceStates.has(current.state)) return current;
       await discard(current.id);
     } else if (current && current.state !== "archived") {
       return current;
@@ -310,6 +323,10 @@ async function provisionSandbox(
     from: isDevices ? deviceSnapshot : buildSnapshot,
     ...(isDevices ? { snapshots: false, setupScript: deviceWorkerSetup } : {}),
   }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
+  if (isDevices && sandbox.snapshots !== false) {
+    await discard(sandbox.id);
+    throw new Error("Boat enabled snapshots on a device worker.");
+  }
   await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
     id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
   });

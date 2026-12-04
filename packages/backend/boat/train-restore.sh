@@ -93,3 +93,14 @@ for store in "${stores[@]}"; do
 done
 tar --zstd -cf "$seed" -C "$stage" "${stores[0]##*/}" "${stores[1]##*/}"
 mv -f -- "$seed" "$root/ios-launch-services-seed.tar.zst"
+
+# The builder has finished with its scratch mounts. Detach them before Boat
+# scans the filesystem for the saved device template.
+while IFS= read -r mount; do
+  sudo -n umount -l -- "$mount"
+done < <(findmnt -rn -o TARGET | awk -v prefix="$scratch/" 'index($0, prefix) == 1' | LC_ALL=C sort -r)
+nbd_owner="$scratch/ios-runtime/nbd-client.pid"
+if [[ -s "$nbd_owner" && $(cat /sys/block/nbd0/pid 2>/dev/null || true) == $(<"$nbd_owner") ]]; then
+  sudo -n nbd-client -d /dev/nbd0
+fi
+systemctl --user stop disposabl-iphone-runtime
