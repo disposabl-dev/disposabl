@@ -34,7 +34,8 @@ fi
 `;
 }
 
-export const deviceLauncher = `#!/usr/bin/env bash
+function renderDeviceLauncher(coldAndroid: boolean) {
+  return `#!/usr/bin/env bash
 set -euo pipefail
 
 DEVICES_ROOT=/opt/disposabl-devices
@@ -53,6 +54,7 @@ SHADER_SEED="$DEVICES_ROOT/shader-cache"
 ANDROID_NAME=disposabl_android
 ANDROID_PORT=5558
 ANDROID_SERIAL="emulator-\${ANDROID_PORT}"
+ANDROID_COLD_BOOT=${coldAndroid ? 1 : 0}
 ANDROID_UNIT=disposabl-android-emulator
 ANDROID_BOOT_UNIT=disposabl-android-boot
 ANDROID_ADB_UNIT=disposabl-android-adb
@@ -376,12 +378,17 @@ android_start() {
         sed -i "s#^path=.*#$path#" "$ini" || exit 1
         grep -Fxq "$path" "$ini" || exit 1
       fi
-      android_restore_quick_boot_memory "$state" || exit 1
+      if [[ "$ANDROID_COLD_BOOT" == 0 ]]; then
+        android_restore_quick_boot_memory "$state" || exit 1
+      fi
     fi
     local -a snapshot=(-no-snapshot-save)
-    # The Android 17 snapshot restores on the writable, sandbox-local AVD.
-    # Keep the original flags for sandboxes provisioned from older images.
-    if [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then snapshot+=(-read-only); fi
+    if [[ "$ANDROID_COLD_BOOT" == 1 ]]; then
+      snapshot=(-no-snapshot)
+    elif [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then
+      # Keep the original flags for sandboxes provisioned from older images.
+      snapshot+=(-read-only)
+    fi
     local pid boot_id current_boot
     if [[ -r "$state/emulator.pid" ]]; then
       read -r pid boot_id < "$state/emulator.pid" || true
@@ -739,15 +746,24 @@ case "$cmd" in
     ;;
 esac
 `;
+}
 
-export const deviceInstallScript = `#!/usr/bin/env bash
+export const deviceLauncher = renderDeviceLauncher(false);
+export const coldDeviceLauncher = renderDeviceLauncher(true);
+
+function renderDeviceInstall(launcherScript: string, start: boolean) {
+  return `#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$HOME/.local/bin"
 launcher=$(mktemp "$HOME/.local/bin/disposabl-device.XXXXXX")
 trap 'rm -f -- "$launcher"' EXIT
 cat > "$launcher" <<'DISPOSABL_DEVICE_LAUNCHER_EOF'
-${deviceLauncher}DISPOSABL_DEVICE_LAUNCHER_EOF
+${launcherScript}DISPOSABL_DEVICE_LAUNCHER_EOF
 chmod 755 "$launcher"
 mv -f -- "$launcher" "$HOME/.local/bin/disposabl-device"
-"$HOME/.local/bin/disposabl-device" start-bg
+${start ? '"$HOME/.local/bin/disposabl-device" start-bg' : ""}
 `;
+}
+
+export const deviceInstallScript = renderDeviceInstall(deviceLauncher, true);
+export const coldDeviceInstallScript = renderDeviceInstall(coldDeviceLauncher, false);

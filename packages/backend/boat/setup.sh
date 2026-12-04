@@ -1071,7 +1071,7 @@ if [[ ${1:-} == pack-devices-setup ]]; then
     cat "$script_dir/runtime-parts.py"
     printf '\nDISPOSABL_RUNTIME_READER\n}\n'
     printf 'install_device_launcher() (\n'
-    (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
+    (cd "$script_dir" && bun -e 'import { coldDeviceInstallScript } from "./devices.ts"; process.stdout.write(coldDeviceInstallScript)')
     printf ')\nset -- prepare\n'
     tail -n +2 "$script_dir/setup.sh"
   } > "$source"

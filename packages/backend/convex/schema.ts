@@ -62,6 +62,7 @@ export default defineSchema({
   boatDeviceSnapshotBuilds: defineTable({
     active: v.boolean(),
     setupScript: v.optional(v.string()),
+    fromCurrent: v.optional(v.boolean()),
     expiresAt: v.number(),
     status: v.union(
       v.literal("building"), v.literal("stopping"), v.literal("forking"),
