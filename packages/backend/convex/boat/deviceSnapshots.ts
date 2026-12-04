@@ -233,6 +233,7 @@ export const advance = internalAction({
 });
 
 const startDevicesCommand = 'exec "$HOME/.local/bin/disposabl-device" start-bg';
+const deviceWorkerSetup = `#!/usr/bin/env bash\n${startDevicesCommand}\n`;
 const sandboxKind = v.union(v.literal("workspace"), v.literal("devices"));
 const endedDeviceStates = new Set(["archiving", "archived", "cancelled", "error"]);
 type SandboxPair = Doc<"boatSandboxPairs">;
@@ -307,7 +308,7 @@ async function provisionSandbox(
     ...options,
     name: isDevices ? `${pair.userId}-devices` : pair.userId,
     from: isDevices ? deviceSnapshot : buildSnapshot,
-    ...(isDevices ? { snapshots: false } : {}),
+    ...(isDevices ? { snapshots: false, setupScript: deviceWorkerSetup } : {}),
   }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
   await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
     id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
