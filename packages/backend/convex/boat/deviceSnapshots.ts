@@ -53,6 +53,7 @@ async function request<T>(method: string, path: string, body?: object, headers?:
 
 const sandboxPath = (id: string) => `/sandboxes/${encodeURIComponent(id)}`;
 const savedPath = `/saved-snapshots/${deviceSnapshot}`;
+const setupReceipt = (id: string) => `/tmp/disposabl-device-setup-${id}.ready`;
 
 export const refresh = internalMutation({
   args: { setupScript: v.string(), fromCurrent: v.optional(v.boolean()) },
@@ -122,6 +123,7 @@ test "$(nproc)" -eq 8
 test -x "$dev"
 test ! -e "$HOME/.local/share/exact-boat"
 test -f /opt/disposabl-devices/ephemeral-device-state
+grep -Fx "android-profile=pixel_10_pro" /opt/disposabl-devices/versions.txt
 grep -Fx "ios-model=iPhone 17" /opt/disposabl-devices/versions.txt
 "$dev" start-bg
 "$dev" android status
@@ -139,9 +141,13 @@ async function step(job: Job): Promise<{
   snapshotId?: string;
 }> {
   if (!job.builderId && job.setupScript) {
+    const setupScript = `#!/usr/bin/env bash\nset -e\n(\n${job.setupScript}\n)\ntouch '${setupReceipt(job._id)}'\n`;
+    if (new TextEncoder().encode(setupScript).length > 65_536) {
+      throw new Error("The packaged device setup and its completion receipt exceed 64 KiB.");
+    }
     const { sandbox } = await request<{ sandbox: Sandbox }>("POST", "/sandboxes", {
       type: "large", name: `${deviceSnapshot}-builder`, noEnv: true,
-      ttlSeconds: buildLifetimeSeconds, setupScript: job.setupScript,
+      ttlSeconds: buildLifetimeSeconds, setupScript,
       ...(job.fromCurrent ? { from: deviceSnapshot } : {}),
     }, { "Idempotency-Key": `${job._id}-builder` });
     return { status: "building", builderId: sandbox.id };
@@ -151,10 +157,21 @@ async function step(job: Job): Promise<{
   switch (job.status) {
     case "building": {
       const sandbox = await fetchSandbox(job.builderId);
-      if (sandbox.state === "error" || sandbox.setupStatus === "failed") {
+      if (sandbox.state === "error") {
         throw new Error(sandbox.setupError?.slice(0, 500) || "Boat device setup failed.");
       }
-      if (sandbox.setupStatus !== "done" || !sandbox.hydrated) return { status: job.status };
+      if (sandbox.setupStatus === "failed") {
+        // The setup process can finish during a Boat agent update that loses its exit status.
+        if (sandbox.setupError === "exit code unknown") {
+          const { exitCode } = await request<{ exitCode: number }>("POST", `${builder}/commands`, {
+            command: `test -f '${setupReceipt(job._id)}'`, timeoutSeconds: 10,
+          });
+          if (exitCode !== 0) throw new Error("Boat lost the device setup status before the recipe recorded completion.");
+        } else {
+          throw new Error(sandbox.setupError?.slice(0, 500) || "Boat device setup failed.");
+        }
+      } else if (sandbox.setupStatus !== "done") return { status: job.status };
+      if (!sandbox.hydrated) return { status: job.status };
       if (sandbox.holdsCreatorLogins !== false) throw new Error("Snapshot builder is holding creator logins.");
       await request("POST", `${builder}/stop`, {});
       return { status: "stopping" };
