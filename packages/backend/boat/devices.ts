@@ -60,6 +60,10 @@ IOS_DEVICE=disposabl-duo
 IOS_BOOT_UNIT=disposabl-iphone-boot
 IOS_RUNTIME_UNIT=disposabl-iphone-runtime
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
+LEAN_STARTUP=0
+if [[ -f "$DEVICES_ROOT/ephemeral-device-state" && -f "$CACHE_ROOT/lean-startup" ]]; then
+  LEAN_STARTUP=1
+fi
 if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
   ANDROID_AVD_HOME="$CACHE_ROOT/android/avd"
 else
@@ -89,6 +93,9 @@ ios_env() {
   export X86SIM_CACHE="$XDG_CACHE_HOME/x86sim"
   export X86SIM_SCRATCH="$XDG_CACHE_HOME/x86sim"
   export LP_NUM_THREADS="\${LP_NUM_THREADS:-4}"
+  if ((LEAN_STARTUP)); then
+    export X86SIM_A64_JITCACHE=0 X86SIM_A64_AOT=0
+  fi
   if [[ -s "$DEVICES_ROOT/x86sim-version.txt" ]]; then
     export X86SIM_VERSION="$(<"$DEVICES_ROOT/x86sim-version.txt")"
   else
@@ -152,7 +159,16 @@ ios_stage_assets() {
         runtime_pid=$!
       fi
       if [[ -s "$DEVICES_ROOT/seed.sqsh" ]]; then
-        cp --reflink=auto -- "$DEVICES_ROOT/seed.sqsh" "$work/seed.sqsh" &
+        (
+          if ((LEAN_STARTUP)); then
+            mkdir -p "$stage/seed"
+            if mountpoint -q "$stage/seed" ||
+              sudo -n mount -t squashfs -o loop,ro,threads=4 "$DEVICES_ROOT/seed.sqsh" "$stage/seed"; then
+              exit 0
+            fi
+          fi
+          cp --reflink=auto -- "$DEVICES_ROOT/seed.sqsh" "$work/seed.sqsh"
+        ) &
       else
         cp -a --reflink=auto -- "$X86SIM_SEED" "$work/seed" &
       fi
@@ -218,7 +234,7 @@ ios_mount_runtime_parts() {
     fi
     local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
     local boot_hash="$DEVICES_ROOT/ios-runtime-boot.sha256" digest
-    if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
+    if ((!LEAN_STARTUP)) && [[ -s "$boot_source" && -s "$boot_hash" ]]; then
       # Keep boot pages off the disk Boat is busy restoring. A failed copy is
       # harmless because the reader can always use the canonical runtime parts.
       if [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
@@ -395,12 +411,12 @@ android_start() {
         sed -i "s#^path=.*#$path#" "$ini" || exit 1
         grep -Fxq "$path" "$ini" || exit 1
       fi
-      android_restore_quick_boot_memory "$state" || exit 1
+      if ((!LEAN_STARTUP)); then android_restore_quick_boot_memory "$state" || exit 1; fi
     fi
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.
     # Keep the original flags for sandboxes provisioned from older images.
-    if [[ -f "$DEVICES_ROOT/android/always-cold" ]]; then
+    if ((LEAN_STARTUP)) || [[ -f "$DEVICES_ROOT/android/always-cold" ]]; then
       snapshot=(-no-snapshot)
     elif [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then
       snapshot+=(-read-only)
@@ -799,4 +815,11 @@ cat > "$launcher" <<'DISPOSABL_DEVICE_LAUNCHER_EOF'
 ${deviceLauncher}DISPOSABL_DEVICE_LAUNCHER_EOF
 chmod 755 "$launcher"
 mv -f -- "$launcher" "$HOME/.local/bin/disposabl-device"
+`;
+
+export const leanDeviceSetupScript = deviceInstallScript + `
+cache="/var/tmp/disposabl-devices-$(id -u)"
+mkdir -p "$cache"
+touch "$cache/lean-startup"
+exec "$HOME/.local/bin/disposabl-device" start-bg
 `;

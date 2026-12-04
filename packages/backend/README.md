@@ -59,6 +59,20 @@ boat new --type large --no-env --no-snapshots --setup-file /tmp/disposabl-androi
 boat exec <sandbox-id> -- disposabl-device android status
 ```
 
+For the private Boat pilot, create a fresh 8-vCPU worker from
+`disposabl-dev-environment-devices` with Boat snapshots disabled. The pilot setup
+starts both devices in parallel, boots Android without Quick Boot, and starts
+the iPhone without restoring translated code or prefetching the boot cache.
+Check readiness per device before sending an install or test. These checks
+also work if Boat loses the setup-script launch acknowledgement.
+
+```sh
+bash boat/setup.sh pack-devices-pilot-setup /tmp/disposabl-device-pilot.sh
+boat new --from disposabl-dev-environment-devices --type large --no-env --no-snapshots --setup-file /tmp/disposabl-device-pilot.sh
+boat exec <sandbox-id> -- disposabl-device android status
+boat exec <sandbox-id> -- disposabl-device iphone-duo ready
+```
+
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 
 Disposabl sets the service origin on Boat create and resume. Before each agent turn it rotates a 30-day session in memory and verifies `disposabl login status`. Provider and app operations require an active turn. Git and `gh` obtain a GitHub App token for the linked repository with Contents, Pull requests, and Workflows write access and Actions read access. The agent follows the app-building skill, publishes to `main` by default, and uses a worktree and pull request when asked for a preview.

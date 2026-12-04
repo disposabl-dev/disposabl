@@ -1158,6 +1158,16 @@ BOOTSTRAP
   echo "Packaged Boat setup in ${bytes} bytes"
 }
 
+if [[ ${1:-} == pack-devices-pilot-setup ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged Boat pilot setup file}
+  source=$(mktemp)
+  trap 'rm -f -- "$source"' EXIT
+  (cd "$script_dir" && bun -e 'import { leanDeviceSetupScript } from "./devices.ts"; process.stdout.write(leanDeviceSetupScript)') > "$source"
+  package_native_setup "$source" "$output"
+  exit
+fi
+
 if [[ ${1:-} == pack-devices-setup || ${1:-} == pack-android-direct-setup ]]; then
   script_dir=$(cd "$(dirname "$0")" && pwd)
   output=${2:?Expected the path for the packaged Boat setup file}
