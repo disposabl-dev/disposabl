@@ -1071,7 +1071,7 @@ if [[ ${1:-} == pack-devices-setup ]]; then
     cat "$script_dir/runtime-parts.py"
     printf '\nDISPOSABL_RUNTIME_READER\n}\n'
     printf 'install_device_launcher() (\n'
-    (cd "$script_dir" && bun -e 'import { coldDeviceInstallScript } from "./devices.ts"; process.stdout.write(coldDeviceInstallScript)')
+    (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
     printf ')\nset -- prepare\n'
     tail -n +2 "$script_dir/setup.sh"
   } > "$source"
@@ -1079,15 +1079,17 @@ if [[ ${1:-} == pack-devices-setup ]]; then
   exit
 fi
 
-train_restore_order() {
-  local source=$1 deadline status
+package_training_setup() (
+  local validate_script=$1 launcher_script=$2 output=$3 recipe
+  recipe=$(mktemp)
+  trap 'rm -f "$recipe"' EXIT
   {
     printf '#!/usr/bin/env bash\n'
     printf 'validate_training_image() (\n'
-    cat "$local_work/check-create.sh"
+    cat "$validate_script"
     printf '\n)\n'
     printf 'install_restore_launcher() (\n'
-    tail -n +2 "$local_work/start.sh"
+    tail -n +2 "$launcher_script"
     printf '\n)\n'
     printf 'android_runtime=%q\nruntime_build=%q\n' "$android_runtime" "$runtime_build"
     printf 'bake_ios_boot_cache() {\npython3 - "$@" <<'\''DISPOSABL_NBD_READS'\''\n'
@@ -1097,8 +1099,31 @@ train_restore_order() {
     cat "$script_dir/runtime-parts.py"
     printf '\nDISPOSABL_TRAINED_RUNTIME_READER\n}\n'
     tail -n +2 "$script_dir/train-restore.sh"
-  } > "$local_work/train.sh"
-  package_native_setup "$local_work/train.sh" "$local_work/train-native.sh"
+  } > "$recipe"
+  package_native_setup "$recipe" "$output"
+)
+
+if [[ ${1:-} == pack-devices-training ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged device training file}
+  local_work=$(mktemp -d)
+  trap 'rm -rf "$local_work"' EXIT
+  cat > "$local_work/check.sh" <<'CHECK'
+set -eu
+root=/opt/disposabl-devices
+test -f "$root/ephemeral-device-state"
+test ! -e "$HOME/.local/share/exact-boat"
+grep -Fxq 'ios-model=iPhone 17' "$root/versions.txt"
+grep -Fxq 'android-profile=pixel_10_pro' "$root/versions.txt"
+CHECK
+  printf '%s\n' '#!/usr/bin/env bash' 'exec "$HOME/.local/bin/disposabl-device" start-bg' > "$local_work/start.sh"
+  package_training_setup "$local_work/check.sh" "$local_work/start.sh" "$output"
+  exit
+fi
+
+train_restore_order() {
+  local source=$1 deadline status
+  package_training_setup "$local_work/check-create.sh" "$local_work/start.sh" "$local_work/train-native.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
   boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-devices-restore-training \
     --from "$source" --setup-file "$local_work/train-native.sh" --json | tee "$local_work/training.jsonl"

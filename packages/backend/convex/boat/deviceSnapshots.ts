@@ -1,5 +1,4 @@
 import { v } from "convex/values";
-import { coldDeviceLauncher } from "../../boat/devices";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { env, internalAction, internalMutation, internalQuery, type ActionCtx } from "../_generated/server";
@@ -51,20 +50,6 @@ async function request<T>(method: string, path: string, body?: object, headers?:
 
 const sandboxPath = (id: string) => `/sandboxes/${encodeURIComponent(id)}`;
 const savedPath = `/saved-snapshots/${deviceSnapshot}`;
-const coldLauncherFile = {
-  path: "/tmp/disposabl-cold-device",
-  content: coldDeviceLauncher,
-  encoding: "utf8",
-};
-const startDevicesCommand = `set -eu
-launcher="$HOME/.local/bin/disposabl-device"
-if ! cmp -s "${coldLauncherFile.path}" "$launcher"; then
-  pending=$(mktemp "$HOME/.local/bin/disposabl-device.XXXXXX")
-  trap 'rm -f -- "$pending"' EXIT
-  install -m 755 "${coldLauncherFile.path}" "$pending"
-  mv -f -- "$pending" "$launcher"
-fi
-exec "$launcher" start-bg`;
 
 export const refresh = internalMutation({
   args: { setupScript: v.string(), fromCurrent: v.optional(v.boolean()) },
@@ -134,14 +119,9 @@ test -x "$dev"
 test ! -e "$HOME/.local/share/exact-boat"
 test -f /opt/disposabl-devices/ephemeral-device-state
 grep -Fx "ios-model=iPhone 17" /opt/disposabl-devices/versions.txt
-(
-  ${startDevicesCommand}
-)
+"$dev" start-bg
 "$dev" android status
-if grep -Fq "Successfully loaded snapshot" "/var/tmp/disposabl-devices-$(id -u)/android/emulator.log"; then
-  echo "Android restored an emulator snapshot during a cold boot." >&2
-  exit 1
-fi
+grep -F "Successfully loaded snapshot" "/var/tmp/disposabl-devices-$(id -u)/android/emulator.log"
 "$dev" iphone-duo ready
 `;
 
@@ -192,7 +172,6 @@ async function step(job: Job): Promise<{
       const sandbox = await fetchSandbox(job.testId);
       if (sandbox.state === "error" || sandbox.state === "archived") throw new Error("Device qualification VM stopped.");
       if (!["ready", "idle", "running"].includes(sandbox.state)) return { status: job.status };
-      await request("PUT", `${sandboxPath(job.testId)}/files`, coldLauncherFile);
       const { exitCode } = await request<{ exitCode: number }>("POST", `${sandboxPath(job.testId)}/commands`, {
         command: bootProbe, timeoutSeconds: 20,
       });
@@ -253,6 +232,7 @@ export const advance = internalAction({
   },
 });
 
+const startDevicesCommand = 'exec "$HOME/.local/bin/disposabl-device" start-bg';
 const sandboxKind = v.union(v.literal("workspace"), v.literal("devices"));
 const endedDeviceStates = new Set(["archiving", "archived", "cancelled", "error"]);
 type SandboxPair = Doc<"boatSandboxPairs">;
@@ -327,7 +307,7 @@ async function provisionSandbox(
     ...options,
     name: isDevices ? `${pair.userId}-devices` : pair.userId,
     from: isDevices ? deviceSnapshot : buildSnapshot,
-    ...(isDevices ? { snapshots: false, files: [coldLauncherFile] } : {}),
+    ...(isDevices ? { snapshots: false } : {}),
   }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
   await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
     id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
