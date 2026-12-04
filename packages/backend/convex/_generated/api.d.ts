@@ -32,6 +32,7 @@ import type * as apps_references from "../apps/references.js";
 import type * as apps_validators from "../apps/validators.js";
 import type * as auth from "../auth.js";
 import type * as billing_index from "../billing/index.js";
+import type * as boat_deviceSnapshots from "../boat/deviceSnapshots.js";
 import type * as connections_actions_crypto from "../connections/actions/crypto.js";
 import type * as connections_actions_oauth from "../connections/actions/oauth.js";
 import type * as connections_convex_index from "../connections/convex/index.js";
@@ -88,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   "apps/validators": typeof apps_validators;
   auth: typeof auth;
   "billing/index": typeof billing_index;
+  "boat/deviceSnapshots": typeof boat_deviceSnapshots;
   "connections/actions/crypto": typeof connections_actions_crypto;
   "connections/actions/oauth": typeof connections_actions_oauth;
   "connections/convex/index": typeof connections_convex_index;
