@@ -19,7 +19,7 @@ platform_tools_revision=37.0.3
 emulator_revision=37.3.10
 system_image_revision=6
 runtime_build=24B8117
-ios_model="iPhone 17 Pro"
+ios_model="${DISPOSABL_IOS_MODEL:-iPhone 17 Pro}"
 ios_data=/opt/disposabl-devices/ios
 startup_budget=150
 builder_stop_budget=2700
@@ -372,7 +372,7 @@ pack() {
     done
   } | tee /opt/disposabl-devices/versions.txt
   pack_device_state
-  pack_toolchain
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then pack_toolchain; fi
 }
 
 bake_android_quick_boot() {
@@ -490,8 +490,13 @@ prepare() {
     actual=$(android_revision "${package%:*}")
     [[ "$actual" == "${package##*:}" ]] || { echo "Unexpected revision of ${package%:*}: $actual (expected ${package##*:})" >&2; exit 1; }
   done
-  "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force \
-    -n disposabl_android -k "$android_image" --device pixel_6 <<< no
+  avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+  android_profile=pixel_6
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} == 1 ]] && "$avdmanager" list device -c | grep -Fx 'pixel_10_pro' >/dev/null; then
+    android_profile=pixel_10_pro
+  fi
+  "$avdmanager" create avd --force -n disposabl_android -k "$android_image" --device "$android_profile" <<< no
+  echo "Android hardware profile: $android_profile"
   avd_config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
   sed -i -E '/^(hw\.(ramSize|cpu\.ncore|gpu\.(enabled|mode)|audio(Input|Output))|fastboot\.(forceColdBoot|forceFastBoot))=/d' "$avd_config"
   cat >> "$avd_config" <<'INI'
@@ -506,16 +511,23 @@ hw.audioOutput=no
 INI
   bake_android_quick_boot
 
-  echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
-  prepare_exact
-  test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
-  test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
-  echo "==> Building Exact host tools for the Boat SDK paths"
-  prepare_boat_bake_tools
-  "$HOME/.local/bin/exact" --help >/dev/null
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then
+    echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
+    prepare_exact
+    test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
+    test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+    echo "==> Building Exact host tools for the Boat SDK paths"
+    prepare_boat_bake_tools
+    "$HOME/.local/bin/exact" --help >/dev/null
+
+  fi
 
   prepare_ios
   pack
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} == 1 ]]; then
+    printf 'android-profile=%s\n' "$android_profile" >> /opt/disposabl-devices/versions.txt
+    install_device_launcher
+  fi
 
   echo "==> Prepared disposabl-devices in $((SECONDS - t0))s"
 }
@@ -1043,6 +1055,29 @@ BOOTSTRAP
   fi
   echo "Packaged Boat setup in ${bytes} bytes"
 }
+
+if [[ ${1:-} == pack-devices-setup ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged Boat setup file}
+  source=$(mktemp)
+  trap 'rm -f -- "$source"' EXIT
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'DISPOSABL_DEVICES_ONLY=1\nDISPOSABL_EXACT_REF=none\nDISPOSABL_EXACT_PREFIX=none\n'
+    printf 'DISPOSABL_IOS_MODEL=%q\n' "iPhone 17"
+    printf 'DISPOSABL_RECIPE_COMMIT=%q\n' "$(git -C "$script_dir" rev-parse HEAD)"
+    printf 'DISPOSABL_RECIPE_SHA256=%q\n' "$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')"
+    printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+    cat "$script_dir/runtime-parts.py"
+    printf '\nDISPOSABL_RUNTIME_READER\n}\n'
+    printf 'install_device_launcher() (\n'
+    (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
+    printf ')\nset -- prepare\n'
+    tail -n +2 "$script_dir/setup.sh"
+  } > "$source"
+  package_native_setup "$source" "$output"
+  exit
+fi
 
 train_restore_order() {
   local source=$1 deadline status

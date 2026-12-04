@@ -740,7 +740,7 @@ case "$cmd" in
 esac
 `;
 
-export const deviceSetupScript = `#!/usr/bin/env bash
+export const deviceInstallScript = `#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$HOME/.local/bin"
 launcher=$(mktemp "$HOME/.local/bin/disposabl-device.XXXXXX")

@@ -59,6 +59,20 @@ export default defineSchema({
     .index("by_userId_and_activeTurn_appSlug", ["userId", "activeTurn.appSlug"])
     .index("by_sandboxSession_tokenHash", ["sandboxSession.tokenHash"]),
 
+  boatDeviceSnapshotBuilds: defineTable({
+    active: v.boolean(),
+    setupScript: v.optional(v.string()),
+    expiresAt: v.number(),
+    status: v.union(
+      v.literal("building"), v.literal("stopping"), v.literal("forking"),
+      v.literal("checking"), v.literal("saving"), v.literal("ready"), v.literal("failed"),
+    ),
+    builderId: v.optional(v.string()),
+    testId: v.optional(v.string()),
+    snapshotId: v.optional(v.string()),
+    error: v.optional(v.string()),
+  }).index("by_active", ["active"]),
+
   apps: defineTable({
     userId: v.id("users"),
     slug: v.string(),
