@@ -326,8 +326,9 @@ android_ready() {
 
 android_restore_quick_boot_memory() {
   local state=$1 snapshot="$ANDROID_AVD_HOME/$ANDROID_NAME.avd/snapshots/default_boot"
-  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes
-  [[ -s "$snapshot/ram.bin.zst" ]] || return 0
+  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes started=$SECONDS
+  local archive="$snapshot/ram.bin.zst" parts="$snapshot/ram-parts" stage
+  [[ -s "$archive" || -s "$parts/part-0000" ]] || return 0
   if mountpoint -q "$memory"; then return 0; fi
   bytes=$(<"$snapshot/ram-size.txt")
   [[ "$bytes" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
@@ -336,15 +337,30 @@ android_restore_quick_boot_memory() {
     sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$store" || return
   fi
   if [[ ! -s "$store/ram.bin" ]]; then
-    if ! zstd -dq -c -- "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
-      [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
+    if [[ -s "$parts/part-0000" ]]; then
+      stage=$(mktemp -d "$state/ram-parts.XXXXXX") || return 1
+      # Retrieve distinct snapshot files concurrently. A single lazy file
+      # deferred Android startup until all of its compressed data arrived.
+      if ! printf '%s\\0' "$parts"/part-* | xargs -0 -P 6 -n 1 -- cp -t "$stage" -- ||
+        ! (set -o pipefail; cat -- "$stage"/part-* | zstd -dq -c > "$store/ram.bin.part"); then
+        rm -rf -- "$stage"
+        rm -f -- "$store/ram.bin.part"
+        return 1
+      fi
+      rm -rf -- "$stage"
+    elif ! zstd -dq -c -- "$archive" > "$store/ram.bin.part"; then
+      rm -f -- "$store/ram.bin.part"
+      return 1
+    fi
+    if [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
       rm -f -- "$store/ram.bin.part"
       return 1
     fi
     mv -f -- "$store/ram.bin.part" "$store/ram.bin" || return
   fi
   touch "$memory" || return
-  sudo -n mount --bind "$store/ram.bin" "$memory"
+  sudo -n mount --bind "$store/ram.bin" "$memory" || return
+  printf 'Android Quick Boot RAM staged in %ss\\n' "$((SECONDS - started))"
 }
 
 android_start() {
@@ -432,6 +448,33 @@ android_stop() {
   rm -f "$CACHE_ROOT/android/emulator.pid"
 }
 
+ios_stage_shaders() (
+  ios_env
+  mkdir -p "$XDG_CACHE_HOME"
+  exec 7>"$CACHE_ROOT/shaders.lock"
+  flock 7
+  [[ ! -e "$XDG_CACHE_HOME/.disposabl-shaders-ready" ]] || return 0
+  local d stage
+  local archive="$DEVICES_ROOT/ios-shaders.tar.zst"
+  stage=$(mktemp -d "$CACHE_ROOT/shaders.XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  if [[ -s "$archive" ]]; then
+    tar --zstd -xf "$archive" -C "$stage"
+  else
+    for d in mesa_shader_cache metal2vulkan; do
+      if [[ -d "$SHADER_SEED/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
+        cp -a -- "$SHADER_SEED/$d" "$stage/"
+      fi
+    done
+  fi
+  for d in mesa_shader_cache metal2vulkan; do
+    if [[ -d "$stage/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
+      mv -- "$stage/$d" "$XDG_CACHE_HOME/"
+    fi
+  done
+  touch "$XDG_CACHE_HOME/.disposabl-shaders-ready"
+)
+
 ios_seed_caches() {
   ios_env
   mkdir -p "$X86SIM_CACHE/metal-framework-extract"
@@ -448,11 +491,6 @@ ios_seed_caches() {
   if [[ -d "$X86SIM_SEED/metal-framework-extract" && -z "$(ls -A "$X86SIM_CACHE/metal-framework-extract" 2>/dev/null || true)" ]]; then
     cp -a "$X86SIM_SEED/metal-framework-extract/." "$X86SIM_CACHE/metal-framework-extract/"
   fi
-  for d in mesa_shader_cache metal2vulkan; do
-    if [[ -d "$SHADER_SEED/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
-      cp -a "$SHADER_SEED/$d" "$XDG_CACHE_HOME/$d"
-    fi
-  done
 }
 
 ios_touch_ready() {
@@ -547,7 +585,9 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    local started=$SECONDS
+    local started=$SECONDS shader_pid
+    ios_stage_shaders 9>&- &
+    shader_pid=$!
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0
       ios_mount_runtime &
@@ -576,6 +616,7 @@ ios_start() {
     fi
     printf 'iPhone runtime and device storage mounted in %ss\\n' "$((SECONDS - started))"
     ios_seed_caches
+    wait "$shader_pid" || exit 1
     printf 'iPhone caches prepared in %ss from launcher start\\n' "$((SECONDS - started))"
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-

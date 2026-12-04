@@ -5,13 +5,18 @@ validate_training_image
 root=/opt/disposabl-devices
 avd=$root/android/avd/disposabl_android.avd
 sdk=$root/android/sdk
-android_memory="$avd/snapshots/default_boot/ram.bin"
-if [[ -s "$android_memory.zst" ]]; then android_memory+=.zst; fi
+android_boot="$avd/snapshots/default_boot"
 restore_files=(
-  "$android_memory"
   "$sdk/system-images/$android_runtime/default/x86_64/system.img"
   "$root/darling.sqsh"
 )
+if [[ -s "$android_boot/ram-parts/part-0000" ]]; then
+  restore_files+=("$android_boot"/ram-parts/part-*)
+elif [[ -s "$android_boot/ram.bin.zst" ]]; then
+  restore_files+=("$android_boot/ram.bin.zst")
+else
+  restore_files+=("$android_boot/ram.bin")
+fi
 if [[ -s "$root/seed.sqsh" ]]; then
   restore_files+=("$root/seed.sqsh")
 else
@@ -19,6 +24,9 @@ else
 fi
 if [[ -s "$root/ios-device-seed.sqsh" ]]; then
   restore_files+=("$root/ios-device-seed.sqsh")
+fi
+if [[ -s "$root/ios-shaders.tar.zst" ]]; then
+  restore_files+=("$root/ios-shaders.tar.zst")
 fi
 if [[ -d "$root/runtime-parts" ]]; then
   parts=("$root"/runtime-parts/part-*)

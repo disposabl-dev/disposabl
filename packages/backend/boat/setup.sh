@@ -245,17 +245,28 @@ prepare_boat_bake_tools() (
 
 pack_android_quick_boot_memory() (
   local snapshot=/opt/disposabl-devices/android/avd/disposabl_android.avd/snapshots/default_boot
-  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" staged bytes
-  if [[ ! -s "$memory" && -s "$archive" ]]; then return 0; fi
-  bytes=$(stat -c %s "$memory")
-  staged=$(mktemp "$snapshot/ram.bin.zst.XXXXXX")
-  trap 'rm -f -- "$staged"' EXIT
-  zstd -T2 -1 -q -c -- "$memory" > "$staged"
-  zstd -tq -- "$staged"
+  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" parts="$snapshot/ram-parts" staged bytes
+  if [[ -s "$parts/part-0000" ]]; then
+    test -s "$snapshot/ram-size.txt"
+    rm -f -- "$memory" "$archive"
+    return
+  fi
+  staged=$(mktemp -d "$snapshot/ram-parts.XXXXXX")
+  trap 'rm -rf -- "$staged"' EXIT
+  if [[ -s "$memory" ]]; then
+    bytes=$(stat -c %s "$memory")
+    zstd -T2 -1 -q -c -- "$memory" | split -b 32M -d -a 4 - "$staged/part-"
+  else
+    test -s "$archive"
+    bytes=$(<"$snapshot/ram-size.txt")
+    split -b 32M -d -a 4 -- "$archive" "$staged/part-"
+  fi
+  cat -- "$staged"/part-* | zstd -tq
   printf '%s\n' "$bytes" > "$snapshot/ram-size.txt"
-  mv -f -- "$staged" "$archive"
-  rm -f -- "$memory"
-  printf 'Packed Android Quick Boot memory from %s to %s bytes\n' "$bytes" "$(stat -c %s "$archive")"
+  test ! -e "$parts"
+  mv -- "$staged" "$parts"
+  rm -f -- "$memory" "$archive"
+  printf 'Packed Android Quick Boot memory from %s bytes into %s parts\n' "$bytes" "$(find "$parts" -type f | wc -l)"
 )
 
 pack_device_state() {
@@ -322,6 +333,8 @@ pack() {
   for d in mesa_shader_cache metal2vulkan; do
     [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
   done
+  tar --zstd -cf /opt/disposabl-devices/ios-shaders.tar.zst -C /opt/disposabl-devices/shader-cache .
+  rm -rf -- /opt/disposabl-devices/shader-cache
   test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   sudo mksquashfs /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/seed.sqsh \
     -comp zstd -Xcompression-level 3 -b 1048576 -processors "$(nproc)" -noappend -no-progress
@@ -710,7 +723,8 @@ measure_devices() {
     echo BOAT_DEVICES_READY
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
-    if [[ -s "$root/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin.zst" ]]; then
+    android_seed="$root/android/avd/disposabl_android.avd/snapshots/default_boot"
+    if [[ -s "$android_seed/ram.bin.zst" || -s "$android_seed/ram-parts/part-0000" ]]; then
       memory="/var/tmp/disposabl-devices-$(id -u)/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin"
       test "$(findmnt -nr -o FSTYPE -M "$memory")" = tmpfs
     fi
