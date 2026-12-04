@@ -8,6 +8,7 @@ const buildSnapshot = "disposabl-dev-environment";
 const buildLifetimeSeconds = 3 * 60 * 60;
 const qualificationRuns = 2;
 const qualificationTimeoutMs = 7 * 60_000;
+const setupStartGraceMs = 3 * 60_000;
 const status = v.union(
   v.literal("building"), v.literal("stopping"), v.literal("forking"),
   v.literal("checking"), v.literal("saving"), v.literal("ready"), v.literal("failed"),
@@ -53,7 +54,7 @@ async function request<T>(method: string, path: string, body?: object, headers?:
 
 const sandboxPath = (id: string) => `/sandboxes/${encodeURIComponent(id)}`;
 const savedPath = `/saved-snapshots/${deviceSnapshot}`;
-const setupReceipt = (id: string) => `/tmp/disposabl-device-setup-${id}.ready`;
+const setupReceipt = (id: string, state: "started" | "ready" | "failed") => `/tmp/disposabl-device-setup-${id}.${state}`;
 
 export const refresh = internalMutation({
   args: { setupScript: v.string(), fromCurrent: v.optional(v.boolean()) },
@@ -141,7 +142,15 @@ async function step(job: Job): Promise<{
   snapshotId?: string;
 }> {
   if (!job.builderId && job.setupScript) {
-    const setupScript = `#!/usr/bin/env bash\nset -e\n(\n${job.setupScript}\n)\ntouch '${setupReceipt(job._id)}'\n`;
+    const setupScript = `#!/usr/bin/env bash
+set -e
+trap 'result=$?; if ((result != 0)); then printf "%s\\n" "$result" >"${setupReceipt(job._id, "failed")}"; fi' EXIT
+touch '${setupReceipt(job._id, "started")}'
+(
+${job.setupScript}
+)
+touch '${setupReceipt(job._id, "ready")}'
+`;
     if (new TextEncoder().encode(setupScript).length > 65_536) {
       throw new Error("The packaged device setup and its completion receipt exceed 64 KiB.");
     }
@@ -161,14 +170,21 @@ async function step(job: Job): Promise<{
         throw new Error(sandbox.setupError?.slice(0, 500) || "Boat device setup failed.");
       }
       if (sandbox.setupStatus === "failed") {
-        // The setup process can finish during a Boat agent update that loses its exit status.
-        if (sandbox.setupError === "exit code unknown") {
-          const { exitCode } = await request<{ exitCode: number }>("POST", `${builder}/commands`, {
-            command: `test -f '${setupReceipt(job._id)}'`, timeoutSeconds: 10,
-          });
-          if (exitCode !== 0) throw new Error("Boat lost the device setup status before the recipe recorded completion.");
-        } else {
+        // Boat may lose either the launch acknowledgement or the process exit status.
+        if (sandbox.setupError !== "exit code unknown" && !sandbox.setupError?.includes("the script may have started on the box")) {
           throw new Error(sandbox.setupError?.slice(0, 500) || "Boat device setup failed.");
+        }
+        const { stdout } = await request<{ stdout: string }>("POST", `${builder}/commands`, {
+          command: `if test -f '${setupReceipt(job._id, "ready")}'; then printf ready;
+            elif test -f '${setupReceipt(job._id, "failed")}'; then printf failed;
+            elif test -f '${setupReceipt(job._id, "started")}'; then printf started; fi`,
+          timeoutSeconds: 10,
+        });
+        const receipt = stdout.trim();
+        if (receipt === "failed") throw new Error("The device recipe exited before completion.");
+        if (receipt !== "ready") {
+          if (receipt === "started" || Date.now() - job._creationTime < setupStartGraceMs) return { status: job.status };
+          throw new Error("Boat lost the device setup status before the recipe recorded a start.");
         }
       } else if (sandbox.setupStatus !== "done") return { status: job.status };
       if (!sandbox.hydrated) return { status: job.status };
