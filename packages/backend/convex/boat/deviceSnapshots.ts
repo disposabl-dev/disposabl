@@ -17,6 +17,7 @@ type Sandbox = {
   id: string;
   state: string;
   hydrated?: boolean;
+  snapshotAvailable?: boolean;
   holdsCreatorLogins?: boolean;
   setupStatus?: string;
   setupError?: string;
@@ -156,7 +157,8 @@ async function step(job: Job): Promise<{
     case "stopping": {
       const sandbox = await fetchSandbox(job.builderId);
       if (sandbox.stop?.status === "failed") throw new Error("Boat failed to stop the device builder.");
-      return { status: sandbox.state === "stopped" && sandbox.stop?.status === "completed" ? "forking" : job.status };
+      const captured = sandbox.state === "archived" && sandbox.stop?.status === "completed" && sandbox.snapshotAvailable;
+      return { status: captured ? "forking" : job.status };
     }
     case "forking": {
       const qualificationStartedAt = Date.now();
@@ -168,7 +170,7 @@ async function step(job: Job): Promise<{
     case "checking": {
       if (!job.testId) throw new Error("Device qualification sandbox ID is missing.");
       const sandbox = await fetchSandbox(job.testId);
-      if (sandbox.state === "error" || sandbox.state === "stopped") throw new Error("Device qualification VM stopped.");
+      if (sandbox.state === "error" || sandbox.state === "archived") throw new Error("Device qualification VM stopped.");
       if (!["ready", "idle", "running"].includes(sandbox.state)) return { status: job.status };
       const { exitCode } = await request<{ exitCode: number }>("POST", `${sandboxPath(job.testId)}/commands`, {
         command: bootProbe, timeoutSeconds: 20,
