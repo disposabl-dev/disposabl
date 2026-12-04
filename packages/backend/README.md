@@ -49,6 +49,16 @@ The private `disposabl-devices` Boat snapshot pre-installs a clean Android API 3
 - `disposabl-device android adb ...` drives the Android emulator (e.g. `install -r <apk>`, `shell`, `exec-out screencap -p`).
 - `disposabl-device iphone-duo sim ...` drives iPhone Duo (e.g. `install <app.ipa>`, `launch <bundle-id>`, `snapshot`, `screenshot`, `tap`, `type`, `scroll`).
 
+To provision a fresh Android-only test worker, package the direct setup recipe
+from this directory and pass it to Boat. It downloads the pinned emulator, ADB,
+and system image from Google and boots a Pixel 10 Pro configuration with Quick Boot disabled.
+
+```sh
+bash boat/setup.sh pack-android-direct-setup /tmp/disposabl-android-setup.sh
+boat new --type large --no-env --no-snapshots --setup-file /tmp/disposabl-android-setup.sh
+boat exec <sandbox-id> -- disposabl-device android status
+```
+
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 
 Disposabl sets the service origin on Boat create and resume. Before each agent turn it rotates a 30-day session in memory and verifies `disposabl login status`. Provider and app operations require an active turn. Git and `gh` obtain a GitHub App token for the linked repository with Contents, Pull requests, and Workflows write access and Actions read access. The agent follows the app-building skill, publishes to `main` by default, and uses a worktree and pull request when asked for a preview.

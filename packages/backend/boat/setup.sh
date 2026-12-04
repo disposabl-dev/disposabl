@@ -18,6 +18,12 @@ android_ndk=27.3.13750724
 platform_tools_revision=37.0.3
 emulator_revision=37.3.10
 system_image_revision=6
+platform_tools_archive=platform-tools_r37.0.3-linux.zip
+platform_tools_sha1=e1579b288a7ae4e9bc28dedec6a154d78b3c04ed
+emulator_archive=emulator-linux_x64-16970787.zip
+emulator_sha1=5f7314368fc6c05c937f6991bb4106214dc389e7
+android_image_archive=sys-img/android/x86_64-37.0_r06.zip
+android_image_sha1=8842a57a6b146423debb46c1496a9c0986aa1b9e
 runtime_build=24B8117
 ios_model="${DISPOSABL_IOS_MODEL:-iPhone 17 Pro}"
 ios_data=/opt/disposabl-devices/ios
@@ -103,7 +109,7 @@ install_android_package() {
   local package=$1 archive=$2 sha1=$3 unpack="$work/android-package"
   local -a contents
   mkdir -p "$unpack" "$(dirname "$ANDROID_HOME/$package")"
-  curl -fsSL --retry 3 --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
+  curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
   printf '%s  %s\n' "$sha1" "$work/android-package.zip" | sha1sum -c -
   unzip -q -o "$work/android-package.zip" -d "$unpack"
   contents=("$unpack"/*)
@@ -112,6 +118,61 @@ install_android_package() {
   rm -f "$work/android-package.zip"
   rmdir "$unpack"
 }
+
+prepare_android_direct() (
+  # A blank worker can start Android directly from Google's small set of
+  # required archives. Build tools and device snapshots belong to other jobs.
+  local work tools_pid emulator_pid image_pid pid failed=0
+  local root=/opt/disposabl-devices
+  export ANDROID_HOME="$root/android/sdk"
+  export ANDROID_AVD_HOME="$root/android/avd"
+  sudo -n install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$root" "$root/android"
+  mkdir -p "$ANDROID_HOME" "$ANDROID_AVD_HOME/disposabl_android.avd"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  install_direct_package() (
+    work=$(mktemp -d "$work/package.XXXXXX")
+    install_android_package "$@"
+  )
+  install_direct_package platform-tools "$platform_tools_archive" "$platform_tools_sha1" &
+  tools_pid=$!
+  install_direct_package emulator "$emulator_archive" "$emulator_sha1" &
+  emulator_pid=$!
+  install_direct_package "system-images/$android_runtime/default/x86_64" "$android_image_archive" "$android_image_sha1" &
+  image_pid=$!
+  for pid in "$tools_pid" "$emulator_pid" "$image_pid"; do
+    wait "$pid" || failed=1
+  done
+  ((failed == 0))
+  cat >"$ANDROID_AVD_HOME/disposabl_android.ini" <<INI
+avd.ini.encoding=UTF-8
+path=$ANDROID_AVD_HOME/disposabl_android.avd
+target=$android_runtime
+INI
+  cat >"$ANDROID_AVD_HOME/disposabl_android.avd/config.ini" <<INI
+AvdId=disposabl_android
+avd.ini.displayname=Pixel 10 Pro
+abi.type=x86_64
+hw.cpu.arch=x86_64
+tag.id=default
+tag.display=Default Android System Image
+image.sysdir.1=system-images/$android_runtime/default/x86_64/
+hw.device.name=pixel_10_pro
+hw.lcd.width=1280
+hw.lcd.height=2856
+hw.lcd.density=480
+hw.ramSize=2048
+hw.cpu.ncore=2
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+hw.audioInput=no
+hw.audioOutput=no
+disk.dataPartition.size=6G
+INI
+  touch "$root/android/always-cold"
+  install_device_launcher
+  "$HOME/.local/bin/disposabl-device" start-bg
+)
 
 android_revision() {
   sed -nE 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*([0-9.]+)[[:space:]]*$/\1/p' "$ANDROID_HOME/$1/source.properties"
@@ -504,14 +565,14 @@ prepare() {
   { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
   # SDK Manager package names resolve to the latest revision, including for system images.
   # Install the exact Google repository archives used to qualify Quick Boot.
-  install_android_package platform-tools platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed
-  install_android_package emulator emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7
+  install_android_package platform-tools "$platform_tools_archive" "$platform_tools_sha1"
+  install_android_package emulator "$emulator_archive" "$emulator_sha1"
   if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then
     install_android_package "platforms/$android_sdk" platform-37.2_r02.zip d52b3062af96f7c4dfdca5a479cd1db33ae83762
     install_android_package "build-tools/$android_build_tools" build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe
     install_android_package "ndk/$android_ndk" android-ndk-r27d-linux.zip 22105e410cf29afcf163760cc95522b9fb981121
   fi
-  install_android_package "system-images/$android_runtime/default/x86_64" sys-img/android/x86_64-37.0_r06.zip 8842a57a6b146423debb46c1496a9c0986aa1b9e
+  install_android_package "system-images/$android_runtime/default/x86_64" "$android_image_archive" "$android_image_sha1"
   register_android_packages
   for package in "platform-tools:$platform_tools_revision" "emulator:$emulator_revision" "system-images/$android_runtime/default/x86_64:$system_image_revision"; do
     actual=$(android_revision "${package%:*}")
@@ -561,6 +622,11 @@ INI
 }
 if [[ ${1:-} == prepare ]]; then
   prepare
+  exit 0
+fi
+
+if [[ ${1:-} == prepare-android-direct ]]; then
+  prepare_android_direct
   exit 0
 fi
 
@@ -1092,7 +1158,7 @@ BOOTSTRAP
   echo "Packaged Boat setup in ${bytes} bytes"
 }
 
-if [[ ${1:-} == pack-devices-setup ]]; then
+if [[ ${1:-} == pack-devices-setup || ${1:-} == pack-android-direct-setup ]]; then
   script_dir=$(cd "$(dirname "$0")" && pwd)
   output=${2:?Expected the path for the packaged Boat setup file}
   source=$(mktemp)
@@ -1108,7 +1174,12 @@ if [[ ${1:-} == pack-devices-setup ]]; then
     printf '\nDISPOSABL_RUNTIME_READER\n}\n'
     printf 'install_device_launcher() (\n'
     (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
-    printf ')\nset -- prepare\n'
+    printf ')\n'
+    if [[ $1 == pack-android-direct-setup ]]; then
+      printf 'set -- prepare-android-direct\n'
+    else
+      printf 'set -- prepare\n'
+    fi
     tail -n +2 "$script_dir/setup.sh"
   } > "$source"
   package_native_setup "$source" "$output"

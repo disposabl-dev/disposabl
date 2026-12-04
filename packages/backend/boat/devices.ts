@@ -400,7 +400,11 @@ android_start() {
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.
     # Keep the original flags for sandboxes provisioned from older images.
-    if [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then snapshot+=(-read-only); fi
+    if [[ -f "$DEVICES_ROOT/android/always-cold" ]]; then
+      snapshot=(-no-snapshot)
+    elif [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then
+      snapshot+=(-read-only)
+    fi
     local pid boot_id current_boot
     if [[ -r "$state/emulator.pid" ]]; then
       read -r pid boot_id < "$state/emulator.pid" || true
