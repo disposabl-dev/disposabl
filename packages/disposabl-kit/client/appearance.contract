@@ -1,0 +1,52 @@
+style AppearanceSegment
+  appearance="none"
+  display="flex"
+  min-height=36
+  min-width=40
+  padding="0 10px"
+  align-items="center"
+  justify-content="center"
+  border="1px solid transparent"
+  border-radius=8
+  font="-exact-footnote"
+  font-weight=600
+  white-space="nowrap"
+  cursor="pointer"
+  :hover
+    color="-exact-label"
+  :focus-visible
+    border-color="AccentColor"
+
+component AppearancePicker
+  props
+    value: string
+    onChange: action
+    label: string
+    systemLabel: string
+    lightLabel: string
+    darkLabel: string
+    compact: bool
+    controlId: string
+  view
+    if compact
+      select value=value change=onChange aria-label=label testId=controlId min-height=38 padding="0 8px" border="1px solid -exact-separator" border-radius=10 background-color="-exact-secondary-background" color="-exact-label" font="-exact-footnote" font-weight=600
+        option systemLabel value="system"
+        option lightLabel value="light"
+        option darkLabel value="dark"
+    else
+      row role="group" aria-label=label testId=controlId align-items="center" flex-shrink=0 gap=2 padding=3 border="1px solid -exact-separator" border-radius=12 background-color="-exact-secondary-background"
+        AppearanceSegmentButton(keyName="system", name=systemLabel, value=value, onChange=onChange, controlId=controlId)
+        AppearanceSegmentButton(keyName="light", name=lightLabel, value=value, onChange=onChange, controlId=controlId)
+        AppearanceSegmentButton(keyName="dark", name=darkLabel, value=value, onChange=onChange, controlId=controlId)
+
+component AppearanceSegmentButton
+  props
+    keyName: string
+    name: string
+    value: string
+    onChange: action
+    controlId: string
+  derive selected = value == keyName
+  view
+    button class=AppearanceSegment press=onChange(keyName) aria-pressed=selected testId=`${controlId}-${keyName}` background-color=(selected ? "-exact-background" : "transparent") border-color=(selected ? "-exact-separator" : "transparent") color=(selected ? "-exact-label" : "-exact-secondary-label")
+      text name
