@@ -132,6 +132,8 @@
   "chat.describe": "बताएं कि आप कैसा ऐप बनाना चाहते हैं…",
   "chat.followUp": "कोई बदलाव बताएं…",
   "chat.send": "प्रॉम्प्ट भेजें",
+  "chat.attachFile": "फ़ाइल जोड़ें",
+  "chat.removeFile": "अटैचमेंट हटाएँ",
   "chat.build": "ऐप बनाएं",
   "chat.you": "आप",
   "chat.empty": "बातचीत शुरू करने के लिए संदेश भेजें।",
