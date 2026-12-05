@@ -2,6 +2,7 @@ import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { authGrants, authSources, setAuthTokenListener } from './auth';
 import { appSources } from './app-sources';
 import { legalDocuments } from './legal-content';
+import { onboardingSources } from './onboarding';
 import { convex } from '@exact/convex';
 import { getFunctionName, makeFunctionReference } from 'convex/server';
 import { convexToJson, jsonToConvex } from 'convex/values';
@@ -35,6 +36,7 @@ function webRequest(path: string, body?: object) {
 const sources: Sources = {
   ...authSources,
   ...appSources(client),
+  ...onboardingSources,
   loadMcpConsent: async ([id]) => {
     const response = await webRequest(`/api/mcp/consent?request=${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error('Could not load consent');

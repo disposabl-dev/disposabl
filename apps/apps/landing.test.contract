@@ -3,8 +3,9 @@ answer source loadAppFeatures with {"ready":true,"authentication":true,"consent"
 answer source restoreSession with {"signedIn":false,"name":"","google":false,"error":""}
 answer source passwordSession with {"signedIn":true,"name":"Preview","google":false,"error":""}
 answer source loadApps with []
+answer source loadBilling with {"mode":"test","decision":"subscribe","checkoutPending":false}
 
-test "a landing prompt survives sign-in and returns to Your apps" on web
+test "a landing prompt survives sign-in and dismissing plans" on web
   clock +1
   clock data
   expect tree has "landing-title"
@@ -25,9 +26,12 @@ test "a landing prompt survives sign-in and returns to Your apps" on web
   clock data
   expect text "page-title" == "Your apps"
   expect state draft == "Build a pocket counter"
+  expect tree has "review-plan-lite"
+  tap "review-plan-factory"
+  expect text "review-pay" == "Continue with Factory"
+  tap "close-onboarding"
   expect tree has "new-from-apps"
-  tap "new-from-apps"
-  expect tree has "composer"
+  expect state draft == "Build a pocket counter"
 
 test "downloads keeps both store links" on web
   at "/downloads"

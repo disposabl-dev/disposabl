@@ -3,9 +3,10 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseEnv } from "node:util";
-import { Argument, Command } from "commander";
+import { Argument, Command, Option } from "commander";
 import { logout, openUrl } from "./auth.mjs";
 import { apiOrigin, createClient, providerLink } from "./client.mjs";
+import { checkoutArguments, cloudBillingReason, stripeCheckoutUrl } from "./billing.mjs";
 import { sandboxSession } from "./sandbox.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8"));
@@ -23,7 +24,7 @@ function readOptional(file) {
   }
 }
 
-const serviceCommands = new Set(["agent", "apps", "connections", "previews"]);
+const serviceCommands = new Set(["agent", "apps", "billing", "connections", "previews"]);
 const defaultServiceOrigin = "https://www.disposabl.dev";
 let serviceCommand = false;
 
@@ -182,6 +183,18 @@ program.command("call <operationId> [jsonArgs]").description("Call an operation 
 
 const staticCommands = ["build", "login", "status", "logout", "list", "call", "help"];
 
+async function showCloudCheckout(reason, options) {
+  const { client, operations } = await contract();
+  const checkout = operations.find(operation => commandParts(operation.path).join("/") === "billing/checkout");
+  if (!checkout) throw new Error("Checkout is currently unavailable for this Disposabl account.");
+  const args = checkoutArguments(reason, options);
+  const response = await call(checkout, args);
+  const url = stripeCheckoutUrl(response?.url);
+  if (options.browser && !client.sandbox && process.stdin.isTTY) openUrl(url);
+  output({ sent: false, reason, offer: args.offer, ...(args.amountCents && { amountCents: args.amountCents }), checkoutUrl: url });
+  process.exitCode = 2;
+}
+
 function addOperation(operation) {
   const parts = commandParts(operation.path);
   const [first] = parts;
@@ -199,11 +212,24 @@ function addOperation(operation) {
     else command.option(flag, description);
   }
   const provider = parts[0] === "connections" && parts[2] === "connect" ? parts[1] : null;
+  const sendsCloudPrompt = parts[0] === "agent" && ["send", "sendMessage"].includes(parts.at(-1));
   if (provider) command.option("--no-browser", "Print the provider link");
+  if (sendsCloudPrompt) {
+    command.option("--no-browser", "Print the Stripe link");
+    command.addOption(new Option("--billing-plan <plan>", "Plan to open if a subscription is needed").choices(["lite", "factory"]));
+    command.option("--topup-amount <dollars>", "Amount to open if a top-up is needed");
+  }
   command.action(async options => {
     const args = Object.fromEntries(parameters.filter(field => options[field.name] !== undefined)
       .map(field => [field.name, field.schema?.type === "string" ? options[field.name] : JSON.parse(options[field.name])]));
-    const response = await call(operation, args);
+    let response;
+    try {
+      response = await call(operation, args);
+    } catch (error) {
+      const reason = sendsCloudPrompt && cloudBillingReason(error);
+      if (reason) return showCloudCheckout(reason, options);
+      throw error;
+    }
     if (provider) {
       const link = providerLink(provider, response?.url);
       if (options.browser && !(await contract()).client.sandbox) openUrl(link);
