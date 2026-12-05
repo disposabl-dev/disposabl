@@ -115,3 +115,32 @@ test("Boat image setup carries only short-lived private read URLs and fits the s
   const generated = spawnSync("bun", [generator, "--check"], { encoding: "utf8" });
   expect(generated.status, generated.stderr).toBe(0);
 });
+
+test("the existing Exact R2 grant can boot the encrypted object without exporting an R2 access key", async () => {
+  const { signedRunReadySetup } = await import("../convex/boat/runReadyRelease");
+  const key = `v2/ci/device-pilot/${"a".repeat(24)}-pair.bin`;
+  const indexSha256 = "b".repeat(64);
+  const candidate = {
+    version: "v1",
+    imageSha256: "a".repeat(64),
+    manifestSha256: indexSha256,
+    runs: [],
+    sealedImage: { key, bytes: 100_020, plainBytes: 99_500, indexOffset: 100_000, indexLength: 20, indexSha256 },
+  };
+  const imageUrl = `https://${"e".repeat(32)}.r2.cloudflarestorage.com/cache/${key}?X-Amz-Date=20261205T100000Z&X-Amz-Expires=7200&X-Amz-Credential=fixture&X-Amz-Signature=fixture`;
+  const credentials = {
+    imageUrl,
+    decryptionCertificate: "-----BEGIN CERTIFICATE-----\nZml4dHVyZQ==\n-----END CERTIFICATE-----",
+    decryptionIdentity: "-----BEGIN PRIVATE KEY-----\nZml4dHVyZQ==\n-----END PRIVATE KEY-----",
+  };
+  const now = Date.UTC(2026, 11, 5, 10, 0, 30);
+  const setup = await signedRunReadySetup(JSON.stringify(credentials), candidate, now);
+  expect(setup).toContain("sealed-v1");
+  expect(setup).toContain("sealed-image.py");
+  expect(setup).not.toContain("secretAccessKey");
+  expect(spawnSync("bash", ["-n"], { input: setup }).status).toBe(0);
+  await expect(signedRunReadySetup(
+    JSON.stringify({ ...credentials, imageUrl: imageUrl.replace("-pair.bin", "-android.bin") }), candidate, now,
+  )).rejects.toThrow("does not match");
+  await expect(signedRunReadySetup(JSON.stringify(credentials), candidate, now + 7_000_000)).rejects.toThrow("boot window");
+});

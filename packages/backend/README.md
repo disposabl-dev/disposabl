@@ -113,6 +113,17 @@ writable overlay.
    The R2 settings contain `accountId`, `bucket`, `accessKeyId`, and
    `secretAccessKey`. A worker receives expiring read URLs for two objects.
 
+For the existing Exact R2 connection, the isolated CI pilot can mint a
+per-object read grant using the credentials that already live in GitHub Actions.
+The image uses individually authenticated encrypted frames and one range index.
+For this layout the release receipt also carries `sealedImage` with `key`,
+`bytes`, `plainBytes`, `indexOffset`, `indexLength`, and `indexSha256`.
+Set `manifestSha256` to `indexSha256`. The runtime setting accepts
+`imageUrl`, `decryptionCertificate`, and `decryptionIdentity` for this layout.
+Use a scoped read grant for that exact image with at least eight minutes left.
+The image remains encrypted in R2, and the bootstrap authenticates and decrypts
+each byte range before writing it to the worker's local SquashFS.
+
 This release switch applies to `boat/deviceSnapshots:provision`. The live agent
 still uses its existing workspace route. Keep the separate worker behind
 qualification and a verified workspace-to-device control path before switching

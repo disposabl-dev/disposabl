@@ -40,13 +40,13 @@ if [[ ${1:-} == status ]]; then
   exit
 fi
 
-manifest_hash=${1:?Missing release manifest checksum}
-[[ "$manifest_hash" =~ ^[a-f0-9]{64}$ ]]
+manifest_hash=${1:?Missing device image layout or release manifest checksum}
+[[ "$manifest_hash" == sealed-v1 || "$manifest_hash" =~ ^[a-f0-9]{64}$ ]]
 install -d -m 700 "$state"
 # A failed session belongs to a disposable worker and is replaced by the caller.
 cleanup() {
   local result=$?
-  rm -f "$here/image.url" "$here/manifest.url"
+  rm -f "$here/image.url" "$here/manifest.url" "$here/image.key"
   if (( result != 0 )); then
     systemctl --user stop "$unit" 8>&- 2>/dev/null || true
     if mountpoint -q "$state/image"; then sudo -n umount -- "$state/image" || true; fi
@@ -60,13 +60,19 @@ test ! -e "$state/ready" && test ! -e "$state/session"
 test -r /dev/kvm && test -w /dev/kvm
 test ! -e /opt/disposabl-devices
 date +SETUP_STARTED=%s.%N
-manifest_url=$(<"$here/manifest.url")
-curl --fail --silent --show-error --max-time 12 --max-filesize 131072 \
-  --config - --output "$state/manifest.json" <<CURL
+if [[ "$manifest_hash" == sealed-v1 ]]; then
+  python3 "$here/sealed-image.py" fetch "$here/image.url" "$here/metadata.json" \
+    "$here/image.crt" "$here/image.key" "$state/devices.sqsh"
+  rm -f "$here/image.url" "$here/image.key"
+else
+  manifest_url=$(<"$here/manifest.url")
+  curl --fail --silent --show-error --max-time 12 --max-filesize 131072 \
+    --config - --output "$state/manifest.json" <<CURL
 url = "$manifest_url"
 CURL
-printf '%s  %s\n' "$manifest_hash" "$state/manifest.json" | sha256sum --strict -c --quiet
-python3 "$here/ranges.py" fetch "$state/manifest.json" "$here/image.url" "$state/devices.sqsh"
+  printf '%s  %s\n' "$manifest_hash" "$state/manifest.json" | sha256sum --strict -c --quiet
+  python3 "$here/ranges.py" fetch "$state/manifest.json" "$here/image.url" "$state/devices.sqsh"
+fi
 install -d -m 700 "$state/image"
 sudo -n mount -t squashfs -o loop,ro -- "$state/devices.sqsh" "$state/image"
 date +IMAGE_MOUNTED=%s.%N
