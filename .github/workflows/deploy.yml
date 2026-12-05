@@ -64,7 +64,7 @@ jobs:
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
             const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
-            const native = [...platform.mobile, ...platform.desktop];
+            const native = [...(production ? platform.mobile : []), ...platform.desktop];
             const plugins = [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
