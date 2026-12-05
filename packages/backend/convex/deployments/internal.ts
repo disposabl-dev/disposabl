@@ -1,3 +1,4 @@
+import { appleAccount } from "../connections/validators";
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
 import { acceptsRelease, platformField, recordResult, releaseRun, report } from "./validation";
@@ -62,33 +63,37 @@ export const record = internalMutation({
   },
 });
 
+const appleRelease = v.object({
+  status: v.string(), mode: v.optional(v.string()), run: v.optional(releaseRun), buildNumber: v.optional(v.number()),
+  packageId: v.optional(v.string()), commitSha: v.optional(v.string()), artifactUrl: v.optional(v.string()),
+});
+
 export const appleTarget = internalQuery({
-  args: { repositoryId: v.number(), buildNumber: v.number() },
+  args: { repositoryId: v.number(), buildNumber: v.number(), platform: v.optional(v.union(v.literal("ios"), v.literal("macos"))) },
   returns: v.union(v.null(), v.object({
     appId: v.id("apps"), userId: v.id("users"), githubOwner: v.string(), githubRepoName: v.string(), installationId: v.string(),
-    apple: v.object({ issuerId: v.string(), encrypted: v.string() }),
+    apple: appleAccount,
     reserved: v.union(v.null(), v.object({ version: v.string(), commitSha: v.string(), assetDigest: v.string() })),
-    ios: v.union(v.null(), v.object({
-      status: v.string(), mode: v.optional(v.string()), run: v.optional(releaseRun), buildNumber: v.optional(v.number()),
-      packageId: v.optional(v.string()), commitSha: v.optional(v.string()), artifactUrl: v.optional(v.string()),
-    })),
+    ios: v.union(v.null(), appleRelease),
+    macos: v.union(v.null(), appleRelease),
   })),
-  handler: async (ctx, { repositoryId, buildNumber }) => {
+  handler: async (ctx, { repositoryId, buildNumber, platform = "ios" }) => {
     const app = await ctx.db.query("apps").withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", repositoryId)).unique();
     if (!app) return null;
     const connection = await findConnection(ctx, app.userId);
     if (!connection?.apple || connection.github?.owner.toLowerCase() !== app.githubOwner.toLowerCase()) return null;
-    const ios = app.prod?.ios;
-    const reserved = await ctx.db.query("appleUploads").withIndex("by_appId_and_buildNumber", q =>
+    const release = app.prod?.[platform];
+    const reserved = platform === "macos" ? null : await ctx.db.query("appleUploads").withIndex("by_appId_and_buildNumber", q =>
       q.eq("appId", app._id).eq("buildNumber", buildNumber)).unique();
+    const project = release ? {
+      status: release.status, mode: release.mode, run: release.run, buildNumber: release.buildNumber,
+      packageId: release.packageId, commitSha: release.commitSha, artifactUrl: release.artifactUrl,
+    } : null;
     return {
       appId: app._id, userId: app.userId, githubOwner: app.githubOwner, githubRepoName: app.githubRepoName,
       installationId: connection.github.installationId, apple: connection.apple,
       reserved: reserved ? { version: reserved.version, commitSha: reserved.commitSha, assetDigest: reserved.assetDigest } : null,
-      ios: ios ? {
-        status: ios.status, mode: ios.mode, run: ios.run, buildNumber: ios.buildNumber,
-        packageId: ios.packageId, commitSha: ios.commitSha, artifactUrl: ios.artifactUrl,
-      } : null,
+      ios: platform === "ios" ? project : null, macos: platform === "macos" ? project : null,
     };
   },
 });
