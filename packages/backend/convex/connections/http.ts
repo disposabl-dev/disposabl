@@ -66,7 +66,46 @@ const selectGithub = httpAction(async (ctx, request) => {
   }
 });
 
+const applePath = "/dashboard/connections/apple";
+
+const appleForm = httpAction(async (ctx, request) => {
+  const state = new URL(request.url).searchParams.get("state") ?? "";
+  if (!validState.test(state) || !await ctx.runAction(internal.connections.apple.actions.active, { state })) return failed();
+  return page(`<h1>Connect App Store Connect</h1>
+<p>Use an Admin team key to let Disposabl sign iOS builds and send them to your internal TestFlight group.</p>
+<p><a href="https://appstoreconnect.apple.com/" target="_blank" rel="noopener noreferrer">Open App Store Connect</a></p>
+<form method="post" action="${applePath}" autocomplete="off">
+<input name="state" type="hidden" value="${state}">
+<p><label>Issuer ID <input name="issuerId" required maxlength="36" autocapitalize="none" spellcheck="false"></label></p>
+<p><label>Key ID <input name="keyId" required maxlength="10" autocapitalize="none" spellcheck="false"></label></p>
+<p><label>Private key (.p8) <textarea name="privateKey" required maxlength="2048" rows="5" spellcheck="false"></textarea></label></p>
+<button>Connect Apple</button>
+</form>`, 200, "same-origin");
+});
+
+const saveApple = httpAction(async (ctx, request) => {
+  if (request.headers.get("Origin") !== new URL(env.CONVEX_SITE_URL).origin) return failed();
+  if (request.headers.get("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") return failed();
+  const form = await readRequestText(request);
+  if (form === null || form.length > 8_000) return failed();
+  const params = new URLSearchParams(form);
+  const state = params.get("state") ?? "";
+  const issuerId = params.get("issuerId")?.trim() ?? "";
+  const keyId = params.get("keyId")?.trim() ?? "";
+  const privateKey = params.get("privateKey")?.trim() ?? "";
+  if (!validState.test(state) || !issuerId || issuerId.length > 36 || !keyId || keyId.length > 10 ||
+      !privateKey || privateKey.length > 2048) return failed();
+  try {
+    await ctx.runAction(internal.connections.apple.actions.save, { state, issuerId, keyId, privateKey });
+    return done();
+  } catch {
+    return page("<h1>Apple connection incomplete</h1><p>Check the App Store Connect Admin team key and try a new connection from Disposabl.</p>", 400);
+  }
+});
+
 export function registerProviderConnections(http: HttpRouter) {
+  http.route({ path: applePath, method: "GET", handler: appleForm });
+  http.route({ path: applePath, method: "POST", handler: saveApple });
   http.route({ path: `${callback}/github`, method: "GET", handler: complete("github") });
   http.route({ path: `${callback}/convex`, method: "GET", handler: complete("convex") });
   http.route({ path: `${callback}/github`, method: "POST", handler: selectGithub });

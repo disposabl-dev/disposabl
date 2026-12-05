@@ -5884,6 +5884,60 @@
         "type": "object"
       }
     },
+    "connections/apple/internal:connect": {
+      "kind": "action",
+      "readOnly": false,
+      "args": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "returns": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
+    "connections/apple/internal:disconnect": {
+      "kind": "mutation",
+      "readOnly": false,
+      "args": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "returns": {
+        "type": "null"
+      }
+    },
+    "connections/apple/internal:status": {
+      "kind": "query",
+      "readOnly": true,
+      "args": {
+        "additionalProperties": false,
+        "properties": {},
+        "type": "object"
+      },
+      "returns": {
+        "additionalProperties": false,
+        "properties": {
+          "connected": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connected"
+        ],
+        "type": "object"
+      }
+    },
     "connections/convex/internal:connect": {
       "kind": "action",
       "readOnly": false,
@@ -6009,6 +6063,18 @@
       "returns": {
         "additionalProperties": false,
         "properties": {
+          "apple": {
+            "additionalProperties": false,
+            "properties": {
+              "connected": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "connected"
+            ],
+            "type": "object"
+          },
           "convex": {
             "additionalProperties": false,
             "properties": {
@@ -6041,6 +6107,7 @@
           }
         },
         "required": [
+          "apple",
           "convex",
           "github"
         ],

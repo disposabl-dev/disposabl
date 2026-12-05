@@ -9,7 +9,13 @@ export const githubAccount = v.object({ owner: v.string(), installationId: v.str
 export const convexAccount = v.object({ teamId: v.number(), accessToken: v.string(), deployReady: v.optional(v.literal(true)) });
 export const githubStatus = v.object({ connected: v.boolean(), owner: v.optional(v.string()) });
 export const convexStatus = v.object({ connected: v.boolean(), teamId: v.optional(v.number()) });
-export const connectionsStatus = v.object({ github: githubStatus, convex: convexStatus });
+export const appleAccount = v.object({
+  issuerId: v.string(),
+  encrypted: v.string(),
+});
+export const appleFlow = v.object({ stateHash: v.string(), expiresAt: v.number(), consumed: v.optional(v.literal(true)) });
+export const appleStatus = v.object({ connected: v.boolean() });
+export const connectionsStatus = v.object({ github: githubStatus, convex: convexStatus, apple: appleStatus });
 export const flow = v.object({
   stateHash: v.string(),
   expiresAt: v.number(),

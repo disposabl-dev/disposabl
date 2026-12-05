@@ -61,3 +61,54 @@ export const record = internalMutation({
     return "recorded" as const;
   },
 });
+
+export const appleTarget = internalQuery({
+  args: { repositoryId: v.number() },
+  returns: v.union(v.null(), v.object({
+    appId: v.id("apps"), userId: v.id("users"), githubOwner: v.string(), githubRepoName: v.string(), installationId: v.string(),
+    apple: v.object({ issuerId: v.string(), encrypted: v.string() }),
+    ios: v.union(v.null(), v.object({
+      status: v.string(), mode: v.optional(v.string()), run: v.optional(releaseRun), buildNumber: v.optional(v.number()),
+      packageId: v.optional(v.string()), commitSha: v.optional(v.string()), artifactUrl: v.optional(v.string()),
+    })),
+  })),
+  handler: async (ctx, { repositoryId }) => {
+    const app = await ctx.db.query("apps").withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", repositoryId)).unique();
+    if (!app) return null;
+    const connection = await findConnection(ctx, app.userId);
+    if (!connection?.apple || connection.github?.owner.toLowerCase() !== app.githubOwner.toLowerCase()) return null;
+    const ios = app.prod?.ios;
+    return {
+      appId: app._id, userId: app.userId, githubOwner: app.githubOwner, githubRepoName: app.githubRepoName,
+      installationId: connection.github.installationId, apple: connection.apple,
+      ios: ios ? {
+        status: ios.status, mode: ios.mode, run: ios.run, buildNumber: ios.buildNumber,
+        packageId: ios.packageId, commitSha: ios.commitSha, artifactUrl: ios.artifactUrl,
+      } : null,
+    };
+  },
+});
+
+export const reserveAppleUpload = internalMutation({
+  args: {
+    appId: v.id("apps"), buildNumber: v.number(), version: v.string(), commitSha: v.string(), assetDigest: v.string(),
+    expectedConnection: v.string(), start: v.boolean(),
+  },
+  returns: v.union(v.literal("new"), v.literal("retry"), v.literal("conflict")),
+  handler: async (ctx, { expectedConnection, start, ...args }) => {
+    const app = await ctx.db.get("apps", args.appId);
+    if (!app || (await findConnection(ctx, app.userId))?.apple?.encrypted !== expectedConnection) return "conflict" as const;
+    const existing = await ctx.db.query("appleUploads").withIndex("by_appId_and_buildNumber", q =>
+      q.eq("appId", args.appId).eq("buildNumber", args.buildNumber)).unique();
+    if (existing) {
+      if (existing.version !== args.version || existing.commitSha !== args.commitSha || existing.assetDigest !== args.assetDigest) {
+        return "conflict" as const;
+      }
+      if (start && !existing.started) await ctx.db.patch("appleUploads", existing._id, { started: true });
+      return existing.started ? "retry" as const : "new" as const;
+    }
+    if (start) return "conflict" as const;
+    await ctx.db.insert("appleUploads", args);
+    return "new" as const;
+  },
+});
