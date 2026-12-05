@@ -88,9 +88,12 @@ export async function prepareAppleStoreApp(request: AppleRequest, bundleId: stri
   const internalGroup = internal.length === 1 ? internal[0] : internal.find(group => group.attributes.hasAccessToAllBuilds);
   if (!internalGroup) throw new ConvexError("Create an internal TestFlight group in App Store Connect.");
 
-  const byIdentifier = new URLSearchParams({ "filter[identifier]": bundleId, limit: "2" });
-  const ids = await list<{ identifier: string }>(request, `/v1/bundleIds?${byIdentifier}`);
-  if (ids.length !== 1 || ids[0].attributes.identifier !== bundleId) throw new ConvexError("Register this bundle ID in Apple Developer.");
+  const byIdentifier = new URLSearchParams({ "filter[identifier]": bundleId, limit: "100" });
+  // Apple's identifier filter can include extensions and other prefix matches.
+  const ids = (await list<{ identifier: string; platform: string }>(request, `/v1/bundleIds?${byIdentifier}`))
+    .filter(({ attributes }) => attributes.identifier === bundleId &&
+      (attributes.platform === "IOS" || attributes.platform === "UNIVERSAL"));
+  if (ids.length !== 1) throw new ConvexError("Register a unique iOS bundle ID in Apple Developer.");
 
   const profiles = await list<Profile>(request, `/v1/bundleIds/${ids[0].id}/profiles?limit=100`);
   const matching = profiles.filter(profile => profile.attributes.profileType === "IOS_APP_STORE" &&
