@@ -146,9 +146,11 @@ export default defineSchema({
     appSlug: v.string(),
     previewName: v.string(),
     previewSlug: v.string(),
+    githubPullRequest: v.optional(v.number()),
     platforms: previewPlatforms,
   })
     .index("by_appSlug", ["appSlug"])
+    .index("by_githubPullRequest_and_appSlug", ["githubPullRequest", "appSlug"])
     .index("by_previewSlug", ["previewSlug"]),
 
   connections: defineTable({

@@ -152,9 +152,6 @@
             "type": "string"
           }
         },
-        "required": [
-          "paginationOpts"
-        ],
         "type": "object"
       },
       "returns": {
@@ -4031,9 +4028,6 @@
             "type": "object"
           }
         },
-        "required": [
-          "paginationOpts"
-        ],
         "type": "object"
       },
       "returns": {
@@ -7829,9 +7823,6 @@
             "type": "object"
           }
         },
-        "required": [
-          "paginationOpts"
-        ],
         "type": "object"
       },
       "returns": {

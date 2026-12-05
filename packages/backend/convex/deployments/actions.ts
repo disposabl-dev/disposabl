@@ -25,9 +25,10 @@ export const report = internalAction({
       const { token: credential } = await installationToken(app, Number(target.installationId), {
         repositories: [target.githubRepoName], permissions: { pull_requests: "read" },
       });
-      const pull = await request<{ head: { repo: { id: number } | null } }>("GitHub", credential,
+      const pull = await request<{ head: { repo: { id: number } | null; ref: string } }>("GitHub", credential,
         `/repos/${target.githubOwner}/${target.githubRepoName}/pulls/${identity.pullRequest}`);
-      if (pull.head.repo?.id !== identity.repositoryId) return "unauthorized" as const;
+      if (pull.head.repo?.id !== identity.repositoryId ||
+          (identity.headBranch && pull.head.ref !== identity.headBranch)) return "unauthorized" as const;
     }
     return ctx.runMutation(internal.deployments.internal.record, { ...identity, ...report });
   },

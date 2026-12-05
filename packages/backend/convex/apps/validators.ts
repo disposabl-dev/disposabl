@@ -1,7 +1,8 @@
-import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { paginationResultValidator } from "convex/server";
 import { v } from "convex/values";
 import schema from "../schema";
 import { releaseMode, releaseRun, releaseStatus } from "../deployments/validation";
+import { paginationArgs } from "../lib/pagination";
 import { appRef } from "./references";
 
 export { appRef } from "./references";
@@ -21,7 +22,7 @@ export const appPage = paginationResultValidator(app);
 export const createdApp = app;
 
 export const appSlugArgs = { appSlug: v.string() };
-export const listArgs = { paginationOpts: paginationOptsValidator };
+export const listArgs = paginationArgs;
 export const createArgs = {
   ...appSlugArgs,
   appName: v.string(),
