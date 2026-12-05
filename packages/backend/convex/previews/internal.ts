@@ -11,10 +11,26 @@ import { createArgs, getArgs, listArgs, preview, previewOrNull, previewPage, pre
 
 const identity = { userId: v.id("users") };
 
+export async function findPullRequestPreview(ctx: Pick<QueryCtx, "db">, appSlug: string, pullRequest: number) {
+  return (await ctx.db.query("previews")
+    .withIndex("by_githubPullRequest_and_appSlug", q => q.eq("githubPullRequest", pullRequest).eq("appSlug", appSlug))
+    .unique()) ?? ctx.db.query("previews")
+    .withIndex("by_previewSlug", q => q.eq("previewSlug", `${appSlug}--pr-${pullRequest}`))
+    .unique();
+}
+
+function findPreviewBySlug(ctx: Pick<QueryCtx, "db">, slug: string) {
+  const legacy = /^([a-z0-9]+(?:-[a-z0-9]+)*)--pr-([1-9]\d*)$/.exec(slug);
+  if (legacy && Number.isSafeInteger(Number(legacy[2]))) {
+    return findPullRequestPreview(ctx, legacy[1], Number(legacy[2]));
+  }
+  return ctx.db.query("previews").withIndex("by_previewSlug", q => q.eq("previewSlug", slug)).unique();
+}
+
 export function presentPreview(row: Doc<"previews">, app: Doc<"apps">): Infer<typeof preview> {
-  const { _id, platforms, ...fields } = row;
-  const pr = /^pr-([1-9]\d*)$/.exec(row.previewName)?.[1];
-  const origin = pr && app.githubRepositoryId ? previewOrigin(app.slug, app.githubRepositoryId, Number(pr)) : undefined;
+  const { _id, platforms, githubPullRequest, ...fields } = row;
+  const pr = githubPullRequest ?? Number(/^pr-([1-9]\d*)$/.exec(row.previewName)?.[1]);
+  const origin = pr && app.githubRepositoryId ? previewOrigin(app.slug, app.githubRepositoryId, pr) : undefined;
   return {
     ...fields, appId: app._id, appName: app.name, previewId: _id,
     platforms: origin ? { ...platforms, web: brandedResult(platforms.web, origin),
@@ -26,9 +42,7 @@ async function ownedPreview(ctx: Pick<QueryCtx, "db">, userId: Id<"users">, { pr
   if ((!previewId && !previewSlug) || (previewId && previewSlug !== undefined)) {
     throw new ConvexError("Provide either previewId or previewSlug.");
   }
-  const row = previewId ? await ctx.db.get("previews", previewId) : await ctx.db.query("previews")
-    .withIndex("by_previewSlug", q => q.eq("previewSlug", previewSlug ?? ""))
-    .unique();
+  const row = previewId ? await ctx.db.get("previews", previewId) : await findPreviewBySlug(ctx, previewSlug ?? "");
   if (!row) return null;
 
   const app = await ownedApp(ctx, userId, { appSlug: row.appSlug });
@@ -52,11 +66,12 @@ export const create = internalMutation({
       throw new ConvexError("Preview name must contain a letter or number.");
     }
     const previewSlug = `${app.slug}--${nameSlug}`;
-    const existing = await ctx.db.query("previews")
-      .withIndex("by_previewSlug", q => q.eq("previewSlug", previewSlug))
-      .unique();
+    const existing = await findPreviewBySlug(ctx, previewSlug);
     if (existing) {
-      if (existing.appSlug === app.slug && existing.previewName === name) return presentPreview(existing, app);
+      if (existing.appSlug === app.slug &&
+          (existing.previewName === name || (existing.githubPullRequest && name === `pr-${existing.githubPullRequest}`))) {
+        return presentPreview(existing, app);
+      }
       throw new ConvexError("A preview with this slug already exists. Choose another name.");
     }
 

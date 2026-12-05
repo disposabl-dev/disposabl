@@ -58,7 +58,9 @@ Follow `disposabl-cicd` for environment and platform rules:
 ### Previews / Pull Requests (Exploration & Fixes)
 
 - **PR and preview are interchangeable.** Automatically create a git worktree and branch from `origin/main`, push, and open a same-repository pull request.
-- GitHub Actions (`deploy.yml`) automatically builds and deploys enabled **Web, API, and MCP** preview targets and syncs live status and URLs (`<appSlug>--pr-<N>`) to Disposabl's `previews` database with no manual `disposabl previews create` or cold local web build required. Read the live preview URL with `disposabl previews get --previewSlug <appSlug>--pr-<N>` (or `previews_internal_get`).
+- GitHub Actions (`deploy.yml`) automatically builds and deploys enabled **Web, API, and MCP** preview targets and syncs live status and URLs (`<appSlug>--<branch-slug>--pr-<N>`) to Disposabl's `previews` database with no manual `disposabl previews create` or cold local web build required. Read the live preview URL with `disposabl previews get --previewSlug <appSlug>--<branch-slug>--pr-<N>` (or `previews_internal_get`).
+
+- Exercise the deployed preview and attach evidence for the current revision with [disposabl-verify-preview](../disposabl-verify-preview/SKILL.md).
 
 ### Production (`main`) and TestFlight
 

@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { createDeployKeys, deleteProject } from "../convex/apps/actions/convex";
 import { deleteRepository } from "../convex/apps/actions/github";
 import { prepareAppleStoreApp } from "../convex/connections/apple/appleApi";
-import { acceptsRelease, deploymentIdentity, parseReport } from "../convex/deployments/validation";
+import { acceptsRelease, deploymentIdentity, parseReport, prPreviewNames } from "../convex/deployments/validation";
 
 const ref = "refs/heads/main";
 const claims = {
@@ -16,12 +16,25 @@ test("only the trusted caller workflow identifies a production run or preview", 
   expect(deploymentIdentity(claims)).toEqual({
     repositoryId: 42, githubOwner: "customer", commitSha: claims.sha, run: { id: 101, number: 10, attempt: 2 }, pullRequest: undefined,
   });
-  expect(deploymentIdentity({ ...claims, event_name: "pull_request", ref: "refs/pull/17/merge",
-    workflow_ref: "customer/example/.github/workflows/deploy.yml@refs/pull/17/merge" })?.pullRequest).toBe(17);
+  expect(deploymentIdentity({ ...claims, event_name: "pull_request", ref: "refs/pull/17/merge", head_ref: "preview/Mode_Toggle",
+    workflow_ref: "customer/example/.github/workflows/deploy.yml@refs/pull/17/merge" }))
+    .toMatchObject({ pullRequest: 17, headBranch: "preview/Mode_Toggle" });
+  expect(deploymentIdentity({ ...claims, head_ref: "unrelated" })).not.toHaveProperty("headBranch");
   expect(deploymentIdentity({ ...claims, event_name: "pull_request_target" })).toBeNull();
   expect(deploymentIdentity({ ...claims, job_workflow_ref: claims.workflow_ref })).toBeNull();
   expect(deploymentIdentity({ ...claims, workflow_ref: claims.workflow_ref.replace("deploy.yml", "other.yml") })).toBeNull();
   expect(deploymentIdentity({ ...claims, repository_id: "12345678901234567890" })).toBeNull();
+});
+
+test("PR preview slugs use a normalized branch and the PR number", () => {
+  expect(prPreviewNames("demo", 17, "preview/Mode_Toggle")).toEqual({
+    previewSlug: "demo--preview-mode-toggle--pr-17", previewName: "preview/Mode_Toggle (PR #17)",
+  });
+  expect(prPreviewNames("demo", 18, "preview/mode-toggle").previewSlug).toBe("demo--preview-mode-toggle--pr-18");
+  expect(prPreviewNames("demo", 19, "✨").previewSlug).toBe("demo--branch--pr-19");
+  expect(prPreviewNames("demo", 20, `feature/${"a".repeat(200)}`).previewSlug)
+    .toMatch(/^demo--feature-a{112}--pr-20$/);
+  expect(prPreviewNames("demo", 17)).toEqual({ previewName: "pr-17", previewSlug: "demo--pr-17" });
 });
 
 test("only successful reports can attach the platform's expected URL", () => {
