@@ -222,6 +222,7 @@
   align-items: center;
   gap: 12px;
 }
+#exact-root [data-testid="landing-content"] [data-testid="landing-stores"] { margin-block-start: 28px; }
 #exact-root [data-testid="landing-stores"] a { display: block; border-radius: 7px; }
 #exact-root [data-testid="landing-stores"] img { display: block; width: auto; height: 40px; }
 
@@ -308,6 +309,7 @@ html[data-disposabl-mobile] #exact-root [data-testid="downloads-qr"] { display: 
   #exact-root [data-testid="landing-content"] { padding-inline: 20px; }
   #exact-root [data-testid="landing-title"] { max-width: 380px; text-wrap: wrap; }
   #exact-root [data-testid="landing-subtitle"] { margin-block-end: 20px; }
+  #exact-root [data-testid="landing-content"] [data-testid="landing-stores"] { margin-block-start: 24px; }
   #exact-root [data-testid="downloads-groups"] { grid-template-columns: 1fr; }
   html[data-disposabl-mobile] #exact-root [data-testid="downloads-mobile"] { order: -1; }
 }
