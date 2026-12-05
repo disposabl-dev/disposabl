@@ -83,7 +83,10 @@ date +IMAGE_MOUNTED=%s.%N
 systemd-run --user --unit="$unit" --collect --quiet --property=KillMode=control-group -- \
   /bin/bash "$state/image/launch-devices.sh" "$state/session" 8>&-
 deadline=$((SECONDS + 100))
-until android_home && devices_healthy; do
+# Do not let a readiness probe start a competing ADB server while Android boots.
+until [[ -s "$state/session/ios/ready" ]] &&
+    grep -q '^READY mode=cold ' "$state/session/android.log" 2>/dev/null &&
+    android_home && devices_healthy; do
   (( SECONDS < deadline )) && systemctl --user is-active --quiet "$unit" || exit 1
   sleep 0.5
 done
