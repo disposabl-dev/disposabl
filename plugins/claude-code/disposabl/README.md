@@ -19,7 +19,7 @@ Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.
 - `disposabl-product-craft`: Domain-native product topologies (including flat consoles and idea-to-preview creator studios), real media/file/compute workflows, implementation leak ban, and compiler-verified iOS, macOS, and Android native chrome.
 - `disposabl-studio`: Orchestrates a focused senior product studio with an Editor holding final cut to turn a short prompt into a calm, original, production-ready app or native 3D GPU game.
 - `disposabl-taste-brand`: Calm confidence, the single-source Calm Budget table, the Accent Law, Rubric-Echo Firewall, concept-driven art direction, one signature visual, and complete app.forma token architecture.
-- `disposabl-verify-preview`: Verify a Disposabl PR preview by exercising the changed behavior on its deployed build and attaching reproducible evidence. Use for preview handoff, bug fixes, runtime changes, and Blacksmith Proof results.
+- `disposabl-verify-preview`: Exercise a deployed Disposabl preview, compare the same scenario before and after, and attach evidence to the PR. Use for runtime changes, bug fixes, and preview handoff.
 - `disposabl-visual-qa`: Mechanical Calm Meter, two-session isolation and share truth tests, falsifiable domain verification, --chrome platform native audits, and mandatory fresh-context cross-platform grading.
 
 ## Install
