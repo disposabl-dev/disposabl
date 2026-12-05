@@ -1,17 +1,14 @@
 ---
 name: disposabl-verify-preview
-description: Verify a Disposabl PR preview by exercising the changed behavior on its deployed build and attaching reproducible evidence. Use for preview handoff, bug fixes, runtime changes, and Blacksmith Proof results.
+description: Exercise a deployed Disposabl preview, compare the same scenario before and after, and attach evidence to the PR. Use for runtime changes, bug fixes, and preview handoff.
 ---
 
 # Verify a Disposabl preview
 
-1. Write the behavior to prove as a short scenario with an expected result. For a bug fix, reproduce it on the PR base or the current release when practical. Use the same inputs, account role, viewport, or device on the preview.
-2. Confirm the current GitHub deploy run and resolve the live URL from the Disposabl preview record. Use the run ID to tie the deployed merge commit to the current PR head. Exercise each changed surface that the preview provides, then refresh or relaunch if the change promises persistence.
-3. Attach evidence to the PR or link a CI artifact. For UI changes, capture the interaction or before/after views with an assertion about the result. For API, CLI, and MCP changes, capture the redacted request or command, output, and exit status. Exercise actual Android, iOS, and desktop builds when native behavior is in scope. A phone-width browser verifies mobile web.
-4. Report PASS, FAIL, or UNVERIFIED for each affected platform with the preview URL, commit, and evidence. Include the repro steps and any missing test account, fixture, or native build. Refresh the evidence after relevant changes to the PR.
+1. **Turn the PR claims into scenarios.** Choose the shortest sequence that demonstrates each changed behavior. Write down the actions and expected result. For a fix, make the scenario reproduce the problem on the base.
+2. **Identify both builds.** Resolve the preview URL from Disposabl and use the GitHub Actions run to match its deployed commit to the current PR head. Use the PR base or the current release for comparison and record which one you exercised. Use the same inputs, test data, viewport, and account role on both. Use an isolated preview account for signed-in flows.
+3. **Run the scenarios yourself.** Drive a real browser for web. Install and exercise native builds on their target devices or simulators. Run the actual command or request for CLI, API, and MCP changes. Assert what the user can observe, including persistence after refresh, navigation, or relaunch when relevant. If you cannot run one side safely, record which side and why.
+4. **Capture the evidence.** Save paired screenshots at the same viewport and state for visual changes. Record the shortest interaction that shows transitions or motion. For nonvisual changes, save the actual command or request, output, and assertion. Keep credentials and real user data out of captures.
+5. **Publish the evidence with the PR.** Add or refresh a **Preview verification** section with the preview URL, checked head and deployed commit, base used, scenario results, and evidence links. Use PR attachments, a GitHub Actions artifact, or immutable repo links. Keep binary evidence outside the feature diff. Report PASS, FAIL, or UNVERIFIED for each affected platform. A phone-width browser is mobile web. Update evidence when a relevant change is redeployed.
 
-## Blacksmith Proof
-
-Use Proof when the repo already has it enabled. It runs a scenario in a Linux sandbox and can put before/after screenshots, recordings, or command output on the PR. Give it the concrete behavior and safe test fixtures. Read the resulting scenario and evidence for the current revision before counting it as verified. A skipped check means the scenario still needs direct verification. Verify native Apple apps on their target devices or simulators.
-
-Blacksmith supports automatic runs on draft and ready PRs and on-demand runs from the PR. Its optional `.blacksmith/PROOF.md` on the base branch controls automatic run selection. Use isolated preview accounts and redact credentials from evidence. [Proof documentation](https://docs.blacksmith.sh/proof/overview) · [Automatic run rules](https://docs.blacksmith.sh/proof/proof-md)
+A useful entry reads like this. **Desktop web · PASS** — At 1280 × 800, select Dark, open Downloads, then reload. Dark remains selected and the page stays dark. Link the matching before/after captures and any short recording.

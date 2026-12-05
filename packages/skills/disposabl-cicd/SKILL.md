@@ -25,7 +25,7 @@ description: Concise CI/CD guide for Disposabl apps across local development, au
    - MCP: `previews_internal_get` / `previews_internal_list`
    - Example slug for `preview/mode-toggle` on Disposabl PR #29 is `disposabl-preview-mode-toggle-29`. Use the returned `platforms.*.url` for live links.
    - Fork and Dependabot PRs run build-only checks.
-5. **Verify the deployed behavior** with [disposabl-verify-preview](../disposabl-verify-preview/SKILL.md) and attach evidence for the current PR revision.
+5. **Exercise the deployed behavior** with [disposabl-verify-preview](../disposabl-verify-preview/SKILL.md). Run the same scenario on the base and current preview where possible and attach the evidence to the PR.
 
 ## 3. Production (`main`) Workflow
 
