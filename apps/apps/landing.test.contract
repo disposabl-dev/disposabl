@@ -1,0 +1,48 @@
+answer source live with {"status":"ready","rev":1,"error":"","authError":""}
+answer source loadAppFeatures with {"ready":true,"authentication":true,"consent":false}
+answer source restoreSession with {"signedIn":false,"name":"","google":false,"error":""}
+answer source passwordSession with {"signedIn":true,"name":"Preview","google":false,"error":""}
+answer source loadApps with []
+
+test "a landing prompt survives sign-in and returns to Your apps" on web
+  clock +1
+  clock data
+  expect tree has "landing-title"
+  expect tree has "composer"
+  expect tree missing "username"
+  expect disabled "send-prompt"
+  type "composer" "Build a pocket counter"
+  tap "send-prompt"
+  clock +1
+  expect tree has "web-auth-dialog"
+  expect state draft == "Build a pocket counter"
+  expect state submitAfterSignIn == true
+  type "web-auth-username" "preview"
+  type "web-auth-password" "a-preview-password"
+  tap "web-auth-submit"
+  clock data
+  clock +1
+  clock data
+  expect text "page-title" == "Your apps"
+  expect state draft == "Build a pocket counter"
+  expect tree has "new-from-apps"
+  tap "new-from-apps"
+  expect tree has "composer"
+
+test "downloads keeps both store links" on web
+  at "/downloads"
+  expect tree has "downloads-title"
+  expect tree has "landing-apple-store"
+  expect tree has "landing-google-play"
+
+test "the native app starts at the landing page" on android, ios, macos
+  clock +1
+  clock data
+  expect tree has "native-landing"
+  expect text "landing-title" == "Make your own software"
+  expect tree has "composer"
+  expect tree missing "landing-apple-store"
+  expect tree missing "landing-google-play"
+  tap "sign-in"
+  expect tree has "username"
+  expect tree has "sign-in-legal"

@@ -5,7 +5,7 @@
     "": {
       "name": "apps",
       "dependencies": {
-        "@disposabl/desktop-ios-installer": "file:./packages/desktop-ios-installer",
+        "@disposabl-kit/legal": "file:../../packages/disposabl-kit/legal",
         "@exact/convex": "file:.exact/checkout/packages/convex",
         "@exact/store-update": "file:.exact/checkout/packages/store-update",
         "convex": "1.51.0",
@@ -13,7 +13,7 @@
     },
   },
   "packages": {
-    "@disposabl/desktop-ios-installer": ["@disposabl/desktop-ios-installer@file:packages/desktop-ios-installer", {}],
+    "@disposabl-kit/legal": ["@disposabl-kit/legal@file:../../packages/disposabl-kit/legal", {}],
 
     "@esbuild/aix-ppc64": ["@esbuild/aix-ppc64@0.27.0", "", { "os": "aix", "cpu": "ppc64" }, "sha512-KuZrd2hRjz01y5JK9mEBSD3Vj3mbCvemhT466rSuJYeE/hjuBrHfjjcjMdTm/sz7au+++sdbJZJmuBwQLuw68A=="],
 

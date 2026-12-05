@@ -6,7 +6,7 @@
     "start": "bun exact.mjs serve dist"
   },
   "dependencies": {
-    "@disposabl/desktop-ios-installer": "file:./packages/desktop-ios-installer",
+    "@disposabl-kit/legal": "file:../../packages/disposabl-kit/legal",
     "@exact/convex": "file:.exact/checkout/packages/convex",
     "@exact/store-update": "file:.exact/checkout/packages/store-update",
     "convex": "1.51.0"
