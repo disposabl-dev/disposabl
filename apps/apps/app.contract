@@ -310,6 +310,7 @@ component Apps
   state username = ""
   state password = ""
   state creating = false
+  state webAuthOpen = false
   derive authChanging = pending(changedSession) or pending(googleBrowser)
   derive authBusy = authChanging or pending(checkedSession)
   // An OTA starts a fresh data module. Wait for its socket before issuing a query.
@@ -321,6 +322,7 @@ component Apps
   resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   resource activeBuilds = loadActiveBuilds(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape ActiveBuild[] else empty()
   derive route = top(nav)
+  derive webAuthDialog = surface.platform == "web" and not signedIn and (webAuthOpen or (route.name == "signin" and (authReady or authError != ""))) and (not appFeatures.ready or appFeatures.authentication)
   derive mobile = surface.platform == "ios" or surface.platform == "android"
   derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
   derive slug = (route.name == "projectChat" or (mobile and route.name == "project")) ? route.params.slug : ""
@@ -369,6 +371,10 @@ component Apps
   }
   task themeChanged key=theme
     change(applyTheme)
+  task showWebAuth when webAuthDialog
+    after(1, showWebSignIn)
+  task hideWebAuth when surface.platform == "web" and not webAuthDialog
+    after(1, hideWebSignIn)
   task submitWhenReady when signedIn and submitAfterSignIn and not pending(sent)
     after(1, resumePrompt)
   task enterApp when signedIn and linkApp
@@ -405,6 +411,7 @@ component Apps
     historyCursor = ""
     historyLoaded = false
     submitAfterSignIn = false
+    webAuthOpen = false
   action chooseApp(value: string)
     if value != "" and value != appSlug
       draft = ""
@@ -421,13 +428,37 @@ component Apps
     draft = ""
     follow(path("new"))
   action signIn
-    signInReturn = route.url
-    follow(path("signin"))
+    if surface.platform == "web"
+      signInReturn = route.name == "home" ? path("projects") : route.url
+      authError = authReady ? "" : authError
+      webAuthOpen = true
+    else
+      signInReturn = route.url
+      follow(path("signin"))
+  action showWebSignIn
+    showModal("web-auth-dialog")
+  action hideWebSignIn
+    close("web-auth-dialog")
+  action webSignInClosed
+    if not signedIn and (webAuthOpen or route.name == "signin")
+      webAuthOpen = false
+      submitAfterSignIn = false
+      password = ""
+      username = ""
+      creating = false
+      authError = authReady ? "" : authError
+      if pending(googleBrowser)
+        cancelGoogle()
+      if route.name == "signin"
+        nav = replace(nav, path("home"))
   action requestSignIn
     signInReturn = route.name == "home" ? path("new") : route.url
     signInSlug = slug
     signInThread = thread
-    nav = go(nav, path("signin"))
+    if surface.platform == "web"
+      webAuthOpen = true
+    else
+      nav = go(nav, path("signin"))
     menuOpen = false
     submitAfterSignIn = true
   action sendDraft
@@ -438,7 +469,8 @@ component Apps
         requestSignIn()
   action resumePrompt
     submitAfterSignIn = false
-    if route.name == "signin" and draft.trim() != ""
+    if (route.name == "signin" or webAuthOpen) and draft.trim() != ""
+      webAuthOpen = false
       nav = replace(nav, signInReturn)
       send sent = sendPrompt(signInSlug, signInThread, draft.trim(), selectedModel)
   action afterSend
@@ -513,6 +545,8 @@ component Apps
             account = result.name
             googleAvailable = result.google
             authError = ""
+            if result.signedIn and surface.platform == "web" and route.name == "signin"
+              nav = replace(nav, path("projects"))
           else if not authReady
             authError = result.error
         case none
@@ -528,7 +562,8 @@ component Apps
             googleAvailable = result.google
             username = ""
             creating = false
-            if result.signedIn and route.name == "signin" and not submitAfterSignIn
+            if result.signedIn and (route.name == "signin" or webAuthOpen) and not submitAfterSignIn
+              webAuthOpen = false
               nav = replace(nav, signInReturn == "" ? path("projects") : signInReturn)
             else if not result.signedIn
               nav = go(nav, path("home"))
@@ -592,7 +627,7 @@ component Apps
         column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background"
           padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
-          if e.id == route.id and surface.platform == "web" and e.name == "home"
+          if e.id == route.id and surface.platform == "web" and (e.name == "home" or e.name == "signin")
             Landing(signedIn=signedIn, draft=draft, busy=busySending, error=(failed(sent) ? t("chat.sendError") : sendError), edit=editDraft, submit=sendDraft, signIn=signIn)
           else if e.id == route.id and surface.platform == "web" and e.name == "downloads"
             DownloadsPage(signedIn=signedIn, signIn=signIn)
@@ -885,6 +920,46 @@ component Apps
                               text authErrorText(authError) color="-exact-system-red" role="alert" testId="auth-error"
                         else
                           text t("app.loading") class=Muted
+
+      if surface.platform == "web"
+        dialog id="web-auth-dialog" closedby="closerequest" close=webSignInClosed aria-label=(creating ? t("auth.createTitle") : t("auth.webTitle")) aria-labelledby="web-auth-title" testId="web-auth-dialog"
+          column testId="web-auth-content"
+            button appearance="none" commandfor="web-auth-dialog" command="close" aria-label=t("auth.close") testId="web-auth-close"
+              image "symbol:close" aria-hidden=true
+            image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
+            image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
+            text (creating ? t("auth.createTitle") : t("auth.webTitle")) id="web-auth-title" role="heading" aria-level=1
+            if submitAfterSignIn
+              text t("auth.continuePrompt") testId="web-auth-subtitle"
+            if authReady
+              if googleAvailable
+                if pending(googleBrowser)
+                  button press=cancelGoogle appearance="none" testId="web-auth-google"
+                    text t("auth.cancelGoogle")
+                else
+                  button press=submitGoogle disabled=authBusy appearance="none" testId="web-auth-google"
+                    image "/assets/landing/google-signin.png" aria-hidden=true
+                    text t("auth.googleContinue")
+                text t("auth.or") testId="web-auth-divider"
+              column testId="web-auth-fields"
+                text t("auth.username") testId="web-auth-field-label"
+                input id="web-auth-username" value=username input=editUsername autocomplete="username" placeholder=t("auth.username") aria-label=t("auth.username") testId="web-auth-username" disabled=authChanging autofocus=true
+                text t("auth.password") testId="web-auth-field-label"
+                input id="web-auth-password" type="password" value=password input=editPassword submit=submitPassword autocomplete=(creating ? "new-password" : "current-password") placeholder=t("auth.password") aria-label=t("auth.password") testId="web-auth-password" disabled=authChanging
+                if creating
+                  text t("auth.passwordHint") testId="web-auth-subtitle"
+              button press=submitPassword disabled=(authBusy or username.trim() == "" or password == "") appearance="none" testId="web-auth-submit"
+                text (creating ? t("auth.create") : t("auth.continue"))
+              button press=toggleCreate disabled=authChanging appearance="none" testId="web-auth-toggle"
+                text (creating ? t("auth.backToSignIn") : t("auth.createTitle"))
+            else if authError == ""
+              text t("auth.checking") testId="web-auth-subtitle"
+            else
+              button press=checkSession disabled=authBusy appearance="none" testId="web-auth-submit"
+                text t("app.tryAgain")
+            if authError != ""
+              text authErrorText(authError) role="alert" testId="web-auth-error"
+            LegalAgreement()
 
 component PublicAppView
   props

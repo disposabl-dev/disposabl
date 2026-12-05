@@ -342,3 +342,171 @@ html[style*="color-scheme: dark"] #exact-root img:is([src*="/landing/apple"], [s
 
 #exact-root [data-testid="sign-in-legal"] { color: var(--exact-secondary-label); font-size: 12px; }
 #exact-root [data-testid="sign-in-legal"] a { color: inherit !important; text-decoration: underline; text-underline-offset: 3px; }
+
+#exact-root [data-testid="web-auth-dialog"] {
+  --auth-surface: light-dark(#fefdfb, #1a2741);
+  --auth-paper: light-dark(#f8f5ef, #101a32);
+  --auth-ink: light-dark(#101a32, #f8f5ef);
+  --auth-muted: light-dark(#565d6c, #c3cadd);
+  --auth-line: light-dark(#dbd3c8, #45526c);
+  --auth-error: light-dark(#a32929, #ffc0b8);
+  width: min(364px, calc(100% - 28px));
+  max-height: calc(100dvh - 28px);
+  box-sizing: border-box;
+  padding: 0;
+  overflow: auto;
+  color: var(--auth-ink);
+  background: var(--auth-surface);
+  border: 1px solid var(--auth-line);
+  border-radius: 18px;
+  box-shadow: 0 15px 42px #0003;
+  font: 14px system-ui, sans-serif;
+}
+
+#exact-root [data-testid="web-auth-dialog"]::backdrop {
+  background: light-dark(#101a3242, #0308189e);
+}
+
+#exact-root [data-testid="web-auth-content"] {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  padding: 21px;
+  box-sizing: border-box;
+  position: relative;
+  gap: 10px;
+}
+
+#exact-root [data-testid="web-auth-close"] {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  padding: 0;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--auth-muted);
+}
+
+#exact-root [data-testid="web-auth-close"]:hover {
+  background: light-dark(#101a3209, #f8f5ef0d);
+}
+
+#exact-root [data-testid="web-auth-close"] :is(img, svg) {
+  width: 17px;
+  height: 17px;
+}
+
+#exact-root :is([data-testid="web-auth-brand-light"], [data-testid="web-auth-brand-dark"]) {
+  width: 34px;
+  height: 34px;
+  margin-inline: auto;
+}
+
+#exact-root [data-testid="web-auth-brand-dark"] { display: none; }
+
+#exact-root #web-auth-title {
+  margin: 0;
+  color: var(--auth-ink);
+  font: 650 22px / 1.2 system-ui, sans-serif;
+  letter-spacing: -.035em;
+  text-align: center;
+}
+
+#exact-root :is([data-testid="web-auth-subtitle"], [data-testid="web-auth-divider"]) {
+  color: var(--auth-muted);
+  text-align: center;
+  font-size: 12px;
+}
+
+#exact-root :is([data-testid="web-auth-submit"], [data-testid="web-auth-google"]) {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-height: 43px;
+  height: auto;
+  border-radius: 10px;
+  font-weight: 650;
+  font-size: 14px;
+  gap: 8px;
+  padding: 8px;
+}
+
+#exact-root [data-testid="web-auth-submit"] {
+  color: var(--auth-paper);
+  background: var(--auth-ink);
+  border: 1px solid var(--auth-ink);
+}
+
+#exact-root [data-testid="web-auth-google"] {
+  color: var(--auth-ink);
+  background: transparent;
+  border: 1px solid var(--auth-line);
+}
+
+#exact-root [data-testid="web-auth-google"] img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+}
+
+#exact-root [data-testid="web-auth-fields"] {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#exact-root [data-testid="web-auth-field-label"] {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+#exact-root [data-testid="web-auth-fields"] input {
+  width: 100%;
+  min-height: 42px;
+  box-sizing: border-box;
+  padding: 9px 10px;
+  margin-block-end: 4px;
+  font: inherit;
+  color: var(--auth-ink);
+  background: var(--auth-paper);
+  border: 1px solid var(--auth-line);
+  border-radius: 8px;
+}
+
+#exact-root [data-testid="web-auth-toggle"] {
+  align-self: center;
+  border: 0;
+  background: transparent;
+  color: var(--auth-ink);
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+#exact-root [data-testid="web-auth-dialog"] [data-testid="sign-in-legal"] {
+  color: var(--auth-muted);
+  font-size: 11px;
+}
+
+#exact-root [data-testid="web-auth-dialog"] [data-testid="sign-in-legal"] a {
+  color: var(--auth-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+#exact-root [data-testid="web-auth-error"] {
+  color: var(--auth-error);
+  font-size: 12px;
+}
+
+@media (prefers-color-scheme: dark) {
+  #exact-root [data-testid="web-auth-brand-light"] { display: none; }
+  #exact-root [data-testid="web-auth-brand-dark"] { display: block; }
+}
