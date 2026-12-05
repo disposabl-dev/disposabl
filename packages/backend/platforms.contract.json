@@ -5963,7 +5963,14 @@
       "readOnly": false,
       "args": {
         "additionalProperties": false,
-        "properties": {},
+        "properties": {
+          "platform": {
+            "enum": [
+              "ios",
+              "macos"
+            ]
+          }
+        },
         "type": "object"
       },
       "returns": {
@@ -6004,6 +6011,9 @@
         "properties": {
           "connected": {
             "type": "boolean"
+          },
+          "macosExpiresAt": {
+            "type": "number"
           }
         },
         "required": [
@@ -6142,6 +6152,9 @@
             "properties": {
               "connected": {
                 "type": "boolean"
+              },
+              "macosExpiresAt": {
+                "type": "number"
               }
             },
             "required": [

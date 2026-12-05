@@ -12,9 +12,13 @@ export const convexStatus = v.object({ connected: v.boolean(), teamId: v.optiona
 export const appleAccount = v.object({
   issuerId: v.string(),
   encrypted: v.string(),
+  macos: v.optional(v.object({ encrypted: v.string(), expiresAt: v.number() })),
+  macosRequest: v.optional(v.object({ csr: v.string(), encrypted: v.string() })),
 });
-export const appleFlow = v.object({ stateHash: v.string(), expiresAt: v.number(), consumed: v.optional(v.literal(true)) });
-export const appleStatus = v.object({ connected: v.boolean() });
+export const appleFlow = v.object({
+  stateHash: v.string(), expiresAt: v.number(), consumed: v.optional(v.literal(true)), macos: v.optional(v.literal(true)),
+});
+export const appleStatus = v.object({ connected: v.boolean(), macosExpiresAt: v.optional(v.number()) });
 export const connectionsStatus = v.object({ github: githubStatus, convex: convexStatus, apple: appleStatus });
 export const flow = v.object({
   stateHash: v.string(),

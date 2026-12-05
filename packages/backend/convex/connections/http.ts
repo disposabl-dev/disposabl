@@ -67,6 +67,7 @@ const selectGithub = httpAction(async (ctx, request) => {
 });
 
 const applePath = "/dashboard/connections/apple";
+const macosPath = `${applePath}/macos`;
 
 const appleForm = httpAction(async (ctx, request) => {
   const state = new URL(request.url).searchParams.get("state") ?? "";
@@ -101,16 +102,90 @@ const saveApple = httpAction(async (ctx, request) => {
     const issuerId = issuer.trim();
     const keyId = key.trim();
     const privateKey = (await file.text()).trim();
-    await ctx.runAction(internal.connections.apple.actions.save, { state, issuerId, keyId, privateKey });
-    return done();
+    const macos = await ctx.runAction(internal.connections.apple.actions.save, { state, issuerId, keyId, privateKey });
+    return page(`<h1>Apple connected</h1><p>You can close this tab and return to Disposabl.</p>
+<p><a href="${escape(macos.url)}">Set up macOS signing</a></p>`);
   } catch {
     return page("<h1>Apple connection incomplete</h1><p>Check the App Store Connect Admin team key and try a new connection from Disposabl.</p>", 400);
+  }
+});
+
+function macosPage(state: string, connected: boolean, error = "") {
+  return page(`<h1>macOS signing</h1>
+<p>${connected ? "macOS signing is connected. Use these steps to replace the certificate." : "Your Apple team is connected. Add a certificate to sign and notarize Mac releases."}</p>
+${error ? `<p role="alert">${escape(error)}</p>` : ""}
+<ol>
+<li><a href="${macosPath}?state=${state}&amp;download=1">Download the certificate request</a>.</li>
+<li>In <a href="https://developer.apple.com/account/resources/certificates/add" target="_blank" rel="noopener noreferrer">Apple Developer</a>, select <strong>Developer ID Application</strong> and <strong>G2 Sub-CA</strong>. Upload the request, then download the certificate.</li>
+<li>Upload the certificate below.</li>
+</ol>
+<form method="post" action="${macosPath}" enctype="multipart/form-data">
+<input name="state" type="hidden" value="${state}">
+<p><label>Developer ID certificate (.cer) <input type="file" name="certificate" accept=".cer" required></label></p>
+<button>Connect macOS signing</button>
+</form>`, error ? 400 : 200, "same-origin");
+}
+
+const macosForm = httpAction(async (ctx, request) => {
+  const query = new URL(request.url).searchParams;
+  const state = query.get("state") ?? "";
+  if (!validState.test(state)) return failed();
+  const setup = await ctx.runAction(internal.connections.apple.actions.beginMacos, { state }).catch(() => null);
+  if (!setup) return failed();
+  if (query.get("download") === "1") {
+    return new Response(setup.csr, { headers: {
+      "Content-Type": "application/pkcs10", "Content-Disposition": 'attachment; filename="Disposabl.certSigningRequest"',
+      "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "X-Content-Type-Options": "nosniff",
+    } });
+  }
+  return macosPage(state, (setup.expiresAt ?? 0) > Date.now());
+});
+
+const saveMacos = httpAction(async (ctx, request) => {
+  if (request.headers.get("Origin") !== new URL(env.CONVEX_SITE_URL).origin) return failed();
+  const type = request.headers.get("Content-Type") ?? "";
+  const limit = 12_288;
+  if (!type.startsWith("multipart/form-data;") || Number(request.headers.get("Content-Length")) > limit) return failed();
+  const reader = request.body?.getReader();
+  if (!reader) return failed();
+  const payload = new Uint8Array(limit);
+  let offset = 0;
+  try {
+    while (true) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      if (offset + chunk.value.length > limit) {
+        await reader.cancel();
+        return failed();
+      }
+      payload.set(chunk.value, offset);
+      offset += chunk.value.length;
+    }
+    const form = await new Response(payload.subarray(0, offset), { headers: { "Content-Type": type } }).formData();
+    const state = form.get("state");
+    const file = form.get("certificate");
+    if (typeof state !== "string" || !validState.test(state) || !file || typeof file === "string" ||
+        !file.name.toLowerCase().endsWith(".cer") || file.size < 1 || file.size > 8192) return failed();
+    const certificate = btoa(String.fromCharCode(...new Uint8Array(await file.arrayBuffer())));
+    try {
+      await ctx.runAction(internal.connections.apple.actions.saveMacos, { state, certificate });
+      return page("<h1>macOS signing connected</h1><p>Production Mac releases will be signed and notarized. You can close this tab.</p>");
+    } catch {
+      const setup = await ctx.runAction(internal.connections.apple.actions.beginMacos, { state }).catch(() => null);
+      if (!setup) return failed();
+      return macosPage(state, (setup.expiresAt ?? 0) > Date.now(),
+        "Use the Developer ID Application certificate issued by your connected Apple team for this request.");
+    }
+  } catch {
+    return failed();
   }
 });
 
 export function registerProviderConnections(http: HttpRouter) {
   http.route({ path: applePath, method: "GET", handler: appleForm });
   http.route({ path: applePath, method: "POST", handler: saveApple });
+  http.route({ path: macosPath, method: "GET", handler: macosForm });
+  http.route({ path: macosPath, method: "POST", handler: saveMacos });
   http.route({ path: `${callback}/github`, method: "GET", handler: complete("github") });
   http.route({ path: `${callback}/convex`, method: "GET", handler: complete("convex") });
   http.route({ path: `${callback}/github`, method: "POST", handler: selectGithub });

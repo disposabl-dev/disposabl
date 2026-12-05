@@ -15,7 +15,7 @@ export async function readStatus(ctx: Pick<QueryCtx, "db">, userId: Id<"users">)
   return {
     github: row?.github ? { connected: true, owner: row.github.owner } : { connected: false },
     convex: row?.convex ? { connected: true, teamId: row.convex.teamId } : { connected: false },
-    apple: { connected: Boolean(row?.apple) },
+    apple: { connected: Boolean(row?.apple), macosExpiresAt: row?.apple?.macos?.expiresAt },
   };
 }
 
