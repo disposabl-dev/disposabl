@@ -29,7 +29,7 @@ Enabled platforms in `disposabl.json` and `apps/apps/app.json` (`web`, `ios`, `a
 Before writing product code:
 
 1. **Remove starter boilerplate:** Delete every counter, welcome placeholder, and starter `todos`/`notes` schema or route.
-2. **Real brand icon:** Replace `apps/apps/assets/icon.png` with an original **1024×1024 opaque RGB PNG** (`colorType=2`, `hasAlpha: no` — no alpha channel, no transparency).
+2. **Real brand icon:** Replace `apps/apps/assets/icon.png` with an original **1024×1024 opaque RGB PNG** (`colorType=2`, `hasAlpha: no` — no alpha channel, no transparency). Commit the artwork before the first push. Keep its bundled path, format, size, and purpose in the Exact manifest in sync. Use the same mark in the web and native launchers. For dark appearance, use a separate opaque 1024×1024 PNG. Use custom icon appearances only when they pass the hosted Apple asset compiler. The shared workflow validates icons before publishing and saves a thumbnail with the successful production web release for Your apps. For each launcher icon change, inspect the OS launcher resource in the published binary and open that build on its target. An OTA update cannot replace an OS launcher icon.
 3. **Server-enforced workspace ownership (P0):**
    - For signed-in work, derive the owner from authenticated identity on the server.
    - For anonymous work, generate a high-entropy opaque credential once per browser profile, persist it across reloads, and resolve its digest to a `workspaceId` on the server. Never dump anonymous sessions into one shared `"default"` workspace, and never treat a public workspace ID as authorization.
