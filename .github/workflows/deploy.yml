@@ -142,6 +142,7 @@ jobs:
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           DEPLOYED_SITE: ${{ steps.run.outputs.web_site }}
+          PREVIEW_PUBLIC_ORIGIN: ${{ steps.run.outputs.preview_origin }}
         run: |
           set -euo pipefail
           origin=$(bun --no-env-file "$CI_SCRIPTS/app-origin.mjs" "${PR_NUMBER:-}" || true)
@@ -233,6 +234,7 @@ jobs:
           REPORT_FINISHED: true
           WEB_RESULT: ${{ steps.run.outputs.web_result }}
           WEB_URL: ${{ steps.run.outputs.web_url }}
+          PREVIEW_PUBLIC_ORIGIN: ${{ steps.run.outputs.preview_origin }}
         run: bash "$CI_SCRIPTS/report-pr.sh"
 
   preview-verification:

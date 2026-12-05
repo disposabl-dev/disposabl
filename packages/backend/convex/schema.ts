@@ -147,6 +147,7 @@ export default defineSchema({
     previewName: v.string(),
     previewSlug: v.string(),
     githubPullRequest: v.optional(v.number()),
+    publicOrigin: v.optional(v.string()),
     platforms: previewPlatforms,
   })
     .index("by_appSlug", ["appSlug"])

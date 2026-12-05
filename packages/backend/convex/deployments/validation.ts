@@ -1,4 +1,5 @@
 import { v, type Infer } from "convex/values";
+import { appOrigin, hostnameLabel } from "../../../disposabl-kit/server/domains";
 
 export const githubOidcIssuer = "https://token.actions.githubusercontent.com";
 export const githubOidcJwks = `${githubOidcIssuer}/.well-known/jwks`;
@@ -31,15 +32,24 @@ export const report = v.object({
   platform: v.union(...platforms.map(platform => v.literal(platform))),
   status: releaseStatus,
   url: v.optional(v.string()),
+  publicOrigin: v.optional(v.string()),
 });
 type Report = Infer<typeof report>;
 export const recordResult = v.union(v.literal("recorded"), v.literal("ignored"), v.literal("not_found"), v.literal("invalid_url"));
 
+export const recordedDeployment = v.object({ status: recordResult, previewOrigin: v.optional(v.string()) });
+
 export function parseReport(body: Record<string, unknown>): Report | null {
   const platform = platforms.find(value => value === body.platform);
   const status = statuses.find(value => value === body.status);
-  const { url } = body;
+  const { url, publicOrigin } = body;
   if (!platform || !status) return null;
+  if (publicOrigin !== undefined) {
+    if (!(platform === "web" || platform === "api" || platform === "mcp") ||
+      status !== "done" || typeof url !== "string" || typeof publicOrigin !== "string" || publicOrigin.length > 90) return null;
+    const label = hostnameLabel(publicOrigin.slice("https://".length));
+    if (!label || appOrigin(label) !== publicOrigin) return null;
+  }
   if (url === undefined) return { platform, status };
   if (status !== "done" || typeof url !== "string" || url.length > 512) return null;
   let parsed: URL;
@@ -53,7 +63,7 @@ export function parseReport(body: Record<string, unknown>): Report | null {
       : platform === "linux" || platform === "windows"
         ? parsed.hostname === "github.com" && /^\/[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+\/releases\/download\/[a-zA-Z0-9._-]+\/[a-zA-Z0-9._-]+$/.test(parsed.pathname)
         : /^(www\.)?appdrop\.app$/.test(parsed.hostname) && /^\/d\/[a-zA-Z0-9]+\/?$/.test(parsed.pathname);
-  return valid ? { platform, status, url: parsed.href } : null;
+  return valid ? { platform, status, url: parsed.href, ...(publicOrigin === undefined ? {} : { publicOrigin }) } : null;
 }
 
 function positiveInteger(value: unknown) {
