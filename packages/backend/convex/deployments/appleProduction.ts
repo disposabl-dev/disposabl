@@ -19,7 +19,7 @@ const reply = (body: object, status = 200) => ({ status, body: JSON.stringify(bo
 
 type GitHubRun = {
   id: number; head_sha: string; head_branch: string; event: string; name: string; path: string;
-  conclusion: string; head_repository: { id: number };
+  conclusion: string; head_repository: { id: number }; run_number: number; run_attempt: number;
 };
 type GitHubArtifact = { id: number; name: string; expired: boolean; digest: string; workflow_run: { id: number; head_sha: string } };
 type GitHubAsset = { id: number; name: string; state: string; digest: string; browser_download_url: string };
@@ -63,7 +63,7 @@ export const authorize = internalAction({
       prod.buildNumber === Number(buildNumber);
     // A later deploy can report "building" before the previous native artifact is delivered.
     // The retained artifact URL and number identify the last completed binary.
-    const retainedBuild = platform === "ios" && prod?.artifactUrl === expected && prod.buildNumber === Number(buildNumber);
+    const retainedBuild = prod?.buildNumber === Number(buildNumber) && (platform === "macos" || prod?.artifactUrl === expected);
     const reserved = platform === "ios" ? target.reserved : null;
     const commit = currentBuild ? prod.commitSha :
       reserved?.version === version && reserved.assetDigest === assetDigest ? reserved.commitSha : undefined;
@@ -81,11 +81,13 @@ export const authorize = internalAction({
           request<GitHubRun>("GitHub", credential.token, `/repos/${repo}/actions/runs/${deploymentRunId}`),
           request<GitHubArtifact>("GitHub", credential.token, `/repos/${repo}/actions/artifacts/${releaseAssetId}`),
         ]);
+        const offset = repo === "disposabl-dev/disposabl" ? 200 : 0;
         if (run.id !== Number(deploymentRunId) || run.path !== ".github/workflows/deploy.yml" ||
-            run.head_repository.id !== repoId || run.head_sha !== commit || run.head_branch !== "main" ||
+            run.head_repository.id !== repoId || (commit && run.head_sha !== commit) || run.head_branch !== "main" ||
             run.event !== "push" || run.conclusion !== "success" || run.name !== "Deploy app" ||
+            run.run_number + offset !== Number(buildNumber) ||
             artifact.id !== Number(releaseAssetId) || artifact.digest !== assetDigest || artifact.expired ||
-            artifact.name !== `exact-macos-candidate-${run.id}-${prod?.run?.attempt}` ||
+            artifact.name !== `exact-macos-candidate-${run.id}-${run.run_attempt}` ||
             artifact.workflow_run.id !== run.id || artifact.workflow_run.head_sha !== commit) {
           return reply({ message: "The Mac archive does not match the verified main deployment." }, 409);
         }
