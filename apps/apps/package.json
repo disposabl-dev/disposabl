@@ -6,6 +6,7 @@
     "start": "bun exact.mjs serve dist"
   },
   "dependencies": {
+    "@disposabl-kit/client": "file:../../packages/disposabl-kit/client",
     "@disposabl-kit/legal": "file:../../packages/disposabl-kit/legal",
     "@exact/convex": "file:.exact/checkout/packages/convex",
     "@exact/store-update": "file:.exact/checkout/packages/store-update",
