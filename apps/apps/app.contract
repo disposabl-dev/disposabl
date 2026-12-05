@@ -1,5 +1,6 @@
 use ConvexLive from "@exact/convex"
 use LegalAgreement, LegalPage from "./legal.contract"
+use DisposablMark from "./brand.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
 
@@ -23,6 +24,7 @@ shape Consent
 
 shape Viewport
   width: number
+  prefersColorScheme: string
 
 shape AppChoice
   slug: string
@@ -155,6 +157,7 @@ component Apps
   state platformDialogTargets: string[] = []
   state menuOpen = false
   state theme = "system" persist
+  derive darkBrand = theme == "dark" or (theme == "system" and viewport.prefersColorScheme == "dark")
   derive route = top(nav)
   derive web = surface.platform == "web"
   derive large = (web or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
@@ -428,6 +431,8 @@ component Apps
                 if large or not menuOpen
                   column flex=1 min-width=0 min-height=0 background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "transparent")
                     row gap=8 min-height=55 flex-shrink=0 align-items="center" padding=(e.name == "projects" and not large ? "10px 16px 6px 20px" : "6px 16px") background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "-exact-background")
+                      if surface.platform != "web" and e.name == "home"
+                        DisposablMark(dark=darkBrand)
                       text (e.name == "projects" ? t("apps.title") : e.name == "new" ? t("nav.new") : e.name == "signin" ? t("auth.signIn") : e.name == "consent" ? t("mcp.title") : t("app.name")) font="-exact-headline" font-size=(e.name == "projects" and not large ? "min(-exact-large-title, 34px)" : "-exact-headline") font-weight=700 line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
                       if e.name == "projects" and signedIn
                         if large
@@ -516,6 +521,8 @@ component Apps
                             text t("auth.signIn")
                         else if not signedIn and appFeatures.authentication
                           column class=Panel gap=12 padding=20 width="100%" box-sizing="border-box" max-width="28rem" margin-left="auto" margin-right="auto"
+                            if surface.platform != "web"
+                              DisposablMark(dark=darkBrand)
                             text (creating ? t("auth.createTitle") : t("auth.signIn")) class=PageTitle
                             if submitAfterSignIn
                               text t("auth.continuePrompt") class=Muted
@@ -558,8 +565,8 @@ component Apps
           column testId="web-auth-content"
             button appearance="none" commandfor="web-auth-dialog" command="close" aria-label=t("auth.close") testId="web-auth-close"
               image "symbol:close" aria-hidden=true
-            image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
-            image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
+            image "/assets/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
+            image "/assets/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
             text (creating ? t("auth.createTitle") : t("auth.webTitle")) id="web-auth-title" role="heading" aria-level=1
             if submitAfterSignIn
               text t("auth.continuePrompt") testId="web-auth-subtitle"
@@ -602,8 +609,8 @@ component LandingHeader
   view
     header testId="landing-header"
       link href=path("home") testId="landing-brand"
-        image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="landing-brand-light"
-        image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
+        image "/assets/disposabl-light.svg" aria-hidden=true testId="landing-brand-light"
+        image "/assets/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
         text t("app.name")
       row testId="landing-nav"
         if not downloads
