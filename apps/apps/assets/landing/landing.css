@@ -78,6 +78,11 @@
 }
 
 #exact-root [data-testid="landing-subtitle"] {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  flex-wrap: wrap;
+  white-space: pre-wrap;
   margin-block: 14px 23px;
   color: var(--muted);
   font-size: clamp(15px, 1.65vw, 18px);
@@ -165,38 +170,26 @@
   100% { opacity: 1; transform: translateY(0); }
 }
 
-#exact-root [data-testid="landing-platforms"] {
-  position: relative;
-  justify-content: center;
-  align-items: center;
-  gap: .32em;
-  width: min(100%, 286px);
-  margin-block: 20px 8px;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 18px;
-}
-
-#exact-root [data-testid="landing-platforms"] button {
+#exact-root [data-testid="landing-subtitle"] button {
   appearance: none;
-  display: inline-flex;
-  align-items: center;
-  min-height: 32px;
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--ink);
+  color: inherit;
   font: inherit;
   text-decoration: underline;
   text-underline-offset: 3px;
+  cursor: pointer;
 }
 
 #exact-root [data-testid="landing-platform-panel"] {
   display: none !important;
   position: absolute;
   z-index: 2;
-  inset-block-end: calc(100% + 4px);
-  inset-inline: 0;
+  inset-block-start: calc(100% + 8px);
+  left: var(--panel-left, 50%);
+  transform: translateX(-50%);
+  width: min(286px, calc(100vw - 24px));
   padding: 10px 11px;
   border: 1px solid var(--line);
   border-radius: 11px;
@@ -319,9 +312,6 @@ html[data-disposabl-mobile] #exact-root [data-testid="downloads-qr"] { display: 
   html[data-disposabl-mobile] #exact-root [data-testid="downloads-mobile"] { order: -1; }
 }
 
-@media (pointer: coarse) {
-  #exact-root [data-testid="landing-platforms"] button { min-height: 44px; }
-}
 
 /* Exact supplies native styles for text and layout. Keep the web-only hero overrides scoped to their test IDs. */
 

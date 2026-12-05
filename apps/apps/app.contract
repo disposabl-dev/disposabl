@@ -1281,7 +1281,7 @@ component Landing
       LandingHeader(signedIn=signedIn, downloads=false, signIn=signIn)
       column testId="landing-content"
         text t("landing.title") role="heading" aria-level=1 testId="landing-title"
-        text t("landing.subtitle") testId="landing-subtitle"
+        LandingPlatforms()
         column testId="landing-composer"
           textarea id="landing-prompt" value=draft input=edit key=sendKey rows=3 maxlength=32000
             placeholder=t("landing.placeholder") aria-label=t("landing.placeholder") testId="composer"
@@ -1294,7 +1294,6 @@ component Landing
             image "/assets/landing/send.svg" aria-hidden=true
         if error != ""
           text error color="-exact-system-red" role="alert" testId="send-error"
-        LandingPlatforms()
         StoreLinks()
 
 component StoreLinks
@@ -1307,14 +1306,27 @@ component StoreLinks
 
 component LandingPlatforms
   view
-    row testId="landing-platforms"
-      text t("landing.buildFor")
-      button appearance="none" aria-expanded=false aria-controls="landing-human-platforms" testId="landing-humans"
-        text t("landing.humans")
-      text t("landing.and")
+    row testId="landing-subtitle"
+      text t("landing.subtitlePrefix")
+      button appearance="none" aria-expanded=false aria-controls="landing-human-platforms" testId="landing-apps"
+        text t("landing.subtitleApps")
+      text t("landing.subtitleBetweenAppsGames")
+      button appearance="none" aria-expanded=false aria-controls="landing-game-platforms" testId="landing-games"
+        text t("landing.subtitleGames")
+      text t("landing.subtitleBetweenGamesAgents")
       button appearance="none" aria-expanded=false aria-controls="landing-agent-platforms" testId="landing-agents"
-        text t("landing.agents")
+        text t("landing.subtitleAgents")
+      text t("landing.subtitleSuffix")
       column id="landing-human-platforms" testId="landing-platform-panel" role="region" aria-label=t("landing.humanPlatforms")
+        row testId="landing-platform-row"
+          LandingPlatform(name=t("build.web"), icon="/assets/landing/web.svg")
+          LandingPlatform(name="iOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Android", icon="/assets/landing/android.svg")
+        row testId="landing-platform-row"
+          LandingPlatform(name="macOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Windows", icon="/assets/landing/windows.svg")
+          LandingPlatform(name="Linux", icon="/assets/landing/linux.svg")
+      column id="landing-game-platforms" testId="landing-platform-panel" role="region" aria-label=t("landing.humanPlatforms")
         row testId="landing-platform-row"
           LandingPlatform(name=t("build.web"), icon="/assets/landing/web.svg")
           LandingPlatform(name="iOS", icon="/assets/landing/apple.svg")

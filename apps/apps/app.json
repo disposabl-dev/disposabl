@@ -23,8 +23,8 @@
     "web": {
       "head": [
         { "script": { "src": "/assets/platform-web.js?v=2", "defer": true } },
-        { "link": { "rel": "stylesheet", "href": "/assets/landing/landing.css?v=5" } },
-        { "script": { "src": "/assets/landing/landing.js?v=2", "defer": true } }
+        { "link": { "rel": "stylesheet", "href": "/assets/landing/landing.css?v=6" } },
+        { "script": { "src": "/assets/landing/landing.js?v=3", "defer": true } }
       ]
     },
     "android": {

@@ -3,8 +3,8 @@ const mobile = navigator.userAgentData?.mobile ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 document.documentElement.toggleAttribute("data-disposabl-mobile", mobile);
 
-const pickerSelector = '[data-testid="landing-platforms"]';
-const triggerSelector = '[data-testid="landing-humans"], [data-testid="landing-agents"]';
+const pickerSelector = '[data-testid="landing-subtitle"]';
+const triggerSelector = '[data-testid="landing-apps"], [data-testid="landing-games"], [data-testid="landing-agents"]';
 const panelSelector = '[data-testid="landing-platform-panel"]';
 
 let openTrigger;
@@ -30,6 +30,11 @@ function showPlatforms(trigger) {
   openTrigger = trigger;
   trigger.setAttribute("aria-expanded", "true");
   panel.setAttribute("data-open", "");
+  const parent = panel.parentElement.getBoundingClientRect();
+  const button = trigger.getBoundingClientRect();
+  const half = panel.getBoundingClientRect().width / 2;
+  const center = Math.max(12 + half, Math.min(innerWidth - 12 - half, button.left + button.width / 2));
+  panel.style.setProperty("--panel-left", `${center - parent.left}px`);
 }
 
 document.addEventListener("pointerover", (event) => {
@@ -55,6 +60,12 @@ document.addEventListener("click", (event) => {
   } else if (!event.target.closest(pickerSelector)) {
     closePlatforms();
   }
+});
+
+document.addEventListener("focusin", (event) => {
+  const trigger = event.target.closest(triggerSelector);
+  if (trigger && trigger.matches(":focus-visible") && trigger !== openTrigger) showPlatforms(trigger);
+  else if (!trigger && !event.target.closest(pickerSelector)) closePlatforms();
 });
 
 document.addEventListener("keydown", (event) => {
