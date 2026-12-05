@@ -1,7 +1,7 @@
 import { paginationOptsValidator } from "convex/server";
-import { v, type Infer } from "convex/values";
-import { internal } from "../_generated/api";
-import { mutation, query } from "../_generated/server";
+import { ConvexError, v, type Infer } from "convex/values";
+import { api, internal } from "../_generated/api";
+import { action, mutation, query } from "../_generated/server";
 import { ownedApp, presentApp } from "../apps/internal";
 import { appOrNull } from "../apps/validators";
 import { requireUserId } from "../lib/requireUserId";
@@ -15,11 +15,14 @@ const workspaceResult = v.object({
   latestWebPreview: v.optional(workspacePreview),
 });
 
-export const sendMessage = mutation({
+export const sendMessage = action({
   args: sendArgs,
   returns: sendResult,
-  handler: async (ctx, args): Promise<Infer<typeof sendResult>> =>
-    ctx.runMutation(internal.agent.internal.sendMessage, { ...args, userId: await requireUserId(ctx) }),
+  handler: async (ctx, args): Promise<Infer<typeof sendResult>> => {
+    const userId = await ctx.runQuery(api.auth.viewerId, {});
+    if (!userId) throw new ConvexError("Sign in to continue.");
+    return ctx.runAction(internal.agent.internal.sendMessage, { ...args, userId });
+  },
 });
 
 export const getMessages = query({

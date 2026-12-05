@@ -5,6 +5,7 @@ import { httpAction, type ActionCtx } from "../../backend/convex/_generated/serv
 import { api } from "../../backend/convex/_generated/api";
 import { siteOrigin } from "./authSettings";
 import { billingAvailable } from "./billing/index";
+import { billingHttpStatus } from "./billing/policy";
 import { mcp, service } from "./mcp";
 import { invoke, operations, validate, type Operation } from "./operations";
 import { isAppRequest, readBody, reply, requestClient } from "./requests";
@@ -64,7 +65,7 @@ function endpoint(operation: Operation, authentication: boolean, authorizeSandbo
       });
     } catch (error) {
       if (error instanceof ConvexError && typeof error.data === "string") {
-        return reply({ error: error.data }, 400);
+        return reply({ error: error.data }, billingHttpStatus(error.data) ?? 400);
       }
       throw error;
     }
@@ -166,7 +167,10 @@ const appCall = httpAction(async (ctx, request) => {
     const result = await invoke(ctx, operation, parsed.value as Record<string, Value>, userId);
     return Response.json(convexToJson(result), { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    if (error instanceof ConvexError && error.data === "AGENT_BUSY") return reply({ error: error.data }, 409);
+    if (error instanceof ConvexError && typeof error.data === "string") {
+      const status = error.data === "AGENT_BUSY" ? 409 : billingHttpStatus(error.data);
+      if (status) return reply({ error: error.data }, status);
+    }
     throw error;
   }
 });

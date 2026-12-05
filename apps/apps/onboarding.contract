@@ -1,0 +1,193 @@
+shape OnboardingBalance
+  mode: string
+  decision: string
+  checkoutPending: bool
+
+shape OnboardingConnectionStatus
+  github: bool
+  githubAccount: string
+  convex: bool
+  convexAccount: string
+
+shape OnboardingUrl
+  url: string
+
+shape OnboardingDone
+  ok: bool
+
+style OnboardingTitle
+  font="-exact-large-title" font-weight=700
+
+style OnboardingMuted
+  color="-exact-secondary-label" font="-exact-subheadline"
+
+style OnboardingChoice
+  appearance="none" padding="14px 16px" border-radius=14 display="flex" flex-direction="row"
+  align-items="center" text-align="start" gap=10 min-height=56
+
+component Onboarding
+  props
+    entry: string
+    mobile: bool
+    wide: bool
+    dismiss: action
+    complete: action
+  state panel = ""
+  state plan = "lite"
+  state amount = "5"
+  state awaiting = ""
+  state copied = false
+  resource balance = loadBilling() when entry != "connections" as shape OnboardingBalance else empty()
+  resource providers = loadConnections() when stage == "connections" as shape OnboardingConnectionStatus else empty()
+  mutation checkout as shape OnboardingUrl then openCheckout
+  mutation connection as shape OnboardingUrl then openConnection
+  mutation disconnected as shape OnboardingDone then refreshConnections
+  derive stage = panel != "" ? panel : entry == "connections" ? "connections" : entry == "topup" or balance.decision == "topup" ? "topup" : balance.decision == "ready" ? "connections" : "plans"
+  derive topup = stage == "topup"
+  derive dollars = match parseNumber(amount) { case some(value) => value, case none => 0 }
+  derive cents = round(dollars * 100)
+  derive centDifference = dollars * 100 - cents
+  derive validAmount = dollars >= 5 and max(centDifference, 0 - centDifference) < 0.000001 and (not mobile or [500, 2000, 5000, 10000, 20000].includes(cents))
+  derive busy = pending(checkout) or pending(connection) or pending(disconnected)
+  task checkProviders when stage == "connections" and awaiting != ""
+    every(4000, refreshConnections)
+  action refreshConnections
+    refresh providers
+  action openCheckout
+    match checkout
+      case some(result)
+        if result.url.startsWith("https://")
+          openURL(result.url, target="_self")
+          panel = "return"
+      case none
+  action openConnection
+    match connection
+      case some(result)
+        if result.url.startsWith("https://")
+          openURL(result.url)
+      case none
+  action choosePlan(value: string)
+    plan = value
+  action changeAmount(value: string)
+    amount = value
+  action pay
+    if not mobile and not busy and balance.mode == "test" and (not topup or validAmount)
+      send checkout = beginCheckout(topup ? "topup" : plan, cents)
+  action recheck
+    refresh balance
+    panel = ""
+  action connect(provider: string)
+    if not busy
+      awaiting = provider
+      send connection = requestConnection(provider)
+  action disconnect(provider: string)
+    if not busy
+      send disconnected = endConnection(provider)
+  action local
+    panel = "local"
+  action copyCommand
+    copyText("npx create-disposabl-app@latest")
+    copied = true
+  view
+    column position="absolute" inset=0 z-index=10 background-color="light-dark(#f8f5ef, #101a32)" testId="onboarding" padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
+      row min-height=58 align-items="center" justify-content="space-between" padding="8px 22px"
+        text t("app.name") font="-exact-headline" font-weight=700
+        button id="close-onboarding" press=dismiss aria-label=t("auth.close") appearance="none" width=44 height=44 testId="close-onboarding"
+          image "symbol:close" aria-hidden=true
+      scroll flex=1 min-height=0
+        column width="100%" max-width="60rem" margin-left="auto" margin-right="auto" padding=(wide ? "40px 28px" : "12px 20px 26px") box-sizing="border-box" gap=16
+          if stage == "plans" or stage == "topup" or stage == "connections"
+            row flex-direction=(wide ? "row" : "column") align-items=(wide ? "center" : "stretch") gap=(wide ? 32 : 16)
+              column flex=1 min-width=0 gap=12
+                image (stage == "connections" ? "assets/connections.jpg" : "assets/launch.jpg") width="100%" height=(wide ? 280 : 116) border-radius=18 object-fit="cover" aria-hidden=true
+                text (topup ? t("onboarding.topup") : stage == "connections" ? (entry == "connections" ? t("onboarding.connections") : t("onboarding.last")) : t("onboarding.title")) class=OnboardingTitle role="heading" aria-level=1 testId="onboarding-heading"
+                if topup
+                  text t("onboarding.noExpiry") class=OnboardingMuted
+                else if stage == "connections"
+                  text t("onboarding.connectionCopy") class=OnboardingMuted
+              column flex=1 min-width=0 gap=10
+                if stage == "connections"
+                  ProviderRow(name="GitHub", icon="assets/github.png", connected=providers.github, account=providers.githubAccount, connect=connect("github"), disconnect=disconnect("github"), keyName="github", busy=busy)
+                  ProviderRow(name="Convex", icon="assets/convex.png", connected=providers.convex, account=providers.convexAccount, connect=connect("convex"), disconnect=disconnect("convex"), keyName="convex", busy=busy)
+                  if providers.github and providers.convex
+                    button press=complete buttonStyle="filled" testId="onboarding-complete"
+                      text t("auth.continue")
+                  if failed(connection) or failed(disconnected) or failed(providers)
+                    text t("onboarding.connectionUnavailable") class=OnboardingMuted role="status"
+                else
+                  if topup
+                    row gap=6 flex-wrap="wrap"
+                      for pack in ["5", "20", "50", "100", "200"] key=pack
+                        button press=changeAmount(pack) aria-pressed=(amount == pack) buttonStyle="bordered"
+                          text `$${pack}`
+                    input type="text" inputmode="decimal" value=amount input=changeAmount aria-label=t("onboarding.amount") testId="review-amount" min-height=42
+                    if validAmount
+                      text t("onboarding.creditAmount", count=formatNumber(cents, "decimal")) class=OnboardingMuted
+                    else
+                      text (mobile and dollars >= 5 ? t("onboarding.storeAmount") : t("onboarding.minAmount")) class=OnboardingMuted
+                  else
+                    PlanChoice(name=t("onboarding.lite"), detail=t("onboarding.liteCredits"), price="$5", selected=(plan == "lite"), select=choosePlan("lite"), keyName="lite")
+                    PlanChoice(name=t("onboarding.factory"), detail=t("onboarding.factoryCredits"), price="$99", selected=(plan == "factory"), select=choosePlan("factory"), keyName="factory")
+                  button press=pay disabled=(mobile or busy or balance.mode != "test" or (topup and not validAmount)) appearance="none" min-height=46 border-radius=12 background-color="light-dark(#ed9b81, #f1a38a)" color="#101a32" testId="review-pay"
+                    text (topup ? t("onboarding.addCredits") : plan == "lite" ? t("onboarding.payLite") : t("onboarding.payFactory"))
+                  if mobile
+                    text t("onboarding.mobileUnavailable") class=OnboardingMuted
+                  button press=local appearance="none" display="flex" align-items="center" justify-content="center" gap=8 min-height=44 border="1px solid -exact-separator" border-radius=12 testId="review-local"
+                    text t("onboarding.local")
+                    text t("onboarding.free") class=OnboardingMuted
+                  if failed(checkout)
+                    text t("onboarding.checkoutUnavailable") class=OnboardingMuted role="alert"
+                  if not mobile and balance.mode == "test"
+                    text t("onboarding.sandbox") class=OnboardingMuted
+          else
+            column width="100%" max-width="27rem" box-sizing="border-box" margin-left="auto" margin-right="auto" padding=18 gap=14
+              if stage == "local"
+                text t("onboarding.buildLocal") class=OnboardingTitle
+                text "npx create-disposabl-app@latest" font-family="monospace"
+                button press=copyCommand buttonStyle="bordered" testId="review-copy"
+                  text (copied ? t("onboarding.copied") : t("onboarding.copy"))
+              else
+                text t("onboarding.paymentReturn") class=OnboardingTitle
+                button press=recheck buttonStyle="filled" testId="review-recheck"
+                  text t("auth.continue")
+
+component PlanChoice
+  props
+    name: string
+    detail: string
+    price: string
+    selected: bool
+    select: action
+    keyName: string
+  view
+    button class=OnboardingChoice press=select aria-pressed=selected width="100%" border=(selected ? "2px solid light-dark(#98513e,#f1a38a)" : "1px solid -exact-separator") background-color=(selected ? "light-dark(#fff8ee,#26324e)" : "light-dark(#fefdfb,#202d48)") testId=`review-plan-${keyName}`
+      column flex=1 min-width=0 gap=4
+        text name font="-exact-headline"
+        text detail class=OnboardingMuted white-space="normal"
+      column align-items="flex-end"
+        text price font="-exact-title2" font-weight=700
+        text t("onboarding.month") class=OnboardingMuted
+
+component ProviderRow
+  props
+    name: string
+    icon: string
+    connected: bool
+    account: string
+    connect: action
+    disconnect: action
+    keyName: string
+    busy: bool
+  view
+    row gap=11 align-items="center" padding=12 border-radius=14 border="1px solid -exact-separator" background-color="light-dark(#fefdfb,#202d48)"
+      image icon width=27 height=27 aria-hidden=true
+      column flex=1 min-width=0
+        text name font="-exact-headline"
+        if connected
+          text (account == "" ? t("connections.connected") : account) class=OnboardingMuted
+      if connected
+        button press=disconnect disabled=busy buttonStyle="bordered" testId=`review-disconnect-${keyName}`
+          text t("connections.disconnect")
+      else
+        button press=connect disabled=busy buttonStyle="bordered" testId=`review-connect-${keyName}`
+          text t("connections.connect")

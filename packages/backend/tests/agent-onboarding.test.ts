@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { getFunctionAddress, getFunctionName } from "convex/server";
 import { processTurn } from "../convex/agent/actions/run";
-import { abortMessage, authorize, claimApp, getConversation, getSandboxSession, getTurn, sendMessage } from "../convex/agent/internal";
+import { abortMessage, authorize, claimApp, getConversation, getSandboxSession, getTurn, queueMessage } from "../convex/agent/internal";
 import type { Doc, Id } from "../convex/_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "../convex/_generated/server";
 import type { Provider } from "../convex/connections/validators";
@@ -130,7 +130,7 @@ test("one account can start two builds with isolated steering, app claims and sa
   } as unknown as MutationCtx;
 
   type Started = { threadId: string; messageId: string; assistantMessageId: string };
-  const send = (sendMessage as unknown as { _handler: (ctx: MutationCtx, args: { userId: typeof userId; prompt: string; threadId?: string }) => Promise<Started> })._handler;
+  const send = (queueMessage as unknown as { _handler: (ctx: MutationCtx, args: { userId: typeof userId; prompt: string; threadId?: string }) => Promise<Started> })._handler;
   const first = await send(ctx, { userId, prompt: "Build the first app" });
   const second = await send(ctx, { userId, prompt: "Build the second app" });
   expect(first.threadId).not.toBe(second.threadId);

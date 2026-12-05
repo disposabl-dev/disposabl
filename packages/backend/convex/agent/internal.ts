@@ -1,5 +1,8 @@
 import { createThread, getThreadMetadata, listUIMessages, saveMessage, syncStreams } from "@convex-dev/agent";
-import { internalMutation, internalQuery } from "@disposabl-kit/server";
+import { internalAction, internalMutation, internalQuery } from "@disposabl-kit/server";
+import { readBillingStatus } from "@disposabl-kit/server/billing/index.ts";
+import { platform } from "@disposabl-kit/server/platforms.ts";
+import { usageCredits } from "../../../disposabl-kit/server/billing/policy";
 import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -27,9 +30,26 @@ async function conversation(ctx: QueryCtx, userId: Id<"users">, ref: Infer<typeo
   return { app, threadId: suppliedThread ?? app?.agentThreadId };
 }
 
-export const sendMessage = internalMutation({
+export const sendMessage = internalAction({
   platforms: true,
   description: "Send a message to the coding agent.",
+  args: { ...identity, ...sendArgs },
+  returns: sendResult,
+  handler: async (ctx, args): Promise<Infer<typeof sendResult>> => {
+    if (platform.payments) {
+      const status = await readBillingStatus(ctx, args.userId);
+      if (status.decision !== "ready") {
+        if (status.checkoutPending) throw new ConvexError("BILLING_PENDING");
+        if (status.decision === "subscribe") throw new ConvexError("BILLING_SUBSCRIBE");
+        if (status.decision === "topup") throw new ConvexError("BILLING_TOPUP");
+        throw new ConvexError("BILLING_UNAVAILABLE");
+      }
+    }
+    return ctx.runMutation(internal.agent.internal.queueMessage, args);
+  },
+});
+
+export const queueMessage = mutation({
   args: { ...identity, ...sendArgs },
   returns: sendResult,
   handler: async (ctx, { userId, threadId: suppliedThread, prompt, model, useSkills, ...ref }) => {
@@ -81,7 +101,7 @@ export const sendMessage = internalMutation({
     });
     const startedAt = Date.now();
     const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, useSkills, messageId, assistantMessageId, streamId,
-      startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime, ...(pairedBoat ? { pairedBoat } : {}) };
+      startedAt, metered: platform.payments || undefined, parts: 2, size: 0, deadline: startedAt + turnLifetime, ...(pairedBoat ? { pairedBoat } : {}) };
     const workspace = await findWorkspace(ctx, userId, threadId);
     const label = app?.name ?? workspace?.label ?? text.replace(/\s+/g, " ").slice(0, 80);
     if (workspace) await ctx.db.patch("agentWorkspaces", workspace._id, { activeTurn: turn, label });
@@ -189,6 +209,19 @@ export const setPrompt = mutation({
   },
 });
 
+export const markWorkStarted = mutation({
+  args: turnArgs,
+  returns: v.boolean(),
+  handler: async (ctx, ref) => {
+    const stored = await findMessageTurn(ctx, ref);
+    if (!stored || stored.turn.cancelled || stored.turn.deadline <= Date.now()) return false;
+    if (stored.turn.metered && stored.turn.workStartedAt === undefined) {
+      await saveTurn(ctx, ref.userId, stored, { ...stored.turn, workStartedAt: Date.now() });
+    }
+    return true;
+  },
+});
+
 export const setSandboxPhase = mutation({
   args: { ...turnArgs, phase: sandboxPhase },
   returns: v.null(),
@@ -276,7 +309,14 @@ export const update = mutation({
       await ctx.runMutation(components.agent.streams.finish, { streamId: turn.streamId });
       const timing = await ctx.db.query("turnTimings")
         .withIndex("by_assistantMessageId", q => q.eq("assistantMessageId", turn.assistantMessageId)).first();
-      if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: Date.now() });
+      const endedAt = Math.min(turn.finishedAt ?? Date.now(), turn.deadline);
+      if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: endedAt });
+      const amount = turn.workStartedAt === undefined ? 0 : usageCredits(turn.workStartedAt, endedAt);
+      if (turn.metered && amount > 0) {
+        await ctx.scheduler.runAfter(0, internal.billing.index.settleAgentUsage, {
+          userId: ref.userId, amount, endedAt, operationId: turn.messageId, attempt: 0,
+        });
+      }
       await saveTurn(ctx, ref.userId, stored);
       if (turn.pairedBoat) {
         await ctx.scheduler.runAfter(0, internal.boat.agentPair.close, { ...ref, attempt: 0 });

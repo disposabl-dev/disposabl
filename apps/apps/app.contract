@@ -1,3 +1,4 @@
+use Onboarding from "./onboarding.contract"
 use ConvexLive from "@exact/convex"
 use LegalAgreement, LegalDocument, LegalPage from "@disposabl-kit/legal"
 use DisposablMark from "./brand.contract"
@@ -54,6 +55,7 @@ routes nav
   home "/"
     downloads "/downloads"
     projects "/apps"
+    billing "/dashboard/billing"
     signin "/sign-in"
     privacy "/legal/privacy"
     terms "/legal/terms"
@@ -139,7 +141,8 @@ component Apps
   state webAuthOpen = false
   state signInReturn = ""
   state submitAfterSignIn = false
-  state draft = ""
+  state draft = "" persist
+  state onboardingEntry = ""
   state appSort = "updated" persist
   state appSearch = ""
   state appFilters: string[] = []
@@ -151,6 +154,8 @@ component Apps
   derive darkBrand = theme == "dark" or (theme == "system" and viewport.prefersColorScheme == "dark")
   derive route = top(nav)
   derive web = surface.platform == "web"
+  derive mobile = surface.platform == "ios" or surface.platform == "android"
+  derive reviewing = signedIn and onboardingEntry != ""
   derive large = (web or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
   derive authChanging = pending(changedSession) or pending(googleBrowser)
   derive authBusy = authChanging or pending(checkedSession)
@@ -169,6 +174,9 @@ component Apps
     after(1, hideWebSignIn)
   task submitWhenReady when signedIn and submitAfterSignIn
     after(1, resumePrompt)
+  task restoreBilling when signedIn and route.name == "billing" and onboardingEntry == ""
+    after(1, openBilling)
+
   action changeTheme(value: string)
     theme = value
   action applyTheme
@@ -183,6 +191,20 @@ component Apps
     platformDialogTargets = []
     submitAfterSignIn = false
     webAuthOpen = false
+  action openBilling
+    openOnboarding("prompt")
+  action openConnections
+    openOnboarding("connections")
+  action openTopup
+    openOnboarding("topup")
+  action openOnboarding(value: string)
+    menuOpen = false
+    onboardingEntry = value
+  action closeOnboarding
+    onboardingEntry = ""
+    nav = replace(nav, path("projects"))
+  action finishOnboarding
+    closeOnboarding()
   action newApp
     draft = ""
     follow(path("home"))
@@ -220,13 +242,14 @@ component Apps
   action sendDraft
     if draft.trim() != "" and draft.length <= 32000
       if signedIn
-        follow(path("projects"))
+        openBilling()
       else
         requestSignIn()
   action resumePrompt
     submitAfterSignIn = false
     webAuthOpen = false
     nav = replace(nav, path("projects"))
+    openBilling()
   action searchApps(value: string)
     appSearch = value
     appPage = 0
@@ -364,13 +387,13 @@ component Apps
     wait = 1
     waited = 0
   view
-    main testId="root" navigationKey=`${top(nav).id}` navigationBack=(platformPanelOpen and route.name == "projects" ? "app-platform-dismiss" : menuOpen and not large ? "app-menu-close" : "") navigate=follow interactive-widget="resizes-content" width="100%" height="100%"
+    main testId="root" navigationKey=`${top(nav).id}` navigationBack=(reviewing ? "close-onboarding" : platformPanelOpen and route.name == "projects" ? "app-platform-dismiss" : menuOpen and not large ? "app-menu-close" : "") navigate=follow interactive-widget="resizes-content" width="100%" height="100%"
       for e in stack(nav) key=e.id
-        column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background"
+        column navigationKey=`${e.id}` navigationBar="none" inert=reviewing position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background"
           padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
           if e.id == route.id
-            if web and (e.name == "home" or e.name == "signin")
+            if web and (e.name == "home" or e.name == "signin" or (e.name == "billing" and not signedIn))
               Landing(signedIn=signedIn, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
             else if e.name == "home"
               NativeLanding(signedIn=signedIn, dark=darkBrand, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
@@ -392,6 +415,11 @@ component Apps
                     if web
                       link href=path("downloads") color="-exact-label"
                         text t("landing.download")
+                    if signedIn
+                      button press=openConnections buttonStyle="bordered" testId="connections-entry"
+                        text t("onboarding.connections")
+                      button press=openTopup buttonStyle="bordered" testId="topup-entry"
+                        text t("onboarding.topup")
                     box flex=1
                     link href=path("privacy") color="-exact-label"
                       text t("legal.privacy")
@@ -521,6 +549,9 @@ component Apps
                   button press=closeAppPlatforms appearance="none" position="absolute" inset=0 background-color="light-dark(#10171366, #0009)" border="none" aria-label=t("auth.close") tabindex=-1
                   scroll width="100%" max-width="22rem" max-height="90%" border-radius=16 background-color="light-dark(#f8f7f5, #191e1c)" role="dialog" aria-modal=true aria-label=platformDialogTitle testId="app-platform-dialog"
                     LibraryPlatformPanel(title=platformDialogTitle, targets=platformDialogTargets, dismiss=closeAppPlatforms)
+
+      if reviewing
+        Onboarding(entry=onboardingEntry, mobile=mobile, wide=large, dismiss=closeOnboarding, complete=finishOnboarding)
 
       if surface.platform == "web"
         dialog id="web-auth-dialog" closedby="closerequest" close=webSignInClosed aria-label=(creating ? t("auth.createTitle") : t("auth.webTitle")) aria-labelledby="web-auth-title" testId="web-auth-dialog"
