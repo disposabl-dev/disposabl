@@ -94,6 +94,23 @@ jobs:
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bash "$CI_SCRIPTS/deploy-all.sh"
 
+      - id: macos_candidate
+        name: Detect the new production Mac archive
+        if: github.event_name == 'push' && fromJSON(steps.run.outputs.native_results || '{}').macos.result == 'ok'
+        run: |
+          if [[ -s "$RUNNER_TEMP/macos-artifacts/app.zip" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Stage new Mac build for Apple production delivery
+        if: steps.macos_candidate.outputs.ready == 'true'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: exact-macos-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-artifacts/app.zip
+          compression-level: 0
+          retention-days: 7
+
       - name: Report plugin builds starting
         if: github.event_name == 'push' && steps.platforms.outputs.plugins != '[]'
         continue-on-error: true
@@ -261,3 +278,13 @@ jobs:
           CONVEX_DEPLOY_KEY: ${{ secrets[github.event_name == 'pull_request' && 'CONVEX_DEPLOY_KEY_PREVIEW' || 'CONVEX_DEPLOY_KEY'] }}
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bash "$CI_SCRIPTS/deploy-fallback.sh" "$PLATFORM"
+
+      - name: Stage new Mac build for Apple production delivery
+        if: github.event_name == 'push' && matrix.platform == 'macos'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: exact-macos-candidate-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-artifacts/app.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error
