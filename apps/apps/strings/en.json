@@ -132,6 +132,8 @@
   "chat.describe": "Describe the app you want to make…",
   "chat.followUp": "Ask for a change…",
   "chat.send": "Send prompt",
+  "chat.attachFile": "Attach a file",
+  "chat.removeFile": "Remove attachment",
   "chat.build": "Build app",
   "chat.you": "You",
   "chat.empty": "Send a message to start the conversation.",

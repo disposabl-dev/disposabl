@@ -142,6 +142,9 @@ component Apps
   state signInReturn = ""
   state submitAfterSignIn = false
   state draft = "" persist
+  state attachmentName = ""
+  state attachmentPath = ""
+  derive attachedFile = attachmentPath == "" ? "" : attachmentName
   state onboardingEntry = ""
   state appSort = "updated" persist
   state appSearch = ""
@@ -185,6 +188,12 @@ component Apps
     menuOpen = not menuOpen
   action editDraft(value: string)
     draft = value
+  action attachDraftFile(name: string, path: string)
+    attachmentName = name
+    attachmentPath = path
+  action removeDraftFile
+    attachmentName = ""
+    attachmentPath = ""
   action follow(url: string)
     nav = go(nav, url)
     menuOpen = false
@@ -335,6 +344,7 @@ component Apps
             else if not result.signedIn
               nav = go(nav, path("home"))
               draft = ""
+              removeDraftFile()
               platformDialogTargets = []
               submitAfterSignIn = false
               menuOpen = false
@@ -393,9 +403,9 @@ component Apps
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
           if e.id == route.id
             if web and (e.name == "home" or e.name == "signin" or (e.name == "billing" and not signedIn))
-              Landing(signedIn=signedIn, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
+              Landing(signedIn=signedIn, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn, attachmentName=attachedFile, attach=attachDraftFile, remove=removeDraftFile)
             else if e.name == "home"
-              NativeLanding(signedIn=signedIn, dark=darkBrand, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
+              NativeLanding(signedIn=signedIn, dark=darkBrand, linux=surface.platform == "linux", draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn, attachmentName=attachedFile, attach=attachDraftFile, remove=removeDraftFile)
             else if e.name == "downloads"
               DownloadsPage(signedIn=signedIn, web=web, theme=theme, changeTheme=changeTheme, signIn=signIn)
             else if e.name == "privacy" or e.name == "privacyPolicy" or e.name == "terms" or e.name == "termsOfUse"
@@ -625,6 +635,41 @@ component LandingHeader
             text t("auth.signIn")
 
 
+component PromptAttachment
+  props
+    linux: bool
+    name: string
+    attach: action
+    remove: action
+  action choose
+    if linux
+      showOpenFilePicker("prompt-document")
+    else
+      showPicker("prompt-file")
+  action picked(files: Picked[])
+    match files.at(0)
+      case some(file)
+        attach(file.name, file.path)
+      case none
+  action pickedDocument(path: string)
+    match path.split("/").at(-1)
+      case some(fileName)
+        attach(fileName, path)
+      case none
+  view
+    row gap=8 align-items="center" flex=1 min-width=0 testId="prompt-attachment"
+      if linux
+        input id="prompt-document" display="none" change=pickedDocument
+      else
+        input id="prompt-file" type="file" display="none" change=picked
+      button press=choose appearance="none" width=44 height=44 flex-shrink=0 border-radius=22 border="1px solid light-dark(#dcd0c1, #454a69)" background-color="transparent" color="light-dark(#101a32, #f8f5ef)" aria-label=t("chat.attachFile") testId="attach-file"
+        image "symbol:add" width=17 height=17 aria-hidden=true
+      if name != ""
+        row gap=4 min-width=0 align-items="center" padding="0 4px 0 8px" border-radius=12 background-color="light-dark(#ede4db, #343750)" testId="attached-file"
+          text name font="-exact-footnote" white-space="nowrap" overflow="hidden" text-overflow="ellipsis" testId="attached-file-name"
+          button press=remove appearance="none" width=32 height=32 flex-shrink=0 border="none" background-color="transparent" color="light-dark(#101a32, #f8f5ef)" aria-label=t("chat.removeFile") testId="remove-attachment"
+            image "symbol:close" width=12 height=12 aria-hidden=true
+
 component Landing
   props
     signedIn: bool
@@ -634,6 +679,9 @@ component Landing
     edit: action
     submit: action
     signIn: action
+    attachmentName: string
+    attach: action
+    remove: action
   action sendKey(key: string, event: KeyboardEvent)
     if key == "Enter" and not event.shiftKey and not event.isComposing
       preventDefault()
@@ -652,6 +700,7 @@ component Landing
             text t("landing.exampleApp")
             text t("landing.exampleGame")
             text t("landing.exampleAgent")
+          PromptAttachment(linux=false, name=attachmentName, attach=attach, remove=remove)
           button press=submit appearance="none" disabled=(draft.trim() == "") aria-label=t("chat.send") testId="send-prompt"
             image "/assets/landing/send.svg" aria-hidden=true
         StoreLinks()
@@ -769,10 +818,14 @@ component NativeLanding
   props
     signedIn: bool
     dark: bool
+    linux: bool
     draft: string
     edit: action
     submit: action
     signIn: action
+    attachmentName: string
+    attach: action
+    remove: action
   action sendKey(key: string, event: KeyboardEvent)
     if key == "Enter" and not event.shiftKey and not event.isComposing
       preventDefault()
@@ -795,7 +848,8 @@ component NativeLanding
           text t("landing.nativeSubtitle") text-align="center"
           column width="100%" padding=12 gap=4 box-sizing="border-box" border-radius=18 border="1px solid light-dark(#dcd0c1, #454a69)" background-color="light-dark(#fdf8f0, #242742)"
             textarea value=draft input=edit key=sendKey rows=3 maxlength=32000 placeholder=t("landing.placeholder") aria-label=t("landing.placeholder") testId="composer" padding=4 width="100%" min-height=82 background-color="transparent" border="none" color="light-dark(#101a32, #f8f5ef)"
-            row justify-content="flex-end"
+            row gap=8 align-items="center"
+              PromptAttachment(linux=linux, name=attachmentName, attach=attach, remove=remove)
               button press=submit disabled=(draft.trim() == "") aria-label=t("chat.send") testId="send-prompt" appearance="none" width=44 height=44 border-radius=22 background-color="light-dark(#ed9b81, #f1a38a)" color="light-dark(#101a32, #101a32)"
                 image "symbol:send" aria-hidden=true
           StoreUpdate()

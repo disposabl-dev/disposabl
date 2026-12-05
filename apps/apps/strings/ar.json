@@ -132,6 +132,8 @@
   "chat.describe": "صِف التطبيق الذي تريد إنشاءه…",
   "chat.followUp": "اطلب تغييرًا…",
   "chat.send": "إرسال الطلب",
+  "chat.attachFile": "إرفاق ملف",
+  "chat.removeFile": "إزالة المرفق",
   "chat.build": "إنشاء التطبيق",
   "chat.you": "أنت",
   "chat.empty": "أرسل رسالة لبدء المحادثة.",

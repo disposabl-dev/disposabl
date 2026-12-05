@@ -1,0 +1,15 @@
+{
+  "name": "disposabl-preview-e2e",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "e2e run"
+  },
+  "devDependencies": {
+    "@e2e-dev/desktop": "0.1.1",
+    "@e2e-dev/html-reporter": "0.0.4",
+    "@e2e-dev/mobile": "0.13.1",
+    "@e2e-dev/web": "0.17.2",
+    "e2e": "0.26.1"
+  }
+}
