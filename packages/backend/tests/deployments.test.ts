@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { branchPreviewOrigin, hostnameLabel, previewOrigin } from "../../disposabl-kit/server/domains";
 import { createDeployKeys, deleteProject } from "../convex/apps/actions/convex";
 import { deleteRepository } from "../convex/apps/actions/github";
 import { prepareAppleStoreApp } from "../convex/connections/apple/appleApi";
@@ -37,6 +38,25 @@ test("PR preview slugs use a normalized branch and the PR number", () => {
   expect(prPreviewNames("demo-preview", 17, "mode-toggle", 42).previewSlug)
     .toBe("demo-preview-mode-toggle---repo-42-17");
   expect(prPreviewNames("demo", 17)).toEqual({ previewName: "pr-17", previewSlug: "demo--pr-17" });
+});
+
+test("branch preview hostnames preserve the slug when it fits DNS", () => {
+  expect(branchPreviewOrigin("disposabl-preview-prompt-file-e2e-33", 1477432304, 33))
+    .toBe("https://disposabl-preview-prompt-file-e2e-33.disposabl.xyz");
+  const slug = `demo-preview-${"a".repeat(100)}-33`;
+  const label = hostnameLabel(new URL(branchPreviewOrigin(slug, 1477432304, 33)).hostname);
+  expect(label).toBe(`demo-preview-${"a".repeat(34)}--1477432304--33`);
+  expect(previewOrigin("disposabl", 1477432304, 33)).toBe("https://disposabl--pr-33.disposabl.xyz");
+});
+
+test("a preview origin accompanies a successful report with the Convex target", () => {
+  const payload = { platform: "web", status: "done", url: "https://example.convex.site/",
+    publicOrigin: "https://demo-preview-feature-33.disposabl.xyz" };
+  expect(parseReport(payload)).toEqual(payload);
+  expect(parseReport({ ...payload, url: payload.publicOrigin })).toBeNull();
+  expect(parseReport({ ...payload, status: "building" })).toBeNull();
+  expect(parseReport({ ...payload, publicOrigin: payload.publicOrigin + "/path" })).toBeNull();
+  expect(parseReport({ ...payload, publicOrigin: "https://other.example" })).toBeNull();
 });
 
 test("only successful reports can attach the platform's expected URL", () => {
