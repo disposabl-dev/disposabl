@@ -2,7 +2,7 @@ answer source live with {"status":"ready","rev":1,"error":"","authError":""}
 answer source loadAppFeatures with {"ready":true,"authentication":true,"payments":false,"credentials":false,"consent":false}
 answer source restoreSession with {"signedIn":true,"name":"Preview","google":false,"error":""}
 answer source loadActiveBuilds with []
-answer source loadApps with [{"slug":"trail-notes","name":"Trail Notes","icon":"T","platforms":["web","ios","android","macos","windows","linux","api","mcp","cli","sdk","claude-plugin","codex-plugin"],"updated":1796428800000},{"slug":"pocket-counter","name":"Pocket Counter","icon":"P","platforms":["android"],"updated":1796342400000},{"slug":"orbit","name":"Orbit","icon":"O","platforms":[],"updated":1796256000000}]
+answer source loadApps with [{"slug":"trail-notes","name":"Trail Notes","icon":"T","tile":"light-dark(#dce7d8, #304037)","platforms":["web","ios","android","macos","windows","linux","api","mcp","cli","sdk","claude-plugin","codex-plugin"],"updated":1796428800000},{"slug":"pocket-counter","name":"Pocket Counter","icon":"P","tile":"light-dark(#dfe4f6, #343b59)","platforms":["android"],"updated":1796342400000},{"slug":"orbit","name":"Orbit","icon":"O","tile":"light-dark(#f3e4eb, #4b3441)","platforms":[],"updated":1796256000000}]
 
 test "the app list keeps search and platform actions in place"
   at "/apps"
@@ -31,3 +31,8 @@ test "the app list keeps search and platform actions in place"
   type "apps-search" "pocket"
   expect tree missing "app-trail-notes"
   expect tree has "app-pocket-counter"
+  type "apps-search" ""
+  tap "apps-filter-all"
+  expect tree has "app-trail-notes"
+  expect tree has "app-pocket-counter"
+  expect tree has "app-orbit"

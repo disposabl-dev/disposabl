@@ -3,6 +3,14 @@ const targets = {
   api: 'api', mcp: 'mcp', cli: 'cli', sdk: 'sdk', claudePlugin: 'claude-plugin', codexPlugin: 'codex-plugin',
 } as const;
 
+const tileColors = [
+  'light-dark(#dce7d8, #304037)',
+  'light-dark(#dfe4f6, #343b59)',
+  'light-dark(#f3e4eb, #4b3441)',
+  'light-dark(#f1e5d1, #493d31)',
+  'light-dark(#d9e9e7, #2b4542)',
+] as const;
+
 type Releases = Partial<Record<keyof typeof targets, { updatedAt?: number }>>;
 export type LibraryApp = {
   appSlug: string;
@@ -35,12 +43,13 @@ export async function loadAppList(read: (cursor: string | null) => AppPage | Pro
       platforms.push(platform);
       updated = Math.max(updated, production?.updatedAt ?? 0, live?.updatedAt ?? 0);
     }
+    const tileIndex = Array.from(app.appSlug).reduce((total, char) => total + (char.codePointAt(0) ?? 0), 0) % tileColors.length;
     return {
       slug: app.appSlug, name: app.appName, icon: Array.from(app.appName.trim())[0]?.toUpperCase() ?? '',
-      platforms, updated, created: app._creationTime,
+      tile: tileColors[tileIndex], platforms, updated, created: app._creationTime,
     };
   }).sort((left, right) =>
     (order === 'created' ? 0 : right.updated - left.updated) ||
     right.created - left.created || left.slug.localeCompare(right.slug),
-  ).map(({ slug, name, icon, platforms, updated }) => ({ slug, name, icon, platforms, updated }));
+  ).map(({ slug, name, icon, tile, platforms, updated }) => ({ slug, name, icon, tile, platforms, updated }));
 }

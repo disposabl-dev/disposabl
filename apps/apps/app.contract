@@ -104,6 +104,7 @@ shape AppChoice
   slug: string
   name: string
   icon: string
+  tile: string
   platforms: string[]
   updated: number
 
@@ -261,6 +262,12 @@ fn platformIcon(platform: string): string = (
   platform == "api" ? "/assets/api-mark.svg" : platform == "mcp" ? "/assets/mcp-mark.svg" :
   platform == "cli" ? "/assets/cli-mark.svg" : platform == "sdk" ? "/assets/sdk-mark.svg" :
   platform == "claude-plugin" ? "/assets/claude-plugin.png" : platform == "codex-plugin" ? "/assets/chatgpt-mark.svg" : "symbol:open-app"
+)
+
+fn libraryPlatformIcon(platform: string): string = (
+  platform == "web" ? "/assets/web-mark.svg" : platform == "ios" ? "/assets/apple-mark.svg" :
+  platform == "android" ? "/assets/android-mark.svg" : platform == "macos" ? "/assets/mac-mark.svg" :
+  platform == "windows" ? "/assets/landing/windows.svg" : platform == "linux" ? "/assets/landing/linux.svg" : platformIcon(platform)
 )
 
 fn buildLabel(status: string, mode: string): string = (
@@ -749,26 +756,26 @@ component Apps
                       button press=signIn buttonStyle="bordered" testId="sign-in"
                         text t("auth.signIn")
               if large or not menuOpen
-                column flex=1 min-width=0 min-height=0
-                  row gap=10 min-height=55 flex-shrink=0 align-items="center" padding="6px 16px" background-color="-exact-background" border-bottom="1px solid -exact-separator"
-                    if not large and e.name == "projects"
-                      button press=toggleMenu class=LibraryPlatformButton width=44 height=44 aria-label=t("nav.menu") testId="menu"
-                        image "symbol:menu" width=20 height=20
-                    else if not large
+                column flex=1 min-width=0 min-height=0 background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "transparent")
+                  row gap=8 min-height=55 flex-shrink=0 align-items="center" padding=(e.name == "projects" and not large ? "10px 16px 6px 20px" : "6px 16px") border-bottom=(e.name == "projects" ? "none" : "1px solid -exact-separator") background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "-exact-background")
+                    if not large and (e.name != "projects" or not signedIn)
                       button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
                         image "symbol:menu"
                     text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
                       onDetail ? (signedIn ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) : (current(publicApp) and publicApp.name != "" ? publicApp.name : appSlug)) :
                       e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("apps.title") : e.name == "providers" ? t("nav.connections") :
                       e.name == "signin" ? t("auth.signIn") : e.name == "pricing" ? t("billing.title") : e.name == "credentials" ? t("keys.title") : e.name == "consent" ? t("mcp.title") : t("app.name"))
-                      font="-exact-headline" line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
+                      font="-exact-headline" font-size=(e.name == "projects" and not large ? "min(-exact-large-title, 34px)" : "-exact-headline") font-weight=(e.name == "projects" ? 700 : 600) line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
                     if e.name == "projects" and signedIn
                       if large
                         button press=newApp buttonStyle="filled" testId="new-from-apps"
                           text t("nav.new")
                       else
-                        button press=newApp class=LibraryPlatformButton width=44 height=44 aria-label=t("nav.new") title=t("nav.new") testId="new-from-apps"
-                          image "symbol:add" width=20 height=20 color="AccentColor"
+                        button press=newApp appearance="none" display="flex" align-items="center" gap=6 min-height=36 padding="0 9px" border-radius=9 border="none" background-color="light-dark(#1b2724, #dfebe2)" color="light-dark(#ffffff, #18251f)" aria-label=t("nav.new") testId="new-from-apps"
+                          text t("nav.new") font-size="min(-exact-footnote, 16px)" font-weight=600
+                          image "symbol:add" width="min(0.82rem, 16px)" height="min(0.82rem, 16px)"
+                        button press=toggleMenu class=LibraryPlatformButton width=32 height=40 aria-label=t("nav.menu") testId="menu"
+                          image "symbol:more" width=18 height=18
                     if onDetail and appSlug != "" and signedIn
                       button press=follow(path("projectChat", appSlug)) buttonStyle="filled" testId="open-app-chat"
                         image "symbol:messages"
@@ -869,7 +876,7 @@ component Apps
                           iframe src=workspace.preview sandbox="allow-scripts allow-same-origin allow-forms" flex=1 width="100%" min-height=0 border="none" title=t("preview.title") testId="app-preview"
                   else
                     scroll flex=1 min-height=0
-                      column width="100%" max-width="48rem" margin-left="auto" margin-right="auto" box-sizing="border-box" padding=(large ? "42px 30px" : "24px 16px") gap=16
+                      column width="100%" max-width="48rem" margin-left="auto" margin-right="auto" box-sizing="border-box" padding=(large ? "42px 30px" : e.name == "projects" ? "10px 20px 24px" : "24px 16px") gap=(e.name == "projects" ? 12 : 16)
                         if e.name == "guides"
                           text t("guide.title") class=PageTitle
                           column class=Panel padding=18 gap=5
@@ -883,8 +890,8 @@ component Apps
                             text t("guide.install.body") class=Muted
                         else if e.name == "projects" and signedIn
                           row gap=8 align-items="center" flex-wrap="wrap"
-                            input type="search" flex=1 flex-basis="7rem" min-width=0 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
-                            select value=appSort change=sortApps min-width=0 max-width="100%" aria-label=t("apps.sort") testId="apps-sort"
+                            input type="search" flex=1 flex-basis="7rem" min-width=0 min-height=40 box-sizing="border-box" padding="8px 11px" background-color="-exact-background" border="1px solid -exact-separator" border-radius=10 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
+                            select value=appSort change=sortApps min-width=0 max-width="100%" min-height=40 background-color="-exact-background" border="1px solid -exact-separator" border-radius=10 aria-label=t("apps.sort") testId="apps-sort"
                               option t("apps.updated") value="updated"
                               option t("apps.created") value="created"
                           scroll width="100%" overflow-x="auto" overflow-y="hidden" testId="app-platform-filters"
@@ -894,7 +901,7 @@ component Apps
                               for platform in libraryTargets key=platform
                                 column align-items="center" flex-shrink=0
                                   button press=filterApps(platform) class=LibraryPlatformButton width=40 height=38 aria-label=platformLabel(platform) title=platformLabel(platform) aria-pressed=appFilters.includes(platform) testId=`apps-filter-${platform}`
-                                    image platformIcon(platform) width=18 height=18 aria-hidden=true
+                                    image libraryPlatformIcon(platform) width=18 height=18 aria-hidden=true
                                   box width=16 height=2 background-color=(appFilters.includes(platform) ? "AccentColor" : "transparent")
                           if failed(apps)
                             text t("apps.loadError") color="-exact-system-red" role="alert"
@@ -912,20 +919,17 @@ component Apps
                               text t("apps.updated") class=Muted font="-exact-footnote" testId="apps-updated-column"
                             column gap=0 testId="apps-list"
                               for app in shownApps key=app.slug
-                                row align-items="center" flex-wrap="wrap" gap=8 min-height=64 border-top="1px solid -exact-separator" testId=`app-row-${app.slug}`
-                                  link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) flex=1 flex-basis="9rem" max-width="100%" min-width=0 color="-exact-label" testId=`app-${app.slug}`
-                                    row gap=10 align-items="center" min-height=56
-                                      column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color="-exact-fill" align-items="center" justify-content="center" aria-hidden=true
-                                        text app.icon font="-exact-subheadline" font-weight=700
+                                row align-items="center" flex-wrap="wrap" gap=8 min-height=66 box-sizing="border-box" padding="7px 4px" border-top="1px solid -exact-separator" testId=`app-row-${app.slug}`
+                                  column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color=app.tile color="light-dark(#24322c, #e5eee7)" align-items="center" justify-content="center" aria-hidden=true
+                                    text app.icon font="-exact-subheadline" font-weight=700
+                                  column flex=1 flex-basis="6rem" min-width=0 gap=1
+                                    link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) color="-exact-label" display="flex" align-items="center" min-height=24 testId=`app-${app.slug}`
                                       text app.name font="-exact-headline" line-clamp=1 min-width=0
-                                  row gap=1 align-items="center" flex-shrink=0
-                                    for platform in app.platforms.slice(0, large ? 3 : 2) key=platform
-                                      button press=showAppPlatforms(app.name, [platform]) class=LibraryPlatformButton width=25 height=36 title=platformLabel(platform) aria-label=platformLabel(platform) testId=`app-platform-${app.slug}-${platform}`
-                                        image platformIcon(platform) width=16 height=16 aria-hidden=true
-                                    if app.platforms.length > (large ? 3 : 2)
-                                      button press=showAppPlatforms(app.name, app.platforms) class=LibraryPlatformButton padding="4px 2px" title=t("apps.showPlatforms") aria-label=t("apps.showPlatforms") testId=`app-platform-more-${app.slug}`
-                                        text `+${app.platforms.length - (large ? 3 : 2)}` class=Muted font="-exact-footnote"
-                                  text formatDate(app.updated, wallClock.utcOffset, "medium") width=(large ? "6.8rem" : "4.9rem") max-width="100%" text-align="end" class=Muted font="-exact-footnote" testId=`app-updated-${app.slug}`
+                                    if not large
+                                      LibraryPlatformMarks(app=app, limit=4, reveal=showAppPlatforms)
+                                  if large
+                                    LibraryPlatformMarks(app=app, limit=5, reveal=showAppPlatforms)
+                                  text (large ? formatDate(app.updated, wallClock.utcOffset, "medium") : formatDate(app.updated, wallClock.utcOffset, "month-day")) width=(large ? "6.8rem" : "4.3rem") max-width="100%" text-align="end" align-self=(large ? "center" : "flex-start") padding-top=(large ? 0 : 8) class=Muted font="-exact-footnote" testId=`app-updated-${app.slug}`
                           if lastAppPage > 0
                             row gap=12 align-items="center" justify-content="center"
                               button press=previousAppPage disabled=(currentAppPage == 0) buttonStyle="bordered" testId="apps-previous"
@@ -938,7 +942,7 @@ component Apps
                               text platformDialogTitle font="-exact-headline"
                               for platform in platformDialogTargets key=platform
                                 row gap=8 align-items="center"
-                                  image platformIcon(platform) width=18 height=18 aria-hidden=true
+                                  image libraryPlatformIcon(platform) width=18 height=18 aria-hidden=true
                                   text platformLabel(platform)
                               button press=closeAppPlatforms buttonStyle="bordered" testId="app-platform-close"
                                 text t("auth.close")
@@ -1598,6 +1602,20 @@ component Composer
           image "symbol:send"
           if landing
             text t("chat.build")
+
+component LibraryPlatformMarks
+  props
+    app: AppChoice
+    limit: number
+    reveal: action
+  view
+    row gap=1 align-items="center" flex-wrap="wrap" flex-shrink=0
+      for platform in app.platforms.slice(0, limit) key=platform
+        button press=reveal(app.name, [platform]) class=LibraryPlatformButton width=24 height=24 title=platformLabel(platform) aria-label=platformLabel(platform) testId=`app-platform-${app.slug}-${platform}`
+          image libraryPlatformIcon(platform) width=14 height=14 aria-hidden=true
+      if app.platforms.length > limit
+        button press=reveal(app.name, app.platforms) class=LibraryPlatformButton min-width=24 min-height=24 padding="3px 2px" title=t("apps.showPlatforms") aria-label=t("apps.showPlatforms") testId=`app-platform-more-${app.slug}`
+          text `+${app.platforms.length - limit}` class=Muted font="-exact-footnote"
 
 component BuildBadge
   props
