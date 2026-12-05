@@ -79,6 +79,11 @@ export const create = internalAction({
     ctx.runAction(internal.apps.actions.create.provision, args),
 });
 
+async function requireAvailableAppHostname(ctx: Pick<QueryCtx, "db">, slug: string) {
+  const preview = await ctx.db.query("previews").withIndex("by_previewSlug", q => q.eq("previewSlug", slug)).unique();
+  if (preview?.githubPullRequest) throw new ConvexError("App slug is already in use by a preview.");
+}
+
 export const prepareCreation = internalQuery({
   args: createForUserArgs,
   returns: creationPlan,
@@ -102,6 +107,7 @@ export const prepareCreation = internalQuery({
     const connection = await findConnection(ctx, userId);
     if (!connection?.github) throw new ConvexError("Connect GitHub before creating the app.");
     if (!connection.convex) throw new ConvexError("Connect Convex before creating the app.");
+    if (!existing) await requireAvailableAppHostname(ctx, slug);
     if (!existing && await ctx.db.query("previews").withIndex("by_appSlug", q => q.eq("appSlug", slug)).first()) {
       throw new ConvexError("This app is still being removed. Try again shortly.");
     }
@@ -137,6 +143,7 @@ export const saveCreatedApp = internalMutation({
           existing.convexProjectId === fields.convexProjectId) return presentApp(ctx, existing);
       throw new ConvexError("App slug is already in use.");
     }
+    await requireAvailableAppHostname(ctx, slug);
     const registered = await ctx.db.query("apps")
       .withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", fields.githubRepositoryId)).first();
     if (registered) throw new ConvexError("The GitHub repository is already linked to an app.");

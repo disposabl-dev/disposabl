@@ -14,6 +14,13 @@ export function previewOrigin(appSlug: string, repositoryId: number, pullRequest
     : `${appSlug.slice(0, 20).replace(/-$/, "")}--${repositoryId}${ref}`);
 }
 
+export function branchPreviewOrigin(previewSlug: string, repositoryId: number, pullRequest: number) {
+  if (previewSlug.length <= 63) return appOrigin(previewSlug);
+  const suffix = `--${repositoryId}--${pullRequest}`;
+  const prefix = previewSlug.slice(0, 63 - suffix.length).replace(/-+$/, "");
+  return appOrigin(prefix + suffix);
+}
+
 export function hostnameLabel(hostname: string) {
   return /^([a-z0-9][a-z0-9-]{0,62})\.disposabl\.xyz$/.exec(hostname)?.[1];
 }

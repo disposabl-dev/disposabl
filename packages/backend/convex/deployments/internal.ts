@@ -1,10 +1,10 @@
 import { appleAccount } from "../connections/validators";
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "../_generated/server";
-import { acceptsRelease, platformField, prPreviewNames, recordResult, releaseRun, report } from "./validation";
+import { acceptsRelease, platformField, prPreviewNames, recordedDeployment, releaseRun, report } from "./validation";
 import { findConnection } from "../connections/internal";
 import { findMessageTurn } from "../agent/workspaces";
-import { findPullRequestPreview } from "../previews/internal";
+import { findPullRequestPreview, selectPreviewOrigin } from "../previews/internal";
 
 export const relayTarget = internalQuery({
   args: { repositoryId: v.number(), sandboxMessage: v.optional(v.string()), now: v.optional(v.number()) },
@@ -39,38 +39,48 @@ export const record = internalMutation({
     commitSha: v.string(),
     run: releaseRun,
   },
-  returns: recordResult,
-  handler: async (ctx, { repositoryId, githubOwner, pullRequest, headBranch, platform, status, url, commitSha, run }) => {
+  returns: recordedDeployment,
+  handler: async (ctx, { repositoryId, githubOwner, pullRequest, headBranch, platform, status, url, publicOrigin, commitSha, run }) => {
     const app = await ctx.db.query("apps")
       .withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", repositoryId)).unique();
-    if (!app || app.githubOwner.toLowerCase() !== githubOwner) return "not_found" as const;
+    if (!app || app.githubOwner.toLowerCase() !== githubOwner) return { status: "not_found" } as const;
 
     const preview = pullRequest ? await findPullRequestPreview(ctx, app.slug, pullRequest) : null;
     const field = platformField(platform);
     const platforms = pullRequest ? preview?.platforms : app.prod;
     const previous = platforms?.[field];
-    if (!acceptsRelease(previous, run)) return "ignored" as const;
+    if (!acceptsRelease(previous, run)) return { status: "ignored" } as const;
     if (!pullRequest && url && (platform === "web" || platform === "api" || platform === "mcp") &&
-        (!app.convexSiteUrl || new URL(url).origin !== new URL(app.convexSiteUrl).origin)) return "invalid_url" as const;
+        (!app.convexSiteUrl || new URL(url).origin !== new URL(app.convexSiteUrl).origin)) return { status: "invalid_url" } as const;
+
+    if (!pullRequest && publicOrigin) return { status: "invalid_url" } as const;
 
     const mode = status === "updating" || (previous?.run?.id === run.id && previous.mode === "update") ? "update" : "build";
     const updated = { ...platforms, [field]: { status, mode, commitSha, run, url: url ?? previous?.url, updatedAt: Date.now() } } as const;
-    if (pullRequest) {
-      const deployment = { githubPullRequest: pullRequest, platforms: updated };
-      let names = prPreviewNames(app.slug, pullRequest, headBranch);
-      if (preview && (!headBranch || preview.previewName === names.previewName)) {
-        await ctx.db.patch("previews", preview._id, deployment);
-      } else {
-        if (headBranch) {
-          const existing = await ctx.db.query("previews")
-            .withIndex("by_previewSlug", q => q.eq("previewSlug", names.previewSlug)).unique();
-          if (existing && existing._id !== preview?._id) names = prPreviewNames(app.slug, pullRequest, headBranch, repositoryId);
-        }
-        if (preview) await ctx.db.patch("previews", preview._id, { ...names, ...deployment });
-        else await ctx.db.insert("previews", { appSlug: app.slug, ...names, ...deployment });
-      }
-    } else await ctx.db.patch("apps", app._id, { prod: updated });
-    return "recorded" as const;
+    if (!pullRequest) {
+      await ctx.db.patch("apps", app._id, { prod: updated });
+      return { status: "recorded" } as const;
+    }
+
+    let names = prPreviewNames(app.slug, pullRequest, headBranch);
+    if (preview && (!headBranch || preview.previewName === names.previewName)) {
+      names = { previewSlug: preview.previewSlug, previewName: preview.previewName };
+    } else if (headBranch) {
+      const existing = await ctx.db.query("previews")
+        .withIndex("by_previewSlug", q => q.eq("previewSlug", names.previewSlug)).unique();
+      if (existing && existing._id !== preview?._id) names = prPreviewNames(app.slug, pullRequest, headBranch, repositoryId);
+    }
+
+    const origin = await selectPreviewOrigin(ctx, app.slug, repositoryId, pullRequest, names.previewSlug);
+    if (publicOrigin && publicOrigin !== origin) return { status: "invalid_url" } as const;
+    const deployment = { githubPullRequest: pullRequest, platforms: updated };
+    if (preview) {
+      const activeOrigin = names.previewSlug === preview.previewSlug ? preview.publicOrigin : undefined;
+      await ctx.db.patch("previews", preview._id, { ...names, ...deployment, publicOrigin: publicOrigin ?? activeOrigin });
+    } else {
+      await ctx.db.insert("previews", { appSlug: app.slug, ...names, ...deployment, ...(publicOrigin ? { publicOrigin } : {}) });
+    }
+    return { status: "recorded", previewOrigin: origin } as const;
   },
 });
 

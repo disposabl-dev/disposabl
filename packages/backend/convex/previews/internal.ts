@@ -1,6 +1,6 @@
 import { internalMutation, internalQuery } from "@disposabl-kit/server";
 import { ConvexError, v, type Infer } from "convex/values";
-import { brandedResult, previewOrigin } from "../../../disposabl-kit/server/domains";
+import { appSlugPattern, branchPreviewOrigin, brandedResult, hostnameLabel, previewOrigin } from "../../../disposabl-kit/server/domains";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -27,10 +27,21 @@ function findPreviewBySlug(ctx: Pick<QueryCtx, "db">, slug: string) {
   return ctx.db.query("previews").withIndex("by_previewSlug", q => q.eq("previewSlug", slug)).unique();
 }
 
+export async function selectPreviewOrigin(
+  ctx: Pick<QueryCtx, "db">, appSlug: string, repositoryId: number, pullRequest: number, previewSlug: string,
+) {
+  const legacyOrigin = previewOrigin(appSlug, repositoryId, pullRequest);
+  if (previewSlug === `${appSlug}--pr-${pullRequest}`) return legacyOrigin;
+  const origin = branchPreviewOrigin(previewSlug, repositoryId, pullRequest);
+  const label = hostnameLabel(new URL(origin).hostname);
+  if (label && (!appSlugPattern.test(label) || !await findAppBySlug(ctx, label))) return origin;
+  return legacyOrigin;
+}
+
 export function presentPreview(row: Doc<"previews">, app: Doc<"apps">): Infer<typeof preview> {
-  const { _id, platforms, githubPullRequest, ...fields } = row;
+  const { _id, platforms, githubPullRequest, publicOrigin, ...fields } = row;
   const pr = githubPullRequest ?? Number(/^pr-([1-9]\d*)$/.exec(row.previewName)?.[1]);
-  const origin = pr && app.githubRepositoryId ? previewOrigin(app.slug, app.githubRepositoryId, pr) : undefined;
+  const origin = publicOrigin ?? (pr && app.githubRepositoryId ? previewOrigin(app.slug, app.githubRepositoryId, pr) : undefined);
   return {
     ...fields, appId: app._id, appName: app.name, previewId: _id,
     platforms: origin ? { ...platforms, web: brandedResult(platforms.web, origin),
