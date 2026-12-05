@@ -179,6 +179,8 @@
   "apps.empty": "Your apps appear here after you start a build.",
   "apps.loadError": "Could not load your apps.",
   "connections.body": "Connect GitHub for repositories and Convex for app backends. These connections are shared by your apps.",
+  "connections.appleBody": "Send iOS builds to internal TestFlight.",
+  "connections.disconnect": "Disconnect",
   "connections.connected": "Connected",
   "connections.connect": "Connect",
   "connections.continue": "Continue",

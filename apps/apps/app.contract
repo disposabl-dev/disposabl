@@ -221,6 +221,7 @@ shape Providers
   github: bool
   githubOwner: string
   convex: bool
+  apple: bool
 
 shape ConnectionLink
   url: string
@@ -1683,6 +1684,7 @@ component ProvidersView
     visible: bool
   resource providers = loadConnections() as shape Providers else empty()
   mutation connection as shape ConnectionLink
+  mutation appleDisconnect as shape Ok
   derive provider = match connection { case some(result) => result.provider, case none => "" }
   derive url = match connection { case some(result) => result.url, case none => "" }
   task connectionPoll when visible
@@ -1690,6 +1692,9 @@ component ProvidersView
   action poll
     if not pending(providers)
       refresh providers
+  action disconnectStore
+    if not pending(appleDisconnect)
+      send appleDisconnect = disconnectApple()
   action connect(value: string)
     if not pending(connection)
       send connection = startConnection(value)
@@ -1697,24 +1702,29 @@ component ProvidersView
     column gap=12
       text t("nav.connections") class=PageTitle
       text t("connections.body") class=Muted
-      if failed(providers) or failed(connection)
+      if failed(providers) or failed(connection) or failed(appleDisconnect)
         text t("connections.error") color="-exact-system-red" role="alert"
         button press=poll
           text t("app.tryAgain")
       if current(providers)
-        for item in ["github", "convex"] key=item
+        for item in ["github", "convex", "apple"] key=item
           column class=Panel gap=8 padding=16
             row gap=8 align-items="center"
               image "symbol:link" color="AccentColor"
-              text (item == "github" ? "GitHub" : "Convex") font="-exact-headline" flex=1
-              if item == "github" ? providers.github : providers.convex
+              text (item == "github" ? "GitHub" : item == "convex" ? "Convex" : "App Store Connect") font="-exact-headline" flex=1
+              if item == "github" ? providers.github : item == "convex" ? providers.convex : providers.apple
                 text (item == "github" and providers.githubOwner != "" ? providers.githubOwner : t("connections.connected")) class=Muted testId=`connected-${item}`
+                if item == "apple"
+                  button press=disconnectStore disabled=pending(appleDisconnect) buttonStyle="bordered" testId="disconnect-apple"
+                    text t("connections.disconnect")
               else if provider == item and url != "" and not pending(connection)
                 link href=url target="_blank" testId=`open-${item}`
                   text t("connections.continue")
               else
                 button press=connect(item) disabled=pending(connection) buttonStyle="bordered" testId=`connect-${item}`
                   text t("connections.connect")
+            if item == "apple"
+              text t("connections.appleBody") class=Muted
       else if not failed(providers)
         text t("app.loading") class=Muted
 

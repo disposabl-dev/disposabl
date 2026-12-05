@@ -48,11 +48,11 @@ export const begin = mutation({
 const link = { stateHash: v.string() };
 
 export const active = query({
-  args: link,
+  args: { ...link, now: v.number() },
   returns: v.boolean(),
-  handler: async (ctx, { stateHash }) => {
+  handler: async (ctx, { stateHash, now }) => {
     const row = await ctx.db.query("connections").withIndex("by_apple_state", q => q.eq("appleFlow.stateHash", stateHash)).unique();
-    return Boolean(row?.appleFlow && !row.appleFlow.consumed && row.appleFlow.expiresAt > Date.now());
+    return Boolean(row?.appleFlow && !row.appleFlow.consumed && row.appleFlow.expiresAt > now);
   },
 });
 

@@ -73,29 +73,34 @@ const appleForm = httpAction(async (ctx, request) => {
   if (!validState.test(state) || !await ctx.runAction(internal.connections.apple.actions.active, { state })) return failed();
   return page(`<h1>Connect App Store Connect</h1>
 <p>Use an Admin team key to let Disposabl sign iOS builds and send them to your internal TestFlight group.</p>
-<p><a href="https://appstoreconnect.apple.com/" target="_blank" rel="noopener noreferrer">Open App Store Connect</a></p>
-<form method="post" action="${applePath}" autocomplete="off">
+<p><a href="https://appstoreconnect.apple.com/access/integrations/api" target="_blank" rel="noopener noreferrer">Open App Store Connect</a></p>
+<form method="post" action="${applePath}" enctype="multipart/form-data" autocomplete="off">
 <input name="state" type="hidden" value="${state}">
 <p><label>Issuer ID <input name="issuerId" required maxlength="36" autocapitalize="none" spellcheck="false"></label></p>
 <p><label>Key ID <input name="keyId" required maxlength="10" autocapitalize="none" spellcheck="false"></label></p>
-<p><label>Private key (.p8) <textarea name="privateKey" required maxlength="2048" rows="5" spellcheck="false"></textarea></label></p>
+<p><label>Private key (.p8) <input type="file" name="privateKey" accept=".p8" required></label></p>
 <button>Connect Apple</button>
 </form>`, 200, "same-origin");
 });
 
 const saveApple = httpAction(async (ctx, request) => {
   if (request.headers.get("Origin") !== new URL(env.CONVEX_SITE_URL).origin) return failed();
-  if (request.headers.get("Content-Type")?.split(";")[0] !== "application/x-www-form-urlencoded") return failed();
-  const form = await readRequestText(request);
-  if (form === null || form.length > 8_000) return failed();
-  const params = new URLSearchParams(form);
-  const state = params.get("state") ?? "";
-  const issuerId = params.get("issuerId")?.trim() ?? "";
-  const keyId = params.get("keyId")?.trim() ?? "";
-  const privateKey = params.get("privateKey")?.trim() ?? "";
-  if (!validState.test(state) || !issuerId || issuerId.length > 36 || !keyId || keyId.length > 10 ||
-      !privateKey || privateKey.length > 2048) return failed();
+  const type = request.headers.get("Content-Type") ?? "";
+  if (!type.startsWith("multipart/form-data;")) return failed();
+  const body = await readRequestText(request, 8192);
+  if (body === null) return failed();
   try {
+    const form = await new Response(body, { headers: { "Content-Type": type } }).formData();
+    const state = form.get("state");
+    const issuer = form.get("issuerId");
+    const key = form.get("keyId");
+    const file = form.get("privateKey");
+    if (typeof state !== "string" || !validState.test(state) || typeof issuer !== "string" || issuer.length > 36 ||
+        typeof key !== "string" || key.length > 10 || !file || typeof file === "string" ||
+        !file.name.toLowerCase().endsWith(".p8") || file.size < 1 || file.size > 2048) return failed();
+    const issuerId = issuer.trim();
+    const keyId = key.trim();
+    const privateKey = (await file.text()).trim();
     await ctx.runAction(internal.connections.apple.actions.save, { state, issuerId, keyId, privateKey });
     return done();
   } catch {

@@ -45,7 +45,7 @@ type WorkspacePayload = {
   latestWebPreview?: { status: string; url?: string };
 };
 type ActiveBuild = { threadId: string; label: string };
-type ConnectionStatus = { github: { connected: boolean; owner?: string }; convex: { connected: boolean; teamId?: number } };
+type ConnectionStatus = { github: { connected: boolean; owner?: string }; convex: { connected: boolean; teamId?: number }; apple?: { connected: boolean } };
 
 const paginationOpts = (cursor: string | null, numItems: number) => ({ cursor, numItems });
 const target = (slug: string, thread: string) => slug ? { appSlug: slug } : thread ? { threadId: thread } : {};
@@ -259,15 +259,19 @@ export function createWorkspaceSources(client: ConvexClient) {
       return { ok: result.accepted };
     },
     async loadConnections(_args, store) {
-      const { github, convex } = await callPlatform<ConnectionStatus>('connections/internal:status', {}, store);
-      return { github: github.connected, githubOwner: github.owner ?? '', convex: convex.connected };
+      const { github, convex, apple } = await callPlatform<ConnectionStatus>('connections/internal:status', {}, store);
+      return { github: github.connected, githubOwner: github.owner ?? '', convex: convex.connected, apple: apple?.connected ?? false };
     },
     async startConnection([provider], store) {
-      if (provider !== 'github' && provider !== 'convex') throw new Error('Unknown provider');
+      if (provider !== 'github' && provider !== 'convex' && provider !== 'apple') throw new Error('Unknown provider');
       const result = await callPlatform<{ url: string }>(`connections/${provider}/internal:connect`, {}, store);
       const url = safeUrl(result.url);
       if (!url) throw new Error('Invalid connection URL');
       return { url, provider };
     },
-  } satisfies Pick<Sources, 'loadApps' | 'loadActiveBuilds' | 'loadAppDetail' | 'loadPublicApp' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection'>;
+    async disconnectApple(_args, store) {
+      await callPlatform<null>('connections/apple/internal:disconnect', {}, store);
+      return { ok: true };
+    },
+  } satisfies Pick<Sources, 'loadApps' | 'loadActiveBuilds' | 'loadAppDetail' | 'loadPublicApp' | 'loadWorkspace' | 'loadOlder' | 'sendPrompt' | 'stopPrompt' | 'loadConnections' | 'startConnection' | 'disconnectApple'>;
 }

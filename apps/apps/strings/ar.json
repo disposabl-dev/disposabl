@@ -179,6 +179,8 @@
   "apps.empty": "ستظهر تطبيقاتك هنا بعد بدء الإنشاء.",
   "apps.loadError": "تعذّر تحميل تطبيقاتك.",
   "connections.body": "اربط GitHub للمستودعات وConvex للواجهات الخلفية. تشترك تطبيقاتك في هذه الاتصالات.",
+  "connections.appleBody": "أرسل إصدارات iOS إلى مجموعة TestFlight الداخلية.",
+  "connections.disconnect": "قطع الاتصال",
   "connections.connected": "متصل",
   "connections.connect": "ربط",
   "connections.continue": "متابعة",

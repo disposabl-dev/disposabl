@@ -31,7 +31,7 @@ export const active = internalAction({
   args: { state: v.string() },
   returns: v.boolean(),
   handler: (ctx, { state }): Promise<boolean> =>
-    ctx.runQuery(internal.connections.apple.internal.active, { stateHash: hash(state) }),
+    ctx.runQuery(internal.connections.apple.internal.active, { stateHash: hash(state), now: Date.now() }),
 });
 
 export const save = internalAction({

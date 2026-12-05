@@ -179,6 +179,8 @@
   "apps.empty": "बिल्ड शुरू करने के बाद आपके ऐप यहां दिखेंगे।",
   "apps.loadError": "आपके ऐप लोड नहीं हो सके।",
   "connections.body": "रिपॉज़िटरी के लिए GitHub और ऐप बैकएंड के लिए Convex जोड़ें। आपके सभी ऐप इन कनेक्शन का इस्तेमाल करते हैं।",
+  "connections.appleBody": "iOS बिल्ड को इंटरनल TestFlight में भेजें।",
+  "connections.disconnect": "डिस्कनेक्ट करें",
   "connections.connected": "कनेक्टेड",
   "connections.connect": "कनेक्ट करें",
   "connections.continue": "आगे बढ़ें",
