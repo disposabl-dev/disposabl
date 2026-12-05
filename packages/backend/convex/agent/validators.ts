@@ -38,6 +38,7 @@ export const sandboxSession = v.object({ tokenHash: v.string(), expiresAt: v.num
 export const boatPrompt = v.object({ promptId: v.string(), conversationId: v.string() });
 export const providerWait = v.object({ provider, expiresAt: v.number() });
 export const activeTurn = v.object({
+  pairedBoat: v.optional(v.boolean()),
   threadId: v.string(),
   appSlug: v.optional(v.string()),
   model: v.optional(agentModel),

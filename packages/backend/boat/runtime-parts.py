@@ -12,6 +12,7 @@ API_VERSION = 2
 PART_SIZE = 32 * 1024 * 1024
 parts = []
 image_size = 0
+parts_dir = None
 cache_path = None
 runtime_sha = None
 cache = None
@@ -19,16 +20,34 @@ cache_lock = threading.Lock()
 
 
 def config(key, value):
-    global parts, image_size, cache_path, runtime_sha
+    global parts_dir, image_size, cache_path, runtime_sha
     if key == "boot-cache":
         cache_path = value
         return
     if key == "runtime-sha":
         runtime_sha = value
         return
+    if key == "image-size":
+        image_size = int(value)
+        if not 0 < image_size <= 10000 * PART_SIZE:
+            raise RuntimeError("invalid iOS runtime image size")
+        return
     if key != "dir":
         raise RuntimeError("expected a runtime parts directory")
-    parts = sorted(Path(value).glob("part-[0-9][0-9][0-9][0-9]"))
+    parts_dir = Path(value)
+
+
+def config_complete():
+    global parts, image_size
+    if parts_dir is None:
+        raise RuntimeError("expected a runtime parts directory")
+    if image_size:
+        # The builder verifies the parts. Avoid probing every lazy filesystem
+        # entry before serving the first block request on a restored worker.
+        count = (image_size + PART_SIZE - 1) // PART_SIZE
+        parts = [parts_dir / f"part-{index:04}" for index in range(count)]
+        return
+    parts = sorted(parts_dir.glob("part-[0-9][0-9][0-9][0-9]"))
     sizes = [part.stat().st_size for part in parts]
     if (
         not sizes

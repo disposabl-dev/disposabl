@@ -59,6 +59,38 @@ export default defineSchema({
     .index("by_userId_and_activeTurn_appSlug", ["userId", "activeTurn.appSlug"])
     .index("by_sandboxSession_tokenHash", ["sandboxSession.tokenHash"]),
 
+  boatDeviceSnapshotBuilds: defineTable({
+    active: v.boolean(),
+    setupScript: v.optional(v.string()),
+    fromCurrent: v.optional(v.boolean()),
+    expiresAt: v.number(),
+    status: v.union(
+      v.literal("building"), v.literal("stopping"), v.literal("forking"),
+      v.literal("checking"), v.literal("saving"), v.literal("ready"), v.literal("failed"),
+    ),
+    builderId: v.optional(v.string()),
+    testId: v.optional(v.string()),
+    qualificationStartedAt: v.optional(v.number()),
+    qualifiedRuns: v.optional(v.number()),
+    devicesReadyMs: v.optional(v.number()),
+    snapshotId: v.optional(v.string()),
+    error: v.optional(v.string()),
+  }).index("by_active", ["active"]),
+
+  boatAgentLeases: defineTable({
+    userId: v.id("users"),
+    messageId: v.string(),
+    deviceIssuedAt: v.optional(v.number()),
+    deviceId: v.optional(v.string()),
+    closedAt: v.optional(v.number()),
+  }).index("by_turn", ["userId", "messageId"]),
+
+  boatSandboxPairs: defineTable({
+    userId: v.id("users"),
+    workspace: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),
+    devices: v.object({ generation: v.number(), sandboxId: v.optional(v.string()), imageRelease: v.optional(v.string()), imageIssuedAt: v.optional(v.number()) }),
+  }).index("by_user", ["userId"]),
+
   apps: defineTable({
     userId: v.id("users"),
     slug: v.string(),

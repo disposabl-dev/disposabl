@@ -74,7 +74,41 @@ function workspaceCredential(provider: "github" | "convex") {
   });
 }
 
+const workspaceDevice = httpAction(async (ctx, request) => {
+  const sandbox = await session(ctx, request);
+  if (!sandbox) return reply({ error: "Sandbox session expired." }, 401);
+  if (!sandbox.turn) return reply({ error: "No active Disposabl turn." }, 403);
+  const { userId, turn: { messageId } } = sandbox;
+  const turn = await ctx.runQuery(internal.agent.internal.getTurn, { userId, messageId });
+  if (!turn?.pairedBoat || turn.cancelled || turn.deadline <= Date.now()) {
+    return reply({ error: "Device access is unavailable for this turn." }, 403);
+  }
+  try {
+    if (Number(request.headers.get("Content-Length")) > 64_000) return reply({ error: "Device request is too large." }, 413);
+    const bodyText = await request.text();
+    if (bodyText.length > 64_000) return reply({ error: "Device request is too large." }, 413);
+    const body = JSON.parse(bodyText);
+    if (!body || !["status", "command", "upload"].includes(body.action) ||
+        (body.action === "command" && (!["android", "iphone-duo"].includes(body.platform) ||
+          !Array.isArray(body.args) || body.args.length > 40 ||
+          body.args.some((arg: unknown) => typeof arg !== "string" || arg.length > 4096))) ||
+        (body.action === "upload" && !["apk", "ipa", "tar.gz"].includes(body.extension))) {
+      return reply({ error: "Invalid device request." }, 400);
+    }
+    return reply(await ctx.runAction(internal.boat.agentPair.relay, {
+      userId, messageId, action: body.action,
+      ...(body.action === "command" ? { platform: body.platform, args: body.args } : {}),
+      ...(body.action === "upload" ? { extension: body.extension } : {}),
+    }));
+  } catch (error) {
+    if (error instanceof SyntaxError) return reply({ error: "Invalid device request." }, 400);
+    console.error("Device action failed", { messageId, name: error instanceof Error ? error.name : "DeviceError" });
+    return reply({ error: "The device request failed. Retry the command or send a new message." }, 502);
+  }
+});
+
 export function registerSandboxRoutes(http: HttpRouter) {
+  http.route({ path: "/api/sandbox/device", method: "POST", handler: workspaceDevice });
   for (const provider of ["github", "convex"] as const) {
     http.route({ path: `/api/sandbox/${provider}`, method: "POST", handler: workspaceCredential(provider) });
   }

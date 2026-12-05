@@ -67,3 +67,4 @@ if len(sys.argv) > 2:
         finally:
             Path(packed.name).unlink(missing_ok=True)
     print(f"Packed iPhone boot pages into {output.stat().st_size} bytes")
+    (root / "runtime-parts.bytes").write_text(f"{image_size}\n")

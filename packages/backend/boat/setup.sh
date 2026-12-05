@@ -18,8 +18,14 @@ android_ndk=27.3.13750724
 platform_tools_revision=37.0.3
 emulator_revision=37.3.10
 system_image_revision=6
+platform_tools_archive=platform-tools_r37.0.3-linux.zip
+platform_tools_sha1=e1579b288a7ae4e9bc28dedec6a154d78b3c04ed
+emulator_archive=emulator-linux_x64-16970787.zip
+emulator_sha1=5f7314368fc6c05c937f6991bb4106214dc389e7
+android_image_archive=sys-img/android/x86_64-37.0_r06.zip
+android_image_sha1=8842a57a6b146423debb46c1496a9c0986aa1b9e
 runtime_build=24B8117
-ios_model="iPhone 17 Pro"
+ios_model="${DISPOSABL_IOS_MODEL:-iPhone 17 Pro}"
 ios_data=/opt/disposabl-devices/ios
 startup_budget=150
 builder_stop_budget=2700
@@ -103,7 +109,7 @@ install_android_package() {
   local package=$1 archive=$2 sha1=$3 unpack="$work/android-package"
   local -a contents
   mkdir -p "$unpack" "$(dirname "$ANDROID_HOME/$package")"
-  curl -fsSL --retry 3 --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
+  curl -fsSL --retry 3 --retry-all-errors --connect-timeout 15 "https://dl.google.com/android/repository/$archive" -o "$work/android-package.zip"
   printf '%s  %s\n' "$sha1" "$work/android-package.zip" | sha1sum -c -
   unzip -q -o "$work/android-package.zip" -d "$unpack"
   contents=("$unpack"/*)
@@ -112,6 +118,61 @@ install_android_package() {
   rm -f "$work/android-package.zip"
   rmdir "$unpack"
 }
+
+prepare_android_direct() (
+  # A blank worker can start Android directly from Google's small set of
+  # required archives. Build tools and device snapshots belong to other jobs.
+  local work tools_pid emulator_pid image_pid pid failed=0
+  local root=/opt/disposabl-devices
+  export ANDROID_HOME="$root/android/sdk"
+  export ANDROID_AVD_HOME="$root/android/avd"
+  sudo -n install -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$root" "$root/android"
+  mkdir -p "$ANDROID_HOME" "$ANDROID_AVD_HOME/disposabl_android.avd"
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  install_direct_package() (
+    work=$(mktemp -d "$work/package.XXXXXX")
+    install_android_package "$@"
+  )
+  install_direct_package platform-tools "$platform_tools_archive" "$platform_tools_sha1" &
+  tools_pid=$!
+  install_direct_package emulator "$emulator_archive" "$emulator_sha1" &
+  emulator_pid=$!
+  install_direct_package "system-images/$android_runtime/default/x86_64" "$android_image_archive" "$android_image_sha1" &
+  image_pid=$!
+  for pid in "$tools_pid" "$emulator_pid" "$image_pid"; do
+    wait "$pid" || failed=1
+  done
+  ((failed == 0))
+  cat >"$ANDROID_AVD_HOME/disposabl_android.ini" <<INI
+avd.ini.encoding=UTF-8
+path=$ANDROID_AVD_HOME/disposabl_android.avd
+target=$android_runtime
+INI
+  cat >"$ANDROID_AVD_HOME/disposabl_android.avd/config.ini" <<INI
+AvdId=disposabl_android
+avd.ini.displayname=Pixel 10 Pro
+abi.type=x86_64
+hw.cpu.arch=x86_64
+tag.id=default
+tag.display=Default Android System Image
+image.sysdir.1=system-images/$android_runtime/default/x86_64/
+hw.device.name=pixel_10_pro
+hw.lcd.width=1280
+hw.lcd.height=2856
+hw.lcd.density=480
+hw.ramSize=2048
+hw.cpu.ncore=2
+hw.gpu.enabled=yes
+hw.gpu.mode=swiftshader_indirect
+hw.audioInput=no
+hw.audioOutput=no
+disk.dataPartition.size=6G
+INI
+  touch "$root/android/always-cold"
+  install_device_launcher
+  "$HOME/.local/bin/disposabl-device" start-bg
+)
 
 android_revision() {
   sed -nE 's/^Pkg\.Revision[[:space:]]*=[[:space:]]*([0-9.]+)[[:space:]]*$/\1/p' "$ANDROID_HOME/$1/source.properties"
@@ -122,6 +183,7 @@ register_android_packages() {
   local package directory major minor micro
   for package in platform-tools emulator "build-tools/$android_build_tools" "ndk/$android_ndk"; do
     directory="$ANDROID_HOME/$package"
+    [[ -d "$directory" ]] || continue
     IFS=. read -r major minor micro <<< "$(android_revision "$package")"
     [[ -n "$major" && -n "$minor" && -n "$micro" ]]
     cat > "$directory/package.xml" <<XML
@@ -140,7 +202,7 @@ XML
   # Minor API levels need the current schema's platform and system image types.
   local platform="$ANDROID_HOME/platforms/$android_sdk"
   local image="$ANDROID_HOME/system-images/$android_runtime/default/x86_64"
-  cat > "$platform/package.xml" <<XML
+  if [[ -d "$platform" ]]; then cat > "$platform/package.xml" <<XML
 <repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/02"
  xmlns:platform="http://schemas.android.com/sdk/android/repo/repository2/04"
  xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
@@ -156,6 +218,7 @@ XML
   </localPackage>
 </repo:repository>
 XML
+  fi
   cat > "$image/package.xml" <<XML
 <repo:repository xmlns:repo="http://schemas.android.com/repository/android/common/02"
  xmlns:sysimg="http://schemas.android.com/sdk/android/repo/sys-img2/05"
@@ -243,17 +306,28 @@ prepare_boat_bake_tools() (
 
 pack_android_quick_boot_memory() (
   local snapshot=/opt/disposabl-devices/android/avd/disposabl_android.avd/snapshots/default_boot
-  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" staged bytes
-  if [[ ! -s "$memory" && -s "$archive" ]]; then return 0; fi
-  bytes=$(stat -c %s "$memory")
-  staged=$(mktemp "$snapshot/ram.bin.zst.XXXXXX")
-  trap 'rm -f -- "$staged"' EXIT
-  zstd -T2 -1 -q -c -- "$memory" > "$staged"
-  zstd -tq -- "$staged"
+  local memory="$snapshot/ram.bin" archive="$snapshot/ram.bin.zst" parts="$snapshot/ram-parts" staged bytes
+  if [[ -s "$parts/part-0000" ]]; then
+    test -s "$snapshot/ram-size.txt"
+    rm -f -- "$memory" "$archive"
+    return
+  fi
+  staged=$(mktemp -d "$snapshot/ram-parts.XXXXXX")
+  trap 'rm -rf -- "$staged"' EXIT
+  if [[ -s "$memory" ]]; then
+    bytes=$(stat -c %s "$memory")
+    zstd -T2 -1 -q -c -- "$memory" | split -b 32M -d -a 4 - "$staged/part-"
+  else
+    test -s "$archive"
+    bytes=$(<"$snapshot/ram-size.txt")
+    split -b 32M -d -a 4 -- "$archive" "$staged/part-"
+  fi
+  cat -- "$staged"/part-* | zstd -tq
   printf '%s\n' "$bytes" > "$snapshot/ram-size.txt"
-  mv -f -- "$staged" "$archive"
-  rm -f -- "$memory"
-  printf 'Packed Android Quick Boot memory from %s to %s bytes\n' "$bytes" "$(stat -c %s "$archive")"
+  test ! -e "$parts"
+  mv -- "$staged" "$parts"
+  rm -f -- "$memory" "$archive"
+  printf 'Packed Android Quick Boot memory from %s bytes into %s parts\n' "$bytes" "$(find "$parts" -type f | wc -l)"
 )
 
 pack_device_state() {
@@ -320,6 +394,8 @@ pack() {
   for d in mesa_shader_cache metal2vulkan; do
     [[ -d "$XDG_CACHE_HOME/$d" ]] && cp -a "$XDG_CACHE_HOME/$d" "/opt/disposabl-devices/shader-cache/$d"
   done
+  tar --zstd -cf /opt/disposabl-devices/ios-shaders.tar.zst -C /opt/disposabl-devices/shader-cache .
+  rm -rf -- /opt/disposabl-devices/shader-cache
   test -s /opt/disposabl-devices/x86sim-seed/live-room.txt
   sudo mksquashfs /opt/disposabl-devices/x86sim-seed /opt/disposabl-devices/seed.sqsh \
     -comp zstd -Xcompression-level 3 -b 1048576 -processors "$(nproc)" -noappend -no-progress
@@ -348,6 +424,7 @@ pack() {
     split -b 32M -d -a 4 runtime.sqsh runtime-parts/part-
     sha256sum runtime.sqsh | cut -d' ' -f1 > runtime-parts.sha256
     test "$(cat runtime-parts/part-* | sha256sum | cut -d' ' -f1)" = "$(cat runtime-parts.sha256)"
+    stat -c %s runtime.sqsh > runtime-parts.bytes
     install_runtime_reader "$PWD/runtime-parts.py"
     rm runtime.sqsh
   )
@@ -366,13 +443,15 @@ pack() {
   ANDROID_HOME=/opt/disposabl-devices/android/sdk
   printf '%s\n' "$x86sim_version" > /opt/disposabl-devices/x86sim-version.txt
   {
-    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "xtool=$xtool_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT" "recipe-sha256=$DISPOSABL_RECIPE_SHA256"
+    printf '%s\n' "exact=$DISPOSABL_EXACT_REF" "exact-kit=$DISPOSABL_EXACT_PREFIX" "agent-sim=$agent_sim_ref" "x86sim=$x86sim_version" "bun=$bun_version" "android-runtime=$android_image" "ios-model=$ios_model" "ios-build=$runtime_build" "ios-input=touch" "ios-runtime-layout=nbd-parts-32m" "ios-seed-layout=squashfs" "recipe=$DISPOSABL_RECIPE_COMMIT" "recipe-sha256=$DISPOSABL_RECIPE_SHA256"
+    if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then printf '%s\n' "xtool=$xtool_version"; fi
     for component in cmdline-tools/latest platform-tools emulator "platforms/$android_sdk" "build-tools/$android_build_tools" "ndk/$android_ndk" "system-images/$android_runtime/default/x86_64"; do
+      [[ -f "$ANDROID_HOME/$component/source.properties" ]] || continue
       printf '%s %s\n' "$component" "$(android_revision "$component")"
     done
   } | tee /opt/disposabl-devices/versions.txt
   pack_device_state
-  pack_toolchain
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then pack_toolchain; fi
 }
 
 bake_android_quick_boot() {
@@ -411,7 +490,12 @@ bake_android_quick_boot() {
 }
 
 prepare() {
+  local java_package=openjdk-21-jdk-headless agent_cargo_home=${CARGO_HOME:-$HOME/.cargo}
   work=$(mktemp -d)
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} == 1 ]]; then
+    java_package=openjdk-21-jre-headless
+    agent_cargo_home="$work/agent-sim-cargo"
+  fi
   trap 'rm -rf -- "$work"' EXIT
   exec > >(tee /tmp/disposabl-setup.log) 2>&1
   echo "Boat setup recipe ${DISPOSABL_RECIPE_COMMIT:-unknown} sha256=${DISPOSABL_RECIPE_SHA256:-unknown}"
@@ -419,7 +503,7 @@ prepare() {
   echo "==> Installing OS packages + Java 21 + Bun $bun_version"
   sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
   sudo DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l apt-get install -yqq --no-install-recommends --no-upgrade \
-    openjdk-21-jdk-headless unzip zip zstd squashfs-tools python3 python3-pil python3-dnspython curl openssl jq \
+    "$java_package" unzip zip zstd squashfs-tools python3 python3-pil python3-dnspython curl openssl jq \
     nbdkit nbdkit-plugin-python nbd-client \
     mesa-vulkan-drivers ffmpeg clang cmake ninja-build git libboost-dev \
     libpulse0 libnss3 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libasound2t64 \
@@ -438,19 +522,21 @@ prepare() {
   sudo mkdir -p /opt/disposabl-devices/{bin,android,agent-sim,agent-sim-home,x86sim-data/x86sim,x86sim-seed,shader-cache}
   sudo chown -R "$(id -u):$(id -g)" /opt/disposabl-devices
 
-  echo "==> Installing xtool $xtool_version"
-  tmp_xt="$work/xtool"
-  mkdir "$tmp_xt"
-  curl -fsSL --retry 3 https://github.com/xtool-org/xtool/releases/download/$xtool_version/xtool-x86_64.AppImage -o "$tmp_xt/xtool.AppImage"
-  printf '%s  %s\n' "$xtool_sha" "$tmp_xt/xtool.AppImage" | sha256sum -c -
-  chmod +x "$tmp_xt/xtool.AppImage"
-  (cd "$tmp_xt" && ./xtool.AppImage --appimage-extract >/dev/null)
-  rm -rf /opt/disposabl-devices/xtool
-  mv "$tmp_xt/squashfs-root" /opt/disposabl-devices/xtool
-  ln -sfn /opt/disposabl-devices/xtool/AppRun /opt/disposabl-devices/bin/xtool
-  sudo ln -sfn /opt/disposabl-devices/bin/xtool /usr/local/bin/xtool
-  /opt/disposabl-devices/bin/xtool --version
-  rm -rf "$tmp_xt"
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then
+    echo "==> Installing xtool $xtool_version"
+    tmp_xt="$work/xtool"
+    mkdir "$tmp_xt"
+    curl -fsSL --retry 3 https://github.com/xtool-org/xtool/releases/download/$xtool_version/xtool-x86_64.AppImage -o "$tmp_xt/xtool.AppImage"
+    printf '%s  %s\n' "$xtool_sha" "$tmp_xt/xtool.AppImage" | sha256sum -c -
+    chmod +x "$tmp_xt/xtool.AppImage"
+    (cd "$tmp_xt" && ./xtool.AppImage --appimage-extract >/dev/null)
+    rm -rf /opt/disposabl-devices/xtool
+    mv "$tmp_xt/squashfs-root" /opt/disposabl-devices/xtool
+    ln -sfn /opt/disposabl-devices/xtool/AppRun /opt/disposabl-devices/bin/xtool
+    sudo ln -sfn /opt/disposabl-devices/bin/xtool /usr/local/bin/xtool
+    /opt/disposabl-devices/bin/xtool --version
+    rm -rf "$tmp_xt"
+  fi
 
   echo "==> Building agent-sim $agent_sim_ref"
   if ! command -v cargo >/dev/null 2>&1; then
@@ -460,7 +546,7 @@ prepare() {
   git init -q "$agent_src"
   git -C "$agent_src" fetch --depth 1 https://github.com/Developing-Gamer/agent-sim.git "$agent_sim_ref"
   git -C "$agent_src" checkout -q FETCH_HEAD
-  cargo build --locked --release --manifest-path "$agent_src/Cargo.toml" --target-dir "$work/target"
+  CARGO_HOME="$agent_cargo_home" cargo build --locked --release --manifest-path "$agent_src/Cargo.toml" --target-dir "$work/target"
   install -Dm755 "$work/target/release/agent-sim" /opt/disposabl-devices/agent-sim/bin/agent-sim
   cp -a "$agent_src"/{scripts,patches,hooks} /opt/disposabl-devices/agent-sim/
 
@@ -479,19 +565,26 @@ prepare() {
   { yes || true; } | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null
   # SDK Manager package names resolve to the latest revision, including for system images.
   # Install the exact Google repository archives used to qualify Quick Boot.
-  install_android_package platform-tools platform-tools_r37.0.3-linux.zip e1579b288a7ae4e9bc28dedec6a154d78b3c04ed
-  install_android_package emulator emulator-linux_x64-16970787.zip 5f7314368fc6c05c937f6991bb4106214dc389e7
-  install_android_package "platforms/$android_sdk" platform-37.2_r02.zip d52b3062af96f7c4dfdca5a479cd1db33ae83762
-  install_android_package "build-tools/$android_build_tools" build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe
-  install_android_package "ndk/$android_ndk" android-ndk-r27d-linux.zip 22105e410cf29afcf163760cc95522b9fb981121
-  install_android_package "system-images/$android_runtime/default/x86_64" sys-img/android/x86_64-37.0_r06.zip 8842a57a6b146423debb46c1496a9c0986aa1b9e
+  install_android_package platform-tools "$platform_tools_archive" "$platform_tools_sha1"
+  install_android_package emulator "$emulator_archive" "$emulator_sha1"
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then
+    install_android_package "platforms/$android_sdk" platform-37.2_r02.zip d52b3062af96f7c4dfdca5a479cd1db33ae83762
+    install_android_package "build-tools/$android_build_tools" build-tools_r37_linux.zip 70954e99f4c3d9d46ee70fa32624672fe7cd6ebe
+    install_android_package "ndk/$android_ndk" android-ndk-r27d-linux.zip 22105e410cf29afcf163760cc95522b9fb981121
+  fi
+  install_android_package "system-images/$android_runtime/default/x86_64" "$android_image_archive" "$android_image_sha1"
   register_android_packages
   for package in "platform-tools:$platform_tools_revision" "emulator:$emulator_revision" "system-images/$android_runtime/default/x86_64:$system_image_revision"; do
     actual=$(android_revision "${package%:*}")
     [[ "$actual" == "${package##*:}" ]] || { echo "Unexpected revision of ${package%:*}: $actual (expected ${package##*:})" >&2; exit 1; }
   done
-  "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd --force \
-    -n disposabl_android -k "$android_image" --device pixel_6 <<< no
+  avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+  android_profile=pixel_6
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} == 1 ]] && "$avdmanager" list device -c | grep -Fx 'pixel_10_pro' >/dev/null; then
+    android_profile=pixel_10_pro
+  fi
+  "$avdmanager" create avd --force -n disposabl_android -k "$android_image" --device "$android_profile" <<< no
+  echo "Android hardware profile: $android_profile"
   avd_config="$ANDROID_AVD_HOME/disposabl_android.avd/config.ini"
   sed -i -E '/^(hw\.(ramSize|cpu\.ncore|gpu\.(enabled|mode)|audio(Input|Output))|fastboot\.(forceColdBoot|forceFastBoot))=/d' "$avd_config"
   cat >> "$avd_config" <<'INI'
@@ -506,21 +599,34 @@ hw.audioOutput=no
 INI
   bake_android_quick_boot
 
-  echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
-  prepare_exact
-  test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
-  test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
-  echo "==> Building Exact host tools for the Boat SDK paths"
-  prepare_boat_bake_tools
-  "$HOME/.local/bin/exact" --help >/dev/null
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} != 1 ]]; then
+    echo "==> Installing published Exact kit $DISPOSABL_EXACT_REF"
+    prepare_exact
+    test -f "$HOME/.local/share/disposabl-exact-kit/.web-tools-ready"
+    test "$(cat "$HOME/.local/share/disposabl-exact-kit/EXACT_REF")" = "$DISPOSABL_EXACT_REF"
+    echo "==> Building Exact host tools for the Boat SDK paths"
+    prepare_boat_bake_tools
+    "$HOME/.local/bin/exact" --help >/dev/null
+  else
+    rm -rf -- "$ANDROID_HOME/cmdline-tools"
+  fi
 
   prepare_ios
   pack
+  if [[ ${DISPOSABL_DEVICES_ONLY:-0} == 1 ]]; then
+    printf 'android-profile=%s\n' "$android_profile" >> /opt/disposabl-devices/versions.txt
+    install_device_launcher
+  fi
 
   echo "==> Prepared disposabl-devices in $((SECONDS - t0))s"
 }
 if [[ ${1:-} == prepare ]]; then
   prepare
+  exit 0
+fi
+
+if [[ ${1:-} == prepare-android-direct ]]; then
+  prepare_android_direct
   exit 0
 fi
 
@@ -603,6 +709,7 @@ wait_for_device_shell() {
   shift 2
   deadline=$((started + 180))
   log="$local_work/$phase-sandbox.jsonl"
+  launch_log=$log
   "$@" >"$log" 2>&1 &
   launch_client=$!
   while ((SECONDS < deadline)); do
@@ -682,7 +789,8 @@ measure_devices() {
     echo BOAT_DEVICES_READY
     grep -F "Successfully loaded snapshot" /var/tmp/disposabl-devices-"$(id -u)"/android/emulator.log
     root=/opt/disposabl-devices
-    if [[ -s "$root/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin.zst" ]]; then
+    android_seed="$root/android/avd/disposabl_android.avd/snapshots/default_boot"
+    if [[ -s "$android_seed/ram.bin.zst" || -s "$android_seed/ram-parts/part-0000" ]]; then
       memory="/var/tmp/disposabl-devices-$(id -u)/android/avd/disposabl_android.avd/snapshots/default_boot/ram.bin"
       test "$(findmnt -nr -o FSTYPE -M "$memory")" = tmpfs
     fi
@@ -740,8 +848,14 @@ measure_devices() {
       fi
       echo "Android and iPhone booted from clean device state in scratch storage"
     fi
-    xtool --version
-  ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" "$startup_budget" | tee "$local_work/$phase.jsonl" |
+    if [[ "$5" == Fresh ]]; then
+      test ! -e "$HOME/.local/share/exact-boat"
+      test ! -e "$root/exact-kit.sqsh"
+      grep -Fxq "android-profile=pixel_10_pro" "$root/versions.txt"
+    else
+      xtool --version
+    fi
+  ' boat-device-qualification "$ios_model" "$runtime_build" "$ios_data" "$startup_budget" "$phase" | tee "$local_work/$phase.jsonl" |
     while IFS= read -r frame; do
       if [[ "$frame" == *'Android package manager ready'* ]]; then
         echo "$phase Android ready in $((SECONDS - started))s from request"
@@ -1044,15 +1158,55 @@ BOOTSTRAP
   echo "Packaged Boat setup in ${bytes} bytes"
 }
 
-train_restore_order() {
-  local source=$1 deadline status
+if [[ ${1:-} == pack-devices-pilot-setup ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged Boat pilot setup file}
+  source=$(mktemp)
+  trap 'rm -f -- "$source"' EXIT
+  (cd "$script_dir" && bun -e 'import { leanDeviceSetupScript } from "./devices.ts"; process.stdout.write(leanDeviceSetupScript)') > "$source"
+  package_native_setup "$source" "$output"
+  exit
+fi
+
+if [[ ${1:-} == pack-devices-setup || ${1:-} == pack-android-direct-setup ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged Boat setup file}
+  source=$(mktemp)
+  trap 'rm -f -- "$source"' EXIT
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'DISPOSABL_DEVICES_ONLY=1\nDISPOSABL_EXACT_REF=none\nDISPOSABL_EXACT_PREFIX=none\n'
+    printf 'DISPOSABL_IOS_MODEL=%q\n' "iPhone 17"
+    printf 'DISPOSABL_RECIPE_COMMIT=%q\n' "$(git -C "$script_dir" rev-parse HEAD)"
+    printf 'DISPOSABL_RECIPE_SHA256=%q\n' "$(shasum -a 256 "$script_dir/setup.sh" | awk '{print $1}')"
+    printf "install_runtime_reader() {\n  cat > \"\$1\" <<'DISPOSABL_RUNTIME_READER'\n"
+    cat "$script_dir/runtime-parts.py"
+    printf '\nDISPOSABL_RUNTIME_READER\n}\n'
+    printf 'install_device_launcher() (\n'
+    (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
+    printf ')\n'
+    if [[ $1 == pack-android-direct-setup ]]; then
+      printf 'set -- prepare-android-direct\n'
+    else
+      printf 'set -- prepare\n'
+    fi
+    tail -n +2 "$script_dir/setup.sh"
+  } > "$source"
+  package_native_setup "$source" "$output"
+  exit
+fi
+
+package_training_setup() (
+  local validate_script=$1 launcher_script=$2 output=$3 recipe
+  recipe=$(mktemp)
+  trap 'rm -f "$recipe"' EXIT
   {
     printf '#!/usr/bin/env bash\n'
     printf 'validate_training_image() (\n'
-    cat "$local_work/check-create.sh"
+    cat "$validate_script"
     printf '\n)\n'
     printf 'install_restore_launcher() (\n'
-    tail -n +2 "$local_work/start.sh"
+    tail -n +2 "$launcher_script"
     printf '\n)\n'
     printf 'android_runtime=%q\nruntime_build=%q\n' "$android_runtime" "$runtime_build"
     printf 'bake_ios_boot_cache() {\npython3 - "$@" <<'\''DISPOSABL_NBD_READS'\''\n'
@@ -1062,8 +1216,34 @@ train_restore_order() {
     cat "$script_dir/runtime-parts.py"
     printf '\nDISPOSABL_TRAINED_RUNTIME_READER\n}\n'
     tail -n +2 "$script_dir/train-restore.sh"
-  } > "$local_work/train.sh"
-  package_native_setup "$local_work/train.sh" "$local_work/train-native.sh"
+  } > "$recipe"
+  package_native_setup "$recipe" "$output"
+)
+
+if [[ ${1:-} == pack-devices-training ]]; then
+  script_dir=$(cd "$(dirname "$0")" && pwd)
+  output=${2:?Expected the path for the packaged device training file}
+  local_work=$(mktemp -d)
+  trap 'rm -rf "$local_work"' EXIT
+  cat > "$local_work/check.sh" <<'CHECK'
+set -eu
+root=/opt/disposabl-devices
+test -f "$root/ephemeral-device-state"
+test ! -e "$HOME/.local/share/exact-boat"
+grep -Fxq 'ios-model=iPhone 17' "$root/versions.txt"
+grep -Fxq 'android-profile=pixel_10_pro' "$root/versions.txt"
+CHECK
+  {
+    (cd "$script_dir" && bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)')
+    printf '%s\n' '"$HOME/.local/bin/disposabl-device" start-bg'
+  } > "$local_work/start.sh"
+  package_training_setup "$local_work/check.sh" "$local_work/start.sh" "$output"
+  exit
+fi
+
+train_restore_order() {
+  local source=$1 deadline status
+  package_training_setup "$local_work/check-create.sh" "$local_work/start.sh" "$local_work/train-native.sh"
   echo "Training restore order for $source from recipe $(git rev-parse HEAD)"
   boat new --type large --environment "$build_environment" --ttl 1800 --name disposabl-devices-restore-training \
     --from "$source" --setup-file "$local_work/train-native.sh" --json | tee "$local_work/training.jsonl"
@@ -1109,7 +1289,7 @@ cleanup() {
     if jobs -pr | grep -Fxq -- "$launch_client"; then kill "$launch_client" 2>/dev/null || true; fi
     wait "$launch_client" 2>/dev/null || true
   fi
-  test_box=${test_box:-$(jq -Rrs 'split("\n") | map(fromjson? | select(.event == "created")) | first.id // empty' "$local_work/Create-sandbox.jsonl" 2>/dev/null || true)}
+  test_box=${test_box:-$(jq -Rrs 'split("\n") | map(fromjson? | select(.event == "created")) | first.id // empty' "${launch_log:-$local_work/Create-sandbox.jsonl}" 2>/dev/null || true)}
   builder=${builder:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/builder.jsonl" 2>/dev/null || true)}
   trained_box=${trained_box:-$(jq -rs 'map(select(.event == "created")) | first.id // empty' "$local_work/training.jsonl" 2>/dev/null || true)}
   for sandbox in "$test_box" "$builder" "$trained_box"; do
@@ -1129,7 +1309,10 @@ require_committed_recipe() {
   fi
 }
 build_environment=disposabl-snapshot-build
-bun -e 'import { deviceSetupScript } from "./devices.ts"; process.stdout.write(deviceSetupScript)' > "$local_work/start.sh"
+{
+  bun -e 'import { deviceInstallScript } from "./devices.ts"; process.stdout.write(deviceInstallScript)'
+  printf '%s\n' '"$HOME/.local/bin/disposabl-device" start-bg'
+} > "$local_work/start.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(true))' > "$local_work/check-create.sh"
 bun -e 'import { deviceImageCheck } from "./devices.ts"; process.stdout.write(deviceImageCheck(false))' > "$local_work/check-resume.sh"
 bun -e 'import { bootstrapR2Kit, defaultR2BaseUrl } from "./exact.ts"; process.stdout.write(bootstrapR2Kit(defaultR2BaseUrl))' > "$local_work/bootstrap-exact.sh"
@@ -1227,6 +1410,30 @@ case "${1:-build}" in
   verify)
     qualify "${2:-$snapshot_name}" "${3:-}" "${4:-}"
     ;;
+  verify-devices)
+    source=${2:-disposabl-dev-environment-devices}
+    fixtures=${3:-}
+    ios_model='iPhone 17'
+    startup_budget=${BOAT_DEVICE_STARTUP_BUDGET:-150}
+    printf '%s\n' '#!/usr/bin/env bash' 'exec "$HOME/.local/bin/disposabl-device" start-bg' > "$local_work/start.sh"
+    started=$SECONDS
+    if [[ "$source" == bx_* ]]; then
+      wait_for_device_shell Fresh "$started" boat fork --wait --type large --no-env --no-snapshots --ttl 1800 --json "$source"
+    else
+      wait_for_device_shell Fresh "$started" boat new --type large --no-env --no-snapshots --ttl 1800 \
+        --name disposabl-ephemeral-device-qualification --from "$source" --setup-file "$local_work/start.sh" --json
+    fi
+    launch_qualification_devices Fresh "$started" "$local_work/check-create.sh"
+    mobile_probe=
+    if [[ -n "$fixtures" ]]; then
+      verify_mobile_fixtures "$test_box" Fresh "$fixtures" "$started" &
+      mobile_probe=$!
+    fi
+    status=0
+    measure_devices "$test_box" "$started" Fresh || status=$?
+    if [[ -n "$mobile_probe" ]]; then wait "$mobile_probe" || status=1; fi
+    exit "$status"
+    ;;
   verify-resume)
     stopped_box=${2:?Specify a stopped Boat qualification sandbox}
     runtime_environment=${3:-}
@@ -1296,7 +1503,7 @@ case "${1:-build}" in
     echo "Private trained snapshot: $trained_name"
     ;;
   *)
-    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | verify-resume sandbox [environment [fixture-directory]] | train candidate]" >&2
+    echo "Usage: bash setup.sh [build | bake | bake-device-state candidate | bake-toolchain candidate | verify [snapshot [environment [fixture-directory]]] | verify-devices [snapshot [fixture-directory]] | verify-resume sandbox [environment [fixture-directory]] | train candidate]" >&2
     exit 2
     ;;
 esac
