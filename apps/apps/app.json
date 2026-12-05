@@ -91,9 +91,5 @@
         "sizes": "any"
       }
     ]
-  },
-  "before_build": [
-    "bun",
-    "scripts/locales.mjs"
-  ]
+  }
 }
