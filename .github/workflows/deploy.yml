@@ -224,7 +224,7 @@ jobs:
   native-fallback:
     needs: deploy
     if: ${{ github.repository != 'disposabl-dev/create-disposabl-app' && needs.deploy.outputs.fallback_platforms != '' && needs.deploy.outputs.fallback_platforms != '[]' }}
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event_name == 'push' && matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-24.04' }}
     permissions: { contents: write, id-token: write }
     strategy:
       fail-fast: false
