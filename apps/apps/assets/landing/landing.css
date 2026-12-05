@@ -326,11 +326,11 @@ html[data-disposabl-mobile] #exact-root [data-testid="downloads-qr"] { display: 
 /* Exact uses a fixed color-scheme for a saved preference and the OS scheme in System. */
 html[style*="color-scheme: dark"] #exact-root [data-testid="landing-brand-light"] { display: none; }
 html[style*="color-scheme: dark"] #exact-root [data-testid="landing-brand-dark"] { display: block; }
-html[style*="color-scheme: dark"] #exact-root img:is([src$="/apple.svg"], [src$="/web.svg"], [src$="/api.svg"], [src$="/mcp.svg"], [src$="/cli.svg"]),
+html[style*="color-scheme: dark"] #exact-root img:is([src*="/landing/apple"], [src*="/landing/web"], [src*="/landing/api"], [src*="/landing/mcp"], [src*="/landing/cli"]),
   html[style*="color-scheme: dark"] #exact-root [data-testid="landing-composer"] [data-testid="send-prompt"]:disabled img { filter: brightness(0) invert(1); }
 @media (prefers-color-scheme: dark) {
   html:not([style*="color-scheme: light"]) #exact-root [data-testid="landing-brand-light"] { display: none; }
   html:not([style*="color-scheme: light"]) #exact-root [data-testid="landing-brand-dark"] { display: block; }
-  html:not([style*="color-scheme: light"]) #exact-root img:is([src$="/apple.svg"], [src$="/web.svg"], [src$="/api.svg"], [src$="/mcp.svg"], [src$="/cli.svg"]),
+  html:not([style*="color-scheme: light"]) #exact-root img:is([src*="/landing/apple"], [src*="/landing/web"], [src*="/landing/api"], [src*="/landing/mcp"], [src*="/landing/cli"]),
   html:not([style*="color-scheme: light"]) #exact-root [data-testid="landing-composer"] [data-testid="send-prompt"]:disabled img { filter: brightness(0) invert(1); }
 }
