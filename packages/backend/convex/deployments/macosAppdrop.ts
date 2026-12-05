@@ -77,7 +77,8 @@ export const authorize = internalAction({
       const fresh = await ctx.runQuery(internal.deployments.internal.appleTarget, { repositoryId: repoId, buildNumber: Number(args.buildNumber), platform: "macos" });
       if (fresh?.appId !== target.appId || fresh.macos?.buildNumber !== Number(args.buildNumber) || fresh.macos.packageId !== args.bundleId)
         return reply({ message: "A newer Mac build is available." }, 409);
-      const changes = [{ name: "EXACT_INSTALL_MACOS", value: args.url }];
+      const installer = { url: args.url, buildNumber: Number(args.buildNumber), packageId: args.bundleId };
+      const changes = [{ name: "EXACT_INSTALL_MACOS", value: JSON.stringify(installer) }];
       if (!existing) changes.push({ name: "APPDROP_MACOS", value: JSON.stringify({ url: args.url, manageKey: args.manageKey }) });
       await request({ deployment }, oauth, "/update_environment_variables", { changes });
       const recorded = await ctx.runMutation(internal.deployments.macosAppdropStore.finish, { appId: target.appId, buildNumber: Number(args.buildNumber), bundleId: args.bundleId, url: args.url });
