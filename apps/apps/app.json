@@ -76,12 +76,6 @@
       "src": "assets/disposabl-light.svg",
       "type": "image/svg+xml",
       "sizes": "any"
-    },
-    {
-      "src": "assets/icon-monochrome.png",
-      "type": "image/png",
-      "sizes": "1024x1024",
-      "purpose": "monochrome"
     }
   ],
   "color_scheme_dark": {
