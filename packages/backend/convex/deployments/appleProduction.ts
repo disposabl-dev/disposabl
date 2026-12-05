@@ -49,12 +49,14 @@ export const authorize = internalAction({
       return reply({ status: "unlinked" });
     }
     const prod = target.ios;
-    const currentBuild = prod?.status === "done" && prod.mode === "build" && prod.run?.id === Number(deploymentRunId);
-    // A newer OTA report can preserve the native artifact while replacing its deploy run.
+    const currentBuild = prod?.status === "done" && prod.mode === "build" && prod.run?.id === Number(deploymentRunId) &&
+      prod.buildNumber === Number(buildNumber);
+    // A later deploy can advance the receipt while retaining the previously published IPA.
+    // For a reserved upload, the artifact URL and digest below identify that binary.
     const reserved = target.reserved;
     const commit = currentBuild ? prod.commitSha :
       reserved?.version === version && reserved.assetDigest === assetDigest ? reserved.commitSha : undefined;
-    if (!commit || prod?.buildNumber !== Number(buildNumber) || prod.packageId !== bundleId) {
+    if (!commit || prod?.packageId !== bundleId) {
       return reply({ message: "The iOS binary does not match this app’s latest native deployment." }, 409);
     }
 
