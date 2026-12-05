@@ -1,5 +1,6 @@
 use Onboarding from "./onboarding.contract"
 use ConvexLive from "@exact/convex"
+use ModeToggle from "@disposabl-kit/client"
 use LegalAgreement, LegalDocument, LegalPage from "@disposabl-kit/legal"
 use DisposablMark from "./brand.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
@@ -155,6 +156,7 @@ component Apps
   derive route = top(nav)
   derive web = surface.platform == "web"
   derive mobile = surface.platform == "ios" or surface.platform == "android"
+  derive phoneMode = mobile or viewport.width < 600
   derive reviewing = signedIn and onboardingEntry != ""
   derive large = (web or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
   derive authChanging = pending(changedSession) or pending(googleBrowser)
@@ -393,11 +395,11 @@ component Apps
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
           if e.id == route.id
             if web and (e.name == "home" or e.name == "signin" or (e.name == "billing" and not signedIn))
-              Landing(signedIn=signedIn, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
+              Landing(signedIn=signedIn, phoneMode=phoneMode, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
             else if e.name == "home"
-              NativeLanding(signedIn=signedIn, dark=darkBrand, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
+              NativeLanding(signedIn=signedIn, dark=darkBrand, phoneMode=phoneMode, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
             else if e.name == "downloads"
-              DownloadsPage(signedIn=signedIn, web=web, theme=theme, changeTheme=changeTheme, signIn=signIn)
+              DownloadsPage(signedIn=signedIn, web=web, phoneMode=phoneMode, theme=theme, changeTheme=changeTheme, signIn=signIn)
             else if e.name == "privacy" or e.name == "privacyPolicy" or e.name == "terms" or e.name == "termsOfUse"
               PublicLegal(privacy=(e.name == "privacy" or e.name == "privacyPolicy"))
             else
@@ -422,13 +424,11 @@ component Apps
                     box flex=1
                     link href=path("privacy") color="-exact-label"
                       text t("legal.privacy")
-                    select value=theme change=changeTheme aria-label=t("theme.title") testId="theme-picker" width="100%"
-                      option t("theme.system") value="system"
-                      option t("theme.light") value="light"
-                      option t("theme.dark") value="dark"
                     if signedIn
                       button press=logout buttonStyle="bordered" disabled=authBusy testId="logout"
                         text t("auth.signOut")
+                    row width="100%" padding-top=10 border-top="1px solid -exact-separator" align-items="center" justify-content=(phoneMode ? "space-between" : "flex-start") testId="sidebar-mode-toggle"
+                      ModeToggle(value=theme, onChange=changeTheme, label=t("theme.title"), systemLabel=t("theme.system"), lightLabel=t("theme.light"), darkLabel=t("theme.dark"), mobile=phoneMode, controlId="mode-toggle")
                 if large or not menuOpen
                   column flex=1 min-width=0 min-height=0 background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "transparent")
                     row gap=8 min-height=55 flex-shrink=0 align-items="center" padding=(e.name == "projects" and not large ? "10px 16px 6px 20px" : "6px 16px") background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "-exact-background")
@@ -598,6 +598,7 @@ component LandingHeader
     signedIn: bool
     downloads: bool
     web: bool
+    phoneMode: bool
     theme: string
     changeTheme: action
     signIn: action
@@ -609,10 +610,7 @@ component LandingHeader
         text t("app.name")
       row testId="landing-nav"
         if web
-          select value=theme change=changeTheme aria-label=t("theme.title") testId="public-theme-picker"
-            option t("theme.system") value="system"
-            option t("theme.light") value="light"
-            option t("theme.dark") value="dark"
+          ModeToggle(value=theme, onChange=changeTheme, label=t("theme.title"), systemLabel=t("theme.system"), lightLabel=t("theme.light"), darkLabel=t("theme.dark"), mobile=phoneMode, controlId="public-mode-toggle")
         if not downloads
           link href=path("downloads") testId="landing-download"
             image "symbol:download" aria-hidden=true
@@ -628,6 +626,7 @@ component LandingHeader
 component Landing
   props
     signedIn: bool
+    phoneMode: bool
     theme: string
     changeTheme: action
     draft: string
@@ -640,7 +639,7 @@ component Landing
       submit()
   view
     scroll flex=1 min-height=0 testId="public-landing"
-      LandingHeader(signedIn=signedIn, downloads=false, web=true, theme=theme, changeTheme=changeTheme, signIn=signIn)
+      LandingHeader(signedIn=signedIn, downloads=false, web=true, phoneMode=phoneMode, theme=theme, changeTheme=changeTheme, signIn=signIn)
       column testId="landing-content"
         text t("landing.title") role="heading" aria-level=1 testId="landing-title"
         LandingPlatforms()
@@ -721,12 +720,13 @@ component DownloadsPage
   props
     signedIn: bool
     web: bool
+    phoneMode: bool
     theme: string
     changeTheme: action
     signIn: action
   view
     scroll flex=1 min-height=0 testId="public-downloads"
-      LandingHeader(signedIn=signedIn, downloads=true, web=web, theme=theme, changeTheme=changeTheme, signIn=signIn)
+      LandingHeader(signedIn=signedIn, downloads=true, web=web, phoneMode=phoneMode, theme=theme, changeTheme=changeTheme, signIn=signIn)
       column testId="downloads-content"
         text t("landing.downloadTitle") role="heading" aria-level=1 testId="downloads-title"
         row testId="downloads-groups"
@@ -769,6 +769,9 @@ component NativeLanding
   props
     signedIn: bool
     dark: bool
+    phoneMode: bool
+    theme: string
+    changeTheme: action
     draft: string
     edit: action
     submit: action
@@ -780,16 +783,19 @@ component NativeLanding
   view
     scroll flex=1 min-height=0 background-color="light-dark(#f8f5ef, #101a32)" color="light-dark(#101a32, #f8f5ef)" testId="native-landing"
       column min-height="100%" padding="16px 20px 24px" box-sizing="border-box" gap=28
-        row min-height=44 align-items="center" justify-content="space-between"
+        row min-height=44 align-items="center" justify-content="space-between" gap=10
           row gap=8 align-items="center"
             DisposablMark(dark=dark)
             text t("app.name") font="-exact-headline"
-          if signedIn
-            link href=path("projects") testId="landing-account"
-              text t("nav.apps")
-          else
-            button press=signIn buttonStyle="bordered" testId="sign-in"
-              text t("auth.signIn")
+          row gap=8 align-items="center"
+            if not phoneMode
+              ModeToggle(value=theme, onChange=changeTheme, label=t("theme.title"), systemLabel=t("theme.system"), lightLabel=t("theme.light"), darkLabel=t("theme.dark"), mobile=false, controlId="public-mode-toggle")
+            if signedIn
+              link href=path("projects") testId="landing-account"
+                text t("nav.apps")
+            else
+              button press=signIn buttonStyle="bordered" testId="sign-in"
+                text t("auth.signIn")
         column margin-left="auto" margin-right="auto" width="100%" max-width="37rem" flex=1 justify-content="center" align-items="center" gap=16
           text t("landing.title") role="heading" aria-level=1 testId="landing-title" text-align="center" font="-exact-large-title" font-weight=700
           text t("landing.nativeSubtitle") text-align="center"
@@ -799,11 +805,14 @@ component NativeLanding
               button press=submit disabled=(draft.trim() == "") aria-label=t("chat.send") testId="send-prompt" appearance="none" width=44 height=44 border-radius=22 background-color="light-dark(#ed9b81, #f1a38a)" color="light-dark(#101a32, #101a32)"
                 image "symbol:send" aria-hidden=true
           StoreUpdate()
-        row gap=14 justify-content="center"
-          link href=path("privacy")
-            text t("legal.privacy")
-          link href=path("termsOfUse")
-            text t("legal.terms")
+        column width="100%" max-width="37rem" margin-left="auto" margin-right="auto" gap=14 align-items="center"
+          if phoneMode
+            ModeToggle(value=theme, onChange=changeTheme, label=t("theme.title"), systemLabel=t("theme.system"), lightLabel=t("theme.light"), darkLabel=t("theme.dark"), mobile=true, controlId="public-mode-toggle")
+          row gap=14 justify-content="center"
+            link href=path("privacy")
+              text t("legal.privacy")
+            link href=path("termsOfUse")
+              text t("legal.terms")
 
 
 component PublicLegal

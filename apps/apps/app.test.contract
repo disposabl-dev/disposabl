@@ -37,3 +37,47 @@ test "Play can offer an immediate update without requiring it" on android
   tap "store-update-immediate"
   tap "@store-update" canceled
   expect tree missing "store-update-error"
+
+test "mode toggle uses the segmented control on desktop web and switches themes" on web
+  resize 1280x800
+  expect tree has "public-mode-toggle"
+  expect tree has "public-mode-toggle-system"
+  expect tree has "public-mode-toggle-light"
+  expect tree has "public-mode-toggle-dark"
+  expect tree missing "public-mode-toggle-select"
+  tap "public-mode-toggle-dark"
+  expect state theme == "dark"
+  tap "public-mode-toggle-light"
+  expect state theme == "light"
+  tap "public-mode-toggle-system"
+  expect state theme == "system"
+
+test "mode toggle switches to the Appearance dropdown on narrow phone web" on web
+  resize 390x844
+  expect tree has "public-mode-toggle"
+  expect tree has "public-mode-toggle-label"
+  expect tree has "public-mode-toggle-select"
+  expect text "public-mode-toggle-label" == "Appearance"
+  expect tree missing "public-mode-toggle-light"
+  type "public-mode-toggle-select" "dark"
+  expect state theme == "dark"
+  type "public-mode-toggle-select" "light"
+  expect state theme == "light"
+
+test "mode toggle uses the Appearance dropdown on mobile native" on android, ios
+  expect tree has "public-mode-toggle"
+  expect tree has "public-mode-toggle-label"
+  expect tree has "public-mode-toggle-select"
+  expect text "public-mode-toggle-label" == "Appearance"
+  expect tree missing "public-mode-toggle-light"
+  type "public-mode-toggle-select" "dark"
+  expect state theme == "dark"
+
+test "mode toggle uses the segmented control on macOS desktop" on macos
+  expect tree has "public-mode-toggle"
+  expect tree has "public-mode-toggle-system"
+  expect tree has "public-mode-toggle-light"
+  expect tree has "public-mode-toggle-dark"
+  expect tree missing "public-mode-toggle-select"
+  tap "public-mode-toggle-dark"
+  expect state theme == "dark"

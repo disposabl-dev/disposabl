@@ -40,3 +40,34 @@ test "the app list keeps search and platform actions in place"
   expect tree has "app-trail-notes"
   expect tree has "app-pocket-counter"
   expect tree has "app-orbit"
+
+test "signed-in desktop displays the shared mode toggle at the bottom of the sidebar" on web
+  at "/apps"
+  resize 1280x800
+  clock +1
+  clock until state signedIn == true within 4000
+  clock data
+  expect tree has "sidebar"
+  expect tree has "sidebar-mode-toggle"
+  expect tree has "mode-toggle"
+  expect tree has "mode-toggle-system"
+  expect tree has "mode-toggle-light"
+  expect tree has "mode-toggle-dark"
+  tap "mode-toggle-dark"
+  expect state theme == "dark"
+
+test "signed-in phone shows Appearance dropdown in the menu" on web, android, ios
+  at "/apps"
+  resize 390x844
+  clock +1
+  clock until state signedIn == true within 4000
+  clock data
+  tap "menu"
+  expect tree has "sidebar-mode-toggle"
+  expect tree has "mode-toggle"
+  expect tree has "mode-toggle-label"
+  expect tree has "mode-toggle-select"
+  expect text "mode-toggle-label" == "Appearance"
+  expect tree missing "mode-toggle-light"
+  type "mode-toggle-select" "dark"
+  expect state theme == "dark"
