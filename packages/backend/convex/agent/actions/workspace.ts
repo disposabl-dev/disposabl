@@ -2,6 +2,7 @@ import type { SandboxRef } from "@boatdev/convex";
 import type { ActionCtx } from "../../_generated/server";
 import { BoatError, boat, command, writeFile } from "./boat";
 import { deviceLauncher } from "./devices";
+import { pairedDeviceClient } from "./pairedDeviceClient";
 import { SKILLS_V5 } from "./skillsV5";
 import { DEFAULT_SUBQ_BASE_URL, subqRunnerScript } from "./subq";
 
@@ -348,6 +349,7 @@ export async function installWorkspace(
     subq?: { apiKey: string; baseUrl?: string };
     installSkills?: boolean;
     r2BaseUrl?: string;
+    pairedBoat?: boolean;
   },
 ) {
   if (!/^[a-zA-Z0-9]+$/.test(threadId)) throw new Error("Malformed conversation identifier.");
@@ -358,7 +360,7 @@ export async function installWorkspace(
   const writes = [
     writeFile(ctx, ref, "/tmp/disposabl-session.json", JSON.stringify(session)),
     writeFile(ctx, ref, "/tmp/disposabl-workspace.mjs", helper),
-    writeFile(ctx, ref, "/tmp/disposabl-device", deviceLauncher),
+    writeFile(ctx, ref, "/tmp/disposabl-device", credentials?.pairedBoat ? pairedDeviceClient : deviceLauncher),
     writeFile(ctx, ref, "/tmp/disposabl-subq-runner.mjs", subqRunnerScript),
   ];
   if (credentials?.installSkills !== false) {
@@ -379,7 +381,9 @@ export async function installWorkspace(
   await Promise.all(writes);
   await command(ctx, ref, install, 60);
   // Start pre-installed Android Emulator and iPhone Duo in the background on every create and resume.
-  await boat.spawn(ctx, { ...ref, command: '"$HOME/.local/bin/disposabl-device" start-bg' }).catch(() => {});
+  if (!credentials?.pairedBoat) {
+    await boat.spawn(ctx, { ...ref, command: '"$HOME/.local/bin/disposabl-device" start-bg' }).catch(() => {});
+  }
   await command(ctx, ref, bootstrapR2Kit(r2BaseUrl), 180);
   try {
     await command(ctx, ref, `set -eu

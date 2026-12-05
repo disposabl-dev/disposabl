@@ -4,7 +4,7 @@ import type { Doc } from "../_generated/dataModel";
 import { env, internalAction, internalMutation, internalQuery, type ActionCtx } from "../_generated/server";
 
 import {
-  parseRunReadyRelease, parseRunReadyStorage, signedRunReadySetup, workerLifecycleCommand, workerStatusCommand,
+  parseRunReadyRelease, parseRunReadyStorage, runReadyReleaseTargetMs, signedRunReadySetup, workerLifecycleCommand, workerStatusCommand,
 } from "./runReadyRelease";
 
 const deviceSnapshot = "disposabl-dev-environment-devices";
@@ -32,13 +32,13 @@ type Sandbox = {
 };
 type SavedSnapshot = { status: string; sourceSandboxId: string; snapshotId?: string };
 
-class BoatRequestError extends Error {
+export class BoatRequestError extends Error {
   constructor(readonly statusCode: number, readonly code?: string) {
     super(`Boat HTTP ${statusCode}${code ? ` (${code})` : ""}`);
   }
 }
 
-async function request<T>(method: string, path: string, body?: object, headers?: Record<string, string>): Promise<T> {
+export async function request<T>(method: string, path: string, body?: object, headers?: Record<string, string>, timeout = 35_000): Promise<T> {
   if (!env.BOAT_API_KEY?.trim()) throw new Error("Boat API key is missing.");
   const response = await fetch(`https://boat.dev/api/v1${path}`, {
     method,
@@ -49,14 +49,14 @@ async function request<T>(method: string, path: string, body?: object, headers?:
     },
     body: body && JSON.stringify(body),
     redirect: "error",
-    signal: AbortSignal.timeout(35_000),
+    signal: AbortSignal.timeout(timeout),
   });
   const result = await response.json() as T & { code?: string; error?: { code?: string }; ok?: boolean };
   if (!response.ok || result.ok === false) throw new BoatRequestError(response.status, result.code ?? result.error?.code);
   return result;
 }
 
-const sandboxPath = (id: string) => `/sandboxes/${encodeURIComponent(id)}`;
+export const sandboxPath = (id: string) => `/sandboxes/${encodeURIComponent(id)}`;
 const savedPath = `/saved-snapshots/${deviceSnapshot}`;
 const setupReceipt = (id: string, state: "started" | "ready" | "failed") => `/tmp/disposabl-device-setup-${id}.${state}`;
 
@@ -460,7 +460,9 @@ export const startDevices = internalAction({
 export const provision = internalAction({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
-    const release = env.BOAT_RUN_READY_RELEASE ? parseRunReadyRelease(env.BOAT_RUN_READY_RELEASE) : undefined;
+    const release = env.BOAT_RUN_READY_RELEASE
+      ? parseRunReadyRelease(env.BOAT_RUN_READY_RELEASE, Number(env.BOAT_RUN_READY_TARGET_MS ?? runReadyReleaseTargetMs))
+      : undefined;
     if (release) parseRunReadyStorage(env.BOAT_RUN_READY_R2 ?? "");
     const pair: SandboxPair = await ctx.runMutation(internal.boat.deviceSnapshots.reservePair, { userId });
     const [workspace, devices] = await Promise.allSettled([

@@ -77,6 +77,14 @@ export default defineSchema({
     error: v.optional(v.string()),
   }).index("by_active", ["active"]),
 
+  boatAgentLeases: defineTable({
+    userId: v.id("users"),
+    messageId: v.string(),
+    deviceIssuedAt: v.optional(v.number()),
+    deviceId: v.optional(v.string()),
+    closedAt: v.optional(v.number()),
+  }).index("by_turn", ["userId", "messageId"]),
+
   boatSandboxPairs: defineTable({
     userId: v.id("users"),
     workspace: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),

@@ -144,3 +144,17 @@ test("the existing Exact R2 grant can boot the encrypted object without exportin
   )).rejects.toThrow("does not match");
   await expect(signedRunReadySetup(JSON.stringify(credentials), candidate, now + 7_000_000)).rejects.toThrow("boot window");
 });
+
+test("paired device commands restrict worker files to the turn's transfer names", async () => {
+  const { deviceCommand, deviceTransferPath } = await import("../convex/boat/deviceOperations");
+  const id = "00000000-0000-0000-0000-000000000001";
+  expect(deviceCommand("android", ["install", "-r", id + ".apk"], id).command)
+    .toContain(`adb -s emulator-5558 install '-r' '/home/user/boat-device-${id}.apk'`);
+  expect(deviceCommand("iphone-duo", ["install", id + ".tar.gz"], id).command)
+    .toContain(`guest upload '/home/user/boat-device-${id}.tar.gz'`);
+  expect(deviceCommand("iphone-duo", ["screenshot"], id).output).toBe(`/home/user/boat-device-${id}.png`);
+  expect(deviceCommand("android", ["shell", "echo", "it's"], id).command).toContain("'it'\"'\"'s'");
+  expect(() => deviceTransferPath("../../tmp/secret.apk")).toThrow();
+  expect(() => deviceCommand("android", ["-H", "unrelated-host"], id)).toThrow();
+  expect(() => deviceCommand("iphone-duo", ["install", "/etc/passwd"], id)).toThrow();
+});

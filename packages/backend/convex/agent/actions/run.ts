@@ -61,7 +61,14 @@ function summarizeActivity(events: BoatEvent[]): string | undefined {
 }
 
 async function finish(ctx: ActionCtx, ref: TurnRef, sandbox?: ReturnType<typeof sandboxRef>, text?: string, cursor?: string) {
-  await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 0, finish: true });
+  try {
+    await ctx.runMutation(state.update, { ...ref, cursor, text, delay: 0, finish: true });
+  } catch (error) {
+    if (sandbox?.key === `workspace-turn-${ref.messageId}`) {
+      await ctx.scheduler.runAfter(0, internal.boat.agentPair.close, { ...ref, attempt: 0 });
+    }
+    throw error;
+  }
   if (sandbox) await clearWorkspace(ctx, sandbox, ref.messageId).catch(() => {});
   return null;
 }
@@ -74,7 +81,11 @@ function buildAgentPrompt(
   steerBlock: string,
   isSubq: boolean,
   useV5Skills: boolean,
+  pairedBoat: boolean,
 ) {
+  const deviceInstructions = pairedBoat
+    ? "Use disposabl-device status to start Android and iPhone testing when needed. It waits for live device readiness. Run disposabl-device android adb install <apk>, disposabl-device iphone-duo sim install <app.tar.gz>, then the corresponding adb or sim commands to open, inspect, and interact with the app. Save visual evidence with disposabl-device android screenshot <file.png> or disposabl-device iphone-duo sim screenshot -o <file.png>."
+    : "Local Android Emulator (emulator-5558) and iPhone Duo (disposabl-duo) start automatically. Check disposabl-device status, then use disposabl-device android adb or disposabl-device iphone-duo sim to install and verify apps.";
   if (useV5Skills) {
     return `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
 Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there).
@@ -89,7 +100,7 @@ The latest Disposabl Skills v5 suite is pre-installed in ${skillsV5Dir} (and in 
 - disposabl-visual-qa/SKILL.md
 Read ALL applicable Skills v5 SKILL.md files from ${skillsV5Dir} BEFORE writing code, copy all 8 skill folders into .agents/skills/ and .claude/skills/ inside the app repository, and follow every v5 law strictly (Calm Budget, server-enforced workspace isolation, immutable shares table, honest seeds, real execution, Subtraction Pass, Calm Meter audit, and 4-step deploy proof). Do NOT fetch older skills from GitHub main.
 Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
-Local Android Emulator (\`emulator-5558\`) and iPhone Duo (\`disposabl-duo\`) are already pre-installed and auto-started in this sandbox — do NOT install SDKs, emulators, or simulators manually. Check readiness with \`disposabl-device status\` (or wait with \`disposabl-device android start\` / \`disposabl-device iphone-duo start\`), then verify real builds directly with \`disposabl-device android adb ...\` and \`disposabl-device iphone-duo sim ...\` (\`install\`, \`launch\`, \`snapshot\`, \`screenshot\`, \`tap\`, \`type\`, \`scroll\`).
+${deviceInstructions}
 Platform selection: only enable the platforms the user explicitly asked for in \`--platforms\` (e.g., "on ios" -> \`--platforms ios\`; "mac and ios" -> \`--platforms macos,ios\`; "web app" -> \`--platforms web\`; \`web\` is always included automatically). If the user asks for an app without naming platforms, default to \`--platforms android,ios\`. Verify web (\`bun exact.mjs forma check .\`, \`bun exact.mjs contract build app.contract\`, \`bun exact.mjs web-build\`, \`bun exact.mjs test web\`, \`bun exact.mjs verify web\`) and backend typecheck/lint locally in Boat, then push to \`main\` so GitHub Actions builds and publishes the enabled platforms — do NOT compile iOS/macOS/Android native binaries locally inside Boat.
 Send a brief one-sentence progress update before starting, after scaffolding, before verifying web/tests, and when pushing to GitHub Actions.
 Earlier conversation for context:
@@ -99,7 +110,7 @@ ${userPrompt}${steerBlock}`;
   }
   return `Work in ${directory}. ${repository ? `The repository ${repository} is linked.` : ""}
 Source "$HOME/.local/share/exact-r2-kit/env.sh" and export PATH="$HOME/.local/bin:$PATH" before running commands (Exact SDK and R2 web tools are pre-cached there). ${isSubq ? "This run has skills disabled. Do not open, fetch, or follow skill files, including any provided by the generator." : "Read and follow the Disposabl build skill at https://raw.githubusercontent.com/disposabl-dev/create-disposabl-app/main/packages/skills/disposabl-build-app/SKILL.md."} Use disposabl, Git, gh, and Convex (~/.convex/config.json, CONVEX_ACCESS_TOKEN, and disposabl-preview) with the sessions already supplied by Disposabl.
-Local Android Emulator (\`emulator-5558\`) and iPhone Duo (\`disposabl-duo\`) are already pre-installed and auto-started in this sandbox — do NOT install SDKs, emulators, or simulators manually. Check readiness with \`disposabl-device status\` (or wait with \`disposabl-device android start\` / \`disposabl-device iphone-duo start\`), then verify real builds directly with \`disposabl-device android adb ...\` and \`disposabl-device iphone-duo sim ...\` (\`install\`, \`launch\`, \`snapshot\`, \`screenshot\`, \`tap\`, \`type\`, \`scroll\`).
+${deviceInstructions}
 Fast workflow: only enable the platforms the user explicitly asked for in \`--platforms\` (e.g., "on ios" -> \`--platforms ios\`; "mac and ios" -> \`--platforms macos,ios\`; "web app" -> \`--platforms web\`; \`web\` is always included automatically). If the user asks for an app or game without naming platforms, default to \`--platforms android,ios\` — never enable \`macos\`, \`linux\`, \`windows\`, \`cli\`, \`api\`, \`mcp\`, or plugins unless asked. Build apps and games using Exact Contract + Canvas2D (standard \`app.contract\` + TypeScript) — do NOT enable \`"game"\` in \`app.json\` or add custom Rust/Swift/Kotlin native modules unless explicitly asked, so CI ships via fast repack + OTAs. For touch games, use separate \`box\` controls with \`touch-action="none"\` and \`pointerdown\`/\`pointermove\`/\`pointerup\`/\`pointercancel\` tracking independent \`pointerId\`s for movement vs jump/fire so simultaneous multi-touch always works on mobile web and iOS. Verify web (\`bun exact.mjs web-build\`) and backend/tests locally in Boat, then push to \`main\` so GitHub Actions builds and publishes only the enabled platforms — do NOT compile native binaries locally inside Boat.
 Send a brief one-sentence progress update before starting, after scaffolding, before verifying web/tests, and when pushing to GitHub Actions.
 Earlier conversation for context:
@@ -170,7 +181,11 @@ export const processTurn = internalAction({
         };
         const sandboxStartedAt = Date.now();
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: "starting" });
-        sandboxId = await readySandbox(ctx, sandbox, origin, extraEnv);
+        if (turn.pairedBoat) {
+          const registered = await ctx.runMutation(internal.boat.agentPair.register, ref);
+          if (!registered) return await finish(ctx, ref, undefined, "Stopped by user.");
+        }
+        sandboxId = await readySandbox(ctx, sandbox, origin, extraEnv, Boolean(turn.pairedBoat));
         const hydrating = await sandboxHydrating(sandboxId);
         await ctx.runMutation(state.setSandboxPhase, { ...ref, phase: hydrating ? "restoring" : "preparing" });
         const token = "dsp_sandbox_" + randomBytes(32).toString("hex");
@@ -188,13 +203,14 @@ export const processTurn = internalAction({
             installSkills: !isSubq || useV5Skills,
             ...(subqApiKey ? { subq: { apiKey: subqApiKey, baseUrl: env.SUBQ_BASE_URL?.trim() } } : {}),
             r2BaseUrl: defaultR2BaseUrl,
+            pairedBoat: turn.pairedBoat,
           },
         );
         const current = await ctx.runQuery(state.getTurn, ref);
         if (!current || current.cancelled) return await finish(ctx, ref, sandbox, "Stopped by user.");
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
-        const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq, useV5Skills);
+        const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq, useV5Skills, Boolean(turn.pairedBoat));
         const prompt = isSubq
           ? await runSubqPrompt(ctx, sandbox, {
             runId: `subq_${Date.now()}_${randomBytes(4).toString("hex")}`,

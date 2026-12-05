@@ -11,6 +11,7 @@
 import type * as agent_actions_boat from "../agent/actions/boat.js";
 import type * as agent_actions_credentials from "../agent/actions/credentials.js";
 import type * as agent_actions_devices from "../agent/actions/devices.js";
+import type * as agent_actions_pairedDeviceClient from "../agent/actions/pairedDeviceClient.js";
 import type * as agent_actions_run from "../agent/actions/run.js";
 import type * as agent_actions_skillsV5 from "../agent/actions/skillsV5.js";
 import type * as agent_actions_subq from "../agent/actions/subq.js";
@@ -34,6 +35,8 @@ import type * as apps_references from "../apps/references.js";
 import type * as apps_validators from "../apps/validators.js";
 import type * as auth from "../auth.js";
 import type * as billing_index from "../billing/index.js";
+import type * as boat_agentPair from "../boat/agentPair.js";
+import type * as boat_deviceOperations from "../boat/deviceOperations.js";
 import type * as boat_deviceSnapshots from "../boat/deviceSnapshots.js";
 import type * as boat_runReadyRelease from "../boat/runReadyRelease.js";
 import type * as boat_runReadyWorker from "../boat/runReadyWorker.js";
@@ -72,6 +75,7 @@ declare const fullApi: ApiFromModules<{
   "agent/actions/boat": typeof agent_actions_boat;
   "agent/actions/credentials": typeof agent_actions_credentials;
   "agent/actions/devices": typeof agent_actions_devices;
+  "agent/actions/pairedDeviceClient": typeof agent_actions_pairedDeviceClient;
   "agent/actions/run": typeof agent_actions_run;
   "agent/actions/skillsV5": typeof agent_actions_skillsV5;
   "agent/actions/subq": typeof agent_actions_subq;
@@ -95,6 +99,8 @@ declare const fullApi: ApiFromModules<{
   "apps/validators": typeof apps_validators;
   auth: typeof auth;
   "billing/index": typeof billing_index;
+  "boat/agentPair": typeof boat_agentPair;
+  "boat/deviceOperations": typeof boat_deviceOperations;
   "boat/deviceSnapshots": typeof boat_deviceSnapshots;
   "boat/runReadyRelease": typeof boat_runReadyRelease;
   "boat/runReadyWorker": typeof boat_runReadyWorker;

@@ -124,7 +124,21 @@ Use a scoped read grant for that exact image with at least eight minutes left.
 The image remains encrypted in R2, and the bootstrap authenticates and decrypts
 each byte range before writing it to the worker's local SquashFS.
 
-This release switch applies to `boat/deviceSnapshots:provision`. The live agent
-still uses its existing workspace route. Keep the separate worker behind
-qualification and a verified workspace-to-device control path before switching
-the live agent.
+When both `BOAT_RUN_READY_RELEASE` and `BOAT_RUN_READY_R2` are configured, new
+coding turns use a fresh 4-vCPU workspace and start the 8-vCPU device worker on
+the first use of `disposabl-device`. The workspace authorizes the relay with its
+turn session. Private Boat file grants carry app uploads and screenshots. The
+release still requires three verified paired runs covering two recorded CPU
+models. `BOAT_RUN_READY_TARGET_MS` can record an approved rollout ceiling while
+the default remains 66 seconds.
+
+Keep the R2 signer limited to Object Read on the image bucket and let Convex mint
+a short-lived URL for each new worker. An optional
+`BOAT_PAIRED_WORKSPACE_SNAPSHOT` selects a saved Exact snapshot available to the
+production Boat key. With no saved snapshot configured, the fresh workspace
+hydrates its Exact tooling from R2. Commit changes to the app repository before
+ending a turn to retain them. Normal completion, cancellation, and expiry all
+schedule stop for the two sandboxes. The worker lease is specific to the
+turn, so cleanup can retry without affecting other sessions. Set
+`BOAT_RUN_READY_SUBQ_ONLY=true` when the Boat Codex proxy is off. Users explicitly
+select SubQ Savant and workspaces receive none of the Boat account's credentials.

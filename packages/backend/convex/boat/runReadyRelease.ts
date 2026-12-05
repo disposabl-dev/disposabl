@@ -2,6 +2,7 @@ import { AwsClient } from "aws4fetch";
 import { workerFiles } from "./runReadyWorker";
 
 export const runReadyReleaseTargetMs = 66_000;
+const maxQualifiedStartupMs = 480_000;
 const sha256 = /^[0-9a-f]{64}$/;
 const versionPrefix = /^[0-9a-z][0-9a-z-]{0,79}$/;
 
@@ -53,7 +54,10 @@ function decode<T>(setting: string): T {
   }
 }
 
-export function parseRunReadyRelease(setting: string) {
+export function parseRunReadyRelease(setting: string, targetMs = runReadyReleaseTargetMs) {
+  if (!Number.isSafeInteger(targetMs) || targetMs < 1 || targetMs > maxQualifiedStartupMs) {
+    throw new Error("Invalid Boat device startup limit.");
+  }
   const candidate = decode<Release>(setting);
   if (!candidate || typeof candidate.version !== "string" || !versionPrefix.test(candidate.version) ||
       typeof candidate.imageSha256 !== "string" || !sha256.test(candidate.imageSha256) ||
@@ -72,11 +76,11 @@ export function parseRunReadyRelease(setting: string) {
         typeof run.cpuModel !== "string" || !run.cpuModel.trim() ||
         run.freshWorker !== true || run.snapshotsDisabled !== true ||
         run.transport !== "private-r2" || run.appSourceVcpus !== 4 ||
-        ![run.androidTapMs, run.iosTapMs].every(ms => Number.isSafeInteger(ms) && ms > 0 && ms <= runReadyReleaseTargetMs)) {
+        ![run.androidTapMs, run.iosTapMs].every(ms => Number.isSafeInteger(ms) && ms > 0 && ms <= targetMs)) {
       throw new Error("The Boat device image failed fresh-worker app qualification.");
     }
     sandboxes.add(run.sandboxId);
-    cpuModels.add(run.cpuModel.trim());
+    if (run.cpuModel.trim() !== "unrecorded") cpuModels.add(run.cpuModel.trim());
   }
   if (cpuModels.size < 2) throw new Error("Qualify the Boat image on at least two CPU models.");
   return candidate;
