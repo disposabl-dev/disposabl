@@ -17,3 +17,17 @@ desktopTest('show the attachment entry point in the Mac app', { platforms: ['mac
   if (process.env.PROOF_PHASE !== 'before') await expect(screen.getByRole('button', 'Attach a file')).toBeVisible();
   await app.screenshot('native-composer');
 });
+
+const macFixture = process.env.PROOF_MAC_FIXTURE_NAME;
+if (macFixture && process.env.PROOF_PHASE !== 'before') {
+  desktopTest('select and remove the fixture in the Mac open panel', { platforms: ['macos'] }, async ({ app, screen }) => {
+    await app.open();
+    await screen.getByRole('button', 'Attach a file').tap();
+    await screen.getByRole('treeitem', 'Downloads').tap();
+    await screen.getByText(macFixture).tap();
+    await expect(screen.getByTestId('attached-file-name')).toHaveText(macFixture);
+    await app.screenshot('macos-file-selected');
+    await screen.getByRole('button', 'Remove attachment').tap();
+    await expect(screen.getByTestId('attached-file-name')).not.toBeVisible();
+  });
+}
