@@ -52,6 +52,11 @@ Before writing product code:
 
 ## 4. Ship Cleanly (4-Step Deploy Proof)
 
+### GitHub Actions and TestFlight
+
+- Pull request deployments are disabled by default. Set the GitHub Actions repository variable `DISPOSABL_PREVIEW_BUILDS` to `true` to opt in. Deploy enabled targets from `main`.
+- Internal TestFlight requires a paid Apple Developer Program team connected in Disposabl, an App Store Connect app record for the bundle ID, the app's signing capabilities, and an internal tester group. Each new production iOS IPA is built with Xcode on macOS, signed with Apple Distribution and an App Store profile, and uploaded to the internal group. Verify that Apple processed the expected bundle ID, version, and build and that the group can test it. [Exact's iOS CI recipe](https://exact.expo.dev/reference/developer/run-an-app-from-a-terminal-on-macos#build-an-ios-app-on-a-ci-machine)
+
 Commit and push to `main`, then verify the full 4-step deploy chain succeeded for the exact pushed revision:
 
 1. `generate:platforms` (with `web` enabled so static hosting routes register)

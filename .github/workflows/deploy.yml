@@ -22,7 +22,7 @@ env:
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   deploy:
-    if: github.repository != 'disposabl-dev/create-disposabl-app'
+    if: github.repository != 'disposabl-dev/create-disposabl-app' && (github.event_name != 'pull_request' || vars.DISPOSABL_PREVIEW_BUILDS == 'true')
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write }
     outputs:
@@ -64,7 +64,7 @@ jobs:
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
             const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
-            const native = [...(production ? platform.mobile : []), ...platform.desktop];
+            const native = [...platform.mobile, ...platform.desktop];
             const plugins = [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
