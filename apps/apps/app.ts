@@ -4,6 +4,7 @@ import { billingSources } from './billing';
 import { installerSources } from './installer';
 import { createWorkspaceSources } from './workspace';
 import { languages } from './locales.generated';
+import { legalDocuments } from './legal-content';
 import { convex } from '@exact/convex';
 import { getFunctionName, makeFunctionReference } from 'convex/server';
 import { convexToJson, jsonToConvex } from 'convex/values';
@@ -67,6 +68,7 @@ const sources: Sources = {
   createKey: ([name, write]) => changeCredentials({ operation: 'create', name, write }),
   revokeConnection: ([id]) => changeCredentials({ operation: 'revoke', id }),
   locales: () => ({ choices: languages }),
+  legalDocument: ([key]) => legalDocuments[key as keyof typeof legalDocuments] ?? legalDocuments.privacy,
   live: () => client.live(),
   loadAppFeatures: ([rev]) => client.query(rev, getFeatures, {}, flags => {
     const topLevelWeb = exactHost() === 'web' && globalThis.exactPlatformWeb === true;

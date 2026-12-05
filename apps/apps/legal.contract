@@ -1,0 +1,58 @@
+shape LegalSection
+  title: string
+  paragraphs: string[]
+
+shape LegalDocument
+  title: string
+  description: string
+  sections: LegalSection[]
+  effective: string
+  contact: string
+
+component LegalPage
+  props
+    documentKey: string
+  resource document = legalDocument(documentKey) as shape LegalDocument else empty()
+  view
+    scroll flex=1 min-height=0 testId="public-legal"
+      column width="100%" max-width="46rem" margin-left="auto" margin-right="auto" padding="32px 24px 56px" box-sizing="border-box" gap=20
+        link href="/" testId="legal-home"
+          text t("app.name")
+        text document.title role="heading" aria-level=1 testId="legal-heading"
+        text document.description white-space="normal" overflow-wrap="break-word"
+        if document.effective != ""
+          text t("legal.effective", date=document.effective) testId="legal-effective"
+        for section in document.sections key=section.title
+          column gap=10
+            text section.title role="heading" aria-level=2 testId="legal-section"
+            for paragraph in section.paragraphs key=paragraph
+              text paragraph white-space="normal" overflow-wrap="break-word" testId="legal-paragraph"
+        if documentKey == "support" or documentKey == "privacy-request" or documentKey == "delete-account"
+          link href=`mailto:${document.contact}`
+            text document.contact
+        row flex-wrap="wrap" gap=16 aria-label=t("legal.links")
+          if documentKey != "privacy"
+            link href="/legal/privacy"
+              text t("legal.privacy")
+          if documentKey != "terms"
+            link href="/legal/terms-of-use"
+              text t("legal.terms")
+          if documentKey == "privacy"
+            link href="/legal/privacy-request"
+              text t("legal.requests")
+            link href="/legal/delete-account"
+              text t("legal.deletion")
+          if documentKey != "support"
+            link href="/support"
+              text t("legal.support")
+
+component LegalAgreement
+  view
+    column align-items="center" gap=4 testId="sign-in-legal"
+      text t("legal.agreement") text-align="center"
+      row flex-wrap="wrap" justify-content="center" gap=4
+        link href="/legal/privacy" target="_blank"
+          text t("legal.privacy")
+        text t("landing.and")
+        link href="/legal/terms-of-use" target="_blank"
+          text t("legal.terms")

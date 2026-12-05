@@ -1,4 +1,5 @@
 use ConvexLive from "@exact/convex"
+use LegalAgreement, LegalPage from "./legal.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
 use desktopHelperStatus, desktopHelperAction, DesktopHelperStatus, DesktopHelperActionResult from "@disposabl/desktop-ios-installer"
@@ -70,6 +71,13 @@ fn scopeLabel(scope: string): string = (
 routes nav
   home "/"
     guides "/guides"
+    downloads "/downloads"
+    privacy "/legal/privacy"
+    terms "/legal/terms"
+    termsOfUse "/legal/terms-of-use"
+    privacyRequest "/legal/privacy-request"
+    deleteAccount "/legal/delete-account"
+    support "/support"
     projects "/apps"
       project "/apps/:slug"
         projectChat "/apps/:slug/chat"
@@ -84,6 +92,9 @@ routes nav
 shape Surface
   platform: string
   visibilityState: string
+
+shape WallClock
+  epochAtZero: number
 
 shape Viewport
   width: number
@@ -299,15 +310,19 @@ component Apps
   state username = ""
   state password = ""
   state creating = false
+  state webAuthOpen = false
   derive authChanging = pending(changedSession) or pending(googleBrowser)
   derive authBusy = authChanging or pending(checkedSession)
   // An OTA starts a fresh data module. Wait for its socket before issuing a query.
   resource appFeatures = loadAppFeatures(live.rev) when live.status == "open" or live.status == "ready" as shape AppFeatures else empty()
   resource surface = exactPage() as shape Surface
   resource viewport = exactViewport() as shape Viewport
+  resource wallClock = exactTime() as shape WallClock
+  state workspaceSample = performanceNow()
   resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   resource activeBuilds = loadActiveBuilds(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape ActiveBuild[] else empty()
   derive route = top(nav)
+  derive webAuthDialog = surface.platform == "web" and not signedIn and (webAuthOpen or (route.name == "signin" and (authReady or authError != ""))) and (not appFeatures.ready or appFeatures.authentication)
   derive mobile = surface.platform == "ios" or surface.platform == "android"
   derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
   derive slug = (route.name == "projectChat" or (mobile and route.name == "project")) ? route.params.slug : ""
@@ -319,7 +334,7 @@ component Apps
   derive large = (surface.platform == "web" or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
   resource appDetail = loadAppDetail(live.rev, appSlug) when signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape AppDetail else empty()
   resource publicApp = loadPublicApp(live.rev, appSlug) when not signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape PublicApp else empty()
-  resource workspace = loadWorkspace(live.rev, slug, thread) when signedIn and hasThread and (live.status == "open" or live.status == "ready") as shape Workspace else empty()
+  resource workspace = loadWorkspace(live.rev, slug, thread, wallClock.epochAtZero + workspaceSample) when signedIn and hasThread and (live.status == "open" or live.status == "ready") as shape Workspace else empty()
   mutation sent as shape SentPrompt then afterSend
   mutation stopped as shape Ok
   mutation older as shape MessagePage then afterOlder
@@ -356,16 +371,24 @@ component Apps
   }
   task themeChanged key=theme
     change(applyTheme)
+  task showWebAuth when webAuthDialog
+    after(1, showWebSignIn)
+  task hideWebAuth when surface.platform == "web" and not webAuthDialog
+    after(1, hideWebSignIn)
   task submitWhenReady when signedIn and submitAfterSignIn and not pending(sent)
     after(1, resumePrompt)
   task enterApp when signedIn and linkApp
     after(1, enterLinkedApp)
   task clockTick when signedIn and hasThread and visible and (active != "" or releasesRunning)
     every(1000, advanceTick)
+  task workspaceClock key=live.rev
+    change(sampleWorkspaceTime)
   task resetTick key=workspace.loadedAt
     change(clearTick)
   action advanceTick
     tick = tick + 1
+  action sampleWorkspaceTime
+    workspaceSample = performanceNow()
   action clearTick
     tick = 0
   action changeTheme(value: string)
@@ -388,6 +411,7 @@ component Apps
     historyCursor = ""
     historyLoaded = false
     submitAfterSignIn = false
+    webAuthOpen = false
   action chooseApp(value: string)
     if value != "" and value != appSlug
       draft = ""
@@ -404,13 +428,37 @@ component Apps
     draft = ""
     follow(path("new"))
   action signIn
-    signInReturn = route.url
-    follow(path("signin"))
+    if surface.platform == "web"
+      signInReturn = route.name == "home" ? path("projects") : route.url
+      authError = authReady ? "" : authError
+      webAuthOpen = true
+    else
+      signInReturn = route.url
+      follow(path("signin"))
+  action showWebSignIn
+    showModal("web-auth-dialog")
+  action hideWebSignIn
+    close("web-auth-dialog")
+  action webSignInClosed
+    if not signedIn and (webAuthOpen or route.name == "signin")
+      webAuthOpen = false
+      submitAfterSignIn = false
+      password = ""
+      username = ""
+      creating = false
+      authError = authReady ? "" : authError
+      if pending(googleBrowser)
+        cancelGoogle()
+      if route.name == "signin"
+        nav = replace(nav, path("home"))
   action requestSignIn
     signInReturn = route.name == "home" ? path("new") : route.url
     signInSlug = slug
     signInThread = thread
-    nav = go(nav, path("signin"))
+    if surface.platform == "web"
+      webAuthOpen = true
+    else
+      nav = go(nav, path("signin"))
     menuOpen = false
     submitAfterSignIn = true
   action sendDraft
@@ -421,7 +469,8 @@ component Apps
         requestSignIn()
   action resumePrompt
     submitAfterSignIn = false
-    if route.name == "signin" and draft.trim() != ""
+    if (route.name == "signin" or webAuthOpen) and draft.trim() != ""
+      webAuthOpen = false
       nav = replace(nav, signInReturn)
       send sent = sendPrompt(signInSlug, signInThread, draft.trim(), selectedModel)
   action afterSend
@@ -452,7 +501,7 @@ component Apps
   action loadHistory
     if current(workspace) and cursor != "" and not pending(older)
       historyTarget = route.url
-      send older = loadOlder(slug, thread, cursor)
+      send older = loadOlder(slug, thread, cursor, wallClock.epochAtZero + performanceNow())
   action afterOlder
     match older
       case some(result)
@@ -496,6 +545,8 @@ component Apps
             account = result.name
             googleAvailable = result.google
             authError = ""
+            if result.signedIn and surface.platform == "web" and route.name == "signin"
+              nav = replace(nav, path("projects"))
           else if not authReady
             authError = result.error
         case none
@@ -511,7 +562,8 @@ component Apps
             googleAvailable = result.google
             username = ""
             creating = false
-            if result.signedIn and route.name == "signin" and not submitAfterSignIn
+            if result.signedIn and (route.name == "signin" or webAuthOpen) and not submitAfterSignIn
+              webAuthOpen = false
               nav = replace(nav, signInReturn == "" ? path("projects") : signInReturn)
             else if not result.signedIn
               nav = go(nav, path("home"))
@@ -575,7 +627,13 @@ component Apps
         column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background"
           padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
-          if e.id == route.id
+          if e.id == route.id and surface.platform == "web" and (e.name == "home" or e.name == "signin")
+            Landing(signedIn=signedIn, draft=draft, busy=busySending, error=(failed(sent) ? t("chat.sendError") : sendError), edit=editDraft, submit=sendDraft, signIn=signIn)
+          else if e.id == route.id and surface.platform == "web" and e.name == "downloads"
+            DownloadsPage(signedIn=signedIn, signIn=signIn)
+          else if e.id == route.id and surface.platform == "web" and (e.name == "privacy" or e.name == "terms" or e.name == "termsOfUse" or e.name == "privacyRequest" or e.name == "deleteAccount" or e.name == "support")
+            LegalPage(documentKey=(e.name == "termsOfUse" ? "terms" : e.name == "privacyRequest" ? "privacy-request" : e.name == "deleteAccount" ? "delete-account" : e.name))
+          else if e.id == route.id
             row flex=1 min-height=0
               if large or menuOpen
                 column class=Sidebar width=(large ? 224 : "100%") border-right=(large ? "1px solid -exact-separator" : "none") testId="sidebar"
@@ -851,6 +909,8 @@ component Apps
                                     text t("auth.google")
                               button press=toggleCreate disabled=authChanging testId="toggle-create"
                                 text (creating ? t("auth.backToSignIn") : t("auth.createTitle"))
+                              if surface.platform == "web"
+                                LegalAgreement()
                             else if authError == ""
                               text t("auth.checking") class=Muted
                             else
@@ -860,6 +920,46 @@ component Apps
                               text authErrorText(authError) color="-exact-system-red" role="alert" testId="auth-error"
                         else
                           text t("app.loading") class=Muted
+
+      if surface.platform == "web"
+        dialog id="web-auth-dialog" closedby="closerequest" close=webSignInClosed aria-label=(creating ? t("auth.createTitle") : t("auth.webTitle")) aria-labelledby="web-auth-title" testId="web-auth-dialog"
+          column testId="web-auth-content"
+            button appearance="none" commandfor="web-auth-dialog" command="close" aria-label=t("auth.close") testId="web-auth-close"
+              image "symbol:close" aria-hidden=true
+            image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
+            image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
+            text (creating ? t("auth.createTitle") : t("auth.webTitle")) id="web-auth-title" role="heading" aria-level=1
+            if submitAfterSignIn
+              text t("auth.continuePrompt") testId="web-auth-subtitle"
+            if authReady
+              if googleAvailable
+                if pending(googleBrowser)
+                  button press=cancelGoogle appearance="none" testId="web-auth-google"
+                    text t("auth.cancelGoogle")
+                else
+                  button press=submitGoogle disabled=authBusy appearance="none" testId="web-auth-google"
+                    image "/assets/landing/google-signin.png" aria-hidden=true
+                    text t("auth.googleContinue")
+                text t("auth.or") testId="web-auth-divider"
+              column testId="web-auth-fields"
+                text t("auth.username") testId="web-auth-field-label"
+                input id="web-auth-username" value=username input=editUsername autocomplete="username" placeholder=t("auth.username") aria-label=t("auth.username") testId="web-auth-username" disabled=authChanging autofocus=true
+                text t("auth.password") testId="web-auth-field-label"
+                input id="web-auth-password" type="password" value=password input=editPassword submit=submitPassword autocomplete=(creating ? "new-password" : "current-password") placeholder=t("auth.password") aria-label=t("auth.password") testId="web-auth-password" disabled=authChanging
+                if creating
+                  text t("auth.passwordHint") testId="web-auth-subtitle"
+              button press=submitPassword disabled=(authBusy or username.trim() == "" or password == "") appearance="none" testId="web-auth-submit"
+                text (creating ? t("auth.create") : t("auth.continue"))
+              button press=toggleCreate disabled=authChanging appearance="none" testId="web-auth-toggle"
+                text (creating ? t("auth.backToSignIn") : t("auth.createTitle"))
+            else if authError == ""
+              text t("auth.checking") testId="web-auth-subtitle"
+            else
+              button press=checkSession disabled=authBusy appearance="none" testId="web-auth-submit"
+                text t("app.tryAgain")
+            if authError != ""
+              text authErrorText(authError) role="alert" testId="web-auth-error"
+            LegalAgreement()
 
 component PublicAppView
   props
@@ -1214,6 +1314,162 @@ component AppDetailView
                 row gap=6 align-items="center"
                   image "/assets/convex.png" width="0.95rem" height="0.95rem"
                   text "Convex" font="-exact-footnote" font-weight=600
+
+component LandingHeader
+  props
+    signedIn: bool
+    downloads: bool
+    signIn: action
+  view
+    header testId="landing-header"
+      link href=path("home") testId="landing-brand"
+        image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="landing-brand-light"
+        image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
+        text t("app.name")
+      row testId="landing-nav"
+        if not downloads
+          link href=path("downloads") testId="landing-download"
+            image "symbol:download" aria-hidden=true
+            text t("landing.download")
+        if signedIn
+          link href=path("projects") testId="landing-account"
+            text t("nav.apps")
+        else
+          button appearance="none" press=signIn testId="sign-in"
+            text t("auth.signIn")
+
+component Landing
+  props
+    signedIn: bool
+    draft: string
+    busy: bool
+    error: string
+    edit: action
+    submit: action
+    signIn: action
+  action sendKey(key: string, event: KeyboardEvent)
+    if key == "Enter" and not event.shiftKey and not event.isComposing
+      preventDefault()
+      submit()
+  view
+    scroll flex=1 min-height=0 testId="public-landing"
+      LandingHeader(signedIn=signedIn, downloads=false, signIn=signIn)
+      column testId="landing-content"
+        text t("landing.title") role="heading" aria-level=1 testId="landing-title"
+        LandingPlatforms()
+        column testId="landing-composer"
+          textarea id="landing-prompt" value=draft input=edit key=sendKey rows=3 maxlength=32000
+            placeholder=t("landing.placeholder") aria-label=t("landing.placeholder") testId="composer"
+          column aria-hidden=true testId="landing-hints"
+            text t("landing.placeholder")
+            text t("landing.exampleApp")
+            text t("landing.exampleGame")
+            text t("landing.exampleAgent")
+          button press=submit appearance="none" disabled=(draft.trim() == "" or busy) aria-label=t("chat.send") testId="send-prompt"
+            image "/assets/landing/send.svg" aria-hidden=true
+        if error != ""
+          text error color="-exact-system-red" role="alert" testId="send-error"
+        StoreLinks()
+
+component StoreLinks
+  view
+    row testId="landing-stores"
+      link href="https://apps.apple.com/app/disposabl-build-apps-agents/id6805446871" testId="landing-apple-store"
+        image "/assets/landing/app-store.svg" alt=t("landing.appStore")
+      link href="https://play.google.com/store/apps/details?id=com.yastai.disposabl" testId="landing-google-play"
+        image "/assets/landing/google-play.png" alt=t("landing.googlePlay")
+
+component LandingPlatforms
+  view
+    row testId="landing-subtitle"
+      text t("landing.subtitlePrefix")
+      button appearance="none" aria-expanded=false aria-controls="landing-human-platforms" testId="landing-apps"
+        text t("landing.subtitleApps")
+      text t("landing.subtitleBetweenAppsGames")
+      button appearance="none" aria-expanded=false aria-controls="landing-game-platforms" testId="landing-games"
+        text t("landing.subtitleGames")
+      text t("landing.subtitleBetweenGamesAgents")
+      button appearance="none" aria-expanded=false aria-controls="landing-agent-platforms" testId="landing-agents"
+        text t("landing.subtitleAgents")
+      text t("landing.subtitleSuffix")
+      column id="landing-human-platforms" testId="landing-platform-panel" role="region" aria-label=t("landing.humanPlatforms")
+        row testId="landing-platform-row"
+          LandingPlatform(name=t("build.web"), icon="/assets/landing/web.svg")
+          LandingPlatform(name="iOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Android", icon="/assets/landing/android.svg")
+        row testId="landing-platform-row"
+          LandingPlatform(name="macOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Windows", icon="/assets/landing/windows.svg")
+          LandingPlatform(name="Linux", icon="/assets/landing/linux.svg")
+      column id="landing-game-platforms" testId="landing-platform-panel" role="region" aria-label=t("landing.humanPlatforms")
+        row testId="landing-platform-row"
+          LandingPlatform(name=t("build.web"), icon="/assets/landing/web.svg")
+          LandingPlatform(name="iOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Android", icon="/assets/landing/android.svg")
+        row testId="landing-platform-row"
+          LandingPlatform(name="macOS", icon="/assets/landing/apple.svg")
+          LandingPlatform(name="Windows", icon="/assets/landing/windows.svg")
+          LandingPlatform(name="Linux", icon="/assets/landing/linux.svg")
+      column id="landing-agent-platforms" testId="landing-platform-panel" role="region" aria-label=t("landing.agentPlatforms")
+        row testId="landing-platform-row"
+          LandingPlatform(name="API", icon="/assets/landing/api.svg")
+          LandingPlatform(name="MCP", icon="/assets/landing/mcp.svg")
+          LandingPlatform(name="CLI", icon="/assets/landing/cli.svg")
+        row testId="landing-plugin-row"
+          LandingPlatform(name=t("landing.claudePlugin"), icon="/assets/claude-plugin.png")
+          LandingPlatform(name=t("landing.codexPlugin"), icon="/assets/codex-plugin.png")
+
+component LandingPlatform
+  props
+    name: string
+    icon: string
+  view
+    row testId="landing-platform"
+      image icon aria-hidden=true
+      text name
+
+component DownloadsPage
+  props
+    signedIn: bool
+    signIn: action
+  view
+    scroll flex=1 min-height=0 testId="public-downloads"
+      LandingHeader(signedIn=signedIn, downloads=true, signIn=signIn)
+      column testId="downloads-content"
+        text t("landing.downloadTitle") role="heading" aria-level=1 testId="downloads-title"
+        row testId="downloads-groups"
+          column testId="downloads-desktop"
+            text t("landing.desktop") role="heading" aria-level=2
+            DesktopDownload(name="Mac", icon="/assets/landing/apple.svg", url="https://appdrop.app/api/drops/qiu6ermhsp/file")
+            DesktopDownload(name="Windows", icon="/assets/landing/windows.svg", url="")
+            DesktopDownload(name="Linux", icon="/assets/landing/linux.svg", url="")
+          column testId="downloads-mobile"
+            text t("landing.mobile") role="heading" aria-level=2
+            row testId="downloads-qr"
+              column testId="downloads-qr-card"
+                image "/assets/landing/app-store-qr.svg" alt=t("landing.iosQr")
+                text "iOS"
+              column testId="downloads-qr-card"
+                image "/assets/landing/google-play-qr.svg" alt=t("landing.androidQr")
+                text "Android"
+            StoreLinks()
+
+component DesktopDownload
+  props
+    name: string
+    icon: string
+    url: string
+  view
+    if url != ""
+      link href=url aria-label=t("landing.downloadFor", platform=name) testId="desktop-download"
+        image icon aria-hidden=true
+        text name
+        image "symbol:download" aria-hidden=true testId="desktop-download-icon"
+    else
+      row testId="desktop-download" aria-disabled=true
+        image icon aria-hidden=true
+        text name
+        text t("landing.downloadUnavailable") testId="desktop-download-status"
 
 component Composer
   props
