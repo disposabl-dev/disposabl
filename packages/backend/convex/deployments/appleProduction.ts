@@ -42,13 +42,19 @@ export const authorize = internalAction({
         claims.workflow_ref !== `${repo}/.github/workflows/production.yml@refs/heads/main` ||
         claims.job_workflow_ref !== worker) return reply({ message: "Untrusted Apple production workflow." }, 401);
 
-    const target = await ctx.runQuery(internal.deployments.internal.appleTarget, { repositoryId: repoId });
+    const target = await ctx.runQuery(internal.deployments.internal.appleTarget, {
+      repositoryId: repoId, buildNumber: Number(buildNumber),
+    });
     if (!target || `${target.githubOwner}/${target.githubRepoName}`.toLowerCase() !== repo.toLowerCase()) {
       return reply({ status: "unlinked" });
     }
     const prod = target.ios;
-    if (!prod || prod.status !== "done" || prod.mode !== "build" ||
-        prod.run?.id !== Number(deploymentRunId) || prod.buildNumber !== Number(buildNumber) || prod.packageId !== bundleId) {
+    const currentBuild = prod?.status === "done" && prod.mode === "build" && prod.run?.id === Number(deploymentRunId);
+    // A newer OTA report can preserve the native artifact while replacing its deploy run.
+    const reserved = target.reserved;
+    const commit = currentBuild ? prod.commitSha :
+      reserved?.version === version && reserved.assetDigest === assetDigest ? reserved.commitSha : undefined;
+    if (!commit || prod?.buildNumber !== Number(buildNumber) || prod.packageId !== bundleId) {
       return reply({ message: "The iOS binary does not match this app’s latest native deployment." }, 409);
     }
 
@@ -63,7 +69,7 @@ export const authorize = internalAction({
       ]);
       const expected = `https://github.com/${repo}/releases/download/exact-ios-v${version}-b${buildNumber}/app.ipa`;
       if (run.id !== Number(deploymentRunId) || run.path !== ".github/workflows/deploy.yml" ||
-          run.head_repository.id !== repoId || run.head_sha !== prod.commitSha || run.head_branch !== "main" ||
+          run.head_repository.id !== repoId || run.head_sha !== commit || run.head_branch !== "main" ||
           run.event !== "push" || run.conclusion !== "success" || run.name !== "Deploy app" ||
           asset.id !== Number(releaseAssetId) || asset.digest !== assetDigest || asset.name !== "app.ipa" ||
           asset.state !== "uploaded" || asset.browser_download_url !== expected || prod.artifactUrl !== expected) {

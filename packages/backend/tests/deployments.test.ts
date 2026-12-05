@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { createDeployKeys, deleteProject } from "../convex/apps/actions/convex";
 import { deleteRepository } from "../convex/apps/actions/github";
+import { prepareAppleStoreApp } from "../convex/connections/apple/appleApi";
 import { acceptsRelease, deploymentIdentity, parseReport } from "../convex/deployments/validation";
 
 const ref = "refs/heads/main";
@@ -141,4 +142,32 @@ test("deleteProject and deleteRepository delete owned resources and ignore 404s"
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("TestFlight uses the exact iOS-capable bundle ID from Apple's prefix matches", async () => {
+  const bundle = "dev.example.mobile";
+  const responses = {
+    "/v1/apps": [{ id: "app", attributes: { bundleId: bundle } }],
+    "/v1/apps/app/betaGroups": [{ id: "internal", attributes: { isInternalGroup: true } }],
+    "/v1/bundleIds": [
+      { id: "extension", attributes: { identifier: `${bundle}.widget`, platform: "UNIVERSAL" } },
+      { id: "mac", attributes: { identifier: bundle, platform: "MAC_OS" } },
+      { id: "mobile", attributes: { identifier: bundle, platform: "UNIVERSAL" } },
+    ],
+    "/v1/bundleIds/mobile/profiles": [],
+  };
+  let assignedBundle: string | undefined;
+  const prepared = await prepareAppleStoreApp(async <T>(route: string, body?: object): Promise<T> => {
+    const { pathname } = new URL(route, "https://api.appstoreconnect.apple.com");
+    if (pathname === "/v1/profiles" && body) {
+      assignedBundle = (body as { data: { relationships: { bundleId: { data: { id: string } } } } })
+        .data.relationships.bundleId.data.id;
+      return { data: { attributes: { profileContent: "profile-content" } } } as T;
+    }
+    if (!(pathname in responses)) throw new Error(`Unexpected Apple endpoint ${pathname}`);
+    return { data: responses[pathname as keyof typeof responses] } as T;
+  }, bundle, "distribution-identity");
+
+  expect(assignedBundle).toBe("mobile");
+  expect(prepared).toEqual({ profile: "profile-content", internalGroupId: "internal" });
 });
