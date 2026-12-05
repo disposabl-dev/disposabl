@@ -20,3 +20,5 @@ jobs:
     uses: disposabl-dev/create-disposabl-app/.github/workflows/production-apple.yml@main
     with:
       deploy_run_id: ${{ github.event.workflow_run.id || inputs.deploy_run_id }}
+      # Match the existing Disposabl iOS store release declaration.
+      uses_non_exempt_encryption: 'false'
