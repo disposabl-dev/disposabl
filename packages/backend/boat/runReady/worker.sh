@@ -26,17 +26,21 @@ if [[ ${1:-} == alive ]]; then
   exit
 fi
 
-if [[ ${1:-} == status ]]; then
-  test -f "$state/ready"
-  systemctl --user is-active --quiet "$unit"
-  test -s "$state/session/ios/ready"
-  sdk="$state/image/android"
+devices_healthy() {
+  systemctl --user is-active --quiet "$unit" || return
+  test -s "$state/session/ios/ready" || return
+  local sdk="$state/image/android"
+  local adb="$sdk/sdk/platform-tools/adb"
   export LD_LIBRARY_PATH="$sdk/lib"
-  adb="$sdk/sdk/platform-tools/adb"
-  test "$(timeout 3 "$adb" -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" = 1
-  timeout 3 "$adb" -s emulator-5558 shell cmd package path android | grep -q '^package:'
+  test "$(timeout 3 "$adb" -s emulator-5558 shell getprop sys.boot_completed | tr -d '\r')" = 1 || return
+  timeout 3 "$adb" -s emulator-5558 shell cmd package path android | grep '^package:' >/dev/null || return
   DISPOSABL_CHECKPOINT_STATE="$state/session/ios" timeout 5 /bin/bash "$state/image/ios/restore.sh" \
     guest exec /usr/local/bin/disposabl-duo iphone-duo ready
+}
+
+if [[ ${1:-} == status ]]; then
+  test -s "$state/ready"
+  devices_healthy
   exit
 fi
 
@@ -79,8 +83,10 @@ date +IMAGE_MOUNTED=%s.%N
 systemd-run --user --unit="$unit" --collect --quiet --property=KillMode=control-group -- \
   /bin/bash "$state/image/launch-devices.sh" "$state/session" 8>&-
 deadline=$((SECONDS + 100))
-until [[ -s "$state/session/ios/ready" ]] && android_home; do
+until android_home && devices_healthy; do
   (( SECONDS < deadline )) && systemctl --user is-active --quiet "$unit" || exit 1
   sleep 0.5
 done
-date +DEVICES_READY=%s.%N | tee "$state/ready"
+date +DEVICES_READY=%s.%N > "$state/ready.pending"
+mv "$state/ready.pending" "$state/ready"
+cat "$state/ready"
