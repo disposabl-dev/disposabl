@@ -22,7 +22,7 @@ env:
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   deploy:
-    if: github.repository != 'disposabl-dev/create-disposabl-app'
+    if: github.repository != 'disposabl-dev/create-disposabl-app' && (github.event_name != 'pull_request' || vars.DISPOSABL_PREVIEW_BUILDS == 'true')
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write }
     outputs:
