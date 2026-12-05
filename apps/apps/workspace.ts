@@ -2,6 +2,7 @@ import type { ConvexClient } from '@exact/convex';
 import { makeFunctionReference } from 'convex/server';
 import type { Result, Sources } from './app.contract.d.ts';
 import { callPlatform } from './auth';
+import { loadAppList, type LibraryApp } from './app-list';
 
 type PlatformResult = {
   status: string;
@@ -59,7 +60,7 @@ type PublicAppPayload = {
   playStoreUrl: string;
 };
 
-const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<App>>('apps/index:list');
+const listAppsRef = makeFunctionReference<'query', { paginationOpts: { cursor: string | null; numItems: number } }, Page<LibraryApp>>('apps/index:list');
 const listActiveBuildsRef = makeFunctionReference<'query', Record<string, never>, ActiveBuild[]>('agent/index:listActiveBuilds');
 const getAppRef = makeFunctionReference<'query', { appSlug: string }, App | null>('apps/index:get');
 const getPublicAppRef = makeFunctionReference<'query', { appSlug: string }, PublicAppPayload>('apps/index:getPublic');
@@ -105,10 +106,6 @@ function messages(result: MessagePage, now: number): Result<'loadOlder'> {
         return body || activeReply ? [{ id: message.id, mine: message.role === 'user', body, working: activeReply, elapsed }] : [];
       }),
   };
-}
-
-function shapeApps(result: Page<App>): Result<'loadApps'> {
-  return result.page.map(app => ({ slug: app.appSlug, name: app.appName }));
 }
 
 function shapeBuilds(app: App | null) {
@@ -215,8 +212,8 @@ function shapeWorkspace(payload: WorkspacePayload, now: number): Result<'loadWor
 
 export function createWorkspaceSources(client: ConvexClient) {
   return {
-    loadApps([rev]) {
-      return client.query(rev, listAppsRef, { paginationOpts: paginationOpts(null, 100) }, shapeApps);
+    loadApps([rev, order]) {
+      return loadAppList(cursor => client.query(rev, listAppsRef, { paginationOpts: paginationOpts(cursor, 100) }), order);
     },
     loadActiveBuilds([rev]) {
       return client.query(rev, listActiveBuildsRef, {}, builds => builds);

@@ -71,8 +71,27 @@
       "type": "image/png",
       "sizes": "1024x1024",
       "purpose": "any"
+    },
+    {
+      "src": "assets/disposabl-light.svg",
+      "type": "image/svg+xml",
+      "sizes": "any"
     }
   ],
+  "color_scheme_dark": {
+    "icons": [
+      {
+        "src": "assets/icon-dark.png",
+        "type": "image/png",
+        "sizes": "1024x1024"
+      },
+      {
+        "src": "assets/disposabl-dark.svg",
+        "type": "image/svg+xml",
+        "sizes": "any"
+      }
+    ]
+  },
   "before_build": [
     "bun",
     "scripts/locales.mjs"
