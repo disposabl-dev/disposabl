@@ -72,9 +72,5 @@
       "sizes": "1024x1024",
       "purpose": "any"
     }
-  ],
-  "before_build": [
-    "bun",
-    "scripts/locales.mjs"
   ]
 }

@@ -2,17 +2,6 @@ use ConvexLive from "@exact/convex"
 use LegalAgreement, LegalPage from "./legal.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
-use desktopHelperStatus, desktopHelperAction, DesktopHelperStatus, DesktopHelperActionResult from "@disposabl/desktop-ios-installer"
-
-shape Language
-  resolvedLocale: string
-
-shape LanguageChoice
-  tag: string
-  label: string
-
-shape Languages
-  choices: LanguageChoice[]
 
 shape Ok
   ok: bool
@@ -26,76 +15,11 @@ shape AuthReply
 shape ActionReply
   error: string
 
-shape Billing
-  mode: string
-  web: bool
-  monthlyActive: bool
-  planId: option<string>
-  managedOnWeb: bool
-  credits: option<number>
-  monthlyAmount: number
-  monthlyCredits: number
-  topupAmount: number
-  topupCredits: number
-
-shape Checkout
-  url: string
-
-shape AppFeatures
-  ready: bool
-  authentication: bool
-  payments: bool
-  credentials: bool
-  consent: bool
-
 shape Consent
   client: string
   destination: string
   userCode: string
   scopes: string[]
-shape Connection
-  id: string
-  name: string
-  scopes: string[]
-
-shape Credentials
-  connections: Connection[]
-
-shape CredentialReply
-  key: string
-
-fn scopeLabel(scope: string): string = (
-  scope == "read" ? t("mcp.read") : scope == "write" ? t("mcp.write") : scope
-)
-
-routes nav
-  home "/"
-    guides "/guides"
-    downloads "/downloads"
-    privacy "/legal/privacy"
-    terms "/legal/terms"
-    termsOfUse "/legal/terms-of-use"
-    privacyRequest "/legal/privacy-request"
-    deleteAccount "/legal/delete-account"
-    support "/support"
-    projects "/apps"
-      project "/apps/:slug"
-        projectChat "/apps/:slug/chat"
-    new "/new"
-    build "/build/:thread"
-    signin "/sign-in"
-    providers "/connections"
-    pricing "/dashboard/billing"
-  consent "/consent"
-  credentials "/dashboard/api-keys"
-
-shape Surface
-  platform: string
-  visibilityState: string
-
-shape WallClock
-  epochAtZero: number
-  utcOffset: number
 
 shape Viewport
   width: number
@@ -108,120 +32,38 @@ shape AppChoice
   platforms: string[]
   updated: number
 
-shape ActiveBuild
-  threadId: string
-  label: string
-
-shape ChatMessage
-  id: string
-  body: string
-  mine: bool
-  working: bool
-  elapsed: number
-
-shape MessagePage
-  cursor: string
-  messages: ChatMessage[]
-
-shape Build
-  platform: string
-  status: string
-  mode: string
-  url: string
-  artifactUrl: string
-  buildNumber: number
-  packageId: string
-
-shape AppDetail
-  found: bool
-  slug: string
-  name: string
-  builds: Build[]
-  githubUrl: string
-  convexUrl: string
-  androidUrl: string
-  androidArtifactUrl: string
-  androidPackageId: string
-  androidBuildNumber: number
-  androidStatus: string
-  iosUrl: string
-  iosArtifactUrl: string
-  iosPackageId: string
-  iosBuildNumber: number
-  iosStatus: string
-  webUrl: string
-
-shape PublicApp
-  found: bool
-  slug: string
-  name: string
-  webUrl: string
-  appStoreUrl: string
-  playStoreUrl: string
-
-shape DownloadLink
-  url: string
-  buildNumber: number
-  error: string
-
-shape ConnectedDevice
-  udid: string
-  name: string
-  transport: string
-
-shape DesktopIosInstaller
-  supported: bool
-  scanning: bool
-  devices: ConnectedDevice[]
-  selectedUdid: string
-  selectedName: string
-  selectedTransport: string
-  signing: string
-  signingAvailable: bool
-  appleSignedIn: bool
-  downloadPercent: number
-  installPercent: number
-  installed: bool
-  installedBuild: number
-  updateAvailable: bool
-  activeSlug: string
-  error: string
-
-shape SigningService
-  metadataUrl: string
-  sandboxId: string
-  error: string
-
-shape Workspace
-  slug: string
-  name: string
-  messages: ChatMessage[]
-  cursor: string
-  active: string
-  phase: string
-  activity: string
-  builds: Build[]
-  preview: string
-  previewStatus: string
-  activeElapsed: number
-  buildElapsed: number
-  builtSeconds: number
-  loadedAt: number
-  githubUrl: string
-  convexUrl: string
-
 shape SentPrompt
   thread: string
   error: string
 
-shape Providers
-  github: bool
-  githubOwner: string
-  convex: bool
+shape AppFeatures
+  ready: bool
+  authentication: bool
+  consent: bool
 
-shape ConnectionLink
-  url: string
-  provider: string
+shape Surface
+  platform: string
+
+shape WallClock
+  utcOffset: number
+
+fn scopeLabel(scope: string): string = (
+  scope == "read" ? t("mcp.read") : scope == "write" ? t("mcp.write") : scope
+)
+
+routes nav
+  home "/"
+    downloads "/downloads"
+    projects "/apps"
+    new "/new"
+    signin "/sign-in"
+    privacy "/legal/privacy"
+    terms "/legal/terms"
+    termsOfUse "/legal/terms-of-use"
+    privacyRequest "/legal/privacy-request"
+    deleteAccount "/legal/delete-account"
+    support "/support"
+  consent "/consent"
 
 style Sidebar
   background-color="-exact-secondary-background"
@@ -245,9 +87,6 @@ style LibraryPlatformButton
   :active
     background-color="transparent"
 
-style NavigationButton
-  appearance="none" padding="8px 10px" border-radius=10 min-height=40 box-sizing="border-box"
-
 fn platformLabel(platform: string): string = (
   platform == "android" ? "Android" : platform == "ios" ? "iOS" : platform == "macos" ? "macOS" :
   platform == "linux" ? "Linux" : platform == "windows" ? "Windows" :
@@ -264,28 +103,6 @@ fn platformIcon(platform: string): string = (
   platform == "claude-plugin" ? "assets/claude-plugin.png" : platform == "codex-plugin" ? "assets/chatgpt-mark.svg" : "symbol:open-app"
 )
 
-fn buildLabel(status: string, mode: string): string = (
-  status == "done" ? t("build.ready") :
-  status == "error" ? t("build.failed") :
-  status == "building" or status == "updating" or status == "pending" ? t("build.building") : t("build.queued")
-)
-
-fn formatDuration(seconds: number): string = (
-  seconds < 60 ? `${seconds}s` : `${floor(seconds / 60)}m ${seconds % 60 < 10 ? "0" : ""}${seconds % 60}s`
-)
-
-fn phaseLabel(phase: string): string = (
-  phase == "github" ? t("sandbox.github") : phase == "convex" ? t("sandbox.convex") :
-  phase == "restoring" ? t("sandbox.restoring") : phase == "preparing" ? t("sandbox.preparing") :
-  phase == "working" ? t("sandbox.working") : phase == "stopping" ? t("sandbox.stopping") : t("sandbox.starting")
-)
-
-style LanguagePanel
-  padding=12 gap=4 border-radius=14
-  background-color="-exact-secondary-background"
-
-// Exact checks literal t() keys at compile time. Map the codes from auth.ts
-// here so new errors get a localized message and unknown codes fall back safely.
 fn authErrorText(code: string): string = (
   code == "session-check" ? t("auth.error.sessionCheck") :
   code == "session-update" ? t("auth.error.sessionUpdate") :
@@ -306,17 +123,16 @@ fn authErrorText(code: string): string = (
 )
 
 component Apps
-  resource language = exactTime() as shape Language
-  resource localeList = locales() as shape Languages
-  derive languages = localeList.choices
-  derive languageName = match first(languages.filter(choice => choice.tag == language.resolvedLocale)) {
-    case some(choice) => choice.label,
-    case none => language.resolvedLocale
-  }
   resource live = live() as shape ConvexLive else empty(status="connecting")
+  resource appFeatures = loadAppFeatures(live.rev) when live.status == "open" or live.status == "ready" as shape AppFeatures else empty()
+  resource surface = exactPage() as shape Surface
+  resource viewport = exactViewport() as shape Viewport
+  resource wallClock = exactTime() as shape WallClock
+  resource apps = loadApps(live.rev, appSort) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   mutation checkedSession as shape AuthReply then sessionChecked
   mutation changedSession as shape AuthReply then sessionChanged
   mutation googleBrowser as shape ActionReply then googleBrowserFinished
+  mutation sent as shape SentPrompt then afterSend
   state authReady = false
   state authAttempted = false
   state signedIn = false
@@ -327,72 +143,31 @@ component Apps
   state password = ""
   state creating = false
   state webAuthOpen = false
-  derive authChanging = pending(changedSession) or pending(googleBrowser)
-  derive authBusy = authChanging or pending(checkedSession)
-  // An OTA starts a fresh data module. Wait for its socket before issuing a query.
-  resource appFeatures = loadAppFeatures(live.rev) when live.status == "open" or live.status == "ready" as shape AppFeatures else empty()
-  resource surface = exactPage() as shape Surface
-  resource viewport = exactViewport() as shape Viewport
-  resource wallClock = exactTime() as shape WallClock
-  state workspaceSample = performanceNow()
+  state signInReturn = ""
+  state submitAfterSignIn = false
+  state draft = ""
+  state selectedModel = "codex" persist
   state appSort = "updated" persist
   state appSearch = ""
   state appFilters: string[] = []
   state appPage = 0
   state platformDialogTitle = ""
   state platformDialogTargets: string[] = []
-  derive platformPanelOpen = surface.platform == "android" and platformDialogTargets.length > 0
-  resource apps = loadApps(live.rev, appSort) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
-  resource activeBuilds = loadActiveBuilds(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape ActiveBuild[] else empty()
+  state menuOpen = false
+  state theme = "system" persist
   derive route = top(nav)
-  derive webAuthDialog = surface.platform == "web" and not signedIn and (webAuthOpen or (route.name == "signin" and (authReady or authError != ""))) and (not appFeatures.ready or appFeatures.authentication)
+  derive web = surface.platform == "web"
+  derive large = (web or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
+  derive authChanging = pending(changedSession) or pending(googleBrowser)
+  derive authBusy = authChanging or pending(checkedSession)
+  derive webAuthDialog = web and not signedIn and (webAuthOpen or (route.name == "signin" and (authReady or authError != ""))) and (not appFeatures.ready or appFeatures.authentication)
+  derive platformPanelOpen = surface.platform == "android" and platformDialogTargets.length > 0
   derive libraryTargets = ["web", "ios", "android", "macos", "windows", "linux", "api", "mcp", "cli", "sdk", "claude-plugin", "codex-plugin"]
   derive libraryApps = apps.filter(app => (app.name.toLowerCase().includes(appSearch.trim().toLowerCase()) or app.slug.includes(appSearch.trim().toLowerCase())) and (appFilters.length == 0 or app.platforms.filter(platform => appFilters.includes(platform)).length > 0))
   derive lastAppPage = max(0, ceil(libraryApps.length / 25) - 1)
   derive currentAppPage = min(appPage, lastAppPage)
   derive shownApps = libraryApps.slice(currentAppPage * 25, (currentAppPage + 1) * 25)
-  derive mobile = surface.platform == "ios" or surface.platform == "android"
-  derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
-  derive slug = (route.name == "projectChat" or (mobile and route.name == "project")) ? route.params.slug : ""
-  derive thread = route.name == "build" ? route.params.thread : ""
-  derive hasThread = slug != "" or thread != ""
-  derive onChat = route.name == "new" or hasThread
-  derive onDetail = not mobile and route.name == "project"
-  derive visible = surface.visibilityState != "hidden"
-  derive large = (surface.platform == "web" or surface.platform == "macos" or surface.platform == "linux" or surface.platform == "windows") and viewport.width >= 740
-  resource appDetail = loadAppDetail(live.rev, appSlug) when signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape AppDetail else empty()
-  resource publicApp = loadPublicApp(live.rev, appSlug) when not signedIn and onDetail and appSlug != "" and (live.status == "open" or live.status == "ready") as shape PublicApp else empty()
-  resource workspace = loadWorkspace(live.rev, slug, thread, wallClock.epochAtZero + workspaceSample) when signedIn and hasThread and (live.status == "open" or live.status == "ready") as shape Workspace else empty()
-  mutation sent as shape SentPrompt then afterSend
-  mutation stopped as shape Ok
-  mutation older as shape MessagePage then afterOlder
-  state olderMessages: ChatMessage[] = []
-  state historyCursor = ""
-  state historyTarget = ""
-  state historyLoaded = false
-  state draft = ""
-  state selectedModel = "codex" persist
-  state pendingBuild = "" persist
-  state returnToChat = ""
-  state submitAfterSignIn = false
-  state signInReturn = ""
-  state signInSlug = ""
-  state signInThread = ""
-  state menuOpen = false
-  state previewOpen = true
-  state theme = "system" persist
-  state tick = 0
-  derive active = current(workspace) ? workspace.active : ""
-  derive busySending = pending(sent) or (not hasThread and active != "")
-  derive linkApp = thread != "" and current(workspace) and workspace.slug != ""
-  derive linksReady = current(workspace) and workspace.builds.filter(build => build.url != "").length > 0
-  derive buildsRunning = current(workspace) and workspace.builds.filter(build => build.status == "building" or build.status == "pending").length > 0
-  derive updatesRunning = current(workspace) and workspace.builds.filter(build => build.status == "updating").length > 0
-  derive releasesRunning = buildsRunning or updatesRunning
-  derive showPreview = large and previewOpen and current(workspace) and workspace.preview != ""
-  derive cursor = historyLoaded ? historyCursor : workspace.cursor
-  derive latestMessageIds = workspace.messages.map(message => message.id)
-  derive transcript = olderMessages.filter(message => not latestMessageIds.includes(message.id)).concat(workspace.messages)
+  derive busySending = pending(sent)
   derive sendError = match sent {
     case some(result) => result.error == "busy" ? t("chat.sendBusy") : result.error == "send" ? t("chat.sendError") : "",
     case none => "",
@@ -401,32 +176,16 @@ component Apps
     change(applyTheme)
   task showWebAuth when webAuthDialog
     after(1, showWebSignIn)
-  task hideWebAuth when surface.platform == "web" and not webAuthDialog
+  task hideWebAuth when web and not webAuthDialog
     after(1, hideWebSignIn)
   task submitWhenReady when signedIn and submitAfterSignIn and not pending(sent)
     after(1, resumePrompt)
-  task enterApp when signedIn and linkApp
-    after(1, enterLinkedApp)
-  task clockTick when signedIn and hasThread and visible and (active != "" or releasesRunning)
-    every(1000, advanceTick)
-  task workspaceClock key=live.rev
-    change(sampleWorkspaceTime)
-  task resetTick key=workspace.loadedAt
-    change(clearTick)
-  action advanceTick
-    tick = tick + 1
-  action sampleWorkspaceTime
-    workspaceSample = performanceNow()
-  action clearTick
-    tick = 0
   action changeTheme(value: string)
     theme = value
   action applyTheme
     setScheme(theme)
   action toggleMenu
     menuOpen = not menuOpen
-  action togglePreview
-    previewOpen = not previewOpen
   action editDraft(value: string)
     draft = value
   action chooseModel(value: string)
@@ -435,33 +194,18 @@ component Apps
   action follow(url: string)
     nav = go(nav, url)
     menuOpen = false
-    olderMessages = []
-    historyCursor = ""
-    historyLoaded = false
+    platformDialogTargets = []
     submitAfterSignIn = false
     webAuthOpen = false
-  action chooseApp(value: string)
-    if value != "" and value != appSlug
-      draft = ""
-      follow(mobile ? path("projectChat", value) : path("project", value))
-  action chooseBuild(value: string)
-    if value != "" and value != thread
-      draft = ""
-      follow(path("build", value))
-  action viewProviders
-    if hasThread
-      returnToChat = route.url
-    follow(path("providers"))
   action newApp
     draft = ""
     follow(path("new"))
   action signIn
-    if surface.platform == "web"
-      signInReturn = route.name == "home" ? path("projects") : route.url
+    signInReturn = (route.name == "home" or route.name == "signin") ? path("projects") : route.url
+    if web
       authError = authReady ? "" : authError
       webAuthOpen = true
     else
-      signInReturn = route.url
       follow(path("signin"))
   action showWebSignIn
     showModal("web-auth-dialog")
@@ -480,10 +224,8 @@ component Apps
       if route.name == "signin"
         nav = replace(nav, path("home"))
   action requestSignIn
-    signInReturn = route.name == "home" ? path("new") : route.url
-    signInSlug = slug
-    signInThread = thread
-    if surface.platform == "web"
+    signInReturn = path("new")
+    if web
       webAuthOpen = true
     else
       nav = go(nav, path("signin"))
@@ -492,7 +234,7 @@ component Apps
   action sendDraft
     if draft.trim() != "" and draft.length <= 32000 and not busySending
       if signedIn
-        send sent = sendPrompt(slug, thread, draft.trim(), selectedModel)
+        send sent = sendPrompt(draft.trim(), selectedModel)
       else
         requestSignIn()
   action resumePrompt
@@ -500,7 +242,7 @@ component Apps
     if (route.name == "signin" or webAuthOpen) and draft.trim() != ""
       webAuthOpen = false
       nav = replace(nav, signInReturn)
-      send sent = sendPrompt(signInSlug, signInThread, draft.trim(), selectedModel)
+      send sent = sendPrompt(draft.trim(), selectedModel)
   action afterSend
     match sent
       case some(result)
@@ -509,14 +251,9 @@ component Apps
           requestSignIn()
         else if result.thread != "" and signedIn
           draft = ""
-          if not hasThread
-            pendingBuild = result.thread
-            nav = go(nav, path("build", result.thread))
+          nav = replace(nav, path("projects"))
+          refresh apps
       case none
-  action enterLinkedApp
-    nav = replace(nav, path("projectChat", workspace.slug))
-    if pendingBuild == thread
-      pendingBuild = ""
   action searchApps(value: string)
     appSearch = value
     appPage = 0
@@ -549,24 +286,6 @@ component Apps
   action refreshApps
     if not pending(apps)
       refresh apps
-  action refreshWorkspace
-    if not pending(workspace)
-      refresh workspace
-  action stop
-    if active != "" and not pending(stopped)
-      send stopped = stopPrompt(slug, thread, active)
-  action loadHistory
-    if current(workspace) and cursor != "" and not pending(older)
-      historyTarget = route.url
-      send older = loadOlder(slug, thread, cursor, wallClock.epochAtZero + performanceNow())
-  action afterOlder
-    match older
-      case some(result)
-        if signedIn and route.url == historyTarget
-          olderMessages = result.messages.concat(olderMessages)
-          historyCursor = result.cursor
-          historyLoaded = true
-      case none
   state waited = 0
   state wait = 1
   task restore when appFeatures.authentication and not authAttempted
@@ -581,8 +300,6 @@ component Apps
     every(1000, retry)
   task recovered when live.status == "ready" and wait > 1
     after(1000, resetWait)
-  action chooseLanguage(locale: string)
-    setLocale(locale)
   action checkSession
     if appFeatures.authentication and not authBusy
       authAttempted = true
@@ -625,8 +342,7 @@ component Apps
             else if not result.signedIn
               nav = go(nav, path("home"))
               draft = ""
-              pendingBuild = ""
-              returnToChat = ""
+              platformDialogTargets = []
               submitAfterSignIn = false
               menuOpen = false
         case none
@@ -676,217 +392,67 @@ component Apps
   action resetWait
     wait = 1
     waited = 0
-  action checkForUpdates
-    deliveryCheck()
   view
-    main testId="root" navigationKey=`${top(nav).id}` navigationBack=(platformPanelOpen and route.name == "projects" ? "app-platform-dismiss" : "") navigate=follow interactive-widget="resizes-content" width="100%" height="100%"
+    main testId="root" navigationKey=`${top(nav).id}` navigationBack=(platformPanelOpen and route.name == "projects" ? "app-platform-dismiss" : menuOpen and not large ? "app-menu-close" : "") navigate=follow interactive-widget="resizes-content" width="100%" height="100%"
       for e in stack(nav) key=e.id
         column navigationKey=`${e.id}` navigationBar="none" position="absolute" inset=0 display="flex" flex-direction="column" background-color="-exact-background"
           padding-top="var(--exact-safe-area-inset-top)" padding-bottom="var(--exact-safe-area-inset-bottom)"
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
-          if e.id == route.id and surface.platform == "web" and (e.name == "home" or e.name == "signin")
-            Landing(signedIn=signedIn, draft=draft, busy=busySending, error=(failed(sent) ? t("chat.sendError") : sendError), edit=editDraft, submit=sendDraft, signIn=signIn)
-          else if e.id == route.id and surface.platform == "web" and e.name == "downloads"
-            DownloadsPage(signedIn=signedIn, signIn=signIn)
-          else if e.id == route.id and surface.platform == "web" and (e.name == "privacy" or e.name == "terms" or e.name == "termsOfUse" or e.name == "privacyRequest" or e.name == "deleteAccount" or e.name == "support")
-            LegalPage(documentKey=(e.name == "termsOfUse" ? "terms" : e.name == "privacyRequest" ? "privacy-request" : e.name == "deleteAccount" ? "delete-account" : e.name))
-          else if e.id == route.id
-            row flex=1 min-height=0 inert=(e.name == "projects" and platformPanelOpen)
-              if large or menuOpen
-                column class=Sidebar width=(large ? 224 : "100%") border-right=(large ? "1px solid -exact-separator" : "none") testId="sidebar"
-                  row gap=10 align-items="center" min-height=48 margin-bottom=12
-                    link href=path("home") flex=1 color="-exact-label"
-                      row gap=9 align-items="center"
-                        column width="1.875rem" height="1.875rem" border-radius=9 background-color="AccentColor" align-items="center" justify-content="center"
-                          text "D" font-weight=800 color="AccentColorText"
-                        text t("app.name") font="-exact-title3" font-weight=700
+          if e.id == route.id
+            if web and (e.name == "home" or e.name == "signin")
+              Landing(signedIn=signedIn, draft=draft, busy=busySending, error=(failed(sent) ? t("chat.sendError") : sendError), edit=editDraft, submit=sendDraft, signIn=signIn)
+            else if e.name == "downloads"
+              DownloadsPage(signedIn=signedIn, signIn=signIn)
+            else if e.name == "privacy" or e.name == "terms" or e.name == "termsOfUse" or e.name == "privacyRequest" or e.name == "deleteAccount" or e.name == "support"
+              LegalPage(documentKey=(e.name == "termsOfUse" ? "terms" : e.name == "privacyRequest" ? "privacy-request" : e.name == "deleteAccount" ? "delete-account" : e.name))
+            else
+              row flex=1 min-height=0 inert=(e.name == "projects" and platformPanelOpen)
+                if (large and signedIn) or menuOpen
+                  column class=Sidebar width=(large ? 224 : "100%") border-right=(large ? "1px solid -exact-separator" : "none") testId="sidebar"
                     if not large
-                      button press=toggleMenu aria-label=t("nav.close") buttonStyle="bordered"
+                      button id="app-menu-close" press=toggleMenu aria-label=t("nav.close") buttonStyle="bordered"
                         image "symbol:close"
-                  button press=newApp buttonStyle="filled" testId="new-app"
-                    image "symbol:add"
-                    text t("nav.new")
-                  button class=NavigationButton press=follow(path("home")) background-color=(e.name == "home" ? "-exact-fill" : "transparent") testId="home-nav"
-                    row width="100%" gap=9 align-items="center"
-                      image "symbol:home" width="1rem" height="1rem" aria-hidden=true
-                      text t("nav.home")
-                  button class=NavigationButton press=follow(path("guides")) background-color=(e.name == "guides" ? "-exact-fill" : "transparent") testId="guides-nav"
-                    row width="100%" gap=9 align-items="center"
-                      image "symbol:book" width="1rem" height="1rem" aria-hidden=true
-                      text t("nav.guides")
-                  button class=NavigationButton press=follow(path("projects")) background-color=(e.name == "projects" or appSlug != "" ? "-exact-fill" : "transparent") testId="apps-nav"
-                    row width="100%" gap=9 align-items="center"
-                      image "symbol:layers" width="1rem" height="1rem" aria-hidden=true
-                      text t("nav.apps")
-                  if signedIn and activeBuilds.length > 0
-                    select value=thread change=chooseBuild aria-label=t("chat.activeBuilds") testId="active-builds" width="100%"
-                      option t("chat.activeBuilds") value=""
-                      for build in activeBuilds key=build.threadId
-                        option (build.label != "" ? build.label : t("chat.resume")) value=build.threadId
-                  else if signedIn and pendingBuild != "" and not hasThread
-                    button class=NavigationButton press=follow(path("build", pendingBuild)) testId="resume-build"
-                      row width="100%" gap=9 align-items="center"
-                        image "symbol:messages" width="1rem" height="1rem" aria-hidden=true
-                        text t("chat.resume")
-                  if signedIn and apps.length > 0
-                    select value=appSlug change=chooseApp aria-label=t("nav.switch") testId="app-switcher" width="100%"
-                      option t("nav.switch") value=""
-                      for app in apps key=app.slug
-                        option app.name value=app.slug
-                  column flex=1 min-height=0
-                  column gap=8 padding-top=10 border-top="1px solid -exact-separator"
-                    row gap=8 align-items="center"
-                      text t("theme.title") class=Muted font="-exact-footnote" flex=1
-                      select value=theme change=changeTheme aria-label=t("theme.title") testId="theme-picker"
-                        option t("theme.system") value="system"
-                        option t("theme.light") value="light"
-                        option t("theme.dark") value="dark"
+                    link href=path("projects") testId="apps-nav" color="-exact-label"
+                      text t("apps.title") font="-exact-headline"
+                    if web
+                      link href=path("downloads") color="-exact-label"
+                        text t("landing.download")
+                    box flex=1
+                    select value=theme change=changeTheme aria-label=t("theme.title") testId="theme-picker" width="100%"
+                      option t("theme.system") value="system"
+                      option t("theme.light") value="light"
+                      option t("theme.dark") value="dark"
                     if signedIn
-                      button class=NavigationButton press=viewProviders background-color=(e.name == "providers" ? "-exact-fill" : "transparent") testId="connections-nav"
-                        row width="100%" gap=9 align-items="center"
-                          image "symbol:link" width="1rem" height="1rem" aria-hidden=true
-                          text t("nav.connections")
-                    if signedIn
-                      row gap=8 align-items="center" min-height=44
-                        text account font="-exact-subheadline" font-weight=600 flex=1 min-width=0 line-clamp=1 testId="account-name"
-                        button press=logout disabled=authBusy aria-label=t("auth.signOut") buttonStyle="bordered" testId="logout"
-                          image "symbol:sign-out"
-                    else if appFeatures.authentication
-                      button press=signIn buttonStyle="bordered" testId="sign-in"
-                        text t("auth.signIn")
-              if large or not menuOpen
-                column flex=1 min-width=0 min-height=0 background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "transparent")
-                  row gap=8 min-height=55 flex-shrink=0 align-items="center" padding=(e.name == "projects" and not large ? "10px 16px 6px 20px" : "6px 16px") border-bottom=(e.name == "projects" ? "none" : "1px solid -exact-separator") background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "-exact-background")
-                    if not large and (e.name != "projects" or not signedIn)
-                      button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
-                        image "symbol:menu"
-                    text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
-                      onDetail ? (signedIn ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) : (current(publicApp) and publicApp.name != "" ? publicApp.name : appSlug)) :
-                      e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("apps.title") : e.name == "providers" ? t("nav.connections") :
-                      e.name == "signin" ? t("auth.signIn") : e.name == "pricing" ? t("billing.title") : e.name == "credentials" ? t("keys.title") : e.name == "consent" ? t("mcp.title") : t("app.name"))
-                      font="-exact-headline" font-size=(e.name == "projects" and not large ? "min(-exact-large-title, 34px)" : "-exact-headline") font-weight=(e.name == "projects" ? 700 : 600) line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
-                    if e.name == "projects" and signedIn
-                      if large
-                        button press=newApp buttonStyle="filled" testId="new-from-apps"
-                          text t("nav.new")
-                      else
-                        button press=newApp appearance="none" display="flex" align-items="center" gap=6 min-height=36 padding="0 9px" border-radius=9 border="none" background-color="light-dark(#1b2724, #dfebe2)" color="light-dark(#ffffff, #18251f)" aria-label=t("nav.new") testId="new-from-apps"
-                          text t("nav.new") font-size="min(-exact-footnote, 16px)" font-weight=600
-                          image "symbol:add" width="min(0.82rem, 16px)" height="min(0.82rem, 16px)"
+                      button press=logout buttonStyle="bordered" disabled=authBusy testId="logout"
+                        text t("auth.signOut")
+                if large or not menuOpen
+                  column flex=1 min-width=0 min-height=0 background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "transparent")
+                    row gap=8 min-height=55 flex-shrink=0 align-items="center" padding=(e.name == "projects" and not large ? "10px 16px 6px 20px" : "6px 16px") background-color=(e.name == "projects" ? "light-dark(#f8f7f5, #141816)" : "-exact-background")
+                      text (e.name == "projects" ? t("apps.title") : e.name == "new" ? t("nav.new") : e.name == "signin" ? t("auth.signIn") : e.name == "consent" ? t("mcp.title") : t("app.name")) font="-exact-headline" font-size=(e.name == "projects" and not large ? "min(-exact-large-title, 34px)" : "-exact-headline") font-weight=700 line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
+                      if e.name == "projects" and signedIn
+                        if large
+                          button press=newApp buttonStyle="filled" testId="new-from-apps"
+                            text t("nav.new")
+                        else
+                          button press=newApp appearance="none" display="flex" align-items="center" gap=6 min-height=36 padding="0 9px" border-radius=9 border="none" background-color="light-dark(#1b2724, #dfebe2)" color="light-dark(#ffffff, #18251f)" aria-label=t("nav.new") testId="new-from-apps"
+                            text t("nav.new") font-size="min(-exact-footnote, 16px)" font-weight=600
+                            image "symbol:add" width="min(0.82rem, 16px)" height="min(0.82rem, 16px)"
+                      if signedIn and not large
                         button press=toggleMenu class=LibraryPlatformButton width=32 height=40 aria-label=t("nav.menu") testId="menu"
                           image "symbol:more" width=18 height=18
-                    if onDetail and appSlug != "" and signedIn
-                      button press=follow(path("projectChat", appSlug)) buttonStyle="filled" testId="open-app-chat"
-                        image "symbol:messages"
-                        text t("appDetail.chat")
-                    if not mobile and e.name == "projectChat" and appSlug != "" and signedIn
-                      button press=follow(path("project", appSlug)) buttonStyle="bordered" testId="open-app-detail"
-                        image "symbol:layers"
-                        text t("appDetail.details")
-                    if mobile and hasThread and slug != "" and signedIn
-                      link href=`https://www.disposabl.dev/apps/${slug}` target="_blank" class=Panel padding="6px 12px" color="-exact-label" testId="open-on-web"
-                        row gap=6 align-items="center"
-                          image "symbol:open-app" width="0.875rem" height="0.875rem"
-                          text t("appDetail.openOnWeb") font="-exact-footnote" font-weight=600
-                    if surface.platform == "macos"
-                      button press=checkForUpdates -exact-menu="about" aria-label=t("app.checkForUpdates") buttonStyle="bordered" testId="check-for-updates"
-                        image "symbol:refresh"
-                    if onChat and large and current(workspace) and workspace.preview != ""
-                      button press=togglePreview buttonStyle="bordered" testId="toggle-preview"
-                        image "symbol:list"
-                        text (showPreview ? t("preview.hide") : t("preview.show"))
-                    if not large and not signedIn and appFeatures.authentication and e.name != "signin" and e.name != "consent"
-                      button press=signIn buttonStyle="bordered" testId="sign-in"
-                        text t("auth.signIn")
-                  if e.name == "home" or e.name == "new"
-                    scroll flex=1 min-height=0
-                      column width="100%" max-width="48rem" margin-left="auto" margin-right="auto" box-sizing="border-box" padding=(large ? "96px 32px 40px" : "56px 20px 32px") gap=16
-                        text (e.name == "home" ? t("home.headline") : t("nav.new")) class=PageTitle testId="landing-title"
-                        Composer(draft=draft, model=selectedModel, busy=busySending, landing=true, edit=editDraft, selectModel=chooseModel, submit=sendDraft)
-                        if sendError != "" or failed(sent)
-                          text (sendError != "" ? sendError : t("chat.sendError")) color="-exact-system-red" role="alert" testId="send-error"
-                        if e.name == "home"
-                          StoreUpdate()
-                  else if hasThread and signedIn
-                    row flex=1 min-height=0
-                      column flex=1 min-width=0 min-height=0
-                        if not current(workspace) and not failed(workspace)
-                          text t("app.loading") class=Muted padding=20 role="status"
-                        else if failed(workspace)
-                          row gap=8 padding=16 align-items="center"
-                            text t("chat.loadError") color="-exact-system-red" role="alert" flex=1
-                            button press=refreshWorkspace buttonStyle="bordered"
-                              text t("app.tryAgain")
-                        else if workspace.messages.length == 0 and active == ""
-                          text t("chat.empty") class=Muted padding=20
-                        if current(workspace) and cursor != ""
-                          button press=loadHistory disabled=pending(older) buttonStyle="bordered" testId="older-messages"
-                            text t("chat.older")
-                        if failed(older)
-                          text t("chat.loadError") color="-exact-system-red" padding=12 role="alert"
-                        list id="transcript" appearance="none" virtualized=true scroll-start="end" scrollFollowEnd=true flex=1 min-height=0 testId="transcript"
-                          for message in (current(workspace) ? transcript : []) key=message.id
-                            row padding="10px 18px" justify-content=(message.mine ? "flex-end" : "flex-start")
-                              column gap=4 padding=(message.mine ? "10px 14px" : "2px 0") max-width=(message.mine ? "85%" : "100%") min-width=0 border-radius=16 background-color=(message.mine ? "-exact-secondary-background" : "transparent")
-                                row gap=8 align-items="center"
-                                  text (message.mine ? t("chat.you") : t("app.name")) font="-exact-caption1" font-weight=700 color=(message.mine ? "-exact-secondary-label" : "AccentColor")
-                                  if not message.mine and message.elapsed >= 0
-                                    text (message.working ? t("chat.workingFor", time=formatDuration(message.elapsed + tick)) : t("chat.workedFor", time=formatDuration(message.elapsed))) font="-exact-caption1" class=Muted testId=`duration-${message.id}`
-                                if message.mine
-                                  text message.body white-space="pre-wrap" overflow-wrap="break-word" testId=`message-${message.id}`
-                                else if message.body == ""
-                                  text (workspace.activity != "" ? workspace.activity : phaseLabel(workspace.phase)) class=Muted testId="assistant-progress"
-                                else
-                                  text message.body markup="markdown" overflow-wrap="break-word" testId=`message-${message.id}`
-                        column gap=8 padding="8px 16px 12px"
-                          if current(workspace) and (workspace.builds.length > 0 or workspace.previewStatus != "" or workspace.githubUrl != "" or workspace.convexUrl != "")
-                            row gap=6 flex-wrap="wrap" align-items="center" testId="platform-builds"
-                              for build in workspace.builds key=build.platform
-                                BuildBadge(build=build, mobile=mobile)
-                              if workspace.githubUrl != ""
-                                link href=workspace.githubUrl target="_blank" class=Panel padding="5px 7px" color="-exact-label" aria-label="GitHub" testId="open-github"
-                                  image "/assets/github.png" width="0.875rem" height="0.875rem"
-                              if workspace.convexUrl != ""
-                                link href=workspace.convexUrl target="_blank" class=Panel padding="5px 7px" color="-exact-label" aria-label="Convex" testId="open-convex"
-                                  image "/assets/convex.png" width="0.875rem" height="0.875rem"
-                              if workspace.previewStatus != ""
-                                text `${t("preview.title")} · ${buildLabel(workspace.previewStatus, "")}` font="-exact-caption1" class=Muted padding="5px 8px" testId="preview-status" role="status"
-                          if active != "" or releasesRunning or linksReady or pending(sent)
-                            row gap=8 min-height=28 align-items="center" testId="sandbox-status"
-                              column width=8 height=8 border-radius=4 background-color=(active != "" or releasesRunning or pending(sent) ? "AccentColor" : "-exact-system-green")
-                              text (releasesRunning ? (workspace.buildElapsed >= 0 ? t("sandbox.buildingFor", time=formatDuration(workspace.buildElapsed + tick)) : t("sandbox.building")) : active != "" ? (workspace.phase == "working" and workspace.activeElapsed >= 0 ? (workspace.activity != "" ? `${t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick))} · ${workspace.activity}` : t("chat.workingFor", time=formatDuration(workspace.activeElapsed + tick))) : phaseLabel(workspace.phase)) : pending(sent) ? t("sandbox.starting") : workspace.builtSeconds >= 0 ? t("sandbox.builtIn", time=formatDuration(workspace.builtSeconds)) : t("sandbox.linksReady"))
-                                font="-exact-footnote" class=Muted role="status" flex=1
-                              if active != ""
-                                if workspace.phase == "github" or workspace.phase == "convex"
-                                  button press=viewProviders
-                                    text t("nav.connections")
-                                button press=stop disabled=(pending(stopped) or workspace.phase == "stopping") buttonStyle="bordered" testId="stop-prompt"
-                                  text t("chat.stop")
-                          if sendError != "" or failed(sent) or failed(stopped)
-                            text (failed(stopped) ? t("chat.stopError") : sendError != "" ? sendError : t("chat.sendError")) color="-exact-system-red" role="alert"
-                          Composer(draft=draft, model=selectedModel, busy=busySending, landing=false, edit=editDraft, selectModel=chooseModel, submit=sendDraft)
-                      if showPreview
-                        column width=(viewport.width >= 1100 ? "46%" : "42%") min-width=0 min-height=0 border-left="1px solid -exact-separator" background-color="-exact-secondary-background"
-                          row gap=8 min-height=46 padding="6px 12px" align-items="center"
-                            text t("preview.title") font="-exact-headline" flex=1
-                            link href=workspace.preview target="_blank" aria-label=t("preview.open") testId="open-preview"
-                              image "symbol:open-app"
-                              text t("preview.open")
-                          iframe src=workspace.preview sandbox="allow-scripts allow-same-origin allow-forms" flex=1 width="100%" min-height=0 border="none" title=t("preview.title") testId="app-preview"
-                  else
+                      else if not signedIn and e.name != "signin" and appFeatures.authentication
+                        button press=signIn buttonStyle="bordered" testId="sign-in"
+                          text t("auth.signIn")
                     scroll flex=1 min-height=0
                       column width="100%" max-width="48rem" margin-left="auto" margin-right="auto" box-sizing="border-box" padding=(large ? "42px 30px" : e.name == "projects" ? "10px 20px 24px" : "24px 16px") gap=(e.name == "projects" ? 12 : 16)
-                        if e.name == "guides"
-                          text t("guide.title") class=PageTitle
-                          column class=Panel padding=18 gap=5
-                            text t("guide.prompt.title") font="-exact-headline"
-                            text t("guide.prompt.body") class=Muted
-                          column class=Panel padding=18 gap=5
-                            text t("guide.providers.title") font="-exact-headline"
-                            text t("guide.providers.body") class=Muted
-                          column class=Panel padding=18 gap=5
-                            text t("guide.install.title") font="-exact-headline"
-                            text t("guide.install.body") class=Muted
+                        if e.name == "home" or (e.name == "new" and signedIn)
+                          if e.name == "home"
+                            text t("landing.title") class=PageTitle testId="landing-title"
+                          Composer(draft=draft, model=selectedModel, busy=busySending, landing=true, edit=editDraft, selectModel=chooseModel, submit=sendDraft)
+                          if sendError != "" or failed(sent)
+                            text (sendError != "" ? sendError : t("chat.sendError")) color="-exact-system-red" role="alert" testId="send-error"
+                          if e.name == "home"
+                            StoreUpdate()
                         else if e.name == "projects" and signedIn
                           row gap=8 align-items="center" flex-wrap="wrap"
                             input type="search" flex=1 flex-basis="7rem" min-width=0 min-height=40 box-sizing="border-box" padding="8px 11px" background-color="light-dark(#ffffff, #191e1c)" border="1px solid -exact-separator" border-radius=10 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
@@ -924,8 +490,7 @@ component Apps
                                   column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color=app.tile color="light-dark(#24322c, #e5eee7)" align-items="center" justify-content="center" aria-hidden=true
                                     text app.icon font="-exact-subheadline" font-weight=700
                                   column flex=1 flex-basis="6rem" min-width=0 gap=1
-                                    link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) color="-exact-label" display="flex" align-items="center" min-height=24 testId=`app-${app.slug}`
-                                      text app.name font="-exact-headline" line-clamp=1 min-width=0
+                                    text app.name font="-exact-headline" line-clamp=1 min-width=0 min-height=24 testId=`app-${app.slug}`
                                     if not large
                                       LibraryPlatformMarks(app=app, limit=4, reveal=showAppPlatforms)
                                   if large
@@ -941,53 +506,14 @@ component Apps
                           if surface.platform != "android"
                             dialog id="app-platform-dialog" closedby="closerequest" aria-label=platformDialogTitle testId="app-platform-dialog"
                               LibraryPlatformPanel(title=platformDialogTitle, targets=platformDialogTargets, dismiss=closeAppPlatforms)
-                        else if onDetail and signedIn
-                          if not current(appDetail) and not failed(appDetail)
-                            text t("app.loading") class=Muted role="status"
-                          else if not appDetail.found
-                            text t("appDetail.notFound") class=Muted
-                          else
-                            AppDetailView(app=appDetail, platform=surface.platform, openChat=follow(path("projectChat", appDetail.slug)))
-                        else if onDetail and not signedIn
-                          if not current(publicApp) and not failed(publicApp)
-                            text t("app.loading") class=Muted role="status"
-                          else if not publicApp.found
-                            text t("appDetail.notFound") class=Muted
-                          else
-                            PublicAppView(app=publicApp, signIn=signIn)
-                        else if e.name == "providers" and signedIn
-                          if returnToChat != ""
-                            button press=follow(returnToChat) buttonStyle="bordered" testId="return-to-chat"
-                              image "symbol:back"
-                              text t("chat.resume")
-                          ProvidersView(visible=visible)
-                          if appFeatures.credentials
-                            link href=path("credentials") testId="credentials-link"
-                              text t("keys.title")
-                          if appFeatures.payments
-                            link href=path("pricing") testId="pricing-link"
-                              text t("billing.title")
-                          if languages.length > 1
-                            column class=LanguagePanel align-items="stretch" width="100%" max-width="26.25rem" box-sizing="border-box"
-                              select value=language.resolvedLocale change=chooseLanguage aria-label=t("language.picker", name=languageName) testId="language-picker"
-                                for choice in languages key=choice.tag
-                                  option choice.label value=choice.tag
-                              button press=chooseLanguage("") testId="language-system"
-                                text t("language.system")
-                        else if e.name == "pricing"
-                          if not appFeatures.payments and appFeatures.ready
-                            text t("billing.disabled") testId="billing-disabled"
-                          else if appFeatures.payments and authReady
-                            Pricing(signedIn=signedIn, authBusy=authBusy)
-                          else
-                            text t("app.loading") testId="billing-loading"
                         else if e.name == "consent" and appFeatures.consent and signedIn
                           if searchParam(e, "request") == "" or searchParam(e, "error") == "1"
                             text t("mcp.expired") role="alert"
                           else
                             ConsentForm(requestId=searchParam(e, "request"), authBusy=authBusy)
-                        else if e.name == "credentials" and appFeatures.credentials and signedIn
-                          ApiKeys(authBusy=authBusy)
+                        else if not signedIn and web and appFeatures.authentication
+                          button press=signIn buttonStyle="filled" testId="continue-sign-in"
+                            text t("auth.signIn")
                         else if not signedIn and appFeatures.authentication
                           column class=Panel gap=12 padding=20 width="100%" box-sizing="border-box" max-width="28rem" margin-left="auto" margin-right="auto"
                             text (creating ? t("auth.createTitle") : t("auth.signIn")) class=PageTitle
@@ -1021,11 +547,11 @@ component Apps
                         else
                           text t("app.loading") class=Muted
 
-            if e.name == "projects" and signedIn and platformPanelOpen
-              column position="absolute" inset=0 padding=20 align-items="center" justify-content="center"
-                button press=closeAppPlatforms appearance="none" position="absolute" inset=0 background-color="light-dark(#10171366, #0009)" border="none" aria-label=t("auth.close") tabindex=-1
-                scroll width="100%" max-width="22rem" max-height="90%" border-radius=16 background-color="light-dark(#f8f7f5, #191e1c)" role="dialog" aria-modal=true aria-label=platformDialogTitle testId="app-platform-dialog"
-                  LibraryPlatformPanel(title=platformDialogTitle, targets=platformDialogTargets, dismiss=closeAppPlatforms)
+              if e.name == "projects" and signedIn and platformPanelOpen
+                column position="absolute" inset=0 padding=20 align-items="center" justify-content="center"
+                  button press=closeAppPlatforms appearance="none" position="absolute" inset=0 background-color="light-dark(#10171366, #0009)" border="none" aria-label=t("auth.close") tabindex=-1
+                  scroll width="100%" max-width="22rem" max-height="90%" border-radius=16 background-color="light-dark(#f8f7f5, #191e1c)" role="dialog" aria-modal=true aria-label=platformDialogTitle testId="app-platform-dialog"
+                    LibraryPlatformPanel(title=platformDialogTitle, targets=platformDialogTargets, dismiss=closeAppPlatforms)
 
       if surface.platform == "web"
         dialog id="web-auth-dialog" closedby="closerequest" close=webSignInClosed aria-label=(creating ? t("auth.createTitle") : t("auth.webTitle")) aria-labelledby="web-auth-title" testId="web-auth-dialog"
@@ -1067,359 +593,6 @@ component Apps
               text authErrorText(authError) role="alert" testId="web-auth-error"
             LegalAgreement()
 
-component PublicAppView
-  props
-    app: PublicApp
-    signIn: action
-  view
-    column gap=16 width="100%" max-width="32rem" margin-left="auto" margin-right="auto"
-      column class=Panel padding=24 gap=16 align-items="center" testId="public-app-view"
-        column width="4rem" height="4rem" border-radius=18 background-color="AccentColor" align-items="center" justify-content="center"
-          image "symbol:layers" width="1.85rem" height="1.85rem" color="AccentColorText"
-        column align-items="center" gap=4
-          text app.name font="-exact-title2" font-weight=700 text-align="center" testId="public-app-name"
-          text app.slug class=Muted font="-exact-footnote"
-        if app.webUrl != ""
-          link href=app.webUrl target="_blank" width="100%" padding="12px 16px" border-radius=12 background-color="AccentColor" color="AccentColorText" text-align="center" testId="public-open-web"
-            text t("publicApp.openWeb") font="-exact-headline"
-        if app.appStoreUrl != ""
-          link href=app.appStoreUrl target="_blank" width="100%" class=Panel padding="12px 16px" color="-exact-label" text-align="center" testId="public-app-store"
-            text t("publicApp.appStore") font="-exact-subheadline" font-weight=600
-        if app.playStoreUrl != ""
-          link href=app.playStoreUrl target="_blank" width="100%" class=Panel padding="12px 16px" color="-exact-label" text-align="center" testId="public-play-store"
-            text t("publicApp.playStore") font="-exact-subheadline" font-weight=600
-      column align-items="center" gap=8 padding-top=4
-        text t("publicApp.ownerSignIn") class=Muted font="-exact-footnote" text-align="center"
-        button press=signIn buttonStyle="bordered" testId="public-owner-signin"
-          text t("auth.signIn")
-
-component AppDetailView
-  props
-    app: AppDetail
-    platform: string
-    openChat: action
-  state metadataUrl = "https://ani.iloader.app"
-  state sandboxError = ""
-  state sandboxRequested = false
-  state resolvedApkUrl = ""
-  state resolvedApkBuild = 0
-  state apkError = ""
-  state apkRequested = false
-  state appleEmail = ""
-  state applePassword = ""
-  state appleCode = ""
-  state helperActionError = ""
-  mutation sandboxPrep as shape SigningService then sandboxPrepared
-  mutation apkLookup as shape DownloadLink then apkResolved
-  mutation iosLookup as shape DownloadLink then iosArtifactResolved
-  derive isHelperDesktop = platform == "linux" or platform == "windows"
-  derive isDesktop = platform == "macos" or isHelperDesktop
-  resource desktopIos = desktopIosStatus(app.slug, app.iosBuildNumber, metadataUrl) when platform == "macos" as shape DesktopIosInstaller else empty(supported=false, scanning=false, devices=[], selectedUdid="", selectedName="", selectedTransport="", signing="idle", signingAvailable=false, appleSignedIn=false, downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="")
-  resource desktopHelper = desktopHelperStatus(slug=app.slug, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl) when isHelperDesktop as shape DesktopHelperStatus else empty(supported=false, scanning=false, devices=[], selectedUdid="", selectedName="", selectedTransport="", signing="idle", signingAvailable=false, appleSignedIn=false, downloadPercent=0, installPercent=0, installed=false, installedBuild=0, updateAvailable=false, activeSlug="", error="", authStage="", authPrompt="")
-  mutation desktopOp as shape DesktopIosInstaller
-  mutation helperOp as shape DesktopHelperActionResult then helperOpDone
-  derive androidReady = app.androidStatus == "done" or app.androidUrl != "" or app.androidArtifactUrl != ""
-  derive androidBuilding = app.androidStatus == "building" or app.androidStatus == "updating" or app.androidStatus == "pending"
-  derive iosReady = app.iosStatus == "done" or app.iosUrl != "" or app.iosArtifactUrl != ""
-  derive iosBuilding = app.iosStatus == "building" or app.iosStatus == "updating" or app.iosStatus == "pending"
-  derive apkHref = app.androidArtifactUrl != "" ? app.androidArtifactUrl : resolvedApkUrl
-  derive apkBuild = app.androidBuildNumber > 0 ? app.androidBuildNumber : resolvedApkBuild
-  derive desktopSupported = platform == "macos" ? desktopIos.supported : isHelperDesktop ? desktopHelper.supported : false
-  derive desktopScanning = platform == "macos" ? desktopIos.scanning : desktopHelper.scanning
-  derive desktopSelectedUdid = platform == "macos" ? desktopIos.selectedUdid : desktopHelper.selectedUdid
-  derive desktopSelectedName = platform == "macos" ? desktopIos.selectedName : desktopHelper.selectedName
-  derive desktopSelectedTransport = platform == "macos" ? desktopIos.selectedTransport : desktopHelper.selectedTransport
-  derive desktopSigning = platform == "macos" ? desktopIos.signing : desktopHelper.signing
-  derive desktopAppleSignedIn = platform == "macos" ? desktopIos.appleSignedIn : desktopHelper.appleSignedIn
-  derive desktopDownloadPercent = platform == "macos" ? desktopIos.downloadPercent : desktopHelper.downloadPercent
-  derive desktopInstallPercent = platform == "macos" ? desktopIos.installPercent : desktopHelper.installPercent
-  derive desktopInstalled = platform == "macos" ? desktopIos.installed : desktopHelper.installed
-  derive desktopInstalledBuild = platform == "macos" ? desktopIos.installedBuild : desktopHelper.installedBuild
-  derive desktopUpdateAvailable = platform == "macos" ? desktopIos.updateAvailable : desktopHelper.updateAvailable
-  derive desktopActiveSlug = platform == "macos" ? desktopIos.activeSlug : desktopHelper.activeSlug
-  derive desktopNativeError = platform == "macos" ? desktopIos.error : desktopHelper.error
-  derive desktopAuthStage = isHelperDesktop ? desktopHelper.authStage : ""
-  derive desktopAuthPrompt = isHelperDesktop ? desktopHelper.authPrompt : ""
-  derive hasPhone = desktopSelectedUdid != ""
-  derive desktopPending = pending(desktopOp) or pending(helperOp) or pending(iosLookup)
-  derive desktopBusy = desktopSigning == "downloading" or desktopSigning == "provisioning-device" or desktopSigning == "signing" or desktopSigning == "signed" or desktopSigning == "install-connecting" or desktopSigning == "installing" or desktopSigning == "checking" or desktopSigning == "authorizing"
-  derive desktopInstalledHere = desktopSigning == "installed" and (desktopActiveSlug == "" or desktopActiveSlug == app.slug)
-  derive desktopProgress = desktopSigning == "downloading" ? desktopDownloadPercent : desktopSigning == "provisioning-device" ? 25 : desktopSigning == "signing" ? 55 : desktopSigning == "signed" or desktopSigning == "install-connecting" ? 75 : desktopSigning == "installing" ? desktopInstallPercent : 100
-  derive desktopError = desktopNativeError != "" ? desktopNativeError : helperActionError != "" ? helperActionError : sandboxError
-  task initDesktopSandbox when isDesktop and iosReady and not sandboxRequested
-    after(1, prepareSandbox)
-  task initApkLink when androidReady and app.androidArtifactUrl == "" and not apkRequested
-    after(1, fetchApkLink)
-  action prepareSandbox
-    if not pending(sandboxPrep)
-      sandboxRequested = true
-      sandboxError = ""
-      send sandboxPrep = prepareIosSigning()
-  action sandboxPrepared
-    match sandboxPrep
-      case some(result)
-        if result.metadataUrl != ""
-          metadataUrl = result.metadataUrl
-          sandboxError = ""
-        else
-          sandboxError = result.error != "" ? result.error : t("desktopIos.appleRetry")
-      case none
-        sandboxError = t("desktopIos.appleRetry")
-  action fetchApkLink
-    if not pending(apkLookup)
-      apkRequested = true
-      apkError = ""
-      send apkLookup = resolveDownloadLink(app.slug, "android", app.androidArtifactUrl)
-  action apkResolved
-    match apkLookup
-      case some(result)
-        resolvedApkUrl = result.url
-        resolvedApkBuild = result.buildNumber
-        apkError = result.error
-      case none
-        apkError = ""
-  action editAppleEmail(value: string)
-    appleEmail = value
-  action editApplePassword(value: string)
-    applePassword = value
-  action editAppleCode(value: string)
-    appleCode = value
-  action helperOpDone
-    match helperOp
-      case some(result)
-        if not result.ok and result.error != ""
-          helperActionError = result.error
-        else
-          helperActionError = ""
-      case none
-        helperActionError = ""
-  action iosArtifactResolved
-    match iosLookup
-      case some(result)
-        if result.url != ""
-          helperActionError = ""
-          send helperOp = desktopHelperAction(op="install-remote", slug=app.slug, appName=app.name, buildNumber=(result.buildNumber > 0 ? result.buildNumber : app.iosBuildNumber), artifactUrl=result.url, metadataUrl=metadataUrl, udid=desktopSelectedUdid)
-        else
-          helperActionError = result.error != "" ? result.error : t("desktopIos.appleRetry")
-      case none
-        helperActionError = t("desktopIos.appleRetry")
-  action runDesktopOp(op: string)
-    if not desktopPending
-      helperActionError = ""
-      if platform == "macos"
-        send desktopOp = desktopIosAction(op, app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, desktopSelectedUdid)
-      else if isHelperDesktop
-        if op == "install-remote" and app.iosArtifactUrl == ""
-          send iosLookup = resolveDownloadLink(app.slug, "ios", "")
-        else
-          send helperOp = desktopHelperAction(op=op, slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, artifactUrl=app.iosArtifactUrl, metadataUrl=metadataUrl, udid=desktopSelectedUdid)
-  action submitAppleCredentials
-    if isHelperDesktop and not desktopPending and appleEmail.trim() != "" and applePassword != ""
-      helperActionError = ""
-      send helperOp = desktopHelperAction(op="submit-credentials", slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl, udid=desktopSelectedUdid, email=appleEmail.trim(), password=applePassword)
-      applePassword = ""
-  action submitAppleCode
-    if isHelperDesktop and not desktopPending and appleCode.trim() != ""
-      helperActionError = ""
-      send helperOp = desktopHelperAction(op="submit-code", slug=app.slug, appName=app.name, buildNumber=app.iosBuildNumber, metadataUrl=metadataUrl, udid=desktopSelectedUdid, code=appleCode.trim())
-      appleCode = ""
-  action cancelAppleAuth
-    applePassword = ""
-    appleCode = ""
-    if isHelperDesktop and not pending(helperOp)
-      send helperOp = desktopHelperAction(op="cancel", slug=app.slug, metadataUrl=metadataUrl)
-  action selectDevice(udid: string)
-    if udid != "" and not desktopPending
-      if platform == "macos"
-        send desktopOp = desktopIosAction("select-device", app.slug, app.name, app.iosBuildNumber, app.iosArtifactUrl, metadataUrl, udid)
-      else if isHelperDesktop
-        send helperOp = desktopHelperAction(op="select-device", slug=app.slug, metadataUrl=metadataUrl, udid=udid)
-  view
-    column gap=16
-      column class=Panel padding=20 gap=16
-        row gap=14 align-items="center"
-          column width="3.5rem" height="3.5rem" border-radius=16 background-color="AccentColor" align-items="center" justify-content="center" flex-shrink=0
-            image "symbol:layers" width="1.625rem" height="1.625rem" color="AccentColorText"
-          column flex=1 min-width=0 gap=3
-            text app.name font="-exact-title2" font-weight=700 line-clamp=1 testId="detail-app-name"
-            text app.slug class=Muted font="-exact-footnote" line-clamp=1
-          row gap=8 align-items="center"
-            if app.webUrl != ""
-              link href=app.webUrl target="_blank" padding="8px 14px" border-radius=10 background-color="AccentColor" color="AccentColorText" testId="detail-open-web"
-                text t("build.openWeb") font="-exact-subheadline" font-weight=600
-            button press=openChat buttonStyle="bordered" testId="detail-chat-button"
-              image "symbol:messages"
-              text t("appDetail.chat")
-
-      if isDesktop and desktopSupported and (iosReady or iosBuilding)
-        column class=Panel padding=20 gap=14 testId="desktop-ios-installer"
-          row gap=10 align-items="center"
-            image "/assets/ios.png" width="1.35rem" height="1.35rem"
-            text t("desktopIos.title") font="-exact-headline" flex=1
-            if app.iosBuildNumber > 0
-              text t("appDetail.latestBuild", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
-
-          if iosBuilding
-            row gap=8 align-items="center"
-              column width=8 height=8 border-radius=4 background-color="AccentColor"
-              text `${platformLabel("ios")} · ${t("appDetail.building")}` class=Muted font="-exact-subheadline"
-          else
-            // Row 1: Connected iPhone (USB or Wi-Fi)
-            column gap=8 padding-top=10 border-top="1px solid -exact-separator"
-              row gap=10 align-items="center"
-                text t("desktopIos.deviceLabel") font="-exact-subheadline" font-weight=600 flex=1
-                if platform == "macos" and desktopIos.devices.length > 1
-                  select value=desktopSelectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
-                    for dev in desktopIos.devices key=dev.udid
-                      option `${dev.name} (${dev.transport == "usb" ? "USB" : "Wi-Fi"})` value=dev.udid
-                else if isHelperDesktop and desktopHelper.devices.length > 1
-                  select value=desktopSelectedUdid change=selectDevice aria-label=t("desktopIos.deviceLabel") testId="desktop-ios-device-select"
-                    for dev in desktopHelper.devices key=dev.udid
-                      option `${dev.name} (${dev.transport == "usb" ? "USB" : "Wi-Fi"})` value=dev.udid
-                else if hasPhone
-                  text `${desktopSelectedName} · ${desktopSelectedTransport == "usb" ? "USB" : "Wi-Fi"}` font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-device-name"
-                button press=runDesktopOp("refresh-devices") disabled=desktopScanning buttonStyle="bordered" testId="desktop-ios-refresh"
-                  text (desktopScanning ? t("desktopIos.scanning") : t("desktopIos.refresh"))
-              if not hasPhone and not desktopScanning
-                text t("desktopIos.noDevice") class=Muted font="-exact-footnote"
-
-            // Row 2: Apple Account (sign in once, persisted on this computer)
-            column gap=8 padding-top=10 border-top="1px solid -exact-separator"
-              row gap=10 align-items="center"
-                text t("desktopIos.appleLabel") font="-exact-subheadline" font-weight=600 flex=1
-                if desktopAppleSignedIn
-                  text t("desktopIos.appleSignedIn") font="-exact-footnote" font-weight=600 color="-exact-system-green" testId="desktop-ios-apple-ready"
-                  button press=runDesktopOp("sign-out") disabled=desktopBusy buttonStyle="bordered" testId="desktop-ios-sign-out"
-                    text t("desktopIos.appleSignOut")
-                else if metadataUrl == "" and not pending(sandboxPrep)
-                  button press=prepareSandbox buttonStyle="bordered" testId="desktop-ios-retry-sandbox"
-                    text t("desktopIos.appleRetry")
-                else if desktopAuthStage == ""
-                  button press=runDesktopOp("authorize") disabled=(not hasPhone or metadataUrl == "" or pending(sandboxPrep)) buttonStyle="filled" testId="desktop-ios-sign-in"
-                    text (pending(sandboxPrep) ? t("desktopIos.applePreparing") : t("desktopIos.appleSignIn"))
-              if not desktopAppleSignedIn and desktopAuthStage == ""
-                text t("desktopIos.appleDesc") class=Muted font="-exact-footnote"
-
-              if isHelperDesktop and desktopAuthStage == "credentials"
-                column gap=8 padding=12 border-radius=12 background-color="-exact-fill" testId="desktop-ios-credentials-form"
-                  if desktopAuthPrompt != ""
-                    text desktopAuthPrompt class=Muted font="-exact-footnote"
-                  input id="desktop-apple-email" value=appleEmail input=editAppleEmail placeholder=t("desktopIos.appleEmail") aria-label=t("desktopIos.appleEmail") testId="desktop-apple-email"
-                  input id="desktop-apple-password" type="password" value=applePassword input=editApplePassword submit=submitAppleCredentials placeholder=t("desktopIos.applePassword") aria-label=t("desktopIos.applePassword") testId="desktop-apple-password"
-                  row gap=8
-                    button press=submitAppleCredentials disabled=(desktopPending or appleEmail.trim() == "" or applePassword == "") buttonStyle="filled" testId="desktop-apple-submit"
-                      text t("desktopIos.appleSignIn")
-                    button press=cancelAppleAuth buttonStyle="bordered" testId="desktop-apple-cancel"
-                      text t("desktopIos.cancel")
-
-              if isHelperDesktop and desktopAuthStage == "two-factor"
-                column gap=8 padding=12 border-radius=12 background-color="-exact-fill" testId="desktop-ios-2fa-form"
-                  if desktopAuthPrompt != ""
-                    text desktopAuthPrompt class=Muted font="-exact-footnote"
-                  input id="desktop-apple-code" value=appleCode input=editAppleCode submit=submitAppleCode maxlength=16 placeholder=t("desktopIos.codePlaceholder") aria-label=t("desktopIos.codePlaceholder") testId="desktop-apple-code"
-                  row gap=8
-                    button press=submitAppleCode disabled=(desktopPending or appleCode.trim() == "") buttonStyle="filled" testId="desktop-apple-verify"
-                      text t("desktopIos.verifyCode")
-                    button press=runDesktopOp("resend-sms") disabled=desktopPending buttonStyle="bordered" testId="desktop-apple-sms"
-                      text t("desktopIos.sendSms")
-                    button press=cancelAppleAuth buttonStyle="bordered" testId="desktop-apple-2fa-cancel"
-                      text t("desktopIos.cancel")
-
-            // Row 3: 1-Click Install / Progress / Done
-            column gap=10 padding-top=10 border-top="1px solid -exact-separator"
-              if desktopBusy
-                text (desktopSigning == "downloading" ? t("desktopIos.phaseDownloading", name=app.name, percent=desktopDownloadPercent) : desktopSigning == "provisioning-device" ? t("desktopIos.phaseProvisioning") : desktopSigning == "signing" ? t("desktopIos.phaseSigning", name=app.name) : (desktopSigning == "signed" or desktopSigning == "install-connecting") ? t("desktopIos.phaseConnecting") : desktopSigning == "installing" ? t("desktopIos.phaseInstalling", name=app.name, percent=desktopInstallPercent) : t("desktopIos.applePreparing"))
-                  font="-exact-subheadline" font-weight=600 role="status" testId="desktop-ios-progress"
-                column width="100%" height=6 border-radius=3 background-color="-exact-fill" overflow="hidden"
-                  column width=`${desktopProgress}%` height="100%" background-color="AccentColor"
-              else if desktopInstalledHere
-                row gap=8 align-items="center" testId="desktop-ios-done"
-                  column width="1.25rem" height="1.25rem" border-radius=10 background-color="-exact-system-green" align-items="center" justify-content="center"
-                    image "symbol:checkmark" width="0.75rem" height="0.75rem" color="AccentColorText"
-                  text t("desktopIos.installedTitle", name=app.name) font="-exact-subheadline" font-weight=600
-                text t("desktopIos.trustNote") class=Muted font="-exact-footnote"
-                button press=runDesktopOp("install-remote") disabled=(not hasPhone or metadataUrl == "" or desktopPending) buttonStyle="bordered" testId="desktop-ios-reinstall"
-                  text t("desktopIos.reinstallOn", name=app.name, device=desktopSelectedName)
-              else if hasPhone and desktopAppleSignedIn
-                button press=runDesktopOp("install-remote") disabled=(metadataUrl == "" or desktopPending) buttonStyle="filled" width="100%" min-height=44 testId="desktop-ios-install-btn"
-                  text (desktopUpdateAvailable ? t("desktopIos.updateOn", name=app.name, device=desktopSelectedName) : desktopInstalled ? t("desktopIos.reinstallOn", name=app.name, device=desktopSelectedName) : t("desktopIos.installOn", name=app.name, device=desktopSelectedName))
-                if desktopUpdateAvailable and app.iosBuildNumber > 0
-                  text t("appDetail.updateAvailable", build=app.iosBuildNumber) class=Muted font="-exact-footnote"
-                else if desktopInstalled and desktopInstalledBuild > 0
-                  text t("appDetail.installedVersion", build=desktopInstalledBuild) class=Muted font="-exact-footnote"
-
-            if desktopError != ""
-              text desktopError color="-exact-system-red" font="-exact-footnote" role="alert" testId="desktop-ios-error"
-
-      if androidReady or androidBuilding
-        column class=Panel padding=20 gap=10 testId="android-apk-card"
-          row gap=12 align-items="center"
-            image "/assets/android.png" width="1.35rem" height="1.35rem"
-            column flex=1 min-width=0 gap=2
-              text platformLabel("android") font="-exact-headline"
-              text (apkBuild > 0 ? t("appDetail.latestBuild", build=apkBuild) : t("build.ready")) class=Muted font="-exact-footnote"
-            if androidBuilding
-              text t("appDetail.building") class=Muted font="-exact-footnote"
-            else if apkHref != ""
-              link href=apkHref target="_blank" padding="8px 16px" border-radius=10 background-color="AccentColor" color="AccentColorText" testId="download-apk-btn"
-                text t("appDetail.downloadApk") font="-exact-subheadline" font-weight=600
-            else if pending(apkLookup)
-              text t("appDetail.fetchingApk") class=Muted font="-exact-footnote"
-            else if app.androidUrl != ""
-              link href=app.androidUrl target="_blank" padding="8px 14px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="android-appdrop-fallback"
-                text t("appDetail.appdrop") font="-exact-footnote" font-weight=600
-          text t("appDetail.apkNote") class=Muted font="-exact-footnote"
-          if apkError != "" and apkHref == ""
-            text apkError class=Muted font="-exact-footnote"
-
-      if not isDesktop and (iosReady or iosBuilding)
-        column class=Panel padding=20 gap=10 testId="web-ios-card"
-          row gap=12 align-items="center"
-            image "/assets/ios.png" width="1.35rem" height="1.35rem"
-            column flex=1 min-width=0 gap=2
-              text platformLabel("ios") font="-exact-headline"
-              text (app.iosBuildNumber > 0 ? t("appDetail.latestBuild", build=app.iosBuildNumber) : t("build.ready")) class=Muted font="-exact-footnote"
-            if iosBuilding
-              text t("appDetail.building") class=Muted font="-exact-footnote"
-            else if app.iosUrl != ""
-              link href=app.iosUrl target="_blank" padding="8px 14px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="web-ios-appdrop"
-                text t("appDetail.appdrop") font="-exact-footnote" font-weight=600
-          text t("appDetail.iosDesktopHint") class=Muted font="-exact-footnote"
-
-      column gap=10
-        text t("appDetail.platforms") font="-exact-headline"
-        if app.builds.length == 0
-          column class=Panel padding=16
-            text t("appDetail.noPlatforms") class=Muted
-        else
-          column class=Panel padding=8 gap=4
-            for build in app.builds key=build.platform
-              row gap=12 align-items="center" padding="10px 10px" border-radius=12
-                image platformIcon(build.platform) width="1.25rem" height="1.25rem"
-                column flex=1 min-width=0 gap=2
-                  text platformLabel(build.platform) font="-exact-subheadline" font-weight=600
-                  text (build.buildNumber > 0 and build.status == "done" ? `${buildLabel(build.status, build.mode)} · ${t("appDetail.latestBuild", build=build.buildNumber)}` : buildLabel(build.status, build.mode)) class=Muted font="-exact-caption1"
-                if build.status == "building" or build.status == "updating" or build.status == "pending"
-                  text t("build.building") class=Muted font="-exact-footnote"
-                else if build.platform == "android" and apkHref != ""
-                  link href=apkHref target="_blank" padding="6px 12px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId="detail-link-android"
-                    text t("appDetail.downloadApk") font="-exact-footnote" font-weight=600
-                else if build.url != ""
-                  link href=build.url target="_blank" padding="6px 12px" border-radius=10 background-color="-exact-fill" color="-exact-label" testId=`detail-link-${build.platform}`
-                    text (build.platform == "web" ? t("build.openWeb") : build.platform == "ios" ? t("appDetail.appdrop") : t("build.install", platform=platformLabel(build.platform))) font="-exact-footnote" font-weight=600
-
-        if app.githubUrl != "" or app.convexUrl != ""
-          row gap=8 flex-wrap="wrap"
-            if app.githubUrl != ""
-              link href=app.githubUrl target="_blank" class=Panel padding="8px 12px" color="-exact-label" testId="detail-open-github"
-                row gap=6 align-items="center"
-                  image "/assets/github.png" width="0.95rem" height="0.95rem"
-                  text "GitHub" font="-exact-footnote" font-weight=600
-            if app.convexUrl != ""
-              link href=app.convexUrl target="_blank" class=Panel padding="8px 12px" color="-exact-label" testId="detail-open-convex"
-                row gap=6 align-items="center"
-                  image "/assets/convex.png" width="0.95rem" height="0.95rem"
-                  text "Convex" font="-exact-footnote" font-weight=600
 
 component LandingHeader
   props
@@ -1443,6 +616,7 @@ component LandingHeader
         else
           button appearance="none" press=signIn testId="sign-in"
             text t("auth.signIn")
+
 
 component Landing
   props
@@ -1477,6 +651,7 @@ component Landing
           text error color="-exact-system-red" role="alert" testId="send-error"
         StoreLinks()
 
+
 component StoreLinks
   view
     row testId="landing-stores"
@@ -1484,6 +659,7 @@ component StoreLinks
         image "/assets/landing/app-store.svg" alt=t("landing.appStore")
       link href="https://play.google.com/store/apps/details?id=com.yastai.disposabl" testId="landing-google-play"
         image "/assets/landing/google-play.png" alt=t("landing.googlePlay")
+
 
 component LandingPlatforms
   view
@@ -1525,6 +701,7 @@ component LandingPlatforms
           LandingPlatform(name=t("landing.claudePlugin"), icon="/assets/claude-plugin.png")
           LandingPlatform(name=t("landing.codexPlugin"), icon="/assets/codex-plugin.png")
 
+
 component LandingPlatform
   props
     name: string
@@ -1533,6 +710,7 @@ component LandingPlatform
     row testId="landing-platform"
       image icon aria-hidden=true
       text name
+
 
 component DownloadsPage
   props
@@ -1560,6 +738,7 @@ component DownloadsPage
                 text "Android"
             StoreLinks()
 
+
 component DesktopDownload
   props
     name: string
@@ -1576,6 +755,7 @@ component DesktopDownload
         image icon aria-hidden=true
         text name
         text t("landing.downloadUnavailable") testId="desktop-download-status"
+
 
 component Composer
   props
@@ -1604,6 +784,7 @@ component Composer
           if landing
             text t("chat.build")
 
+
 component LibraryPlatformPanel
   props
     title: string
@@ -1619,6 +800,7 @@ component LibraryPlatformPanel
       button id="app-platform-dismiss" press=dismiss buttonStyle="bordered" testId="app-platform-close"
         text t("auth.close")
 
+
 component LibraryPlatformMarks
   props
     app: AppChoice
@@ -1633,67 +815,6 @@ component LibraryPlatformMarks
         button press=reveal(app.name, app.platforms) class=LibraryPlatformButton min-width=24 min-height=24 padding="3px 2px" title=t("apps.showPlatforms") aria-label=t("apps.showPlatforms") testId=`app-platform-more-${app.slug}`
           text `+${app.platforms.length - limit}` class=Muted font="-exact-footnote"
 
-component BuildBadge
-  props
-    build: Build
-    mobile: bool
-  derive inProgress = build.status == "building" or build.status == "updating" or build.status == "pending"
-  derive linkAllowed = build.url != "" and (not mobile or build.platform == "web")
-  view
-    if inProgress
-      row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
-        column width=6 height=6 border-radius=3 background-color="AccentColor"
-        image platformIcon(build.platform) width="0.875rem" height="0.875rem"
-        text `${platformLabel(build.platform)} · ${t("build.building")}` class=Muted font="-exact-caption1"
-    else if linkAllowed
-      link href=(build.platform == "android" and build.artifactUrl != "" ? build.artifactUrl : build.url) target="_blank" class=Panel padding="5px 8px" color="-exact-label" testId=`install-${build.platform}`
-        row gap=4 align-items="center"
-          image platformIcon(build.platform) width="0.875rem" height="0.875rem"
-          text (build.status == "error" ? `${platformLabel(build.platform)} · ${t("build.failed")}` : build.platform == "web" ? t("build.openWeb") : build.platform == "android" and build.artifactUrl != "" ? t("appDetail.downloadApk") : t("build.install", platform=platformLabel(build.platform))) font="-exact-caption1"
-    else
-      row gap=4 align-items="center" padding="5px 8px" border-radius=14 background-color="-exact-secondary-background" testId=`build-${build.platform}`
-        image platformIcon(build.platform) width="0.875rem" height="0.875rem"
-        text `${platformLabel(build.platform)} · ${buildLabel(build.status, build.mode)}` class=Muted font="-exact-caption1"
-
-component ProvidersView
-  props
-    visible: bool
-  resource providers = loadConnections() as shape Providers else empty()
-  mutation connection as shape ConnectionLink
-  derive provider = match connection { case some(result) => result.provider, case none => "" }
-  derive url = match connection { case some(result) => result.url, case none => "" }
-  task connectionPoll when visible
-    every(2500, poll)
-  action poll
-    if not pending(providers)
-      refresh providers
-  action connect(value: string)
-    if not pending(connection)
-      send connection = startConnection(value)
-  view
-    column gap=12
-      text t("nav.connections") class=PageTitle
-      text t("connections.body") class=Muted
-      if failed(providers) or failed(connection)
-        text t("connections.error") color="-exact-system-red" role="alert"
-        button press=poll
-          text t("app.tryAgain")
-      if current(providers)
-        for item in ["github", "convex"] key=item
-          column class=Panel gap=8 padding=16
-            row gap=8 align-items="center"
-              image "symbol:link" color="AccentColor"
-              text (item == "github" ? "GitHub" : "Convex") font="-exact-headline" flex=1
-              if item == "github" ? providers.github : providers.convex
-                text (item == "github" and providers.githubOwner != "" ? providers.githubOwner : t("connections.connected")) class=Muted testId=`connected-${item}`
-              else if provider == item and url != "" and not pending(connection)
-                link href=url target="_blank" testId=`open-${item}`
-                  text t("connections.continue")
-              else
-                button press=connect(item) disabled=pending(connection) buttonStyle="bordered" testId=`connect-${item}`
-                  text t("connections.connect")
-      else if not failed(providers)
-        text t("app.loading") class=Muted
 
 component StoreUpdate
   resource store = storeUpdateStatus() as shape StoreUpdateStatus else empty()
@@ -1733,6 +854,7 @@ component StoreUpdate
               text t("storeUpdate.failed") role="alert" testId="store-update-error"
         case none
 
+
 component ConsentForm
   props
     requestId: string
@@ -1763,127 +885,3 @@ component ConsentForm
             text t("mcp.deny")
           button press=decideConsent("approve") disabled=(busy) buttonStyle="filled" testId="mcp-approve"
             text t("mcp.allow")
-
-component ApiKeys
-  props
-    authBusy: bool
-  resource credentials = listCredentials() as shape Credentials
-  mutation credentialChange as shape CredentialReply then credentialsChanged
-  derive busy = authBusy or pending(credentialChange)
-  state keyName = ""
-  state writeAccess = false
-  state revealedKey = ""
-  action editKeyName(value: string)
-    keyName = value
-  action setWriteAccess(value: bool)
-    writeAccess = value
-  action hideKey
-    revealedKey = ""
-  action copyKey
-    copyText(revealedKey)
-  action issueKey
-    if not busy and keyName.trim() != ""
-      revealedKey = ""
-      send credentialChange = createKey(keyName, writeAccess)
-  action revokeKey(id: string)
-    if not busy
-      revealedKey = ""
-      send credentialChange = revokeConnection(id)
-  action credentialsChanged
-    match credentialChange
-      case some(result)
-        revealedKey = result.key
-        if result.key != ""
-          keyName = ""
-          writeAccess = false
-        refresh credentials
-      case none
-        revealedKey = ""
-  view
-    column gap=10 width="100%" max-width="26.25rem"
-      input id="key-name" value=keyName input=editKeyName submit=issueKey maxlength=100 placeholder=t("keys.name") aria-label=t("keys.name") testId="key-name"
-      row gap=8 align-items="center"
-        input type="checkbox" checked=writeAccess change=setWriteAccess aria-label=t("keys.write") testId="key-write"
-        text t("keys.write")
-      button press=issueKey disabled=(busy or keyName.trim() == "") buttonStyle="filled" testId="key-create"
-        text t("keys.create")
-      if failed(credentialChange) or failed(credentials)
-        text t("keys.failed") role="alert"
-      if revealedKey != ""
-        text t("keys.copyNow")
-        text revealedKey testId="new-api-key"
-        row gap=8
-          button press=copyKey
-            text t("keys.copy")
-          button press=hideKey
-            text t("keys.hide")
-      if pending(credentials)
-        text t("app.loading")
-      else
-        list
-          for connection in credentials.connections key=connection.id
-            column gap=4
-              text connection.name
-              for scope in connection.scopes key=scope
-                text scopeLabel(scope)
-              button press=revokeKey(connection.id) disabled=(busy) aria-label=t("keys.revokeNamed", name=connection.name)
-                text t("keys.revoke")
-
-component Pricing
-  props
-    signedIn: bool
-    authBusy: bool
-  resource billing = loadBilling(signedIn) as shape Billing else empty()
-  mutation billingReply as shape Checkout then finishBilling
-  mutation billingNavigation as shape Ok
-  derive canBuy = signedIn and billing.web and not authBusy and not pending(billingReply) and not pending(billingNavigation)
-  action refreshBilling
-    refresh billing
-  action selectOffer(offer: string)
-    if canBuy and (offer != "monthly" or not billing.monthlyActive)
-      send billingReply = startBilling("checkout", offer)
-  action showBillingPortal
-    if canBuy
-      send billingReply = startBilling("portal", "")
-  action finishBilling
-    let url = match billingReply { case some(result) => result.url, case none => "" }
-    if signedIn and url != ""
-      send billingNavigation = openBilling(url)
-  view
-    column gap=16 width="100%" max-width="36rem" margin-left="auto" margin-right="auto"
-      if failed(billingReply) or failed(billingNavigation)
-        text t("billing.error") role="alert" testId="billing-error"
-      if failed(billing)
-        text t("billing.error") role="alert" testId="billing-error"
-        button press=refreshBilling
-          text t("app.tryAgain")
-      else if billing.mode == "off"
-        text t("billing.disabled") testId="billing-disabled"
-      else if billing.mode == ""
-        text t("app.loading") testId="billing-loading"
-      else
-        if billing.mode == "test"
-          text t("billing.preview") color="-exact-secondary-label" testId="billing-preview"
-        if not signedIn
-          link href=path("home") testId="billing-sign-in"
-            text t("billing.signIn")
-        else
-          match billing.credits
-            case some(balance)
-              text t("billing.balance", count=formatNumber(balance, "decimal")) testId="credit-balance"
-            case none
-              text t("app.loading")
-          if match billing.planId { case some(plan) => plan != "", case none => false }
-            text t("billing.active") testId="monthly-active"
-          if not billing.web and billing.managedOnWeb
-            text t("billing.managedOnWeb") color="-exact-secondary-label" testId="billing-managed-on-web"
-        if billing.web
-          button press=selectOffer("monthly") disabled=(not canBuy or billing.monthlyActive) testId="monthly"
-            text t("billing.monthlyOffer", count=formatNumber(billing.monthlyCredits, "decimal"), price=formatNumber(billing.monthlyAmount, "currency", "USD"))
-          button press=selectOffer("topup") disabled=(not canBuy) testId="topup"
-            text t("billing.topupOffer", count=formatNumber(billing.topupCredits, "decimal"), price=formatNumber(billing.topupAmount, "currency", "USD"))
-          if signedIn
-            button press=showBillingPortal disabled=(not canBuy) testId="manage-billing"
-              text t("billing.manage")
-        else if not billing.managedOnWeb
-          text t("billing.storeUnavailable") color="-exact-secondary-label"
