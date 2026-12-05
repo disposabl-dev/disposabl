@@ -3,6 +3,10 @@ import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { env, internalAction, internalMutation, internalQuery, type ActionCtx } from "../_generated/server";
 
+import {
+  parseRunReadyRelease, parseRunReadyStorage, signedRunReadySetup, workerLifecycleCommand, workerStatusCommand,
+} from "./runReadyRelease";
+
 const deviceSnapshot = "disposabl-dev-environment-devices";
 const buildSnapshot = "disposabl-dev-environment";
 const buildLifetimeSeconds = 3 * 60 * 60;
@@ -301,14 +305,16 @@ export const reservePair = internalMutation({
 export const setPairSandbox = internalMutation({
   args: {
     id: v.id("boatSandboxPairs"), kind: sandboxKind, generation: v.number(),
-    sandboxId: v.optional(v.string()),
+    sandboxId: v.optional(v.string()), imageRelease: v.optional(v.string()),
   },
-  handler: async (ctx, { id, kind, generation, sandboxId }): Promise<SandboxPair["workspace"]> => {
+  handler: async (ctx, { id, kind, generation, sandboxId, imageRelease }): Promise<SandboxPair["workspace"]> => {
     const pair = await ctx.db.get("boatSandboxPairs", id);
     if (!pair) throw new Error("The Boat workspace pair no longer exists.");
     const current = pair[kind];
-    if (current.generation !== generation) return current;
-    const next = sandboxId ? { generation, sandboxId } : { generation: generation + 1 };
+    if (current.generation !== generation || (sandboxId && current.sandboxId)) return current;
+    const next = sandboxId
+      ? { generation, sandboxId, ...(kind === "devices" && imageRelease ? { imageRelease } : {}) }
+      : { generation: generation + 1 };
     await ctx.db.patch("boatSandboxPairs", id, { [kind]: next });
     return next;
   },
@@ -323,14 +329,58 @@ async function existingSandbox(id: string): Promise<Sandbox | null> {
   }
 }
 
+export const reserveRunReadyCreate = internalMutation({
+  args: { id: v.id("boatSandboxPairs"), generation: v.number(), imageRelease: v.string() },
+  returns: v.object({
+    generation: v.number(),
+    sandboxId: v.optional(v.string()),
+    imageRelease: v.optional(v.string()),
+    imageIssuedAt: v.optional(v.number()),
+  }),
+  handler: async (ctx, { id, generation, imageRelease }): Promise<SandboxPair["devices"]> => {
+    const pair = await ctx.db.get("boatSandboxPairs", id);
+    if (!pair) throw new Error("The Boat workspace pair no longer exists.");
+    const current = pair.devices;
+    if (current.generation !== generation || current.sandboxId) return current;
+    if (current.imageRelease === imageRelease && current.imageIssuedAt &&
+        Date.now() - current.imageIssuedAt < 90_000) return current;
+    const next = {
+      generation: current.imageIssuedAt ? generation + 1 : generation,
+      imageRelease,
+      imageIssuedAt: Date.now(),
+    };
+    await ctx.db.patch("boatSandboxPairs", id, { devices: next });
+    return next;
+  },
+});
+
+async function probeRunReadyWorker(sandboxId: string, command: string): Promise<boolean | null> {
+  try {
+    const probe = await request<{ exitCode: number }>("POST", `${sandboxPath(sandboxId)}/commands`, {
+      command, timeoutSeconds: 12,
+    });
+    return probe.exitCode === 0;
+  } catch (error) {
+    if (error instanceof BoatRequestError && [404, 409, 429, 502, 503, 504].includes(error.statusCode)) return null;
+    throw error;
+  }
+}
+
+function sandboxSummary(sandbox: Sandbox) {
+  const { id, state, hydrated, snapshots, snapshotAvailable, setupStatus } = sandbox;
+  return { id, state, hydrated, snapshots, snapshotAvailable, setupStatus };
+}
+
 async function provisionSandbox(
   ctx: ActionCtx,
   pair: SandboxPair,
   kind: typeof sandboxKind.type,
+  release?: ReturnType<typeof parseRunReadyRelease>,
 ): Promise<Sandbox> {
   const isDevices = kind === "devices";
+  const imageRelease = isDevices && release ? `${release.version}:${release.imageSha256}:${release.manifestSha256}` : undefined;
   const options = { type: isDevices ? "large" : "default", noEnv: true, ttlSeconds: 1800 };
-  let slot = pair[kind];
+  let slot: SandboxPair["devices"] = pair[kind];
   if (slot.sandboxId) {
     const current = await existingSandbox(slot.sandboxId);
     if (!isDevices && current?.state === "archived" && current.snapshotAvailable) {
@@ -338,7 +388,10 @@ async function provisionSandbox(
       return sandbox;
     }
     if (current && isDevices) {
-      if (current.snapshots === false && !endedDeviceStates.has(current.state)) return current;
+      if (current.snapshots === false && !endedDeviceStates.has(current.state) &&
+          pair.devices.imageRelease === imageRelease &&
+          (!release || !["done", "failed"].includes(current.setupStatus ?? "") ||
+            await probeRunReadyWorker(current.id, workerLifecycleCommand) !== false)) return current;
       await discard(current.id);
     } else if (current && current.state !== "archived") {
       return current;
@@ -349,20 +402,36 @@ async function provisionSandbox(
     if (slot.sandboxId) return fetchSandbox(slot.sandboxId);
   }
 
+  let setupScript = deviceWorkerSetup;
+  if (imageRelease && release) {
+    slot = await ctx.runMutation(internal.boat.deviceSnapshots.reserveRunReadyCreate, {
+      id: pair._id, generation: slot.generation, imageRelease,
+    });
+    if (slot.sandboxId) return fetchSandbox(slot.sandboxId);
+    if (slot.imageRelease !== imageRelease || !slot.imageIssuedAt) {
+      throw new Error("The Boat device image changed during provisioning. Retry.");
+    }
+    setupScript = await signedRunReadySetup(env.BOAT_RUN_READY_R2 ?? "", release, slot.imageIssuedAt);
+  }
   // Send the name at creation. The component's post-create rename requires a separate scope.
   const { sandbox } = await request<{ sandbox: Sandbox }>("POST", "/sandboxes", {
     ...options,
     name: isDevices ? `${pair.userId}-devices` : pair.userId,
-    from: isDevices ? deviceSnapshot : buildSnapshot,
-    ...(isDevices ? { snapshots: false, setupScript: deviceWorkerSetup } : {}),
+    ...(isDevices && release ? {} : { from: isDevices ? deviceSnapshot : buildSnapshot }),
+    ...(isDevices ? { snapshots: false, setupScript } : {}),
   }, { "Idempotency-Key": `${pair._id}-${kind}-${slot.generation}` });
   if (isDevices && sandbox.snapshots !== false) {
     await discard(sandbox.id);
     throw new Error("Boat enabled snapshots on a device worker.");
   }
-  await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
-    id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id,
+  const registered: SandboxPair["devices"] = await ctx.runMutation(internal.boat.deviceSnapshots.setPairSandbox, {
+    id: pair._id, kind, generation: slot.generation, sandboxId: sandbox.id, imageRelease,
   });
+  if (registered.sandboxId !== sandbox.id) {
+    await discard(sandbox.id);
+    if (registered.sandboxId) return fetchSandbox(registered.sandboxId);
+    throw new Error("The Boat sandbox was replaced during provisioning. Retry.");
+  }
   return sandbox;
 }
 
@@ -391,14 +460,21 @@ export const startDevices = internalAction({
 export const provision = internalAction({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }) => {
+    const release = env.BOAT_RUN_READY_RELEASE ? parseRunReadyRelease(env.BOAT_RUN_READY_RELEASE) : undefined;
+    if (release) parseRunReadyStorage(env.BOAT_RUN_READY_R2 ?? "");
     const pair: SandboxPair = await ctx.runMutation(internal.boat.deviceSnapshots.reservePair, { userId });
     const [workspace, devices] = await Promise.allSettled([
       provisionSandbox(ctx, pair, "workspace"),
-      provisionSandbox(ctx, pair, "devices"),
+      provisionSandbox(ctx, pair, "devices", release),
     ]);
     if (workspace.status === "rejected") throw workspace.reason;
     if (devices.status === "rejected") throw devices.reason;
-    await ctx.scheduler.runAfter(0, internal.boat.deviceSnapshots.startDevices, { sandboxId: devices.value.id });
-    return { workspace: workspace.value, devices: devices.value };
+    if (!release) {
+      await ctx.scheduler.runAfter(0, internal.boat.deviceSnapshots.startDevices, { sandboxId: devices.value.id });
+      return { workspace: sandboxSummary(workspace.value), devices: sandboxSummary(devices.value) };
+    }
+    const device = devices.value;
+    const devicesReady = ["ready", "idle", "running"].includes(device.state) && await probeRunReadyWorker(device.id, workerStatusCommand) === true;
+    return { workspace: sandboxSummary(workspace.value), devices: sandboxSummary(device), devicesReady };
   },
 });

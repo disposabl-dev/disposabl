@@ -38,3 +38,80 @@ test("workspace and boat actions wire lean user snapshots, Exact R2 kit, and aut
   expect(runSrc).toContain("disposabl-device status");
   expect(runSrc).toContain("--prefetch-game-cache");
 });
+
+test("run-ready releases require verified private R2 app taps on fresh workers", async () => {
+  const { parseRunReadyRelease } = await import("../convex/boat/runReadyRelease");
+  const release = {
+    version: "pilot-1",
+    imageSha256: "a".repeat(64),
+    manifestSha256: "b".repeat(64),
+    runs: ["first", "second", "third"].map((sandbox, index) => ({
+      sandboxId: `bx_${sandbox}`,
+      cpuModel: index === 2 ? "26:68" : "26:2",
+      androidTapMs: 60_000,
+      iosTapMs: 66_000,
+      freshWorker: true,
+      snapshotsDisabled: true,
+      appSourceVcpus: 4,
+      transport: "private-r2",
+    })),
+  };
+  expect(parseRunReadyRelease(JSON.stringify(release)).version).toBe("pilot-1");
+  for (const change of [
+    { transport: "private-boat" },
+    { iosTapMs: 66_001 },
+    { androidTapMs: 0 },
+    { androidTapMs: "42000" },
+    { freshWorker: false },
+    { snapshotsDisabled: false },
+    { appSourceVcpus: 8 },
+    { sandboxId: "bx_second" },
+  ]) {
+    const [first, ...others] = release.runs;
+    const candidate = { ...release, runs: [{ ...first, ...change }, ...others] };
+    expect(() => parseRunReadyRelease(JSON.stringify(candidate))).toThrow();
+  }
+  expect(() => parseRunReadyRelease(JSON.stringify({ ...release, runs: release.runs.slice(0, 2) }))).toThrow();
+  expect(() => parseRunReadyRelease(JSON.stringify({
+    ...release, runs: release.runs.map(run => ({ ...run, cpuModel: "26:2" })),
+  }))).toThrow();
+});
+
+test("Boat image setup carries only short-lived private read URLs and fits the setup request", async () => {
+  const { runReadySetup, signedRunReadySetup } = await import("../convex/boat/runReadyRelease");
+  const storage = {
+    accountId: "e".repeat(32),
+    bucket: "private-device-images",
+    accessKeyId: "test-access-id",
+    secretAccessKey: "never-send-the-r2-secret-to-a-worker",
+  };
+  const candidate = {
+    version: "v1",
+    imageSha256: "a".repeat(64),
+    manifestSha256: "b".repeat(64),
+    runs: [],
+  };
+  const issuedAt = Date.UTC(2026, 11, 5, 10);
+  const setup = await signedRunReadySetup(JSON.stringify(storage), candidate, issuedAt);
+  expect(await signedRunReadySetup(JSON.stringify(storage), candidate, issuedAt)).toBe(setup);
+  expect(setup).toContain("X-Amz-Date=20261205T100000Z");
+  const result = spawnSync("bash", ["-n"], { input: setup, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(Buffer.byteLength(setup)).toBeLessThan(65_536);
+  expect(setup).not.toContain(storage.secretAccessKey);
+  expect(setup).toContain("X-Amz-Expires=240");
+  expect(setup).toContain("X-Amz-Signature=");
+  expect(setup).toContain("devices.sqsh");
+  expect(setup).toContain("ranges.json");
+  expect(setup).not.toContain("apt-get");
+  expect(() => runReadySetup("https://public.r2.dev/image", "https://public.r2.dev/manifest", "a".repeat(64))).toThrow();
+  expect(() => runReadySetup(
+    `https://${storage.accountId}.r2.cloudflarestorage.com/image"\nDISPOSABL_RUN_READY_2`,
+    `https://${storage.accountId}.r2.cloudflarestorage.com/ranges.json`,
+    "a".repeat(64),
+  )).toThrow();
+
+  const generator = join(import.meta.dir, "../boat/runReady/generate-bootstrap.ts");
+  const generated = spawnSync("bun", [generator, "--check"], { encoding: "utf8" });
+  expect(generated.status, generated.stderr).toBe(0);
+});

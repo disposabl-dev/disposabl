@@ -38,7 +38,9 @@ type Env = {
   readonly BOAT_AGENT_ENVIRONMENT: string | undefined;
   readonly BOAT_AGENT_MODEL: string | undefined;
   readonly BOAT_AGENT_SNAPSHOT: string | undefined;
-  readonly BOAT_API_KEY: string | undefined;
+  readonly BOAT_API_KEY: string;
+  readonly BOAT_RUN_READY_R2: string | undefined;
+  readonly BOAT_RUN_READY_RELEASE: string | undefined;
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;

@@ -10,6 +10,7 @@
 
 import type * as agent_actions_boat from "../agent/actions/boat.js";
 import type * as agent_actions_credentials from "../agent/actions/credentials.js";
+import type * as agent_actions_devices from "../agent/actions/devices.js";
 import type * as agent_actions_run from "../agent/actions/run.js";
 import type * as agent_actions_skillsV5 from "../agent/actions/skillsV5.js";
 import type * as agent_actions_subq from "../agent/actions/subq.js";
@@ -18,6 +19,7 @@ import type * as agent_http from "../agent/http.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
 import type * as agent_validators from "../agent/validators.js";
+import type * as agent_workspaces from "../agent/workspaces.js";
 import type * as app from "../app.js";
 import type * as apps_actions_convex from "../apps/actions/convex.js";
 import type * as apps_actions_create from "../apps/actions/create.js";
@@ -33,6 +35,8 @@ import type * as apps_validators from "../apps/validators.js";
 import type * as auth from "../auth.js";
 import type * as billing_index from "../billing/index.js";
 import type * as boat_deviceSnapshots from "../boat/deviceSnapshots.js";
+import type * as boat_runReadyRelease from "../boat/runReadyRelease.js";
+import type * as boat_runReadyWorker from "../boat/runReadyWorker.js";
 import type * as connections_actions_crypto from "../connections/actions/crypto.js";
 import type * as connections_actions_oauth from "../connections/actions/oauth.js";
 import type * as connections_convex_index from "../connections/convex/index.js";
@@ -67,6 +71,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   "agent/actions/boat": typeof agent_actions_boat;
   "agent/actions/credentials": typeof agent_actions_credentials;
+  "agent/actions/devices": typeof agent_actions_devices;
   "agent/actions/run": typeof agent_actions_run;
   "agent/actions/skillsV5": typeof agent_actions_skillsV5;
   "agent/actions/subq": typeof agent_actions_subq;
@@ -75,6 +80,7 @@ declare const fullApi: ApiFromModules<{
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
   "agent/validators": typeof agent_validators;
+  "agent/workspaces": typeof agent_workspaces;
   app: typeof app;
   "apps/actions/convex": typeof apps_actions_convex;
   "apps/actions/create": typeof apps_actions_create;
@@ -90,6 +96,8 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   "billing/index": typeof billing_index;
   "boat/deviceSnapshots": typeof boat_deviceSnapshots;
+  "boat/runReadyRelease": typeof boat_runReadyRelease;
+  "boat/runReadyWorker": typeof boat_runReadyWorker;
   "connections/actions/crypto": typeof connections_actions_crypto;
   "connections/actions/oauth": typeof connections_actions_oauth;
   "connections/convex/index": typeof connections_convex_index;

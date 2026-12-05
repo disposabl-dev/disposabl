@@ -76,3 +76,44 @@ boat exec <sandbox-id> -- disposabl-device iphone-duo ready
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 
 Disposabl sets the service origin on Boat create and resume. Before each agent turn it rotates a 30-day session in memory and verifies `disposabl login status`. Provider and app operations require an active turn. Git and `gh` obtain a GitHub App token for the linked repository with Contents, Pull requests, and Workflows write access and Actions read access. The agent follows the app-building skill, publishes to `main` by default, and uses a worktree and pull request when asked for a preview.
+
+### Run-ready device image qualification
+
+The separate device-worker provisioning action can use a versioned image from a
+private R2 bucket. It creates a blank 8-vCPU worker with Boat snapshots disabled.
+The bootstrap verifies the range manifest and every image range, mounts the
+SquashFS read-only, and starts both devices under one supervised service.
+Android cold-boots, and the iPhone uses the bundled QEMU checkpoint and a fresh
+writable overlay.
+
+1. Start a fresh 8-vCPU builder with `--no-env --no-snapshots` from the clean
+   device seed. Verify Boat reports `holdsCreatorLogins=false` and that the seed
+   was built without tenant files or credentials. Run `bash boat/runReady/build.sh
+   /var/tmp/release` on the builder.
+2. From the builder, run `bash boat/runReady/publish-candidate.sh /var/tmp/release
+   <version>` with the dedicated device bucket and the corresponding R2
+   credentials. The publisher checks that public domains are disabled and
+   uploads the candidate under an immutable path. Keep this bucket separate
+   from the public Exact cache.
+3. With read-only R2 access in `BOAT_RUN_READY_R2`, render the candidate setup
+   using `bun boat/runReady/render-canary.ts <version> <image-sha256>
+   <ranges.json> <new-setup-path>`. Use that setup with
+   `boat new --type large --no-env --no-snapshots --setup-file <new-setup-path>`.
+   Start the clock at the create request. On that worker, first confirm both
+   control endpoints work, then send fresh test apps from a 4-vCPU workspace,
+   install them, and verify a visible tap on each device. Record the app tap
+   times and the CPU model. With the complete image, include all download time
+   in those numbers.
+4. Set `BOAT_RUN_READY_RELEASE` only after qualification. The JSON contains
+   `version`, `imageSha256`, `manifestSha256`, and `runs`. Each run contains
+   the unique `sandboxId`, `cpuModel`, `androidTapMs`, `iosTapMs`,
+   `freshWorker: true`, `snapshotsDisabled: true`, `appSourceVcpus: 4`, and
+   `transport: "private-r2"`. The action requires at least three passing
+   runs across two CPU models and at most 66 seconds to each verified tap.
+   The R2 settings contain `accountId`, `bucket`, `accessKeyId`, and
+   `secretAccessKey`. A worker receives expiring read URLs for two objects.
+
+This release switch applies to `boat/deviceSnapshots:provision`. The live agent
+still uses its existing workspace route. Keep the separate worker behind
+qualification and a verified workspace-to-device control path before switching
+the live agent.

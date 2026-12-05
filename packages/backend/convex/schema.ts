@@ -80,7 +80,7 @@ export default defineSchema({
   boatSandboxPairs: defineTable({
     userId: v.id("users"),
     workspace: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),
-    devices: v.object({ generation: v.number(), sandboxId: v.optional(v.string()) }),
+    devices: v.object({ generation: v.number(), sandboxId: v.optional(v.string()), imageRelease: v.optional(v.string()), imageIssuedAt: v.optional(v.number()) }),
   }).index("by_user", ["userId"]),
 
   apps: defineTable({
