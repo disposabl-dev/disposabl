@@ -1,0 +1,71 @@
+style ModeToggleTrack
+  display="flex" flex-direction="row" align-items="center" flex-shrink=0 gap=2
+  height=36 padding=3 box-sizing="border-box" border-radius=999
+  border="1px solid light-dark(#101a321f, #f8f5ef26)"
+  background-color="light-dark(#101a320a, #f8f5ef12)"
+
+style ModeToggleButton
+  appearance="none" display="flex" align-items="center" justify-content="center"
+  width=30 height=28 padding=0 box-sizing="border-box"
+  border="1px solid transparent" border-radius=999 cursor="pointer"
+  :hover
+    background-color="light-dark(#101a320f, #f8f5ef14)"
+    color="light-dark(#101a32, #f8f5ef)"
+
+style ModeToggleMobileRow
+  display="flex" flex-direction="row" align-items="center" justify-content="space-between"
+  gap=10 min-height=36 box-sizing="border-box"
+
+style ModeToggleMobileSelect
+  min-height=34 min-width=0 max-width="100%" padding="4px 10px" box-sizing="border-box"
+  border="1px solid light-dark(#101a3224, #f8f5ef2e)" border-radius=9
+  background-color="light-dark(#ffffff, #202d48)"
+  color="light-dark(#101a32, #f8f5ef)"
+  font-size=13 font-weight=550
+
+component ModeToggle
+  props
+    value: string
+    onChange: action
+    label: string
+    systemLabel: string
+    lightLabel: string
+    darkLabel: string
+    mobile: bool
+    controlId: string
+  view
+    if mobile
+      row class=ModeToggleMobileRow width="100%" testId=controlId
+        text label font="-exact-subheadline" font-weight=550 color="-exact-label" white-space="nowrap" testId=`${controlId}-label`
+        select class=ModeToggleMobileSelect value=value change=onChange aria-label=label testId=`${controlId}-select`
+          option systemLabel value="system"
+          option lightLabel value="light"
+          option darkLabel value="dark"
+    else
+      row class=ModeToggleTrack role="group" aria-label=label testId=controlId
+        ModeToggleOption(optionValue="system", optionLabel=systemLabel, value=value, onChange=onChange, controlId=controlId)
+        ModeToggleOption(optionValue="light", optionLabel=lightLabel, value=value, onChange=onChange, controlId=controlId)
+        ModeToggleOption(optionValue="dark", optionLabel=darkLabel, value=value, onChange=onChange, controlId=controlId)
+
+component ModeToggleOption
+  props
+    optionValue: string
+    optionLabel: string
+    value: string
+    onChange: action
+    controlId: string
+  derive selected = value == optionValue
+  view
+    button class=ModeToggleButton press=onChange(optionValue) aria-label=optionLabel title=optionLabel aria-pressed=selected testId=`${controlId}-${optionValue}` background-color=(selected ? "light-dark(#ffffff, #2d3b59)" : "transparent") border-color=(selected ? "light-dark(#101a321a, #f8f5ef24)" : "transparent") box-shadow=(selected ? "0 1px 2px light-dark(#101a321a, #0000004d)" : "none") color=(selected ? "light-dark(#101a32, #f8f5ef)" : "light-dark(#565d6c, #aeb8cc)")
+      if optionValue == "system"
+        svg width=15 height=15 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.8 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true
+          rect x=3 y=4 width=18 height=12 rx=2
+          line x1=8 y1=20 x2=16 y2=20
+          line x1=12 y1=16 x2=12 y2=20
+      else if optionValue == "light"
+        svg width=15 height=15 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.8 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true
+          circle cx=12 cy=12 r=4
+          path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"
+      else
+        svg width=15 height=15 viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width=1.8 stroke-linecap="round" stroke-linejoin="round" aria-hidden=true
+          path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"
