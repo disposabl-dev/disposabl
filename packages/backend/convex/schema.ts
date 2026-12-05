@@ -1,7 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { activeTurn, sandboxSession } from "./agent/validators";
-import { convexAccount, flow, githubAccount } from "./connections/validators";
+import { appleAccount, appleFlow, convexAccount, flow, githubAccount } from "./connections/validators";
 import { releaseMode, releaseRun, releaseStatus } from "./deployments/validation";
 
 const platformResult = v.object({
@@ -113,6 +113,15 @@ export default defineSchema({
     .index("by_publishKeyId", ["publishKeyId"])
     .index("by_agentThreadId", ["agentThreadId"]),
 
+  appleUploads: defineTable({
+    appId: v.id("apps"),
+    buildNumber: v.number(),
+    version: v.string(),
+    commitSha: v.string(),
+    assetDigest: v.string(),
+    started: v.optional(v.literal(true)),
+  }).index("by_appId_and_buildNumber", ["appId", "buildNumber"]),
+
   turnTimings: defineTable({
     threadId: v.string(),
     assistantMessageId: v.string(),
@@ -135,10 +144,13 @@ export default defineSchema({
     userId: v.id("users"),
     github: v.optional(githubAccount),
     convex: v.optional(convexAccount),
+    apple: v.optional(appleAccount),
+    appleFlow: v.optional(appleFlow),
     githubFlow: v.optional(flow),
     convexFlow: v.optional(flow),
   })
     .index("by_userId", ["userId"])
     .index("by_github_state", ["githubFlow.stateHash"])
-    .index("by_convex_state", ["convexFlow.stateHash"]),
+    .index("by_convex_state", ["convexFlow.stateHash"])
+    .index("by_apple_state", ["appleFlow.stateHash"]),
 });

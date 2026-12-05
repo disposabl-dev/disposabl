@@ -15,12 +15,13 @@ export async function readStatus(ctx: Pick<QueryCtx, "db">, userId: Id<"users">)
   return {
     github: row?.github ? { connected: true, owner: row.github.owner } : { connected: false },
     convex: row?.convex ? { connected: true, teamId: row.convex.teamId } : { connected: false },
+    apple: { connected: Boolean(row?.apple) },
   };
 }
 
 export const status = internalQuery({
   platforms: true,
-  description: "Get GitHub and Convex connection status.",
+  description: "Get account connection status.",
   args: user,
   returns: connectionsStatus,
   handler: (ctx, { userId }) => readStatus(ctx, userId),

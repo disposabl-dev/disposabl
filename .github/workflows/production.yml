@@ -1,0 +1,24 @@
+name: Production delivery
+on:
+  workflow_run:
+    workflows: [Deploy app]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      deploy_run_id:
+        description: Successful main Deploy app run ID
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+  id-token: write
+jobs:
+  apple:
+    if: github.repository != 'disposabl-dev/create-disposabl-app' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    uses: disposabl-dev/create-disposabl-app/.github/workflows/production-apple.yml@main
+    with:
+      deploy_run_id: ${{ github.event.workflow_run.id || inputs.deploy_run_id }}
+      # Match the existing Disposabl iOS store release declaration.
+      uses_non_exempt_encryption: 'false'
