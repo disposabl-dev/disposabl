@@ -77,10 +77,11 @@ test("computeSubqCost and formatSubqTelemetry compute exact Savant 1.4 and Boat 
   expect(summary).toContain("$0.0852 total");
 });
 
-test("SKILLS_V5 bundles all 8 Skills v5 SKILL.md files", () => {
+test("SKILLS_V5 bundles all 9 Skills v5 SKILL.md files", () => {
   const names = SKILLS_V5.map(([name]) => name);
   expect(names).toEqual([
     "disposabl-build-app",
+    "disposabl-cicd",
     "disposabl-game-studio",
     "disposabl-gtm-growth",
     "disposabl-pricing-monetization",

@@ -18,7 +18,11 @@ Use the connected `disposabl` MCP server (`https://www.disposabl.dev/mcp`) when 
 3. **Create a new app**
    - Confirm both GitHub and Convex are connected first.
    - Call `apps_internal_create` with `{ appSlug, appName }` to provision the GitHub repository, Convex project, and GitHub Actions publish secret.
-4. **Inspect pull request previews**
-   - Call `previews_internal_list` with `{ appSlug, paginationOpts: { cursor: null, numItems: 20 } }` or `previews_internal_get` with `{ previewSlug }` to inspect preview deployments.
-5. **Run workspace coding turns**
+4. **Create or inspect PR / preview deployments**
+   - **PR and preview are interchangeable.** For exploration, bug fixes, or preview requests, automatically create a git worktree and branch from `origin/main`, push, and open a same-repository pull request — do not push directly to `main` or block on a cold local web build.
+   - GitHub Actions builds and deploys enabled **Web, API, and MCP** preview targets and automatically creates/updates the `pr-<N>` record (`<appSlug>--pr-<N>`) in Disposabl's `previews` database via GitHub OIDC (no manual `previews_internal_create` needed).
+   - Call `previews_internal_list` with `{ appSlug, paginationOpts: { cursor: null, numItems: 20 } }` or `previews_internal_get` with `{ previewSlug }` (or `disposabl previews get --previewSlug <appSlug>--pr-<N>`) to read live preview URLs and statuses.
+5. **Ship production releases (`main`)**
+   - Merging to `main` automatically runs GitHub Actions to deploy production Web, API, and MCP, build enabled native packages (Android, iOS, macOS, Linux, Windows), publish agent plugins, and update Disposabl's production database automatically via `DISPOSABL_PUBLISH_KEY`.
+6. **Run workspace coding turns**
    - Use `agent_internal_sendMessage` and `agent_internal_getMessages` to start or follow a Disposabl coding turn for an app.

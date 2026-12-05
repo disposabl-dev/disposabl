@@ -12,6 +12,7 @@ Build, deploy, and manage multi-platform Exact and Convex apps with Disposabl.
 
 - `disposabl-apps`: Inspect, create, and manage Disposabl apps, deployments, pull request previews, and GitHub/Convex connections using the Disposabl MCP server.
 - `disposabl-build-app`: End-to-end engineering spine for building, verifying, and shipping Disposabl apps and native GPU games on Exact and Convex across web, mobile, desktop, API, CLI, SDK, and agent-plugin targets.
+- `disposabl-cicd`: Concise CI/CD guide for Disposabl apps across local development, automatic GitHub Actions PR/preview environments, and production main releases across web, API/MCP, mobile, desktop, CLI, SDK, and agent plugins.
 - `disposabl-game-studio`: Native GPU Game Studio — builds console-grade 3D/2.5D/2D games on Exact's native GPU engine (Metal/Vulkan/WebGPU) with Rapier 3D physics, 5-channel PBR assets, HDR IBL lighting, water/volumetric shafts, custom WGSL render hooks, full-screen split touch input, and 6 physics invariants.
 - `disposabl-gtm-growth`: Positioning, a calm front door within the Calm Budget, one share moment built where pride peaks, truthful off-screen launch-kit files, and invisible search and agent discovery.
 - `disposabl-pricing-monetization`: Clear value metrics, simple plan architecture (2 consumer / 3 pro max), money shown in exactly two places, and honest native StoreKit 2 / Play Billing and web checkout wiring.
