@@ -1,0 +1,124 @@
+{
+  "baseline": {
+    "commit": "20c05d2ad17b6bceb88237d1676dc3ab0ae767da",
+    "url": "https://www.disposabl.dev/",
+    "control": "SELECT",
+    "scheme": "dark",
+    "value": "dark",
+    "width": 1280
+  },
+  "preview": {
+    "slug": "disposabl-preview-mode-toggle-29",
+    "url": "https://disposabl--pr-29.disposabl.xyz/",
+    "head": "74821a2932ffa62f2ea3f36727af35a561d1a70d",
+    "deploymentCommit": "c2f54b566a94f30f421f8e49fd94f12c0bbdce31",
+    "run": 47540410435
+  },
+  "desktopLanding": [
+    {
+      "clicked": "Dark",
+      "appScheme": "dark",
+      "leftOfDownload": true,
+      "on": [
+        "Dark"
+      ],
+      "scheme": "dark"
+    },
+    {
+      "clicked": "Light",
+      "appScheme": "light",
+      "leftOfDownload": true,
+      "on": [
+        "Light"
+      ],
+      "scheme": "light"
+    },
+    {
+      "clicked": "System",
+      "appScheme": "light",
+      "leftOfDownload": true,
+      "on": [
+        "System"
+      ],
+      "scheme": "light"
+    },
+    {
+      "clicked": "Dark",
+      "appScheme": "dark",
+      "leftOfDownload": true,
+      "on": [
+        "Dark"
+      ],
+      "scheme": "dark"
+    }
+  ],
+  "mobileLanding": [
+    {
+      "selected": "light",
+      "fits": true,
+      "labelLeft": true,
+      "options": [
+        "System",
+        "Light",
+        "Dark"
+      ],
+      "scheme": "light",
+      "value": "light"
+    },
+    {
+      "selected": "system",
+      "fits": true,
+      "labelLeft": true,
+      "options": [
+        "System",
+        "Light",
+        "Dark"
+      ],
+      "scheme": "light dark",
+      "value": "system"
+    },
+    {
+      "selected": "dark",
+      "fits": true,
+      "labelLeft": true,
+      "options": [
+        "System",
+        "Light",
+        "Dark"
+      ],
+      "scheme": "dark",
+      "value": "dark"
+    }
+  ],
+  "downloads": {
+    "afterClick": {
+      "heading": "Download Disposabl",
+      "pressed": "Dark",
+      "scheme": "dark",
+      "url": "https://disposabl--pr-29.disposabl.xyz/downloads"
+    },
+    "afterReload": {
+      "heading": "Download Disposabl",
+      "pressed": "Dark",
+      "scheme": "dark",
+      "url": "https://disposabl--pr-29.disposabl.xyz/downloads"
+    }
+  },
+  "desktopSidebar": {
+    "active": "Dark",
+    "scheme": "dark",
+    "sidebarBottomOffset": 16,
+    "url": "/apps"
+  },
+  "mobileSidebar": {
+    "bottomOffset": 16,
+    "options": [
+      "System",
+      "Light",
+      "Dark"
+    ],
+    "scheme": "light",
+    "url": "/apps",
+    "value": "light"
+  }
+}
