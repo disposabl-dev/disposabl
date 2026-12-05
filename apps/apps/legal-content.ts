@@ -56,8 +56,8 @@ export const legalDocuments = {
         "title": "Your privacy rights",
         "paragraphs": [
           "Depending on the laws that apply, you may request access to your personal information, correction, erasure, restriction of processing, or a portable copy. You may object to processing based on legitimate interests and withdraw consent where processing relies on it. These rights can have legal exceptions.",
-          "Use the privacy request page to contact us. We may need proportionate information to verify your identity. Under the GDPR, we respond without undue delay and normally within one month. If a permitted extension is needed, we explain the reasons within that first month. You may complain to your competent data protection authority, including where you live or work in the EEA.",
-          "Account deletion can be requested through the privacy contact on the account-deletion page. Submitting a request does not mean deletion is complete. Some records may need to be retained for an identified legal reason; we explain any applicable exceptions when handling your request."
+          "Email the privacy contact in this policy to submit a request. We may need proportionate information to verify your identity. Under the GDPR, we respond without undue delay and normally within one month. If a permitted extension is needed, we explain the reasons within that first month. You may complain to your competent data protection authority, including where you live or work in the EEA.",
+          "To delete your account and associated information, email vivek@yast.ai. Include enough information for us to locate your account. Do not send passwords, payment card details, or identity documents. Submitting a request does not mean deletion is complete. Some records may need to be retained for an identified legal reason; we explain any applicable exceptions when handling your request."
         ]
       },
       {
@@ -125,7 +125,7 @@ export const legalDocuments = {
         "title": "Ending use",
         "paragraphs": [
           "You may stop using the service and request account deletion at any time. We may restrict access where reasonably necessary to address a breach, protect the service, or comply with law. Where appropriate and lawful, we provide notice and a way to raise a concern.",
-          "Our privacy policy and deletion page explain how personal information is handled after a deletion request and any permitted retention."
+          "Our privacy policy explains how personal information is handled after a deletion request and any permitted retention."
         ]
       },
       {
@@ -139,43 +139,4 @@ export const legalDocuments = {
     "effective": "2026-11-16",
     "contact": "vivek@yast.ai"
   },
-  "privacy-request": {
-    "title": "Privacy requests",
-    "description": "Ask to access, correct, export, or delete your personal information.",
-    "sections": [
-      {
-        "title": "Contact the publisher",
-        "paragraphs": [
-          "Use the privacy contact below and describe your request. Include enough information to locate your account. Do not send passwords, payment card details, or identity documents by email.",
-          "The publisher may need to verify your identity before handling a request. This page does not submit or track requests automatically."
-        ]
-      }
-    ],
-    "effective": "2026-11-16",
-    "contact": "vivek@yast.ai"
-  },
-  "delete-account": {
-    "title": "Delete your account",
-    "description": "Learn how to request deletion of your account and associated information.",
-    "sections": [
-      {
-        "title": "Request account deletion",
-        "paragraphs": [
-          "In Settings, choose account deletion and confirm the request. Save the receipt reference to check its status on this page after signing out. You can also email vivek@yast.ai to request deletion; include enough information to locate your account, but do not send passwords, payment card details or identity documents.",
-          "A request schedules bounded cleanup; it does not mean deletion is complete. External work or historical records may require investigation before completion. We clean up associated content, known files, connected credentials and the identified managed Boat sandbox. Your own GitHub, Convex, Vercel and Expo projects remain in your provider accounts.",
-          "We retain transaction and compute records for reconciliation and applicable obligations, and pseudonymous identity and abuse-prevention fences to prevent reuse and protect the service. These fences currently have no fixed deletion date. Contact us about unresolved records and retention.",
-          "Uninstalling the app does not delete your account. Account deletion does not itself cancel an app-store subscription; manage subscriptions through the store where you purchased them."
-        ]
-      }
-    ],
-    "effective": "2026-11-16",
-    "contact": "vivek@yast.ai"
-  },
-  "support": {
-    "title": "Support",
-    "description": "Contact us for help with Disposabl.",
-    "sections": [],
-    "effective": "",
-    "contact": "vivek@yast.ai"
-  }
 };

@@ -88,6 +88,7 @@
   "theme.light": "Light",
   "theme.dark": "Dark",
   "landing.title": "Make your own software",
+  "landing.nativeSubtitle": "Build apps, games, and AI agents",
   "landing.subtitle": "Build apps, games, and AI agents",
   "landing.subtitlePrefix": "Build ",
   "landing.subtitleApps": "apps",
