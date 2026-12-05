@@ -1,4 +1,5 @@
 use ConvexLive from "@exact/convex"
+use LegalAgreement, LegalPage from "./legal.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
 use desktopHelperStatus, desktopHelperAction, DesktopHelperStatus, DesktopHelperActionResult from "@disposabl/desktop-ios-installer"
@@ -71,6 +72,12 @@ routes nav
   home "/"
     guides "/guides"
     downloads "/downloads"
+    privacy "/legal/privacy"
+    terms "/legal/terms"
+    termsOfUse "/legal/terms-of-use"
+    privacyRequest "/legal/privacy-request"
+    deleteAccount "/legal/delete-account"
+    support "/support"
     projects "/apps"
       project "/apps/:slug"
         projectChat "/apps/:slug/chat"
@@ -589,6 +596,8 @@ component Apps
             Landing(signedIn=signedIn, draft=draft, busy=busySending, error=(failed(sent) ? t("chat.sendError") : sendError), edit=editDraft, submit=sendDraft, signIn=signIn)
           else if e.id == route.id and surface.platform == "web" and e.name == "downloads"
             DownloadsPage(signedIn=signedIn, signIn=signIn)
+          else if e.id == route.id and surface.platform == "web" and (e.name == "privacy" or e.name == "terms" or e.name == "termsOfUse" or e.name == "privacyRequest" or e.name == "deleteAccount" or e.name == "support")
+            LegalPage(documentKey=(e.name == "termsOfUse" ? "terms" : e.name == "privacyRequest" ? "privacy-request" : e.name == "deleteAccount" ? "delete-account" : e.name))
           else if e.id == route.id
             row flex=1 min-height=0
               if large or menuOpen
@@ -865,6 +874,8 @@ component Apps
                                     text t("auth.google")
                               button press=toggleCreate disabled=authChanging testId="toggle-create"
                                 text (creating ? t("auth.backToSignIn") : t("auth.createTitle"))
+                              if surface.platform == "web"
+                                LegalAgreement()
                             else if authError == ""
                               text t("auth.checking") class=Muted
                             else
@@ -1342,9 +1353,9 @@ component DownloadsPage
         row testId="downloads-groups"
           column testId="downloads-desktop"
             text t("landing.desktop") role="heading" aria-level=2
-            DesktopDownload(name="Mac", icon="/assets/landing/apple.svg", url="https://appdrop.app/d/qiu6ermhsp")
-            DesktopDownload(name="Windows", icon="/assets/landing/windows.svg", url="https://github.com/disposabl-dev/disposabl/releases/download/exact-windows-v0.1.0-b288/app-windows-x64.zip")
-            DesktopDownload(name="Linux", icon="/assets/landing/linux.svg", url="https://github.com/disposabl-dev/disposabl/releases/download/exact-linux-v0.1.0-b288/app-linux-x64.tar.gz")
+            DesktopDownload(name="Mac", icon="/assets/landing/apple.svg", url="https://appdrop.app/api/drops/qiu6ermhsp/file")
+            DesktopDownload(name="Windows", icon="/assets/landing/windows.svg", url="")
+            DesktopDownload(name="Linux", icon="/assets/landing/linux.svg", url="")
           column testId="downloads-mobile"
             text t("landing.mobile") role="heading" aria-level=2
             row testId="downloads-qr"
@@ -1362,10 +1373,16 @@ component DesktopDownload
     icon: string
     url: string
   view
-    link href=url aria-label=t("landing.downloadFor", platform=name) testId="desktop-download"
-      image icon aria-hidden=true
-      text name
-      image "symbol:download" aria-hidden=true testId="desktop-download-icon"
+    if url != ""
+      link href=url aria-label=t("landing.downloadFor", platform=name) testId="desktop-download"
+        image icon aria-hidden=true
+        text name
+        image "symbol:download" aria-hidden=true testId="desktop-download-icon"
+    else
+      row testId="desktop-download" aria-disabled=true
+        image icon aria-hidden=true
+        text name
+        text t("landing.downloadUnavailable") testId="desktop-download-status"
 
 component Composer
   props

@@ -1,4 +1,4 @@
-#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"]) {
+#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"], [data-testid="public-legal"]) {
   --paper: light-dark(#f8f5ef, #101a32);
   --ink: light-dark(#101a32, #f8f5ef);
   --muted: light-dark(#565d6c, #c3cadd);
@@ -276,6 +276,8 @@
 }
 #exact-root [data-testid="desktop-download"] img { width: 20px; height: 20px; object-fit: contain; }
 #exact-root [data-testid="desktop-download-icon"] { color: var(--muted); }
+#exact-root [data-testid="desktop-download"][aria-disabled="true"] { grid-template-columns: 22px 1fr auto; }
+#exact-root [data-testid="desktop-download-status"] { color: var(--muted); font-size: 12px; font-weight: 400; }
 
 #exact-root [data-testid="downloads-qr"] {
   display: grid !important;
@@ -303,11 +305,11 @@
 html[data-disposabl-mobile] #exact-root [data-testid="downloads-mobile"] [data-testid="landing-stores"] { display: flex !important; justify-content: flex-start; }
 html[data-disposabl-mobile] #exact-root [data-testid="downloads-qr"] { display: none !important; }
 
-#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"]) :is(a,button):focus-visible {
+#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"], [data-testid="public-legal"]) :is(a,button):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 3px;
 }
-#exact-root [data-testid="desktop-download"]:hover, #exact-root [data-testid="landing-nav"] :is(a,button):hover { border-color: var(--muted); }
+#exact-root a[data-testid="desktop-download"]:hover, #exact-root [data-testid="landing-nav"] :is(a,button):hover { border-color: var(--muted); }
 
 @media (max-width: 600px) {
   #exact-root [data-testid="landing-content"] { padding-inline: 20px; }
@@ -334,3 +336,17 @@ html[style*="color-scheme: dark"] #exact-root img:is([src*="/landing/apple"], [s
   html:not([style*="color-scheme: light"]) #exact-root img:is([src*="/landing/apple"], [src*="/landing/web"], [src*="/landing/api"], [src*="/landing/mcp"], [src*="/landing/cli"]),
   html:not([style*="color-scheme: light"]) #exact-root [data-testid="landing-composer"] [data-testid="send-prompt"]:disabled img { filter: brightness(0) invert(1); }
 }
+
+#exact-root [data-testid="public-legal"] [data-testid="legal-heading"] {
+  font-size: clamp(32px, 5vw, 48px) !important;
+  font-weight: 700;
+  letter-spacing: -.05em;
+  line-height: 1.1;
+}
+#exact-root [data-testid="public-legal"] [data-testid="legal-section"] { font-size: 20px !important; font-weight: 650; }
+#exact-root [data-testid="public-legal"] [data-testid="legal-paragraph"] { color: var(--muted); line-height: 1.65; }
+#exact-root [data-testid="public-legal"] [data-testid="legal-effective"] { color: var(--muted); font-size: 13px; }
+#exact-root [data-testid="public-legal"] a { color: var(--ink) !important; text-decoration: underline; text-underline-offset: 3px; }
+
+#exact-root [data-testid="sign-in-legal"] { color: var(--exact-secondary-label); font-size: 12px; }
+#exact-root [data-testid="sign-in-legal"] a { color: inherit !important; text-decoration: underline; text-underline-offset: 3px; }
