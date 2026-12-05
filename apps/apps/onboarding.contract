@@ -2,6 +2,7 @@ shape OnboardingBalance
   mode: string
   decision: string
   checkoutPending: bool
+  monthlyActive: bool
 
 shape OnboardingConnectionStatus
   github: bool
@@ -42,7 +43,7 @@ component Onboarding
   mutation checkout as shape OnboardingUrl then openCheckout
   mutation connection as shape OnboardingUrl then openConnection
   mutation disconnected as shape OnboardingDone then refreshConnections
-  derive stage = panel != "" ? panel : entry == "connections" ? "connections" : entry == "topup" or balance.decision == "topup" ? "topup" : balance.decision == "ready" ? "connections" : "plans"
+  derive stage = panel != "" ? panel : entry == "connections" ? "connections" : (balance.decision == "topup" or (entry == "topup" and balance.monthlyActive)) ? "topup" : entry == "prompt" and balance.decision == "ready" ? "connections" : "plans"
   derive topup = stage == "topup"
   derive dollars = match parseNumber(amount) { case some(value) => value, case none => 0 }
   derive cents = round(dollars * 100)
