@@ -102,6 +102,7 @@ export default defineSchema({
     convexSiteUrl: v.optional(v.string()),
     prod: appPlatforms,
     live: appPlatforms,
+    icon: v.optional(v.object({ storageId: v.id("_storage"), sha256: v.string(), run: releaseRun })),
     publishKeyId: v.optional(v.string()),
     agentThreadId: v.optional(v.string()),
     lastPromptAt: v.optional(v.number()),

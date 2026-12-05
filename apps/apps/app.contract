@@ -106,6 +106,7 @@ shape AppChoice
   slug: string
   name: string
   icon: string
+  iconUrl: string
   tile: string
   platforms: string[]
   updated: number
@@ -925,8 +926,7 @@ component Apps
                             column gap=0 testId="apps-list"
                               for app in shownApps key=app.slug
                                 row align-items="center" flex-wrap="wrap" gap=8 min-height=66 box-sizing="border-box" padding="7px 4px" border-top="1px solid -exact-separator" testId=`app-row-${app.slug}`
-                                  column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color=app.tile color="light-dark(#24322c, #e5eee7)" align-items="center" justify-content="center" aria-hidden=true
-                                    text app.icon font="-exact-subheadline" font-weight=700
+                                  LibraryAppIcon(app=app)
                                   column flex=1 flex-basis="6rem" min-width=0 gap=1
                                     link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) color="-exact-label" display="flex" align-items="center" min-height=24 testId=`app-${app.slug}`
                                       text app.name font="-exact-headline" line-clamp=1 min-width=0
@@ -1624,6 +1624,23 @@ component LibraryPlatformPanel
           text platformLabel(platform)
       button id="app-platform-dismiss" press=dismiss buttonStyle="bordered" testId="app-platform-close"
         text t("auth.close")
+
+component LibraryAppIcon
+  props
+    app: AppChoice
+  state loadedUrl = ""
+  action iconLoaded(url: string)
+    if app.iconUrl == url
+      loadedUrl = url
+  action iconFailed(url: string, message: string)
+    if loadedUrl == url
+      loadedUrl = ""
+  view
+    column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color=app.tile color="light-dark(#24322c, #e5eee7)" align-items="center" justify-content="center" position="relative" aria-hidden=true
+      text app.icon font="-exact-subheadline" font-weight=700 testId=`app-initial-${app.slug}`
+      if app.iconUrl != ""
+        image app.iconUrl width="100%" height="100%" position="absolute" inset=0 border-radius=9 object-fit="cover" background-color=app.tile opacity=(loadedUrl == app.iconUrl ? 1 : 0) load=iconLoaded(app.iconUrl) error=iconFailed(app.iconUrl) testId=(loadedUrl == app.iconUrl ? `app-icon-loaded-${app.slug}` : `app-icon-${app.slug}`)
+
 
 component LibraryPlatformMarks
   props

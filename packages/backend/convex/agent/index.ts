@@ -62,7 +62,7 @@ export const getWorkspace = query({
     const appDoc = args.appId || appSlug
       ? await ownedApp(ctx, userId, args.appId ? { appId: args.appId } : { appSlug })
       : null;
-    const app = appDoc ? presentApp(appDoc) : null;
+    const app = appDoc ? await presentApp(ctx, appDoc) : null;
     let latestWebPreview: Infer<typeof workspacePreview> | undefined;
     if (appDoc) {
       const previews = await ctx.db.query("previews")

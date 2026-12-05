@@ -15,8 +15,8 @@ import {
 
 const identity = { userId: v.id("users") };
 
-export function presentApp(row: Doc<"apps">): Infer<typeof app> {
-  const { _id, userId: _userId, agentThreadId: _agentThreadId, publishKeyId: _publishKeyId, name, slug, convexSiteUrl, prod, live, ...fields } = row;
+export async function presentApp(ctx: Pick<QueryCtx, "storage">, row: Doc<"apps">): Promise<Infer<typeof app>> {
+  const { _id, userId: _userId, agentThreadId: _agentThreadId, publishKeyId: _publishKeyId, name, slug, convexSiteUrl, prod, live, icon, ...fields } = row;
   const url = convexSiteUrl ? appOrigin(slug) : undefined;
   const deployment = convexSiteUrl?.match(/^https:\/\/([a-z0-9-]+)\.convex\.site$/)?.[1];
   const convexUrl = deployment ? `https://dashboard.convex.dev/d/${deployment}` : undefined;
@@ -24,7 +24,8 @@ export function presentApp(row: Doc<"apps">): Infer<typeof app> {
     ...platforms, web: brandedResult(platforms.web, url),
     api: brandedResult(platforms.api, url), mcp: brandedResult(platforms.mcp, url),
   } : platforms;
-  return { ...fields, appId: _id, appName: name, appSlug: slug, url, convexUrl, prod: present(prod), live: present(live) };
+  const iconUrl = icon && await ctx.storage.getUrl(icon.storageId);
+  return { ...fields, appId: _id, appName: name, appSlug: slug, url, convexUrl, iconUrl: iconUrl ?? undefined, prod: present(prod), live: present(live) };
 }
 
 export function findAppBySlug(ctx: Pick<QueryCtx, "db">, appSlug: string) {
@@ -53,7 +54,7 @@ export const list = internalQuery({
       .withIndex("by_userId", q => q.eq("userId", userId))
       .order("desc")
       .paginate(paginationOpts);
-    return { ...page, page: page.page.map(presentApp) };
+    return { ...page, page: await Promise.all(page.page.map(row => presentApp(ctx, row))) };
   },
 });
 
@@ -64,7 +65,7 @@ export const get = internalQuery({
   returns: appOrNull,
   handler: async (ctx, { userId, ...ref }) => {
     const row = await ownedApp(ctx, userId, ref);
-    return row ? presentApp(row) : null;
+    return row ? presentApp(ctx, row) : null;
   },
 });
 
@@ -95,7 +96,7 @@ export const prepareCreation = internalQuery({
     if (existing && (existing.userId !== userId || existing.name !== name)) {
       throw new ConvexError("App slug is already in use.");
     }
-    if (existing?.publishKeyId) return { status: "complete", app: presentApp(existing) };
+    if (existing?.publishKeyId) return { status: "complete", app: await presentApp(ctx, existing) };
 
     const connection = await findConnection(ctx, userId);
     if (!connection?.github) throw new ConvexError("Connect GitHub before creating the app.");
@@ -132,7 +133,7 @@ export const saveCreatedApp = internalMutation({
     if (existing) {
       if (existing.userId === fields.userId && existing.name === name &&
           existing.githubOwner === fields.githubOwner && existing.githubRepoName === fields.githubRepoName &&
-          existing.convexProjectId === fields.convexProjectId) return presentApp(existing);
+          existing.convexProjectId === fields.convexProjectId) return presentApp(ctx, existing);
       throw new ConvexError("App slug is already in use.");
     }
     const registered = await ctx.db.query("apps")
@@ -142,7 +143,7 @@ export const saveCreatedApp = internalMutation({
     const id = await ctx.db.insert("apps", { ...fields, slug, name, prod: null, live: null });
     const row = await ctx.db.get("apps", id);
     if (!row) throw new ConvexError("App could not be saved.");
-    return presentApp(row);
+    return presentApp(ctx, row);
   },
 });
 
@@ -160,16 +161,45 @@ export const activatePublishKey = internalMutation({
   },
 });
 
+async function publisherApp(ctx: Pick<QueryCtx, "db">, userId: Id<"users">, keyId: string) {
+  const row = await ctx.db.query("apps").withIndex("by_publishKeyId", q => q.eq("publishKeyId", keyId)).unique();
+  return row?.userId === userId ? row : null;
+}
+
 export const recordPublish = internalMutation({
-  args: { ...identity, keyId: v.string(), ...publishResultArgs.fields },
+  args: { ...identity, keyId: v.string(), ...publishResultArgs.fields,
+    icon: v.optional(v.object({ storageId: v.id("_storage"), sha256: v.string() })),
+  },
   returns: v.boolean(),
-  handler: async (ctx, { userId, keyId, platform, url, artifactUrl, buildNumber, packageId, commitSha, status = "done", mode, run }) => {
-    const row = await ctx.db.query("apps").withIndex("by_publishKeyId", q => q.eq("publishKeyId", keyId)).unique();
-    if (!row || row.userId !== userId) return false;
+  handler: async (ctx, { userId, keyId, platform, url, artifactUrl, buildNumber, packageId, commitSha, status = "done", mode, run, icon }) => {
+    const row = await publisherApp(ctx, userId, keyId);
+    if (!row) {
+      if (icon) await ctx.storage.delete(icon.storageId);
+      return false;
+    }
     const field = platformField(platform);
     const previous = row.prod?.[field];
-    if (run && !acceptsRelease(previous, run)) return true;
+    if (run && !acceptsRelease(previous, run)) {
+      if (icon) await ctx.storage.delete(icon.storageId);
+      return true;
+    }
+    let savedIcon: Doc<"apps">["icon"];
+    if (icon) {
+      const old = row.icon;
+      if (platform === "web" && status === "done" && run && acceptsRelease(old && { status: "done", run: old.run }, run)) {
+        if (old?.sha256 === icon.sha256 && await ctx.db.system.get("_storage", old.storageId)) {
+          await ctx.storage.delete(icon.storageId);
+          savedIcon = { ...old, run };
+        } else {
+          if (old) await ctx.storage.delete(old.storageId);
+          savedIcon = { ...icon, run };
+        }
+      } else {
+        await ctx.storage.delete(icon.storageId);
+      }
+    }
     await ctx.db.patch("apps", row._id, {
+      ...(savedIcon ? { icon: savedIcon } : {}),
       prod: {
         ...row.prod,
         [field]: {
@@ -250,6 +280,7 @@ export const finalizeRemoval = internalMutation({
       await ctx.runMutation(components.agent.threads.deleteAllForThreadIdAsync, { threadId });
     }
     if (row.publishKeyId) await ctx.runMutation(components.mcp.grants.revoke, { userId, grantId: row.publishKeyId });
+    if (row.icon) await ctx.storage.delete(row.icon.storageId);
     await ctx.db.delete("apps", row._id);
     await ctx.runMutation(internal.previews.internal.removeForApp, { appSlug: row.slug });
     return null;
