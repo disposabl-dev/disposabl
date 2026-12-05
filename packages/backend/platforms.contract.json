@@ -460,7 +460,7 @@
       }
     },
     "agent/internal:sendMessage": {
-      "kind": "mutation",
+      "kind": "action",
       "readOnly": false,
       "args": {
         "additionalProperties": false,
@@ -5818,6 +5818,46 @@
         "type": "null"
       }
     },
+    "billing/index:checkout": {
+      "kind": "action",
+      "readOnly": false,
+      "args": {
+        "additionalProperties": false,
+        "properties": {
+          "amountCents": {
+            "type": "number"
+          },
+          "offer": {
+            "enum": [
+              "monthly",
+              "lite",
+              "factory",
+              "topup"
+            ]
+          },
+          "requestId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "offer",
+          "requestId"
+        ],
+        "type": "object"
+      },
+      "returns": {
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      }
+    },
     "billing/index:status": {
       "kind": "action",
       "readOnly": true,
@@ -5829,6 +5869,9 @@
       "returns": {
         "additionalProperties": false,
         "properties": {
+          "checkoutPending": {
+            "type": "boolean"
+          },
           "credits": {
             "anyOf": [
               {
@@ -5842,8 +5885,25 @@
           "currency": {
             "type": "string"
           },
+          "decision": {
+            "enum": [
+              "ready",
+              "subscribe",
+              "topup",
+              "unavailable"
+            ]
+          },
+          "factoryAmount": {
+            "type": "number"
+          },
+          "factoryCredits": {
+            "type": "number"
+          },
           "managedOnWeb": {
             "type": "boolean"
+          },
+          "minCredits": {
+            "type": "number"
           },
           "mode": {
             "enum": [
@@ -5879,9 +5939,14 @@
           }
         },
         "required": [
+          "checkoutPending",
           "credits",
           "currency",
+          "decision",
+          "factoryAmount",
+          "factoryCredits",
           "managedOnWeb",
+          "minCredits",
           "mode",
           "monthlyActive",
           "monthlyAmount",

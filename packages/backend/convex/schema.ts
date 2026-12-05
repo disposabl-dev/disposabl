@@ -47,6 +47,17 @@ export default defineSchema({
     .index("by_sandboxSession_tokenHash", ["sandboxSession.tokenHash"])
     .index("by_agentTurn_tokenHash", ["agentTurn.tokenHash"]),
 
+  billingCheckouts: defineTable({
+    userId: v.id("users"),
+    offer: v.union(v.literal("lite"), v.literal("factory"), v.literal("topup")),
+    amountCents: v.number(),
+    requestId: v.string(),
+    url: v.optional(v.string()),
+    invoiceId: v.optional(v.string()),
+    status: v.union(v.literal("pending"), v.literal("closed")),
+  }).index("by_userId_and_status", ["userId", "status"])
+    .index("by_userId_and_requestId", ["userId", "requestId"]),
+
   agentWorkspaces: defineTable({
     userId: v.id("users"),
     threadId: v.string(),

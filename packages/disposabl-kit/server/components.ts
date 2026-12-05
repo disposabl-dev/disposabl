@@ -7,6 +7,7 @@ const googleCredential = googleConfigured ? v.string() : v.optional(v.string());
 export const environment = {
   PUBLIC_SITE_URL: v.optional(v.string()),
   AUTUMN_SECRET_KEY: v.optional(v.string()),
+  BILLING_STRIPE_READ_KEY: v.optional(v.string()),
   DISPOSABL_GITHUB_APP_ID: v.optional(v.string()),
   DISPOSABL_GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
   GITHUB_APP_SLUG: v.optional(v.string()),

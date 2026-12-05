@@ -211,6 +211,9 @@ export const processTurn = internalAction({
         const earlySteers = await ctx.runMutation(state.takePendingSteers, ref);
         const steerBlock = earlySteers.length ? `\nAdditional follow-up instructions from the user:\n${earlySteers.join("\n")}` : "";
         const fullPrompt = buildAgentPrompt(directory, repository, history, userPrompt, steerBlock, isSubq, useV5Skills, Boolean(turn.pairedBoat));
+        if (!await ctx.runMutation(state.markWorkStarted, ref)) {
+          return await finish(ctx, ref, sandbox, "Stopped by user.");
+        }
         const prompt = isSubq
           ? await runSubqPrompt(ctx, sandbox, {
             runId: `subq_${Date.now()}_${randomBytes(4).toString("hex")}`,

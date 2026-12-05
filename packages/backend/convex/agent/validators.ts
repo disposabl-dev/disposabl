@@ -47,6 +47,8 @@ export const activeTurn = v.object({
   assistantMessageId: v.string(),
   streamId: v.string(),
   startedAt: v.optional(v.number()),
+  metered: v.optional(v.boolean()),
+  workStartedAt: v.optional(v.number()),
   deadline: v.number(),
   tokenHash: v.optional(v.string()),
   prompt: v.optional(boatPrompt),
