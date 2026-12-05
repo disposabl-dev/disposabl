@@ -5,6 +5,7 @@ import { publishPath } from "./apps/validators";
 import { registerProviderConnections } from "./connections/http";
 import { reportDeployment } from "./deployments/http";
 import { appleProduction } from "./deployments/appleHttp";
+import { macosAppdrop } from "./deployments/macosAppdropHttp";
 import { convexRelay } from "./deployments/relayHttp";
 import { registerFrontendRoutes } from "./frontendRoutes";
 
@@ -14,6 +15,7 @@ registerProviderConnections(http);
 registerFrontendRoutes(http);
 http.route({ path: "/github/deployments", method: "POST", handler: reportDeployment });
 http.route({ path: "/github/convex", method: "POST", handler: convexRelay });
+http.route({ path: "/github/macos-appdrop", method: "POST", handler: macosAppdrop });
 http.route({ path: "/github/apple-production", method: "POST", handler: appleProduction });
 http.route({ path: publishPath, method: "POST", handler: publish });
 export default http;
