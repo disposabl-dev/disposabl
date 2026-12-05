@@ -28,12 +28,14 @@ test("only the trusted caller workflow identifies a production run or preview", 
 
 test("PR preview slugs use a normalized branch and the PR number", () => {
   expect(prPreviewNames("demo", 17, "preview/Mode_Toggle")).toEqual({
-    previewSlug: "demo--preview-mode-toggle--pr-17", previewName: "preview/Mode_Toggle (PR #17)",
+    previewSlug: "demo-preview-mode-toggle-17", previewName: "preview/Mode_Toggle (PR #17)",
   });
-  expect(prPreviewNames("demo", 18, "preview/mode-toggle").previewSlug).toBe("demo--preview-mode-toggle--pr-18");
-  expect(prPreviewNames("demo", 19, "✨").previewSlug).toBe("demo--branch--pr-19");
+  expect(prPreviewNames("demo", 18, "preview/mode-toggle").previewSlug).toBe("demo-preview-mode-toggle-18");
+  expect(prPreviewNames("demo", 19, "✨").previewSlug).toBe("demo-branch-19");
   expect(prPreviewNames("demo", 20, `feature/${"a".repeat(200)}`).previewSlug)
-    .toMatch(/^demo--feature-a{112}--pr-20$/);
+    .toMatch(/^demo-feature-a{112}-20$/);
+  expect(prPreviewNames("demo-preview", 17, "mode-toggle", 42).previewSlug)
+    .toBe("demo-preview-mode-toggle---repo-42-17");
   expect(prPreviewNames("demo", 17)).toEqual({ previewName: "pr-17", previewSlug: "demo--pr-17" });
 });
 

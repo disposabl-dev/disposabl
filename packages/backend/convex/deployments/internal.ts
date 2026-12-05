@@ -56,10 +56,19 @@ export const record = internalMutation({
     const mode = status === "updating" || (previous?.run?.id === run.id && previous.mode === "update") ? "update" : "build";
     const updated = { ...platforms, [field]: { status, mode, commitSha, run, url: url ?? previous?.url, updatedAt: Date.now() } } as const;
     if (pullRequest) {
-      const names = prPreviewNames(app.slug, pullRequest, headBranch);
       const deployment = { githubPullRequest: pullRequest, platforms: updated };
-      if (preview) await ctx.db.patch("previews", preview._id, { ...(headBranch ? names : {}), ...deployment });
-      else await ctx.db.insert("previews", { appSlug: app.slug, ...names, ...deployment });
+      let names = prPreviewNames(app.slug, pullRequest, headBranch);
+      if (preview && (!headBranch || preview.previewName === names.previewName)) {
+        await ctx.db.patch("previews", preview._id, deployment);
+      } else {
+        if (headBranch) {
+          const existing = await ctx.db.query("previews")
+            .withIndex("by_previewSlug", q => q.eq("previewSlug", names.previewSlug)).unique();
+          if (existing && existing._id !== preview?._id) names = prPreviewNames(app.slug, pullRequest, headBranch, repositoryId);
+        }
+        if (preview) await ctx.db.patch("previews", preview._id, { ...names, ...deployment });
+        else await ctx.db.insert("previews", { appSlug: app.slug, ...names, ...deployment });
+      }
     } else await ctx.db.patch("apps", app._id, { prod: updated });
     return "recorded" as const;
   },

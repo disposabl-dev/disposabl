@@ -12,7 +12,7 @@ description: Concise CI/CD guide for Disposabl apps across local development, au
 | Environment | Trigger | How it runs | Database & status sync |
 | --- | --- | --- | --- |
 | **Local** | Dev / fast verification | `bun run dev`, `./exact.mjs contract build`, `./exact.mjs test web`, `bun run typecheck` | Local backend only (`.env.local`); does not publish to Disposabl |
-| **Preview / PR** | Same-repo pull request | GitHub Actions (`deploy.yml`) builds & deploys enabled **Web, API, and MCP** automatically | Automatic — GitHub Actions reports live status and URLs under `<appSlug>--<branch-slug>--pr-<N>` to Disposabl's `previews` table via GitHub OIDC (no manual `disposabl previews create` needed) |
+| **Preview / PR** | Same-repo pull request | GitHub Actions (`deploy.yml`) builds & deploys enabled **Web, API, and MCP** automatically | Automatic — GitHub Actions reports live status and URLs under `<appSlug>-<branchSlug>-<number>` to Disposabl's `previews` table via GitHub OIDC (no manual `disposabl previews create` needed) |
 | **Production (`main`)** | Push or merge to `main` | GitHub Actions (`deploy.yml`) deploys **Web, API, MCP**, builds enabled **native** apps, and publishes **agent plugins** | Automatic — GitHub Actions updates Disposabl's production records via `DISPOSABL_PUBLISH_KEY` |
 
 ## 2. Preview / PR Workflow (Default for Exploration & Fixes)
@@ -21,9 +21,9 @@ description: Concise CI/CD guide for Disposabl apps across local development, au
 2. **Keep local checks fast**: run lightweight checks (`./exact.mjs contract build app.contract`, `./exact.mjs test web`, `bun run typecheck`) when Exact is already installed locally. Do **not** block a preview on a cold local `disposabl build web` or native build — GitHub Actions builds and deploys the preview automatically.
 3. **Push and open a same-repo PR** (draft or ready). Every push to that PR branch automatically rebuilds, redeploys, and updates the preview record in Disposabl.
 4. **Read the live preview URL** from Disposabl once CI completes:
-   - CLI: `disposabl previews get --previewSlug <appSlug>--<branch-slug>--pr-<N>` (or `disposabl previews list --appSlug <appSlug> --paginationOpts '{"cursor":null,"numItems":20}'`)
+   - CLI: `disposabl previews get --previewSlug <appSlug>-<branchSlug>-<number>` (or `disposabl previews list --appSlug <appSlug> --paginationOpts '{"cursor":null,"numItems":20}'`)
    - MCP: `previews_internal_get` / `previews_internal_list`
-   - Example slug for `preview/mode-toggle` on Disposabl PR #29 is `disposabl--preview-mode-toggle--pr-29`. Use the returned `platforms.*.url` for live links.
+   - Example slug for `preview/mode-toggle` on Disposabl PR #29 is `disposabl-preview-mode-toggle-29`. Use the returned `platforms.*.url` for live links.
    - Fork and Dependabot PRs run build-only checks.
 5. **Verify the deployed behavior** with [disposabl-verify-preview](../disposabl-verify-preview/SKILL.md) and attach evidence for the current PR revision.
 

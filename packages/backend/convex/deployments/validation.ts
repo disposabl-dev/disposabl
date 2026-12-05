@@ -62,13 +62,15 @@ function positiveInteger(value: unknown) {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
-export function prPreviewNames(appSlug: string, pullRequest: number, headBranch?: string) {
+export function prPreviewNames(appSlug: string, pullRequest: number, headBranch?: string, collisionRepositoryId?: number) {
   const branchSlug = headBranch?.normalize("NFKC").toLowerCase()
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120).replace(/-$/, "");
   const pr = `pr-${pullRequest}`;
+  // Repeated dashes reserve the collision suffix outside normal and manual slugs.
+  const collisionSuffix = collisionRepositoryId ? `---repo-${collisionRepositoryId}` : "";
   return {
     previewName: headBranch ? `${headBranch.slice(0, 180)} (PR #${pullRequest})` : pr,
-    previewSlug: `${appSlug}--${headBranch ? `${branchSlug || "branch"}--` : ""}${pr}`,
+    previewSlug: headBranch ? `${appSlug}-${branchSlug || "branch"}${collisionSuffix}-${pullRequest}` : `${appSlug}--${pr}`,
   };
 }
 
