@@ -15,6 +15,7 @@ type Releases = Partial<Record<keyof typeof targets, { updatedAt?: number }>>;
 export type LibraryApp = {
   appSlug: string;
   appName: string;
+  iconUrl?: string | null;
   _creationTime: number;
   lastPromptAt?: number;
   prod: Releases | null;
@@ -46,10 +47,10 @@ export async function loadAppList(read: (cursor: string | null) => AppPage | Pro
     const tileIndex = Array.from(app.appSlug).reduce((total, char) => total + (char.codePointAt(0) ?? 0), 0) % tileColors.length;
     return {
       slug: app.appSlug, name: app.appName, icon: Array.from(app.appName.trim())[0]?.toUpperCase() ?? '',
-      tile: tileColors[tileIndex], platforms, updated, created: app._creationTime,
+      iconUrl: app.iconUrl ?? '', tile: tileColors[tileIndex], platforms, updated, created: app._creationTime,
     };
   }).sort((left, right) =>
     (order === 'created' ? 0 : right.updated - left.updated) ||
     right.created - left.created || left.slug.localeCompare(right.slug),
-  ).map(({ slug, name, icon, tile, platforms, updated }) => ({ slug, name, icon, tile, platforms, updated }));
+  ).map(({ slug, name, icon, iconUrl, tile, platforms, updated }) => ({ slug, name, icon, iconUrl, tile, platforms, updated }));
 }

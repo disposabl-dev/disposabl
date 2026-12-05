@@ -49,6 +49,96 @@ The private `disposabl-devices` Boat snapshot pre-installs a clean Android API 3
 - `disposabl-device android adb ...` drives the Android emulator (e.g. `install -r <apk>`, `shell`, `exec-out screencap -p`).
 - `disposabl-device iphone-duo sim ...` drives iPhone Duo (e.g. `install <app.ipa>`, `launch <bundle-id>`, `snapshot`, `screenshot`, `tap`, `type`, `scroll`).
 
+To provision a fresh Android-only test worker, package the direct setup recipe
+from this directory and pass it to Boat. It downloads the pinned emulator, ADB,
+and system image from Google and boots a Pixel 10 Pro configuration with Quick Boot disabled.
+
+```sh
+bash boat/setup.sh pack-android-direct-setup /tmp/disposabl-android-setup.sh
+boat new --type large --no-env --no-snapshots --setup-file /tmp/disposabl-android-setup.sh
+boat exec <sandbox-id> -- disposabl-device android status
+```
+
+For the private Boat pilot, create a fresh 8-vCPU worker from
+`disposabl-dev-environment-devices` with Boat snapshots disabled. The pilot setup
+starts both devices in parallel, boots Android without Quick Boot, and starts
+the iPhone without restoring translated code or prefetching the boot cache.
+Check readiness per device before sending an install or test. These checks
+also work if Boat loses the setup-script launch acknowledgement.
+
+```sh
+bash boat/setup.sh pack-devices-pilot-setup /tmp/disposabl-device-pilot.sh
+boat new --from disposabl-dev-environment-devices --type large --no-env --no-snapshots --setup-file /tmp/disposabl-device-pilot.sh
+boat exec <sandbox-id> -- disposabl-device android status
+boat exec <sandbox-id> -- disposabl-device iphone-duo ready
+```
+
 Set `BOAT_AGENT_ALLOW_UNPROXIED=true` to use a connected subscription directly. The Boat environment must pass agent credentials and withhold GitHub access, secrets, and Boat credentials. The Codex sign-in is available inside each sandbox in this mode.
 
 Disposabl sets the service origin on Boat create and resume. Before each agent turn it rotates a 30-day session in memory and verifies `disposabl login status`. Provider and app operations require an active turn. Git and `gh` obtain a GitHub App token for the linked repository with Contents, Pull requests, and Workflows write access and Actions read access. The agent follows the app-building skill, publishes to `main` by default, and uses a worktree and pull request when asked for a preview.
+
+### Run-ready device image qualification
+
+The separate device-worker provisioning action can use a versioned image from a
+private R2 bucket. It creates a blank 8-vCPU worker with Boat snapshots disabled.
+The bootstrap verifies the range manifest and every image range, mounts the
+SquashFS read-only, and starts both devices under one supervised service.
+Android cold-boots, and the iPhone uses the bundled QEMU checkpoint and a fresh
+writable overlay.
+
+1. Start a fresh 8-vCPU builder with `--no-env --no-snapshots` from the clean
+   device seed. Verify Boat reports `holdsCreatorLogins=false` and that the seed
+   was built without tenant files or credentials. Run `bash boat/runReady/build.sh
+   /var/tmp/release` on the builder.
+2. From the builder, run `bash boat/runReady/publish-candidate.sh /var/tmp/release
+   <version>` with the dedicated device bucket and the corresponding R2
+   credentials. The publisher checks that public domains are disabled and
+   uploads the candidate under an immutable path. Keep this bucket separate
+   from the public Exact cache.
+3. With read-only R2 access in `BOAT_RUN_READY_R2`, render the candidate setup
+   using `bun boat/runReady/render-canary.ts <version> <image-sha256>
+   <ranges.json> <new-setup-path>`. Use that setup with
+   `boat new --type large --no-env --no-snapshots --setup-file <new-setup-path>`.
+   Start the clock at the create request. On that worker, first confirm both
+   control endpoints work, then send fresh test apps from a 4-vCPU workspace,
+   install them, and verify a visible tap on each device. Record the app tap
+   times and the CPU model. With the complete image, include all download time
+   in those numbers.
+4. Set `BOAT_RUN_READY_RELEASE` only after qualification. The JSON contains
+   `version`, `imageSha256`, `manifestSha256`, and `runs`. Each run contains
+   the unique `sandboxId`, `cpuModel`, `androidTapMs`, `iosTapMs`,
+   `freshWorker: true`, `snapshotsDisabled: true`, `appSourceVcpus: 4`, and
+   `transport: "private-r2"`. The action requires at least three passing
+   runs across two CPU models and at most 66 seconds to each verified tap.
+   The R2 settings contain `accountId`, `bucket`, `accessKeyId`, and
+   `secretAccessKey`. A worker receives expiring read URLs for two objects.
+
+For the existing Exact R2 connection, the isolated CI pilot can mint a
+per-object read grant using the credentials that already live in GitHub Actions.
+The image uses individually authenticated encrypted frames and one range index.
+For this layout the release receipt also carries `sealedImage` with `key`,
+`bytes`, `plainBytes`, `indexOffset`, `indexLength`, and `indexSha256`.
+Set `manifestSha256` to `indexSha256`. The runtime setting accepts
+`imageUrl`, `decryptionCertificate`, and `decryptionIdentity` for this layout.
+Use a scoped read grant for that exact image with at least eight minutes left.
+The image remains encrypted in R2, and the bootstrap authenticates and decrypts
+each byte range before writing it to the worker's local SquashFS.
+
+When both `BOAT_RUN_READY_RELEASE` and `BOAT_RUN_READY_R2` are configured, new
+coding turns use a fresh 4-vCPU workspace and start the 8-vCPU device worker on
+the first use of `disposabl-device`. The workspace authorizes the relay with its
+turn session. Private Boat file grants carry app uploads and screenshots. The
+release still requires three verified paired runs covering two recorded CPU
+models. `BOAT_RUN_READY_TARGET_MS` can record an approved rollout ceiling while
+the default remains 66 seconds.
+
+Keep the R2 signer limited to Object Read on the image bucket and let Convex mint
+a short-lived URL for each new worker. An optional
+`BOAT_PAIRED_WORKSPACE_SNAPSHOT` selects a saved Exact snapshot available to the
+production Boat key. With no saved snapshot configured, the fresh workspace
+hydrates its Exact tooling from R2. Commit changes to the app repository before
+ending a turn to retain them. Normal completion, cancellation, and expiry all
+schedule stop for the two sandboxes. The worker lease is specific to the
+turn, so cleanup can retry without affecting other sessions. Set
+`BOAT_RUN_READY_SUBQ_ONLY=true` when the Boat Codex proxy is off. Users explicitly
+select SubQ Savant and workspaces receive none of the Boat account's credentials.

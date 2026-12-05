@@ -7,13 +7,14 @@ import { appRef } from "./references";
 export { appRef } from "./references";
 
 export const app = schema.doc("apps")
-  .omit("_id", "userId", "slug", "name", "agentThreadId", "publishKeyId", "convexSiteUrl")
+  .omit("_id", "userId", "slug", "name", "agentThreadId", "publishKeyId", "convexSiteUrl", "icon")
   .extend({
     appId: v.id("apps"),
     appSlug: v.string(),
     appName: v.string(),
     url: v.optional(v.string()),
     convexUrl: v.optional(v.string()),
+    iconUrl: v.optional(v.string()),
   });
 export const appOrNull = v.union(app, v.null());
 export const appPage = paginationResultValidator(app);
