@@ -91,10 +91,14 @@
 
 #exact-root [data-testid="landing-composer"] {
   position: relative;
+  display: grid !important;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
   width: min(100%, 626px);
   min-height: 124px;
   box-sizing: border-box;
-  padding: 12px 44px 42px 16px;
+  padding: 12px 11px 10px;
   border: 1px solid var(--line);
   border-radius: 18px;
   background: var(--surface);
@@ -104,12 +108,13 @@
 
 #exact-root [data-testid="landing-composer"] textarea[data-testid="composer"] {
   display: block;
+  grid-column: 1 / -1;
   width: 100%;
   box-sizing: border-box;
   min-height: 63px;
   border: 0;
   border-radius: 0;
-  padding: 2px 0 0;
+  padding: 2px 5px 0;
   outline: none;
   resize: none;
   background: transparent;
@@ -119,12 +124,6 @@
 
 #exact-root [data-testid="landing-composer"] textarea[data-testid="composer"]::placeholder { color: var(--muted); opacity: 1; }
 #exact-root [data-testid="landing-composer"]:focus-within { border-color: var(--muted); }
-#exact-root [data-testid="landing-composer"] [data-testid="prompt-attachment"] {
-  position: absolute;
-  inset-inline: 11px 55px;
-  inset-block-end: 10px;
-}
-
 #exact-root [data-testid="landing-composer"] [data-testid="attach-file"] {
   display: grid;
   place-items: center;
@@ -136,9 +135,6 @@
 }
 
 #exact-root [data-testid="landing-composer"] [data-testid="send-prompt"] {
-  position: absolute;
-  inset-inline-end: 11px;
-  inset-block-end: 10px;
   display: grid;
   place-items: center;
   width: 36px;
