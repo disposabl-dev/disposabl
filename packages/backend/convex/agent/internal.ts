@@ -11,6 +11,7 @@ import { ownedApp, requireOwnedApp } from "../apps/internal";
 import type { appRef } from "../apps/validators";
 import { findConnection } from "../connections/internal";
 import { convexAccount, githubAccount } from "../connections/validators";
+import { defaultPagination } from "../lib/pagination";
 import { abortArgs, abortResult, activeTurn, boatPrompt, messagesArgs, messagesResult, providerWait, sandboxPhase, sendArgs, sendResult, turnArgs } from "./validators";
 import { findAppTurn, findMessageTurn, findThreadTurn, findWorkspace, saveTurn } from "./workspaces";
 
@@ -120,7 +121,7 @@ export const getMessages = internalQuery({
   description: "Read conversation messages and stream deltas by app slug or thread ID.",
   args: { ...identity, ...messagesArgs },
   returns: messagesResult,
-  handler: async (ctx, { userId, threadId: suppliedThread, paginationOpts, streamArgs, includeWorkspace, ...ref }) => {
+  handler: async (ctx, { userId, threadId: suppliedThread, paginationOpts = defaultPagination, streamArgs, includeWorkspace, ...ref }) => {
     const { app, threadId } = await conversation(ctx, userId, ref, suppliedThread);
     if (!threadId) return { page: [], isDone: true, continueCursor: "" };
     const turn = includeWorkspace ? (await findThreadTurn(ctx, userId, threadId))?.turn : undefined;

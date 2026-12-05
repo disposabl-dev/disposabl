@@ -6,6 +6,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { findAppBySlug, ownedApp, requireOwnedApp } from "../apps/internal";
 import { appSlugArgs } from "../apps/validators";
+import { defaultPagination } from "../lib/pagination";
 import { createArgs, getArgs, listArgs, preview, previewOrNull, previewPage, previewRef, removeArgs } from "./validators";
 
 const identity = { userId: v.id("users") };
@@ -71,7 +72,7 @@ export const list = internalQuery({
   description: "List an app's previews.",
   args: { ...identity, ...listArgs },
   returns: previewPage,
-  handler: async (ctx, { userId, paginationOpts, newestFirst, ...ref }) => {
+  handler: async (ctx, { userId, paginationOpts = defaultPagination, newestFirst, ...ref }) => {
     const app = await requireOwnedApp(ctx, userId, ref);
     const page = await ctx.db.query("previews")
       .withIndex("by_appSlug", q => q.eq("appSlug", app.slug))

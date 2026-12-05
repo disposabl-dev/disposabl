@@ -1,8 +1,8 @@
 import { vStreamArgs, vStreamUIMessagesReturnValue } from "@convex-dev/agent";
-import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { appRef } from "../apps/references";
 import { provider } from "../connections/validators";
+import { paginationArgs } from "../lib/pagination";
 
 export const agentModel = v.union(v.literal("codex"), v.literal("subq-savant-1.4"));
 export const conversationArgs = { ...appRef.fields, threadId: v.optional(v.string()) };
@@ -11,7 +11,7 @@ export const sendResult = v.object({ threadId: v.string(), messageId: v.string()
 
 export const sandboxPhase = v.union(v.literal("starting"), v.literal("restoring"), v.literal("preparing"));
 export const messagesArgs = {
-  ...conversationArgs, paginationOpts: paginationOptsValidator, streamArgs: vStreamArgs,
+  ...conversationArgs, ...paginationArgs, streamArgs: vStreamArgs,
   includeWorkspace: v.optional(v.boolean()),
 };
 export const turnTiming = v.object({

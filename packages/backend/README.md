@@ -32,12 +32,14 @@ Point the CLI at the Disposabl service to send and read messages.
 export DISPOSABL_API_ORIGIN=https://www.disposabl.dev
 bunx disposabl login
 bunx disposabl agent sendMessage --prompt "Create a habit tracker"
-bunx disposabl agent getMessages --threadId '<threadId>' --paginationOpts '{"numItems":20,"cursor":null}'
+bunx disposabl agent getMessages --threadId '<threadId>'
 bunx disposabl agent sendMessage --threadId '<threadId>' --prompt "Continue setup"
 bunx disposabl agent abortMessage --threadId '<threadId>' --messageId '<messageId>'
 ```
 
 Use `--appSlug` or `--appId` to address an existing app's conversation. Otherwise the first message starts a regular conversation and returns its thread ID. App clients can subscribe to `getMessages` with the Agent component's streaming options. An app created from the conversation inherits its thread.
+
+The apps list, previews list, and agent messages operations default to the first 20 items. Pass `--paginationOpts` with `numItems` and the returned `continueCursor` as `cursor` to request another page.
 
 The generator prints the GitHub connection link first and the Convex link next. The assistant includes the current link in its reply. Open the link wherever you're signed into the provider, then continue the same conversation. Connections are saved on your Disposabl account.
 

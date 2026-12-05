@@ -78,14 +78,13 @@ test.skipIf(!platform.native || !platform.authentication)("a native session can 
   const sent = await operation("sendMessage", { prompt });
   expect(sent.status).toBe(200);
   const { threadId, messageId } = await sent.json();
-  const args = { threadId, paginationOpts: { numItems: 10, cursor: null } };
-  const result = await operation("getMessages", { ...args, includeWorkspace: true });
+  const result = await operation("getMessages", { threadId, includeWorkspace: true });
   expect(result.status).toBe(200);
   expect(await result.json()).toMatchObject({
     page: expect.arrayContaining([expect.objectContaining({ id: messageId, role: "user", text: prompt })]),
     workspace: {},
   });
-  const legacy = await operation("getMessages", args);
-  expect(legacy.status).toBe(200);
-  expect(await legacy.json()).not.toHaveProperty("workspace");
+  const explicit = await operation("getMessages", { threadId, paginationOpts: { numItems: 10, cursor: null } });
+  expect(explicit.status).toBe(200);
+  expect(await explicit.json()).not.toHaveProperty("workspace");
 });
