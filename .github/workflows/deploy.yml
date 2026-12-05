@@ -34,6 +34,7 @@ jobs:
       convex_origin: ${{ steps.run.outputs.convex_origin }}
       convex_site_origin: ${{ steps.run.outputs.convex_site_origin }}
       web_url: ${{ steps.run.outputs.web_url }}
+      preview_origin: ${{ steps.run.outputs.preview_origin }}
       exact_ref: ${{ steps.run.outputs.exact_ref }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -286,7 +287,7 @@ jobs:
         working-directory: packages/preview-e2e
         env:
           E2E_TELEMETRY_DISABLED: '1'
-          PREVIEW_URL: ${{ needs.deploy.outputs.web_url }}
+          PREVIEW_URL: ${{ needs.deploy.outputs.preview_origin || needs.deploy.outputs.web_url }}
         run: |
           set -euo pipefail
           (
@@ -321,7 +322,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PREVIEW_URL: ${{ needs.deploy.outputs.web_url }}
+          PREVIEW_URL: ${{ needs.deploy.outputs.preview_origin || needs.deploy.outputs.web_url }}
           EVIDENCE_URL: ${{ steps.proof.outputs.artifact-url }}
         run: |
           {
