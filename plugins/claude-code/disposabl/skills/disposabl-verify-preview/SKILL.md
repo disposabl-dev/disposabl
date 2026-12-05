@@ -1,6 +1,6 @@
 ---
 name: disposabl-verify-preview
-description: Verify a Disposabl PR preview by exercising the changed behavior on its deployed build and attaching reproducible evidence. Use for preview handoff, bug fixes, runtime changes, and Blacksmith Proof results.
+description: Verify a Disposabl PR preview by exercising the changed behavior on its deployed build and attaching reproducible evidence. Use for preview handoff, bug fixes, runtime changes, and E2E evidence.
 ---
 
 # Verify a Disposabl preview
@@ -10,8 +10,10 @@ description: Verify a Disposabl PR preview by exercising the changed behavior on
 3. Attach evidence to the PR or link a CI artifact. For UI changes, capture the interaction or before/after views with an assertion about the result. For API, CLI, and MCP changes, capture the redacted request or command, output, and exit status. Exercise actual Android, iOS, and desktop builds when native behavior is in scope. A phone-width browser verifies mobile web.
 4. Report PASS, FAIL, or UNVERIFIED for each affected platform with the preview URL, commit, and evidence. Include the repro steps and any missing test account, fixture, or native build. Refresh the evidence after relevant changes to the PR.
 
-## Blacksmith Proof
+## Exact checks and E2E proof
 
-Use Proof when the repo already has it enabled. It runs a scenario in a Linux sandbox and can put before/after screenshots, recordings, or command output on the PR. Give it the concrete behavior and safe test fixtures. Read the resulting scenario and evidence for the current revision before counting it as verified. A skipped check means the scenario still needs direct verification. Verify native Apple apps on their target devices or simulators.
+Run `bun exact.mjs verify` when the app uses Exact. Read its findings as well as the exit code. It checks the current build with the app's Exact tests and host-specific diagnostics. Use the change scenario below to verify the paired PR build and baseline.
 
-Blacksmith supports automatic runs on draft and ready PRs and on-demand runs from the PR. Its optional `.blacksmith/PROOF.md` on the base branch controls automatic run selection. Use isolated preview accounts and redact credentials from evidence. [Proof documentation](https://docs.blacksmith.sh/proof/overview) · [Automatic run rules](https://docs.blacksmith.sh/proof/proof-md)
+- Use the repo's `packages/preview-e2e` suite when present. Its web check runs after the PR deploy, uses the exact PR base commit and the deploy job's candidate URL, and attaches both reports to the GitHub Actions run. Link the current check and artifact from the PR. Use the same scenario on both revisions and record what changed.
+- For local or Boat native runs, supply the build job's exact APK, iOS simulator app, or macOS app for each revision, then run the scenario on the same emulator, simulator, or Mac. For other desktop targets, use the target platform's UI runner. Record the artifact or release ID, runtime assertions, and screenshots. A launch check proves launch and visible controls. Exercise the changed interaction to verify it.
+- For an OTA, start with a compatible installed binary, record the baseline, apply the preview update, confirm its release ID is active, and repeat the scenario after relaunch. Keep preview accounts and fixtures isolated.
