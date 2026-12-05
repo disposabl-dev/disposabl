@@ -80,7 +80,7 @@ function safeUrl(value?: string, kind: 'web' | 'native' | 'desktop' | 'plugin' |
   }
 }
 
-function messages(result: MessagePage, now = Date.now()): Result<'loadOlder'> {
+function messages(result: MessagePage, now: number): Result<'loadOlder'> {
   const live = result.workspace?.active;
   const timingById = new Map<string, TurnTiming>();
   for (const timing of result.workspace?.timings ?? []) timingById.set(timing.assistantMessageId, timing);
@@ -184,9 +184,8 @@ function shapeAppDetail(app: App | null): Result<'loadAppDetail'> {
   };
 }
 
-function shapeWorkspace(payload: WorkspacePayload): Result<'loadWorkspace'> {
+function shapeWorkspace(payload: WorkspacePayload, now: number): Result<'loadWorkspace'> {
   const { messages: result, app, latestWebPreview } = payload;
-  const now = Date.now();
   const { builds, latestDoneAt } = shapeBuilds(app);
   const timings = result.workspace?.timings ?? [];
   const latestTimingStart = timings.reduce((max, item) => Math.max(max, item.startedAt), 0);
@@ -235,16 +234,16 @@ export function createWorkspaceSources(client: ConvexClient) {
         playStoreUrl: safeUrl(payload?.playStoreUrl),
       }));
     },
-    loadWorkspace([rev, slug, thread]) {
+    loadWorkspace([rev, slug, thread, now]) {
       return client.query(rev, getWorkspaceRef, {
         ...target(slug, thread),
         paginationOpts: paginationOpts(null, 32),
-      }, shapeWorkspace);
+      }, payload => shapeWorkspace(payload, now));
     },
-    async loadOlder([slug, thread, cursor], store) {
+    async loadOlder([slug, thread, cursor, now], store) {
       return messages(await callPlatform<MessagePage>('agent/internal:getMessages', {
         ...target(slug, thread), paginationOpts: paginationOpts(cursor, 32),
-      }, store));
+      }, store), now);
     },
     async sendPrompt([slug, thread, prompt, model], store) {
       try {
