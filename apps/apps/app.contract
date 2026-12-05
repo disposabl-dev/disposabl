@@ -206,7 +206,6 @@ component Apps
   action finishOnboarding
     closeOnboarding()
   action newApp
-    draft = ""
     follow(path("home"))
   action signIn
     signInReturn = (route.name == "home" or route.name == "signin") ? path("projects") : route.url
