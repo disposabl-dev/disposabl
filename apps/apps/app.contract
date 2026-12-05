@@ -393,11 +393,11 @@ component Apps
           padding-left="var(--exact-safe-area-inset-left)" padding-right="var(--exact-safe-area-inset-right)"
           if e.id == route.id
             if web and (e.name == "home" or e.name == "signin" or (e.name == "billing" and not signedIn))
-              Landing(signedIn=signedIn, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
+              Landing(signedIn=signedIn, theme=theme, changeTheme=changeTheme, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
             else if e.name == "home"
               NativeLanding(signedIn=signedIn, dark=darkBrand, draft=draft, edit=editDraft, submit=sendDraft, signIn=signIn)
             else if e.name == "downloads"
-              DownloadsPage(signedIn=signedIn, signIn=signIn)
+              DownloadsPage(signedIn=signedIn, web=web, theme=theme, changeTheme=changeTheme, signIn=signIn)
             else if e.name == "privacy" or e.name == "privacyPolicy" or e.name == "terms" or e.name == "termsOfUse"
               PublicLegal(privacy=(e.name == "privacy" or e.name == "privacyPolicy"))
             else
@@ -597,6 +597,9 @@ component LandingHeader
   props
     signedIn: bool
     downloads: bool
+    web: bool
+    theme: string
+    changeTheme: action
     signIn: action
   view
     header testId="landing-header"
@@ -605,6 +608,11 @@ component LandingHeader
         image "/assets/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
         text t("app.name")
       row testId="landing-nav"
+        if web
+          select value=theme change=changeTheme aria-label=t("theme.title") testId="public-theme-picker"
+            option t("theme.system") value="system"
+            option t("theme.light") value="light"
+            option t("theme.dark") value="dark"
         if not downloads
           link href=path("downloads") testId="landing-download"
             image "symbol:download" aria-hidden=true
@@ -620,6 +628,8 @@ component LandingHeader
 component Landing
   props
     signedIn: bool
+    theme: string
+    changeTheme: action
     draft: string
     edit: action
     submit: action
@@ -630,7 +640,7 @@ component Landing
       submit()
   view
     scroll flex=1 min-height=0 testId="public-landing"
-      LandingHeader(signedIn=signedIn, downloads=false, signIn=signIn)
+      LandingHeader(signedIn=signedIn, downloads=false, web=true, theme=theme, changeTheme=changeTheme, signIn=signIn)
       column testId="landing-content"
         text t("landing.title") role="heading" aria-level=1 testId="landing-title"
         LandingPlatforms()
@@ -710,10 +720,13 @@ component LandingPlatform
 component DownloadsPage
   props
     signedIn: bool
+    web: bool
+    theme: string
+    changeTheme: action
     signIn: action
   view
     scroll flex=1 min-height=0 testId="public-downloads"
-      LandingHeader(signedIn=signedIn, downloads=true, signIn=signIn)
+      LandingHeader(signedIn=signedIn, downloads=true, web=web, theme=theme, changeTheme=changeTheme, signIn=signIn)
       column testId="downloads-content"
         text t("landing.downloadTitle") role="heading" aria-level=1 testId="downloads-title"
         row testId="downloads-groups"

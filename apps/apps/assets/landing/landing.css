@@ -39,7 +39,7 @@
 }
 
 #exact-root [data-testid="landing-nav"] { display: flex; align-items: center; gap: 8px; }
-#exact-root [data-testid="landing-nav"] :is(a, button) {
+#exact-root [data-testid="landing-nav"] :is(a, button, select) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -299,11 +299,16 @@
 html[data-disposabl-mobile] #exact-root [data-testid="downloads-mobile"] [data-testid="landing-stores"] { display: flex !important; justify-content: flex-start; }
 html[data-disposabl-mobile] #exact-root [data-testid="downloads-qr"] { display: none !important; }
 
-#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"], [data-testid="public-legal"]) :is(a,button):focus-visible {
+#exact-root :is([data-testid="public-landing"], [data-testid="public-downloads"], [data-testid="public-legal"]) :is(a,button,select):focus-visible {
   outline: 2px solid var(--muted);
   outline-offset: 3px;
 }
-#exact-root a[data-testid="desktop-download"]:hover, #exact-root [data-testid="landing-nav"] :is(a,button):hover { border-color: var(--muted); }
+#exact-root a[data-testid="desktop-download"]:hover, #exact-root [data-testid="landing-nav"] :is(a,button,select):hover { border-color: var(--muted); }
+
+@media (max-width: 480px) {
+  #exact-root [data-testid="landing-header"] { flex-wrap: wrap; }
+  #exact-root [data-testid="landing-nav"] { flex-wrap: wrap; }
+}
 
 @media (max-width: 600px) {
   #exact-root [data-testid="landing-content"] { padding-inline: 20px; }
