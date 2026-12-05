@@ -224,7 +224,6 @@ jobs:
 
       - name: Report PR preview platform results
         if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]' }}
-        continue-on-error: true
         env:
           WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
           REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}

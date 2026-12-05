@@ -62,6 +62,18 @@ function positiveInteger(value: unknown) {
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
+export function prPreviewNames(appSlug: string, pullRequest: number, headBranch?: string, collisionRepositoryId?: number) {
+  const branchSlug = headBranch?.normalize("NFKC").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 120).replace(/-$/, "");
+  const pr = `pr-${pullRequest}`;
+  // Repeated dashes reserve the collision suffix outside normal and manual slugs.
+  const collisionSuffix = collisionRepositoryId ? `---repo-${collisionRepositoryId}` : "";
+  return {
+    previewName: headBranch ? `${headBranch.slice(0, 180)} (PR #${pullRequest})` : pr,
+    previewSlug: headBranch ? `${appSlug}-${branchSlug || "branch"}${collisionSuffix}-${pullRequest}` : `${appSlug}--${pr}`,
+  };
+}
+
 export function deploymentIdentity(claims: Record<string, unknown>, allowServicePreview = false) {
   const { repository, ref, sha, event_name: event } = claims;
   if (typeof repository !== "string" || !/^[a-zA-Z0-9-]+\/[a-zA-Z0-9_.-]+$/.test(repository) ||
@@ -77,5 +89,9 @@ export function deploymentIdentity(claims: Record<string, unknown>, allowService
   const servicePreview = allowServicePreview && pullRequest && repository === serviceRepository && repositoryId === serviceRepositoryId &&
     (claims.job_workflow_ref === undefined || claims.job_workflow_ref === claims.workflow_ref);
   if (claims.job_workflow_ref !== reusableWorkflow && !servicePreview) return null;
-  return { repositoryId, githubOwner: repository.split("/")[0].toLowerCase(), commitSha: sha, run: { id, number, attempt }, pullRequest };
+  const headBranch = typeof claims.head_ref === "string" && claims.head_ref ? claims.head_ref : undefined;
+  return {
+    repositoryId, githubOwner: repository.split("/")[0].toLowerCase(), commitSha: sha, run: { id, number, attempt }, pullRequest,
+    ...(pullRequest && headBranch ? { headBranch } : {}),
+  };
 }

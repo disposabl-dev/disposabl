@@ -5,7 +5,7 @@ import { paginationArgs } from "../lib/pagination";
 import schema from "../schema";
 
 export const preview = schema.doc("previews")
-  .omit("_id")
+  .omit("_id", "githubPullRequest")
   .extend({ appId: v.id("apps"), appName: v.string(), previewId: v.id("previews") });
 export const previewOrNull = v.union(preview, v.null());
 export const previewPage = paginationResultValidator(preview);

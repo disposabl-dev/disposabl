@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { appOrigin, appSlugPattern, convexSitePattern, hostnameLabel, previewOrigin } from "../../../disposabl-kit/server/domains";
 import { query } from "../_generated/server";
 import { findAppBySlug } from "../apps/internal";
+import { findPullRequestPreview } from "../previews/internal";
 
 export const resolve = query({
   args: { hostname: v.string() },
@@ -21,7 +22,7 @@ export const resolve = query({
       ? await ctx.db.query("apps").withIndex("by_githubRepositoryId", q => q.eq("githubRepositoryId", Number(repository))).unique()
       : await findAppBySlug(ctx, slug);
     if (!app?.githubRepositoryId || previewOrigin(app.slug, app.githubRepositoryId, Number(pullRequest)) !== appOrigin(label)) return null;
-    const preview = await ctx.db.query("previews").withIndex("by_previewSlug", q => q.eq("previewSlug", `${app.slug}--pr-${pullRequest}`)).unique();
+    const preview = await findPullRequestPreview(ctx, app.slug, Number(pullRequest));
     const url = preview?.platforms.web?.url ?? preview?.platforms.api?.url ?? preview?.platforms.mcp?.url;
     if (!url) return null;
     const origin = new URL(url).origin;
