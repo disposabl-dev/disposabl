@@ -33,6 +33,8 @@ jobs:
       fallback_cache_tags: ${{ steps.run.outputs.fallback_cache_tags }}
       convex_origin: ${{ steps.run.outputs.convex_origin }}
       convex_site_origin: ${{ steps.run.outputs.convex_site_origin }}
+      web_url: ${{ steps.run.outputs.web_url }}
+      exact_ref: ${{ steps.run.outputs.exact_ref }}
     steps:
       - uses: actions/checkout@v7.0.1
         with: { persist-credentials: false }
@@ -231,6 +233,105 @@ jobs:
           WEB_RESULT: ${{ steps.run.outputs.web_result }}
           WEB_URL: ${{ steps.run.outputs.web_url }}
         run: bash "$CI_SCRIPTS/report-pr.sh"
+
+  preview-verification:
+    name: Preview verification (web)
+    needs: deploy
+    if: github.repository == 'disposabl-dev/disposabl' && github.event_name == 'pull_request' && needs.deploy.outputs.web_url != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: .proof-base
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install E2E and Chromium
+        working-directory: packages/preview-e2e
+        env:
+          E2E_TELEMETRY_DISABLED: '1'
+        run: |
+          bun install --frozen-lockfile
+          bunx --no-install e2e-web install chromium --with-deps
+      - name: Build the exact PR base
+        env:
+          PREVIEW_EXACT_REF: ${{ needs.deploy.outputs.exact_ref }}
+          CONVEX_ORIGIN: wss://example.convex.cloud
+          CONVEX_SITE_ORIGIN: https://example.convex.site
+        run: |
+          set -euo pipefail
+          bash .github/ci/r2-kit.sh web
+          source "$RUNNER_TEMP/exact-r2-kit/env.sh"
+          if [[ "$EXACT_REF" != "$PREVIEW_EXACT_REF" ]]; then
+            echo "::error::The shared Exact kit changed after deployment. Rerun verification with a matching deploy."
+            exit 1
+          fi
+          cd .proof-base/apps/apps
+          mkdir -p .exact
+          ln -s "$EXACT" .exact/checkout
+          bun install --frozen-lockfile
+          bun exact.mjs web-build --out "$RUNNER_TEMP/before-web"
+      - name: Run the baseline and preview scenarios
+        working-directory: packages/preview-e2e
+        env:
+          E2E_TELEMETRY_DISABLED: '1'
+          PREVIEW_URL: ${{ needs.deploy.outputs.web_url }}
+        run: |
+          set -euo pipefail
+          (
+            cd "$RUNNER_TEMP/before-web"
+            exec python3 - <<'PY'
+          from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+          ThreadingHTTPServer.request_queue_size = 128
+          with ThreadingHTTPServer(("127.0.0.1", 4173), SimpleHTTPRequestHandler) as server:
+              server.serve_forever()
+          PY
+          ) &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          curl -fsS --retry 10 --retry-connrefused --retry-delay 1 http://127.0.0.1:4173/ >/dev/null
+          result=0
+          PROOF_PHASE=before PROOF_WEB_URL=http://127.0.0.1:4173 bun run test --output .e2e/before || result=1
+          PROOF_PHASE=after PROOF_WEB_URL="$PREVIEW_URL" bun run test --output .e2e/after || result=1
+          exit "$result"
+      - name: Upload both verification reports
+        id: proof
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: preview-verification-web
+          path: packages/preview-e2e/.e2e/
+          include-hidden-files: true
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Link proof to the deployed revision
+        if: always()
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_URL: ${{ needs.deploy.outputs.web_url }}
+          EVIDENCE_URL: ${{ steps.proof.outputs.artifact-url }}
+        run: |
+          {
+            printf '### Preview verification\n\n'
+            printf -- '- Base: `%s`\n- PR head: `%s`\n- Deployed merge commit: `%s`\n' "$BASE_SHA" "$HEAD_SHA" "$GITHUB_SHA"
+            printf -- '- [Live preview](%s)\n' "$PREVIEW_URL"
+            if [[ -n "$EVIDENCE_URL" ]]; then
+              printf -- '- [Before and after screenshots, video, and test results](%s)\n' "$EVIDENCE_URL"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
   native-fallback:
     needs: deploy
