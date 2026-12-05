@@ -144,25 +144,24 @@ const macosForm = httpAction(async (ctx, request) => {
 const saveMacos = httpAction(async (ctx, request) => {
   if (request.headers.get("Origin") !== new URL(env.CONVEX_SITE_URL).origin) return failed();
   const type = request.headers.get("Content-Type") ?? "";
-  const size = Number(request.headers.get("Content-Length"));
-  if (!type.startsWith("multipart/form-data;") || size < 1 || size > 12_288) return failed();
+  const limit = 12_288;
+  if (!type.startsWith("multipart/form-data;") || Number(request.headers.get("Content-Length")) > limit) return failed();
   const reader = request.body?.getReader();
   if (!reader) return failed();
-  const payload = new Uint8Array(size);
+  const payload = new Uint8Array(limit);
   let offset = 0;
   try {
     while (true) {
       const chunk = await reader.read();
       if (chunk.done) break;
-      if (offset + chunk.value.length > size) {
+      if (offset + chunk.value.length > limit) {
         await reader.cancel();
         return failed();
       }
       payload.set(chunk.value, offset);
       offset += chunk.value.length;
     }
-    if (offset !== size) return failed();
-    const form = await new Response(payload, { headers: { "Content-Type": type } }).formData();
+    const form = await new Response(payload.subarray(0, offset), { headers: { "Content-Type": type } }).formData();
     const state = form.get("state");
     const file = form.get("certificate");
     if (typeof state !== "string" || !validState.test(state) || !file || typeof file === "string" ||
