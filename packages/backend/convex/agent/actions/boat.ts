@@ -39,18 +39,21 @@ async function request<T>(path: string, body?: object, timeout = 75_000) {
   return result;
 }
 
-export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: string, extraEnv: Record<string, string> = {}) {
-  const environment = env.BOAT_AGENT_ENVIRONMENT?.trim();
+export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: string, extraEnv: Record<string, string> = {}, paired = false) {
+  const cleanWorkspace = paired && env.BOAT_RUN_READY_SUBQ_ONLY === "true";
+  const environment = cleanWorkspace ? undefined : env.BOAT_AGENT_ENVIRONMENT?.trim();
   const configuredSnapshot = env.BOAT_AGENT_SNAPSHOT?.trim();
-  const snapshot = configuredSnapshot === "none" ? undefined : (configuredSnapshot || DEFAULT_DEVICE_SNAPSHOT);
+  const snapshot = paired ? env.BOAT_PAIRED_WORKSPACE_SNAPSHOT?.trim() || undefined
+    : configuredSnapshot === "none" ? undefined : (configuredSnapshot || DEFAULT_DEVICE_SNAPSHOT);
   const hasSubqKey = Boolean(env.SUBQ_API_KEY?.trim());
 
   let options: {
     environment?: string;
     noEnv?: boolean;
     from?: string;
+    name?: string;
     setupScript?: string;
-    type: "large";
+    type: "default" | "large";
     ttlSeconds: number;
     env: Record<string, string>;
   };
@@ -73,8 +76,9 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
     options = {
       environment,
       ...(snapshot ? { from: snapshot } : {}),
-      setupScript: deviceSetupScript,
-      type: "large" as const,
+      ...(paired ? {} : { setupScript: deviceSetupScript }),
+      type: paired ? "default" : "large",
+      ...(paired ? { name: ref.ownerId } : {}),
       ttlSeconds: 1800,
       env: { DISPOSABL_SANDBOX_ORIGIN: origin, ...extraEnv },
     };
@@ -83,8 +87,9 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
     options = {
       noEnv: true,
       ...(snapshot ? { from: snapshot } : {}),
-      setupScript: deviceSetupScript,
-      type: "large" as const,
+      ...(paired ? {} : { setupScript: deviceSetupScript }),
+      type: paired ? "default" : "large",
+      ...(paired ? { name: ref.ownerId } : {}),
       ttlSeconds: 1800,
       env: { DISPOSABL_SANDBOX_ORIGIN: origin, ...extraEnv },
     };
@@ -100,7 +105,7 @@ export async function readySandbox(ctx: ActionCtx, ref: SandboxRef, origin: stri
       sandbox = await boat.create(ctx, { ...ref, options });
     } catch (error) {
       // Fall back gracefully if the default snapshot name is absent on a self-hosted Boat account.
-      if (!configuredSnapshot && options.from) {
+      if (!paired && !configuredSnapshot && options.from) {
         const { from: _from, ...fallbackOptions } = options;
         sandbox = await boat.create(ctx, { ...ref, options: fallbackOptions });
       } else {

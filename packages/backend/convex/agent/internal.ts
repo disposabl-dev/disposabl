@@ -3,7 +3,7 @@ import { internalMutation, internalQuery } from "@disposabl-kit/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { internalMutation as mutation, internalQuery as query, type QueryCtx } from "../_generated/server";
+import { env, internalMutation as mutation, internalQuery as query, type QueryCtx } from "../_generated/server";
 import { ownedApp, requireOwnedApp } from "../apps/internal";
 import type { appRef } from "../apps/validators";
 import { findConnection } from "../connections/internal";
@@ -56,6 +56,10 @@ export const sendMessage = internalMutation({
       return { threadId: turn.threadId, messageId, assistantMessageId: turn.assistantMessageId };
     }
 
+    const pairedBoat = Boolean(env.BOAT_RUN_READY_RELEASE && env.BOAT_RUN_READY_R2);
+    if (pairedBoat && env.BOAT_RUN_READY_SUBQ_ONLY === "true" && resolvedModel !== "subq-savant-1.4") {
+      throw new ConvexError("The on-demand Boat session currently supports SubQ Savant. Choose SubQ Savant to continue.");
+    }
     const threadId = target.threadId ?? await createThread(ctx, components.agent, { userId, title: target.app?.name });
     if (target.app && !target.app.agentThreadId) await ctx.db.patch("apps", target.app._id, { agentThreadId: threadId });
     const app = target.app ?? await ctx.db.query("apps")
@@ -77,7 +81,7 @@ export const sendMessage = internalMutation({
     });
     const startedAt = Date.now();
     const turn = { threadId, appSlug: app?.userId === userId ? app.slug : undefined, model: resolvedModel, useSkills, messageId, assistantMessageId, streamId,
-      startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime };
+      startedAt, parts: 2, size: 0, deadline: startedAt + turnLifetime, ...(pairedBoat ? { pairedBoat } : {}) };
     const workspace = await findWorkspace(ctx, userId, threadId);
     const label = app?.name ?? workspace?.label ?? text.replace(/\s+/g, " ").slice(0, 80);
     if (workspace) await ctx.db.patch("agentWorkspaces", workspace._id, { activeTurn: turn, label });
@@ -138,6 +142,9 @@ export const abortMessage = internalMutation({
     const stored = await findMessageTurn(ctx, { userId, messageId });
     if (!stored || stored.turn.threadId !== threadId) return { accepted: false };
     await saveTurn(ctx, userId, stored, { ...stored.turn, cancelled: true, tokenHash: undefined });
+    if (stored.turn.pairedBoat) {
+      await ctx.scheduler.runAfter(0, internal.boat.agentPair.close, { userId, messageId, attempt: 0 });
+    }
     return { accepted: true };
   },
 });
@@ -148,7 +155,11 @@ export const getTurn = query({
   handler: async (ctx, ref) => {
     const stored = await findMessageTurn(ctx, ref);
     if (!stored) return null;
-    return { ...stored.turn, sandboxKey: stored.workspaceId ? `workspace-${stored.turn.threadId}` : undefined };
+    return {
+      ...stored.turn,
+      sandboxKey: stored.turn.pairedBoat ? `workspace-turn-${stored.turn.messageId}`
+        : stored.workspaceId ? `workspace-${stored.turn.threadId}` : undefined,
+    };
   },
 });
 
@@ -267,6 +278,9 @@ export const update = mutation({
         .withIndex("by_assistantMessageId", q => q.eq("assistantMessageId", turn.assistantMessageId)).first();
       if (timing && !timing.finishedAt) await ctx.db.patch("turnTimings", timing._id, { finishedAt: Date.now() });
       await saveTurn(ctx, ref.userId, stored);
+      if (turn.pairedBoat) {
+        await ctx.scheduler.runAfter(0, internal.boat.agentPair.close, { ...ref, attempt: 0 });
+      }
     } else {
       if (waitingForConnection || parts.length || turn.prompt !== current.prompt || turn.cursor !== current.cursor || turn.finishedAt !== current.finishedAt || turn.activity !== current.activity) {
         await saveTurn(ctx, ref.userId, stored, turn);

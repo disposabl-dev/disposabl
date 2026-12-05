@@ -564,6 +564,9 @@
           "githubRepositoryId": {
             "type": "number"
           },
+          "iconUrl": {
+            "type": "string"
+          },
           "lastPromptAt": {
             "type": "number"
           },
@@ -2291,6 +2294,9 @@
               },
               "githubRepositoryId": {
                 "type": "number"
+              },
+              "iconUrl": {
+                "type": "string"
               },
               "lastPromptAt": {
                 "type": "number"
@@ -4070,6 +4076,9 @@
                 },
                 "githubRepositoryId": {
                   "type": "number"
+                },
+                "iconUrl": {
+                  "type": "string"
                 },
                 "lastPromptAt": {
                   "type": "number"

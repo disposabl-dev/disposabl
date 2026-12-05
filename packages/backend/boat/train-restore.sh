@@ -5,13 +5,18 @@ validate_training_image
 root=/opt/disposabl-devices
 avd=$root/android/avd/disposabl_android.avd
 sdk=$root/android/sdk
-android_memory="$avd/snapshots/default_boot/ram.bin"
-if [[ -s "$android_memory.zst" ]]; then android_memory+=.zst; fi
+android_boot="$avd/snapshots/default_boot"
 restore_files=(
-  "$android_memory"
   "$sdk/system-images/$android_runtime/default/x86_64/system.img"
   "$root/darling.sqsh"
 )
+if [[ -s "$android_boot/ram-parts/part-0000" ]]; then
+  restore_files+=("$android_boot"/ram-parts/part-*)
+elif [[ -s "$android_boot/ram.bin.zst" ]]; then
+  restore_files+=("$android_boot/ram.bin.zst")
+else
+  restore_files+=("$android_boot/ram.bin")
+fi
 if [[ -s "$root/seed.sqsh" ]]; then
   restore_files+=("$root/seed.sqsh")
 else
@@ -19,6 +24,9 @@ else
 fi
 if [[ -s "$root/ios-device-seed.sqsh" ]]; then
   restore_files+=("$root/ios-device-seed.sqsh")
+fi
+if [[ -s "$root/ios-shaders.tar.zst" ]]; then
+  restore_files+=("$root/ios-shaders.tar.zst")
 fi
 if [[ -d "$root/runtime-parts" ]]; then
   parts=("$root"/runtime-parts/part-*)
@@ -93,3 +101,14 @@ for store in "${stores[@]}"; do
 done
 tar --zstd -cf "$seed" -C "$stage" "${stores[0]##*/}" "${stores[1]##*/}"
 mv -f -- "$seed" "$root/ios-launch-services-seed.tar.zst"
+
+# The builder has finished with its scratch mounts. Detach them before Boat
+# scans the filesystem for the saved device template.
+while IFS= read -r mount; do
+  sudo -n umount -l -- "$mount"
+done < <(findmnt -rn -o TARGET | awk -v prefix="$scratch/" 'index($0, prefix) == 1' | LC_ALL=C sort -r)
+nbd_owner="$scratch/ios-runtime/nbd-client.pid"
+if [[ -s "$nbd_owner" && $(cat /sys/block/nbd0/pid 2>/dev/null || true) == $(<"$nbd_owner") ]]; then
+  sudo -n nbd-client -d /dev/nbd0
+fi
+systemctl --user stop disposabl-iphone-runtime

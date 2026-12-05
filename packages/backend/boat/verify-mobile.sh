@@ -17,6 +17,7 @@ ios() { "$device" iphone-duo sim "$@"; }
 assert_clean_device() {
   local apps game_bundle=com.exact.tennis
   if [[ "$game" == star-catch ]]; then game_bundle=dev.boat.starcatch; fi
+  if [[ "$game" == workspace-repack ]]; then game_bundle=dev.boat.exact.smoke; fi
   if [[ "$platform" == android ]]; then
     apps=$(android shell cmd package list packages | tr -d '\r' | sed 's/^package://')
     grep -Fxq android <<< "$apps" || return 1
@@ -25,7 +26,7 @@ assert_clean_device() {
     grep -Fxq com.apple.Preferences <<< "$apps" || return 1
   fi
   if grep -Fxq -e dev.disposabl.fresh.paperstack -e "$game_bundle" <<< "$apps"; then
-    echo "$platform kept installed test apps across a cold resume" >&2
+    echo "$platform started with previously installed test apps" >&2
     return 1
   fi
   echo "$platform started without the previous session's installed test apps"
@@ -193,8 +194,28 @@ until timeout 8 "$device" "${ready[@]}" >/dev/null 2>&1; do
   fi
   sleep 1
 done
-if [[ "$phase" == Resume && -f /opt/disposabl-devices/ephemeral-device-state ]]; then
+if [[ ( "$phase" == Fresh || "$phase" == Resume ) && -f /opt/disposabl-devices/ephemeral-device-state ]]; then
   assert_clean_device
+fi
+
+if [[ "$game" == workspace-repack ]]; then
+  bundle=dev.boat.exact.smoke
+  if [[ "$platform" == android ]]; then
+    android install "$fixtures/app.apk"
+    android_open "$bundle"
+    android_find 'Hello from BoatSmoke.' >/dev/null
+    android_tap Like
+    android_find Unlike >/dev/null
+  else
+    ios install "$fixtures/app.ipa"
+    ios launch "$bundle"
+    ios wait 'Hello from BoatSmoke.' --timeout 35
+    ios tap Like
+    ios wait Unlike --timeout 20
+  fi
+  capture "$evidence/$platform-workspace-build.png"
+  echo "BOAT_SMOKE_$(tr '[:lower:]' '[:upper:]' <<< "$platform")_WORKSPACE_REPACK"
+  exit
 fi
 
 case "$platform" in

@@ -60,6 +60,10 @@ IOS_DEVICE=disposabl-duo
 IOS_BOOT_UNIT=disposabl-iphone-boot
 IOS_RUNTIME_UNIT=disposabl-iphone-runtime
 CACHE_ROOT="/var/tmp/disposabl-devices-$(id -u)"
+LEAN_STARTUP=0
+if [[ -f "$DEVICES_ROOT/ephemeral-device-state" && -f "$CACHE_ROOT/lean-startup" ]]; then
+  LEAN_STARTUP=1
+fi
 if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
   ANDROID_AVD_HOME="$CACHE_ROOT/android/avd"
 else
@@ -89,6 +93,9 @@ ios_env() {
   export X86SIM_CACHE="$XDG_CACHE_HOME/x86sim"
   export X86SIM_SCRATCH="$XDG_CACHE_HOME/x86sim"
   export LP_NUM_THREADS="\${LP_NUM_THREADS:-4}"
+  if ((LEAN_STARTUP)); then
+    export X86SIM_A64_JITCACHE=0 X86SIM_A64_AOT=0
+  fi
   if [[ -s "$DEVICES_ROOT/x86sim-version.txt" ]]; then
     export X86SIM_VERSION="$(<"$DEVICES_ROOT/x86sim-version.txt")"
   else
@@ -152,7 +159,16 @@ ios_stage_assets() {
         runtime_pid=$!
       fi
       if [[ -s "$DEVICES_ROOT/seed.sqsh" ]]; then
-        cp --reflink=auto -- "$DEVICES_ROOT/seed.sqsh" "$work/seed.sqsh" &
+        (
+          if ((LEAN_STARTUP)); then
+            mkdir -p "$stage/seed"
+            if mountpoint -q "$stage/seed" ||
+              sudo -n mount -t squashfs -o loop,ro,threads=4 "$DEVICES_ROOT/seed.sqsh" "$stage/seed"; then
+              exit 0
+            fi
+          fi
+          cp --reflink=auto -- "$DEVICES_ROOT/seed.sqsh" "$work/seed.sqsh"
+        ) &
       else
         cp -a --reflink=auto -- "$X86SIM_SEED" "$work/seed" &
       fi
@@ -209,13 +225,16 @@ ios_mount_runtime_parts() {
     systemctl --user stop "$IOS_RUNTIME_UNIT" >/dev/null 2>&1 || true
     rm -f "$socket"
     local -a nbd_filters=() nbd_options=()
+    if [[ -s "$DEVICES_ROOT/runtime-parts.bytes" ]]; then
+      nbd_options+=("image-size=$(<"$DEVICES_ROOT/runtime-parts.bytes")")
+    fi
     if [[ "\${DISPOSABL_IOS_TRACE:-0}" == 1 ]]; then
       nbd_filters+=(--filter=log)
       nbd_options+=("logfile=$layers/boot-reads.log")
     fi
     local boot_source="$DEVICES_ROOT/ios-runtime-boot.bin" boot_cache="$layers/boot-cache.bin"
     local boot_hash="$DEVICES_ROOT/ios-runtime-boot.sha256" digest
-    if [[ -s "$boot_source" && -s "$boot_hash" ]]; then
+    if ((!LEAN_STARTUP)) && [[ -s "$boot_source" && -s "$boot_hash" ]]; then
       # Keep boot pages off the disk Boat is busy restoring. A failed copy is
       # harmless because the reader can always use the canonical runtime parts.
       if [[ $(findmnt -nr -o FSTYPE -T "$XDG_RUNTIME_DIR") == tmpfs ]] && mkdir -p "$RAM_CACHE"; then
@@ -239,8 +258,8 @@ ios_mount_runtime_parts() {
     [[ "$server_pid" =~ ^[1-9][0-9]*$ ]] || return 1
     printf '%s\\n' "$server_pid" > "$layers/nbdkit.pid" || return
   fi
-  # nbdkit scans the snapshot-backed parts before binding the socket.
-  local deadline=$((SECONDS + 25))
+  # Older templates enumerate the lazy parts before nbdkit binds its socket.
+  local deadline=$((SECONDS + 90))
   while [[ ! -S "$socket" ]]; do
     if ((SECONDS >= deadline)) || ! kill -0 "$server_pid" 2>/dev/null; then
       echo "The iPhone runtime block server did not open its socket." >&2
@@ -323,8 +342,9 @@ android_ready() {
 
 android_restore_quick_boot_memory() {
   local state=$1 snapshot="$ANDROID_AVD_HOME/$ANDROID_NAME.avd/snapshots/default_boot"
-  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes
-  [[ -s "$snapshot/ram.bin.zst" ]] || return 0
+  local memory="$snapshot/ram.bin" store="$state/quick-boot-memory" bytes started=$SECONDS
+  local archive="$snapshot/ram.bin.zst" parts="$snapshot/ram-parts" stage
+  [[ -s "$archive" || -s "$parts/part-0000" ]] || return 0
   if mountpoint -q "$memory"; then return 0; fi
   bytes=$(<"$snapshot/ram-size.txt")
   [[ "$bytes" =~ ^[1-9][0-9]{0,9}$ ]] || return 1
@@ -333,15 +353,30 @@ android_restore_quick_boot_memory() {
     sudo -n mount -t tmpfs -o "size=$((bytes + 1048576)),mode=0700,uid=$(id -u),gid=$(id -g)" tmpfs "$store" || return
   fi
   if [[ ! -s "$store/ram.bin" ]]; then
-    if ! zstd -dq -c -- "$snapshot/ram.bin.zst" > "$store/ram.bin.part" ||
-      [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
+    if [[ -s "$parts/part-0000" ]]; then
+      stage=$(mktemp -d "$state/ram-parts.XXXXXX") || return 1
+      # Retrieve distinct snapshot files concurrently. A single lazy file
+      # deferred Android startup until all of its compressed data arrived.
+      if ! printf '%s\\0' "$parts"/part-* | xargs -0 -P 6 -n 1 -- cp -t "$stage" -- ||
+        ! (set -o pipefail; cat -- "$stage"/part-* | zstd -dq -c > "$store/ram.bin.part"); then
+        rm -rf -- "$stage"
+        rm -f -- "$store/ram.bin.part"
+        return 1
+      fi
+      rm -rf -- "$stage"
+    elif ! zstd -dq -c -- "$archive" > "$store/ram.bin.part"; then
+      rm -f -- "$store/ram.bin.part"
+      return 1
+    fi
+    if [[ $(stat -c %s "$store/ram.bin.part") != "$bytes" ]]; then
       rm -f -- "$store/ram.bin.part"
       return 1
     fi
     mv -f -- "$store/ram.bin.part" "$store/ram.bin" || return
   fi
   touch "$memory" || return
-  sudo -n mount --bind "$store/ram.bin" "$memory"
+  sudo -n mount --bind "$store/ram.bin" "$memory" || return
+  printf 'Android Quick Boot RAM staged in %ss\\n' "$((SECONDS - started))"
 }
 
 android_start() {
@@ -376,12 +411,16 @@ android_start() {
         sed -i "s#^path=.*#$path#" "$ini" || exit 1
         grep -Fxq "$path" "$ini" || exit 1
       fi
-      android_restore_quick_boot_memory "$state" || exit 1
+      if ((!LEAN_STARTUP)); then android_restore_quick_boot_memory "$state" || exit 1; fi
     fi
     local -a snapshot=(-no-snapshot-save)
     # The Android 17 snapshot restores on the writable, sandbox-local AVD.
     # Keep the original flags for sandboxes provisioned from older images.
-    if [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then snapshot+=(-read-only); fi
+    if ((LEAN_STARTUP)) || [[ -f "$DEVICES_ROOT/android/always-cold" ]]; then
+      snapshot=(-no-snapshot)
+    elif [[ ! -f "$DEVICES_ROOT/android/quick-boot" ]]; then
+      snapshot+=(-read-only)
+    fi
     local pid boot_id current_boot
     if [[ -r "$state/emulator.pid" ]]; then
       read -r pid boot_id < "$state/emulator.pid" || true
@@ -429,6 +468,33 @@ android_stop() {
   rm -f "$CACHE_ROOT/android/emulator.pid"
 }
 
+ios_stage_shaders() (
+  ios_env
+  mkdir -p "$XDG_CACHE_HOME"
+  exec 7>"$CACHE_ROOT/shaders.lock"
+  flock 7
+  [[ ! -e "$XDG_CACHE_HOME/.disposabl-shaders-ready" ]] || return 0
+  local d stage
+  local archive="$DEVICES_ROOT/ios-shaders.tar.zst"
+  stage=$(mktemp -d "$CACHE_ROOT/shaders.XXXXXX")
+  trap 'rm -rf -- "$stage"' EXIT
+  if [[ -s "$archive" ]]; then
+    tar --zstd -xf "$archive" -C "$stage"
+  else
+    for d in mesa_shader_cache metal2vulkan; do
+      if [[ -d "$SHADER_SEED/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
+        cp -a -- "$SHADER_SEED/$d" "$stage/"
+      fi
+    done
+  fi
+  for d in mesa_shader_cache metal2vulkan; do
+    if [[ -d "$stage/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
+      mv -- "$stage/$d" "$XDG_CACHE_HOME/"
+    fi
+  done
+  touch "$XDG_CACHE_HOME/.disposabl-shaders-ready"
+)
+
 ios_seed_caches() {
   ios_env
   mkdir -p "$X86SIM_CACHE/metal-framework-extract"
@@ -445,11 +511,6 @@ ios_seed_caches() {
   if [[ -d "$X86SIM_SEED/metal-framework-extract" && -z "$(ls -A "$X86SIM_CACHE/metal-framework-extract" 2>/dev/null || true)" ]]; then
     cp -a "$X86SIM_SEED/metal-framework-extract/." "$X86SIM_CACHE/metal-framework-extract/"
   fi
-  for d in mesa_shader_cache metal2vulkan; do
-    if [[ -d "$SHADER_SEED/$d" && ! -d "$XDG_CACHE_HOME/$d" ]]; then
-      cp -a "$SHADER_SEED/$d" "$XDG_CACHE_HOME/$d"
-    fi
-  done
 }
 
 ios_touch_ready() {
@@ -508,14 +569,16 @@ ios_wait_app_service() {
 }
 
 ios_wait_for_home() {
-  local wait_seconds="\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}"
+  local default_wait=150 wait_seconds
+  if [[ -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then default_wait=420; fi
+  wait_seconds="\${DISPOSABL_IOS_WAIT_TIMEOUT:-$default_wait}"
   local phone="$AGENT_SIM_DIR/scripts/phone.sh"
-  if [[ "\${DISPOSABL_IOS_TRACE:-0}" != 1 ]]; then
+  if [[ "\${DISPOSABL_IOS_TRACE:-0}" != 1 && ! -f "$DEVICES_ROOT/ephemeral-device-state" ]]; then
     TIMEOUT="$wait_seconds" bash "$phone" wait "$IOS_DEVICE"
     return
   fi
-  # Agent-sim's waiter can restart the phone after a blocked restore read.
-  # Keep the original boot until the training trace can capture it.
+  # During restore, idle CPU can mean the phone is waiting for runtime files.
+  # Let that boot finish before invoking agent-sim's stall-detecting waiter.
   local ring="$X86SIM_CACHE/rings/x86sim-a64-$IOS_DEVICE-simfb.ring"
   local app="$AGENT_SIM_HOME/x86sim-$X86SIM_VERSION/AppRun"
   local device="$X86SIM_DATA/var/device-a64-$IOS_DEVICE"
@@ -529,7 +592,7 @@ ios_wait_for_home() {
     fi
     sleep 1
   done
-  echo "The iPhone did not reach home with touch during cache training." >&2
+  echo "The iPhone did not reach home with touch within \${wait_seconds}s." >&2
   return 1
 }
 
@@ -542,7 +605,9 @@ ios_start() {
     exec 9>"$state/start.lock"
     flock 9
     ios_ready && exit 0
-    local started=$SECONDS
+    local started=$SECONDS shader_pid
+    ios_stage_shaders 9>&- &
+    shader_pid=$!
     if [[ -d "$DEVICES_ROOT/runtime-parts" ]]; then
       local runtime_pid failed=0
       ios_mount_runtime &
@@ -571,6 +636,7 @@ ios_start() {
     fi
     printf 'iPhone runtime and device storage mounted in %ss\\n' "$((SECONDS - started))"
     ios_seed_caches
+    wait "$shader_pid" || exit 1
     printf 'iPhone caches prepared in %ss from launcher start\\n' "$((SECONDS - started))"
     if ! systemctl --user is-active --quiet "agent-sim-phone-$IOS_DEVICE"; then
       bash "$AGENT_SIM_DIR/scripts/phone.sh" start "$IOS_DEVICE" 9>&-
@@ -607,7 +673,7 @@ ios_start_background() {
     --property StartLimitIntervalSec=5min --property StartLimitBurst=2 \\
     --setenv "AGENT_SIM_SERVICES=\${AGENT_SIM_SERVICES:-apps}" \\
     --setenv "AGENT_SIM_WATCH=\${AGENT_SIM_WATCH:-1}" \\
-    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-150}" \\
+    --setenv "DISPOSABL_IOS_WAIT_TIMEOUT=\${DISPOSABL_IOS_WAIT_TIMEOUT:-}" \\
     --setenv "DISPOSABL_IOS_TRACE=\${DISPOSABL_IOS_TRACE:-0}" \\
     --setenv "LP_NUM_THREADS=\${LP_NUM_THREADS:-4}" -- "$0" iphone-duo start
 }
@@ -740,7 +806,7 @@ case "$cmd" in
 esac
 `;
 
-export const deviceSetupScript = `#!/usr/bin/env bash
+export const deviceInstallScript = `#!/usr/bin/env bash
 set -euo pipefail
 mkdir -p "$HOME/.local/bin"
 launcher=$(mktemp "$HOME/.local/bin/disposabl-device.XXXXXX")
@@ -749,5 +815,11 @@ cat > "$launcher" <<'DISPOSABL_DEVICE_LAUNCHER_EOF'
 ${deviceLauncher}DISPOSABL_DEVICE_LAUNCHER_EOF
 chmod 755 "$launcher"
 mv -f -- "$launcher" "$HOME/.local/bin/disposabl-device"
-"$HOME/.local/bin/disposabl-device" start-bg
+`;
+
+export const leanDeviceSetupScript = deviceInstallScript + `
+cache="/var/tmp/disposabl-devices-$(id -u)"
+mkdir -p "$cache"
+touch "$cache/lean-startup"
+exec "$HOME/.local/bin/disposabl-device" start-bg
 `;
