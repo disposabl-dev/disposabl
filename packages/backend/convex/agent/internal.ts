@@ -18,6 +18,7 @@ const identity = { userId: v.id("users") };
 const turnLifetime = 30 * 60_000;
 const sandboxSessionLifetime = 30 * 24 * 60 * 60_000;
 const textId = "assistant";
+const defaultMessagePagination = { numItems: 5, cursor: null };
 
 async function conversation(ctx: QueryCtx, userId: Id<"users">, ref: Infer<typeof appRef>, suppliedThread?: string) {
   const app = ref.appSlug !== undefined || ref.appId !== undefined ? await requireOwnedApp(ctx, userId, ref) : null;
@@ -120,7 +121,7 @@ export const getMessages = internalQuery({
   description: "Read conversation messages and stream deltas by app slug or thread ID.",
   args: { ...identity, ...messagesArgs },
   returns: messagesResult,
-  handler: async (ctx, { userId, threadId: suppliedThread, paginationOpts, streamArgs, includeWorkspace, ...ref }) => {
+  handler: async (ctx, { userId, threadId: suppliedThread, paginationOpts = defaultMessagePagination, streamArgs, includeWorkspace, ...ref }) => {
     const { app, threadId } = await conversation(ctx, userId, ref, suppliedThread);
     if (!threadId) return { page: [], isDone: true, continueCursor: "" };
     const turn = includeWorkspace ? (await findThreadTurn(ctx, userId, threadId))?.turn : undefined;

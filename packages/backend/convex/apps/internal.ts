@@ -8,6 +8,7 @@ import { env, type QueryCtx } from "../_generated/server";
 import { findAppTurn, findThreadTurn, findWorkspace } from "../agent/workspaces";
 import { findConnection } from "../connections/internal";
 import { acceptsRelease, platformField } from "../deployments/validation";
+import { defaultPagination } from "../lib/pagination";
 import {
   app, appRef, appOrNull, appPage, createdApp, createForUserArgs,
   creationPlan, listArgs, publishPath, publishResultArgs, removalPlan, removeForUserArgs, saveCreatedAppArgs,
@@ -49,7 +50,7 @@ export const list = internalQuery({
   description: "List your apps.",
   args: { ...identity, ...listArgs },
   returns: appPage,
-  handler: async (ctx, { userId, paginationOpts }) => {
+  handler: async (ctx, { userId, paginationOpts = defaultPagination }) => {
     const page = await ctx.db.query("apps")
       .withIndex("by_userId", q => q.eq("userId", userId))
       .order("desc")

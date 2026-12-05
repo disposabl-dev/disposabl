@@ -1,9 +1,9 @@
-import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { api, internal } from "../_generated/api";
 import { action, mutation, query } from "../_generated/server";
 import { ownedApp, presentApp } from "../apps/internal";
 import { appOrNull } from "../apps/validators";
+import { paginationArgs } from "../lib/pagination";
 import { requireUserId } from "../lib/requireUserId";
 import { presentPreview } from "../previews/internal";
 import { abortArgs, abortResult, conversationArgs, messagesArgs, messagesResult, sendArgs, sendResult } from "./validators";
@@ -52,7 +52,7 @@ export const listActiveBuilds = query({
 });
 
 export const getWorkspace = query({
-  args: { ...conversationArgs, paginationOpts: paginationOptsValidator },
+  args: { ...conversationArgs, ...paginationArgs },
   returns: workspaceResult,
   handler: async (ctx, args): Promise<Infer<typeof workspaceResult>> => {
     const userId = await requireUserId(ctx);
