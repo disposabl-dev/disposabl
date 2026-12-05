@@ -1,0 +1,7 @@
+{
+  "name": "@disposabl-kit/legal",
+  "private": true,
+  "exports": {
+    ".": "./index.contract"
+  }
+}

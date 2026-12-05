@@ -1,9 +1,6 @@
 import type { Answer, Result, Sources } from './app.contract.d.ts';
 import { authGrants, authSources, setAuthTokenListener } from './auth';
-import { billingSources } from './billing';
-import { installerSources } from './installer';
-import { createWorkspaceSources } from './workspace';
-import { languages } from './locales.generated';
+import { appSources } from './app-sources';
 import { legalDocuments } from './legal-content';
 import { convex } from '@exact/convex';
 import { getFunctionName, makeFunctionReference } from 'convex/server';
@@ -20,9 +17,7 @@ net.fetch https://itunes.apple.com`;
 
 const client = convex(origin, { getFunctionName, convexToJson, jsonToConvex });
 setAuthTokenListener(token => client.setAuth(token));
-const workspaceSources = createWorkspaceSources(client);
 const getFeatures = makeFunctionReference<'query', Record<string, never>, Omit<Result<'loadAppFeatures'>, 'ready'>>('app:features');
-const credentials = '/api/dashboard/api-keys';
 
 function webRequest(path: string, body?: object) {
   if (exactHost() !== 'web') throw new Error('Requires the web app');
@@ -37,18 +32,9 @@ function webRequest(path: string, body?: object) {
   });
 }
 
-async function changeCredentials(body: object): Promise<Result<'createKey'>> {
-  const response = await webRequest(credentials, body);
-  if (!response.ok) throw new Error('Could not update credentials');
-  const result = await response.json();
-  return { key: result.key ?? '' };
-}
-
 const sources: Sources = {
   ...authSources,
-  ...billingSources,
-  ...installerSources,
-  ...workspaceSources,
+  ...appSources(client),
   loadMcpConsent: async ([id]) => {
     const response = await webRequest(`/api/mcp/consent?request=${encodeURIComponent(id)}`);
     if (!response.ok) throw new Error('Could not load consent');
@@ -60,19 +46,11 @@ const sources: Sources = {
     submitMcpConsent(id, decision, userCode);
     return { ok: true };
   },
-  listCredentials: async () => {
-    const response = await webRequest(credentials);
-    if (!response.ok) throw new Error('Could not load credentials');
-    return response.json();
-  },
-  createKey: ([name, write]) => changeCredentials({ operation: 'create', name, write }),
-  revokeConnection: ([id]) => changeCredentials({ operation: 'revoke', id }),
-  locales: () => ({ choices: languages }),
   legalDocument: ([key]) => legalDocuments[key as keyof typeof legalDocuments] ?? legalDocuments.privacy,
   live: () => client.live(),
   loadAppFeatures: ([rev]) => client.query(rev, getFeatures, {}, flags => {
     const topLevelWeb = exactHost() === 'web' && globalThis.exactPlatformWeb === true;
-    return { ...flags, ready: true, credentials: topLevelWeb && flags.credentials, consent: topLevelWeb && flags.consent };
+    return { ready: true, authentication: flags.authentication, consent: topLevelWeb && flags.consent };
   }),
 };
 export const answer: Answer = (source, args, store, storage, native) =>
