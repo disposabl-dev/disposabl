@@ -65,7 +65,7 @@ export const record = internalMutation({
 
 const appleRelease = v.object({
   status: v.string(), mode: v.optional(v.string()), run: v.optional(releaseRun), buildNumber: v.optional(v.number()),
-  packageId: v.optional(v.string()), commitSha: v.optional(v.string()), artifactUrl: v.optional(v.string()),
+  packageId: v.optional(v.string()), commitSha: v.optional(v.string()), artifactUrl: v.optional(v.string()), url: v.optional(v.string()),
 });
 
 export const appleTarget = internalQuery({
@@ -87,7 +87,7 @@ export const appleTarget = internalQuery({
       q.eq("appId", app._id).eq("buildNumber", buildNumber)).unique();
     const project = release ? {
       status: release.status, mode: release.mode, run: release.run, buildNumber: release.buildNumber,
-      packageId: release.packageId, commitSha: release.commitSha, artifactUrl: release.artifactUrl,
+      packageId: release.packageId, commitSha: release.commitSha, artifactUrl: release.artifactUrl, url: release.url,
     } : null;
     return {
       appId: app._id, userId: app.userId, githubOwner: app.githubOwner, githubRepoName: app.githubRepoName,
