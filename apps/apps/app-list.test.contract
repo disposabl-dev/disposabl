@@ -1,0 +1,28 @@
+answer source live with {"status":"ready","rev":1,"error":"","authError":""}
+answer source loadAppFeatures with {"ready":true,"authentication":true,"payments":false,"credentials":false,"consent":false}
+answer source restoreSession with {"signedIn":true,"name":"Preview","google":false,"error":""}
+answer source loadActiveBuilds with []
+answer source loadApps with [{"slug":"trail-notes","name":"Trail Notes","icon":"T","platforms":["web","ios","android","macos","windows","linux","api","mcp","cli","sdk","claude-plugin","codex-plugin"],"updated":1796428800000},{"slug":"pocket-counter","name":"Pocket Counter","icon":"P","platforms":["android"],"updated":1796342400000},{"slug":"orbit","name":"Orbit","icon":"O","platforms":[],"updated":1796256000000}]
+
+test "the app list keeps search and platform actions in place"
+  at "/apps"
+  clock +1
+  clock until state signedIn == true within 4000
+  clock data
+  expect text "page-title" == "Your apps"
+  expect tree has "apps-search"
+  expect tree has "apps-sort"
+  expect tree has "apps-filter-codex-plugin"
+  expect tree has "app-trail-notes"
+  expect tree has "app-pocket-counter"
+  expect tree has "app-orbit"
+  tap "app-platform-more-trail-notes"
+  expect tree has "app-platform-close"
+  tap "app-platform-close"
+  tap "apps-filter-android"
+  expect tree has "app-trail-notes"
+  expect tree has "app-pocket-counter"
+  expect tree missing "app-orbit"
+  type "apps-search" "pocket"
+  expect tree missing "app-trail-notes"
+  expect tree has "app-pocket-counter"

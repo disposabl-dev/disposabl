@@ -95,6 +95,7 @@ shape Surface
 
 shape WallClock
   epochAtZero: number
+  utcOffset: number
 
 shape Viewport
   width: number
@@ -102,6 +103,9 @@ shape Viewport
 shape AppChoice
   slug: string
   name: string
+  icon: string
+  platforms: string[]
+  updated: number
 
 shape ActiveBuild
   threadId: string
@@ -238,14 +242,17 @@ style NavigationButton
 fn platformLabel(platform: string): string = (
   platform == "android" ? "Android" : platform == "ios" ? "iOS" : platform == "macos" ? "macOS" :
   platform == "linux" ? "Linux" : platform == "windows" ? "Windows" :
-  platform == "claude-plugin" ? "Claude Code" : platform == "codex-plugin" ? "Codex" : t("build.web")
+  platform == "api" ? "API" : platform == "mcp" ? "MCP" : platform == "cli" ? "CLI" : platform == "sdk" ? "SDK" :
+  platform == "claude-plugin" ? t("apps.claudePlugin") : platform == "codex-plugin" ? t("apps.codexPlugin") : t("build.web")
 )
 
 fn platformIcon(platform: string): string = (
   platform == "web" ? "/assets/web.png" : platform == "android" ? "/assets/android.png" :
   platform == "ios" ? "/assets/ios.png" : platform == "macos" ? "/assets/macos.png" :
   platform == "linux" ? "/assets/linux.png" : platform == "windows" ? "/assets/windows.png" :
-  platform == "claude-plugin" ? "/assets/claude-plugin.png" : platform == "codex-plugin" ? "/assets/codex-plugin.png" : "symbol:open-app"
+  platform == "api" ? "/assets/api-mark.svg" : platform == "mcp" ? "/assets/mcp-mark.svg" :
+  platform == "cli" ? "/assets/cli-mark.svg" : platform == "sdk" ? "/assets/sdk-mark.svg" :
+  platform == "claude-plugin" ? "/assets/claude-plugin.png" : platform == "codex-plugin" ? "/assets/chatgpt-mark.svg" : "symbol:open-app"
 )
 
 fn buildLabel(status: string, mode: string): string = (
@@ -319,10 +326,21 @@ component Apps
   resource viewport = exactViewport() as shape Viewport
   resource wallClock = exactTime() as shape WallClock
   state workspaceSample = performanceNow()
-  resource apps = loadApps(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
+  state appSort = "updated" persist
+  state appSearch = ""
+  state appFilters: string[] = []
+  state appPage = 0
+  state platformDialogTitle = ""
+  state platformDialogTargets: string[] = []
+  resource apps = loadApps(live.rev, appSort) when signedIn and (live.status == "open" or live.status == "ready") as shape AppChoice[] else empty()
   resource activeBuilds = loadActiveBuilds(live.rev) when signedIn and (live.status == "open" or live.status == "ready") as shape ActiveBuild[] else empty()
   derive route = top(nav)
   derive webAuthDialog = surface.platform == "web" and not signedIn and (webAuthOpen or (route.name == "signin" and (authReady or authError != ""))) and (not appFeatures.ready or appFeatures.authentication)
+  derive libraryTargets = ["web", "ios", "android", "macos", "windows", "linux", "api", "mcp", "cli", "sdk", "claude-plugin", "codex-plugin"]
+  derive libraryApps = apps.filter(app => (app.name.toLowerCase().includes(appSearch.trim().toLowerCase()) or app.slug.includes(appSearch.trim().toLowerCase())) and (appFilters.length == 0 or app.platforms.filter(platform => appFilters.includes(platform)).length > 0))
+  derive lastAppPage = max(0, ceil(libraryApps.length / 25) - 1)
+  derive currentAppPage = min(appPage, lastAppPage)
+  derive shownApps = libraryApps.slice(currentAppPage * 25, (currentAppPage + 1) * 25)
   derive mobile = surface.platform == "ios" or surface.platform == "android"
   derive appSlug = (route.name == "project" or route.name == "projectChat") ? route.params.slug : ""
   derive slug = (route.name == "projectChat" or (mobile and route.name == "project")) ? route.params.slug : ""
@@ -489,6 +507,31 @@ component Apps
     nav = replace(nav, path("projectChat", workspace.slug))
     if pendingBuild == thread
       pendingBuild = ""
+  action searchApps(value: string)
+    appSearch = value
+    appPage = 0
+  action sortApps(value: string)
+    if value == "updated" or value == "created"
+      appSort = value
+      appPage = 0
+  action filterApps(platform: string)
+    if platform == ""
+      appFilters = []
+    else if appFilters.includes(platform)
+      appFilters = appFilters.filter(item => item != platform)
+    else
+      appFilters = appFilters.concat([platform])
+    appPage = 0
+  action showAppPlatforms(title: string, targets: string[])
+    platformDialogTitle = title
+    platformDialogTargets = targets
+    showModal("app-platform-dialog")
+  action closeAppPlatforms
+    close("app-platform-dialog")
+  action previousAppPage
+    appPage = max(0, currentAppPage - 1)
+  action nextAppPage
+    appPage = min(lastAppPage, currentAppPage + 1)
   action refreshApps
     if not pending(apps)
       refresh apps
@@ -705,9 +748,12 @@ component Apps
                         image "symbol:menu"
                     text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
                       onDetail ? (signedIn ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) : (current(publicApp) and publicApp.name != "" ? publicApp.name : appSlug)) :
-                      e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("nav.apps") : e.name == "providers" ? t("nav.connections") :
+                      e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("apps.title") : e.name == "providers" ? t("nav.connections") :
                       e.name == "signin" ? t("auth.signIn") : e.name == "pricing" ? t("billing.title") : e.name == "credentials" ? t("keys.title") : e.name == "consent" ? t("mcp.title") : t("app.name"))
                       font="-exact-headline" line-clamp=1 role="heading" aria-level=1 flex=1 min-width=0 testId="page-title"
+                    if e.name == "projects" and signedIn
+                      button press=newApp buttonStyle="filled" testId="new-from-apps"
+                        text t("nav.new")
                     if onDetail and appSlug != "" and signedIn
                       button press=follow(path("projectChat", appSlug)) buttonStyle="filled" testId="open-app-chat"
                         image "symbol:messages"
@@ -822,25 +868,65 @@ component Apps
                             text t("guide.install.body") class=Muted
                         else if e.name == "projects" and signedIn
                           row gap=8 align-items="center"
-                            text t("nav.apps") class=PageTitle flex=1
-                            button press=newApp buttonStyle="filled" testId="new-from-apps"
-                              text t("nav.new")
+                            input type="search" flex=1 min-width=0 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
+                            select value=appSort change=sortApps aria-label=t("apps.sort") testId="apps-sort"
+                              option t("apps.updated") value="updated"
+                              option t("apps.created") value="created"
+                          scroll width="100%" overflow-x="auto" overflow-y="hidden" testId="app-platform-filters"
+                            row gap=3 align-items="center"
+                              button press=filterApps("") appearance="none" background-color="transparent" border="none" width=40 height=38 aria-label=t("apps.allPlatforms") title=t("apps.allPlatforms") aria-pressed=(appFilters.length == 0) testId="apps-filter-all"
+                                image "symbol:layers" width=18 height=18 color=(appFilters.length == 0 ? "AccentColor" : "-exact-secondary-label") aria-hidden=true
+                              for platform in libraryTargets key=platform
+                                column align-items="center" flex-shrink=0
+                                  button press=filterApps(platform) appearance="none" background-color="transparent" border="none" width=40 height=38 aria-label=platformLabel(platform) title=platformLabel(platform) aria-pressed=appFilters.includes(platform) testId=`apps-filter-${platform}`
+                                    image platformIcon(platform) width=18 height=18 aria-hidden=true
+                                  box width=16 height=2 background-color=(appFilters.includes(platform) ? "AccentColor" : "transparent")
                           if failed(apps)
                             text t("apps.loadError") color="-exact-system-red" role="alert"
                             button press=refreshApps buttonStyle="bordered"
                               text t("app.tryAgain")
                           else if pending(apps) and apps.length == 0
-                            text t("app.loading") class=Muted
+                            text t("app.loading") class=Muted role="status"
                           else if apps.length == 0
                             text t("apps.empty") class=Muted
-                          for app in apps key=app.slug
-                            link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) class=Panel padding=16 color="-exact-label" testId=`app-${app.slug}`
-                              row gap=12 align-items="center"
-                                image "symbol:layers" color="AccentColor"
-                                column flex=1 min-width=0 gap=3
-                                  text app.name font="-exact-headline" line-clamp=1
-                                  text app.slug class=Muted font="-exact-footnote" line-clamp=1
-                                image "symbol:forward-chevron"
+                          else if libraryApps.length == 0
+                            text t("apps.noResults") class=Muted
+                          if shownApps.length > 0
+                            row align-items="center" padding="0 4px"
+                              box flex=1
+                              text t("apps.updated") class=Muted font="-exact-footnote" testId="apps-updated-column"
+                            column gap=0 testId="apps-list"
+                              for app in shownApps key=app.slug
+                                row align-items="center" gap=8 min-height=64 border-top="1px solid -exact-separator" testId=`app-row-${app.slug}`
+                                  link href=(mobile ? path("projectChat", app.slug) : path("project", app.slug)) flex=1 min-width=0 color="-exact-label" testId=`app-${app.slug}`
+                                    row gap=10 align-items="center" min-height=56
+                                      column width="2.25rem" height="2.25rem" flex-shrink=0 border-radius=9 background-color="-exact-fill" align-items="center" justify-content="center" aria-hidden=true
+                                        text app.icon font="-exact-subheadline" font-weight=700
+                                      text app.name font="-exact-headline" line-clamp=1 min-width=0
+                                  row gap=1 align-items="center" flex-shrink=0
+                                    for platform in app.platforms.slice(0, large ? 3 : 2) key=platform
+                                      button press=showAppPlatforms(app.name, [platform]) appearance="none" background-color="transparent" border="none" padding=3 width=25 height=36 title=platformLabel(platform) aria-label=platformLabel(platform) testId=`app-platform-${app.slug}-${platform}`
+                                        image platformIcon(platform) width=16 height=16 aria-hidden=true
+                                    if app.platforms.length > (large ? 3 : 2)
+                                      button press=showAppPlatforms(app.name, app.platforms) appearance="none" background-color="transparent" border="none" padding="4px 2px" title=t("apps.showPlatforms") aria-label=t("apps.showPlatforms") testId=`app-platform-more-${app.slug}`
+                                        text `+${app.platforms.length - (large ? 3 : 2)}` class=Muted font="-exact-footnote"
+                                  text formatDate(app.updated, wallClock.utcOffset, "medium") width=(large ? "6.8rem" : "4.9rem") text-align="end" class=Muted font="-exact-footnote" testId=`app-updated-${app.slug}`
+                          if lastAppPage > 0
+                            row gap=12 align-items="center" justify-content="center"
+                              button press=previousAppPage disabled=(currentAppPage == 0) buttonStyle="bordered" testId="apps-previous"
+                                text t("apps.previous")
+                              text t("apps.page", number=formatNumber(currentAppPage + 1, "decimal")) class=Muted
+                              button press=nextAppPage disabled=(currentAppPage == lastAppPage) buttonStyle="bordered" testId="apps-next"
+                                text t("apps.next")
+                          dialog id="app-platform-dialog" closedby="closerequest" aria-label=platformDialogTitle testId="app-platform-dialog"
+                            column gap=10 padding=18
+                              text platformDialogTitle font="-exact-headline"
+                              for platform in platformDialogTargets key=platform
+                                row gap=8 align-items="center"
+                                  image platformIcon(platform) width=18 height=18 aria-hidden=true
+                                  text platformLabel(platform)
+                              button press=closeAppPlatforms buttonStyle="bordered" testId="app-platform-close"
+                                text t("auth.close")
                         else if onDetail and signedIn
                           if not current(appDetail) and not failed(appDetail)
                             text t("app.loading") class=Muted role="status"
