@@ -24,6 +24,7 @@ test "the app list keeps search and platform actions in place"
   tap "app-platform-more-trail-notes"
   expect tree has "app-platform-close"
   tap "app-platform-close"
+  clock settle
   tap "apps-filter-android"
   expect tree has "app-trail-notes"
   expect tree has "app-pocket-counter"

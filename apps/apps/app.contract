@@ -890,8 +890,10 @@ component Apps
                             text t("guide.install.body") class=Muted
                         else if e.name == "projects" and signedIn
                           row gap=8 align-items="center" flex-wrap="wrap"
-                            input type="search" flex=1 flex-basis="7rem" min-width=0 min-height=40 box-sizing="border-box" padding="8px 11px" background-color="-exact-background" border="1px solid -exact-separator" border-radius=10 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
-                            select value=appSort change=sortApps min-width=0 max-width="100%" min-height=40 background-color="-exact-background" border="1px solid -exact-separator" border-radius=10 aria-label=t("apps.sort") testId="apps-sort"
+                            input type="search" flex=1 flex-basis="7rem" min-width=0 min-height=40 box-sizing="border-box" padding="8px 11px" background-color="light-dark(#ffffff, #191e1c)" border="1px solid -exact-separator" border-radius=10 value=appSearch input=searchApps placeholder=t("apps.search") aria-label=t("apps.search") testId="apps-search"
+                              ::placeholder
+                                color="-exact-secondary-label"
+                            select value=appSort change=sortApps min-width=0 max-width="100%" min-height=40 background-color="light-dark(#ffffff, #191e1c)" border="1px solid -exact-separator" border-radius=10 aria-label=t("apps.sort") testId="apps-sort"
                               option t("apps.updated") value="updated"
                               option t("apps.created") value="created"
                           scroll width="100%" overflow-x="auto" overflow-y="hidden" testId="app-platform-filters"
