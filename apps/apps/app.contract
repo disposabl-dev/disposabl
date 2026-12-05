@@ -1,5 +1,6 @@
 use ConvexLive from "@exact/convex"
 use LegalAgreement, LegalPage from "./legal.contract"
+use DisposablMark from "./brand.contract"
 use storeUpdateStatus, openStorePage, StoreUpdateStatus from "@exact/store-update"
 use startStoreUpdate, completeStoreUpdate, StoreUpdateResult from "@exact/store-update/android"
 use desktopHelperStatus, desktopHelperAction, DesktopHelperStatus, DesktopHelperActionResult from "@disposabl/desktop-ios-installer"
@@ -99,6 +100,7 @@ shape WallClock
 
 shape Viewport
   width: number
+  prefersColorScheme: string
 
 shape AppChoice
   slug: string
@@ -381,6 +383,7 @@ component Apps
   state menuOpen = false
   state previewOpen = true
   state theme = "system" persist
+  derive darkBrand = theme == "dark" or (theme == "system" and viewport.prefersColorScheme == "dark")
   state tick = 0
   derive active = current(workspace) ? workspace.active : ""
   derive busySending = pending(sent) or (not hasThread and active != "")
@@ -697,8 +700,7 @@ component Apps
                   row gap=10 align-items="center" min-height=48 margin-bottom=12
                     link href=path("home") flex=1 color="-exact-label"
                       row gap=9 align-items="center"
-                        column width="1.875rem" height="1.875rem" border-radius=9 background-color="AccentColor" align-items="center" justify-content="center"
-                          text "D" font-weight=800 color="AccentColorText"
+                        DisposablMark(dark=darkBrand)
                         text t("app.name") font="-exact-title3" font-weight=700
                     if not large
                       button press=toggleMenu aria-label=t("nav.close") buttonStyle="bordered"
@@ -760,6 +762,8 @@ component Apps
                     if not large and (e.name != "projects" or not signedIn)
                       button press=toggleMenu aria-label=t("nav.menu") buttonStyle="bordered" testId="menu"
                         image "symbol:menu"
+                    if surface.platform != "web" and e.name == "home"
+                      DisposablMark(dark=darkBrand)
                     text (onChat ? (current(workspace) and workspace.name != "" ? workspace.name : t("nav.new")) :
                       onDetail ? (signedIn ? (current(appDetail) and appDetail.name != "" ? appDetail.name : appSlug) : (current(publicApp) and publicApp.name != "" ? publicApp.name : appSlug)) :
                       e.name == "guides" ? t("nav.guides") : e.name == "projects" ? t("apps.title") : e.name == "providers" ? t("nav.connections") :
@@ -990,6 +994,8 @@ component Apps
                           ApiKeys(authBusy=authBusy)
                         else if not signedIn and appFeatures.authentication
                           column class=Panel gap=12 padding=20 width="100%" box-sizing="border-box" max-width="28rem" margin-left="auto" margin-right="auto"
+                            if surface.platform != "web"
+                              DisposablMark(dark=darkBrand)
                             text (creating ? t("auth.createTitle") : t("auth.signIn")) class=PageTitle
                             if submitAfterSignIn
                               text t("auth.continuePrompt") class=Muted
@@ -1032,8 +1038,8 @@ component Apps
           column testId="web-auth-content"
             button appearance="none" commandfor="web-auth-dialog" command="close" aria-label=t("auth.close") testId="web-auth-close"
               image "symbol:close" aria-hidden=true
-            image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
-            image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
+            image "/assets/disposabl-light.svg" aria-hidden=true testId="web-auth-brand-light"
+            image "/assets/disposabl-dark.svg" aria-hidden=true testId="web-auth-brand-dark"
             text (creating ? t("auth.createTitle") : t("auth.webTitle")) id="web-auth-title" role="heading" aria-level=1
             if submitAfterSignIn
               text t("auth.continuePrompt") testId="web-auth-subtitle"
@@ -1429,8 +1435,8 @@ component LandingHeader
   view
     header testId="landing-header"
       link href=path("home") testId="landing-brand"
-        image "/assets/landing/disposabl-light.svg" aria-hidden=true testId="landing-brand-light"
-        image "/assets/landing/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
+        image "/assets/disposabl-light.svg" aria-hidden=true testId="landing-brand-light"
+        image "/assets/disposabl-dark.svg" aria-hidden=true testId="landing-brand-dark"
         text t("app.name")
       row testId="landing-nav"
         if not downloads

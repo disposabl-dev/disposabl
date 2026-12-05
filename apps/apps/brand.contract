@@ -1,0 +1,5 @@
+component DisposablMark
+  props
+    dark: bool
+  view
+    image (dark ? "assets/disposabl-dark.svg" : "assets/disposabl-light.svg") width=26 height=26 flex-shrink=0 aria-hidden=true testId="disposabl-mark"
