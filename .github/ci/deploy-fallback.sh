@@ -4,6 +4,7 @@
 # runs on its own fresh Ubuntu runner with full CPU and disk headroom instead of blocking sequentially.
 set -euo pipefail
 
+[[ "${GITHUB_EVENT_NAME:?}" == push ]] || exit 0
 plat=${1:?Expected android, ios, macos, linux, or windows}
 case "$plat" in android|ios|macos|linux|windows) ;; *) echo "Unsupported fallback platform: $plat" >&2; exit 2 ;; esac
 

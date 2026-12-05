@@ -138,12 +138,14 @@ prepare_pr_manifest() {
   export EXACT_VERSION=$(jq -er '.version // "0.1.0"' app.json)
 }
 
-mapfile -t NATIVE_PLATFORMS < <(jq -r '.[]' <<< "$NATIVE_JSON")
+if [[ "$EVENT_NAME" == push ]]; then
+  mapfile -t NATIVE_PLATFORMS < <(jq -r '.[]' <<< "$NATIVE_JSON")
+fi
 IS_PR=false;      [[ "$EVENT_NAME" == pull_request ]] && IS_PR=true
 IS_GAME=false;    [[ -f "$root/apps/apps/app.json" ]] && jq -e '.game != null' "$root/apps/apps/app.json" >/dev/null 2>&1 && IS_GAME=true
 export EXACT_GAME_APP=$([[ "$IS_GAME" == true ]] && echo 1 || echo 0)
-RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true || ( "$IS_PR" == true && "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 ) ]] && RUN_WEB=true
-RUN_NATIVE=false; [[ "${PREVIEW_BUILD_ONLY:-false}" != true && ${#NATIVE_PLATFORMS[@]} -gt 0 && ( "$EVENT_NAME" == push || "$IS_PR" == true ) ]] && RUN_NATIVE=true
+RUN_WEB=false;    [[ "$EVENT_NAME" == push || "$WEB" == true ]] && RUN_WEB=true
+RUN_NATIVE=false; [[ ${#NATIVE_PLATFORMS[@]} -gt 0 ]] && RUN_NATIVE=true
 
 # 1. Pull compact R2 kit + backend deps/Convex origins + appdrop CLI + building notice ALL IN PARALLEL (~5s)
 pid_appdrop="" pid_pr_start="" pid_be_origins="" ORIGINS_ENV=""
@@ -156,7 +158,7 @@ if [[ "$EVENT_NAME" == push && "$RUN_WEB" == true && "$WEB" == true ]]; then
   report_platform web '' building build &
   pid_web_start=$!
 elif [[ "$IS_PR" == true && "${REPORT_PR:-false}" == true && -n "${REPORT_ORIGIN:-}" ]]; then
-  NATIVE_PLATFORMS="$NATIVE_JSON" bash "$ci_dir/report-pr.sh" >/dev/null 2>&1 &
+  bash "$ci_dir/report-pr.sh" >/dev/null 2>&1 &
   pid_pr_start=$!
 fi
 if [[ "$EVENT_NAME" == push && "$RUN_NATIVE" == true ]]; then

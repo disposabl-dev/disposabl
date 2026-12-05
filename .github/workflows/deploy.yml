@@ -22,13 +22,11 @@ env:
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   deploy:
-    if: github.repository != 'disposabl-dev/create-disposabl-app' && (github.event_name != 'pull_request' || vars.DISPOSABL_PREVIEW_BUILDS == 'true')
+    if: github.repository != 'disposabl-dev/create-disposabl-app'
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write }
     outputs:
       build_number: ${{ steps.platforms.outputs.build_number }}
-      report: ${{ steps.platforms.outputs.report }}
-      report_origin: ${{ steps.platforms.outputs.report_origin }}
       fallback_platforms: ${{ steps.run.outputs.fallback_platforms || '[]' }}
       fallback_plans: ${{ steps.run.outputs.fallback_plans || '{}' }}
       fallback_exact_ref: ${{ steps.run.outputs.fallback_exact_ref }}
@@ -63,8 +61,8 @@ jobs:
           bun -e '
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
-            const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
-            const native = [...platform.mobile, ...platform.desktop];
+            const web = ["web", "api", "mcp"].filter(name => platform[name]);
+            const native = production ? [...platform.mobile, ...platform.desktop] : [];
             const plugins = [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
@@ -77,8 +75,8 @@ jobs:
           echo "report=$report" >> "$GITHUB_OUTPUT"
 
       - id: run
-        name: Build & deploy web + native platforms on one runner
-        if: github.event_name == 'push' || steps.platforms.outputs.web == 'true' || steps.platforms.outputs.native != '[]'
+        name: Build and deploy enabled platforms
+        if: github.event_name == 'push' || steps.platforms.outputs.web == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           EXACT_DEFER_FALLBACKS: '1'
@@ -225,23 +223,20 @@ jobs:
           done
 
       - name: Report PR preview platform results
-        if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && (steps.platforms.outputs.web_platforms != '[]' || steps.platforms.outputs.native != '[]') }}
+        if: ${{ always() && steps.platforms.outputs.report == 'true' && steps.platforms.outputs.report_origin != '' && steps.platforms.outputs.web_platforms != '[]' }}
         continue-on-error: true
         env:
           WEB_PLATFORMS: ${{ steps.platforms.outputs.web_platforms }}
-          NATIVE_PLATFORMS: ${{ steps.platforms.outputs.native }}
           REPORT_ORIGIN: ${{ steps.platforms.outputs.report_origin }}
           REPORT_FINISHED: true
-          REPORT_SKIP_FALLBACK: ${{ steps.run.outcome == 'success' && 'true' || 'false' }}
           WEB_RESULT: ${{ steps.run.outputs.web_result }}
           WEB_URL: ${{ steps.run.outputs.web_url }}
-          NATIVE_RESULTS: ${{ steps.run.outputs.native_results }}
         run: bash "$CI_SCRIPTS/report-pr.sh"
 
   native-fallback:
     needs: deploy
-    if: ${{ github.repository != 'disposabl-dev/create-disposabl-app' && needs.deploy.outputs.fallback_platforms != '' && needs.deploy.outputs.fallback_platforms != '[]' }}
-    runs-on: ${{ github.event_name == 'push' && matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-24.04' }}
+    if: ${{ github.event_name == 'push' && needs.deploy.outputs.fallback_platforms != '' && needs.deploy.outputs.fallback_platforms != '[]' }}
+    runs-on: ${{ matrix.platform == 'ios' && 'xcode-27' || 'ubuntu-24.04' }}
     permissions: { contents: write, id-token: write }
     strategy:
       fail-fast: false
@@ -272,10 +267,7 @@ jobs:
           FALLBACK_PLANS_JSON: ${{ needs.deploy.outputs.fallback_plans }}
           CONVEX_ORIGIN: ${{ needs.deploy.outputs.convex_origin }}
           CONVEX_SITE_ORIGIN: ${{ needs.deploy.outputs.convex_site_origin }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          REPORT_PR: ${{ needs.deploy.outputs.report }}
-          REPORT_ORIGIN: ${{ needs.deploy.outputs.report_origin }}
-          CONVEX_DEPLOY_KEY: ${{ secrets[github.event_name == 'pull_request' && 'CONVEX_DEPLOY_KEY_PREVIEW' || 'CONVEX_DEPLOY_KEY'] }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           DISPOSABL_PUBLISH_KEY: ${{ secrets.DISPOSABL_PUBLISH_KEY }}
         run: bash "$CI_SCRIPTS/deploy-fallback.sh" "$PLATFORM"
 
