@@ -22,3 +22,12 @@ jobs:
       deploy_run_id: ${{ github.event.workflow_run.id || inputs.deploy_run_id }}
       # Match the existing Disposabl iOS store release declaration.
       uses_non_exempt_encryption: 'false'
+  macos:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    permissions:
+      actions: read
+      contents: write
+      id-token: write
+    uses: disposabl-dev/create-disposabl-app/.github/workflows/production-macos.yml@main
+    with:
+      deploy_run_id: ${{ github.event.workflow_run.id || inputs.deploy_run_id }}
