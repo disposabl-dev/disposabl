@@ -22,7 +22,12 @@ env:
   CI_SCRIPTS: ${{ github.repository == 'disposabl-dev/create-disposabl-app' && '.github/ci' || '.disposabl-ci/.github/ci' }}
 jobs:
   deploy:
-    if: github.repository != 'disposabl-dev/create-disposabl-app' && (github.event_name != 'pull_request' || vars.DISPOSABL_PREVIEW_BUILDS == 'true')
+    if: >-
+      github.repository != 'disposabl-dev/create-disposabl-app' &&
+      (github.event_name != 'pull_request' || vars.DISPOSABL_PREVIEW_BUILDS == 'true' ||
+      (github.repository == 'disposabl-dev/disposabl' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.head_ref, 'preview/web/')))
     runs-on: ubuntu-24.04
     permissions: { contents: write, id-token: write }
     outputs:
@@ -53,6 +58,8 @@ jobs:
 
       - id: platforms
         name: Resolve enabled platforms & build number
+        env:
+          WEB_PREVIEW_ONLY: ${{ github.event_name == 'pull_request' && github.repository == 'disposabl-dev/disposabl' && github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'preview/web/') }}
         run: |
           set -euo pipefail
           offset=0
@@ -63,9 +70,11 @@ jobs:
           bun -e '
             import { platform } from "./packages/disposabl-kit/server/platform.ts";
             const production = process.env.GITHUB_EVENT_NAME === "push";
-            const web = platform.web || production ? ["web", "api", "mcp"].filter(name => platform[name]) : [];
-            const native = [...platform.mobile, ...platform.desktop];
-            const plugins = [...platform.plugins];
+            const webPreviewOnly = process.env.WEB_PREVIEW_ONLY === "true";
+            const webTargets = webPreviewOnly ? ["web"] : ["web", "api", "mcp"];
+            const web = platform.web || production ? webTargets.filter(name => platform[name]) : [];
+            const native = webPreviewOnly ? [] : [...platform.mobile, ...platform.desktop];
+            const plugins = webPreviewOnly ? [] : [...platform.plugins];
             const { serviceOrigin } = await Bun.file("disposabl.json").json();
             const origin = typeof serviceOrigin === "string" && /^https:\/\/[a-z0-9.-]+$/.test(serviceOrigin) ? serviceOrigin : "";
             console.log(`report_origin=${origin}\nweb=${platform.web}\nweb_platforms=${JSON.stringify(web)}\nnative=${JSON.stringify(native)}\nplugins=${JSON.stringify(plugins)}`);
