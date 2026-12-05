@@ -10,6 +10,7 @@
 
 import type * as agent_actions_boat from "../agent/actions/boat.js";
 import type * as agent_actions_credentials from "../agent/actions/credentials.js";
+import type * as agent_actions_devices from "../agent/actions/devices.js";
 import type * as agent_actions_run from "../agent/actions/run.js";
 import type * as agent_actions_skillsV5 from "../agent/actions/skillsV5.js";
 import type * as agent_actions_subq from "../agent/actions/subq.js";
@@ -18,6 +19,7 @@ import type * as agent_http from "../agent/http.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
 import type * as agent_validators from "../agent/validators.js";
+import type * as agent_workspaces from "../agent/workspaces.js";
 import type * as app from "../app.js";
 import type * as apps_actions_convex from "../apps/actions/convex.js";
 import type * as apps_actions_create from "../apps/actions/create.js";
@@ -34,6 +36,9 @@ import type * as auth from "../auth.js";
 import type * as billing_index from "../billing/index.js";
 import type * as connections_actions_crypto from "../connections/actions/crypto.js";
 import type * as connections_actions_oauth from "../connections/actions/oauth.js";
+import type * as connections_apple_actions from "../connections/apple/actions.js";
+import type * as connections_apple_appleApi from "../connections/apple/appleApi.js";
+import type * as connections_apple_internal from "../connections/apple/internal.js";
 import type * as connections_convex_index from "../connections/convex/index.js";
 import type * as connections_convex_internal from "../connections/convex/internal.js";
 import type * as connections_github_index from "../connections/github/index.js";
@@ -43,6 +48,8 @@ import type * as connections_index from "../connections/index.js";
 import type * as connections_internal from "../connections/internal.js";
 import type * as connections_validators from "../connections/validators.js";
 import type * as deployments_actions from "../deployments/actions.js";
+import type * as deployments_appleHttp from "../deployments/appleHttp.js";
+import type * as deployments_appleProduction from "../deployments/appleProduction.js";
 import type * as deployments_convexRelay from "../deployments/convexRelay.js";
 import type * as deployments_http from "../deployments/http.js";
 import type * as deployments_internal from "../deployments/internal.js";
@@ -66,6 +73,7 @@ import type {
 declare const fullApi: ApiFromModules<{
   "agent/actions/boat": typeof agent_actions_boat;
   "agent/actions/credentials": typeof agent_actions_credentials;
+  "agent/actions/devices": typeof agent_actions_devices;
   "agent/actions/run": typeof agent_actions_run;
   "agent/actions/skillsV5": typeof agent_actions_skillsV5;
   "agent/actions/subq": typeof agent_actions_subq;
@@ -74,6 +82,7 @@ declare const fullApi: ApiFromModules<{
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
   "agent/validators": typeof agent_validators;
+  "agent/workspaces": typeof agent_workspaces;
   app: typeof app;
   "apps/actions/convex": typeof apps_actions_convex;
   "apps/actions/create": typeof apps_actions_create;
@@ -90,6 +99,9 @@ declare const fullApi: ApiFromModules<{
   "billing/index": typeof billing_index;
   "connections/actions/crypto": typeof connections_actions_crypto;
   "connections/actions/oauth": typeof connections_actions_oauth;
+  "connections/apple/actions": typeof connections_apple_actions;
+  "connections/apple/appleApi": typeof connections_apple_appleApi;
+  "connections/apple/internal": typeof connections_apple_internal;
   "connections/convex/index": typeof connections_convex_index;
   "connections/convex/internal": typeof connections_convex_internal;
   "connections/github/index": typeof connections_github_index;
@@ -99,6 +111,8 @@ declare const fullApi: ApiFromModules<{
   "connections/internal": typeof connections_internal;
   "connections/validators": typeof connections_validators;
   "deployments/actions": typeof deployments_actions;
+  "deployments/appleHttp": typeof deployments_appleHttp;
+  "deployments/appleProduction": typeof deployments_appleProduction;
   "deployments/convexRelay": typeof deployments_convexRelay;
   "deployments/http": typeof deployments_http;
   "deployments/internal": typeof deployments_internal;
