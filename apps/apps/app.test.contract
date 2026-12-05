@@ -40,10 +40,19 @@ test "Play can offer an immediate update without requiring it" on android
 
 test "appearance can return to System from either theme" on web
   at "/"
+  resize 1024x768
+  clock data
   expect tree has "public-theme-picker"
   tap "public-theme-picker-dark"
   expect state theme == "dark"
   tap "public-theme-picker-light"
   expect state theme == "light"
   tap "public-theme-picker-system"
+  expect state theme == "system"
+  resize 390x844
+  clock data
+  expect tree missing "public-theme-picker-dark"
+  type "public-theme-picker" "dark"
+  expect state theme == "dark"
+  type "public-theme-picker" "system"
   expect state theme == "system"
