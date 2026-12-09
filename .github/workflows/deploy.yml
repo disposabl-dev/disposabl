@@ -19,6 +19,8 @@ jobs:
   deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      site_url: ${{ steps.deployment.outputs.site_url }}
     env:
       CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
       CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
@@ -48,13 +50,24 @@ jobs:
 
       - name: Check and test One app
         working-directory: apps/app
-        run: one check && one test
+        run: |
+          bun install --frozen-lockfile
+          one check && one test
 
       # Builds via `one export` (the deploy script's --build-command),
       # deploys the backend, and uploads apps/app/dist/static.
       - name: Deploy
         working-directory: packages/backend
         run: bun run deploy
+
+      - name: Deployment URL
+        id: deployment
+        working-directory: packages/backend
+        run: |
+          sel=(--prod); [ "$GITHUB_REF" != refs/heads/main ] && sel=(--preview-name "$CONVEX_PREVIEW_NAME")
+          url=$(bunx convex run "${sel[@]}" --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
+          echo "site_url=$url" >> "$GITHUB_OUTPUT"
+          echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
 
   # On pull requests, after the web preview is deployed above, build the
   # iOS device app, package it as an unsigned IPA, and upload it to
@@ -66,6 +79,8 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: xcode-27
     timeout-minutes: 20
+    env:
+      ONE_UPDATES_PUBLIC_KEY: ${{ vars.ONE_UPDATES_PUBLIC_KEY }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -87,20 +102,51 @@ jobs:
       # defaults to 27.1 but also installs 27.2. The device build needs no
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
+      # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
+      # PR channel: preview-deployment OTA URL + runtimeVersion 1.0-pr-<num>,
+      # rewritten into one.config.ts for this build only. bun install first
+      # so react resolves from the project (module-contract generation
+      # rejects the bun-cache copy).
       - name: Build iOS app
         working-directory: apps/app
+        env:
+          SITE_URL: ${{ needs.deploy.outputs.site_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
+          bun install --frozen-lockfile
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("one.config.ts")
+          s = p.read_text()
+          s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
+          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: '1.0-pr-{os.environ['PR_NUMBER']}'")
+          p.write_text(s)
+          PY
           one build --target ios --outdir ./build-ios
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-update-contract
+          path: apps/app/build-ios/ios/one-module-update-contract.json
+          retention-days: 7
+          if-no-files-found: error
 
       - name: Package IPA and upload to AppDrop
         working-directory: apps/app
+        env:
+          APPDROP_MANAGE_KEY_IOS: ${{ secrets.APPDROP_MANAGE_KEY_IOS }}
+          APPDROP_LINK_IOS: ${{ vars.APPDROP_LINK_IOS }}
         run: |
           set -euo pipefail
           mkdir -p Payload
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
-          out=$(bunx appdrop app.ipa)
+          if [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
+            out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS")
+          else
+            out=$(bunx appdrop app.ipa)
+          fi
           echo "$out"
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
@@ -147,18 +193,41 @@ jobs:
           "$sdk" --sdk_root="$ANDROID_HOME" "cmdline-tools;22.0"
           ls "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar"
 
-      # Release build (signed APK + AAB) with an ephemeral keystore generated
-      # per run: no stable signing identity in the repo, so each PR build
-      # must be installed fresh. R8 and native stripping already run in
-      # One's debug build too, so expect only a modest size difference.
+      # Release build (signed APK + AAB). Uses the stable upload keystore
+      # from secrets when set (enables Play uploads and in-place updates);
+      # otherwise generates an ephemeral per-run keystore (starter-kit
+      # fallback — each build must be installed fresh). Builds embed the
+      # OTA public key and the PR channel (preview OTA URL + 1.0-pr-<num>
+      # runtimeVersion rewritten into one.config.ts for this build only).
       - name: Build Android app (release)
         working-directory: apps/app
         env:
-          ONE_ANDROID_KEYSTORE_PASSWORD: android
+          ONE_UPDATES_PUBLIC_KEY: ${{ vars.ONE_UPDATES_PUBLIC_KEY }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          SITE_URL: ${{ needs.deploy.outputs.site_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
-          keytool -genkeypair -keystore release.jks -storepass android -alias release -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Disposabl"
+          bun install --frozen-lockfile
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("one.config.ts")
+          s = p.read_text()
+          s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
+          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: '1.0-pr-{os.environ['PR_NUMBER']}'")
+          p.write_text(s)
+          PY
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.jks
+            export ONE_ANDROID_KEYSTORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            export ONE_ANDROID_KEY_ALIAS="${ANDROID_KEY_ALIAS:-upload}"
+          else
+            keytool -genkeypair -keystore release.jks -storepass android -alias release -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Disposabl"
+            export ONE_ANDROID_KEYSTORE_PASSWORD=android
+          fi
           one build --target android --outdir ./build-android --signing-key ./release.jks --version 1.0.0 --build-number ${{ github.run_number }}
           ls -lh build-android/android/
 
@@ -207,6 +276,7 @@ jobs:
         working-directory: apps/app
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
+          bun install --frozen-lockfile
           one build --target ios --outdir /tmp/build-ios-warm
           python3 - <<'PY'
           import glob, pathlib
@@ -226,11 +296,85 @@ jobs:
 
       - name: Upload app to AppDrop
         working-directory: apps/app
+        env:
+          APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
+          APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
         run: |
           set -euo pipefail
-          out=$(bunx appdrop build-macos/macos/*.app)
+          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
+            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS")
+          else
+            out=$(bunx appdrop build-macos/macos/*.app)
+          fi
           echo "$out"
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  # On pull requests, after the iOS and Android builds pass, publish signed
+  # JS OTA bundles for both to the preview deployment's /ota/ site (second
+  # static-hosting instance, see packages/backend/convex/convex.config.ts).
+  # PR installs embed this channel (runtimeVersion 1.0-pr-<num> + preview
+  # site URL) at build time, so preview testers get PR JS updates OTA.
+  ota:
+    name: Publish OTA updates
+    needs: [ios, android]
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    env:
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+      CONVEX_PREVIEW_NAME: ${{ github.head_ref }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install backend dependencies
+        working-directory: packages/backend
+        run: bun install --frozen-lockfile
+
+      - uses: actions/download-artifact@v7.0.2
+        with:
+          name: ios-update-contract
+          path: contract-dir
+
+      - name: Publish OTA bundles
+        working-directory: apps/app
+        env:
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
+          chmod 600 /tmp/ota-signing-key.pem
+          rv="1.0-pr-$PR_NUMBER"
+          contract=$(find ../contract-dir -name one-module-update-contract.json | head -1)
+          test -n "$contract"
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          bun install --frozen-lockfile
+          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --contract "$contract" --metadata gitCommit=$GITHUB_SHA
+          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
+          rm -rf /tmp/ota-site
+          mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
+          cp -R /tmp/dist-ota-ios/. "/tmp/ota-site/ios/$rv/"
+          cp -R /tmp/dist-ota-android/. "/tmp/ota-site/android/$rv/"
+          printf '<!doctype html><title>Disposabl OTA</title>\n' > /tmp/ota-site/index.html
+          echo "OTA channel: $rv" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload OTA site to Convex preview
+        working-directory: packages/backend
+        run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
