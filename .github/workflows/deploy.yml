@@ -18,7 +18,11 @@ concurrency:
 jobs:
   # One machine for everything except native app builds: lint, check/test,
   # web deploy (prod on main, preview on other branches), then decide +
-  # publish OTA. The publisher needs a Mac, so this runs on xcode-27.
+  # publish OTA. The publisher needs a Mac, so this runs on a Blacksmith
+  # macos-27 runner (Xcode 27 by default). Steps that need Xcode 27.2+
+  # select the newest installed Xcode_27*.app instead of a hardcoded path:
+  # Blacksmith's 27.2 install may be Xcode_27.2_Release_Candidate.app,
+  # unlike GitHub's xcode-27 image.
   # Android job below runs only when decide outputs native=true. The
   # iOS job below always runs after this job: its iOS steps are gated
   # on native=true, but its macOS steps always run (macOS has no OTA),
@@ -27,7 +31,7 @@ jobs:
   # (production on main, branch preview otherwise).
   main:
     name: Deploy + OTA
-    runs-on: xcode-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
@@ -165,7 +169,8 @@ jobs:
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
           rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
           import os, pathlib
@@ -200,7 +205,7 @@ jobs:
   ios:
     name: Build iOS app and upload to AppDrop, then macOS app
     needs: main
-    runs-on: xcode-27
+    runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
       ONE_UPDATES_PUBLIC_KEY: ${{ vars.ONE_UPDATES_PUBLIC_KEY }}
@@ -221,8 +226,10 @@ jobs:
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # One 3.2.3's iOS runtime requires Xcode 27.2+; the xcode-27 image
-      # defaults to 27.1 but also installs 27.2. The device build needs no
+      # One 3.2.3's iOS runtime requires Xcode 27.2+; the Blacksmith
+      # macos-27 image defaults to Xcode 27 and also installs 27.2 (under
+      # a suffixed name on some images), so steps select the newest
+      # Xcode_27*.app. The device build needs no
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
       # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
@@ -240,7 +247,8 @@ jobs:
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
           import os, pathlib
@@ -286,7 +294,8 @@ jobs:
         if: needs.main.outputs.native != 'true'
         working-directory: apps/app
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
           bun install --frozen-lockfile
           one build --target ios --outdir /tmp/build-ios-warm
 
@@ -320,7 +329,8 @@ jobs:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          xcodebuild -version
           # The macOS builder re-checks the iOS build's bundle-cache sources
           # and aborts reading hundreds of members that don't exist in its
           # type environment. Drop the iOS bundle-cache so macOS generates
@@ -352,7 +362,7 @@ jobs:
     name: Build Android app and upload to AppDrop
     needs: main
     if: needs.main.outputs.native == 'true'
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7.0.1
