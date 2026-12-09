@@ -1,109 +1,92 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-// Very clean minimal schema ported from disposabl-dev/disposabl
-// (packages/backend/convex/schema.ts) — see docs/backend-schema.md for
-// the full kept/dropped mapping. Identity and linkage only: apps are
-// a GitHub repo + Convex project owned by a user, previews are PR
-// builds of an app, connections are the user's provider accounts.
-// Everything derivable or deferrable (deploy matrices, OAuth flow
-// state, metadata sync, bookkeeping timestamps) is left out and can
-// be added back additively when its feature lands. No functions yet.
+// Ground-up schema, built one piece at a time (see
+// docs/backend-schema.md). So far: users + provider connections and
+// their resumable handshake flows. Apps/previews follow later.
 
-const releaseStatus = v.union(
-  v.literal("building"),
-  v.literal("updating"),
-  v.literal("done"),
-  v.literal("error"),
-);
-const releaseMode = v.union(v.literal("build"), v.literal("update"));
-const releaseRun = v.object({
-  id: v.number(),
-  number: v.number(),
-  attempt: v.number(),
-});
-
-// Latest CI-reported deploy result for one platform (web only for
-// now; other platforms arrive as extra optional keys when their
-// reporting lands — see docs/backend-schema.md).
-const optionalResult = v.optional(
-  v.object({
-    url: v.optional(v.string()),
-    artifactUrl: v.optional(v.string()),
-    buildNumber: v.optional(v.number()),
-    packageId: v.optional(v.string()),
-    status: v.union(v.literal("pending"), releaseStatus),
-    mode: v.optional(releaseMode),
-    commitSha: v.optional(v.string()),
-    run: v.optional(releaseRun),
-    updatedAt: v.optional(v.number()),
-  }),
+const provider = v.union(
+  v.literal("github"),
+  v.literal("convex"),
+  v.literal("apple"),
+  v.literal("play"),
 );
 
 const githubAccount = v.object({
   owner: v.string(),
   installationId: v.string(),
 });
-const convexAccount = v.object({
-  teamId: v.number(),
-  accessToken: v.string(),
-});
 
 export default defineSchema({
   // @convex-dev/auth account rows (convex/users.ts createUser).
   users: defineTable({}),
 
-  // One user-created app: a GitHub repo + a Convex project provisioned
-  // for it, optionally linked to the chat thread that built it.
-  // `githubRepositoryId` is the CI join key (GitHub OIDC reports carry
-  // repository_id); publish channels (`prod`/`live`) are deferred.
-  apps: defineTable({
-    userId: v.id("users"),
-    slug: v.string(),
-    name: v.string(),
-    githubOwner: v.string(),
-    githubRepoName: v.string(),
-    githubRepositoryId: v.optional(v.number()),
-    convexProjectId: v.number(),
-    agentThreadId: v.optional(v.string()),
-  })
-    .index("by_userId", ["userId"])
-    .index("by_slug", ["slug"])
-    .index("by_githubRepositoryId", ["githubRepositoryId"])
-    .index("by_agentThreadId", ["agentThreadId"]),
-
-  // One PR preview of an app. Keyed by appSlug (string) rather than
-  // app id, matching disposabl: preview deploys report in with only
-  // the app/repo identity from CI claims. PR URL and public origin
-  // are derivable (repo + PR number, appOrigin(appSlug)) at read time.
-  previews: defineTable({
-    appSlug: v.string(),
-    previewName: v.string(),
-    previewSlug: v.string(),
-    githubPullRequest: v.optional(v.number()),
-    status: v.optional(
-      v.union(
-        v.literal("open"),
-        v.literal("published"),
-        v.literal("closed"),
-      ),
-    ),
-    platforms: v.object({ web: optionalResult }),
-  })
-    .index("by_appSlug", ["appSlug"])
-    .index("by_githubPullRequest_and_appSlug", [
-      "githubPullRequest",
-      "appSlug",
-    ])
-    .index("by_previewSlug", ["previewSlug"]),
-
-  // Per-user provider connections (one row per user). Tokens are
-  // stored server-side only and never returned to clients. OAuth
-  // flow state (`githubFlow`/`convexFlow`) arrives with the
-  // connections functions step.
+  // One record per user holding every connected provider. A provider
+  // is connected when its field is present; disconnect clears the
+  // field. Secrets are sealed at rest (AES-GCM, see functions step);
+  // GitHub stores no secret — only the App installation reference.
+  // Apple's macOS signing identity is an optional sub-connection of
+  // the Apple connection because it belongs to the same issuer but
+  // expires independently.
   connections: defineTable({
     userId: v.id("users"),
     github: v.optional(githubAccount),
-    convex: v.optional(convexAccount),
+    convex: v.optional(
+      v.object({
+        teamId: v.number(),
+        sealedAccessToken: v.string(),
+      }),
+    ),
+    apple: v.optional(
+      v.object({
+        issuerId: v.string(),
+        sealedCredentials: v.string(),
+        macos: v.optional(
+          v.object({
+            sealedIdentity: v.string(),
+            expiresAt: v.number(),
+          }),
+        ),
+      }),
+    ),
+    play: v.optional(
+      v.object({
+        clientEmail: v.string(),
+        sealedCredentials: v.string(),
+      }),
+    ),
   }).index("by_userId", ["userId"]),
+
+  // Pending/resumable connection handshakes, kept separate from the
+  // durable connections above. Starting a connect creates a flow;
+  // the user can stop midway (close the tab, pause between Apple's
+  // credentials and macOS stages, defer choosing a GitHub
+  // installation) and resume by returning with the same state until
+  // `expiresAt`. Finishing consumes the flow and writes the
+  // connection; abandoned flows expire and are swept.
+  connectionFlows: defineTable({
+    userId: v.id("users"),
+    provider,
+    // Hash of the random state carried by the connect link/callback;
+    // the plaintext state itself is never stored.
+    stateHash: v.string(),
+    expiresAt: v.number(),
+    consumed: v.optional(v.literal(true)),
+    // PKCE verifier for the GitHub/Convex OAuth redirect flows.
+    verifier: v.optional(v.string()),
+    // GitHub: installations offered for the user to choose between.
+    githubCandidates: v.optional(v.array(githubAccount)),
+    // Apple: which stage of the two-stage setup this flow is for.
+    appleStage: v.optional(
+      v.union(v.literal("credentials"), v.literal("macos")),
+    ),
+    // Apple macOS stage: the CSR handed to the user plus the sealed
+    // private key needed to accept the issued certificate on resume.
+    macosRequest: v.optional(
+      v.object({ csr: v.string(), sealedKey: v.string() }),
+    ),
+  })
+    .index("by_stateHash", ["stateHash"])
+    .index("by_userId_and_provider", ["userId", "provider"])
+    .index("by_expiresAt", ["expiresAt"]),
 });
