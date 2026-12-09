@@ -20,13 +20,16 @@ jobs:
   # web deploy (prod on main, preview on other branches), then decide +
   # publish OTA. The publisher needs a Mac, so this runs on xcode-27.
   # iOS/Android jobs below run on their own machines only when decide
-  # outputs native=true; macOS always builds in parallel (no OTA there).
+  # outputs native=true; macOS always builds (no OTA there) after this
+  # job, so it receives the deployment's Convex URL (prod on main,
+  # branch preview otherwise) like the other native builds.
   main:
     name: Deploy + OTA
     runs-on: xcode-27
     timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
+      convex_url: ${{ steps.deployment.outputs.convex_url }}
       native: ${{ steps.decide.outputs.native }}
     env:
       CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
@@ -73,9 +76,13 @@ jobs:
         working-directory: packages/backend
         run: |
           sel=(--prod); [ "$GITHUB_REF" != refs/heads/main ] && sel=(--preview-name "$CONVEX_PREVIEW_NAME")
-          url=$(bunx convex run "${sel[@]}" --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
+          out=$(bunx convex run "${sel[@]}" --component staticHosting lib:getUrls '{}')
+          url=$(printf '%s' "$out" | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
+          convex_url=$(printf '%s' "$out" | python3 -c "import sys,json;print(json.load(sys.stdin)['cloudUrl'])")
           echo "site_url=$url" >> "$GITHUB_OUTPUT"
+          echo "convex_url=$convex_url" >> "$GITHUB_OUTPUT"
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "Convex: $convex_url" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check OTA channel and native-affecting diff
         id: decide
@@ -115,6 +122,9 @@ jobs:
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
           SITE_URL: ${{ steps.deployment.outputs.site_url }}
+          # OTA bundles talk to the same deployment that hosts them:
+          # production on main, the branch preview on PRs.
+          VITE_CONVEX_URL: ${{ steps.deployment.outputs.convex_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -188,6 +198,7 @@ jobs:
         working-directory: apps/app
         env:
           SITE_URL: ${{ needs.main.outputs.site_url }}
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -278,6 +289,7 @@ jobs:
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SITE_URL: ${{ needs.main.outputs.site_url }}
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
@@ -313,11 +325,13 @@ jobs:
           test -n "$url"
           printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # Always runs in parallel with the main job (macOS has no OTA, so it
-  # always needs a fresh native build).
-  # build the macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
+  # macOS has no OTA, so it always needs a fresh native build. It waits
+  # for the main job so the build embeds the right deployment's Convex
+  # URL (production on main, branch preview otherwise).
+  # Build the macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
   macos:
     name: Build macOS app and upload to AppDrop
+    needs: main
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -345,6 +359,8 @@ jobs:
       # instead of compiling. Remove once upstream fixes the macOS path.
       - name: Build macOS app
         working-directory: apps/app
+        env:
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
           bun install --frozen-lockfile
