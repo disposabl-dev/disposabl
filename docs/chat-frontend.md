@@ -31,7 +31,7 @@ except, eventually, file picking (below).
 | `src/App.tsx` (SidebarProvider shell, react-router) | `components/Shell.tsx` + `routes/_layout.tsx` (+ `.web`) | Slim header; `routes/index.tsx` = new chat, `routes/threads/[threadId].tsx` = thread. Web render mode is `spa` (see below). |
 | `components/chat-view.tsx` (680 lines) | `components/Chat.tsx` | Same logic: `useUIMessages(stream: true)`, optimistic send, streaming-aware Stop, worked-divider freezing, failed-send retry (text + attachments). The signed-out prompt queue is not ported (below). |
 | `ai-elements/conversation.tsx` (`use-stick-to-bottom`) | `one/ui` `VirtualList` with `followEnd` | Built for chat timelines; jump-to-latest button kept via `onScroll` `followingEnd` + `scrollToEnd`. |
-| `ai-elements/message.tsx` (`Streamdown` + cjk/code/math/mermaid) | `Markdown` from `one/markdown` + `Chat.css` | Native streaming markdown with built-in code highlighting. Not covered: Mermaid/KaTeX (follow-up: `renderBlock` server-rendered blocks). |
+| `ai-elements/message.tsx` (`Streamdown` + cjk/code/math/mermaid) | `Markdown` from `one/markdown` + `Chat.css`, via `components/MessageMarkdown.tsx` | Native streaming markdown with built-in code highlighting. Android uses a plain-text fallback (`MessageMarkdown.android.tsx`): One 3.2.3's native support has no Android markdown entry, so importing `one/markdown` breaks Android OTA bundling. Not covered: Mermaid/KaTeX (follow-up: `renderBlock` server-rendered blocks). |
 | `ai-elements/prompt-input.tsx` (1463 lines: hidden file input, `FileReader`, drag-drop, paste, screen capture, `URL.createObjectURL`) | `one/ui` `TextArea` + Send/Stop buttons + `One.DocumentPicker` | Enter sends, Shift+Enter newline, composer stays enabled while streaming; messages sent mid-generation queue for a follow-up generation. Drag-drop/paste/screen-capture are web-only DOM features and stay behind. |
 | `components/disposabl-loader.tsx` (SVG arc spinner) | `components/WorkDivider.tsx` (`one/ui` `Spinner`) | SVG replaced by the native/web Spinner; divider logic unchanged. |
 | `components/ui/sidebar.tsx` + `app-sidebar.tsx` (Radix, `document.cookie`, `matchMedia`) | `components/ThreadSheet.tsx` (`one/ui` `Sheet`) | "Chats" button in the header opens a native bottom sheet (accessible DOM on web) listing threads via `listThreadsRef`, newest first, with New chat and load-more. |
@@ -102,6 +102,15 @@ set to true in every real deployment.
    imports to `one/test` and pure `lib/` helpers (`lib/formatElapsed.ts`,
    `lib/attachments.ts` exist for this reason); screen assertions go
    through `open('/')`.
+4. **Native bundling of dependencies** — `one updates publish` (OTA)
+   and native builds follow dist source maps back to TypeScript
+   sources, where `./x.js` specifiers don't resolve, and reject Node
+   modules. `apps/app/scripts/patch-native-deps.mjs` (the postinstall
+   script) strips dist source maps for convex/convex-helpers/
+   @convex-dev/agent and stubs the agent client's server-only `ai`
+   runtime imports; the client hooks this app uses never call them.
+   If OTA publishing breaks after a dependency upgrade, check there
+   first.
 
 ## Verification
 
@@ -110,4 +119,5 @@ cd apps/app && one check          # 0 errors, 0 warnings (all platforms)
 cd apps/app && one test           # 4 pass
 cd apps/app && one verify         # build + audits pass: / and /threads/sample, light/dark, 390px/1024px, 0 unnamed controls, 0 overflows
 cd packages/backend && bun run lint   # typecheck + eslint pass
+one updates publish --root apps/app --signing-key <ed25519-key>   # OTA bundle builds (iOS + Android)
 ```

@@ -1,9 +1,7 @@
-import './Chat.css'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { One, useRouter } from 'one'
 import type { VirtualListHandle } from 'one'
 import * as UI from 'one/ui'
-import { Markdown } from 'one/markdown'
 import { useAction, useMutation } from 'convex/react'
 import { optimisticallySendMessage, useUIMessages } from '@convex-dev/agent/react'
 import type { UIMessage } from '@convex-dev/agent/react'
@@ -22,6 +20,7 @@ import {
   UNSUPPORTED_ATTACHMENT_MESSAGE,
 } from '../lib/attachments'
 import { WorkDivider } from './WorkDivider'
+import { MessageMarkdown } from './MessageMarkdown'
 
 /**
  * Chat screen — the sandboxer ChatView (vivek-yast/sandboxer
@@ -268,10 +267,9 @@ function MessageRow({ message }: { message: UIMessage }) {
           <span style={assistantTextStyle}>Response stopped or failed.</span>
         ) : (
           <div style={{ ...assistantTextStyle, width: '100%', minWidth: 0 }}>
-            <Markdown
+            <MessageMarkdown
               source={message.text}
               streaming={message.status === 'streaming'}
-              className="chat-markdown"
             />
           </div>
         )}
