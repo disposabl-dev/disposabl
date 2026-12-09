@@ -190,10 +190,31 @@ jobs:
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # Workaround for a One 3.2.3 bug: with an icon/splash configured, the
+      # macOS builder recompiles ios-app-image.swift from the native-compiler
+      # package, but that file isn't shipped in any build support. The iOS
+      # runtime ships the same tool prebuilt (2-prepare-image), so warm the
+      # iOS download, then patch the builder chunk to copy that binary
+      # instead of compiling. Remove once upstream fixes the macOS path.
       - name: Build macOS app
         working-directory: apps/app
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
+          one build --target ios --outdir /tmp/build-ios-warm
+          python3 - <<'PY'
+          import glob, pathlib
+          old1 = 'function Zt(e){let t=ee("packages/one-v3/src/build/ios/ios-app-image.swift");return C("xcrun",["--sdk","macosx","swiftc","-O",t,"-o",e],{stdio:"inherit"}),e}'
+          new1 = 'function Zt(e){let t=ee("../runtime-iphoneos-arm64/2-prepare-image");return C("cp",[t,e],{stdio:"inherit"}),C("chmod",["+x",e],{stdio:"inherit"}),e}'
+          old2 = 'k=l??ee("packages/one-v3/src/build/ios/ios-app-image.swift")'
+          new2 = 'k=l??ee("../runtime-iphoneos-arm64/2-prepare-image")'
+          hits = 0
+          for f in glob.glob(str(pathlib.Path.home() / ".one/native/installed/*/node_modules/@one/native-compiler/dist/chunk-*.js")):
+            s = pathlib.Path(f).read_text()
+            if old1 in s:
+              pathlib.Path(f).write_text(s.replace(old1, new1).replace(old2, new2))
+              hits += 1
+          assert hits == 1, f"expected 1 chunk to patch, found {hits}"
+          PY
           one build --target macos --outdir ./build-macos
 
       - name: Upload app to AppDrop
