@@ -13,9 +13,9 @@
 // - signedIn/accountName/accountEmail <- Convex auth session
 // - billingStatus <- billing:status query (lib/billing.ts statusRef);
 //   subscription tap on mobile+active+webManaged opens the
-//   cross-platform billing dialog (S12) instead of onboarding topup
+//   cross-platform billing dialog instead of onboarding topup (below)
 // - restore purchases -> billing status refresh (statusRef re-read)
-// - Report app issue -> S12 feedback sheet entry point
+// - Report app issue -> feedback sheet (S12, local state below)
 // - sign out / delete account confirm -> auth actions
 
 import { useEffect, useRef, useState } from 'react'
@@ -26,6 +26,8 @@ import { ACCENTS, TOKENS, type AccentKey } from '../../lib/tokens'
 import type { Appearance, Prefs } from '../../lib/prefs'
 import { loadPrefs, pulse, savePrefs } from '../../lib/prefsStorage'
 import { DeleteAccountDialog } from './DeleteAccountDialog'
+import { CrossPlatformDialog } from '../billing/CrossPlatformDialog'
+import { FeedbackSheet } from '../feedback/FeedbackSheet'
 
 const IS_NATIVE_MOBILE =
   process.env.ONE_PLATFORM === 'ios' || process.env.ONE_PLATFORM === 'android'
@@ -285,6 +287,8 @@ export function Settings({
   const [prefs, setPrefs] = useState<Prefs>(() => loadPrefs())
   const [revealed, setRevealed] = useState(false)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [crossPlatformOpen, setCrossPlatformOpen] = useState(false)
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
   const [versionCopied, setVersionCopied] = useState(false)
   const [restoring, setRestoring] = useState(false)
 
@@ -342,8 +346,13 @@ export function Settings({
 
   function openSubscription() {
     pulse('selection')
-    // WIRING: mobile + monthlyActive + webManaged=false opens the
-    // cross-platform billing dialog (S12) instead of onboarding topup.
+    // Web-managed subscription tapped on native mobile: explain instead
+    // of pushing billing (Exact cross-platform guard). WIRING: host comes
+    // from site info once loaded; constant until then.
+    if (billingStatus.monthlyActive && billingStatus.managedOnWeb && IS_NATIVE_MOBILE) {
+      setCrossPlatformOpen(true)
+      return
+    }
     void router.push('/dashboard/billing?entry=topup')
   }
 
@@ -391,8 +400,8 @@ export function Settings({
             </UI.Menu.Item>
             <UI.Menu.Item
               onClick={() => {
-                // WIRING: S12 feedback sheet owns its own entry point.
                 pulse('selection')
+                setFeedbackOpen(true)
               }}
             >
               Report app issue
@@ -634,6 +643,12 @@ export function Settings({
           // WIRING: Convex auth deleteAccount in the auth slice.
         }}
       />
+      <CrossPlatformDialog
+        open={crossPlatformOpen}
+        onOpenChange={setCrossPlatformOpen}
+        host="www.disposabl.dev"
+      />
+      <FeedbackSheet open={feedbackOpen} onOpenChange={setFeedbackOpen} />
     </section>
   )
 }

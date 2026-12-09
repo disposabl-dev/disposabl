@@ -4,13 +4,14 @@
 // when the breakpoint flips (docs/hooks-useWindowValues.md).
 //
 // Stub boundaries: apps/drafts are empty until S5/S6 data wiring;
-// onBilling routes to /dashboard/billing (S9/S10), onConnections and
-// onFeedback are haptic-only hooks until S9/S12 land their screens.
+// onBilling routes to /dashboard/billing (S9/S10), onConnections is a
+// haptic-only hook until S12/S9, onFeedback opens the S12 feedback sheet.
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useParams, usePathname, useRouter, useWindowValues } from 'one'
 import { useCurrent, useDerive } from 'one/values'
 import { pulse } from '../../lib/prefsStorage'
+import { FeedbackSheet } from '../feedback/FeedbackSheet'
 import { WorkspaceHeader } from './WorkspaceHeader'
 import { WorkspaceSidebar, type WorkspaceSection } from './WorkspaceSidebar'
 
@@ -22,6 +23,7 @@ export function WorkspaceFrame({ children }: { children: ReactNode }) {
   const params = useParams<{ slug?: string; threadId?: string }>()
   const { width } = useWindowValues()
   const wide = useCurrent(useDerive(() => width.get() >= WIDE_MIN_WIDTH, [width]))
+  const [feedbackOpen, setFeedbackOpen] = useState(false)
 
   const slug = params.slug || undefined
   const section: WorkspaceSection = slug
@@ -59,55 +61,64 @@ export function WorkspaceFrame({ children }: { children: ReactNode }) {
       onNewApp={() => go('/chat')}
       onBilling={() => go('/dashboard/billing')}
       onConnections={() => pulse('selection')}
-      onFeedback={() => pulse('selection')}
+      onFeedback={() => {
+        pulse('selection')
+        setFeedbackOpen(true)
+      }}
     />
   )
 
   if (wide) {
     return (
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
-          flex: 1,
-          minHeight: 0,
-          width: '100%',
-        }}
-      >
-        {sidebar}
+      <>
         <div
           style={{
             display: 'flex',
-            flexDirection: 'column',
+            flexDirection: 'row',
             flex: 1,
-            minWidth: 0,
             minHeight: 0,
+            width: '100%',
           }}
         >
-          <WorkspaceHeader large appName={slug} sectionLabel={sectionLabel} />
-          {children}
+          {sidebar}
+          <div
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              flex: 1,
+              minWidth: 0,
+              minHeight: 0,
+            }}
+          >
+            <WorkspaceHeader large appName={slug} sectionLabel={sectionLabel} />
+            {children}
+          </div>
         </div>
-      </div>
+        <FeedbackSheet open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+      </>
     )
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        flex: 1,
-        minHeight: 0,
-        width: '100%',
-        minWidth: 0,
-      }}
-    >
-      <WorkspaceHeader
-        large={false}
-        appName={slug ?? sectionLabel}
-        showBack={Boolean(slug) || pathname.startsWith('/chat/')}
-      />
-      {children}
-    </div>
+    <>
+      <div
+        style={{
+          display: 'flex',
+          flexDirection: 'column',
+          flex: 1,
+          minHeight: 0,
+          width: '100%',
+          minWidth: 0,
+        }}
+      >
+        <WorkspaceHeader
+          large={false}
+          appName={slug ?? sectionLabel}
+          showBack={Boolean(slug) || pathname.startsWith('/chat/')}
+        />
+        {children}
+      </div>
+      <FeedbackSheet open={feedbackOpen} onOpenChange={setFeedbackOpen} />
+    </>
   )
 }

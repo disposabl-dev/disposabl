@@ -14,6 +14,7 @@ import type { ReactNode } from 'react'
 import { Link, useKeyboardValues, usePathname } from 'one'
 import { TOKENS } from '../../lib/tokens'
 import { DisposablMark } from '../brand/DisposablMark'
+import { AppUpdater } from '../updates/AppUpdater'
 
 const pageStyle = {
   colorScheme: 'light dark',
@@ -163,6 +164,11 @@ export default function Shell({ children }: { children: ReactNode }) {
         </div>
       </header>
       <div style={contentStyle}>{children}</div>
+      {/* App updater (S12): renders null unless One.Updates reports an
+          available update (never on web/debug builds).
+          WIRING: mount BackendStatusDialog here too once a live()
+          connection source exists (preview wake / prod-down detection). */}
+      <AppUpdater />
     </main>
   )
 }
