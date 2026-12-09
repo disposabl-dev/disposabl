@@ -1,76 +1,67 @@
-# Backend schema: disposabl → disposabl-one
+# Backend schema (ground-up): connections
 
-Source: `disposabl-dev/disposabl` `packages/backend/convex/schema.ts`
-(13 tables). Target: `packages/backend/convex/schema.ts` in this repo.
+Built one piece at a time from first principles, taking proven
+mechanics from `disposabl-dev/disposabl` where they earn it. Current
+scope: `users`, provider `connections`, and resumable
+`connectionFlows`. Apps/previews get their own ground-up redesign in
+later steps and are not in the schema yet. No functions yet.
 
-Step 1 of the backend migration — schema only, no functions. The bar
-for keeping a field: it identifies or links a row, or a lookup needs
-an index on it. Everything derivable at read time, pure bookkeeping,
-or belonging to a feature that has not landed yet is cut, and comes
-back additively (new optional fields/indexes) with that feature.
+Target: `packages/backend/convex/schema.ts`.
 
-Existing tables stay untouched: `users` (`{}`), and threads/messages/
-files live in the `@convex-dev/agent` component as before.
+## `connections` — one record per user
 
-## Kept
+| Field | Meaning |
+| --- | --- |
+| `userId` | Owner. `by_userId` is the only index; app code treats it as unique per user. |
+| `github?` | `{owner, installationId}` — a GitHub App installation. No secret stored; installation tokens are minted later from the app key. |
+| `convex?` | `{teamId, sealedAccessToken}` — Convex OAuth access token, sealed (AES‑256‑GCM, AAD-bound to user/provider/team) at the functions step. |
+| `apple?` | `{issuerId, sealedCredentials, macos?}` — App Store Connect API key plus generated distribution identity, sealed as one bundle. `macos` is the optional Developer ID signing identity (`sealedIdentity` + `expiresAt`): it belongs to the same issuer connection but is set up in a second stage and expires independently. |
+| `play?` | `{clientEmail, sealedCredentials}` — Google Play service-account credentials, sealed. |
 
-| Table | Fields | Why each survives |
-| --- | --- | --- |
-| `users` | `{}` (unchanged) | Names come from `@convex-dev/auth` username component (`convex/users.ts` `viewer`). |
-| `apps` | `userId`, `slug`, `name`, `githubOwner`, `githubRepoName`, `githubRepositoryId?`, `convexProjectId`, `agentThreadId?` | Owner + public identity; the GitHub repo and Convex project the app is provisioned as; `githubRepositoryId` is the CI join key (OIDC deploy reports carry `repository_id`); `agentThreadId` links the chat thread that built it. Indexes: `by_userId`, `by_slug`, `by_githubRepositoryId`, `by_agentThreadId` — one per real lookup. |
-| `previews` | `appSlug`, `previewName`, `previewSlug`, `githubPullRequest?`, `status?`, `platforms: { web }` | Keyed by `appSlug` (string) as in disposabl — CI reports in with slug/repo identity, not our ids. `status` is the one lifecycle field. `platforms.web` is the latest reported result (url + build state + run identity for dedup). Indexes: `by_appSlug`, `by_githubPullRequest_and_appSlug`, `by_previewSlug`. |
-| `connections` | `userId`, `github?` (`owner`, `installationId`), `convex?` (`teamId`, `accessToken`) | One row per user; the two provider accounts provisioning needs. Index: `by_userId`. |
+Connected = field present. Disconnect = clear the field. Status
+labels derive from the stored public ids (`owner`, `teamId`,
+`issuerId`, `clientEmail`); Apple's status additionally surfaces
+`macos.expiresAt`. Secrets never leave server-side functions.
 
-Shared validators kept (inlined at the top of `schema.ts`):
-`releaseStatus`, `releaseMode`, `releaseRun`, `optionalResult`,
-`githubAccount`, `convexAccount`.
+## `connectionFlows` — resumable handshakes
 
-## Cut (and where each comes back)
+Flows are the pending half of connecting. A flow lets a user stop
+midway — close the tab during OAuth, pause before pasting Apple/Play
+credentials on the hosted setup page, defer choosing between GitHub
+installations, or stop between Apple's credentials stage and its
+macOS certificate stage — and finish later by returning with the
+same state, until the flow expires.
 
-**Derivable at read time — never store:**
+Common fields for every provider: `userId` (binds the flow to its
+starter), `provider`, `stateHash` (hash of the random state in the
+link/callback; plaintext never stored), `expiresAt`, `consumed?`
+(single-use marker checked at finish).
 
-- `previews.publicOrigin` — equals `appOrigin(appSlug)` (source
-  validation proves the equality); derive via the domains helper.
-- `previews.githubPrUrl` — `github.com/{owner}/{repo}/pull/{n}` from
-  the joined `apps` row + `githubPullRequest`.
-- `apps.convexSiteUrl` — derivable from `convexProjectId` via the
-  Convex API (source derives the deployment name back out of it in
-  `apps/actions/data.ts`); store only if a hot path needs it.
+Provider extras, present only when that handshake needs them:
 
-**Bookkeeping timestamps/flags — written alongside real state,
-read only for sync jobs and stats pages:**
+- `verifier?` — PKCE verifier (GitHub/Convex OAuth redirects).
+- `githubCandidates?` — installations awaiting the user's choice.
+- `appleStage?` — `"credentials"` | `"macos"` for Apple's two stages.
+- `macosRequest?` — `{csr, sealedKey}` parked between generating the
+  CSR and accepting the issued certificate.
 
-- `previews.statusUpdatedAt`, `refreshedAt`, `metadataSyncedAt`,
-  `autoPublished`; `apps.lastPromptAt`.
+Indexes: `by_stateHash` (callback/active lookups), `by_userId_and_provider`
+(find or invalidate a user's pending flow, cleanup on disconnect),
+`by_expiresAt` (sweep abandoned flows).
 
-**Deferred features — add back additively with the feature:**
+Lifecycle: start → flow pending → resume/finish anytime before
+expiry → flow consumed, connection written. Starting a new flow for
+the same user+provider supersedes the old one.
 
-- `apps.prod`/`live` platform matrix (publishing channels) — comes
-  with the deployments step, as fields or its own table. The other 9
-  preview platforms (`api`, `mcp`, `android`, `ios`, `macos`,
-  `linux`, `windows`, `claudePlugin`, `codexPlugin`, plus `cli`/
-  `sdk`) likewise arrive as optional `platforms` keys per platform.
-- `connections.githubFlow`/`convexFlow` + `by_github_state`/
-  `by_convex_state` indexes — OAuth handshake state, with the
-  connections functions step.
-- `previews.title`/`summary`/`verificationMedia` — PR-metadata sync
-  and QA proof media, with the sync step.
-- `agentWorkspaces` table (thread↔app workspace, active-turn and
-  sandbox-session state) — only link for now is `apps.agentThreadId`.
-- `apps.icon`, `publishKeyId`, `feedbackKeyId`, `playDelivery`;
-  `appleUploads`, `playUploads`, Apple/Play connections;
-  `desktopAuthRequests`, `billingCheckouts`, `deviceSessions`,
-  `turnTimings`, `chatAttachmentUploads`, `chatAttachments`.
+## Deliberately not yet
 
-All tables are new and empty, so deploying needs no data migration.
-Note: the first cut of this PR was briefly codegen-pushed to the dev
-deployment; this slimmer schema is **not** deployed yet — it applies
-additively on the next `npx convex dev`/deploy.
+- `apps` / `previews` tables and the deployments that write them
+  (next ground-up designs).
+- Per-app store upload bookkeeping (source's `appleUploads` /
+  `playUploads`) — belongs with apps/deployments, consuming the
+  sealed credentials above.
+- `CONNECTIONS_ENCRYPTION_KEY` env typing in `convex.config.ts` —
+  arrives with the connections functions step that seals secrets.
 
-## Next steps (not in this PR)
-
-Port the function modules behind these tables, in dependency order:
-`connections/*` (OAuth — brings back the flow fields) → `apps/*`
-(create/list/get/remove, GitHub + Convex provisioning) →
-`previews/*` (list/get/publish/discard) → `deployments/*` (GitHub
-OIDC report endpoints writing `previews.platforms`, and prod/live).
+All tables are new and empty; deploying is additive with no data
+migration. This schema is not deployed yet.
