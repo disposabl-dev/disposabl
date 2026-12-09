@@ -1,5 +1,7 @@
 /.one/
-/build-ios-sim/
+/build-ios/
 /dist/
+Payload/
+*.ipa
 /generated/
 /node_modules/

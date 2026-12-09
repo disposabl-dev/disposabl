@@ -57,9 +57,11 @@ jobs:
         run: bun run deploy
 
   # On pull requests, after the web preview is deployed above, build the
-  # iOS Simulator app and attach it as a workflow artifact.
+  # iOS device app, package it as an unsigned IPA, and upload it to
+  # AppDrop (https://appdrop.app): anyone opening the link signs the app
+  # with their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
   ios:
-    name: Build iOS Simulator app
+    name: Build iOS app and upload to AppDrop
     needs: deploy
     if: github.event_name == 'pull_request'
     runs-on: xcode-27
@@ -68,6 +70,10 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
 
       - name: Install One
         env:
@@ -78,21 +84,24 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # One 3.2.3's iOS runtime requires Xcode 27.2+; the xcode-27 image
-      # defaults to 27.1 but also installs 27.2.
-      - name: Build iOS Simulator app
+      # defaults to 27.1 but also installs 27.2. The device build needs no
+      # signing team or provisioning profile (ad-hoc signed; AppDrop
+      # re-signs per installer).
+      - name: Build iOS app
         working-directory: apps/app
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
-          one build --target ios-simulator --outdir ./build-ios-sim
+          one build --target ios --outdir ./build-ios
 
-      - name: Archive app
+      - name: Package IPA and upload to AppDrop
         working-directory: apps/app
-        run: ditto -c -k --keepParent build-ios-sim/ios-simulator/app.app ios-simulator.zip
-
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ios-simulator-pr-${{ github.event.pull_request.number }}
-          path: apps/app/ios-simulator.zip
-          compression-level: 0
-          retention-days: 7
-          if-no-files-found: error
+        run: |
+          set -euo pipefail
+          mkdir -p Payload
+          cp -R build-ios/ios/app.app Payload/
+          zip -qr app.ipa Payload
+          out=$(bunx appdrop app.ipa)
+          echo "$out"
+          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
+          test -n "$url"
+          printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
