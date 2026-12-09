@@ -80,6 +80,7 @@ jobs:
       - name: Check OTA channel and native-affecting diff
         id: decide
         env:
+          SITE_URL: ${{ steps.deployment.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
