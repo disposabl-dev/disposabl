@@ -133,20 +133,19 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       # The ubuntu runner's Android SDK (ANDROID_HOME, build-tools 37.0.0,
-      # android-37.0, NDK) plus JDK 17 satisfy One's Android prerequisites.
-      # One installs/updates SDK command-line tools in ANDROID_HOME, which
-      # must be writable by the runner user with licenses accepted.
+      # android-37.0, NDK) plus JDK 17 satisfy One's Android prerequisites,
+      # except its preinstalled cmdline-tools 12.0 lacks
+      # lib/build-system/manifest-merger/tools.manifest-merger.jar, which One
+      # looks for in cmdline-tools/*/lib. Install cmdline-tools 22.0 (which
+      # has it) alongside. ANDROID_HOME must be writable + licenses accepted.
       - name: Set up Android SDK
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
-          export PATH="$JAVA_HOME/bin:$PATH"
-          java -version
           sdk="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          echo "ANDROID_HOME=$ANDROID_HOME"
-          ls "$ANDROID_HOME/cmdline-tools"
-          "$sdk" --version
           sudo chown -R "$(id -un)" "$ANDROID_HOME/cmdline-tools" "$ANDROID_HOME/licenses" 2>/dev/null || true
           yes | "$sdk" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
+          "$sdk" --sdk_root="$ANDROID_HOME" "cmdline-tools;22.0"
+          ls "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar"
 
       - name: Build Android app
         working-directory: apps/app
