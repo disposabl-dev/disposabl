@@ -1,14 +1,17 @@
-// Placeholder billing-return screen (S1 skeleton; S9 turns this into the
-// onboarding billing return).
+// Billing return route (S9). Exact lands Stripe redirects here
+// (successUrl /dashboard/billing) and immediately routes into the
+// onboarding sheet at the `prompt` entry, which derives the stage from
+// billing status: ready -> connections, subscribed-but-low -> topup,
+// otherwise plans. The root shell only wraps this route (no workspace
+// frame), so the overlay renders full-screen.
+//
+// WIRING: detect a checkout-return search param (e.g. Stripe session
+// params) once the backend checkout lands and render
+// <Onboarding entry="return" /> for it; until then every landing is
+// `prompt` and deriveStage does the work off live status.
 
-import { PlaceholderScreen } from '../../components/PlaceholderScreen'
+import { Onboarding } from '../../components/onboarding/Onboarding'
 
 export default function BillingReturn() {
-  return (
-    <PlaceholderScreen
-      title="Billing"
-      body="Billing details will be available here."
-      testId="public-billing-return"
-    />
-  )
+  return <Onboarding entry="prompt" />
 }
