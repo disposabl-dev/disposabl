@@ -1,0 +1,27 @@
+{
+  "name": "backend",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "dev": "convex dev",
+    "predev": "convex dev --until-success && convex dashboard",
+    "logs": "convex logs",
+    "typecheck": "tsc -p convex",
+    "lint": "npm run typecheck && eslint . --report-unused-disable-directives --max-warnings 0"
+  },
+  "dependencies": {
+    "convex": "^1.51.1"
+  },
+  "devDependencies": {
+    "@convex-dev/eslint-plugin": "^5.0.1",
+    "@eslint/eslintrc": "^3.3.7",
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.6",
+    "@typescript-eslint/eslint-plugin": "^8.72.2",
+    "@typescript-eslint/parser": "^8.72.2",
+    "@typescript/native": "npm:typescript@^7.0.2",
+    "eslint": "^10.14.0",
+    "globals": "^17.14.0",
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
+}
