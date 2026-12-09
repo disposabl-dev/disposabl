@@ -1,4 +1,5 @@
 import { Head, Slot } from 'one'
+import Shell from '../components/shell/Shell'
 
 export default function Layout() {
   return (
@@ -6,7 +7,9 @@ export default function Layout() {
       <Head>
         <title>Disposabl</title>
       </Head>
-      <Slot />
+      <Shell>
+        <Slot />
+      </Shell>
     </>
   )
 }
