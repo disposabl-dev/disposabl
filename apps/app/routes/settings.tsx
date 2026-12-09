@@ -1,9 +1,12 @@
-// Placeholder settings screen (S1 skeleton; S11 fills contents).
+// Settings screen (S11): full-page Settings component. Modal/sheet
+// presentation (Exact presents settings as a modal sheet) is deferred to
+// the settings/auth-gating slice.
+//
+// WIRING: pass signedIn/accountName/accountEmail from the Convex auth
+// session once auth lands; the component defaults to the signed-out stub.
 
-import { PlaceholderScreen } from '../components/PlaceholderScreen'
+import { Settings } from '../components/settings/Settings'
 
-export default function Settings() {
-  return (
-    <PlaceholderScreen title="Settings" body="Settings will be available here." />
-  )
+export default function SettingsRoute() {
+  return <Settings />
 }
