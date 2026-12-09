@@ -69,13 +69,58 @@ jobs:
           echo "site_url=$url" >> "$GITHUB_OUTPUT"
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
 
+  # OTA-first gate: iOS/Android native rebuilds are only needed when there
+  # is no compatible OTA channel yet (first install on this deployment) or
+  # the change touches native-affecting files. Otherwise the ota job's
+  # published JS bundle updates existing installs in place.
+  decide:
+    name: Decide native rebuild
+    needs: deploy
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      native: ${{ steps.decide.outputs.native }}
+    env:
+      SITE_URL: ${{ needs.deploy.outputs.site_url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Check OTA channel and native-affecting diff
+        id: decide
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          set -euo pipefail
+          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
+          native=false; why=""
+          for platform in ios android; do
+            code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/$rv/manifest.json" || true)
+            [ "$code" = 200 ] || { native=true; why="no OTA channel yet for $platform ($code)"; }
+          done
+          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] || ! git rev-parse --verify -q "$BASE_SHA" >/dev/null; then
+            native=true; why="no diff base (first run)"
+          else
+            changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" || true)
+            echo "changed files:"; echo "$changed"
+            if printf '%s\n' "$changed" | grep -Eq 'one\.config\.ts|package\.json|bun\.lock|apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|routes/_desktop\.ts|routes/_commands\.ts|\.github/workflows/deploy\.yml'; then
+              native=true; why="native-affecting files changed"
+            fi
+          fi
+          echo "native rebuild: $native ($why)" >> "$GITHUB_STEP_SUMMARY"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
   # After the web deploy above (preview on PRs, production on main),
   # build the iOS device app, package it as an unsigned IPA, and upload it to
   # AppDrop (https://appdrop.app): anyone opening the link signs the app
   # with their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
   ios:
     name: Build iOS app and upload to AppDrop
-    needs: deploy
+    needs: [deploy, decide]
+    if: needs.decide.outputs.native == 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -126,13 +171,6 @@ jobs:
           PY
           one build --target ios --outdir ./build-ios
 
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: ios-update-contract
-          path: apps/app/build-ios/ios/one-module-update-contract.json
-          retention-days: 7
-          if-no-files-found: error
-
       - name: Package IPA and upload to AppDrop
         working-directory: apps/app
         env:
@@ -158,7 +196,8 @@ jobs:
   # signing key is given; Android recipients download it directly).
   android:
     name: Build Android app and upload to AppDrop
-    needs: deploy
+    needs: [deploy, decide]
+    if: needs.decide.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -315,11 +354,11 @@ jobs:
   # main), publish signed
   # JS OTA bundles for both to the preview deployment's /ota/ site (second
   # static-hosting instance, see packages/backend/convex/convex.config.ts).
-  # PR installs embed this channel (runtimeVersion pr-<num> + preview
-  # site URL) at build time, so preview testers get PR JS updates OTA.
+  # Installs embed this channel (deployment host + runtimeVersion) at
+  # build time, so existing installs get JS updates without a rebuild.
   ota:
     name: Publish OTA updates
-    needs: [ios, android]
+    needs: deploy
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -346,11 +385,6 @@ jobs:
         working-directory: packages/backend
         run: bun install --frozen-lockfile
 
-      - uses: actions/download-artifact@v7.0.2
-        with:
-          name: ios-update-contract
-          path: contract-dir
-
       - name: Publish OTA bundles
         working-directory: apps/app
         env:
@@ -361,11 +395,9 @@ jobs:
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
           rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          contract=$(find ../contract-dir -name one-module-update-contract.json | head -1)
-          test -n "$contract"
           sudo xcode-select -s /Applications/Xcode_27.2.app
           bun install --frozen-lockfile
-          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --contract "$contract" --metadata gitCommit=$GITHUB_SHA
+          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
           one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
           rm -rf /tmp/ota-site
           mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
@@ -374,7 +406,7 @@ jobs:
           printf '<!doctype html><title>Disposabl OTA</title>\n' > /tmp/ota-site/index.html
           echo "OTA channel: $rv" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload OTA site to Convex preview
+      - name: Upload OTA site to Convex deployment
         working-directory: packages/backend
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
