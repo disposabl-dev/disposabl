@@ -22,7 +22,7 @@ export default {
         camera: 'Take profile photos.',
       },
       updates: {
-        url: 'https://patient-giraffe-483.convex.site/api/ota',
+        url: 'https://patient-giraffe-483.convex.site/ota',
         runtimeVersion: '1.0',
       },
       ios: { bundleId: 'dev.disposabl.one' },

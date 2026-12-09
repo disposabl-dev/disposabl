@@ -103,7 +103,7 @@ jobs:
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
       # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # PR channel: preview-deployment OTA URL + runtimeVersion 1.0-pr-<num>,
+      # PR channel: preview-deployment OTA URL + runtimeVersion pr-<num>,
       # rewritten into one.config.ts for this build only. bun install first
       # so react resolves from the project (module-contract generation
       # rejects the bun-cache copy).
@@ -120,7 +120,7 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: '1.0-pr-{os.environ['PR_NUMBER']}'")
+          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one build --target ios --outdir ./build-ios
@@ -197,7 +197,7 @@ jobs:
       # from secrets when set (enables Play uploads and in-place updates);
       # otherwise generates an ephemeral per-run keystore (starter-kit
       # fallback — each build must be installed fresh). Builds embed the
-      # OTA public key and the PR channel (preview OTA URL + 1.0-pr-<num>
+      # OTA public key and the PR channel (preview OTA URL + pr-<num>
       # runtimeVersion rewritten into one.config.ts for this build only).
       - name: Build Android app (release)
         working-directory: apps/app
@@ -217,7 +217,7 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: '1.0-pr-{os.environ['PR_NUMBER']}'")
+          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
@@ -314,7 +314,7 @@ jobs:
   # On pull requests, after the iOS and Android builds pass, publish signed
   # JS OTA bundles for both to the preview deployment's /ota/ site (second
   # static-hosting instance, see packages/backend/convex/convex.config.ts).
-  # PR installs embed this channel (runtimeVersion 1.0-pr-<num> + preview
+  # PR installs embed this channel (runtimeVersion pr-<num> + preview
   # site URL) at build time, so preview testers get PR JS updates OTA.
   ota:
     name: Publish OTA updates
@@ -360,7 +360,7 @@ jobs:
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          rv="1.0-pr-$PR_NUMBER"
+          rv="pr-$PR_NUMBER"
           contract=$(find ../contract-dir -name one-module-update-contract.json | head -1)
           test -n "$contract"
           sudo xcode-select -s /Applications/Xcode_27.2.app
