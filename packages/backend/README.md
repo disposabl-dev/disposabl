@@ -10,6 +10,35 @@ npm create convex@latest -t bare
 
 - `convex/ping.ts` — `ping` query (`api.ping.ping`) returns `"pong"`.
 
+## Static hosting + deploy
+
+`convex/convex.config.ts` registers the
+[`@convex-dev/static-hosting`](https://github.com/convex/static-hosting)
+component at the root of the Convex site URL, so the exported One app
+(`apps/app/dist/static`, from `one export`) is served from
+`https://<deployment>.convex.site` alongside this backend:
+
+```sh
+npm run deploy
+# = npx @convex-dev/static-hosting deploy \
+#     --dist ../../apps/app/dist/static \
+#     --build-command "cd ../../apps/app && one export"
+```
+
+In CI, `one export` runs as its own step and the deploy appends
+`-- --skip-build`.
+
+Upstream static-hosting 0.2.2 always uses `convex run --prod`, which
+cannot authorize preview deployments claimed with a project preview
+deploy key ([convex/static-hosting#38](https://github.com/convex/static-hosting/issues/38)).
+`patches/@convex-dev+static-hosting+0.2.2.patch` (applied by the
+`postinstall` script via `patch-package`) forwards the Convex CLI's
+supported `--preview-name` selection when `CONVEX_DEPLOY_KEY` is a preview
+key (`preview:<team>:<project>|...`), taking the name from
+`CONVEX_PREVIEW_NAME` or the CI branch (`GITHUB_HEAD_REF`). Production
+keys keep the existing `--prod` behaviour unchanged. Remove the patch
+(and the `postinstall` script) once upstream ships preview support.
+
 ## Development
 
 The first run configures a Convex deployment and writes `.env.local`

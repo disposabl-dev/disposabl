@@ -1,0 +1,137 @@
+name: Deploy app
+
+# One simple rule:
+# - `main` branch        -> production key -> production Convex deployment
+# - any other branch/PR  -> preview key    -> preview Convex deployment
+#                           named after the branch (github.head_ref)
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deploy:
+    name: Deploy to Convex
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      # Branch check: main gets the production key, everything else
+      # (pull requests and other branches) gets the preview key. The
+      # patched @convex-dev/static-hosting CLI (see
+      # packages/backend/patches/) then selects the preview deployment by
+      # name instead of `--prod` when it sees a preview deploy key.
+      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+      CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select deployment target (branch check)
+        id: target
+        run: |
+          set -euo pipefail
+          # Only the non-secret prefix (before `|`) is ever printed.
+          key_prefix="${CONVEX_DEPLOY_KEY%%|*}"
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            case "$key_prefix" in
+              prod:*)
+                echo "main -> production Convex deployment (prod deploy key)"
+                echo "target=production" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::main must use the CONVEX_DEPLOY_KEY secret (prod deploy key)"
+                exit 1
+                ;;
+            esac
+          else
+            case "$key_prefix" in
+              preview:*)
+                echo "branch '${CONVEX_PREVIEW_NAME}' -> preview Convex deployment (preview deploy key)"
+                echo "target=preview" >> "$GITHUB_OUTPUT"
+                ;;
+              *)
+                echo "::error::non-main branches must use the CONVEX_DEPLOY_KEY_PREVIEW secret (preview deploy key)"
+                exit 1
+                ;;
+            esac
+          fi
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: packages/backend/package-lock.json
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/one" --version
+
+      - name: Check and test One app
+        working-directory: apps/app
+        run: |
+          one check
+          one test
+
+      - name: Export static web build
+        working-directory: apps/app
+        run: one export
+
+      - name: Install backend dependencies
+        working-directory: packages/backend
+        # `postinstall` runs patch-package, applying
+        # patches/@convex-dev+static-hosting+0.2.2.patch.
+        run: npm ci
+
+      - name: Lint backend
+        working-directory: packages/backend
+        run: npm run lint
+
+      - name: Deploy backend and static site to Convex
+        working-directory: packages/backend
+        # Builds were done above (`one export` -> apps/app/dist/static);
+        # --skip-build tells the patched static-hosting CLI to upload that
+        # directory. It also runs `convex deploy` first, which claims the
+        # preview deployment (preview key) or deploys production (prod key).
+        run: npm run deploy -- --skip-build
+
+      - name: Report deployment URL and smoke-test ping
+        id: deployment
+        working-directory: packages/backend
+        run: |
+          set -euo pipefail
+          if [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            site_url=$(npx convex run --prod --component staticHosting lib:getUrls '{}' \
+              | python3 -c "import sys, json; print(json.load(sys.stdin)['siteUrl'])")
+            pong=$(npx convex run --prod ping:ping '{}')
+          else
+            site_url=$(npx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' \
+              | python3 -c "import sys, json; print(json.load(sys.stdin)['siteUrl'])")
+            pong=$(npx convex run --preview-name "$CONVEX_PREVIEW_NAME" ping:ping '{}')
+          fi
+          echo "site_url=$site_url" >> "$GITHUB_OUTPUT"
+          echo "ping=$pong" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Deployed to Convex (${{ steps.target.outputs.target }})"
+            echo ""
+            echo "- Site: $site_url"
+            echo "- ping:ping returned: $pong"
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "- Preview deployment: \`preview/${CONVEX_PREVIEW_NAME}\`"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          test "$pong" = '"pong"'
