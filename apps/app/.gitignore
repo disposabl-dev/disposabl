@@ -1,4 +1,5 @@
 /.one/
+/build-android/
 /build-ios/
 /dist/
 Payload/

@@ -105,3 +105,49 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  # On pull requests, after the web preview is deployed above, build the
+  # Android app and upload the APK to AppDrop (debug-signed by One when no
+  # signing key is given; Android recipients download it directly).
+  android:
+    name: Build Android app and upload to AppDrop
+    needs: deploy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The ubuntu runner's Android SDK (ANDROID_HOME, build-tools 37.0.0,
+      # android-37.0, NDK) plus JDK 17 satisfy One's Android prerequisites.
+      - name: Build Android app
+        working-directory: apps/app
+        env:
+          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
+        run: |
+          export PATH="$JAVA_HOME/bin:$PATH"
+          one build --target android --outdir ./build-android
+
+      - name: Upload APK to AppDrop
+        working-directory: apps/app
+        run: |
+          set -euo pipefail
+          out=$(bunx appdrop build-android/android/app.apk)
+          echo "$out"
+          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
+          test -n "$url"
+          printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
