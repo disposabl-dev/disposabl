@@ -79,14 +79,14 @@ new drop link.
   `packages/backend/convex/convex.config.ts` — no custom schema). iOS and
   Android native jobs run on their own optional machines only when the
   decide step says so; macOS always builds in parallel (no OTA there).
-  Channels: `main` builds use the committed prod URL + `1.0` on the prod
-  deployment. PR builds use ONE shared preview deployment (fixed preview
-  name `preview`, claimed on first use) with runtimeVersion `preview`:
-  the shared-preview binary is built once (first time the channel is
-  missing or a native-affecting diff lands), and after that every PR —
-  including new PRs branched from main — updates installs over OTA with
-  no per-PR native build. Web previews remain per-branch; only the OTA
-  channel is shared. The app checks via `hooks/useAppUpdates.ts`.
+  Channels (one main, many previews): production is the prod deployment
+  with the committed `runtimeVersion` (`1.0` — bump it in `one.config.ts`
+  on native changes); each PR previews on its own branch preview
+  deployment with derived `runtimeVersion: pr-<number>`, so any number of
+  PRs can be open, created, and updated simultaneously without colliding.
+  A PR's first run builds its iOS/Android binaries once (the channel is
+  baked into the binary); later JS-only pushes to that PR publish OTA
+  only. The app checks via `hooks/useAppUpdates.ts`.
 - Bump `runtimeVersion` in `one.config.ts` whenever native code changes.
 
 ## Google Play (when a ready account exists)

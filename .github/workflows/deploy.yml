@@ -27,7 +27,6 @@ jobs:
     timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
-      ota_site_url: ${{ steps.decide.outputs.ota_site_url }}
       native: ${{ steps.decide.outputs.native }}
     env:
       CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
@@ -83,30 +82,20 @@ jobs:
         working-directory: packages/backend
         env:
           SITE_URL: ${{ steps.deployment.outputs.site_url }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          # Channels: main -> prod deployment + 1.0; PRs -> one shared
-          # preview deployment (preview-name "preview") + rv "preview".
-          # The shared preview binary is built once (first time the channel
-          # is missing or a native diff lands); after that every PR from
-          # main updates it over OTA with no native rebuild.
-          rv="1.0"; ota_site="$SITE_URL"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
-            rv="preview"
-            ota_site=$(bunx convex run --preview-name preview --component staticHosting lib:getUrls '{}' 2>/dev/null | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])" 2>/dev/null || true)
-            if [ -z "$ota_site" ]; then
-              # First use: claim the shared preview deployment (deploys the
-              # backend incl. both static-hosting instances there once).
-              bunx convex deploy --preview-name preview
-              ota_site=$(bunx convex run --preview-name preview --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
-            fi
-          fi
-          echo "OTA_SITE_URL=$ota_site" >> "$GITHUB_ENV"
-          echo "ota_site_url=$ota_site" >> "$GITHUB_OUTPUT"
+          # Channels: main -> prod deployment + rv 1.0 (bump in
+          # one.config.ts on native changes); PR -> its branch preview
+          # deployment + rv pr-<number>. Each PR channel is isolated by
+          # deployment host AND runtimeVersion, so many PRs can preview
+          # simultaneously. A PR's first run builds native once (channel
+          # baked into the binary); later JS-only pushes are OTA-only.
+          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
           native=false; why=""
           for platform in ios android; do
-            code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$ota_site/ota/$platform/$rv/manifest.json" || true)
+            code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/$rv/manifest.json" || true)
             [ "$code" = 200 ] || { native=true; why="no OTA channel yet for $platform ($code)"; }
           done
           if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] || ! git rev-parse --verify -q "$BASE_SHA" >/dev/null; then
@@ -125,21 +114,22 @@ jobs:
         working-directory: apps/app
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          SITE_URL: ${{ steps.deployment.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="preview"
-          export RV="$rv"
+          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
           sudo xcode-select -s /Applications/Xcode_27.2.app
           bun install --frozen-lockfile
           python3 - <<'PY'
           import os, pathlib
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
+          s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
           if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'preview'")
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
@@ -153,8 +143,6 @@ jobs:
 
       - name: Upload OTA site to Convex deployment
         working-directory: packages/backend
-        env:
-          CONVEX_PREVIEW_NAME: ${{ github.event_name == 'pull_request' && 'preview' || '' }}
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
   # After the web deploy above (preview on PRs, production on main),
@@ -191,7 +179,7 @@ jobs:
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
       # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # Channel: PR builds use the preview OTA URL + runtimeVersion preview;
+      # Channel: PR builds use the branch preview OTA URL + runtimeVersion pr-<num>;
       # main builds keep the committed prod URL + 1.0.
       # rewritten into one.config.ts for this build only. bun install first
       # so react resolves from the project (module-contract generation
@@ -199,7 +187,7 @@ jobs:
       - name: Build iOS app
         working-directory: apps/app
         env:
-          SITE_URL: ${{ needs.main.outputs.ota_site_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -210,7 +198,7 @@ jobs:
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
           if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'preview'")
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one build --target ios --outdir ./build-ios
@@ -225,7 +213,7 @@ jobs:
           mkdir -p Payload
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
-          if [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
             out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS" --force)
           else
             out=$(bunx appdrop app.ipa)
@@ -289,7 +277,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SITE_URL: ${{ needs.main.outputs.ota_site_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
@@ -301,7 +289,7 @@ jobs:
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
           if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'preview'")
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
