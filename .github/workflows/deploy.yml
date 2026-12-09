@@ -144,7 +144,7 @@ jobs:
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
           if [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
-            out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS")
+            out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS" --force)
           else
             out=$(bunx appdrop app.ipa)
           fi
@@ -302,7 +302,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
-            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS")
+            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
           else
             out=$(bunx appdrop build-macos/macos/*.app)
           fi
