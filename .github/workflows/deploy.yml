@@ -16,11 +16,18 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  deploy:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  # One machine for everything except native app builds: lint, check/test,
+  # web deploy (prod on main, preview on other branches), then decide +
+  # publish OTA. The publisher needs a Mac, so this runs on xcode-27.
+  # iOS/Android jobs below run on their own machines only when decide
+  # outputs native=true; macOS always builds in parallel (no OTA there).
+  main:
+    name: Deploy + OTA
+    runs-on: xcode-27
+    timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
+      native: ${{ steps.decide.outputs.native }}
     env:
       CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
       CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
@@ -28,6 +35,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@v2.2.0
         with:
@@ -69,25 +77,6 @@ jobs:
           echo "site_url=$url" >> "$GITHUB_OUTPUT"
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
 
-  # OTA-first gate: iOS/Android native rebuilds are only needed when there
-  # is no compatible OTA channel yet (first install on this deployment) or
-  # the change touches native-affecting files. Otherwise the ota job's
-  # published JS bundle updates existing installs in place.
-  decide:
-    name: Decide native rebuild
-    needs: deploy
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      native: ${{ steps.decide.outputs.native }}
-    env:
-      SITE_URL: ${{ needs.deploy.outputs.site_url }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
       - name: Check OTA channel and native-affecting diff
         id: decide
         env:
@@ -113,14 +102,47 @@ jobs:
           echo "native rebuild: $native ($why)" >> "$GITHUB_STEP_SUMMARY"
           echo "native=$native" >> "$GITHUB_OUTPUT"
 
+      - name: Publish OTA bundles
+        working-directory: apps/app
+        env:
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
+          chmod 600 /tmp/ota-signing-key.pem
+          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          bun install --frozen-lockfile
+          python3 - <<'PY'
+          import os, pathlib
+          p = pathlib.Path("one.config.ts")
+          s = p.read_text()
+          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
+          p.write_text(s)
+          PY
+          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
+          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
+          rm -rf /tmp/ota-site
+          mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
+          cp -R /tmp/dist-ota-ios/. "/tmp/ota-site/ios/$rv/"
+          cp -R /tmp/dist-ota-android/. "/tmp/ota-site/android/$rv/"
+          printf '<!doctype html><title>Disposabl OTA</title>\n' > /tmp/ota-site/index.html
+          echo "OTA channel: $rv" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload OTA site to Convex deployment
+        working-directory: packages/backend
+        run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
+
   # After the web deploy above (preview on PRs, production on main),
   # build the iOS device app, package it as an unsigned IPA, and upload it to
   # AppDrop (https://appdrop.app): anyone opening the link signs the app
   # with their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
   ios:
     name: Build iOS app and upload to AppDrop
-    needs: [deploy, decide]
-    if: needs.decide.outputs.native == 'true'
+    needs: main
+    if: needs.main.outputs.native == 'true'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -155,7 +177,7 @@ jobs:
       - name: Build iOS app
         working-directory: apps/app
         env:
-          SITE_URL: ${{ needs.deploy.outputs.site_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -196,8 +218,8 @@ jobs:
   # signing key is given; Android recipients download it directly).
   android:
     name: Build Android app and upload to AppDrop
-    needs: [deploy, decide]
-    if: needs.decide.outputs.native == 'true'
+    needs: main
+    if: needs.main.outputs.native == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -245,7 +267,7 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          SITE_URL: ${{ needs.deploy.outputs.site_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
@@ -281,11 +303,11 @@ jobs:
           test -n "$url"
           printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # After the web deploy above (preview on PRs, production on main),
+  # Always runs in parallel with the main job (macOS has no OTA, so it
+  # always needs a fresh native build).
   # build the macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
   macos:
     name: Build macOS app and upload to AppDrop
-    needs: deploy
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -349,64 +371,3 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
-
-  # After the iOS and Android builds pass (preview on PRs, production on
-  # main), publish signed
-  # JS OTA bundles for both to the preview deployment's /ota/ site (second
-  # static-hosting instance, see packages/backend/convex/convex.config.ts).
-  # Installs embed this channel (deployment host + runtimeVersion) at
-  # build time, so existing installs get JS updates without a rebuild.
-  ota:
-    name: Publish OTA updates
-    needs: deploy
-    runs-on: xcode-27
-    timeout-minutes: 20
-    env:
-      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
-      CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@v2.2.0
-        with:
-          bun-version: '1.4.5'
-
-      - name: Install One
-        env:
-          ONE_VERSION: '3.2.3'
-          ONE_NO_MODIFY_PATH: '1'
-        run: |
-          curl -fsSL https://onestack.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - name: Install backend dependencies
-        working-directory: packages/backend
-        run: bun install --frozen-lockfile
-
-      - name: Publish OTA bundles
-        working-directory: apps/app
-        env:
-          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
-          chmod 600 /tmp/ota-signing-key.pem
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          bun install --frozen-lockfile
-          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
-          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
-          rm -rf /tmp/ota-site
-          mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
-          cp -R /tmp/dist-ota-ios/. "/tmp/ota-site/ios/$rv/"
-          cp -R /tmp/dist-ota-android/. "/tmp/ota-site/android/$rv/"
-          printf '<!doctype html><title>Disposabl OTA</title>\n' > /tmp/ota-site/index.html
-          echo "OTA channel: $rv" >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload OTA site to Convex deployment
-        working-directory: packages/backend
-        run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
-
