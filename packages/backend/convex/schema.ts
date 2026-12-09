@@ -1,11 +1,14 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-// Minimal backend schema ported from disposabl-dev/disposabl
+// Very clean minimal schema ported from disposabl-dev/disposabl
 // (packages/backend/convex/schema.ts) — see docs/backend-schema.md for
-// what was kept, dropped, and left open. Only the three core tables
-// (apps, previews, connections) plus the existing users table are
-// ported in this first step; no functions yet.
+// the full kept/dropped mapping. Identity and linkage only: apps are
+// a GitHub repo + Convex project owned by a user, previews are PR
+// builds of an app, connections are the user's provider accounts.
+// Everything derivable or deferrable (deploy matrices, OAuth flow
+// state, metadata sync, bookkeeping timestamps) is left out and can
+// be added back additively when its feature lands. No functions yet.
 
 const releaseStatus = v.union(
   v.literal("building"),
@@ -20,6 +23,9 @@ const releaseRun = v.object({
   attempt: v.number(),
 });
 
+// Latest CI-reported deploy result for one platform (web only for
+// now; other platforms arrive as extra optional keys when their
+// reporting lands — see docs/backend-schema.md).
 const optionalResult = v.optional(
   v.object({
     url: v.optional(v.string()),
@@ -34,23 +40,6 @@ const optionalResult = v.optional(
   }),
 );
 
-const previewPlatforms = v.object({
-  web: optionalResult,
-  api: optionalResult,
-  mcp: optionalResult,
-  android: optionalResult,
-  ios: optionalResult,
-  macos: optionalResult,
-  linux: optionalResult,
-  windows: optionalResult,
-  claudePlugin: optionalResult,
-  codexPlugin: optionalResult,
-});
-const appPlatforms = v.union(
-  v.null(),
-  previewPlatforms.extend({ cli: optionalResult, sdk: optionalResult }),
-);
-
 const githubAccount = v.object({
   owner: v.string(),
   installationId: v.string(),
@@ -59,21 +48,15 @@ const convexAccount = v.object({
   teamId: v.number(),
   accessToken: v.string(),
 });
-const flow = v.object({
-  stateHash: v.string(),
-  expiresAt: v.number(),
-  verifier: v.optional(v.string()),
-  githubAccounts: v.optional(v.array(githubAccount)),
-});
 
 export default defineSchema({
   // @convex-dev/auth account rows (convex/users.ts createUser).
   users: defineTable({}),
 
   // One user-created app: a GitHub repo + a Convex project provisioned
-  // for it. `prod`/`live` hold the latest reported deploy result per
-  // platform (written by GitHub Actions via the deployments HTTP
-  // endpoints, still to port), or null before the first report.
+  // for it, optionally linked to the chat thread that built it.
+  // `githubRepositoryId` is the CI join key (GitHub OIDC reports carry
+  // repository_id); publish channels (`prod`/`live`) are deferred.
   apps: defineTable({
     userId: v.id("users"),
     slug: v.string(),
@@ -82,11 +65,7 @@ export default defineSchema({
     githubRepoName: v.string(),
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.number(),
-    convexSiteUrl: v.optional(v.string()),
-    prod: appPlatforms,
-    live: appPlatforms,
     agentThreadId: v.optional(v.string()),
-    lastPromptAt: v.optional(v.number()),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
@@ -95,27 +74,13 @@ export default defineSchema({
 
   // One PR preview of an app. Keyed by appSlug (string) rather than
   // app id, matching disposabl: preview deploys report in with only
-  // the app/repo identity from CI claims.
+  // the app/repo identity from CI claims. PR URL and public origin
+  // are derivable (repo + PR number, appOrigin(appSlug)) at read time.
   previews: defineTable({
     appSlug: v.string(),
     previewName: v.string(),
     previewSlug: v.string(),
     githubPullRequest: v.optional(v.number()),
-    githubPrUrl: v.optional(v.string()),
-    publicOrigin: v.optional(v.string()),
-    title: v.optional(v.string()),
-    summary: v.optional(v.string()),
-    verificationMedia: v.optional(
-      v.array(
-        v.object({
-          kind: v.union(v.literal("video"), v.literal("image")),
-          url: v.string(),
-          storageId: v.optional(v.id("_storage")),
-          caption: v.optional(v.string()),
-        }),
-      ),
-    ),
-    metadataSyncedAt: v.optional(v.number()),
     status: v.optional(
       v.union(
         v.literal("open"),
@@ -123,10 +88,7 @@ export default defineSchema({
         v.literal("closed"),
       ),
     ),
-    autoPublished: v.optional(v.boolean()),
-    statusUpdatedAt: v.optional(v.number()),
-    refreshedAt: v.optional(v.number()),
-    platforms: previewPlatforms,
+    platforms: v.object({ web: optionalResult }),
   })
     .index("by_appSlug", ["appSlug"])
     .index("by_githubPullRequest_and_appSlug", [
@@ -135,17 +97,13 @@ export default defineSchema({
     ])
     .index("by_previewSlug", ["previewSlug"]),
 
-  // Per-user provider connections (one row per user). `githubFlow` /
-  // `convexFlow` hold in-flight OAuth state; tokens are stored
-  // server-side only and never returned to clients.
+  // Per-user provider connections (one row per user). Tokens are
+  // stored server-side only and never returned to clients. OAuth
+  // flow state (`githubFlow`/`convexFlow`) arrives with the
+  // connections functions step.
   connections: defineTable({
     userId: v.id("users"),
     github: v.optional(githubAccount),
     convex: v.optional(convexAccount),
-    githubFlow: v.optional(flow),
-    convexFlow: v.optional(flow),
-  })
-    .index("by_userId", ["userId"])
-    .index("by_github_state", ["githubFlow.stateHash"])
-    .index("by_convex_state", ["convexFlow.stateHash"]),
+  }).index("by_userId", ["userId"]),
 });
