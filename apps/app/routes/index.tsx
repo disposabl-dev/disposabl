@@ -1,1 +1,1 @@
-export { default } from '../components/Home'
+export { Chat as default } from '../components/Chat'
