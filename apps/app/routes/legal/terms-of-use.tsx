@@ -1,5 +1,5 @@
-import { LegalPlaceholder } from '../../components/legal/LegalPlaceholder'
+import { LegalPage } from '../../components/legal/LegalPage'
 
 export default function TermsOfUse() {
-  return <LegalPlaceholder heading="Terms of use" />
+  return <LegalPage doc="terms" />
 }

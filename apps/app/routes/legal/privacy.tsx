@@ -1,5 +1,5 @@
-import { LegalPlaceholder } from '../../components/legal/LegalPlaceholder'
+import { LegalPage } from '../../components/legal/LegalPage'
 
 export default function Privacy() {
-  return <LegalPlaceholder heading="Privacy" />
+  return <LegalPage doc="privacy" />
 }
