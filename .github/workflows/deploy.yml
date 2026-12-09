@@ -19,10 +19,12 @@ jobs:
   # One machine for everything except native app builds: lint, check/test,
   # web deploy (prod on main, preview on other branches), then decide +
   # publish OTA. The publisher needs a Mac, so this runs on xcode-27.
-  # iOS/Android jobs below run on their own machines only when decide
-  # outputs native=true; macOS always builds (no OTA there) after this
-  # job, so it receives the deployment's Convex URL (prod on main,
-  # branch preview otherwise) like the other native builds.
+  # Android job below runs only when decide outputs native=true. The
+  # iOS job below always runs after this job: its iOS steps are gated
+  # on native=true, but its macOS steps always run (macOS has no OTA),
+  # in the same job so they reuse the iOS runtime warmed on that
+  # runner. All native builds receive this job's convex_url output
+  # (production on main, branch preview otherwise).
   main:
     name: Deploy + OTA
     runs-on: xcode-27
@@ -156,15 +158,18 @@ jobs:
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
   # After the web deploy above (preview on PRs, production on main),
-  # build the iOS device app, package it as an unsigned IPA, and upload it to
-  # AppDrop (https://appdrop.app): anyone opening the link signs the app
-  # with their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
+  # build the iOS device app (only when decide outputs native=true),
+  # package it as an unsigned IPA, and upload it to AppDrop
+  # (https://appdrop.app): anyone opening the link signs the app with
+  # their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
+  # macOS then builds in this same job on this runner so it reuses the
+  # iOS runtime the iOS build just warmed (see the macOS steps below);
+  # macOS has no OTA, so those steps always run.
   ios:
-    name: Build iOS app and upload to AppDrop
+    name: Build iOS app and upload to AppDrop, then macOS app
     needs: main
-    if: needs.main.outputs.native == 'true'
     runs-on: xcode-27
-    timeout-minutes: 20
+    timeout-minutes: 30
     env:
       ONE_UPDATES_PUBLIC_KEY: ${{ vars.ONE_UPDATES_PUBLIC_KEY }}
     steps:
@@ -195,6 +200,7 @@ jobs:
       # so react resolves from the project (module-contract generation
       # rejects the bun-cache copy).
       - name: Build iOS app
+        if: needs.main.outputs.native == 'true'
         working-directory: apps/app
         env:
           SITE_URL: ${{ needs.main.outputs.site_url }}
@@ -215,6 +221,7 @@ jobs:
           one build --target ios --outdir ./build-ios
 
       - name: Package IPA and upload to AppDrop
+        if: needs.main.outputs.native == 'true'
         working-directory: apps/app
         env:
           APPDROP_MANAGE_KEY_IOS: ${{ secrets.APPDROP_MANAGE_KEY_IOS }}
@@ -233,6 +240,71 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+      # macOS has no OTA, so it always needs a fresh native build (the
+      # steps below are unconditional, unlike the iOS steps above). It
+      # runs in this job after the iOS AppDrop upload so it reuses the
+      # iOS device runtime the iOS build just warmed on this runner;
+      # when decide skipped the iOS build (JS-only push), warm it here.
+      # It waits for the main job (via this job's needs) so the build
+      # embeds the right deployment's Convex URL (production on main,
+      # branch preview otherwise).
+      - name: Warm iOS runtime for macOS build
+        if: needs.main.outputs.native != 'true'
+        working-directory: apps/app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          bun install --frozen-lockfile
+          one build --target ios --outdir /tmp/build-ios-warm
+
+      # Workaround for a One 3.2.3 bug: with an icon/splash configured, the
+      # macOS builder recompiles ios-app-image.swift from the native-compiler
+      # package, but that file isn't shipped in any build support. The iOS
+      # runtime ships the same tool prebuilt (2-prepare-image), so patch the
+      # builder chunk to copy that binary instead of compiling. Remove once
+      # upstream fixes the macOS path.
+      - name: Patch native-compiler image tool for macOS build
+        working-directory: apps/app
+        run: |
+          python3 - <<'PY'
+          import glob, pathlib
+          old1 = 'function Zt(e){let t=ee("packages/one-v3/src/build/ios/ios-app-image.swift");return C("xcrun",["--sdk","macosx","swiftc","-O",t,"-o",e],{stdio:"inherit"}),e}'
+          new1 = 'function Zt(e){let t=ee("../runtime-iphoneos-arm64/2-prepare-image");return C("cp",[t,e],{stdio:"inherit"}),C("chmod",["+x",e],{stdio:"inherit"}),e}'
+          old2 = 'k=l??ee("packages/one-v3/src/build/ios/ios-app-image.swift")'
+          new2 = 'k=l??ee("../runtime-iphoneos-arm64/2-prepare-image")'
+          hits = 0
+          for f in glob.glob(str(pathlib.Path.home() / ".one/native/installed/*/node_modules/@one/native-compiler/dist/chunk-*.js")):
+            s = pathlib.Path(f).read_text()
+            if old1 in s:
+              pathlib.Path(f).write_text(s.replace(old1, new1).replace(old2, new2))
+              hits += 1
+          assert hits == 1, f"expected 1 chunk to patch, found {hits}"
+          PY
+
+      - name: Build macOS app
+        working-directory: apps/app
+        env:
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          one build --target macos --outdir ./build-macos
+
+      - name: Upload macOS app to AppDrop
+        working-directory: apps/app
+        env:
+          APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
+          APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
+        run: |
+          set -euo pipefail
+          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
+            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
+          else
+            out=$(bunx appdrop build-macos/macos/*.app)
+          fi
+          echo "$out"
+          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
+          test -n "$url"
+          printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
   # After the web deploy above (preview on PRs, production on main),
   # build the Android app and upload the APK to AppDrop (debug-signed by One when no
@@ -324,76 +396,3 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
-
-  # macOS has no OTA, so it always needs a fresh native build. It waits
-  # for the main job so the build embeds the right deployment's Convex
-  # URL (production on main, branch preview otherwise).
-  # Build the macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
-  macos:
-    name: Build macOS app and upload to AppDrop
-    needs: main
-    runs-on: xcode-27
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@v2.2.0
-        with:
-          bun-version: '1.4.5'
-
-      - name: Install One
-        env:
-          ONE_VERSION: '3.2.3'
-          ONE_NO_MODIFY_PATH: '1'
-        run: |
-          curl -fsSL https://onestack.dev/install.sh | sh
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # Workaround for a One 3.2.3 bug: with an icon/splash configured, the
-      # macOS builder recompiles ios-app-image.swift from the native-compiler
-      # package, but that file isn't shipped in any build support. The iOS
-      # runtime ships the same tool prebuilt (2-prepare-image), so warm the
-      # iOS download, then patch the builder chunk to copy that binary
-      # instead of compiling. Remove once upstream fixes the macOS path.
-      - name: Build macOS app
-        working-directory: apps/app
-        env:
-          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
-        run: |
-          sudo xcode-select -s /Applications/Xcode_27.2.app
-          bun install --frozen-lockfile
-          one build --target ios --outdir /tmp/build-ios-warm
-          python3 - <<'PY'
-          import glob, pathlib
-          old1 = 'function Zt(e){let t=ee("packages/one-v3/src/build/ios/ios-app-image.swift");return C("xcrun",["--sdk","macosx","swiftc","-O",t,"-o",e],{stdio:"inherit"}),e}'
-          new1 = 'function Zt(e){let t=ee("../runtime-iphoneos-arm64/2-prepare-image");return C("cp",[t,e],{stdio:"inherit"}),C("chmod",["+x",e],{stdio:"inherit"}),e}'
-          old2 = 'k=l??ee("packages/one-v3/src/build/ios/ios-app-image.swift")'
-          new2 = 'k=l??ee("../runtime-iphoneos-arm64/2-prepare-image")'
-          hits = 0
-          for f in glob.glob(str(pathlib.Path.home() / ".one/native/installed/*/node_modules/@one/native-compiler/dist/chunk-*.js")):
-            s = pathlib.Path(f).read_text()
-            if old1 in s:
-              pathlib.Path(f).write_text(s.replace(old1, new1).replace(old2, new2))
-              hits += 1
-          assert hits == 1, f"expected 1 chunk to patch, found {hits}"
-          PY
-          one build --target macos --outdir ./build-macos
-
-      - name: Upload app to AppDrop
-        working-directory: apps/app
-        env:
-          APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
-          APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
-        run: |
-          set -euo pipefail
-          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
-            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
-          else
-            out=$(bunx appdrop build-macos/macos/*.app)
-          fi
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
