@@ -1,3 +1,6 @@
-import { defineSchema } from "convex/server";
+import { defineSchema, defineTable } from "convex/server";
 
-export default defineSchema({});
+export default defineSchema({
+  // @convex-dev/auth account rows (convex/users.ts createUser).
+  users: defineTable({}),
+});

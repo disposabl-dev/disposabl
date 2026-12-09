@@ -8,7 +8,16 @@
  * @module
  */
 
+import type * as agents from "../agents.js";
+import type * as ai from "../ai.js";
+import type * as auth from "../auth.js";
+import type * as bashTool from "../bashTool.js";
+import type * as boat from "../boat.js";
+import type * as files from "../files.js";
 import type * as ping from "../ping.js";
+import type * as threads_index from "../threads/index.js";
+import type * as users from "../users.js";
+import type * as workflows from "../workflows.js";
 
 import type {
   ApiFromModules,
@@ -17,7 +26,16 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  agents: typeof agents;
+  ai: typeof ai;
+  auth: typeof auth;
+  bashTool: typeof bashTool;
+  boat: typeof boat;
+  files: typeof files;
   ping: typeof ping;
+  "threads/index": typeof threads_index;
+  users: typeof users;
+  workflows: typeof workflows;
 }>;
 
 /**
@@ -49,4 +67,11 @@ export declare const internal: FilterApi<
 export declare const components: {
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
   otaHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"otaHosting">;
+  agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  auth: import("@convex-dev/auth/_generated/component.js").ComponentApi<"auth">;
+  authPassword: import("@convex-dev/auth/components/password/_generated/component.js").ComponentApi<"authPassword">;
+  authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
+  workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
+  aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
+  boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
 };
