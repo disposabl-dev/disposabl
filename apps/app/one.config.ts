@@ -1,6 +1,6 @@
 export default {
   web: { defaultRenderMode: 'ssg' },
-  app: { name: 'Disposabl One' },
+  app: { name: 'Disposabl' },
   native: {
     app: {
       android: { applicationId: 'dev.disposabl.one' },
