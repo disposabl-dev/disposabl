@@ -1,4 +1,12 @@
 /.one/
+/build-android/
+/build-ios/
+/build-linux/
+/build-macos/
 /dist/
+/linux.zip
+Payload/
+*.ipa
+*.jks
 /generated/
 /node_modules/
