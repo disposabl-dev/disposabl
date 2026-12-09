@@ -147,13 +147,20 @@ jobs:
           "$sdk" --sdk_root="$ANDROID_HOME" "cmdline-tools;22.0"
           ls "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar"
 
-      - name: Build Android app
+      # Release build (signed APK + AAB) with an ephemeral keystore generated
+      # per run: no stable signing identity in the repo, so each PR build
+      # must be installed fresh. R8 and native stripping already run in
+      # One's debug build too, so expect only a modest size difference.
+      - name: Build Android app (release)
         working-directory: apps/app
+        env:
+          ONE_ANDROID_KEYSTORE_PASSWORD: android
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
-          which sdkmanager
-          one build --target android --outdir ./build-android
+          keytool -genkeypair -keystore release.jks -storepass android -alias release -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Disposabl"
+          one build --target android --outdir ./build-android --signing-key ./release.jks --version 1.0.0 --build-number ${{ github.run_number }}
+          ls -lh build-android/android/
 
       - name: Upload APK to AppDrop
         working-directory: apps/app
