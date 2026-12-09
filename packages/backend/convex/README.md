@@ -16,5 +16,5 @@ export const ping = query({
 ```
 
 Use the Convex CLI to push your functions to a deployment. See everything
-the Convex CLI can do by running `npx convex -h` in this package directory.
-To learn more, launch the docs with `npx convex docs`.
+the Convex CLI can do by running `bunx convex -h` in this package directory.
+To learn more, launch the docs with `bunx convex docs`.

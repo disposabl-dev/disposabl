@@ -1,0 +1,292 @@
+diff --git a/node_modules/@convex-dev/static-hosting/dist/cli/args.js b/node_modules/@convex-dev/static-hosting/dist/cli/args.js
+index d4681a0..12726a4 100644
+--- a/node_modules/@convex-dev/static-hosting/dist/cli/args.js
++++ b/node_modules/@convex-dev/static-hosting/dist/cli/args.js
+@@ -9,6 +9,7 @@ export function parseUploadArgs(args) {
+     const result = {
+         dist: "./dist",
+         component: "staticHosting",
++        previewName: undefined,
+         prod: false,
+         build: false,
+         buildCommand: "npm run build",
+@@ -31,6 +32,10 @@ export function parseUploadArgs(args) {
+             result.component = optionValue(args, i, arg);
+             i++;
+         }
++        else if (arg === "--preview-name") {
++            result.previewName = optionValue(args, i, arg);
++            i++;
++        }
+         else if (arg === "--prod") {
+             result.prod = true;
+         }
+@@ -77,6 +82,7 @@ export function parseDeployArgs(args) {
+     const result = {
+         dist: "./dist",
+         component: "staticHosting",
++        previewName: undefined,
+         help: false,
+         skipBuild: false,
+         skipConvex: false,
+@@ -98,6 +104,10 @@ export function parseDeployArgs(args) {
+             result.component = optionValue(args, i, arg);
+             i++;
+         }
++        else if (arg === "--preview-name") {
++            result.previewName = optionValue(args, i, arg);
++            i++;
++        }
+         else if (arg === "--skip-build") {
+             result.skipBuild = true;
+         }
+@@ -134,8 +144,16 @@ export function buildDeployUploadArgs(args) {
+         args.dist,
+         "--component",
+         args.component,
+-        "--prod",
+     ];
++    // Preview deployments must be selected by name: `convex run --prod`
++    // cannot authorize a preview deployment claimed with a preview deploy key
++    // (convex/static-hosting#38). The Convex CLI supports `--preview-name`.
++    if (args.previewName) {
++        uploadArgs.push("--preview-name", args.previewName);
++    }
++    else {
++        uploadArgs.push("--prod");
++    }
+     if (args.cdn)
+         uploadArgs.push("--cdn");
+     if (args.cdnDeleteFunction) {
+diff --git a/node_modules/@convex-dev/static-hosting/dist/cli/deploy.js b/node_modules/@convex-dev/static-hosting/dist/cli/deploy.js
+index 58cf664..d241363 100644
+--- a/node_modules/@convex-dev/static-hosting/dist/cli/deploy.js
++++ b/node_modules/@convex-dev/static-hosting/dist/cli/deploy.js
+@@ -12,6 +12,7 @@
+  *
+  * The goal is to minimize the inconsistency window between backend and frontend.
+  */
++import { execFileSync } from "child_process";
+ import { existsSync } from "fs";
+ import { resolve } from "path";
+ import { runConvex, spawnConvex, spawnShell, spawnStaticHostingCli, } from "./commands.js";
+@@ -30,6 +31,8 @@ Options:
+   -c, --component <name>      Convex component name (default: staticHosting)
+       --skip-build            Skip the build step (use existing dist)
+       --skip-convex           Skip Convex backend deployment
++      --preview-name <name>   Preview deployment name (auto-detected from a
++                              preview deploy key + CONVEX_PREVIEW_NAME / CI branch)
+       --build-command <cmd>   Build command to run (default: 'npm run build')
+       --no-spa                Disable SPA fallback (404 instead of /index.html)
+       --spa                   Enable SPA fallback (default)
+@@ -54,12 +57,46 @@ Examples:
+   npx @convex-dev/static-hosting deploy --skip-convex
+ `);
+ }
++// A project preview deploy key looks like `preview:<team>:<project>|<secret>`
++// (mirrors `isPreviewDeployKey` in the Convex CLI). `--prod` cannot authorize
++// the preview deployment such a key claims, so preview runs must select the
++// deployment by name with the Convex CLI's `--preview-name` instead
++// (convex/static-hosting#38).
++function isPreviewDeployKey() {
++    const key = process.env.CONVEX_DEPLOY_KEY ?? process.env.CONVEX_DEPLOYMENT_TOKEN ?? "";
++    const parts = key.split("|")[0].split(":");
++    return parts[0] === "preview" && parts.length === 3;
++}
++function detectedPreviewName() {
++    if (process.env.CONVEX_PREVIEW_NAME)
++        return process.env.CONVEX_PREVIEW_NAME;
++    if (process.env.CI) {
++        const fromCi = process.env.GITHUB_HEAD_REF ?? process.env.CI_COMMIT_REF_NAME;
++        if (fromCi)
++            return fromCi;
++    }
++    if (process.env.GITHUB_HEAD_REF)
++        return process.env.GITHUB_HEAD_REF;
++    try {
++        const branch = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
++            encoding: "utf-8",
++            stdio: ["ignore", "pipe", "ignore"],
++        }).trim();
++        return branch && branch !== "HEAD" ? branch : null;
++    }
++    catch {
++        return null;
++    }
++}
++function selectionArgs(previewName) {
++    return previewName ? ["--preview-name", previewName] : ["--prod"];
++}
+ /**
+  * Resolve the component's deployment URLs (siteUrl + cloudUrl). Returns null
+  * if the component isn't reachable yet; on first deploy the backend may not
+  * exist, in which case the caller should deploy it first and retry.
+  */
+-function tryFetchUrls(componentName) {
++function tryFetchUrls(componentName, previewName) {
+     try {
+         const out = runConvex([
+             "run",
+@@ -67,7 +104,7 @@ function tryFetchUrls(componentName) {
+             componentName,
+             "lib:getUrls",
+             "{}",
+-            "--prod",
++            ...selectionArgs(previewName),
+             "--typecheck=disable",
+             "--codegen=disable",
+         ]);
+@@ -86,9 +123,9 @@ let warnedLegacyName = false;
+  * null if no candidate is deployed yet (the caller may deploy the backend and
+  * retry).
+  */
+-function tryResolveComponent(requested) {
++function tryResolveComponent(requested, previewName) {
+     for (const componentName of componentNameCandidates(requested)) {
+-        const urls = tryFetchUrls(componentName);
++        const urls = tryFetchUrls(componentName, previewName);
+         if (urls) {
+             if (isLegacyAutoDetected(requested, componentName) && !warnedLegacyName) {
+                 console.warn(legacyComponentNameWarning(componentName));
+@@ -99,8 +136,8 @@ function tryResolveComponent(requested) {
+     }
+     return null;
+ }
+-function resolveComponentOrExit(requested) {
+-    const resolved = tryResolveComponent(requested);
++function resolveComponentOrExit(requested, previewName) {
++    const resolved = tryResolveComponent(requested, previewName);
+     if (!resolved) {
+         const names = componentNameCandidates(requested)
+             .map((name) => `"${name}"`)
+@@ -143,6 +180,12 @@ async function main() {
+         showHelp();
+         process.exit(0);
+     }
++    if (!args.previewName && isPreviewDeployKey()) {
++        args.previewName = detectedPreviewName() ?? undefined;
++    }
++    const convexDeployArgs = args.previewName
++        ? ["deploy", "--preview-name", args.previewName]
++        : ["deploy"];
+     console.log("");
+     console.log("🚀 Convex + Static Files Deployment");
+     console.log("═══════════════════════════════════════════════════════════");
+@@ -150,7 +193,7 @@ async function main() {
+     // Step 1: Get deployment URLs (needed for build)
+     console.log("");
+     console.log("Step 1: Getting deployment URLs...");
+-    let resolved = tryResolveComponent(args.component);
++    let resolved = tryResolveComponent(args.component, args.previewName);
+     let urls = resolved?.urls ?? null;
+     // Falls back to the requested name until the backend is deployed and a real
+     // instance answers; re-resolved after each deploy below.
+@@ -172,13 +215,13 @@ async function main() {
+         if (!urls && shouldDeployBackend) {
+             console.log("   Deploying Convex backend first to get URLs...");
+             console.log("");
+-            const convexResult = spawnConvex(["deploy"]);
++            const convexResult = spawnConvex(convexDeployArgs);
+             if (convexResult !== 0) {
+                 console.error("");
+                 console.error("❌ Convex deployment failed");
+                 process.exit(1);
+             }
+-            resolved = resolveComponentOrExit(args.component);
++            resolved = resolveComponentOrExit(args.component, args.previewName);
+             urls = resolved.urls;
+             componentName = resolved.componentName;
+             console.log("");
+@@ -211,7 +254,7 @@ async function main() {
+         console.log("");
+         console.log("Step 3: Deploying Convex backend...");
+         console.log("");
+-        const convexResult = spawnConvex(["deploy"]);
++        const convexResult = spawnConvex(convexDeployArgs);
+         if (convexResult !== 0) {
+             console.error("");
+             console.error("❌ Convex deployment failed");
+@@ -219,7 +262,7 @@ async function main() {
+         }
+         console.log("");
+         console.log("   ✓ Convex backend deployed");
+-        const deployedComponent = resolveComponentOrExit(args.component);
++        const deployedComponent = resolveComponentOrExit(args.component, args.previewName);
+         const deployedUrls = deployedComponent.urls;
+         componentName = deployedComponent.componentName;
+         if (!args.skipBuild) {
+@@ -272,7 +315,7 @@ async function main() {
+     console.log("═══════════════════════════════════════════════════════════");
+     console.log(`✨ Deployment complete! (${duration}s)`);
+     console.log("");
+-    const finalUrls = urls ?? resolveComponentOrExit(args.component).urls;
++    const finalUrls = urls ?? resolveComponentOrExit(args.component, args.previewName).urls;
+     console.log(`Frontend: ${finalUrls.siteUrl}`);
+     console.log("");
+ }
+diff --git a/node_modules/@convex-dev/static-hosting/dist/cli/upload.js b/node_modules/@convex-dev/static-hosting/dist/cli/upload.js
+index 132b721..784b09a 100644
+--- a/node_modules/@convex-dev/static-hosting/dist/cli/upload.js
++++ b/node_modules/@convex-dev/static-hosting/dist/cli/upload.js
+@@ -59,6 +59,25 @@ Examples:
+ }
+ // Global flag for production mode
+ let useProd = true;
++// Preview deployments are selected by name with the Convex CLI's
++// `--preview-name` (see deploy.js); `--prod` cannot authorize them
++// (convex/static-hosting#38).
++let previewName = null;
++function isPreviewDeployKey() {
++    const key = process.env.CONVEX_DEPLOY_KEY ?? process.env.CONVEX_DEPLOYMENT_TOKEN ?? "";
++    const parts = key.split("|")[0].split(":");
++    return parts[0] === "preview" && parts.length === 3;
++}
++function detectedPreviewName() {
++    if (process.env.CONVEX_PREVIEW_NAME)
++        return process.env.CONVEX_PREVIEW_NAME;
++    if (process.env.CI) {
++        const fromCi = process.env.GITHUB_HEAD_REF ?? process.env.CI_COMMIT_REF_NAME;
++        if (fromCi)
++            return fromCi;
++    }
++    return process.env.GITHUB_HEAD_REF ?? null;
++}
+ const MAX_ASSETS_PER_DEPLOYMENT = 1800;
+ const MAX_MANIFEST_SERIALIZED_BYTES = 2 * 1024 * 1024;
+ // A Convex CLI function result can be truncated around 64 KiB. Signed upload
+@@ -112,7 +131,7 @@ function convexRunAsync(componentName, functionPath, args = {}, options = {}) {
+         serializedArgs,
+         "--typecheck=disable",
+         "--codegen=disable",
+-        ...(useProd ? ["--prod"] : []),
++        ...(previewName ? ["--preview-name", previewName] : useProd ? ["--prod"] : []),
+     ], options);
+ }
+ function errorMessage(error) {
+@@ -516,6 +535,8 @@ async function main() {
+     }
+     // Set global prod flag
+     useProd = args.prod;
++    previewName =
++        args.previewName ?? (isPreviewDeployKey() ? detectedPreviewName() : null);
+     // The component knows both its CONVEX_SITE_URL (where the app is served,
+     // including the mount prefix) and CONVEX_CLOUD_URL (what the frontend
+     // connects to). We fetch both in one call and trust neither hostname. This
+@@ -524,7 +545,7 @@ async function main() {
+     // Run build if requested
+     if (args.build) {
+         const basePath = new URL(componentSiteUrl).pathname || "/";
+-        const envLabel = useProd ? "production" : "development";
++        const envLabel = previewName ? `preview (${previewName})` : useProd ? "production" : "development";
+         console.log(`🔨 Building for ${envLabel}...`);
+         console.log(`   Build command: ${args.buildCommand}`);
+         console.log(`   VITE_CONVEX_URL=${convexUrl}`);
+@@ -577,7 +598,7 @@ async function main() {
+         process.exit(1);
+     }
+     await cleanUpAbandonedUploads(componentName, args.cdnDeleteFunction);
+-    const envLabel = useProd ? "production" : "development";
++    const envLabel = previewName ? `preview (${previewName})` : useProd ? "production" : "development";
+     console.log(`🚀 Deploying to ${envLabel} environment`);
+     if (useCdn) {
+         console.log("☁️  CDN mode: non-HTML assets will be uploaded to convex-fs");

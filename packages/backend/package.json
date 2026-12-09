@@ -3,13 +3,14 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "convex dev",
-    "predev": "convex dev --until-success && convex dashboard",
-    "logs": "convex logs",
-    "typecheck": "tsc -p convex",
-    "lint": "npm run typecheck && eslint . --report-unused-disable-directives --max-warnings 0"
+    "deploy": "bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
+    "dev": "bunx convex dev",
+    "lint": "bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0",
+    "postinstall": "patch-package",
+    "typecheck": "tsc -p convex"
   },
   "dependencies": {
+    "@convex-dev/static-hosting": "0.2.2",
     "convex": "^1.51.1"
   },
   "devDependencies": {
@@ -22,6 +23,7 @@
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
+    "patch-package": "8.0.1",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

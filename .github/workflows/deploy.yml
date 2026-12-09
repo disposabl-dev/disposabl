@@ -1,0 +1,57 @@
+name: Deploy app
+
+# main -> production key/deployment; any other branch/PR -> preview key
+# and a preview deployment named after the branch.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+      CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # bun install's postinstall applies the static-hosting preview patch.
+      - name: Install backend dependencies and lint
+        working-directory: packages/backend
+        run: |
+          bun install --frozen-lockfile
+          bun run lint
+
+      - name: Check and test One app
+        working-directory: apps/app
+        run: one check && one test
+
+      # Builds via `one export` (the deploy script's --build-command),
+      # deploys the backend, and uploads apps/app/dist/static.
+      - name: Deploy
+        working-directory: packages/backend
+        run: bun run deploy
