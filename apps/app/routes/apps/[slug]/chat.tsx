@@ -1,16 +1,9 @@
-// Placeholder app chat screen (S1 skeleton; S6 fills contents).
+// App chat screen (S6): ChatView in "app" mode for the slug's app.
 
 import { useParams } from 'one'
-import { CONTENT_WIDTHS } from '../../../lib/tokens'
-import { PlaceholderScreen } from '../../../components/PlaceholderScreen'
+import { ChatView } from '../../../components/chat/ChatView'
 
 export default function AppChat() {
   const { slug } = useParams<{ slug: string }>()
-  return (
-    <PlaceholderScreen
-      title="App chat"
-      body={`Chat with ${slug} will be available here.`}
-      maxWidth={CONTENT_WIDTHS.chat}
-    />
-  )
+  return <ChatView mode="app" {...(slug ? { slug } : {})} />
 }

@@ -1,16 +1,9 @@
-// Placeholder thread chat screen (S1 skeleton; S6 fills contents).
+// Thread chat screen (S6): ChatView in "thread" mode.
 
 import { useParams } from 'one'
-import { CONTENT_WIDTHS } from '../../lib/tokens'
-import { PlaceholderScreen } from '../../components/PlaceholderScreen'
+import { ChatView } from '../../components/chat/ChatView'
 
 export default function ThreadChat() {
   const { threadId } = useParams<{ threadId: string }>()
-  return (
-    <PlaceholderScreen
-      title={`Thread ${threadId}`}
-      body="This chat will be available here."
-      maxWidth={CONTENT_WIDTHS.chat}
-    />
-  )
+  return <ChatView mode="thread" {...(threadId ? { threadId } : {})} />
 }

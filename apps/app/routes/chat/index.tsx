@@ -1,14 +1,8 @@
-// Placeholder new-chat screen (S1 skeleton; S6 fills contents).
+// New-chat screen (S6): ChatView in "new" mode — its empty state renders
+// the "What do you want to build?" heading.
 
-import { CONTENT_WIDTHS } from '../../lib/tokens'
-import { PlaceholderScreen } from '../../components/PlaceholderScreen'
+import { ChatView } from '../../components/chat/ChatView'
 
 export default function NewChat() {
-  return (
-    <PlaceholderScreen
-      title="New chat"
-      body="Start a new chat here."
-      maxWidth={CONTENT_WIDTHS.chat}
-    />
-  )
+  return <ChatView mode="new" />
 }
