@@ -1,7 +1,7 @@
 import './Shell.css'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'one'
+import { Link, useKeyboardValues } from 'one'
 import { ConvexReactClient, ConvexProvider, useConvexAuth, useQuery } from 'convex/react'
 import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
@@ -206,6 +206,12 @@ function AuthGate({ children }: { children: ReactNode }) {
 export default function Shell({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<ConvexReactClient>()
   const [error, setError] = useState('')
+  // Keyboard avoidance: pad the root frame by the on-screen keyboard's
+  // height so the composer, login fields, and message list shrink to the
+  // visible area above the keyboard instead of hiding underneath it.
+  // Bound through `motion`, this tracks the keyboard's show/hide
+  // animation in the renderer without re-rendering on every frame.
+  const { height: keyboardHeight } = useKeyboardValues()
 
   useEffect(() => {
     try {
@@ -221,7 +227,7 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   if (error) {
     return (
-      <main style={pageStyle}>
+      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
         <div style={centeredStyle}>
           <div role="status" aria-live="polite" style={errorToastStyle}>
             Convex unavailable: {error}
@@ -232,7 +238,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   }
   if (!client) {
     return (
-      <main style={pageStyle}>
+      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
         <div style={centeredStyle}>
           <div role="status" aria-live="polite" style={toastStyle}>
             Loading…
@@ -244,7 +250,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   if (!authenticationEnabled) {
     // Default mode: no auth provider, no sign-in screen.
     return (
-      <main style={pageStyle}>
+      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
         <ConvexProvider client={client}>
           <AppFrame signedInControls={false}>{children}</AppFrame>
         </ConvexProvider>
@@ -252,7 +258,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     )
   }
   return (
-    <main style={pageStyle}>
+    <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
       <ConvexAuthProvider
         client={client}
         api={convexAuthApi}
