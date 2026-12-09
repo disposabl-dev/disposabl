@@ -136,9 +136,8 @@ jobs:
       # android-37.0, NDK) plus JDK 17 satisfy One's Android prerequisites.
       - name: Build Android app
         working-directory: apps/app
-        env:
-          JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
         run: |
+          export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
           export PATH="$JAVA_HOME/bin:$PATH"
           one build --target android --outdir ./build-android
 
