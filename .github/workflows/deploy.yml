@@ -79,6 +79,31 @@ jobs:
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: bun run deploy
 
+      # Preview deployments start with no environment variables, so an
+      # auth-enabled app bundle (vars.DISPOSABL_AUTHENTICATION above)
+      # would face an auth-disabled backend and sign-in could never
+      # work on a PR preview. Mirror the switch onto the preview
+      # deployment, with fresh JWT keys per deploy (preview sessions
+      # reset on every push — fine for an ephemeral deployment) and
+      # SITE_URL. Prod/main is configured once by hand (see
+      # docs/authentication.md) and is untouched here.
+      - name: Configure preview deployment auth
+        if: github.ref != 'refs/heads/main'
+        working-directory: packages/backend
+        env:
+          DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
+        run: |
+          set -euo pipefail
+          bunx convex env set DISPOSABL_AUTHENTICATION "$DISPOSABL_AUTHENTICATION" --preview-name "$CONVEX_PREVIEW_NAME"
+          if [ "$DISPOSABL_AUTHENTICATION" = "true" ]; then
+            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/jwt-private.pem"
+            openssl rsa -pubout -in "$RUNNER_TEMP/jwt-private.pem" -out "$RUNNER_TEMP/jwt-public.pem"
+            bunx convex env set JWT_PRIVATE_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-private.pem"
+            bunx convex env set JWT_PUBLIC_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-public.pem"
+            site_url=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
+            bunx convex env set SITE_URL "$site_url" --preview-name "$CONVEX_PREVIEW_NAME"
+          fi
+
       - name: Deployment URL
         id: deployment
         working-directory: packages/backend

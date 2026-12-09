@@ -1,13 +1,26 @@
 import './Chat.css'
 import { useCallback, useMemo, useRef, useState } from 'react'
-import { useRouter } from 'one'
+import { One, useRouter } from 'one'
 import type { VirtualListHandle } from 'one'
 import * as UI from 'one/ui'
 import { Markdown } from 'one/markdown'
-import { useMutation } from 'convex/react'
+import { useAction, useMutation } from 'convex/react'
 import { optimisticallySendMessage, useUIMessages } from '@convex-dev/agent/react'
 import type { UIMessage } from '@convex-dev/agent/react'
-import { listMessagesRef, sendMessageRef, stopMessageRef } from '../lib/chat'
+import {
+  generateUploadUrlRef,
+  listMessagesRef,
+  registerUploadRef,
+  sendMessageRef,
+  stopMessageRef,
+} from '../lib/chat'
+import {
+  isSupportedAttachment,
+  MAX_ATTACHMENTS,
+  MAX_ATTACHMENT_SIZE_BYTES,
+  SUPPORTED_ATTACHMENT_TYPES,
+  UNSUPPORTED_ATTACHMENT_MESSAGE,
+} from '../lib/attachments'
 import { WorkDivider } from './WorkDivider'
 
 /**
@@ -28,13 +41,15 @@ import { WorkDivider } from './WorkDivider'
  *
  * The data layer is unchanged: `useUIMessages` over
  * `threads/index:listMessages` (stream: true) is plain React + Convex
- * queries, and the backend in packages/backend is sandboxer's backend
- * verbatim. What deliberately does not carry over in this first slice:
- * prompt-input attachments (picker/upload needs the native pickers —
- * see docs/chat-frontend.md) and the signed-out prompt queue (the
- * optional-auth gate in Shell already keeps signed-out users on the
- * sign-in screen when auth is enabled; a failed send when it is not
- * lands in the same retry banner sandboxer uses).
+ * queries, and the backend in packages/backend mirrors sandboxer's.
+ * Attachments use One.DocumentPicker (system file picker on every
+ * platform) instead of PromptInput's hidden `<input type=file>`: the
+ * picker hands back a readable URI (`file://` copy on native, blob URL
+ * on web) and `fetch(uri).blob()` feeds the same upload flow sandboxer
+ * uses. What still does not carry over: PromptInput's drag-drop,
+ * clipboard paste, and screen capture (web-only DOM features), and the
+ * signed-out prompt queue (the optional-auth gate in Shell already
+ * keeps signed-out users on the sign-in screen when auth is enabled).
  */
 
 // sandboxer design tokens (src/index.css), via light-dark() so one
@@ -112,6 +127,94 @@ const fileChipStyle = {
   lineHeight: '16px',
   color: tokens.foreground,
 } satisfies One.CSSProperties
+
+/**
+ * A file picked in the composer, not yet sent. Sandboxer keeps Blob
+ * objects in memory; here we keep the picker URI (a cache-file copy on
+ * native, a blob URL on web) and materialize the Blob at submit time —
+ * the retry banner can re-read it after a failed send.
+ */
+type PendingAttachment = {
+  id: string
+  filename: string
+  mediaType?: string
+  uri: string
+  size?: number
+}
+
+const attachmentChipStyle = {
+  position: 'relative',
+  display: 'flex',
+  alignItems: 'center',
+  gap: 6,
+  maxWidth: 208,
+  borderRadius: 8,
+  border: `1px solid ${tokens.border}`,
+  backgroundColor: tokens.secondary,
+  padding: '4px 8px 4px 6px',
+  fontSize: 12,
+  lineHeight: '16px',
+  color: tokens.foreground,
+} satisfies One.CSSProperties
+
+const attachmentRemoveStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  flexShrink: 0,
+  width: 16,
+  height: 16,
+  borderRadius: 999,
+  border: `1px solid ${tokens.border}`,
+  backgroundColor: tokens.background,
+  color: tokens.foreground,
+  fontSize: 10,
+  lineHeight: '12px',
+  padding: 0,
+} satisfies One.CSSProperties
+
+/** Chips for files picked in the composer (image thumbnails for images). */
+function AttachmentChips({
+  attachments,
+  onRemove,
+}: {
+  attachments: PendingAttachment[]
+  onRemove: (id: string) => void
+}) {
+  if (attachments.length === 0) return null
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+      {attachments.map((file) => (
+        <div key={file.id} style={attachmentChipStyle}>
+          {file.mediaType?.startsWith('image/') ? (
+            <img
+              src={file.uri}
+              alt=""
+              style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }}
+            />
+          ) : null}
+          <span
+            style={{
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            {file.filename}
+          </span>
+          <button
+            type="button"
+            aria-label={`Remove ${file.filename}`}
+            style={attachmentRemoveStyle}
+            onClick={() => onRemove(file.id)}
+          >
+            ×
+          </button>
+        </div>
+      ))}
+    </div>
+  )
+}
 
 function MessageRow({ message }: { message: UIMessage }) {
   const isUser = message.role === 'user'
@@ -289,9 +392,9 @@ export function Chat({ threadId }: { threadId?: string }) {
   const isBusy = isStreaming || isAwaitingReply
   const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
   const showWorkDivider = isBusy && lastUserMessage !== undefined
-  // The in-flight assistant response. Not necessarily trailing: a steering
-  // message sent mid-generation lands after it in the list while its text
-  // keeps streaming into this same message.
+  // The in-flight assistant response. Not necessarily trailing: a message
+  // sent mid-generation lands after it in the list while its text keeps
+  // streaming into this same message.
   const streamingAssistant = [...messages]
     .reverse()
     .find((message) => message.role === 'assistant' && message.status === 'streaming')
@@ -392,34 +495,139 @@ export function Chat({ threadId }: { threadId?: string }) {
     lastUserMessage,
   ])
 
-  // A failed send keeps its text in a retry banner instead of losing it
-  // (sandboxer keeps the attachment blobs too; text-only in this slice).
-  const [failedSend, setFailedSend] = useState<{ prompt: string } | null>(null)
+  // A failed send keeps its text and attachments in a retry banner
+  // instead of losing them (sandboxer keeps the blobs; we keep the
+  // picker URIs and re-read them).
+  const [failedSend, setFailedSend] = useState<{
+    prompt: string
+    files: PendingAttachment[]
+  } | null>(null)
   const [draft, setDraft] = useState('')
+  const [attachments, setAttachments] = useState<PendingAttachment[]>([])
+  const [attachmentError, setAttachmentError] = useState<string | null>(null)
+  const [picking, setPicking] = useState(false)
+  const attachmentIdRef = useRef(0)
   const [awayFromEnd, setAwayFromEnd] = useState(false)
   const listRef = useRef<VirtualListHandle>(null)
 
+  const generateUploadUrl = useMutation(generateUploadUrlRef)
+  const registerUpload = useAction(registerUploadRef)
+
+  async function pickAttachments() {
+    if (picking) return
+    setPicking(true)
+    try {
+      const picked = await One.DocumentPicker.getDocument({
+        type: [...SUPPORTED_ATTACHMENT_TYPES],
+        multiple: true,
+      })
+      if (picked.canceled) return
+      const unsupported: string[] = []
+      const oversized: string[] = []
+      const accepted: PendingAttachment[] = []
+      for (const asset of picked.assets) {
+        if (!isSupportedAttachment(asset.mimeType, asset.name)) {
+          unsupported.push(asset.name)
+          continue
+        }
+        if (asset.size !== undefined && asset.size > MAX_ATTACHMENT_SIZE_BYTES) {
+          oversized.push(asset.name)
+          continue
+        }
+        attachmentIdRef.current += 1
+        accepted.push({
+          id: `att-${attachmentIdRef.current}`,
+          filename: asset.name,
+          mediaType: asset.mimeType,
+          uri: asset.uri,
+          size: asset.size,
+        })
+      }
+      if (unsupported.length > 0) {
+        setAttachmentError(
+          `${UNSUPPORTED_ATTACHMENT_MESSAGE} Removed: ${unsupported.join(', ')}.`,
+        )
+      } else if (oversized.length > 0) {
+        setAttachmentError(
+          `Files must be 20MB or smaller. Removed: ${oversized.join(', ')}.`,
+        )
+      }
+      const room = Math.max(0, MAX_ATTACHMENTS - attachments.length)
+      if (accepted.length > room && unsupported.length === 0 && oversized.length === 0) {
+        setAttachmentError(`You can attach up to ${MAX_ATTACHMENTS} files.`)
+      }
+      setAttachments([...attachments, ...accepted.slice(0, room)])
+    } catch (err) {
+      setAttachmentError(
+        err instanceof Error ? err.message : 'Could not open the file picker.',
+      )
+    } finally {
+      setPicking(false)
+    }
+  }
+
   const deliver = useCallback(
-    async (prompt: string) => {
+    async (prompt: string, files: PendingAttachment[]) => {
+      // Upload attachments via the agent component's file storage
+      // first (POST bytes to a storage URL, then registerUpload
+      // stores the blob with the component), then send the component
+      // fileIds with the message — the backend resolves them to AI
+      // SDK file parts. While a generation is running the backend
+      // saves this message for a follow-up generation.
+      const uploaded: { fileId: string }[] = []
+      for (const file of files) {
+        // Backstop (pickAttachments already filters): never upload an
+        // unsupported type and fail the generation downstream.
+        if (!isSupportedAttachment(file.mediaType, file.filename)) {
+          throw new Error(UNSUPPORTED_ATTACHMENT_MESSAGE);
+        }
+        // Materialize the blob from the picker URI — works for native
+        // cache files and web blob URLs alike (see .one/docs/native/document-picker.md).
+        const blob = await (await fetch(file.uri)).blob()
+        if (blob.size > MAX_ATTACHMENT_SIZE_BYTES) {
+          throw new Error('Files must be 20MB or smaller.')
+        }
+        const uploadUrl = await generateUploadUrl({})
+        const response = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': file.mediaType || blob.type || 'application/octet-stream',
+          },
+          body: blob,
+        })
+        if (!response.ok) {
+          throw new Error(`Upload failed (${response.status})`)
+        }
+        const { storageId } = (await response.json()) as { storageId: string }
+        const { fileId } = await registerUpload({
+          storageId,
+          filename: file.filename,
+        })
+        uploaded.push({ fileId })
+      }
+      const filesArg = uploaded.length > 0 ? { files: uploaded } : {}
       if (threadId) {
-        await sendMessage({ threadId, prompt })
+        await sendMessage({ threadId, prompt, ...filesArg })
       } else {
-        const result = await sendMessage({ prompt })
+        const result = await sendMessage({ prompt, ...filesArg })
         await router.push(`/threads/${result.threadId}`)
       }
     },
-    [threadId, sendMessage, router],
+    [threadId, sendMessage, router, generateUploadUrl, registerUpload],
   )
 
   async function handleSubmit() {
     const prompt = draft.trim()
-    if (!prompt) return
+    const files = attachments
+    if (!prompt && files.length === 0) return
     setDraft('')
+    setAttachments([])
     setFailedSend(null)
+    setAttachmentError(null)
     try {
-      await deliver(prompt)
+      await deliver(prompt, files)
     } catch {
-      setFailedSend({ prompt })
+      setFailedSend({ prompt, files })
     }
   }
 
@@ -428,7 +636,7 @@ export function Chat({ threadId }: { threadId?: string }) {
     const send = failedSend
     setFailedSend(null)
     try {
-      await deliver(send.prompt)
+      await deliver(send.prompt, send.files)
     } catch {
       setFailedSend(send)
     }
@@ -601,7 +809,16 @@ export function Chat({ threadId }: { threadId?: string }) {
           <div role="alert" style={bannerStyle}>
             <span style={{ minWidth: 0 }}>
               Message failed to send:{' '}
-              <span style={{ color: tokens.foreground }}>{failedSend.prompt}</span>
+              <span style={{ color: tokens.foreground }}>
+                {failedSend.prompt || '(attachments)'}
+              </span>
+              {failedSend.files.length > 0 ? (
+                <span>
+                  {' '}
+                  + {failedSend.files.length} attachment
+                  {failedSend.files.length === 1 ? '' : 's'}
+                </span>
+              ) : null}
             </span>
             <button
               type="button"
@@ -612,7 +829,25 @@ export function Chat({ threadId }: { threadId?: string }) {
             </button>
           </div>
         ) : null}
+        {attachmentError ? (
+          <div role="alert" style={bannerStyle}>
+            <span style={{ minWidth: 0 }}>{attachmentError}</span>
+            <button
+              type="button"
+              style={smallButtonStyle}
+              onClick={() => setAttachmentError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
         <div style={composerBoxStyle}>
+          <AttachmentChips
+            attachments={attachments}
+            onRemove={(id) =>
+              setAttachments((current) => current.filter((file) => file.id !== id))
+            }
+          />
           <UI.TextArea
             value={draft}
             onValueChange={(next) => setDraft(next)}
@@ -645,9 +880,21 @@ export function Chat({ threadId }: { threadId?: string }) {
             style={{
               display: 'flex',
               alignItems: 'center',
-              justifyContent: 'flex-end',
+              justifyContent: 'space-between',
             }}
           >
+            <button
+              type="button"
+              aria-label="Attach files"
+              style={{
+                ...smallButtonStyle,
+                opacity: picking ? 0.5 : 1,
+              }}
+              disabled={picking}
+              onClick={() => void pickAttachments()}
+            >
+              Attach
+            </button>
             {isBusy ? (
               <button
                 type="button"
@@ -663,9 +910,9 @@ export function Chat({ threadId }: { threadId?: string }) {
                 aria-label="Send"
                 style={{
                   ...sendButtonStyle,
-                  opacity: draft.trim() ? 1 : 0.35,
+                  opacity: draft.trim() || attachments.length > 0 ? 1 : 0.35,
                 }}
-                disabled={!draft.trim()}
+                disabled={!draft.trim() && attachments.length === 0}
                 onClick={() => void handleSubmit()}
               >
                 ↑

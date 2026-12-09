@@ -28,15 +28,15 @@ except, eventually, file picking (below).
 
 | sandboxer (web) | disposabl-one | Notes |
 | --- | --- | --- |
-| `src/App.tsx` (SidebarProvider shell, react-router) | `components/Shell.tsx` + `routes/_layout.tsx` (+ `.web`) | Slim header instead of sidebar; `routes/index.tsx` = new chat, `routes/threads/[threadId]+spa.tsx` = thread. `+spa` because web's default render mode is SSG. |
-| `components/chat-view.tsx` (680 lines) | `components/Chat.tsx` | Same logic: `useUIMessages(stream: true)`, optimistic send, steering-aware Stop, worked-divider freezing, failed-send retry. Attachments and the signed-out prompt queue dropped in this slice (below). |
+| `src/App.tsx` (SidebarProvider shell, react-router) | `components/Shell.tsx` + `routes/_layout.tsx` (+ `.web`) | Slim header; `routes/index.tsx` = new chat, `routes/threads/[threadId].tsx` = thread. Web render mode is `spa` (see below). |
+| `components/chat-view.tsx` (680 lines) | `components/Chat.tsx` | Same logic: `useUIMessages(stream: true)`, optimistic send, streaming-aware Stop, worked-divider freezing, failed-send retry (text + attachments). The signed-out prompt queue is not ported (below). |
 | `ai-elements/conversation.tsx` (`use-stick-to-bottom`) | `one/ui` `VirtualList` with `followEnd` | Built for chat timelines; jump-to-latest button kept via `onScroll` `followingEnd` + `scrollToEnd`. |
 | `ai-elements/message.tsx` (`Streamdown` + cjk/code/math/mermaid) | `Markdown` from `one/markdown` + `Chat.css` | Native streaming markdown with built-in code highlighting. Not covered: Mermaid/KaTeX (follow-up: `renderBlock` server-rendered blocks). |
-| `ai-elements/prompt-input.tsx` (1463 lines: hidden file input, `FileReader`, drag-drop, paste, screen capture, `URL.createObjectURL`) | `one/ui` `TextArea` + Send/Stop buttons | Enter sends, Shift+Enter newline, composer stays enabled while streaming (steering). |
+| `ai-elements/prompt-input.tsx` (1463 lines: hidden file input, `FileReader`, drag-drop, paste, screen capture, `URL.createObjectURL`) | `one/ui` `TextArea` + Send/Stop buttons + `One.DocumentPicker` | Enter sends, Shift+Enter newline, composer stays enabled while streaming; messages sent mid-generation queue for a follow-up generation. Drag-drop/paste/screen-capture are web-only DOM features and stay behind. |
 | `components/disposabl-loader.tsx` (SVG arc spinner) | `components/WorkDivider.tsx` (`one/ui` `Spinner`) | SVG replaced by the native/web Spinner; divider logic unchanged. |
-| `components/ui/sidebar.tsx` + `app-sidebar.tsx` (Radix, `document.cookie`, `matchMedia`) | **Deferred** | Correct One shape is a `one/ui` `Sheet` (bottom sheet on phones, card on wide screens) listing threads via `listThreadsRef` in `lib/chat.ts`. |
-| `components/login-dialog.tsx`, `sign-in-form.tsx` | Existing `AuthScreen` + `AuthGate` in `Shell.tsx` | Sandboxer queues a signed-out prompt behind login; here the optional-auth gate already keeps signed-out users on the sign-in screen. |
-| `lib/attachments.ts` | **Deferred** | Validation rules port as-is; picking/upload needs a spike on One's `ImagePicker`/`DocumentPicker` result shapes and native `fetch` upload of blobs (`files.generateUploadUrl` + `registerUpload` already exist backend-side). DOM paste/drag-drop stay web-only (`*.web.tsx`). |
+| `components/ui/sidebar.tsx` + `app-sidebar.tsx` (Radix, `document.cookie`, `matchMedia`) | `components/ThreadSheet.tsx` (`one/ui` `Sheet`) | "Chats" button in the header opens a native bottom sheet (accessible DOM on web) listing threads via `listThreadsRef`, newest first, with New chat and load-more. |
+| `components/login-dialog.tsx`, `sign-in-form.tsx` | Existing `AuthScreen` + `AuthGate` in `Shell.tsx` | Sandboxer queues a signed-out prompt behind login; here the auth gate keeps signed-out users on the sign-in screen (auth is enabled — see below). |
+| `lib/attachments.ts` | `apps/app/lib/attachments.ts` (verbatim port) | Same allowlist/limits as sandboxer and the backend. Picker: `One.DocumentPicker` with the supported types, multiple picks; results are readable URIs on every platform, materialized with `fetch(uri).blob()` at submit and uploaded via `files.generateUploadUrl` + `registerUpload`, then sent as `files: [{ fileId }]` (backend `sendMessage` resolves them back to AI SDK parts). |
 | `index.css` (Tailwind v4 + shadcn oklch tokens) | Inline `One.CSSProperties` with sandboxer's oklch values via `light-dark()` | Tailwind v4 does run on One native (`guides-css.md`), but the house style here is inline styles (see `AuthScreen`), and Radix/lucide/Streamdown would still be web-only with classes kept. Revisit if a future screen wants utility classes wholesale. |
 | `convex` client + `@convex-dev/agent/react` hooks | Unchanged | `useUIMessages`/`optimisticallySendMessage` are plain React + Convex queries — no DOM. Frontend refs are hand-built (`lib/chat.ts`) because importing the backend's generated API breaks native bundling. |
 
@@ -44,44 +44,70 @@ except, eventually, file picking (below).
 
 - `components/Chat.tsx` — the chat screen (message list, work
   dividers, timestamps, file-part rendering for older threads,
-  composer, failed-send retry, load-earlier, jump-to-latest).
+  composer with attachments, failed-send retry, load-earlier,
+  jump-to-latest).
+- `components/ThreadSheet.tsx` — Chats button + `one/ui` Sheet with
+  the thread list.
 - `components/Shell.tsx` — replaces the `Home` demo screen: Convex
-  client + optional-auth gate + slim header (title, OTA update button,
+  client + auth gate + slim header (Chats, title, OTA update button,
   signed-in controls) framing every route.
-- `lib/chat.ts` — hand-built refs for `threads/index:*` (listMessages
-  typed so `stream: true` type-checks against the hook).
+- `lib/chat.ts` — hand-built refs for `threads/index:*` and
+  `files:*` (listMessages typed so `stream: true` type-checks against
+  the hook).
+- `lib/attachments.ts` — sandboxer's validation rules, verbatim.
 - Routes: `/` (new chat; first send creates the thread and navigates
-  to it) and `/threads/[threadId]` (deep-linkable, SPA on web).
-- Tests: composer/empty-state presence + divider formatting
-  (`tests/chat.one.test.ts`, replacing the counter/ping demo tests).
+  to it) and `/threads/[threadId]`.
+- Tests: composer/empty-state presence, attachment validation,
+  divider formatting (`tests/chat.one.test.ts`, replacing the
+  counter/ping demo tests).
+
+## Web render mode: SPA
+
+`one.config.ts` sets `web.defaultRenderMode: 'spa'`. The chat is fully
+client-rendered (Convex over WebSocket, no loader data), so SSG bought
+nothing and forced per-route exceptions for dynamic pages. Convex
+static hosting falls back to `index.html` for extension-less paths by
+default, so deep links (`/threads/:id`) and refreshes work on the
+hosted web build with no server. Native targets never used the web
+render mode.
+
+## Auth is enabled
+
+As of this change, authentication is on everywhere the app runs:
+production and dev deployments have `DISPOSABL_AUTHENTICATION=true`
+(plus JWT keys and SITE_URL), the GitHub repo variable
+`DISPOSABL_AUTHENTICATION=true` makes every CI build ship the
+sign-in flow, and the deploy workflow now mirrors the switch onto
+each PR preview deployment (fresh JWT keys per deploy — preview
+sessions reset on every push). See `docs/authentication.md`.
+Signed-out behaviour is therefore sandboxer's *other* mode by design:
+the `AuthGate` keeps signed-out users on the sign-in screen instead
+of sandboxer's try-then-login composer with a queued prompt. The
+switch still exists (tests run against the no-auth app), it is just
+set to true in every real deployment.
 
 ## Known gaps / decisions still open
 
-1. **Attachments** — picker + upload spike described above; until
-   then the composer is text-only (receiving/displaying file parts in
-   history already works).
-2. **Thread sidebar** — `Sheet` + `listThreads` (`lib/chat.ts` already
-   carries the refs); also gives thread titles via `getThread`.
-3. **Signed-out behaviour** — with auth *enabled*, `AuthGate` blocks
-   signed-out users entirely (unlike sandboxer's try-then-login
-   composer). With auth *disabled* (the current default), the backend
-   thread functions require an identity, so sending fails into the
-   retry banner. Chat therefore needs `DISPOSABL_AUTHENTICATION=true`
-   on the deployment (see `docs/authentication.md`) to be usable.
-4. **Mermaid/KaTeX** in assistant replies — `one/markdown` covers
+1. **Web-only composer extras** — drag-drop, clipboard paste, and
+   screen capture from sandboxer's PromptInput are DOM features; on
+   native the picker button is the attach path. Camera capture could
+   be added via `One.ImagePicker.launchCamera` (config already allows
+   it) if wanted.
+2. **Mermaid/KaTeX** in assistant replies — `one/markdown` covers
    CommonMark + fenced-code highlighting; diagrams/math would need
    `renderBlock` server rendering.
-5. **Test bundler quirk** — `*.one.test.ts` files are bundled without
+3. **Test bundler quirk** — `*.one.test.ts` files are bundled without
    One's app bundler, so importing a component that pulls `one/ui`
    (JSX) from a test fails with "Could not resolve one/ui". Keep test
-   imports to `one/test` and pure `lib/` helpers (`lib/formatElapsed.ts`
-   exists for this reason); screen assertions go through `open('/')`.
+   imports to `one/test` and pure `lib/` helpers (`lib/formatElapsed.ts`,
+   `lib/attachments.ts` exist for this reason); screen assertions go
+   through `open('/')`.
 
 ## Verification
 
 ```
-cd apps/app
-one check   # 0 errors, 0 warnings (all platforms)
-one test    # 3 pass
-one verify  # build + audits pass: / and /threads/sample, light/dark, 390px/1024px, 0 unnamed controls, 0 overflows
+cd apps/app && one check          # 0 errors, 0 warnings (all platforms)
+cd apps/app && one test           # 4 pass
+cd apps/app && one verify         # build + audits pass: / and /threads/sample, light/dark, 390px/1024px, 0 unnamed controls, 0 overflows
+cd packages/backend && bun run lint   # typecheck + eslint pass
 ```

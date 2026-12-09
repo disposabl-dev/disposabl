@@ -52,8 +52,13 @@ surfaces), so nothing half-creates an account.
    ```
 
    Never commit the key files. The dev deployment (`descriptive-swan-189`)
-   already has `JWT_PRIVATE_KEY`, `JWT_PUBLIC_KEY` and `SITE_URL` set; only
-   step 3's switch is missing, by design.
+   and the production deployment both have `JWT_PRIVATE_KEY`,
+   `JWT_PUBLIC_KEY`, `SITE_URL` and `DISPOSABL_AUTHENTICATION=true` set
+   (auth is enabled on every real deployment; the GitHub repo variable
+   mirrors it into CI builds). PR preview deployments start with no env
+   vars at all, so the deploy workflow sets the switch plus fresh JWT
+   keys and SITE_URL on the preview deployment after each deploy
+   (preview sessions reset on every push).
 
 3. **Flip the app-side switch**: set the GitHub repo variable
    `DISPOSABL_AUTHENTICATION` to `true` (CI then builds every platform with

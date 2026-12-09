@@ -8,6 +8,7 @@ import { useAppUpdates } from '../hooks/useAppUpdates'
 import { authenticationEnabled, convexAuthApi, viewerRef } from '../lib/auth'
 import { tokenStorage } from '../lib/authStorage'
 import AuthScreen from './AuthScreen'
+import { ThreadSheet } from './ThreadSheet'
 
 // Sandboxer tokens (vivek-yast/sandboxer src/index.css): white canvas in
 // light, forced black in dark — same look Home had, now as the app frame
@@ -144,6 +145,7 @@ function AppFrame({
   return (
     <>
       <header style={headerStyle}>
+        <ThreadSheet />
         <Link href="/" style={titleLinkStyle}>
           Disposabl
         </Link>
@@ -198,8 +200,8 @@ function AuthGate({ children }: { children: ReactNode }) {
  * routes/_layout.web.tsx): creates the Convex client once, mounts the
  * optional-auth gate when the deployment has opted in, and frames the
  * routed screen under a slim header. This is what sandboxer's App.tsx
- * does with its web-only SidebarProvider shell — minus the sidebar,
- * which becomes a one/ui Sheet/drawer in a follow-up (docs/chat-frontend.md).
+ * does with its web-only SidebarProvider shell; the thread list rides
+ * along as a one/ui Sheet (see ThreadSheet).
  */
 export default function Shell({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<ConvexReactClient>()
