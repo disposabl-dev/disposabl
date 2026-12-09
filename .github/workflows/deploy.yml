@@ -296,6 +296,11 @@ jobs:
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
+          # The macOS builder re-checks the iOS build's bundle-cache sources
+          # and aborts reading hundreds of members that don't exist in its
+          # type environment. Drop the iOS bundle-cache so macOS generates
+          # its own; the iOS .app was already packaged and uploaded above.
+          rm -rf build-ios/ios/bundle-cache
           one build --target macos --outdir ./build-macos
 
       - name: Upload macOS app to AppDrop
