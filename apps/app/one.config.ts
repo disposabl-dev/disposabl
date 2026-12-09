@@ -11,6 +11,7 @@ export default {
     },
   },
   native: {
+    reactNative: false,
     app: {
       splash: {
         source: './public/splash.png',
@@ -20,9 +21,12 @@ export default {
       imagePicker: {
         camera: 'Take profile photos.',
       },
-      android: {
-        applicationId: 'dev.disposabl.one',
+      updates: {
+        url: 'https://patient-giraffe-483.convex.site/api/ota',
+        runtimeVersion: '1.0',
       },
+      ios: { bundleId: 'dev.disposabl.one' },
+      android: { applicationId: 'dev.disposabl.one' },
     },
   },
 } satisfies OneProjectOptions
