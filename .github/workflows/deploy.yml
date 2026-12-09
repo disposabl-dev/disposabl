@@ -77,9 +77,13 @@ jobs:
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # One 3.2.3's iOS runtime requires Xcode 27.2+; the xcode-27 image
+      # defaults to 27.1 but also installs 27.2.
       - name: Build iOS Simulator app
         working-directory: apps/app
-        run: one build --target ios-simulator --outdir ./build-ios-sim
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          one build --target ios-simulator --outdir ./build-ios-sim
 
       - name: Archive app
         working-directory: apps/app
