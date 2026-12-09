@@ -1,14 +1,26 @@
-// Placeholder app library (S1 skeleton; S5 fills contents).
+// Apps library route (S5). Renders inside WorkspaceFrame
+// (routes/apps/_layout.tsx).
+//
+// Backend wiring (one line when the Convex provider exists):
+//   const rows = useQuery(listAppsRef, { paginationOpts: { cursor: null, numItems: 100 } })
+//   <AppsList apps={dedupeApps(rows?.page ?? [])}
+//             drafts={useQuery(listDraftThreadsRef, {}) ?? []}
+//             status={rows ? 'ready' : 'loading'} ... />
+// Until then: local stub state (empty, ready) — no useQuery calls.
 
-import { CONTENT_WIDTHS } from '../../lib/tokens'
-import { PlaceholderScreen } from '../../components/PlaceholderScreen'
+import { useRouter } from 'one'
+import { AppsList } from '../../components/apps/AppsList'
 
 export default function AppsIndex() {
+  const router = useRouter()
   return (
-    <PlaceholderScreen
-      title="Apps"
-      body="Your apps will be available here."
-      maxWidth={CONTENT_WIDTHS.library}
+    <AppsList
+      apps={[]}
+      drafts={[]}
+      status="ready"
+      onOpenApp={(slug) => void router.push(`/apps/${slug}`)}
+      onOpenDraft={(id) => void router.push(`/chat/${id}`)}
+      onCreateApp={() => void router.push('/chat')}
     />
   )
 }
