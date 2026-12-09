@@ -152,7 +152,8 @@ jobs:
         working-directory: apps/app
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
-          export PATH="$JAVA_HOME/bin:$PATH"
+          export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
+          which sdkmanager
           one build --target android --outdir ./build-android
 
       - name: Upload APK to AppDrop
