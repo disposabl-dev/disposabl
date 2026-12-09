@@ -69,8 +69,14 @@ jobs:
 
       # Builds via `one export` (the deploy script's --build-command),
       # deploys the backend, and uploads apps/app/dist/static.
+      # VITE_DISPOSABL_AUTHENTICATION mirrors the deployment's
+      # DISPOSABL_AUTHENTICATION switch (docs/authentication.md); it is only
+      # set on build steps, never on the check/test step above, so tests
+      # always run against the no-auth app.
       - name: Deploy
         working-directory: packages/backend
+        env:
+          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: bun run deploy
 
       - name: Deployment URL
@@ -127,6 +133,7 @@ jobs:
           # OTA bundles talk to the same deployment that hosts them:
           # production on main, the branch preview on PRs.
           VITE_CONVEX_URL: ${{ steps.deployment.outputs.convex_url }}
+          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -205,6 +212,7 @@ jobs:
         env:
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
+          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
@@ -285,8 +293,14 @@ jobs:
         working-directory: apps/app
         env:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
+          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
           sudo xcode-select -s /Applications/Xcode_27.2.app
+          # The macOS builder re-checks the iOS build's bundle-cache sources
+          # and aborts reading hundreds of members that don't exist in its
+          # type environment. Drop the iOS bundle-cache so macOS generates
+          # its own; the iOS .app was already packaged and uploaded above.
+          rm -rf build-ios/ios/bundle-cache
           one build --target macos --outdir ./build-macos
 
       - name: Upload macOS app to AppDrop
@@ -362,6 +376,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
+          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
