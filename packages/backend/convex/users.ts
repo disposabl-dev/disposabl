@@ -3,6 +3,7 @@ import { components } from "./_generated/api";
 import { internalMutation, query } from "./_generated/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ai } from "./ai";
+import { authenticationEnabled } from "./authSettings";
 
 // Creates a `users` row for a new account and returns its id. Convex Auth
 // calls this when someone signs up.
@@ -24,6 +25,7 @@ export const viewer = query({
   args: {},
   returns: v.union(v.object({ name: v.string() }), v.null()),
   handler: async (ctx) => {
+    if (!authenticationEnabled()) return null;
     const userId = await getAuthUserId(ctx);
     if (!userId) return null;
     const username = await ctx.runQuery(

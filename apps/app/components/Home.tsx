@@ -1,8 +1,13 @@
 import './Home.css'
 import { useEffect, useState } from 'react'
+import type { ReactNode } from 'react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
-import { ConvexReactClient, ConvexProvider, useConvex } from 'convex/react'
+import { ConvexReactClient, ConvexProvider, useConvex, useConvexAuth, useQuery } from 'convex/react'
+import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import type { FunctionReference } from 'convex/server'
+import { authenticationEnabled, convexAuthApi, viewerRef } from '../lib/auth'
+import { tokenStorage } from '../lib/authStorage'
+import AuthScreen from './AuthScreen'
 
 const title = 'Disposabl'
 const pageStyle = {
@@ -46,6 +51,17 @@ const errorToastStyle = {
   ...toastStyle,
   color: 'light-dark(#7f1d1d, #fecaca)',
   backgroundColor: 'light-dark(rgba(220, 38, 38, 0.12), rgba(248, 113, 113, 0.18))',
+} satisfies One.CSSProperties
+
+const signedInBarStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 12,
+  marginBottom: 24,
+  fontSize: 15,
+  fontWeight: 600,
+  lineHeight: '20px',
 } satisfies One.CSSProperties
 
 // CI injects VITE_CONVEX_URL per deployment (production on main, branch
@@ -104,7 +120,77 @@ function PingButton() {
   )
 }
 
-function Ping() {
+/** Username + sign-out row shown above the app when auth is enabled. */
+function SignedInBar() {
+  const viewer = useQuery(viewerRef, {})
+  const { signOut } = useAuthActions()
+  const [signingOut, setSigningOut] = useState(false)
+
+  return (
+    <div style={signedInBarStyle}>
+      <span>{viewer ? `Signed in as ${viewer.name}` : 'Signed in'}</span>
+      <button
+        type="button"
+        style={buttonStyle}
+        disabled={signingOut}
+        onClick={() => {
+          setSigningOut(true)
+          void signOut().catch(() => setSigningOut(false))
+        }}
+      >
+        {signingOut ? 'Signing out…' : 'Sign out'}
+      </button>
+    </div>
+  )
+}
+
+/**
+ * Gate for the signed-in app. While the stored session is being restored
+ * (refresh-token exchange) this shows a holding state instead of flashing
+ * either the sign-in screen or protected content; signed-out users get the
+ * sign-in screen and never see the app children.
+ */
+function AuthGate({ children }: { children: ReactNode }) {
+  const { isLoading, isAuthenticated } = useConvexAuth()
+  if (isLoading) {
+    return (
+      <div role="status" aria-live="polite" style={toastStyle}>
+        Loading…
+      </div>
+    )
+  }
+  if (!isAuthenticated) {
+    return <AuthScreen />
+  }
+  return <>{children}</>
+}
+
+function HomeContent() {
+  const [count, setCount] = useState(0)
+  const { available, updating, applyUpdate } = useAppUpdates()
+
+  return (
+    <>
+      <h1 style={{ margin: '0 0 16px', fontSize: 34, lineHeight: '41px' }}>{title}</h1>
+      <button type="button" style={buttonStyle} onClick={() => setCount((current) => current + 1)}>
+        Count {count}
+      </button>
+      <PingButton />
+      {available ? (
+        <button
+          type="button"
+          style={{ ...buttonStyle, marginTop: 12 }}
+          disabled={updating}
+          onClick={() => void applyUpdate()}
+        >
+          {updating ? 'Updating…' : 'Update available — tap to restart'}
+        </button>
+      ) : null}
+    </>
+  )
+}
+
+export default function Home() {
   const [client, setClient] = useState<ConvexReactClient>()
   const [error, setError] = useState('')
 
@@ -122,46 +208,45 @@ function Ping() {
 
   if (error) {
     return (
-      <div role="status" aria-live="polite" style={errorToastStyle}>
-        Convex unavailable: {error}
-      </div>
+      <main style={pageStyle}>
+        <div role="status" aria-live="polite" style={errorToastStyle}>
+          Convex unavailable: {error}
+        </div>
+      </main>
     )
   }
   if (!client) {
     return (
-      <button type="button" style={{ ...buttonStyle, marginTop: 12 }} disabled>
-        Ping
-      </button>
+      <main style={pageStyle}>
+        <button type="button" style={{ ...buttonStyle, marginTop: 12 }} disabled>
+          Ping
+        </button>
+      </main>
+    )
+  }
+  if (!authenticationEnabled) {
+    // Default mode: identical to before optional auth existed.
+    return (
+      <main style={pageStyle}>
+        <ConvexProvider client={client}>
+          <HomeContent />
+        </ConvexProvider>
+      </main>
     )
   }
   return (
-    <ConvexProvider client={client}>
-      <PingButton />
-    </ConvexProvider>
-  )
-}
-
-export default function Home() {
-  const [count, setCount] = useState(0)
-  const { available, updating, applyUpdate } = useAppUpdates()
-
-  return (
     <main style={pageStyle}>
-      <h1 style={{ margin: '0 0 16px', fontSize: 34, lineHeight: '41px' }}>{title}</h1>
-      <button type="button" style={buttonStyle} onClick={() => setCount((current) => current + 1)}>
-        Count {count}
-      </button>
-      <Ping />
-      {available ? (
-        <button
-          type="button"
-          style={{ ...buttonStyle, marginTop: 12 }}
-          disabled={updating}
-          onClick={() => void applyUpdate()}
-        >
-          {updating ? 'Updating…' : 'Update available — tap to restart'}
-        </button>
-      ) : null}
+      <ConvexAuthProvider
+        client={client}
+        api={convexAuthApi}
+        storage={tokenStorage}
+        ambientSignIns={[]}
+      >
+        <AuthGate>
+          <SignedInBar />
+          <HomeContent />
+        </AuthGate>
+      </ConvexAuthProvider>
     </main>
   )
 }
