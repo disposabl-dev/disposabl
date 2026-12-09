@@ -69,14 +69,13 @@ jobs:
           echo "site_url=$url" >> "$GITHUB_OUTPUT"
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
 
-  # On pull requests, after the web preview is deployed above, build the
-  # iOS device app, package it as an unsigned IPA, and upload it to
+  # After the web deploy above (preview on PRs, production on main),
+  # build the iOS device app, package it as an unsigned IPA, and upload it to
   # AppDrop (https://appdrop.app): anyone opening the link signs the app
   # with their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
   ios:
     name: Build iOS app and upload to AppDrop
     needs: deploy
-    if: github.event_name == 'pull_request'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
@@ -103,7 +102,8 @@ jobs:
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
       # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # PR channel: preview-deployment OTA URL + runtimeVersion pr-<num>,
+      # Channel: PR builds use the preview OTA URL + runtimeVersion pr-<num>;
+      # main builds keep the committed prod URL + 1.0.
       # rewritten into one.config.ts for this build only. bun install first
       # so react resolves from the project (module-contract generation
       # rejects the bun-cache copy).
@@ -120,7 +120,8 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
+          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one build --target ios --outdir ./build-ios
@@ -152,13 +153,12 @@ jobs:
           test -n "$url"
           printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # On pull requests, after the web preview is deployed above, build the
-  # Android app and upload the APK to AppDrop (debug-signed by One when no
+  # After the web deploy above (preview on PRs, production on main),
+  # build the Android app and upload the APK to AppDrop (debug-signed by One when no
   # signing key is given; Android recipients download it directly).
   android:
     name: Build Android app and upload to AppDrop
     needs: deploy
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -217,7 +217,8 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
+          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
@@ -241,12 +242,11 @@ jobs:
           test -n "$url"
           printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # On pull requests, after the web preview is deployed above, build the
-  # macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
+  # After the web deploy above (preview on PRs, production on main),
+  # build the macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
   macos:
     name: Build macOS app and upload to AppDrop
     needs: deploy
-    if: github.event_name == 'pull_request'
     runs-on: xcode-27
     timeout-minutes: 20
     steps:
@@ -311,7 +311,8 @@ jobs:
           test -n "$url"
           printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # On pull requests, after the iOS and Android builds pass, publish signed
+  # After the iOS and Android builds pass (preview on PRs, production on
+  # main), publish signed
   # JS OTA bundles for both to the preview deployment's /ota/ site (second
   # static-hosting instance, see packages/backend/convex/convex.config.ts).
   # PR installs embed this channel (runtimeVersion pr-<num> + preview
@@ -319,12 +320,11 @@ jobs:
   ota:
     name: Publish OTA updates
     needs: [ios, android]
-    if: github.event_name == 'pull_request'
     runs-on: xcode-27
     timeout-minutes: 20
     env:
-      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
-      CONVEX_PREVIEW_NAME: ${{ github.head_ref }}
+      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+      CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -360,7 +360,7 @@ jobs:
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          rv="pr-$PR_NUMBER"
+          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
           contract=$(find ../contract-dir -name one-module-update-contract.json | head -1)
           test -n "$contract"
           sudo xcode-select -s /Applications/Xcode_27.2.app
