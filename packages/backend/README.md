@@ -25,8 +25,8 @@ bun run deploy
 #     --build-command "cd ../../apps/app && one export"
 ```
 
-In CI, `one export` runs as its own step and the deploy appends
-`-- --skip-build`.
+CI runs `one check`/`one test`, then `bun run deploy` (which runs
+`one export` via `--build-command`).
 
 Upstream static-hosting 0.2.2 always uses `convex run --prod`, which
 cannot authorize preview deployments claimed with a project preview
