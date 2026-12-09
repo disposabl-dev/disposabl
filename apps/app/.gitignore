@@ -1,6 +1,7 @@
 /.one/
 /build-android/
 /build-ios/
+/build-macos/
 /dist/
 Payload/
 *.ipa

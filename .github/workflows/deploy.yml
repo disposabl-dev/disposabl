@@ -164,3 +164,44 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  # On pull requests, after the web preview is deployed above, build the
+  # macOS app (ad-hoc signed by default) and upload the .app to AppDrop.
+  macos:
+    name: Build macOS app and upload to AppDrop
+    needs: deploy
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build macOS app
+        working-directory: apps/app
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app
+          one build --target macos --outdir ./build-macos
+
+      - name: Upload app to AppDrop
+        working-directory: apps/app
+        run: |
+          set -euo pipefail
+          out=$(bunx appdrop build-macos/macos/*.app)
+          echo "$out"
+          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
+          test -n "$url"
+          printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
