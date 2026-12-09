@@ -72,17 +72,15 @@ new drop link.
 - Binaries embed `ONE_UPDATES_PUBLIC_KEY` + `native.app.updates.url`
   (`https://<deployment>.convex.site/ota`) + `runtimeVersion` from
   `one.config.ts`. Builds without the public key have updates disabled.
-- OTA-first flow: after the web deploy, a `decide` job checks whether this
-  deployment already has an OTA channel for the build’s runtimeVersion and
-  whether the diff touches native-affecting files (config, deps, icons,
-  native sources, this workflow). iOS/Android native rebuilds run only
-  when needed (first install on a deployment, or native-affecting diff);
-  otherwise the dedicated `ota` job publishes whole-app signed bundles
-  from source to that deployment’s `/ota/` prefix (second static-hosting
-  instance in `packages/backend/convex/convex.config.ts` — no custom
-  schema) and existing installs update over the air. Channels: PR builds
-  use `pr-<number>` on their preview deployment; `main` builds use the
-  committed `1.0` on production. The app checks via
+- OTA-first flow: one `main` job (lint, check/test, web deploy) then
+  decides from the OTA channel + diff whether a native rebuild is needed
+  and publishes whole-app signed bundles from source to that deployment’s
+  `/ota/` prefix (second static-hosting instance in
+  `packages/backend/convex/convex.config.ts` — no custom schema). iOS and
+  Android native jobs run on their own optional machines only when the
+  decide step says so; macOS always builds in parallel (no OTA there).
+  Channels: PR builds use `pr-<number>` on their preview deployment;
+  `main` builds use the committed `1.0` on production. The app checks via
   `hooks/useAppUpdates.ts`.
 - Bump `runtimeVersion` in `one.config.ts` whenever native code changes.
 
