@@ -5,6 +5,13 @@
 // apps/apps/strings/en.json (landing.title + showcase.*); localization
 // skipped per port plan. Images are Exact's assets/showcase/*.jpg copied
 // to public/showcase/ and referenced by web path.
+//
+// TODO(S4 follow-up): public-string paths are not copied to dist on web
+// and likely blank on native (native only bundles asset imports). Switch
+// to `?imagedata` imports (guides-images.md: `import img from
+// '/showcase/pocket-chef.jpg?imagedata'`, then <img src={img.src}>) once
+// `sharp` is added — it is not installed today, so ?imagedata would
+// resolve with zero dimensions and an empty blur placeholder.
 
 import { useEffect, useState } from 'react'
 import * as UI from 'one/ui'
