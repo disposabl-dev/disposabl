@@ -1,22 +1,40 @@
-import type {
-  FunctionReference,
-  PaginationOptions,
-  PaginationResult,
-} from 'convex/server'
-import type { StreamArgs, SyncStreamsReturnValue } from '@convex-dev/agent'
-import type { UIMessage } from '@convex-dev/agent/react'
+// Chat data shapes + hand-built Convex refs — PURE module (no `one`
+// runtime import; type-only convex/server FunctionReference, so the test
+// bundler can import it directly).
+//
+// Refs follow the S5/S10 pattern (Symbol.for('functionName')): the
+// backend agent functions do not exist yet and no ConvexProvider is
+// mounted, so nothing here calls them — ChatView renders over local state
+// until the backend lands, then the marked wiring points in
+// components/chat/ChatView.tsx swap the stubs for these refs:
+// - sendChatRef  -> ChatSendReply (billing intercept or ok+threadId)
+// - getWorkspaceRef -> initial page + live subscription (streamed replies)
+// - loadOlderRef -> cursor pagination for "Load earlier"
 
-// Function references are built by hand (see the note in lib/auth.ts):
-// importing the backend's generated API breaks native bundling, so the
-// client references `packages/backend/convex/...` functions by name.
-// The backend half mirrors sandboxer's (vivek-yast/sandboxer convex/),
-// so these names and shapes come straight from it.
+import type { FunctionReference } from 'convex/server'
 
-function mutationRef<Args extends Record<string, unknown>, Return>(name: string) {
-  return {
-    [Symbol.for('functionName')]: name,
-  } as unknown as FunctionReference<'mutation', 'public', Args, Return>
+export type ChatRole = 'user' | 'assistant'
+
+export interface ChatMedia {
+  kind: 'image' | 'video' | 'file'
+  label: string
+  uri?: string
 }
+
+export interface ChatMessage {
+  id: string
+  role: ChatRole
+  text: string
+  createdAt: number
+  media?: ChatMedia[]
+  status?: 'sending' | 'sent' | 'working'
+}
+
+export type ChatSendReply =
+  | { ok: true; threadId?: string }
+  | { ok: false; billing?: 'prompt' | 'topup'; error?: string }
+
+// --- Hand-built Convex refs -----------------------------------------------
 
 function queryRef<Args extends Record<string, unknown>, Return>(name: string) {
   return {
@@ -30,76 +48,45 @@ function actionRef<Args extends Record<string, unknown>, Return>(name: string) {
   } as unknown as FunctionReference<'action', 'public', Args, Return>
 }
 
-/**
- * threads/index:listMessages — paginated UI messages plus live stream
- * deltas. This is the exact shape `useUIMessages(..., { stream: true })`
- * consumes; the hook is plain React + Convex queries, so unlike the DOM
- * widgets around it in sandboxer it runs unchanged on native.
- */
-// Typed to match the backend return validator (vStreamUIMessagesReturnValue):
-// `streams` is required, which is what lets useUIMessages accept stream: true.
-export const listMessagesRef = {
-  [Symbol.for('functionName')]: 'threads/index:listMessages',
-} as unknown as FunctionReference<
-  'query',
-  'public',
-  { threadId: string; paginationOpts: PaginationOptions; streamArgs?: StreamArgs },
-  PaginationResult<UIMessage> & { streams: SyncStreamsReturnValue }
->
-
-export type SendMessageResult = {
-  threadId: string
-  messageId: string
-  order: number
+/** Loose page shape returned by agent/index:getWorkspace (normalized at wiring). */
+export interface WorkspacePage {
+  messages?: ChatMessage[]
+  threadId?: string
+  nextCursor?: string | null
+  isDone?: boolean
 }
 
-/** threads/index:sendMessage — creates the thread on first send (no threadId). */
-export const sendMessageRef = mutationRef<
-  {
-    threadId?: string
-    prompt: string
-    files?: { fileId: string }[]
-  },
-  SendMessageResult
->('threads/index:sendMessage')
+/** agent/index:getWorkspace — thread/app workspace page + live updates. */
+export const getWorkspaceRef = queryRef<
+  { slug?: string; threadId?: string; cursor?: string | null },
+  WorkspacePage
+>('agent/index:getWorkspace')
 
-/** files:generateUploadUrl — signed URL for POSTing attachment bytes. */
-export const generateUploadUrlRef = mutationRef<Record<string, never>, string>(
-  'files:generateUploadUrl',
-)
+/** Load-earlier pagination is the same getWorkspace query with a cursor. */
+export const loadOlderRef = getWorkspaceRef
 
-/** files:registerUpload — validates the uploaded blob and stores it with the agent component. */
-export const registerUploadRef = actionRef<
-  { storageId: string; filename: string },
-  { fileId: string; url: string; mediaType: string }
->('files:registerUpload')
+/** agent/index:sendMessage — sends a prompt; billing kinds drive the onboarding intercept. */
+export const sendChatRef = actionRef<
+  { slug?: string; threadId?: string; prompt: string; uploadIds?: string[] },
+  ChatSendReply
+>('agent/index:sendMessage')
 
-/** threads/index:stopMessage — abort the stream for the user message at `order`. */
-export const stopMessageRef = mutationRef<{ threadId: string; order: number }, boolean>(
-  'threads/index:stopMessage',
-)
+// --- Pure helpers -----------------------------------------------------------
 
-/** One thread row as returned by the agent component (threads table). */
-export type ThreadSummary = {
-  _id: string
-  _creationTime: number
-  title?: string
-  status: 'active' | 'archived'
-  summary?: string
-  userId?: string
+/** Exact composer maxlength. */
+export const MAX_DRAFT_CHARS = 32000
+
+/** '9:41 AM' style clock time; '' for non-finite/invalid timestamps. */
+export function formatClockTime(ts: number): string {
+  if (!Number.isFinite(ts)) return ''
+  const date = new Date(ts)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
-/** threads/index:listThreads — the signed-in user's threads, newest first. */
-export const listThreadsRef = queryRef<
-  { paginationOpts: { numItems: number; cursor: string | null } },
-  {
-    page: ThreadSummary[]
-    isDone: boolean
-    continueCursor: string
-  }
->('threads/index:listThreads')
-
-/** threads/index:getThread — one thread (owner only). */
-export const getThreadRef = queryRef<{ threadId: string }, ThreadSummary>(
-  'threads/index:getThread',
-)
+/** Sendable = not busy, non-blank after trim, within the Exact maxlength. */
+export function isSendable(draft: string, busy: boolean): boolean {
+  if (busy) return false
+  if (draft.trim() === '') return false
+  return draft.length <= MAX_DRAFT_CHARS
+}
