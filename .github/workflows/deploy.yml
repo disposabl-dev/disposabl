@@ -39,16 +39,19 @@ jobs:
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Check and test One app
-        working-directory: apps/app
-        run: one check && one test
-
-      # bun install's postinstall applies the static-hosting preview patch;
-      # `bun run deploy` builds via `one export` (its --build-command),
-      # deploys the backend, and uploads apps/app/dist/static.
-      - name: Install, lint and deploy
+      # bun install's postinstall applies the static-hosting preview patch.
+      - name: Install backend dependencies and lint
         working-directory: packages/backend
         run: |
           bun install --frozen-lockfile
           bun run lint
-          bun run deploy
+
+      - name: Check and test One app
+        working-directory: apps/app
+        run: one check && one test
+
+      # Builds via `one export` (the deploy script's --build-command),
+      # deploys the backend, and uploads apps/app/dist/static.
+      - name: Deploy
+        working-directory: packages/backend
+        run: bun run deploy
