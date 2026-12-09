@@ -73,15 +73,20 @@ new drop link.
   (`https://<deployment>.convex.site/ota`) + `runtimeVersion` from
   `one.config.ts`. Builds without the public key have updates disabled.
 - OTA-first flow: one `main` job (lint, check/test, web deploy) then
-  decides from the OTA channel + diff whether a native rebuild is needed
-  and publishes whole-app signed bundles from source to that deployment’s
-  `/ota/` prefix (second static-hosting instance in
+  decides from the OTA channel + incremental diff whether a native
+  rebuild is needed and publishes whole-app signed bundles from source to
+  that deployment's `/ota/` prefix (second static-hosting instance in
   `packages/backend/convex/convex.config.ts` — no custom schema). iOS and
   Android native jobs run on their own optional machines only when the
   decide step says so; macOS always builds in parallel (no OTA there).
-  Channels: PR builds use `pr-<number>` on their preview deployment;
-  `main` builds use the committed `1.0` on production. The app checks via
-  `hooks/useAppUpdates.ts`.
+  Channels (one main, many previews): production is the prod deployment
+  with the committed `runtimeVersion` (`1.0` — bump it in `one.config.ts`
+  on native changes); each PR previews on its own branch preview
+  deployment with derived `runtimeVersion: pr-<number>`, so any number of
+  PRs can be open, created, and updated simultaneously without colliding.
+  A PR's first run builds its iOS/Android binaries once (the channel is
+  baked into the binary); later JS-only pushes to that PR publish OTA
+  only. The app checks via `hooks/useAppUpdates.ts`.
 - Bump `runtimeVersion` in `one.config.ts` whenever native code changes.
 
 ## Google Play (when a ready account exists)

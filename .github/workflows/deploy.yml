@@ -79,12 +79,19 @@ jobs:
 
       - name: Check OTA channel and native-affecting diff
         id: decide
+        working-directory: packages/backend
         env:
           SITE_URL: ${{ steps.deployment.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
+          # Channels: main -> prod deployment + rv 1.0 (bump in
+          # one.config.ts on native changes); PR -> its branch preview
+          # deployment + rv pr-<number>. Each PR channel is isolated by
+          # deployment host AND runtimeVersion, so many PRs can preview
+          # simultaneously. A PR's first run builds native once (channel
+          # baked into the binary); later JS-only pushes are OTA-only.
           rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
           native=false; why=""
           for platform in ios android; do
@@ -107,6 +114,7 @@ jobs:
         working-directory: apps/app
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+          SITE_URL: ${{ steps.deployment.outputs.site_url }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -119,6 +127,7 @@ jobs:
           import os, pathlib
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
+          s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
           if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
             s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
@@ -170,7 +179,7 @@ jobs:
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
       # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # Channel: PR builds use the preview OTA URL + runtimeVersion pr-<num>;
+      # Channel: PR builds use the branch preview OTA URL + runtimeVersion pr-<num>;
       # main builds keep the committed prod URL + 1.0.
       # rewritten into one.config.ts for this build only. bun install first
       # so react resolves from the project (module-contract generation
@@ -204,7 +213,7 @@ jobs:
           mkdir -p Payload
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
-          if [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
             out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS" --force)
           else
             out=$(bunx appdrop app.ipa)
@@ -259,7 +268,7 @@ jobs:
       # from secrets when set (enables Play uploads and in-place updates);
       # otherwise generates an ephemeral per-run keystore (starter-kit
       # fallback — each build must be installed fresh). Builds embed the
-      # OTA public key and the PR channel (preview OTA URL + pr-<num>
+      # OTA public key and the PR channel (preview OTA URL + preview
       # runtimeVersion rewritten into one.config.ts for this build only).
       - name: Build Android app (release)
         working-directory: apps/app
