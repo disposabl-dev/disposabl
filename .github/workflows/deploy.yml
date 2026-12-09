@@ -55,3 +55,40 @@ jobs:
       - name: Deploy
         working-directory: packages/backend
         run: bun run deploy
+
+  # On pull requests, after the web preview is deployed above, build the
+  # iOS Simulator app and attach it as a workflow artifact.
+  ios:
+    name: Build iOS Simulator app
+    needs: deploy
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build iOS Simulator app
+        working-directory: apps/app
+        run: one build --target ios-simulator --outdir ./build-ios-sim
+
+      - name: Archive app
+        working-directory: apps/app
+        run: ditto -c -k --keepParent build-ios-sim/ios-simulator/app.app ios-simulator.zip
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: ios-simulator-pr-${{ github.event.pull_request.number }}
+          path: apps/app/ios-simulator.zip
+          compression-level: 0
+          retention-days: 7
+          if-no-files-found: error

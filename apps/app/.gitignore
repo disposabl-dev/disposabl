@@ -1,4 +1,5 @@
 /.one/
+/build-ios-sim/
 /dist/
 /generated/
 /node_modules/
