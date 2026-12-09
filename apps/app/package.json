@@ -6,5 +6,8 @@
     "convex": "^1.51.1",
     "react": "19.3.1",
     "react-dom": "19.3.1"
+  },
+  "scripts": {
+    "postinstall": "node scripts/strip-convex-sourcemaps.mjs"
   }
 }
