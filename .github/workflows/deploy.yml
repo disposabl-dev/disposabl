@@ -233,3 +233,47 @@ jobs:
           url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
           test -n "$url"
           printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+
+  # On pull requests, after the web preview is deployed above, build the
+  # Linux app (One requires a Linux x86_64 host) and upload a zip of the
+  # output directory to AppDrop. Running it needs GTK 4 + libadwaita and a
+  # Wayland session with Vulkan on the user's machine.
+  linux:
+    name: Build Linux app and upload to AppDrop
+    needs: deploy
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Build Linux app
+        working-directory: apps/app
+        run: |
+          one build --target linux --outdir ./build-linux
+          ls -lh build-linux/linux
+
+      - name: Upload Linux zip to AppDrop
+        working-directory: apps/app
+        run: |
+          set -euo pipefail
+          zip -qr linux.zip build-linux/linux
+          out=$(bunx appdrop linux.zip)
+          echo "$out"
+          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
+          test -n "$url"
+          printf '### Linux install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
