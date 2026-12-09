@@ -3,13 +3,13 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "dev": "convex dev",
-    "predev": "convex dev --until-success && convex dashboard",
-    "deploy": "npx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
-    "logs": "convex logs",
+    "dev": "bunx convex dev",
+    "predev": "bunx convex dev --until-success && bunx convex dashboard",
+    "deploy": "bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
+    "logs": "bunx convex logs",
     "postinstall": "patch-package",
     "typecheck": "tsc -p convex",
-    "lint": "npm run typecheck && eslint . --report-unused-disable-directives --max-warnings 0"
+    "lint": "bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0"
   },
   "dependencies": {
     "@convex-dev/static-hosting": "0.2.2",

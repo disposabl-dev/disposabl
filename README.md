@@ -7,22 +7,23 @@
   `routes/index.tsx` (`components/Home.tsx`); see `apps/app/AGENTS.md` and
   `apps/app/.one/docs/`.
 - `packages/backend` — empty Convex project, scaffolded with
-  `npm create convex@latest -t bare`. The template `myFunctions` boilerplate
+  `bunx create-convex@latest -t bare`. The template `myFunctions` boilerplate
   was removed; `packages/backend/convex/ping.ts` defines a `ping` query that
   returns `"pong"`.
 
 ## Development
 
-Backend (first run configures a Convex deployment):
+Backend (bun everywhere — first run against a fresh checkout selects the
+project and writes `.env.local`, gitignored):
 
 ```sh
 cd packages/backend
-npm install
-npx convex dev
-npx convex run ping:ping
+bun install
+bunx convex dev
+bunx convex run ping:ping
 ```
 
-App (One is a standalone binary — no `package.json` / `npm install`):
+App (One is a standalone binary — no `package.json` to install):
 
 ```sh
 cd apps/app
@@ -47,7 +48,7 @@ request and on pushes to `main`, using a simple branch check:
   preview deployment named after the branch (`preview/<branch>`)
 
 Each run does `one check`, `one test`, `one export`, backend lint, then
-`npm run deploy` in `packages/backend` (Convex backend + static upload),
+`bun run deploy` in `packages/backend` (Convex backend + static upload),
 and smoke-tests `ping:ping`. The deployed site URL is in the workflow run
 summary.
 

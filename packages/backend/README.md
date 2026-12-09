@@ -3,7 +3,7 @@
 Convex backend for disposabl-one, scaffolded with the bare Convex template:
 
 ```sh
-npm create convex@latest -t bare
+bunx create-convex@latest -t bare
 ```
 
 ## Functions
@@ -19,8 +19,8 @@ component at the root of the Convex site URL, so the exported One app
 `https://<deployment>.convex.site` alongside this backend:
 
 ```sh
-npm run deploy
-# = npx @convex-dev/static-hosting deploy \
+bun run deploy
+# = bunx @convex-dev/static-hosting deploy \
 #     --dist ../../apps/app/dist/static \
 #     --build-command "cd ../../apps/app && one export"
 ```
@@ -45,14 +45,14 @@ The first run configures a Convex deployment and writes `.env.local`
 (gitignored):
 
 ```sh
-npm install
-npx convex dev
+bun install
+bunx convex dev
 ```
 
 Then call the ping function from the CLI:
 
 ```sh
-npx convex run ping:ping
+bunx convex run ping:ping
 # "pong"
 ```
 
