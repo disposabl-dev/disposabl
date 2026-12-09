@@ -1,12 +1,15 @@
 import { Head, Slot } from 'one'
+import Shell from '../components/Shell'
 
 export default function Layout() {
   return (
     <>
       <Head>
-        <title>My One app</title>
+        <title>Disposabl</title>
       </Head>
-      <Slot />
+      <Shell>
+        <Slot />
+      </Shell>
     </>
   )
 }

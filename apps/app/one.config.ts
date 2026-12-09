@@ -1,7 +1,10 @@
 import type { OneProjectOptions } from 'one'
 
 export default {
-  web: { defaultRenderMode: 'ssg' },
+  // SPA: the chat is fully client-rendered (Convex over WebSocket), and
+  // Convex static hosting falls back to index.html for extension-less
+  // paths, so deep links like /threads/:id work without a server.
+  web: { defaultRenderMode: 'spa' },
   app: {
     name: 'Disposabl',
     scheme: 'disposabl',

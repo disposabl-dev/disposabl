@@ -7,9 +7,17 @@ declare module 'one' {
   export namespace OneRouter {
     export interface __routes<T extends string = string> extends Record<string, unknown> {
       StaticRoutes: `/`
-      DynamicRoutes: never
-      DynamicRouteTemplate: never
+      DynamicRoutes: `/threads/${OneRouter.SingleRoutePart<T>}`
+      DynamicRouteTemplate: `/threads/[threadId]`
       IsTyped: true
+      RouteTypes: {
+        "/threads/[threadId]": RouteInfo<{ "threadId": string }, "/threads/[threadId]">
+      }
     }
   }
+}
+
+type RouteInfo<Params, Path extends string> = {
+  Params: Params
+  LoaderProps: import('one').LoaderProps<Params, OneRouter.LoaderSearchParams<Path>>
 }
