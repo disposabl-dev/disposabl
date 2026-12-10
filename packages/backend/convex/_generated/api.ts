@@ -17,6 +17,7 @@ import type * as apps_actions_providers from "../apps/actions/providers.js";
 import type * as apps_actions_run from "../apps/actions/run.js";
 import type * as apps_actions_starter from "../apps/actions/starter.js";
 import type * as apps_actions_state from "../apps/actions/state.js";
+import type * as apps_connections from "../apps/connections.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
@@ -53,6 +54,7 @@ const fullApi: ApiFromModules<{
   "apps/actions/run": typeof apps_actions_run;
   "apps/actions/starter": typeof apps_actions_starter;
   "apps/actions/state": typeof apps_actions_state;
+  "apps/connections": typeof apps_connections;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
   auth: typeof auth;

@@ -31,17 +31,16 @@ See Convex docs at https://docs.convex.dev/home
 
 ## App provisioning
 
-An authenticated `apps.create({ name })` reserves the app and schedules setup.
-Read `apps.get` for the provider IDs and provisioning status. If setup fails,
-`apps.retryProvisioning({ appId })` resumes the same repository and project.
+An authenticated `apps.create({ name })` requires the caller's saved GitHub App
+installation and Convex team connection. It reserves the app and schedules
+setup. Read `apps.get` for provider IDs and status. If setup fails,
+`apps.retryProvisioning({ appId })` resumes with the same connected accounts.
 
-The GitHub App must have administration, contents, workflows, and secrets access
-for the connected organization. The backend reads its ID and private key from
-`DISPOSABL_GITHUB_APP_ID` and `DISPOSABL_GITHUB_APP_PRIVATE_KEY`. Saved Convex
-team connections are opened with `CONNECTIONS_ENCRYPTION_KEY`. To provision in
-a managed default organization and team, set `DISPOSABL_GITHUB_OWNER`,
-`DISPOSABL_GITHUB_INSTALLATION_ID`, `DISPOSABL_CONVEX_TEAM_ID`, and
-`DISPOSABL_CONVEX_ACCESS_TOKEN` on the backend deployment.
+Set `DISPOSABL_GITHUB_APP_ID` and `DISPOSABL_GITHUB_APP_PRIVATE_KEY` on the
+backend deployment. The installation needs administration, contents, workflows,
+and secrets access in the connected organization. Set
+`CONNECTIONS_ENCRYPTION_KEY` to the key used to seal that deployment's Convex
+connection tokens.
 
 The generated private repository receives production and preview deploy keys
 scoped to its new Convex project. Its initial push deploys the web app on Linux.

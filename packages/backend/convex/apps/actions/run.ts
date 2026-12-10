@@ -5,25 +5,19 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { env, internalAction } from "../../_generated/server";
-import { createDeployKey, deleteProject, ensureProduction, ensureProject } from "./convexProject";
-import { deleteRepository, ensureDeploySecrets, ensureRepository, seedRepository, signGitHubApp } from "./githubRepo";
+import { requiredConvexConnection, requiredGitHubConnection } from "../connections";
+import { createDeployKey, deleteProject, ensureProduction, ensureProject, verifyTeam } from "./convexProject";
+import { deleteRepository, ensureDeploySecrets, ensureRepository, installationFor, seedRepository, signGitHubApp } from "./githubRepo";
 import { starterFiles } from "./starter";
 
-function convexCredential(connection: Doc<"connections"> | null, userId: string, expectedTeam?: number) {
-  if (!connection?.convex || expectedTeam !== undefined && connection.convex.teamId !== expectedTeam) {
-    const teamId = Number(env.DISPOSABL_CONVEX_TEAM_ID);
-    const token = env.DISPOSABL_CONVEX_ACCESS_TOKEN;
-    if (!token || !Number.isSafeInteger(teamId) || teamId < 1) {
-      throw new ConvexError("Connect a Convex team or configure the default provisioning team.");
-    }
-    return { teamId, token };
-  }
-  const { teamId, sealedAccessToken } = connection.convex;
+function convexCredential(app: Doc<"apps">, connection: Doc<"connections"> | null) {
+  const { teamId, sealedAccessToken } = requiredConvexConnection(connection, app);
+  const key = Buffer.from(env.CONNECTIONS_ENCRYPTION_KEY ?? "", "base64");
+  if (key.length !== 32) throw new ConvexError("The server cannot read saved Convex connections.");
   try {
-    const key = Buffer.from(env.CONNECTIONS_ENCRYPTION_KEY ?? "", "base64");
     const packed = Buffer.from(sealedAccessToken, "base64url");
     const decipher = createDecipheriv("aes-256-gcm", key, packed.subarray(0, 12));
-    decipher.setAAD(Buffer.from(`${userId}:convex:${teamId}`));
+    decipher.setAAD(Buffer.from(`${app.userId}:convex:${teamId}`));
     decipher.setAuthTag(packed.subarray(-16));
     return { teamId, token: Buffer.concat([
       decipher.update(packed.subarray(12, -16)),
@@ -37,27 +31,12 @@ function convexCredential(connection: Doc<"connections"> | null, userId: string,
 const state = internal.apps.actions.state;
 
 function githubCredential(app: Doc<"apps">, connection: Doc<"connections"> | null) {
-  const owner = app.githubOwner ?? connection?.github?.owner ?? env.DISPOSABL_GITHUB_OWNER;
-  const installationId = app.provisioning?.githubInstallationId ?? (
-    connection?.github?.owner.toLowerCase() === owner?.toLowerCase()
-      ? connection?.github?.installationId
-      : env.DISPOSABL_GITHUB_OWNER?.toLowerCase() === owner?.toLowerCase()
-        ? env.DISPOSABL_GITHUB_INSTALLATION_ID
-        : undefined
-  );
-  if (!owner || !installationId || !env.DISPOSABL_GITHUB_APP_PRIVATE_KEY || !env.DISPOSABL_GITHUB_APP_ID) {
-    throw new ConvexError("Connect the GitHub organization selected for this app.");
+  const target = requiredGitHubConnection(connection, app);
+  if (!env.DISPOSABL_GITHUB_APP_PRIVATE_KEY || !env.DISPOSABL_GITHUB_APP_ID) {
+    throw new ConvexError("The server's GitHub App is missing its credentials.");
   }
   const jwt = signGitHubApp(env.DISPOSABL_GITHUB_APP_ID, env.DISPOSABL_GITHUB_APP_PRIVATE_KEY);
-  return { jwt, target: { owner, installationId } };
-}
-
-function appConvex(app: Doc<"apps">, connection: Doc<"connections"> | null) {
-  const credential = convexCredential(connection, app.userId, app.provisioning?.convexTeamId);
-  if (app.provisioning?.convexTeamId && credential.teamId !== app.provisioning.convexTeamId) {
-    throw new ConvexError("Reconnect the Convex team originally selected for this app.");
-  }
-  return credential;
+  return { jwt, target };
 }
 
 function resourceName(app: Doc<"apps">) {
@@ -83,14 +62,15 @@ export const provision = internalAction({
     const { app, connection } = claimed;
     try {
       const { jwt, target } = githubCredential(app, connection);
-      const { token, teamId } = appConvex(app, connection);
+      const { token, teamId } = convexCredential(app, connection);
+      const [installation] = await both(installationFor(jwt, target), verifyTeam(token, teamId));
       const name = resourceName(app);
       await ctx.runMutation(state.checkpoint, {
         appId, githubOwner: target.owner, githubInstallationId: target.installationId, convexTeamId: teamId,
       });
       const [repository, { project, production }] = await both(
         (async () => {
-          const repository = await ensureRepository(jwt, target, name, app.githubRepositoryId);
+          const repository = await ensureRepository(installation, name, app.githubRepositoryId);
           await ctx.runMutation(state.checkpoint, {
             appId, githubRepoName: repository.repo.name, githubRepositoryId: repository.repo.id,
           });
@@ -124,6 +104,9 @@ export const remove = internalAction({
     const plan = await ctx.runQuery(state.deletion, { appId });
     if (!plan) return null;
     const { app, connection } = plan;
+    if (app.provisioning?.providersStarted === false && !app.githubRepositoryId && !app.convexProjectId) {
+      return ctx.runMutation(state.purge, { appId });
+    }
     const name = resourceName(app);
     try {
       await both(
@@ -134,7 +117,7 @@ export const remove = internalAction({
         })(),
         (async () => {
           if (!app.convexProjectId && !app.provisioning?.convexTeamId) return;
-          const { token, teamId } = appConvex(app, connection);
+          const { token, teamId } = convexCredential(app, connection);
           await deleteProject(token, teamId, name, app.convexProjectId);
         })(),
       );

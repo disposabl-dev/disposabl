@@ -63,6 +63,7 @@ export default defineSchema({
       error: v.optional(v.string()),
       convexTeamId: v.optional(v.number()),
       githubInstallationId: v.optional(v.string()),
+      providersStarted: v.optional(v.boolean()),
     })),
   })
     .index("by_slug", ["slug"])

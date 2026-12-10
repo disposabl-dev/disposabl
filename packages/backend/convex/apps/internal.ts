@@ -3,8 +3,9 @@ import slugify from "slugify";
 import { internalMutation, internalQuery } from "../../../disposabl-kit/server/functions";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { env, type QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import schema from "../schema";
+import { findAppConnection, requiredConvexConnection, requiredGitHubConnection } from "./connections";
 
 const user = { userId: v.id("users") };
 const app = { ...user, appId: v.id("apps") };
@@ -32,13 +33,9 @@ export const create = internalMutation({
     if (length < 3 || length > 100 || !/[\p{L}\p{N}]/u.test(name)) {
       throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
     }
-    const connection = await ctx.db.query("connections")
-      .withIndex("by_userId", q => q.eq("userId", userId)).unique();
-    const githubOwner = connection?.github?.owner ?? env.DISPOSABL_GITHUB_OWNER;
-    const githubInstallationId = connection?.github?.installationId ?? env.DISPOSABL_GITHUB_INSTALLATION_ID;
-    const fallbackTeam = Number(env.DISPOSABL_CONVEX_TEAM_ID);
-    const convexTeamId = connection?.convex?.teamId ??
-      (Number.isSafeInteger(fallbackTeam) && fallbackTeam > 0 ? fallbackTeam : undefined);
+    const connection = await findAppConnection(ctx, userId);
+    const { owner: githubOwner, installationId: githubInstallationId } = requiredGitHubConnection(connection);
+    const { teamId: convexTeamId } = requiredConvexConnection(connection);
     const base = slugify(name, { lower: true, strict: true }) || "app";
     for (let suffix = 1; suffix <= 99; suffix++) {
       const ending = suffix === 1 ? "" : `-${suffix}`;
@@ -47,7 +44,7 @@ export const create = internalMutation({
       if (exists) continue;
       const appId = await ctx.db.insert("apps", {
         userId, slug, name, githubOwner,
-        provisioning: { status: "pending", updatedAt: Date.now(), githubInstallationId, convexTeamId },
+        provisioning: { status: "pending", updatedAt: Date.now(), githubInstallationId, convexTeamId, providersStarted: false },
       });
       await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
       return appId;
@@ -74,8 +71,15 @@ export const retryProvisioning = internalMutation({
     if (!state && (row.githubRepositoryId || row.convexProjectId)) {
       throw new ConvexError("This app is already linked to provider resources.");
     }
+    const connection = await findAppConnection(ctx, userId);
+    const { owner: githubOwner, installationId: githubInstallationId } = requiredGitHubConnection(connection, row);
+    const { teamId: convexTeamId } = requiredConvexConnection(connection, row);
+    const providersStarted = state?.providersStarted ?? Boolean(
+      row.githubRepositoryId || row.convexProjectId || state?.githubInstallationId || state?.convexTeamId,
+    );
     await ctx.db.patch("apps", appId, {
-      provisioning: { ...state, status: "pending", updatedAt: Date.now(), error: undefined },
+      githubOwner,
+      provisioning: { status: "pending", updatedAt: Date.now(), githubInstallationId, convexTeamId, providersStarted },
     });
     await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
     return null;

@@ -41,7 +41,7 @@ async function installationToken(jwt: string, installationId: number, permission
 
 type GitHub = { owner: string; installationId: string };
 
-async function installationFor(jwt: string, connection: GitHub) {
+export async function installationFor(jwt: string, connection: GitHub) {
   if (!/^[a-z0-9-]+$/i.test(connection.owner) || !/^[0-9]+$/.test(connection.installationId)) {
     throw new ConvexError("Reconnect the GitHub organization before creating an app.");
   }
@@ -59,12 +59,11 @@ async function installationFor(jwt: string, connection: GitHub) {
 }
 
 export async function ensureRepository(
-  jwt: string,
-  connection: GitHub,
+  installation: Awaited<ReturnType<typeof installationFor>>,
   name: string,
   expectedId?: number,
 ) {
-  const { owner, id, token } = await installationFor(jwt, connection);
+  const { owner, id, token } = installation;
   const path = `/repos/${owner}/${name}`;
   const description = `Disposabl app ${name}`;
   const lookup = () => find(request<Repo>("GitHub", token, path));

@@ -5,12 +5,11 @@ type Project = { id: number; name: string; slug: string; teamId: number; teamSlu
 type Deployment = { name: string; projectId: number; deploymentType: string; kind: string };
 const slugPattern = /^[a-z0-9_-]+$/;
 
-async function verifyTeam(token: string, teamId: number) {
+export async function verifyTeam(token: string, teamId: number) {
   const scope = await request<{ type: string; teamId?: number }>("Convex", token, "/token_details");
   if (scope.type !== "teamToken" || scope.teamId !== teamId) {
     throw new ConvexError("The Convex connection does not match the app's team.");
   }
-
 }
 
 async function findProject(token: string, teamId: number, name: string) {
@@ -23,7 +22,6 @@ async function findProject(token: string, teamId: number, name: string) {
 }
 
 export async function ensureProject(token: string, teamId: number, name: string, projectId?: number) {
-  await verifyTeam(token, teamId);
   let project: Project | undefined;
   if (projectId) {
     project = await request<Project>("Convex", token, `/projects/${projectId}`);

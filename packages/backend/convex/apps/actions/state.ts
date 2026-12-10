@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internal } from "../../_generated/api";
 import { internalMutation, internalQuery, type QueryCtx } from "../../_generated/server";
 import schema from "../../schema";
+import { findAppConnection } from "../connections";
 
 const args = { appId: v.id("apps") };
 const plan = v.union(v.null(), v.object({
@@ -12,8 +13,7 @@ const plan = v.union(v.null(), v.object({
 async function load(ctx: QueryCtx, { appId }: { appId: typeof args.appId.type }, status: "pending" | "deleting") {
   const app = await ctx.db.get("apps", appId);
   if (app?.provisioning?.status !== status) return null;
-  const connection = await ctx.db.query("connections")
-    .withIndex("by_userId", q => q.eq("userId", app.userId)).unique();
+  const connection = await findAppConnection(ctx, app.userId);
   return { app, connection };
 }
 
@@ -55,6 +55,7 @@ export const checkpoint = internalMutation({
       provisioning: {
         ...app.provisioning,
         updatedAt: Date.now(),
+        providersStarted: true,
         githubInstallationId: githubInstallationId ?? app.provisioning.githubInstallationId,
         convexTeamId: convexTeamId ?? app.provisioning.convexTeamId,
       },
