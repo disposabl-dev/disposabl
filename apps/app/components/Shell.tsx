@@ -2,6 +2,7 @@ import './Shell.css'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useKeyboardValues } from 'one'
+import { SafeArea } from 'one/ui'
 import { ConvexReactClient, useConvexAuth, useQuery } from 'convex/react'
 import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
@@ -33,7 +34,6 @@ const headerStyle = {
   borderBottom: '1px solid light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%))',
   paddingLeft: 12,
   paddingRight: 12,
-  paddingTop: 'env(safe-area-inset-top, 0px)',
 } satisfies One.CSSProperties
 
 const titleLinkStyle = {
@@ -138,15 +138,17 @@ function SignedInControls() {
 function AppFrame({ children }: { children: ReactNode }) {
   return (
     <>
-      <header style={headerStyle}>
-        <ThreadSheet />
-        <Link href="/" style={titleLinkStyle}>
-          Disposabl
-        </Link>
-        <span style={{ flex: 1 }} />
-        <UpdateButton />
-        <SignedInControls />
-      </header>
+      <SafeArea.View edges={['top']} style={{ flexShrink: 0 }}>
+        <header style={headerStyle}>
+          <ThreadSheet />
+          <Link href="/" style={titleLinkStyle}>
+            Disposabl
+          </Link>
+          <span style={{ flex: 1 }} />
+          <UpdateButton />
+          <SignedInControls />
+        </header>
+      </SafeArea.View>
       <div
         style={{
           display: 'flex',
