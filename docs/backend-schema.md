@@ -66,11 +66,10 @@ the same user+provider supersedes the old one.
   it), `live?` (published web/store links + review status).
   Indexes: `by_userId`, `by_slug`, `by_githubRepositoryId`,
   `by_agentThreadId`. `apps.create` takes only `name`; the slug is
-  derived from it and suffixed (`-2`, `-3`, ...) until unique
-  instead of failing (GitHub repo creation later applies the same
-  suffix strategy on name conflicts); `githubOwner` auto-copies
-  from the caller's GitHub connection when present. Deployments
-  carry build results.
+  derived from it, using `app` for names that yield no ASCII slug,
+  and checked through suffix `-99` when the base is taken. The
+  display name keeps its original characters. `githubOwner` copies
+  from the caller's GitHub connection when present.
 - `previews`: `appId`, `previewSlug`, `prNumber`, `status`
   (`pending` | `published` | `archived` — created `pending`, the
   default, and moved by product actions only; deploy reports never

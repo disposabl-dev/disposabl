@@ -82,7 +82,7 @@ export default defineSchema({
     name: v.string(),
     icon: v.optional(v.string()),
     // Linkage to the app's GitHub repo + Convex project. Optional
-    // until linked (apps.create takes only slug/name); a
+    // until linked (apps.create takes only name); a
     // githubRepositoryId must be set before OIDC deploy reports
     // can resolve this app.
     githubOwner: v.optional(v.string()),
@@ -139,10 +139,8 @@ export default defineSchema({
         }),
       ),
     ),
-  })
-    .index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
+  }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
 
-  
   deployments: defineTable({
     appId: v.id("apps"),
     previewId: v.optional(v.id("previews")),
@@ -170,6 +168,10 @@ export default defineSchema({
     type: v.optional(v.union(v.literal("ota"), v.literal("native"))),
     updatedAt: v.number(),
   })
-    .index("by_appId_and_environment_and_platform", ["appId", "environment", "platform"])
-    .index("by_previewId_and_platform", ["previewId", "platform"])
+    .index("by_appId_and_environment_and_platform", [
+      "appId",
+      "environment",
+      "platform",
+    ])
+    .index("by_previewId_and_platform", ["previewId", "platform"]),
 });
