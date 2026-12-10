@@ -28,8 +28,7 @@ const app = defineApp({
     EMBER_MODEL_ID: v.optional(v.string()),
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
-    // Audience asked of GitHub Actions OIDC tokens (convex/http.ts).
-    // Required in practice: the endpoint fails closed (500) when unset.
+    // Overrides the deployment site URL as the GitHub Actions OIDC audience.
     GITHUB_OIDC_AUDIENCE: v.optional(v.string()),
   },
 });

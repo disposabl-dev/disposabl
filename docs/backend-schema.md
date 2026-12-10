@@ -6,7 +6,7 @@ scope: `users`, provider `connections` + resumable
 `connectionFlows`, basic `apps`/`previews`, and per-platform
 `deployments`. Functions so far: owner-only `apps.create`/`apps.get`,
 `previews.get`, `deployments.get` (null when signed out, missing, or
-not the caller's). GitHub OIDC report writers land in the stacked PR.
+not the caller's), trusted repository linking, and GitHub OIDC deployment reports.
 
 Target: `packages/backend/convex/schema.ts`.
 
@@ -84,7 +84,8 @@ the same user+provider supersedes the old one.
 Written only by GitHub Actions OIDC reports from the app repo's own
 deploy workflow — no polling, no bearer keys. Deliberately light:
 one current row per platform per channel, overwritten in place by
-newer reports (no run identity, no history). Production rows key by
+newer reports. Each row keeps the last accepted workflow run and attempt for ordering.
+Production rows key by
 app + environment + platform; preview rows carry `previewId` and
 key by preview + platform, so simultaneous PR previews don't
 overwrite each other.
@@ -94,32 +95,51 @@ Fields: `appId`, `previewId?`, `environment` (`preview` |
 `mcp`, `cli`, `sdk`, `claude-plugin`, `codex-plugin`), `commitSha`,
 `status` (`building` | `success` | `error` | `failed`), `url?`, and
 for ios/android `type?` (`ota` | `native`), plus `updatedAt` (last
-report apply time, server-set).
+report apply time, server-set) and optional `reportOrder` (verified workflow
+identity, run number, attempt, and token issue time).
 
 Indexes: `by_appId_and_environment_and_platform` (latest production
 result per platform), `by_previewId_and_platform` (latest result
 per preview+platform).
 
-Transport: `POST /api/github/deployment-report` (`convex/http.ts`;
-the `/api` segment is the app's `httpPrefix`) verifies the GitHub
-Actions OIDC JWT (issuer `token.actions.githubusercontent.com`,
-RS256, audience from the required `GITHUB_OIDC_AUDIENCE` env —
-unset fails closed with 500) and takes `githubRepositoryId` from
-the verified `repository_id` claim (digit string or number) — the
-payload never identifies the app. Responses: 200 `{deploymentId,
-previewId?}`, 400 invalid payload (with `issues` paths), 401
-unauthorized, 404 no app registered for the repository, 409 preview
-slug bound to a different PR, 413 body over 32 KB, 500
-internal/misconfigured. The internal mutation
-(`deployments.reportFromOidc`) resolves the app, creates previews
-on first report (`status: "pending"`; a slug bound to a different
-PR is rejected, an archived preview re-enters pending on reuse),
-and upserts the deployment row, ignoring reports whose token
-`iat` predates the row's `updatedAt`. Reports accept every
-platform in the schema union; no emitter calls it for `api`/`mcp`
-yet, so those rows appear only when the kit starts reporting them.
-Trust scope: the token proves repo origin — any workflow in the
-repo with `id-token: write` is a trusted deployer.
+### Reporting from a GitHub Actions workflow
+
+Create the app with `apps.create`, then use verified GitHub repository metadata
+to link it. Trusted provisioning code or a Convex deployment administrator can
+call `apps.linkGitHubRepository` with `{appId, repositoryId, owner, repo}`.
+The numeric repository ID uniquely identifies the app for future reports.
+The same ID can be linked again to update the repository name or owner after
+a rename or transfer.
+
+Send a JSON report to `POST /api/github/deployment-report` on the Convex
+deployment's site URL. Request a GitHub Actions OIDC token with that URL as
+the audience, or use the deployment's `GITHUB_OIDC_AUDIENCE` override.
+The workflow needs GitHub's `id-token: write` permission. Any workflow in
+the linked repository that can mint a token for the audience can report.
+
+```sh
+# DISPOSABL_SITE_URL is the receiving deployment's https://…convex.site URL.
+audience=${GITHUB_OIDC_AUDIENCE:-$DISPOSABL_SITE_URL}
+token=$(curl -fsS --get "$ACTIONS_ID_TOKEN_REQUEST_URL" \
+  --data-urlencode "audience=$audience" \
+  -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -er .value)
+report=$(jq -n --arg sha "$GITHUB_SHA" \
+  '{environment:"production", platform:"web", commitSha:$sha, status:"success"}')
+curl -fsS "$DISPOSABL_SITE_URL/api/github/deployment-report" \
+  -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+  --data "$report"
+```
+
+Preview reports use `environment: "preview"` and include `previewSlug` and
+`prNumber`. Reports create pending previews and preserve the current status
+of existing previews. A slug already assigned to a different PR returns 409.
+For each workflow, later runs and attempts take precedence. A run can move
+from building to a terminal result with the same token. Reports from
+different workflows are ordered by token issue time.
+
+The endpoint returns 200 with `{deploymentId, previewId?}`, 400 for invalid
+payloads, 401 for invalid or missing credentials, 404 for an unlinked
+repository, and 413 for payloads over 32 KiB.
 
 ## Deliberately not yet
 
@@ -129,5 +149,4 @@ repo with `id-token: write` is a trusted deployer.
 - `CONNECTIONS_ENCRYPTION_KEY` env typing in `convex.config.ts` —
   arrives with the connections functions step that seals secrets.
 
-All tables are new and empty; deploying is additive with no data
-migration. This schema is not deployed yet.
+The schema additions are compatible with existing records.

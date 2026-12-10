@@ -3,192 +3,138 @@ import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
 import { internal } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
+import { deploymentPlatforms, deploymentStatuses, deploymentTypes } from "./schema";
 
-/**
- * GitHub Actions OIDC deployment reports.
- *
- * A workflow in the app's own repo mints a short-lived OIDC token
- * (permissions: id-token: write) and POSTs it as a bearer token with
- * a small report payload. We verify the token against GitHub's JWKS
- * and take the repository id from the verified claims — the payload
- * never identifies the app. The internal mutation then upserts the
- * preview/deployment rows. No shared secrets, no kit CLI required.
- *
- * Effective URL: POST /api/github/deployment-report on the
- * deployment's `.convex.site` domain (the app's httpPrefix is "/api").
- * Trust scope: the token proves repo origin only — any workflow in
- * the repo holding `id-token: write` is a trusted deployer.
- */
 const http = httpRouter();
-
-const GITHUB_OIDC_ISSUER = "https://token.actions.githubusercontent.com";
-const githubJwks = createRemoteJWKSet(
-  new URL(`${GITHUB_OIDC_ISSUER}/.well-known/jwks`),
-);
+const issuer = "https://token.actions.githubusercontent.com";
+const jwks = createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks`));
 const MAX_BODY_BYTES = 32_768;
 
+const positiveIntegerClaim = z.preprocess(
+  (value) => typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,
+  z.int().positive(),
+);
+const githubClaims = z.object({
+  repository_id: positiveIntegerClaim,
+  workflow_ref: z.string().regex(/^[^@]+@.+$/),
+  run_number: positiveIntegerClaim,
+  run_attempt: positiveIntegerClaim,
+  iat: z.int().positive(),
+});
+
 const reportFields = {
-  platform: z.enum([
-    "web",
-    "ios",
-    "android",
-    "macos",
-    "api",
-    "mcp",
-    "cli",
-    "sdk",
-    "claude-plugin",
-    "codex-plugin",
-  ]),
-  commitSha: z.string().min(1).max(64),
-  status: z.enum(["building", "success", "error", "failed"]),
-  url: z
-    .string()
-    .min(1)
-    .max(2048)
-    .refine((u) => u.startsWith("https://"), "url must use https")
-    .optional(),
-  type: z.enum(["ota", "native"]).optional(),
+  platform: z.enum(deploymentPlatforms),
+  commitSha: z.string().trim().min(1).max(64),
+  status: z.enum(deploymentStatuses),
+  url: z.url({ protocol: /^https$/ }).max(2048).optional(),
+  type: z.enum(deploymentTypes).optional(),
 };
+const reportBody = z.discriminatedUnion("environment", [
+  z.strictObject({ ...reportFields, environment: z.literal("production") }),
+  z.strictObject({
+    ...reportFields,
+    environment: z.literal("preview"),
+    previewSlug: z.string().max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
+    prNumber: z.int().positive(),
+  }),
+]).refine(
+  ({ type, platform }) => type === undefined || platform === "ios" || platform === "android",
+  { path: ["type"], message: "type is only valid for ios/android" },
+);
 
-const deploymentReport = z
-  .discriminatedUnion("environment", [
-    z.strictObject({
-      environment: z.literal("production"),
-      ...reportFields,
-    }),
-    z.strictObject({
-      environment: z.literal("preview"),
-      previewSlug: z
-        .string()
-        .min(1)
-        .max(128)
-        .regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/, "invalid previewSlug"),
-      prNumber: z.number().int().positive(),
-      ...reportFields,
-    }),
-  ])
-  .superRefine((data, ctx) => {
-    if (
-      data.type !== undefined &&
-      data.platform !== "ios" &&
-      data.platform !== "android"
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["type"],
-        message: "type is only valid for ios/android",
-      });
+async function verifyGitHubToken(token: string, audience: string) {
+  try {
+    const { payload } = await jwtVerify(token, jwks, {
+      issuer,
+      audience,
+      algorithms: ["RS256"],
+      clockTolerance: 30,
+      requiredClaims: ["exp", "iat", "nbf", "sub"],
+    });
+    return githubClaims.parse(payload);
+  } catch {
+    return null;
+  }
+}
+
+async function readBody(req: Request) {
+  const reader = req.body?.getReader();
+  if (!reader) return "";
+  const buffer = new Uint8Array(MAX_BODY_BYTES);
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return new TextDecoder().decode(buffer.subarray(0, size));
+      if (size + value.byteLength > MAX_BODY_BYTES) {
+        await reader.cancel();
+        return null;
+      }
+      buffer.set(value, size);
+      size += value.byteLength;
     }
-  });
-
-function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json" },
-  });
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 http.route({
   path: "/github/deployment-report",
   method: "POST",
   handler: httpAction(async (ctx, req) => {
-    const audience = env.GITHUB_OIDC_AUDIENCE;
-    if (!audience) {
-      console.error("GITHUB_OIDC_AUDIENCE is not set; refusing report");
-      return json({ error: "internal" }, 500);
+    const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+    if (!token) return Response.json({ error: "unauthorized" }, { status: 401 });
+
+    const audience = env.GITHUB_OIDC_AUDIENCE || env.CONVEX_SITE_URL;
+    const claims = await verifyGitHubToken(token, audience);
+    if (!claims) return Response.json({ error: "unauthorized" }, { status: 401 });
+
+    if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) {
+      return Response.json({ error: "payload too large" }, { status: 413 });
     }
 
-    const token = /^Bearer\s+(\S+)$/i.exec(
-      req.headers.get("authorization") ?? "",
-    )?.[1];
-    if (!token) return json({ error: "unauthorized" }, 401);
-
-    let repositoryId: number;
-    let reportedAt: number;
-    try {
-      const { payload } = await jwtVerify(token, githubJwks, {
-        issuer: GITHUB_OIDC_ISSUER,
-        audience,
-        algorithms: ["RS256"],
-        clockTolerance: 30,
-        requiredClaims: ["exp", "iat", "nbf", "iss", "aud", "sub"],
-      });
-      // GitHub emits repository_id as a digit string; accept both forms.
-      const raw = payload.repository_id;
-      const parsed =
-        typeof raw === "number"
-          ? raw
-          : typeof raw === "string" && /^\d+$/.test(raw)
-            ? Number(raw)
-            : NaN;
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        return json({ error: "unauthorized" }, 401);
-      }
-      repositoryId = parsed;
-      reportedAt =
-        typeof payload.iat === "number" ? payload.iat * 1000 : Date.now();
-    } catch {
-      return json({ error: "unauthorized" }, 401);
-    }
-
-    const declaredLength = Number(req.headers.get("content-length"));
-    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
-      return json({ error: "payload too large" }, 413);
-    }
-    const text = await req.text();
-    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
-      return json({ error: "payload too large" }, 413);
-    }
     let body: unknown;
     try {
-      body = JSON.parse(text) as unknown;
+      const text = await readBody(req);
+      if (text === null) return Response.json({ error: "payload too large" }, { status: 413 });
+      body = JSON.parse(text);
     } catch {
-      return json({ error: "invalid deployment report payload" }, 400);
+      return Response.json({ error: "invalid deployment report payload" }, { status: 400 });
     }
-    const parsedReport = deploymentReport.safeParse(body);
-    if (!parsedReport.success) {
-      return json(
+    const report = reportBody.safeParse(body);
+    if (!report.success) {
+      return Response.json(
         {
           error: "invalid deployment report payload",
-          issues: parsedReport.error.issues.map((i) => i.path.join(".")),
+          issues: report.error.issues.map((issue) => issue.path.join(".")),
         },
-        400,
+        { status: 400 },
       );
     }
 
-    let result: Awaited<
-      ReturnType<typeof ctx.runMutation<typeof internal.deployments.reportFromOidc>>
-    >;
     try {
-      result = await ctx.runMutation(internal.deployments.reportFromOidc, {
-        githubRepositoryId: repositoryId,
-        reportedAt,
-        ...parsedReport.data,
+      const result = await ctx.runMutation(internal.deployments.reportFromOidc, {
+        report: report.data,
+        repositoryId: claims.repository_id,
+        order: {
+          workflow: claims.workflow_ref.split("@", 1)[0],
+          run: claims.run_number,
+          attempt: claims.run_attempt,
+          issuedAt: claims.iat,
+        },
       });
-    } catch (error) {
-      console.error("deployment report failed", error);
-      return json({ error: "internal" }, 500);
-    }
-    if (!result.ok) {
-      if ("reason" in result && result.reason === "preview_pr_mismatch") {
-        return json(
-          { error: "preview slug already bound to a different PR" },
-          409,
-        );
+      switch (result.status) {
+        case "ok":
+          return Response.json({ deploymentId: result.deploymentId, previewId: result.previewId });
+        case "not_found":
+          return Response.json({ error: "No app registered for this GitHub repository" }, { status: 404 });
+        case "preview_conflict":
+          return Response.json({ error: "Preview slug already bound to a different PR" }, { status: 409 });
       }
-      return json(
-        { error: "No app registered for this GitHub repository" },
-        404,
-      );
+    } catch (error) {
+      console.error("Deployment report failed", error);
+      return Response.json({ error: "internal" }, { status: 500 });
     }
-    return json(
-      {
-        deploymentId: result.deploymentId,
-        ...(result.previewId ? { previewId: result.previewId } : {}),
-      },
-      200,
-    );
   }),
 });
 
