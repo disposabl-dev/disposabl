@@ -64,6 +64,7 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run lint
+          bun run test
 
       - name: Check and test One app
         working-directory: apps/app
@@ -73,40 +74,9 @@ jobs:
 
       # Builds via `one export` (the deploy script's --build-command),
       # deploys the backend, and uploads apps/app/dist/static.
-      # VITE_DISPOSABL_AUTHENTICATION mirrors the deployment's
-      # DISPOSABL_AUTHENTICATION switch (docs/authentication.md); it is only
-      # set on build steps, never on the check/test step above, so tests
-      # always run against the no-auth app.
       - name: Deploy
         working-directory: packages/backend
-        env:
-          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: bun run deploy
-
-      # Preview deployments start with no environment variables, so an
-      # auth-enabled app bundle (vars.DISPOSABL_AUTHENTICATION above)
-      # would face an auth-disabled backend and sign-in could never
-      # work on a PR preview. Mirror the switch onto the preview
-      # deployment, with fresh JWT keys per deploy (preview sessions
-      # reset on every push — fine for an ephemeral deployment) and
-      # SITE_URL. Prod/main is configured once by hand (see
-      # docs/authentication.md) and is untouched here.
-      - name: Configure preview deployment auth
-        if: github.ref != 'refs/heads/main'
-        working-directory: packages/backend
-        env:
-          DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-        run: |
-          set -euo pipefail
-          bunx convex env set DISPOSABL_AUTHENTICATION "$DISPOSABL_AUTHENTICATION" --preview-name "$CONVEX_PREVIEW_NAME"
-          if [ "$DISPOSABL_AUTHENTICATION" = "true" ]; then
-            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/jwt-private.pem"
-            openssl rsa -pubout -in "$RUNNER_TEMP/jwt-private.pem" -out "$RUNNER_TEMP/jwt-public.pem"
-            bunx convex env set JWT_PRIVATE_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-private.pem"
-            bunx convex env set JWT_PUBLIC_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-public.pem"
-            site_url=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
-            bunx convex env set SITE_URL "$site_url" --preview-name "$CONVEX_PREVIEW_NAME"
-          fi
 
       - name: Deployment URL
         id: deployment
@@ -162,7 +132,6 @@ jobs:
           # OTA bundles talk to the same deployment that hosts them:
           # production on main, the branch preview on PRs.
           VITE_CONVEX_URL: ${{ steps.deployment.outputs.convex_url }}
-          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
@@ -244,7 +213,6 @@ jobs:
         env:
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
-          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
@@ -327,7 +295,6 @@ jobs:
         working-directory: apps/app
         env:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
-          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
@@ -345,7 +312,7 @@ jobs:
           APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
         run: |
           set -euo pipefail
-          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
             out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
           else
             out=$(bunx appdrop build-macos/macos/*.app)
@@ -411,7 +378,6 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
-          VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"

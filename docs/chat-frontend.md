@@ -71,20 +71,11 @@ default, so deep links (`/threads/:id`) and refreshes work on the
 hosted web build with no server. Native targets never used the web
 render mode.
 
-## Auth is enabled
+## Authentication
 
-As of this change, authentication is on everywhere the app runs:
-production and dev deployments have `DISPOSABL_AUTHENTICATION=true`
-(plus JWT keys and SITE_URL), the GitHub repo variable
-`DISPOSABL_AUTHENTICATION=true` makes every CI build ship the
-sign-in flow, and the deploy workflow now mirrors the switch onto
-each PR preview deployment (fresh JWT keys per deploy — preview
-sessions reset on every push). See `docs/authentication.md`.
-Signed-out behaviour is therefore sandboxer's *other* mode by design:
-the `AuthGate` keeps signed-out users on the sign-in screen instead
-of sandboxer's try-then-login composer with a queued prompt. The
-switch still exists (tests run against the no-auth app), it is just
-set to true in every real deployment.
+The app restores the stored session on startup and prompts signed-out users to
+sign in before opening the chat. Convex Auth signs sessions with each
+deployment's own keys, including on PR previews.
 
 ## Known gaps / decisions still open
 

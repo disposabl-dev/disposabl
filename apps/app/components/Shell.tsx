@@ -2,10 +2,10 @@ import './Shell.css'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useKeyboardValues } from 'one'
-import { ConvexReactClient, ConvexProvider, useConvexAuth, useQuery } from 'convex/react'
+import { ConvexReactClient, useConvexAuth, useQuery } from 'convex/react'
 import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
-import { authenticationEnabled, convexAuthApi, viewerRef } from '../lib/auth'
+import { convexAuthApi, viewerRef } from '../lib/auth'
 import { tokenStorage } from '../lib/authStorage'
 import AuthScreen from './AuthScreen'
 import { ThreadSheet } from './ThreadSheet'
@@ -111,7 +111,7 @@ function UpdateButton() {
   )
 }
 
-/** Username + sign-out controls for the header (auth-enabled shell only). */
+/** Username and sign-out controls for the header. */
 function SignedInControls() {
   const viewer = useQuery(viewerRef, {})
   const { signOut } = useAuthActions()
@@ -135,13 +135,7 @@ function SignedInControls() {
   )
 }
 
-function AppFrame({
-  children,
-  signedInControls,
-}: {
-  children: ReactNode
-  signedInControls: boolean
-}) {
+function AppFrame({ children }: { children: ReactNode }) {
   return (
     <>
       <header style={headerStyle}>
@@ -151,7 +145,7 @@ function AppFrame({
         </Link>
         <span style={{ flex: 1 }} />
         <UpdateButton />
-        {signedInControls ? <SignedInControls /> : null}
+        <SignedInControls />
       </header>
       <div
         style={{
@@ -195,14 +189,7 @@ function AuthGate({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/**
- * App shell shared by every route (see routes/_layout.tsx +
- * routes/_layout.web.tsx): creates the Convex client once, mounts the
- * optional-auth gate when the deployment has opted in, and frames the
- * routed screen under a slim header. This is what sandboxer's App.tsx
- * does with its web-only SidebarProvider shell; the thread list rides
- * along as a one/ui Sheet (see ThreadSheet).
- */
+/** Shared app shell with session restoration and sign-in. */
 export default function Shell({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<ConvexReactClient>()
   const [error, setError] = useState('')
@@ -247,16 +234,6 @@ export default function Shell({ children }: { children: ReactNode }) {
       </main>
     )
   }
-  if (!authenticationEnabled) {
-    // Default mode: no auth provider, no sign-in screen.
-    return (
-      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
-        <ConvexProvider client={client}>
-          <AppFrame signedInControls={false}>{children}</AppFrame>
-        </ConvexProvider>
-      </main>
-    )
-  }
   return (
     <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
       <ConvexAuthProvider
@@ -266,7 +243,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         ambientSignIns={[]}
       >
         <AuthGate>
-          <AppFrame signedInControls>{children}</AppFrame>
+          <AppFrame>{children}</AppFrame>
         </AuthGate>
       </ConvexAuthProvider>
     </main>

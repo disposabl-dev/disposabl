@@ -6,13 +6,14 @@ import {
   MAX_ATTACHMENT_SIZE_BYTES,
 } from '../lib/attachments'
 
-test('the new-chat screen shows the empty state and composer', async () => {
+test('signed-out users can open signup and cannot access the composer', async () => {
   const app = await open('/')
-  await expect(app.getByRole('textbox', { name: 'Message Disposabl' })).toExist()
-  await expect(app.getByRole('button', { name: 'Send' })).toExist()
-  await expect(app.getByRole('button', { name: 'Attach files' })).toExist()
-  await expect(app.getByRole('button', { name: 'Chats' })).toExist()
-  await expect(app.getByRole('heading')).toExist()
+  await expect(app.getByRole('heading', { name: 'Sign in' })).toExist()
+  await expect(await app.getByRole('textbox', { name: 'Message Disposabl' }).count()).toBe(0)
+  await app.getByRole('button', { name: 'Need an account? Create one' }).tap()
+  await expect(app.getByRole('heading', { name: 'Create account' })).toExist()
+  await expect(app.getByRole('textbox', { name: 'Username' })).toExist()
+  await expect(app.getByRole('textbox', { name: 'Password' })).toExist()
 })
 
 test('attachment validation mirrors the backend allowlist', async () => {
