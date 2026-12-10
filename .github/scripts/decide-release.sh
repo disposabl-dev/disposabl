@@ -71,7 +71,7 @@
 # desktop-specific changes (*.macos.* / routes/_desktop.ts), as part of a
 # native/full release (native=true or mode=production-native), or via
 # mode=production-macos. Shared JS reaches desktop on its next desktop
-# release. The One 3.2.3 iOS-runtime warm-up workaround in the ios job
+# release. The One iOS-runtime warm-up workaround in the ios job
 # therefore runs only when a desktop build actually runs.
 #
 # Test hooks (used by decide-release.test.sh; unset in CI):

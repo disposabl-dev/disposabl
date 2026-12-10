@@ -1,8 +1,8 @@
 /**
  * Android fallback for MessageMarkdown.
  *
- * One 3.2.3's native support package ships one/markdown entries for
- * browser, iOS, macOS and Linux, but no Android one
+ * One's native support package ships one/markdown entries for
+ * browser, iOS, macOS and Linux, but no Android one (still true in 3.2.5)
  * (node_modules/@one/native-compiler/.../src/markdown/index.android.ts
  * is absent upstream), so importing 'one/markdown' anywhere in the
  * tree makes Android OTA/native bundling fail with ENOENT. Until

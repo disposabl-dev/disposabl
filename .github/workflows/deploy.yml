@@ -58,9 +58,9 @@ jobs:
   # backend lint, `one check` / `one test`, the web deploy (production
   # on main, preview on other branches/PRs), and the decide step that gates the downstream Mac/Android jobs.
   #
-  # Why Linux is enough here (pinned One 3.2.3): the installer ships a
+  # Why Linux is enough here (pinned One 3.2.5): the installer ships a
   # standalone Linux x64/arm64 binary (one-linux-x64/-arm64 artifacts in
-  # the 3.2.3 release), and `one check` (static source/type checks for
+  # the 3.2.5 release), and `one check` (static source/type checks for
   # every platform), the default headless `one test` (this repo's tests
   # use no iOS-specific targets), and `one export` (SPA web bundle) are
   # all pure bundling/analysis with no Xcode or simulator dependency.
@@ -109,7 +109,7 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
@@ -251,7 +251,7 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
@@ -344,13 +344,13 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # One 3.2.3's iOS runtime requires Xcode 27.2+; the Blacksmith
+      # One's iOS runtime requires Xcode 27.2+; the Blacksmith
       # macos-27 image defaults to Xcode 27 and also installs 27.2 (under
       # a suffixed name on some images), so steps select the newest
       # Xcode_27*.app. The device build needs no
@@ -416,7 +416,7 @@ jobs:
       # AppDrop upload so it reuses the iOS device runtime the iOS
       # build just warmed on this runner; when decide skipped the
       # iOS build but a desktop build runs (desktop-specific push or
-      # mode=production-macos), warm it here — the One 3.2.3 runtime
+      # mode=production-macos), warm it here — the One runtime
       # warm-up workaround below runs only in that case. It waits for the
       # main job (via this job's needs) so the build embeds the
       # production Convex URL.
@@ -429,31 +429,9 @@ jobs:
           bun install --frozen-lockfile
           one build --target ios --outdir /tmp/build-ios-warm
 
-      # Workaround for a One 3.2.3 bug: with an icon/splash configured, the
-      # macOS builder recompiles ios-app-image.swift from the native-compiler
-      # package, but that file isn't shipped in any build support. The iOS
-      # runtime ships the same tool prebuilt (2-prepare-image), so patch the
-      # builder chunk to copy that binary instead of compiling. Remove once
-      # upstream fixes the macOS path.
-      - name: Patch native-compiler image tool for macOS build
-        if: needs.main.outputs.macos == 'true'
-        working-directory: apps/app
-        run: |
-          python3 - <<'PY'
-          import glob, pathlib
-          old1 = 'function Zt(e){let t=ee("packages/one-v3/src/build/ios/ios-app-image.swift");return C("xcrun",["--sdk","macosx","swiftc","-O",t,"-o",e],{stdio:"inherit"}),e}'
-          new1 = 'function Zt(e){let t=ee("../runtime-iphoneos-arm64/2-prepare-image");return C("cp",[t,e],{stdio:"inherit"}),C("chmod",["+x",e],{stdio:"inherit"}),e}'
-          old2 = 'k=l??ee("packages/one-v3/src/build/ios/ios-app-image.swift")'
-          new2 = 'k=l??ee("../runtime-iphoneos-arm64/2-prepare-image")'
-          hits = 0
-          for f in glob.glob(str(pathlib.Path.home() / ".one/native/installed/*/node_modules/@one/native-compiler/dist/chunk-*.js")):
-            s = pathlib.Path(f).read_text()
-            if old1 in s:
-              pathlib.Path(f).write_text(s.replace(old1, new1).replace(old2, new2))
-              hits += 1
-          assert hits == 1, f"expected 1 chunk to patch, found {hits}"
-          PY
-
+      # One 3.2.4+ ships the macOS image preparation tool prebuilt in the
+      # runtime (runtime.imageTool), so no native-compiler patch is needed
+      # here (the 3.2.3 workaround step was removed for the 3.2.5 pin).
       - name: Build macOS app
         if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
@@ -511,7 +489,7 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh

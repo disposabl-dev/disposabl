@@ -36,7 +36,7 @@ function deployWorkflow(defaultBranch: string, receiver?: string) {
     "          bun-version: '1.4.5'",
     "      - name: Install One",
     "        env:",
-    "          ONE_VERSION: '3.2.3'",
+    "          ONE_VERSION: '3.2.5'",
     "          ONE_NO_MODIFY_PATH: '1'",
     "        run: |",
     "          set -o pipefail",
