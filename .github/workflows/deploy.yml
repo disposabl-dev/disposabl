@@ -193,11 +193,15 @@ jobs:
       #   macos=true  -> macOS desktop steps in the `ios` job
       # In short: OTA requires a verified successful production native
       # release of the configured runtimeVersion (both mobile AppDrop
-      # upload steps successful in a completed main run, via the public
-      # Actions API; bootstrap aab90aa/run 48378713517 floored), or a
-      # same-run native release it is ordered after. Binary drift under
-      # a released runtime requires a runtimeVersion bump — no mode
-      # bypasses that. Rebuilds trigger only from the current push (or
+      # upload steps successful in a completed main run, via bounded
+      # targeted public Actions API lookups — skipped entirely for
+      # previews and docs/backend/web/CI-only diffs; bootstrap
+      # aab90aa/run 48378713517 floored), or a same-run native release
+      # it is ordered after. Per-platform partial shipments are tracked
+      # separately: binary drift since a shipped platform binary
+      # requires a runtimeVersion bump — no mode bypasses that — while
+      # unchanged-input partial recovery via production-native stays
+      # allowed. Rebuilds trigger only from the current push (or
       # an explicit dispatch), never from a persisted hold, so later
       # docs/backend/web-only/CI-only pushes allocate zero Mac. Desktop
       # builds only for desktop-specific changes, a full native
@@ -230,12 +234,19 @@ jobs:
   # channel for a runtimeVersion can never go live ahead of a
   # matching successful native release in the same run. When
   # native=false the OTA is for the already-released runtime and no
-  # ordering constraint applies.
+  # ordering constraint applies. The gate uses !cancelled() (not
+  # always()) plus an explicit main-success check so a cancelled
+  # workflow or a failed main job can never publish, while skipped
+  # native jobs (native=false: ios/android legitimately skipped, or
+  # ios ran macOS-only) do not block a released-runtime OTA — with
+  # native=true their explicit success check above still blocks OTA
+  # on any failed/cancelled/skipped native job.
   ota:
     name: Publish production OTA (macOS)
     needs: [main, ios, android]
     if: >-
-      always() && needs.main.outputs.ota == 'true' &&
+      !cancelled() && needs.main.result == 'success' &&
+      needs.main.outputs.ota == 'true' &&
       (needs.main.outputs.native != 'true' ||
       (needs.ios.result == 'success' && needs.android.result == 'success'))
     runs-on: blacksmith-6vcpu-macos-27

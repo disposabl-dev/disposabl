@@ -114,8 +114,8 @@ verified-release evidence from the public GitHub Actions API (¹).
 | `main` push, backend-only / docs-only / web-only (`*.web.*`) / CI-only (this workflow) | — | — | — (zero Mac, also after a held change¹) |
 | `main` push, app JS/CSS/assets, compatible with verified release¹ | ✓ | — | — (shared JS ships to desktop on its next desktop release) |
 | `main` push, desktop-specific (`*.macos.*`, `routes/_desktop.ts`) | per rows above⁴ | — | ✓ |
-| `main` push, binary-affecting since verified release¹, no runtime bump | held | held (no same-runtime rebuild) | only if desktop-specific⁴ |
-| `main` push, native-affecting build/platform JS², no runtime bump | ✓³ | ✓ | ✓ (full release) |
+| `main` push, binary-affecting since a shipped platform binary¹, no runtime bump | held | held (no same-runtime rebuild) | only if desktop-specific⁴ |
+| `main` push, platform JS (`*.ios.*`/`*.android.*`/`*.native.*`)² | ✓ | — | — |
 | `main` push, runtimeVersion bump | ✓³ | ✓ | ✓ |
 | `workflow_dispatch` `mode=web-only` | — | — | — |
 | `workflow_dispatch` `mode=production-ota` (from `main`, verified & compatible¹) | ✓ | — | — |
@@ -123,41 +123,53 @@ verified-release evidence from the public GitHub Actions API (¹).
 | `workflow_dispatch` `mode=production-macos` (from `main`) | — | — | ✓ |
 
 ¹ **Verified release & incompatibility.** Binary-affecting =
-`one.config.ts`, `apps/app/public/`, `*.swift`/`*.kt`,
-`routes/_desktop.ts`, `routes/_commands.ts`. A runtimeVersion counts
-as released only when a completed non-PR `main` run of this workflow
-at a commit carrying that runtimeVersion had **both** mobile AppDrop
-upload steps succeed — `Package IPA and upload to AppDrop` (iOS) and
-`Upload APK to AppDrop` (Android), checked independently at step
-level via the public Actions REST API (`.../actions/workflows/
-deploy.yml/runs?branch=main&exclude_pull_requests=true&status=
-completed`, then each candidate run's jobs). Git history alone never
-counts: a bump commit whose native release failed, was skipped or
-was cancelled leaves the new runtime unreleased, and later JS pushes
-must not OTA to it. The bootstrap floor is `aab90aa` (main run
-48378713517, both upload steps successful) for the runtime it carries.
-Missing evidence fails OTA closed. If binary-affecting files changed
-after the verified release (this push or any push since — a manual
-OTA publish does not move the evidence) under the same runtimeVersion,
-OTA **and** any same-runtime native rebuild are held until a
-runtimeVersion bump lands; that requirement is computed from the
-evidence, so a dispatch with no diff base cannot bypass it and
-neither `production-ota` nor `production-native` overrides it
-(`production-macos` publishes neither OTA nor mobile native).
-Holds never trigger rebuilds by
-themselves: rebuilds come only from the current push (or an explicit
-dispatch), so docs/backend/web-only/CI-only pushes after a held
-change still allocate zero Mac. Recovery: bump `runtimeVersion` for
-drift (the bump push, or a `production-native` dispatch after it,
-releases native + conditional OTA), or dispatch `production-native`
-from `main` to make the first verified release of an unreleased
-runtime after fixing why its release failed.
+`one.config.ts`, `apps/app/package.json`, `apps/app/bun.lock`,
+`apps/app/scripts/patch-native-deps.mjs`, `apps/app/public/`,
+`*.swift`/`*.kt`, `routes/_desktop.ts`, `routes/_commands.ts`. A
+runtimeVersion counts as released only when each mobile platform has
+a completed non-PR `main` run at a commit carrying that
+runtimeVersion with its AppDrop upload step successful — `Package
+IPA and upload to AppDrop` (iOS) and `Upload APK to AppDrop`
+(Android), checked independently at step level (they need not be the
+same run). Evidence comes from bounded, targeted public Actions REST
+lookups with curl timeouts: previews and docs/backend/web/CI-only
+diffs skip the API entirely, and jobs are fetched only for relevant
+candidates (dispatch/root/binary-affecting commits with a matching
+runtimeVersion, at most 6), never by scanning every recent run. Git
+history alone never counts: a bump commit whose native release
+failed, was skipped or was cancelled leaves the new runtime
+unreleased, and later JS pushes must not OTA to it. The bootstrap
+floor is `aab90aa` (main run 48378713517, both upload steps
+successful) for the runtime it carries. Missing/unavailable evidence
+fails closed (OTA held; same-runtime native refused — a
+runtimeVersion introduced by the very push being released is the
+exception). Successful uploads are tracked **per platform**: if only
+one platform shipped a runtime (e.g. iOS succeeded, Android failed
+on a bump) and binary-affecting inputs changed since that platform's
+shipped commit, reusing the runtime is incompatible with the binary
+in the field, so OTA and same-runtime native rebuild are held until
+a bump — computed from evidence, so a dispatch with no diff base
+cannot bypass it and neither `production-ota` nor
+`production-native` overrides it (`production-macos` publishes
+neither OTA nor mobile native). With binary inputs unchanged since
+the shipped platform commit, `production-native` may still recover a
+partial release (it rebuilds both platforms; OTA only after both
+succeed). Holds never trigger rebuilds by themselves: rebuilds come
+only from the current push (or an explicit dispatch), so
+docs/backend/web-only/CI-only pushes after a held change still
+allocate zero Mac. Recovery: bump `runtimeVersion` for drift (the
+bump push, or a `production-native` dispatch after it, releases
+native + conditional OTA), or dispatch `production-native` from
+`main` to make the first verified release of an unreleased runtime
+after fixing why its release failed.
 
-² Native-affecting build/platform JS: `apps/app/package.json`,
-`apps/app/bun.lock`, `*.ios.*`/`*.android.*`/`*.macos.*` files,
-`routes/_desktop.ts`/`_commands.ts` (also in ¹). Backend
-`package.json`/`bun.lock` bumps do **not** count (backend-only row).
-The workflow file itself is deliberately excluded: CI-only merges
+² Platform-specific mobile JS (`*.ios.*`/`*.android.*`/`*.native.*`)
+is ordinary JS: it bundles per platform at OTA publish time, so it
+rides OTA under a released runtime and never triggers a native
+rebuild by itself (`*.macos.*` is desktop-only, row above). App
+dependency changes **do** count as binary-affecting (¹); backend
+`package.json`/`bun.lock` bumps do **not** (backend-only row). The
+workflow file itself is deliberately excluded: CI-only merges
 allocate zero Mac; dispatch `production-native` if a workflow change
 altered native build steps.
 
@@ -165,7 +177,9 @@ altered native build steps.
 jobs and publishes only after they succeed (a failed, cancelled or
 skipped native job blocks it), so OTA for a changed runtime can
 never go live ahead of a matching successful native release in that
-run. `production-*` modes dispatched from a non-`main` ref are
+run. The job gate additionally requires `!cancelled()` and main-job
+success, while tolerating skipped native jobs when `native=false`
+(released-runtime OTA). `production-*` modes dispatched from a non-`main` ref are
 ignored with a step-summary notice (web-only preview still deploys).
 A dispatch with no diff base is gated by the same verified-release
 evidence (¹): a released compatible runtime may `production-ota`, an
