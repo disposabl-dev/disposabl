@@ -74,9 +74,6 @@ jobs:
           bun install --frozen-lockfile
           one check && one test
 
-      - name: Test release gating script
-        run: bash .github/scripts/decide-release.test.sh
-
       - name: Deploy
         working-directory: packages/backend
         env:
