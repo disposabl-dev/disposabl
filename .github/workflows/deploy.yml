@@ -2,11 +2,42 @@ name: Deploy app
 
 # main -> production key/deployment; any other branch/PR -> preview key
 # and a preview deployment named after the branch.
+#
+# Efficient-CI contract (see the decide step in the main job and
+# docs/signing.md "CI trigger matrix"):
+#   * PRs / non-main branches: Linux checks + preview web deploy only.
+#     No automatic native builds or OTA publishing: PR binaries used a
+#     unique baked-in runtimeVersion (pr-<number>) that no installed app
+#     carries, so a web preview is the useful signal and Mac minutes are
+#     not spent minting throwaway binaries.
+#   * main push: Linux checks + production web deploy; the macOS OTA
+#     job runs only for app changes that can ship over the air; iOS,
+#     Android and the macOS desktop build run only when justified
+#     (native-affecting diff, missing OTA channel, or an explicit
+#     workflow_dispatch release mode). Backend-only and docs-only
+#     merges therefore never allocate a Mac.
+#   * workflow_dispatch is the explicit recovery path: `mode` can force
+#     a web-only redeploy, a production OTA publish, or a full
+#     production native release (main ref only for the latter two).
 on:
   pull_request:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          Release mode. auto = event-based gating (PRs web-only, main
+          gated by diff); web-only = Linux deploy only; production-ota
+          and production-native require dispatching from main.
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - web-only
+          - production-ota
+          - production-native
 
 permissions:
   contents: read
@@ -16,27 +47,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # One machine for everything except native app builds: lint, check/test,
-  # web deploy (prod on main, preview on other branches), then decide +
-  # publish OTA. The publisher needs a Mac, so this runs on a Blacksmith
-  # macos-27 runner (Xcode 27 by default). Steps that need Xcode 27.2+
-  # select the newest installed Xcode_27*.app instead of a hardcoded path:
-  # Blacksmith's 27.2 install may be Xcode_27.2_Release_Candidate.app,
-  # unlike GitHub's xcode-27 image.
-  # Android job below runs only when decide outputs native=true. The
-  # iOS job below always runs after this job: its iOS steps are gated
-  # on native=true, but its macOS steps always run (macOS has no OTA),
-  # in the same job so they reuse the iOS runtime warmed on that
-  # runner. All native builds receive this job's convex_url output
-  # (production on main, branch preview otherwise).
+  # Linux machine for everything that does not need Apple tooling:
+  # backend lint, `one check` / `one test`, the web deploy (production
+  # on main, preview on other branches/PRs), preview-auth configuration,
+  # and the decide step that gates the downstream Mac/Android jobs.
+  #
+  # Why Linux is enough here (pinned One 3.2.3): the installer ships a
+  # standalone Linux x64/arm64 binary (one-linux-x64/-arm64 artifacts in
+  # the 3.2.3 release), and `one check` (static source/type checks for
+  # every platform), the default headless `one test` (this repo's tests
+  # use no iOS-specific targets), and `one export` (SPA web bundle) are
+  # all pure bundling/analysis with no Xcode or simulator dependency.
+  # Steps that genuinely need a Mac stay gated on Mac/Android jobs
+  # below: `one updates publish` (One's OTA guide requires running the
+  # publisher on an Apple Silicon Mac), iOS/macOS native builds
+  # (Xcode 27.2+), and the macOS runtime warm-up. Android native builds
+  # already ran on this same Ubuntu runner family.
+  #
+  # Downstream gating, all driven by this job's outputs:
+  #   ota=true    -> the `ota` job (macOS) publishes production OTA.
+  #   native=true -> iOS/Android production native jobs below.
+  #   macos=true  -> the macOS steps in the `ios` job (same runner, so
+  #                  they reuse the iOS runtime that job warms).
+  # On PRs / non-main refs all three are false (web-only preview); see
+  # the decide step for the exact rules and workflow_dispatch recovery.
+  # Native/OTA jobs receive this job's site_url/convex_url outputs
+  # (production on main; they never run for previews any more).
   main:
-    name: Deploy + OTA
-    runs-on: blacksmith-6vcpu-macos-27
+    name: Check + deploy web (Linux)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
       convex_url: ${{ steps.deployment.outputs.convex_url }}
       native: ${{ steps.decide.outputs.native }}
+      ota: ${{ steps.decide.outputs.ota }}
+      macos: ${{ steps.decide.outputs.macos }}
     env:
       CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
       CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
@@ -121,54 +167,191 @@ jobs:
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "Convex: $convex_url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check OTA channel and native-affecting diff
+      # Decide what (if anything) needs a Mac/native build. Outputs:
+      #   native=true -> production iOS + Android native jobs below
+      #   ota=true    -> `ota` job (macOS) publishes production OTA
+      #   macos=true  -> macOS desktop steps in the `ios` job
+      # Rules (auto):
+      #   * PR / non-main ref: all false. Web-only preview: PR binaries
+      #     previously used a unique baked-in runtimeVersion
+      #     (pr-<number>), which no installed app carries, so minting
+      #     them automatically bought nothing but Mac minutes.
+      #   * main push, backend-only or docs-only diff: all false.
+      #   * main push, app JS/asset diff (apps/app/**, excluding *.md):
+      #     ota + macos true (macOS has no OTA, so it still needs a
+      #     build to ship); native stays false while the production
+      #     OTA channel for the committed runtimeVersion exists.
+      #   * main push, native-affecting diff or missing OTA channel:
+      #     native + ota + macos true (full production release).
+      #   * no diff base (first run / manual dispatch): conservatively
+      #     app + native affecting on main, so a recovery dispatch
+      #     rebuilds everything instead of silently skipping it.
+      # workflow_dispatch `mode` overrides auto: web-only forces all
+      # false; production-ota / production-native force the release
+      # paths above but only from the main ref (ignored otherwise,
+      # with the web-only preview deploy still succeeding).
+      - name: Decide OTA/native/macOS gating from diff and mode
         id: decide
         working-directory: packages/backend
         env:
           SITE_URL: ${{ steps.deployment.outputs.site_url }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          # Channels: main -> prod deployment + rv 1.0 (bump in
-          # one.config.ts on native changes); PR -> its branch preview
-          # deployment + rv pr-<number>. Each PR channel is isolated by
-          # deployment host AND runtimeVersion, so many PRs can preview
-          # simultaneously. A PR's first run builds native once (channel
-          # baked into the binary); later JS-only pushes are OTA-only.
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          native=false; why=""
-          for platform in ios android; do
-            code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/$rv/manifest.json" || true)
-            [ "$code" = 200 ] || { native=true; why="no OTA channel yet for $platform ($code)"; }
-          done
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] || ! git rev-parse --verify -q "$BASE_SHA" >/dev/null; then
-            native=true; why="no diff base (first run)"
-          else
+          mode="${MODE:-auto}"
+          is_main=false; [ "$GITHUB_REF" = refs/heads/main ] && is_main=true
+
+          # --- diff classification -------------------------------------
+          changed=""; have_base=false
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ] && git rev-parse --verify -q "$BASE_SHA" >/dev/null 2>&1; then
+            have_base=true
             changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" || true)
-            echo "changed files:"; echo "$changed"
-            if printf '%s\n' "$changed" | grep -Eq 'one\.config\.ts|package\.json|bun\.lock|apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|routes/_desktop\.ts|routes/_commands\.ts|\.github/workflows/deploy\.yml'; then
-              native=true; why="native-affecting files changed"
-            fi
           fi
-          echo "native rebuild: $native ($why)" >> "$GITHUB_STEP_SUMMARY"
+          echo "changed files (base ${BASE_SHA:-none}):"; echo "$changed"
+
+          app_affecting=false; native_affecting=false; why_diff=""
+          if [ "$have_base" = true ]; then
+            # App-affecting = anything under apps/app except markdown
+            # (docs sitting next to the app must not trigger OTA/Mac).
+            if printf '%s\n' "$changed" | grep -v '\.md$' | grep -Eq '^apps/app/'; then
+              app_affecting=true; why_diff="app files changed"
+            fi
+            # Native-affecting, scoped to the app package (the old
+            # unanchored package.json/bun.lock patterns also matched
+            # backend-only dependency bumps and would have forced Mac
+            # builds for backend-only changes).
+            if printf '%s\n' "$changed" | grep -Eq '^apps/app/one\.config\.ts$|^apps/app/package\.json$|^apps/app/bun\.lock$|^apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$|^\.github/workflows/deploy\.yml$'; then
+              native_affecting=true; why_diff="native-affecting files changed"
+            fi
+          else
+            app_affecting=true; native_affecting=true
+            why_diff="no diff base (first run/dispatch): assuming app+native affecting"
+          fi
+
+          # --- production OTA channel for the committed runtimeVersion --
+          # main -> prod deployment + rv 1.0 (bump in one.config.ts on
+          # native changes). Only probed on main: previews are web-only
+          # now, so a missing pr-<number> channel is no longer a reason
+          # to build native.
+          ota_channel=false; why_channel=""
+          if [ "$is_main" = true ]; then
+            ota_channel=true
+            for platform in ios android; do
+              code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/1.0/manifest.json" || true)
+              [ "$code" = 200 ] || { ota_channel=false; why_channel="no OTA channel yet for $platform ($code)"; }
+            done
+          fi
+          native_justified=false
+          [ "$native_affecting" = true ] && native_justified=true
+          if [ "$is_main" = true ] && [ "$ota_channel" = false ] && [ -n "$why_channel" ]; then
+            native_justified=true; why_diff="${why_diff:+$why_diff; }$why_channel"
+          fi
+
+          # --- apply mode / event rules --------------------------------
+          native=false; ota=false; macos=false
+          why="web-only preview (non-main ref: no automatic native/OTA/macOS)"
+          case "$mode" in
+            web-only)
+              why="forced web-only (workflow_dispatch mode=web-only)"
+              ;;
+            production-ota)
+              if [ "$is_main" = true ]; then
+                ota=true; why="forced production OTA (workflow_dispatch mode=production-ota)"
+              else
+                why="production-ota ignored: requires main ref (web-only preview deployed)"
+              fi
+              ;;
+            production-native)
+              if [ "$is_main" = true ]; then
+                native=true; ota=true; macos=true
+                why="forced production native release (workflow_dispatch mode=production-native)"
+              else
+                why="production-native ignored: requires main ref (web-only preview deployed)"
+              fi
+              ;;
+            auto|*)
+              if [ "$is_main" = true ]; then
+                if [ "$app_affecting" = true ]; then
+                  ota=true; macos=true; why="main + $why_diff"
+                else
+                  why="main + backend/docs-only diff: no OTA/native/macOS"
+                fi
+                if [ "$native_justified" = true ]; then
+                  native=true; ota=true; macos=true; why="main + $why_diff: production native justified"
+                fi
+              fi
+              ;;
+          esac
+          {
+            echo "### Release gating (mode=$mode, main=$is_main)"
+            echo "- app_affecting=$app_affecting native_affecting=$native_affecting ota_channel=$ota_channel"
+            echo "- native=$native ota=$ota macos=$macos ($why)"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "gating: native=$native ota=$ota macos=$macos ($why)"
           echo "native=$native" >> "$GITHUB_OUTPUT"
+          echo "ota=$ota" >> "$GITHUB_OUTPUT"
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
+  # Production OTA publishing. `one updates publish` must run on an
+  # Apple Silicon Mac (One's OTA guide: "Run the publisher on an Apple
+  # Silicon Mac"; it fetches the pinned native compiler), so this is a
+  # separate Mac job instead of a step in the Linux main job. It only
+  # runs when the decide step sets ota=true, which is main-only
+  # (app-affecting diff, native-justified diff, or an explicit
+  # workflow_dispatch), so PRs and backend/docs-only merges never
+  # allocate it. Bundle channel is always the committed production
+  # runtimeVersion (1.0) on the production deployment; the old
+  # per-PR pr-<number> channels are gone (PRs are web-only now).
+  ota:
+    name: Publish production OTA (macOS)
+    needs: main
+    if: needs.main.outputs.ota == 'true'
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 20
+    env:
+      # Gate guarantees this job only runs from main (see decide);
+      # use the production key explicitly, never the preview key.
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.3'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Backend deps are needed for the static-hosting upload step
+      # below (bunx @convex-dev/static-hosting in packages/backend);
+      # this job does its own checkout, so install them here.
+      - name: Install backend dependencies
+        working-directory: packages/backend
+        run: bun install --frozen-lockfile
 
       - name: Publish OTA bundles
         working-directory: apps/app
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
-          SITE_URL: ${{ steps.deployment.outputs.site_url }}
-          # OTA bundles talk to the same deployment that hosts them:
-          # production on main, the branch preview on PRs.
-          VITE_CONVEX_URL: ${{ steps.deployment.outputs.convex_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
+          # OTA bundles talk to the production deployment that hosts
+          # them (the decide gate only lets this job run from main).
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
+          # Committed production runtimeVersion from one.config.ts.
+          rv="1.0"
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
@@ -177,8 +360,6 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
@@ -194,17 +375,27 @@ jobs:
         working-directory: packages/backend
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
-  # After the web deploy above (preview on PRs, production on main),
-  # build the iOS device app (only when decide outputs native=true),
-  # package it as an unsigned IPA, and upload it to AppDrop
-  # (https://appdrop.app): anyone opening the link signs the app with
-  # their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
-  # macOS then builds in this same job on this runner so it reuses the
-  # iOS runtime the iOS build just warmed (see the macOS steps below);
-  # macOS has no OTA, so those steps always run.
+  # Production native builds, after the web deploy above (production
+  # on main; this job never runs for PRs any more). The iOS device app
+  # (only when decide outputs native=true) is packaged as an unsigned
+  # IPA and uploaded to AppDrop (https://appdrop.app): anyone opening
+  # the link signs the app with their own Apple ID on their iPhone
+  # (free Apple ID = 7-day expiry). The macOS desktop build then runs
+  # in the same job on this runner so it reuses the iOS runtime the
+  # iOS build just warmed (see the macOS steps below), but only when
+  # decide outputs macos=true (app-affecting or native-justified main
+  # merges, or a forced production-native dispatch). macOS has no
+  # OTA, so an app change still needs that build to ship on macOS;
+  # backend/docs-only merges skip it entirely. The job itself is
+  # skipped when neither iOS nor macOS work is justified, so no Mac
+  # runner is allocated for web-only runs at all.
   ios:
     name: Build iOS app and upload to AppDrop, then macOS app
     needs: main
+    # Skip the Mac runner entirely unless iOS native or macOS work is
+    # justified (see decide). PRs and backend/docs-only main merges
+    # never reach here.
+    if: needs.main.outputs.native == 'true' || needs.main.outputs.macos == 'true'
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
@@ -232,12 +423,15 @@ jobs:
       # Xcode_27*.app. The device build needs no
       # signing team or provisioning profile (ad-hoc signed; AppDrop
       # re-signs per installer).
-      # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # Channel: PR builds use the branch preview OTA URL + runtimeVersion pr-<num>;
-      # main builds keep the committed prod URL + 1.0.
-      # rewritten into one.config.ts for this build only. bun install first
-      # so react resolves from the project (module-contract generation
-      # rejects the bun-cache copy).
+      # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY).
+      # Channel: production only — this step is gated on native=true,
+      # which the decide step only sets on main (or a forced
+      # production-native dispatch), so builds keep the committed prod
+      # URL + runtimeVersion 1.0. The prod URL is rewritten into
+      # one.config.ts for this build only (no-op today, kept so the
+      # build follows the deployment the main job actually deployed).
+      # bun install first so react resolves from the project
+      # (module-contract generation rejects the bun-cache copy).
       - name: Build iOS app
         if: needs.main.outputs.native == 'true'
         working-directory: apps/app
@@ -245,7 +439,6 @@ jobs:
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
@@ -255,8 +448,6 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one build --target ios --outdir ./build-ios
@@ -282,16 +473,19 @@ jobs:
           test -n "$url"
           printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-      # macOS has no OTA, so it always needs a fresh native build (the
-      # steps below are unconditional, unlike the iOS steps above). It
-      # runs in this job after the iOS AppDrop upload so it reuses the
-      # iOS device runtime the iOS build just warmed on this runner;
-      # when decide skipped the iOS build (JS-only push), warm it here.
-      # It waits for the main job (via this job's needs) so the build
-      # embeds the right deployment's Convex URL (production on main,
-      # branch preview otherwise).
+      # macOS has no OTA, so an app change needs a fresh native build
+      # to ship there — but only then. The steps below are gated on
+      # macos=true (app-affecting or native-justified main merges, or
+      # a forced production-native dispatch); backend/docs-only merges
+      # and all PRs skip them (and usually skip this job entirely).
+      # It runs in this job after the iOS AppDrop upload so it reuses
+      # the iOS device runtime the iOS build just warmed on this
+      # runner; when decide skipped the iOS build (JS-only push on
+      # main: OTA + macOS, no native), warm it here. It waits for the
+      # main job (via this job's needs) so the build embeds the
+      # production Convex URL.
       - name: Warm iOS runtime for macOS build
-        if: needs.main.outputs.native != 'true'
+        if: needs.main.outputs.macos == 'true' && needs.main.outputs.native != 'true'
         working-directory: apps/app
         run: |
           sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
@@ -306,6 +500,7 @@ jobs:
       # builder chunk to copy that binary instead of compiling. Remove once
       # upstream fixes the macOS path.
       - name: Patch native-compiler image tool for macOS build
+        if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         run: |
           python3 - <<'PY'
@@ -324,6 +519,7 @@ jobs:
           PY
 
       - name: Build macOS app
+        if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         env:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
@@ -339,6 +535,7 @@ jobs:
           one build --target macos --outdir ./build-macos
 
       - name: Upload macOS app to AppDrop
+        if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         env:
           APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
@@ -355,9 +552,12 @@ jobs:
           test -n "$url"
           printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
 
-  # After the web deploy above (preview on PRs, production on main),
-  # build the Android app and upload the APK to AppDrop (debug-signed by One when no
-  # signing key is given; Android recipients download it directly).
+  # Production-only Android build, after the production web deploy on
+  # main: builds the Android app and uploads the APK to AppDrop
+  # (debug-signed by One when no signing key is given; Android
+  # recipients download it directly). Gated on native=true, which the
+  # decide step only sets on main when justified (or when forced via
+  # a production-native dispatch); PRs never run this job.
   android:
     name: Build Android app and upload to AppDrop
     needs: main
@@ -400,8 +600,10 @@ jobs:
       # from secrets when set (enables Play uploads and in-place updates);
       # otherwise generates an ephemeral per-run keystore (starter-kit
       # fallback — each build must be installed fresh). Builds embed the
-      # OTA public key and the PR channel (preview OTA URL + preview
-      # runtimeVersion rewritten into one.config.ts for this build only).
+      # OTA public key and the production channel (committed prod URL +
+      # runtimeVersion 1.0; the URL is rewritten from the main job's
+      # site_url output for this build only). Production-only: the
+      # native gate above never fires on PRs.
       - name: Build Android app (release)
         working-directory: apps/app
         env:
@@ -412,7 +614,6 @@ jobs:
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
@@ -422,8 +623,6 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then

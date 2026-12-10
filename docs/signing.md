@@ -72,22 +72,63 @@ new drop link.
 - Binaries embed `ONE_UPDATES_PUBLIC_KEY` + `native.app.updates.url`
   (`https://<deployment>.convex.site/ota`) + `runtimeVersion` from
   `one.config.ts`. Builds without the public key have updates disabled.
-- OTA-first flow: one `main` job (lint, check/test, web deploy) then
-  decides from the OTA channel + incremental diff whether a native
-  rebuild is needed and publishes whole-app signed bundles from source to
-  that deployment's `/ota/` prefix (second static-hosting instance in
-  `packages/backend/convex/convex.config.ts` — no custom schema). iOS and
-  Android native jobs run on their own optional machines only when the
-  decide step says so; macOS always builds in parallel (no OTA there).
-  Channels (one main, many previews): production is the prod deployment
-  with the committed `runtimeVersion` (`1.0` — bump it in `one.config.ts`
-  on native changes); each PR previews on its own branch preview
-  deployment with derived `runtimeVersion: pr-<number>`, so any number of
-  PRs can be open, created, and updated simultaneously without colliding.
-  A PR's first run builds its iOS/Android binaries once (the channel is
-  baked into the binary); later JS-only pushes to that PR publish OTA
-  only. The app checks via `hooks/useAppUpdates.ts`.
+- OTA-first flow: one Linux `main` job (backend lint, `one check` /
+  `one test`, web deploy — production on `main`, preview on PRs) runs
+  the decide step, which sets `native` / `ota` / `macos` outputs from
+  the incremental diff, the production OTA channel, and any
+  `workflow_dispatch` mode (see the CI trigger matrix below). The
+  separate `ota` job (macOS — `one updates publish` must run on an
+  Apple Silicon Mac) publishes whole-app signed bundles to the
+  production deployment's `/ota/` prefix (second static-hosting
+  instance in `packages/backend/convex/convex.config.ts` — no custom
+  schema) only when `ota=true`. iOS/Android native jobs run only when
+  `native=true`; the macOS desktop build (same job as iOS, reusing its
+  warmed runtime) runs only when `macos=true`. Production is the prod
+  deployment with the committed `runtimeVersion` (`1.0` — bump it in
+  `one.config.ts` on native changes). PRs preview on their own branch
+  preview deployment **web-only**: the old per-PR `pr-<number>`
+  baked-in runtime channels are gone, because no installed binary
+  carries them, so automatic PR native/OTA builds bought nothing.
+  The app checks via `hooks/useAppUpdates.ts`.
 - Bump `runtimeVersion` in `one.config.ts` whenever native code changes.
+
+## CI trigger matrix
+
+All runs start with the Linux `main` job (checks + web deploy to
+production on `main`, to a branch preview otherwise; the preview-auth
+mirror in `docs/authentication.md` is unchanged). What else runs:
+
+| Event / diff | Prod OTA (Mac) | iOS + Android native | macOS desktop |
+| --- | --- | --- | --- |
+| PR (any diff) | — | — | — (web preview only) |
+| `main` push, backend-only (`packages/backend/**`) | — | — | — |
+| `main` push, docs-only (`*.md`, `README.md`) | — | — | — |
+| `main` push, app JS/assets (`apps/app/**`), OTA channel present | ✓ | — | ✓ |
+| `main` push, native-affecting diff¹ or OTA channel missing | ✓ | ✓ | ✓ |
+| `workflow_dispatch` `mode=web-only` | — | — | — |
+| `workflow_dispatch` `mode=production-ota` (from `main`) | ✓ | — | — |
+| `workflow_dispatch` `mode=production-native` (from `main`) | ✓ | ✓ | ✓ |
+
+¹ Native-affecting: `apps/app/one.config.ts`, `apps/app/package.json`,
+`apps/app/bun.lock`, `apps/app/public/`, `*.swift`/`*.kt`, platform
+files (`*.ios.*`, `*.android.*`, `*.macos.*`, …), `routes/_desktop.ts`,
+`routes/_commands.ts`, or `.github/workflows/deploy.yml` itself.
+Backend `package.json`/`bun.lock` bumps do **not** count (backend-only
+row above). `production-*` modes dispatched from a non-`main` ref are
+ignored with a step-summary notice (web-only preview still deploys).
+A dispatch with no diff base (`mode=auto` from `main`, or a first run)
+conservatively assumes app + native affecting, i.e. a full release —
+that is the explicit recovery path when gating ever misses a build, as
+are the `production-ota` / `production-native` modes above and a plain
+re-run of a failed run (the Linux deploy is idempotent).
+
+Why the split is safe on the pinned One 3.2.3: the installer ships a
+standalone Linux x64/arm64 binary, and `one check` (all-platform
+source/type checks), default headless `one test` (this repo's tests
+declare no iOS-specific targets), and `one export` (SPA web bundle)
+need no Apple tooling. Only `one updates publish`, iOS/macOS native
+builds, and the iOS-runtime warm-up stay on Mac jobs, and each is
+gated as above. Android native builds already run on Linux.
 
 ## Google Play (when a ready account exists)
 
@@ -100,7 +141,9 @@ AppDrop sideload links still work.
 
 ## macOS updates
 
-Ad-hoc PR builds update by replacing the app through the same AppDrop link
+Ad-hoc builds (now produced only on `main` for app-affecting changes,
+or by a forced `production-native` dispatch — never automatically for
+PRs) update by replacing the app through the same AppDrop link
 (manage key above). True Sparkle auto-updates with a “Check for Updates”
 menu item require a paid Developer ID signing identity in One’s release
 flow (`--update-feed` + `ONE_SPARKLE_DIR`/`ONE_SPARKLE_PUBLIC_KEY`; the

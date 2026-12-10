@@ -119,5 +119,5 @@ cd apps/app && one check          # 0 errors, 0 warnings (all platforms)
 cd apps/app && one test           # 4 pass
 cd apps/app && one verify         # build + audits pass: / and /threads/sample, light/dark, 390px/1024px, 0 unnamed controls, 0 overflows
 cd packages/backend && bun run lint   # typecheck + eslint pass
-one updates publish --root apps/app --signing-key <ed25519-key>   # OTA bundle builds (iOS + Android)
+one updates publish --root apps/app --signing-key <ed25519-key>   # OTA bundle builds (iOS + Android; publisher needs a Mac)
 ```

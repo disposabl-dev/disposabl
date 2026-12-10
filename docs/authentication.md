@@ -21,6 +21,10 @@ In CI, `VITE_DISPOSABL_AUTHENTICATION` comes from the GitHub repo variable
 `DISPOSABL_AUTHENTICATION` (`vars.DISPOSABL_AUTHENTICATION` in
 `.github/workflows/deploy.yml`) and is passed only to build/deploy steps —
 never to the check/test step, so tests always run against the no-auth app.
+The Linux main job builds the web bundle with it (production on `main`,
+preview on PRs — see the CI trigger matrix in `docs/signing.md`); on
+`main` app changes the gated OTA/native/macOS builds receive the same
+variable, so every shipped bundle matches its deployment's switch.
 
 For local development, set `VITE_DISPOSABL_AUTHENTICATION=true` in
 `apps/app/.env.local` (see `apps/app/.env.example`) and make sure the Convex
@@ -61,8 +65,9 @@ surfaces), so nothing half-creates an account.
    (preview sessions reset on every push).
 
 3. **Flip the app-side switch**: set the GitHub repo variable
-   `DISPOSABL_AUTHENTICATION` to `true` (CI then builds every platform with
-   sign-in), or `VITE_DISPOSABL_AUTHENTICATION=true` locally.
+   `DISPOSABL_AUTHENTICATION` to `true` (CI then builds web everywhere
+   and, on `main` app changes, the native/OTA platforms with sign-in),
+   or `VITE_DISPOSABL_AUTHENTICATION=true` locally.
 
 4. **Redeploy the backend** so it picks up the new environment
    (`bunx convex deploy`, or let CI do it).
