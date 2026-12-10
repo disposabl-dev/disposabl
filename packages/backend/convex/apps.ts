@@ -40,18 +40,21 @@ export const create = mutation({
       );
     }
     if (
-      !Number.isInteger(args.githubRepositoryId) ||
+      !Number.isSafeInteger(args.githubRepositoryId) ||
       args.githubRepositoryId <= 0
     ) {
       throw new Error("githubRepositoryId must be a positive integer");
     }
     if (
-      !Number.isInteger(args.convexProjectId) ||
+      !Number.isSafeInteger(args.convexProjectId) ||
       args.convexProjectId <= 0
     ) {
       throw new Error("convexProjectId must be a positive integer");
     }
-    if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.slug)) {
+    if (
+      args.slug.length > 64 ||
+      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.slug)
+    ) {
       throw new Error("Invalid slug");
     }
     const byRepository = await ctx.db
