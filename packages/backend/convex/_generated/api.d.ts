@@ -10,12 +10,15 @@
 
 import type * as agents from "../agents.js";
 import type * as ai from "../ai.js";
+import type * as apps from "../apps.js";
 import type * as auth from "../auth.js";
 import type * as authSettings from "../authSettings.js";
 import type * as bashTool from "../bashTool.js";
 import type * as boat from "../boat.js";
+import type * as deployments from "../deployments.js";
 import type * as files from "../files.js";
 import type * as ping from "../ping.js";
+import type * as previews from "../previews.js";
 import type * as threads_index from "../threads/index.js";
 import type * as users from "../users.js";
 import type * as workflows from "../workflows.js";
@@ -29,12 +32,15 @@ import type {
 declare const fullApi: ApiFromModules<{
   agents: typeof agents;
   ai: typeof ai;
+  apps: typeof apps;
   auth: typeof auth;
   authSettings: typeof authSettings;
   bashTool: typeof bashTool;
   boat: typeof boat;
+  deployments: typeof deployments;
   files: typeof files;
   ping: typeof ping;
+  previews: typeof previews;
   "threads/index": typeof threads_index;
   users: typeof users;
   workflows: typeof workflows;
