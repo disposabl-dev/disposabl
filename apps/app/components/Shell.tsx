@@ -1,8 +1,7 @@
 import './Shell.css'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useKeyboardValues } from 'one'
-import { SafeArea } from 'one/ui'
+import { Link, useKeyboardValues, useSafeAreaInsets } from 'one'
 import { ConvexReactClient, useConvexAuth, useQuery } from 'convex/react'
 import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
@@ -33,7 +32,6 @@ const headerStyle = {
   flexShrink: 0,
   borderBottom: '1px solid light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%))',
   paddingLeft: 12,
-  paddingRight: 12,
 } satisfies One.CSSProperties
 
 const titleLinkStyle = {
@@ -48,6 +46,8 @@ const headerButtonStyle = {
   border: 0,
   borderRadius: 8,
   minHeight: 36,
+  flexShrink: 0,
+  whiteSpace: 'nowrap',
   padding: '6px 12px',
   fontFamily: 'inherit',
   fontSize: 14,
@@ -58,6 +58,10 @@ const headerButtonStyle = {
 } satisfies One.CSSProperties
 
 const usernameStyle = {
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
   fontSize: 14,
   fontWeight: 600,
   lineHeight: '20px',
@@ -136,19 +140,22 @@ function SignedInControls() {
 }
 
 function AppFrame({ children }: { children: ReactNode }) {
+  const { top, right } = useSafeAreaInsets()
+  // Some iOS windows report a zero top inset with a visible status area.
+  const needsStatusInset = process.env.ONE_PLATFORM === 'ios' && top === 0
+  const topInset = needsStatusInset ? 56 : top
+  const trailingInset = Math.max(12 + right, needsStatusInset ? 76 : 12)
   return (
     <>
-      <SafeArea.View edges={['top']} style={{ flexShrink: 0 }}>
-        <header style={headerStyle}>
-          <ThreadSheet />
-          <Link href="/" style={titleLinkStyle}>
-            Disposabl
-          </Link>
-          <span style={{ flex: 1 }} />
-          <UpdateButton />
-          <SignedInControls />
-        </header>
-      </SafeArea.View>
+      <header style={{ ...headerStyle, marginTop: topInset, paddingRight: trailingInset }}>
+        <ThreadSheet />
+        <Link href="/" style={titleLinkStyle}>
+          Disposabl
+        </Link>
+        <span style={{ flex: 1 }} />
+        <UpdateButton />
+        <SignedInControls />
+      </header>
       <div
         style={{
           display: 'flex',

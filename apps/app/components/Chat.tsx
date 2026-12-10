@@ -47,8 +47,7 @@ import { MessageMarkdown } from './MessageMarkdown'
  * on web) and `fetch(uri).blob()` feeds the same upload flow sandboxer
  * uses. What still does not carry over: PromptInput's drag-drop,
  * clipboard paste, and screen capture (web-only DOM features), and the
- * signed-out prompt queue (the optional-auth gate in Shell already
- * keeps signed-out users on the sign-in screen when auth is enabled).
+ * signed-out prompt queue. Shell requires a session before opening chat.
  */
 
 // sandboxer design tokens (src/index.css), via light-dark() so one
