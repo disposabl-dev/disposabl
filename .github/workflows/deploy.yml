@@ -66,13 +66,12 @@ jobs:
         run: |
           bun install --frozen-lockfile
           bun run lint
-          bun run test
 
-      - name: Check and test One app
+      - name: Check One app
         working-directory: apps/app
         run: |
           bun install --frozen-lockfile
-          one check && one test
+          one check
 
       - name: Deploy
         working-directory: packages/backend

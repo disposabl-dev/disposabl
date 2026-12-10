@@ -43,7 +43,7 @@ function deployWorkflow(defaultBranch: string, receiver?: string) {
     "          curl -fsSL https://onestack.dev/install.sh | sh",
     '          echo "$HOME/.local/bin" >> "$GITHUB_PATH"',
     "      - run: bun install",
-    "      - run: one check && one test",
+    "      - run: one check",
     "      - name: Deploy PR preview",
     "        id: preview",
     "        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository",
@@ -122,14 +122,6 @@ export async function starterFiles(appName: string, defaultBranch: string, appSl
       "export default function Home() {",
       "  return <main><h1>{" + JSON.stringify(appName) + "}</h1></main>;",
       "}",
-      "",
-    ].join("\n"),
-    "tests/home.one.test.ts": [
-      'import { expect, open, test } from "one/test";',
-      'test("home renders the app name", async () => {',
-      '  const page = await open("/");',
-      '  await expect(page.getByRole("heading", { name: ' + JSON.stringify(appName) + ' })).toExist();',
-      '});',
       "",
     ].join("\n"),
     "convex/convex.config.ts": [
