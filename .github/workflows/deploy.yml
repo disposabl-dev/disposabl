@@ -167,6 +167,19 @@ jobs:
         working-directory: packages/backend
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
+  report:
+    if: >
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    needs: main
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/report-deployment.yml
+    with:
+      deployment_url: ${{ needs.main.outputs.site_url }}
+      receiver_url: ${{ needs.main.outputs.site_url }}
+      allow_unlinked: true
+
   # After the web deploy above (preview on PRs, production on main),
   # build the iOS device app (only when decide outputs native=true),
   # package it as an unsigned IPA, and upload it to AppDrop

@@ -111,23 +111,28 @@ The numeric repository ID uniquely identifies the app for future reports.
 The same ID can be linked again to update the repository name or owner after
 a rename or transfer.
 
-Send a JSON report to `POST /api/github/deployment-report` on the Convex
-deployment's site URL. Request a GitHub Actions OIDC token with that URL as
-the audience.
-The workflow needs GitHub's `id-token: write` permission. Any workflow in
-the linked repository that can mint a token for the audience can report.
+Use the reusable report job after the deploy job has published the web URL.
+The job requests a fresh GitHub OIDC token and sends the report to the central
+Disposabl backend. Its audience is the central backend's Convex site URL.
+The deployed app's URL comes from the deploy job output and is recorded
+in the report.
 
-```sh
-# DISPOSABL_SITE_URL is the receiving deployment's https://…convex.site URL.
-token=$(curl -fsS --get "$ACTIONS_ID_TOKEN_REQUEST_URL" \
-  --data-urlencode "audience=$DISPOSABL_SITE_URL" \
-  -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -er .value)
-report=$(jq -n --arg sha "$GITHUB_SHA" \
-  '{environment:"production", platform:"web", commitSha:$sha, status:"success"}')
-curl -fsS "$DISPOSABL_SITE_URL/api/github/deployment-report" \
-  -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
-  --data "$report"
+```yaml
+jobs:
+  # The existing deploy job publishes outputs.site_url.
+  report:
+    needs: deploy
+    permissions:
+      id-token: write
+    uses: disposabl-dev/disposabl-one/.github/workflows/report-deployment.yml@main
+    with:
+      deployment_url: ${{ needs.deploy.outputs.site_url }}
 ```
+
+Use this job in workflows that deploy the default branch or pull requests.
+The Disposabl repo passes its own discovered site URL as the receiver so
+its PRs test report authentication against their Convex previews. An
+unlinked repository is reported as an error for customer workflows.
 
 Preview reports use `environment: "preview"` and include `previewSlug` and
 `prNumber`. Reports create pending previews and preserve the current status
