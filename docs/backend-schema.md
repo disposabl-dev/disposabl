@@ -66,9 +66,11 @@ the same user+provider supersedes the old one.
   it), `live?` (published web/store links + review status).
   Indexes: `by_userId`, `by_slug`, `by_githubRepositoryId`,
   `by_agentThreadId`. `apps.create` takes only `slug` and/or `name`
-  (the missing one is derived); `githubOwner` auto-copies from the
-  caller's GitHub connection when present. Deployments carry build
-  results.
+  (the missing one is derived; a name-derived slug gets a small
+  numeric suffix on collision instead of failing, and GitHub repo
+  creation later applies the same suffix strategy on name
+  conflicts); `githubOwner` auto-copies from the caller's GitHub
+  connection when present. Deployments carry build results.
 - `previews`: `appId`, `previewSlug`, `prNumber`, `status`
   (`pending` | `published` | `archived` — created `pending`, the
   default, and moved by product actions only; deploy reports never

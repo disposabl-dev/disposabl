@@ -66,6 +66,10 @@ describe("deriveSlugAndName", () => {
       slug: "demo",
       name: "Demo",
     });
+    // Long names slugify-truncate to the 64-char slug limit.
+    expect(
+      deriveSlugAndName({ name: "word ".repeat(30) }).slug.length,
+    ).toBeLessThanOrEqual(64);
   });
 
   test("requires one of slug/name and a valid slug", () => {

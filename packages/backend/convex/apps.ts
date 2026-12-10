@@ -41,7 +41,9 @@ export function deriveSlugAndName(args: {
     slug = name
       .toLowerCase()
       .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+|-+$/g, "");
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 64)
+      .replace(/-+$/g, "");
   }
   if (!slug) throw new Error("slug or name is required");
   if (slug.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
@@ -65,8 +67,13 @@ export function deriveSlugAndName(args: {
  * connection when one exists, and the remaining linkage fields
  * (repo name/id, Convex project) stay unset until the repo/project
  * is linked — `githubRepositoryId` must be set by then for OIDC
- * deploy reports to resolve this app. Slug is globally unique
- * (by_slug), enforced atomically in this mutation.
+ * deploy reports to resolve this app. Slugs are globally unique
+ * (by_slug): a slug derived from the name is made unique with a
+ * small numeric suffix (-2, -3, ...) on collision instead of
+ * failing, while an explicitly provided slug that is taken is
+ * rejected. GitHub repo creation (connections step) should apply
+ * the same suffix strategy if GitHub reports the derived repo
+ * name as taken.
  */
 export const create = mutation({
   args: {
@@ -77,12 +84,28 @@ export const create = mutation({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Unauthenticated");
-    const { slug, name } = deriveSlugAndName(args);
-    const bySlug = await ctx.db
-      .query("apps")
-      .withIndex("by_slug", (q) => q.eq("slug", slug))
-      .unique();
-    if (bySlug) throw new Error("Slug already taken");
+    const derived = deriveSlugAndName(args);
+    let slug = derived.slug;
+    const name = derived.name;
+    const slugTaken = async (candidate: string) =>
+      Boolean(
+        await ctx.db
+          .query("apps")
+          .withIndex("by_slug", (q) => q.eq("slug", candidate))
+          .unique(),
+      );
+    if (args.slug) {
+      if (await slugTaken(slug)) throw new Error("Slug already taken");
+    } else {
+      // Slug came from the name: suffix until unique (base truncated
+      // so slug + "-99" stays within the 64-char limit).
+      let suffix = 2;
+      while (await slugTaken(slug)) {
+        slug = `${derived.slug.slice(0, 61)}-${suffix}`;
+        suffix += 1;
+        if (suffix > 99) throw new Error("Could not allocate a unique slug");
+      }
+    }
     const connection = await ctx.db
       .query("connections")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
