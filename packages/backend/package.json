@@ -3,11 +3,11 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "deploy": "bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
-    "dev": "bunx convex dev",
-    "lint": "bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0",
-    "postinstall": "patch-package",
-    "typecheck": "tsc -p convex"
+    "deploy": "bun run generate:platforms && bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
+    "dev": "bun ../disposabl-kit/server/platforms-build.ts --dev",
+    "lint": "bun run generate:platforms && bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0",
+    "typecheck": "tsc -p convex",
+    "generate:platforms": "bun ../disposabl-kit/server/platforms-build.ts"
   },
   "dependencies": {
     "@boatdev/convex": "^0.3.0",
@@ -15,15 +15,20 @@
     "@convex-dev/ai-budget": "^1.1.3",
     "@convex-dev/ai-sdk-provider": "^0.3.1",
     "@convex-dev/auth": "^2.1.0",
+    "@convex-dev/mcp": "0.1.0-alpha.0",
+    "@convex-dev/r2": "0.11.1",
     "@convex-dev/static-hosting": "0.2.2",
     "@convex-dev/workflow": "^0.5.1",
     "@convex-dev/workpool": "^0.5.1",
-    "ai": "^7.1.3",
-    "convex": "^1.51.1",
+    "ai": "^7.1.4",
+    "convex": "^1.51.2",
+    "jose": "^5.10.0",
+    "libsodium-wrappers": "0.8.4",
+    "slugify": "^1.6.9",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@convex-dev/eslint-plugin": "^5.0.1",
+    "@convex-dev/eslint-plugin": "^6.0.1",
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
