@@ -81,10 +81,14 @@ export default defineSchema({
     slug: v.string(),
     name: v.string(),
     icon: v.optional(v.string()),
-    githubOwner: v.string(),
-    githubRepoName: v.string(),
-    githubRepositoryId: v.number(),
-    convexProjectId: v.number(),
+    // Linkage to the app's GitHub repo + Convex project. Optional
+    // until linked (apps.create takes only slug/name); a
+    // githubRepositoryId must be set before OIDC deploy reports
+    // can resolve this app.
+    githubOwner: v.optional(v.string()),
+    githubRepoName: v.optional(v.string()),
+    githubRepositoryId: v.optional(v.number()),
+    convexProjectId: v.optional(v.number()),
     agentThreadId: v.optional(v.string()),
     live: v.optional(v.object({
       web: v.string(),

@@ -2,18 +2,12 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api.js";
+import { deriveSlugAndName } from "./apps.js";
 import schema from "./schema.js";
 
 const modules = import.meta.glob("./**/*.ts");
 
-const appArgs = {
-  slug: "demo",
-  name: "Demo",
-  githubOwner: "acme",
-  githubRepoName: "demo",
-  githubRepositoryId: 4242,
-  convexProjectId: 7,
-};
+const appArgs = { slug: "demo", name: "Demo" };
 
 // Owner-path coverage via real sessions needs the auth components
 // registered; their password WASM glue doesn't resolve under
@@ -50,10 +44,34 @@ describe("signed-out access", () => {
     ).resolves.toBeNull();
   });
 
-  test("apps.create while signed out explains auth is disabled", async () => {
+  test("apps.create while signed out throws Unauthenticated", async () => {
     const t = convexTest(schema, modules);
     await expect(t.mutation(api.apps.create, appArgs)).rejects.toThrow(
-      "Authentication is not enabled",
+      "Unauthenticated",
+    );
+  });
+});
+
+describe("deriveSlugAndName", () => {
+  test("derives slug from name and name from slug", () => {
+    expect(deriveSlugAndName({ name: "My Cool App" })).toEqual({
+      slug: "my-cool-app",
+      name: "My Cool App",
+    });
+    expect(deriveSlugAndName({ slug: "demo-app" })).toEqual({
+      slug: "demo-app",
+      name: "Demo App",
+    });
+    expect(deriveSlugAndName({ slug: "demo", name: "Demo" })).toEqual({
+      slug: "demo",
+      name: "Demo",
+    });
+  });
+
+  test("requires one of slug/name and a valid slug", () => {
+    expect(() => deriveSlugAndName({})).toThrow("slug or name is required");
+    expect(() => deriveSlugAndName({ slug: "Bad Slug" })).toThrow(
+      "Invalid slug",
     );
   });
 });

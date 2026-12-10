@@ -1,9 +1,5 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
-import {
-  AUTH_DISABLED_MESSAGE,
-  authenticationEnabled,
-} from "./authSettings";
 import type { Doc, Id } from "./_generated/dataModel";
 import {
   mutation,
@@ -32,69 +28,72 @@ export async function getOwnedApp(
 }
 
 /**
- * Register an app for the signed-in user. Args are the registration
- * fields only (default-deny pick from the apps doc): server-managed
- * fields like `live` and `agentThreadId` are never client-writable.
- * `githubRepositoryId` must be unique — it's the OIDC join key deploy
- * reports resolve through — and `slug` is globally unique (by_slug).
- *
- * Known limitation: repository ownership isn't verified yet (that
- * arrives with the connections functions); uniqueness is still
- * enforced atomically in this mutation.
+ * Resolve the (slug, name) pair from whichever the caller supplied:
+ * slug is slugified from name, name is title-cased from slug.
+ */
+export function deriveSlugAndName(args: {
+  slug?: string;
+  name?: string;
+}): { slug: string; name: string } {
+  let slug = args.slug;
+  const name = args.name?.trim() || undefined;
+  if (!slug && name) {
+    slug = name
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+  }
+  if (!slug) throw new Error("slug or name is required");
+  if (slug.length > 64 || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    throw new Error("Invalid slug");
+  }
+  return {
+    slug,
+    name:
+      name ??
+      slug
+        .split("-")
+        .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+        .join(" "),
+  };
+}
+
+/**
+ * Register an app for the signed-in user from just a slug and/or a
+ * name (the missing one is derived). Everything else is added
+ * server-side: `githubOwner` is copied from the caller's GitHub
+ * connection when one exists, and the remaining linkage fields
+ * (repo name/id, Convex project) stay unset until the repo/project
+ * is linked — `githubRepositoryId` must be set by then for OIDC
+ * deploy reports to resolve this app. Slug is globally unique
+ * (by_slug), enforced atomically in this mutation.
  */
 export const create = mutation({
-  args: schema
-    .doc("apps")
-    .pick(
-      "slug",
-      "name",
-      "icon",
-      "githubOwner",
-      "githubRepoName",
-      "githubRepositoryId",
-      "convexProjectId",
-    ).fields,
+  args: {
+    slug: v.optional(v.string()),
+    name: v.optional(v.string()),
+  },
   returns: v.id("apps"),
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx);
-    if (!userId) {
-      throw new Error(
-        authenticationEnabled() ? "Unauthenticated" : AUTH_DISABLED_MESSAGE,
-      );
-    }
-    if (
-      !Number.isSafeInteger(args.githubRepositoryId) ||
-      args.githubRepositoryId <= 0
-    ) {
-      throw new Error("githubRepositoryId must be a positive integer");
-    }
-    if (
-      !Number.isSafeInteger(args.convexProjectId) ||
-      args.convexProjectId <= 0
-    ) {
-      throw new Error("convexProjectId must be a positive integer");
-    }
-    if (
-      args.slug.length > 64 ||
-      !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.slug)
-    ) {
-      throw new Error("Invalid slug");
-    }
-    const byRepository = await ctx.db
-      .query("apps")
-      .withIndex("by_githubRepositoryId", (q) =>
-        q.eq("githubRepositoryId", args.githubRepositoryId),
-      )
-      .unique();
-    if (byRepository) {
-      throw new Error("An app already exists for this GitHub repository");
-    }
+    if (!userId) throw new Error("Unauthenticated");
+    const { slug, name } = deriveSlugAndName(args);
     const bySlug = await ctx.db
       .query("apps")
-      .withIndex("by_slug", (q) => q.eq("slug", args.slug))
+      .withIndex("by_slug", (q) => q.eq("slug", slug))
       .unique();
     if (bySlug) throw new Error("Slug already taken");
-    return await ctx.db.insert("apps", { ...args, userId });
+    const connection = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    const githubOwner = connection?.github?.owner;
+    return await ctx.db.insert("apps", {
+      userId,
+      slug,
+      name,
+      ...(githubOwner ? { githubOwner } : {}),
+    });
   },
 });
 

@@ -57,14 +57,18 @@ the same user+provider supersedes the old one.
 
 ## `apps` / `previews` — basic identity
 
-- `apps`: `userId`, `slug`, `name`, `githubOwner`, `githubRepoName`,
-  `githubRepositoryId` (mandatory — the OIDC join key: deploy reports
-  arrive authenticated by repository id), `convexProjectId`, and
-  optional `agentThreadId` (the chat thread that built it). Indexes:
-  `by_userId`, `by_slug`, `by_githubRepositoryId`, `by_agentThreadId`.
-  `live?` carries published web/store links + review status;
-  deployments carry build results. Client-writable at creation: every
-  field except server-managed `userId`, `agentThreadId`, and `live`.
+- `apps`: `userId`, `slug`, `name`, optional `icon`, linkage
+  `githubOwner?` / `githubRepoName?` / `githubRepositoryId?` /
+  `convexProjectId?` (set when the repo/project is linked;
+  `githubRepositoryId` is the OIDC join key — deploy reports arrive
+  authenticated by repository id, so it must be set before reports
+  resolve), optional `agentThreadId` (the chat thread that built
+  it), `live?` (published web/store links + review status).
+  Indexes: `by_userId`, `by_slug`, `by_githubRepositoryId`,
+  `by_agentThreadId`. `apps.create` takes only `slug` and/or `name`
+  (the missing one is derived); `githubOwner` auto-copies from the
+  caller's GitHub connection when present. Deployments carry build
+  results.
 - `previews`: `appId`, `previewSlug`, `prNumber`, `status`
   (`pending` | `published` | `archived` — created `pending`, the
   default, and moved by product actions only; deploy reports never
