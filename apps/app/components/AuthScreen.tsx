@@ -86,11 +86,12 @@ type FlowFailure = {
     minimumLength?: number
     maximumLength?: number
     retryAfterMs?: number
+    cause?: unknown
   }
 }
 
 function errorMessage(failure: FlowFailure): string {
-  const { error, minimumLength, maximumLength, retryAfterMs } = failure.userError
+  const { error, minimumLength, maximumLength, retryAfterMs, cause } = failure.userError
   switch (error) {
     case 'INVALID_CREDENTIALS':
     case 'USER_NOT_FOUND':
@@ -118,7 +119,11 @@ function errorMessage(failure: FlowFailure): string {
       return `Too many attempts. Try again in ${seconds}s.`
     }
     case 'OTHER_ERROR':
-      return 'Something went wrong. Check your connection and try again.'
+      // The backend throws this while DISPOSABL_AUTHENTICATION is off on the
+      // deployment (packages/backend/convex/authSettings.ts).
+      return cause instanceof Error && cause.message.includes('not enabled')
+        ? 'Authentication is not enabled on this deployment.'
+        : 'Something went wrong. Check your connection and try again.'
     default:
       return 'Something went wrong. Please try again.'
   }

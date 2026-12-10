@@ -7,6 +7,22 @@ import type {
 
 export type { TokenStorage } from '@convex-dev/auth/react'
 
+/** The only value that enables authentication: exactly "true". */
+export function isAuthenticationEnabledValue(value: string | undefined): boolean {
+  return value === 'true'
+}
+
+// Optional authentication switch (see docs/authentication.md). The canonical
+// variable is DISPOSABL_AUTHENTICATION on the Convex deployment
+// (packages/backend/convex/authSettings.ts); app bundles only receive
+// VITE_-prefixed variables (One's environment rules), so CI mirrors the same
+// setting into VITE_DISPOSABL_AUTHENTICATION at build time. Unset, empty, or
+// anything but "true" keeps the app in today's no-auth mode: no auth
+// provider, no sign-in screen.
+export const authenticationEnabled =
+  isAuthenticationEnabledValue(process.env.VITE_DISPOSABL_AUTHENTICATION) ||
+  isAuthenticationEnabledValue(process.env.DISPOSABL_AUTHENTICATION)
+
 // Function references are built by hand (see the note in components/Home.tsx):
 // at runtime one is `{ [Symbol.for('functionName')]: name }`, and importing
 // the backend's generated API breaks native bundling.

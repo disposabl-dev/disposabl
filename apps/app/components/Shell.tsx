@@ -1,11 +1,11 @@
 import './Shell.css'
 import { useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useKeyboardValues, useSafeAreaInsets } from 'one'
-import { ConvexReactClient, useConvexAuth, useQuery } from 'convex/react'
+import { Link, useKeyboardValues } from 'one'
+import { ConvexReactClient, ConvexProvider, useConvexAuth, useQuery } from 'convex/react'
 import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
-import { convexAuthApi, viewerRef } from '../lib/auth'
+import { authenticationEnabled, convexAuthApi, viewerRef } from '../lib/auth'
 import { tokenStorage } from '../lib/authStorage'
 import AuthScreen from './AuthScreen'
 import { ThreadSheet } from './ThreadSheet'
@@ -32,6 +32,8 @@ const headerStyle = {
   flexShrink: 0,
   borderBottom: '1px solid light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%))',
   paddingLeft: 12,
+  paddingRight: 12,
+  paddingTop: 'env(safe-area-inset-top, 0px)',
 } satisfies One.CSSProperties
 
 const titleLinkStyle = {
@@ -46,8 +48,6 @@ const headerButtonStyle = {
   border: 0,
   borderRadius: 8,
   minHeight: 36,
-  flexShrink: 0,
-  whiteSpace: 'nowrap',
   padding: '6px 12px',
   fontFamily: 'inherit',
   fontSize: 14,
@@ -58,10 +58,6 @@ const headerButtonStyle = {
 } satisfies One.CSSProperties
 
 const usernameStyle = {
-  minWidth: 0,
-  overflow: 'hidden',
-  textOverflow: 'ellipsis',
-  whiteSpace: 'nowrap',
   fontSize: 14,
   fontWeight: 600,
   lineHeight: '20px',
@@ -115,7 +111,7 @@ function UpdateButton() {
   )
 }
 
-/** Username and sign-out controls for the header. */
+/** Username + sign-out controls for the header (auth-enabled shell only). */
 function SignedInControls() {
   const viewer = useQuery(viewerRef, {})
   const { signOut } = useAuthActions()
@@ -139,22 +135,23 @@ function SignedInControls() {
   )
 }
 
-function AppFrame({ children }: { children: ReactNode }) {
-  const { top, right } = useSafeAreaInsets()
-  // Some iOS windows report a zero top inset with a visible status area.
-  const needsStatusInset = process.env.ONE_PLATFORM === 'ios' && top === 0
-  const topInset = needsStatusInset ? 56 : top
-  const trailingInset = Math.max(12 + right, needsStatusInset ? 76 : 12)
+function AppFrame({
+  children,
+  signedInControls,
+}: {
+  children: ReactNode
+  signedInControls: boolean
+}) {
   return (
     <>
-      <header style={{ ...headerStyle, marginTop: topInset, paddingRight: trailingInset }}>
+      <header style={headerStyle}>
         <ThreadSheet />
         <Link href="/" style={titleLinkStyle}>
           Disposabl
         </Link>
         <span style={{ flex: 1 }} />
         <UpdateButton />
-        <SignedInControls />
+        {signedInControls ? <SignedInControls /> : null}
       </header>
       <div
         style={{
@@ -198,7 +195,14 @@ function AuthGate({ children }: { children: ReactNode }) {
   return <>{children}</>
 }
 
-/** Shared app shell with session restoration and sign-in. */
+/**
+ * App shell shared by every route (see routes/_layout.tsx +
+ * routes/_layout.web.tsx): creates the Convex client once, mounts the
+ * optional-auth gate when the deployment has opted in, and frames the
+ * routed screen under a slim header. This is what sandboxer's App.tsx
+ * does with its web-only SidebarProvider shell; the thread list rides
+ * along as a one/ui Sheet (see ThreadSheet).
+ */
 export default function Shell({ children }: { children: ReactNode }) {
   const [client, setClient] = useState<ConvexReactClient>()
   const [error, setError] = useState('')
@@ -243,6 +247,16 @@ export default function Shell({ children }: { children: ReactNode }) {
       </main>
     )
   }
+  if (!authenticationEnabled) {
+    // Default mode: no auth provider, no sign-in screen.
+    return (
+      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
+        <ConvexProvider client={client}>
+          <AppFrame signedInControls={false}>{children}</AppFrame>
+        </ConvexProvider>
+      </main>
+    )
+  }
   return (
     <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
       <ConvexAuthProvider
@@ -252,7 +266,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         ambientSignIns={[]}
       >
         <AuthGate>
-          <AppFrame>{children}</AppFrame>
+          <AppFrame signedInControls>{children}</AppFrame>
         </AuthGate>
       </ConvexAuthProvider>
     </main>
