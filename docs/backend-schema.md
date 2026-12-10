@@ -101,17 +101,25 @@ Indexes: `by_appId_and_environment_and_platform` (latest production
 result per platform), `by_previewId_and_platform` (latest result
 per preview+platform).
 
-Transport: `POST /github/deployment-report` (`convex/http.ts`)
-verifies the GitHub Actions OIDC JWT (issuer
-`token.actions.githubusercontent.com`, audience
-`GITHUB_OIDC_AUDIENCE` env or `disposabl`) and takes
-`githubRepositoryId` from the verified `repository_id` claim —
-the payload never identifies the app. The internal mutation
+Transport: `POST /api/github/deployment-report` (`convex/http.ts`;
+the `/api` segment is the app's `httpPrefix`) verifies the GitHub
+Actions OIDC JWT (issuer `token.actions.githubusercontent.com`,
+RS256, audience from the required `GITHUB_OIDC_AUDIENCE` env —
+unset fails closed with 500) and takes `githubRepositoryId` from
+the verified `repository_id` claim (digit string or number) — the
+payload never identifies the app. Responses: 200 `{deploymentId,
+previewId?}`, 400 invalid payload (with `issues` paths), 401
+unauthorized, 404 no app registered for the repository, 413 body
+over 32 KB, 500 internal/misconfigured. The internal mutation
 (`deployments.reportFromOidc`) resolves the app, creates previews
-on first report (`status: "pending"`), and upserts the deployment
-row. Reports accept every platform in the schema union; no emitter
-calls it for `api`/`mcp` yet, so those rows appear only when the
-kit starts reporting them.
+on first report (`status: "pending"`; a slug bound to a different
+PR is rejected, an archived preview re-enters pending on reuse),
+and upserts the deployment row, ignoring reports whose token
+`iat` predates the row's `updatedAt`. Reports accept every
+platform in the schema union; no emitter calls it for `api`/`mcp`
+yet, so those rows appear only when the kit starts reporting them.
+Trust scope: the token proves repo origin — any workflow in the
+repo with `id-token: write` is a trusted deployer.
 
 ## Deliberately not yet
 

@@ -29,7 +29,7 @@ const app = defineApp({
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
     // Audience asked of GitHub Actions OIDC tokens (convex/http.ts).
-    // Unset falls back to "disposabl" in code.
+    // Required in practice: the endpoint fails closed (500) when unset.
     GITHUB_OIDC_AUDIENCE: v.optional(v.string()),
   },
 });
