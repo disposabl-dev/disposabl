@@ -16,6 +16,7 @@ import type * as bashTool from "../bashTool.js";
 import type * as boat from "../boat.js";
 import type * as deployments from "../deployments.js";
 import type * as files from "../files.js";
+import type * as http from "../http.js";
 import type * as ping from "../ping.js";
 import type * as previews from "../previews.js";
 import type * as threads_index from "../threads/index.js";
@@ -37,6 +38,7 @@ declare const fullApi: ApiFromModules<{
   boat: typeof boat;
   deployments: typeof deployments;
   files: typeof files;
+  http: typeof http;
   ping: typeof ping;
   previews: typeof previews;
   "threads/index": typeof threads_index;
