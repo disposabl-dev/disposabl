@@ -112,6 +112,14 @@ export default defineSchema({
     appId: v.id("apps"),
     previewSlug: v.string(),
     prNumber: v.number(),
+    // Lifecycle of the preview as a shareable surface: created
+    // "pending" (deploy reports still landing), then "published"
+    // when shared, "archived" when retired. Reports never change it.
+    status: v.union(
+      v.literal("pending"),
+      v.literal("published"),
+      v.literal("archived"),
+    ),
     proofs: v.optional(
       v.array(
         v.object({

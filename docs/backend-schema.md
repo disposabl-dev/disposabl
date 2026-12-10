@@ -61,7 +61,10 @@ the same user+provider supersedes the old one.
   optional `agentThreadId` (the chat thread that built it). Indexes:
   `by_userId`, `by_slug`, `by_githubRepositoryId`, `by_agentThreadId`.
   No release links here — deployments carry them.
-- `previews`: `appId`, `previewSlug`, and optional `proofs`
+- `previews`: `appId`, `previewSlug`, `prNumber`, `status`
+  (`pending` | `published` | `archived` — created `pending`, the
+  default, and moved by product actions only; deploy reports never
+  change it), and optional `proofs`
   (Convex storage file references — screenshots/videos/webp captured
   by CI or visual QA, served via `getUrl` at read time). Indexes:
   `by_appId`, `by_previewSlug`. Builds live in `deployments` with
