@@ -1,5 +1,5 @@
 import { v } from "convex/values";
-import { getOwnedApp } from "./ownership";
+import { getOwnedApp } from "./apps";
 import { query } from "./_generated/server";
 import schema from "./schema";
 

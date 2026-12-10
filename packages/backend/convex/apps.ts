@@ -4,9 +4,32 @@ import {
   AUTH_DISABLED_MESSAGE,
   authenticationEnabled,
 } from "./authSettings";
-import { getOwnedApp } from "./ownership";
-import { mutation, query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import {
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
 import schema from "./schema";
+
+/**
+ * The signed-in caller's app, or null when signed out, missing, or
+ * owned by someone else. Returning null (never throwing) keeps
+ * get-by-id queries usable in subscriptions without error boundaries
+ * and leaks nothing about other users' ids. Shared with previews.ts
+ * and deployments.ts for their transitive ownership checks.
+ */
+export async function getOwnedApp(
+  ctx: QueryCtx | MutationCtx,
+  appId: Id<"apps">,
+): Promise<Doc<"apps"> | null> {
+  const userId = await getAuthUserId(ctx);
+  if (!userId) return null;
+  const app = await ctx.db.get("apps", appId);
+  if (!app || app.userId !== userId) return null;
+  return app;
+}
 
 /**
  * Register an app for the signed-in user. Args are the registration
