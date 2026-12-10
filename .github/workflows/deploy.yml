@@ -11,11 +11,12 @@ name: Deploy app
 #     carries, so a web preview is the useful signal and Mac minutes are
 #     not spent minting throwaway binaries.
 #   * main push: Linux checks + production web deploy; the macOS OTA
-#     job runs only for app changes that can ship over the air; iOS,
-#     Android and the macOS desktop build run only when justified
-#     (native-affecting diff, missing OTA channel, or an explicit
-#     workflow_dispatch release mode). Backend-only and docs-only
-#     merges therefore never allocate a Mac.
+#     job runs only for compatible app changes; iOS, Android and the
+#     macOS desktop build run only when justified (native-affecting
+#     diff vs the successful-native baseline, a runtimeVersion bump,
+#     or an explicit workflow_dispatch release mode). Backend-only,
+#     docs-only, web-only and CI-only merges allocate zero Mac. No
+#     manifest/HTTP lookup gates anything (see the decide step).
 #   * workflow_dispatch is the explicit recovery path: `mode` can force
 #     a web-only redeploy, a production OTA publish, or a full
 #     production native release (main ref only for the latter two).
@@ -65,7 +66,9 @@ jobs:
   # already ran on this same Ubuntu runner family.
   #
   # Downstream gating, all driven by this job's outputs:
-  #   ota=true    -> the `ota` job (macOS) publishes production OTA.
+  #   ota=true    -> the `ota` job (macOS) publishes production OTA;
+  #                  when native=true it waits for both native jobs
+  #                  to succeed first (changed-runtime safety).
   #   native=true -> iOS/Android production native jobs below.
   #   macos=true  -> the macOS steps in the `ios` job (same runner, so
   #                  they reuse the iOS runtime that job warms).
@@ -176,13 +179,30 @@ jobs:
       #     previously used a unique baked-in runtimeVersion
       #     (pr-<number>), which no installed app carries, so minting
       #     them automatically bought nothing but Mac minutes.
-      #   * main push, backend-only or docs-only diff: all false.
-      #   * main push, app JS/asset diff (apps/app/**, excluding *.md):
-      #     ota + macos true (macOS has no OTA, so it still needs a
-      #     build to ship); native stays false while the production
-      #     OTA channel for the committed runtimeVersion exists.
-      #   * main push, native-affecting diff or missing OTA channel:
-      #     native + ota + macos true (full production release).
+      #   * main push, backend-only, docs-only, web-only (*.web.*) or
+      #     CI-only (this workflow) diff: all false — zero Mac.
+      #   * main push, app JS/CSS/asset diff (apps/app/**, excluding
+      #     *.md and web/macOS-only files): ota + macos true (macOS has
+      #     no OTA, so it still needs a build to ship); native stays
+      #     false for JS-only changes. No manifest/HTTP lookup gates
+      #     anything: a missing manifest is normal before the first
+      #     OTA for a runtimeVersion and never auto-rebuilds (recover
+      #     with a production-ota dispatch); manifest presence would
+      #     not prove a native binary embedding that runtimeVersion
+      #     ever shipped.
+      #   * main push, native-affecting diff or runtimeVersion bump:
+      #     production native justified. Binary-affecting changes
+      #     (one.config.ts, public/, Swift/Kotlin, desktop/command
+      #     routes) since the successful-native baseline (see the
+      #     baseline derivation in the script) WITHOUT a
+      #     runtimeVersion bump hold OTA: ota=false, native+macos=true,
+      #     on this and later JS-only pushes alike, so JS matched to
+      #     new native code cannot reach installed binaries that are
+      #     not known to contain it. Bump runtimeVersion in
+      #     one.config.ts to release; that push's OTA then publishes
+      #     only after its native jobs succeed (ota job ordering).
+      #     The runtimeVersion is always read from one.config.ts
+      #     (old vs new), never hardcoded.
       #   * no diff base (first run / manual dispatch): conservatively
       #     app + native affecting on main, so a recovery dispatch
       #     rebuilds everything instead of silently skipping it.
@@ -194,7 +214,6 @@ jobs:
         id: decide
         working-directory: packages/backend
         env:
-          SITE_URL: ${{ steps.deployment.outputs.site_url }}
           BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
           MODE: ${{ inputs.mode }}
         run: |
@@ -210,43 +229,127 @@ jobs:
           fi
           echo "changed files (base ${BASE_SHA:-none}):"; echo "$changed"
 
-          app_affecting=false; native_affecting=false; why_diff=""
-          if [ "$have_base" = true ]; then
-            # App-affecting = anything under apps/app except markdown
-            # (docs sitting next to the app must not trigger OTA/Mac).
-            if printf '%s\n' "$changed" | grep -v '\.md$' | grep -Eq '^apps/app/'; then
-              app_affecting=true; why_diff="app files changed"
+          # Configured runtimeVersion, old (base) vs new (HEAD). Always
+          # parsed from apps/app/one.config.ts — never hardcoded, so a
+          # bump in config automatically re-keys the channel probe,
+          # the OTA publish path, and the native justification below.
+          parse_rv() { sed -n "s/.*runtimeVersion:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" | head -n 1; }
+          rv_new=$(git show "$GITHUB_SHA:apps/app/one.config.ts" 2>/dev/null | parse_rv || true)
+          if [ -z "$rv_new" ]; then rv_new=$(parse_rv < ../../apps/app/one.config.ts 2>/dev/null || true); fi
+          rv_old=""; rv_changed=false
+
+          # Successful-native baseline for the configured runtime: the
+          # newest commit at/before HEAD that introduced rv_new (found
+          # by pickaxe on one.config.ts), floored at the verified
+          # successful release of the existing runtime — main run
+          # 48378713517 at aab90aa (all jobs succeeded, including
+          # Package IPA/AppDrop, APK/AppDrop and OTA upload). A later
+          # runtimeVersion bump supersedes the floor (its intro commit
+          # is newer). Binary-affecting changes after this baseline
+          # are native code that no successful release of rv_new is
+          # known to contain — even if later pushes are JS-only, a
+          # native job failed/was skipped, or a manual OTA published
+          # JS meanwhile (git history is the baseline; publishing OTA
+          # does not move it). No HTTP manifest lookup is used: a
+          # manifest's presence/absence proves nothing about native.
+          baseline_sha=""
+          if [ -n "$rv_new" ]; then
+            rv_pat=$(printf '%s' "$rv_new" | sed 's/\./\\./g')
+            baseline_sha=$(git log --format=%H -1 -G "runtimeVersion:[[:space:]]*['\"]${rv_pat}['\"]" -- ':(top)apps/app/one.config.ts' 2>/dev/null || true)
+          fi
+          known_good="aab90aa85778a2a1e8383d12f40504936b2d7799"
+          if git rev-parse --verify -q "$known_good" >/dev/null 2>&1 && git merge-base --is-ancestor "$known_good" "$GITHUB_SHA" 2>/dev/null; then
+            rv_known=$(git show "$known_good:apps/app/one.config.ts" 2>/dev/null | parse_rv || true)
+            if [ -n "$rv_known" ] && [ "$rv_known" = "$rv_new" ]; then
+              if [ -z "$baseline_sha" ] || git merge-base --is-ancestor "$baseline_sha" "$known_good" 2>/dev/null; then
+                baseline_sha="$known_good"
+              fi
             fi
-            # Native-affecting, scoped to the app package (the old
-            # unanchored package.json/bun.lock patterns also matched
-            # backend-only dependency bumps and would have forced Mac
-            # builds for backend-only changes).
-            if printf '%s\n' "$changed" | grep -Eq '^apps/app/one\.config\.ts$|^apps/app/package\.json$|^apps/app/bun\.lock$|^apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$|^\.github/workflows/deploy\.yml$'; then
-              native_affecting=true; why_diff="native-affecting files changed"
-            fi
-          else
-            app_affecting=true; native_affecting=true
-            why_diff="no diff base (first run/dispatch): assuming app+native affecting"
+          fi
+          if [ -z "$baseline_sha" ]; then
+            if [ "$have_base" = true ]; then baseline_sha="$BASE_SHA"; else baseline_sha="$GITHUB_SHA"; fi
           fi
 
-          # --- production OTA channel for the committed runtimeVersion --
-          # main -> prod deployment + rv 1.0 (bump in one.config.ts on
-          # native changes). Only probed on main: previews are web-only
-          # now, so a missing pr-<number> channel is no longer a reason
-          # to build native.
-          ota_channel=false; why_channel=""
-          if [ "$is_main" = true ]; then
-            ota_channel=true
-            for platform in ios android; do
-              code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/1.0/manifest.json" || true)
-              [ "$code" = 200 ] || { ota_channel=false; why_channel="no OTA channel yet for $platform ($code)"; }
-            done
+          app_affecting=false; native_affecting=false; binary_affecting=false
+          ota_eligible_app=false; macos_eligible_app=false; why_diff=""
+          if [ "$have_base" = true ]; then
+            rv_old=$(git show "$BASE_SHA:apps/app/one.config.ts" 2>/dev/null | parse_rv || true)
+            if [ -n "$rv_old" ] && [ -n "$rv_new" ] && [ "$rv_old" != "$rv_new" ]; then rv_changed=true; fi
+            # App-affecting = anything under apps/app except markdown
+            # (docs sitting next to the app must not trigger OTA/Mac).
+            changed_nonmd=$(printf '%s\n' "$changed" | grep -v '\.md$' || true)
+            app_files=$(grep '^apps/app/' <<<"$changed_nonmd" || true)
+            if [ -n "$app_files" ]; then
+              app_affecting=true; why_diff="app files changed"
+              # OTA-eligible app change: a non-markdown app file that
+              # is not web/macOS-only (shared JS/CSS/assets and
+              # ios/android platform JS ship in OTA bundles; *.web.*
+              # never reaches a native bundle and *.macos.* is
+              # desktop-only, so a diff of only those allocates no
+              # Mac worker at all).
+              if grep -vEq '\.(web|macos)\.' <<<"$app_files"; then ota_eligible_app=true; fi
+              # macOS-eligible app change: any non-web app file
+              # (shared JS/CSS/assets, platform files) is compiled
+              # into the desktop build; web-only changes are not.
+              if grep -vEq '\.web\.' <<<"$app_files"; then macos_eligible_app=true; fi
+            fi
+            # Native-affecting (binary rebuild justified), scoped to
+            # the app package (the old unanchored package.json/bun.lock
+            # patterns also matched backend-only dependency bumps).
+            # The workflow file itself is deliberately NOT here: a
+            # CI-only change allocates zero Mac (recover with a
+            # production-native dispatch if its steps changed builds).
+            if grep -Eq '^apps/app/one\.config\.ts$|^apps/app/package\.json$|^apps/app/bun\.lock$|^apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$' <<<"$changed"; then
+              native_affecting=true; why_diff="native-affecting files changed"
+            fi
+            # Binary-affecting subset: changes compiled into the native
+            # binary itself (config, icons/splash, Swift/Kotlin, desktop
+            # windows/commands). JS platform variants (*.ios.tsx etc.)
+            # and dependency bumps are native-affecting for rebuild
+            # purposes but remain OTA-shippable JS, so they are not here.
+            if grep -Eq '^apps/app/one\.config\.ts$|^apps/app/public/|\.(swift|kt)$|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$' <<<"$changed"; then
+              binary_affecting=true
+            fi
+          else
+            # No diff base: conservatively assume app+native affecting
+            # (full release). Eligibility flags stay true via the
+            # assumed app change; binary flags stay false so the OTA
+            # hold below does not suppress this recovery path.
+            app_affecting=true; native_affecting=true
+            ota_eligible_app=true; macos_eligible_app=true
+            why_diff="no diff base (first run/dispatch): assuming app+native affecting"
+          fi
+          [ "$rv_changed" = true ] && why_diff="${why_diff:+$why_diff; }runtimeVersion $rv_old -> $rv_new"
+
+          # --- incompatibility vs the successful-native baseline -------
+          # Binary-affecting files changed after the baseline (in this
+          # push, or in any push since the baseline — e.g. a native
+          # change whose release failed and whose follow-up pushes are
+          # JS-only) mean the configured runtime's known-good native
+          # code is stale. No manifest/HTTP lookup is involved: a
+          # missing manifest is normal before the first OTA for an rv
+          # and never by itself triggers a (re)build; recovery from a
+          # missing/failed OTA is the explicit production-ota /
+          # production-native dispatch below.
+          binary_since_baseline=false
+          if [ "$have_base" = true ] && [ "$baseline_sha" != "$GITHUB_SHA" ]; then
+            since_changed=$(git diff --name-only "$baseline_sha" "$GITHUB_SHA" 2>/dev/null || true)
+            if grep -Eq '^apps/app/one\.config\.ts$|^apps/app/public/|\.(swift|kt)$|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$' <<<"$since_changed"; then
+              binary_since_baseline=true
+            fi
+          fi
+          # Incompatible = known-good native code for rv_new is stale
+          # and this push does not introduce a fresh runtimeVersion
+          # (a bump isolates the new channel; its OTA is additionally
+          # ordered after successful native jobs in the ota job).
+          incompatible=false
+          if [ "$have_base" = true ] && [ "$rv_changed" = false ] && { [ "$binary_affecting" = true ] || [ "$binary_since_baseline" = true ]; }; then
+            incompatible=true
           fi
           native_justified=false
           [ "$native_affecting" = true ] && native_justified=true
-          if [ "$is_main" = true ] && [ "$ota_channel" = false ] && [ -n "$why_channel" ]; then
-            native_justified=true; why_diff="${why_diff:+$why_diff; }$why_channel"
-          fi
+          [ "$binary_since_baseline" = true ] && native_justified=true
+          [ "$rv_changed" = true ] && native_justified=true
 
           # --- apply mode / event rules --------------------------------
           native=false; ota=false; macos=false
@@ -256,8 +359,10 @@ jobs:
               why="forced web-only (workflow_dispatch mode=web-only)"
               ;;
             production-ota)
-              if [ "$is_main" = true ]; then
-                ota=true; why="forced production OTA (workflow_dispatch mode=production-ota)"
+              if [ "$is_main" = true ] && [ "$incompatible" = false ]; then
+                ota=true; why="forced production OTA (workflow_dispatch mode=production-ota); recovery for a missing/failed OTA publish (no automatic rebuild)"
+              elif [ "$is_main" = true ]; then
+                why="production-ota held: binary-affecting changes since the successful-native baseline (rv=$rv_new) without a runtimeVersion bump make OTA incompatible; bump runtimeVersion, then dispatch production-native (publishes OTA only after native succeeds)"
               else
                 why="production-ota ignored: requires main ref (web-only preview deployed)"
               fi
@@ -272,41 +377,77 @@ jobs:
               ;;
             auto|*)
               if [ "$is_main" = true ]; then
-                if [ "$app_affecting" = true ]; then
-                  ota=true; macos=true; why="main + $why_diff"
-                else
-                  why="main + backend/docs-only diff: no OTA/native/macOS"
-                fi
+                # App JS/CSS/assets ship over OTA; web-only diffs do
+                # not (they never reach a native bundle). Docs-only,
+                # backend-only, web-only and CI-only diffs therefore
+                # allocate zero Mac below.
+                if [ "$ota_eligible_app" = true ] && [ "$incompatible" = false ]; then ota=true; fi
+                if [ "$macos_eligible_app" = true ]; then macos=true; fi
                 if [ "$native_justified" = true ]; then
-                  native=true; ota=true; macos=true; why="main + $why_diff: production native justified"
+                  native=true; macos=true
+                fi
+                # Protect the runtimeVersion: binary-affecting changes
+                # since the successful-native baseline without a bump
+                # must not OTA — that JS is matched to native code
+                # installed binaries embedding rv=$rv_new are not
+                # known to have (failed/skipped release included).
+                # Native+macOS rebuild now; recovery is a follow-up
+                # bumping runtimeVersion in one.config.ts (its diff
+                # then releases OTA+native together, OTA ordered
+                # after successful native), or a production-native
+                # dispatch once the bump is in. The hold persists on
+                # later JS-only pushes until that bump lands.
+                if [ "$incompatible" = true ]; then
+                  ota=false
+                  why="main + $why_diff: binary-affecting change(s) since successful-native baseline ${baseline_sha} without runtimeVersion bump (rv=$rv_new): OTA held to protect rv compatibility; bump runtimeVersion in apps/app/one.config.ts to release OTA+native (native+macOS rebuilding now)"
+                elif [ "$rv_changed" = true ]; then
+                  why="main + runtimeVersion $rv_old -> $rv_new: production native justified; OTA publishes only after matching native jobs succeed"
+                elif [ "$ota" = true ] || [ "$native" = true ]; then
+                  why="main + $why_diff"
+                else
+                  why="main + backend/docs/web-only/CI-only diff: no OTA/native/macOS (zero Mac)"
                 fi
               fi
               ;;
           esac
           {
             echo "### Release gating (mode=$mode, main=$is_main)"
-            echo "- app_affecting=$app_affecting native_affecting=$native_affecting ota_channel=$ota_channel"
+            echo "- app=$app_affecting ota_eligible=$ota_eligible_app macos_eligible=$macos_eligible_app native=$native_affecting binary=$binary_affecting binary_since_baseline=$binary_since_baseline incompatible=$incompatible"
+            echo "- runtimeVersion=$rv_old -> $rv_new changed=$rv_changed baseline=${baseline_sha} (no manifest lookup; missing OTA never auto-rebuilds)"
             echo "- native=$native ota=$ota macos=$macos ($why)"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "gating: native=$native ota=$ota macos=$macos ($why)"
-          echo "native=$native" >> "$GITHUB_OUTPUT"
-          echo "ota=$ota" >> "$GITHUB_OUTPUT"
-          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+          {
+            echo "native=$native"
+            echo "ota=$ota"
+            echo "macos=$macos"
+          } >> "$GITHUB_OUTPUT"
 
   # Production OTA publishing. `one updates publish` must run on an
   # Apple Silicon Mac (One's OTA guide: "Run the publisher on an Apple
   # Silicon Mac"; it fetches the pinned native compiler), so this is a
   # separate Mac job instead of a step in the Linux main job. It only
   # runs when the decide step sets ota=true, which is main-only
-  # (app-affecting diff, native-justified diff, or an explicit
-  # workflow_dispatch), so PRs and backend/docs-only merges never
-  # allocate it. Bundle channel is always the committed production
-  # runtimeVersion (1.0) on the production deployment; the old
-  # per-PR pr-<number> channels are gone (PRs are web-only now).
+  # (compatible app diff, a runtimeVersion bump, or an explicit
+  # workflow_dispatch that passes the baseline hold), so PRs and
+  # docs/backend/web-only/CI-only merges never allocate it. Bundle
+  # channel is always the runtimeVersion configured in one.config.ts
+  # (parsed below, never hardcoded) on the production deployment; the
+  # old per-PR pr-<number> channels are gone (PRs are web-only now).
+  # Ordering safety: when this run also rebuilds native binaries
+  # (native=true — always the case for a changed runtime), OTA for
+  # the new runtime publishes only after BOTH native jobs succeed,
+  # so an OTA channel for a runtimeVersion can never go live ahead
+  # of a matching successful native release in the same run. When
+  # native=false the OTA is for the already-released runtime and no
+  # ordering constraint applies.
   ota:
     name: Publish production OTA (macOS)
-    needs: main
-    if: needs.main.outputs.ota == 'true'
+    needs: [main, ios, android]
+    if: >-
+      always() && needs.main.outputs.ota == 'true' &&
+      (needs.main.outputs.native != 'true' ||
+      (needs.ios.result == 'success' && needs.android.result == 'success'))
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 20
     env:
@@ -350,9 +491,14 @@ jobs:
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          # Committed production runtimeVersion from one.config.ts.
-          rv="1.0"
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          # Configured production runtimeVersion — parsed from
+          # one.config.ts (the same value `one updates publish` embeds
+          # in the manifest), never hardcoded, so a bump re-keys the
+          # hosted channel automatically.
+          rv=$(sed -n "s/.*runtimeVersion:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" one.config.ts | head -n 1)
+          test -n "$rv"
+          echo "OTA runtimeVersion (configured): $rv"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
@@ -362,8 +508,8 @@ jobs:
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
           p.write_text(s)
           PY
-          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
-          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
+          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata "gitCommit=$GITHUB_SHA"
+          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata "gitCommit=$GITHUB_SHA"
           rm -rf /tmp/ota-site
           mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
           cp -R /tmp/dist-ota-ios/. "/tmp/ota-site/ios/$rv/"
@@ -427,7 +573,7 @@ jobs:
       # Channel: production only — this step is gated on native=true,
       # which the decide step only sets on main (or a forced
       # production-native dispatch), so builds keep the committed prod
-      # URL + runtimeVersion 1.0. The prod URL is rewritten into
+      # URL + configured runtimeVersion. The prod URL is rewritten into
       # one.config.ts for this build only (no-op today, kept so the
       # build follows the deployment the main job actually deployed).
       # bun install first so react resolves from the project
@@ -440,7 +586,7 @@ jobs:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
@@ -488,7 +634,7 @@ jobs:
         if: needs.main.outputs.macos == 'true' && needs.main.outputs.native != 'true'
         working-directory: apps/app
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           one build --target ios --outdir /tmp/build-ios-warm
@@ -525,7 +671,7 @@ jobs:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           # The macOS builder re-checks the iOS build's bundle-cache sources
           # and aborts reading hundreds of members that don't exist in its
@@ -601,7 +747,7 @@ jobs:
       # otherwise generates an ephemeral per-run keystore (starter-kit
       # fallback — each build must be installed fresh). Builds embed the
       # OTA public key and the production channel (committed prod URL +
-      # runtimeVersion 1.0; the URL is rewritten from the main job's
+      # configured runtimeVersion; the URL is rewritten from the main job's
       # site_url output for this build only). Production-only: the
       # native gate above never fires on PRs.
       - name: Build Android app (release)

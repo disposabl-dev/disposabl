@@ -1,0 +1,6 @@
+# Blacksmith runners are custom labels unknown to actionlint's
+# built-in list; declare them so local `actionlint` stays useful.
+self-hosted-runner:
+  labels:
+    - blacksmith-4vcpu-ubuntu-2404
+    - blacksmith-6vcpu-macos-27
