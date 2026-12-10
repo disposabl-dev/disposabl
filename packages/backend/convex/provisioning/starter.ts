@@ -83,7 +83,7 @@ const deployScript = [
   "else",
   '  [[ "$CONVEX_DEPLOY_KEY" == prod:* ]]',
   "fi",
-  'bunx convex-static-hosting deploy --dist dist/static --build-command "one export"',
+  'bunx static-hosting deploy --dist dist/static --build-command "one export"',
   "site_url=$(bunx convex run \"${selector[@]}\" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)",
   'curl -fsS --retry 3 --max-time 20 "$site_url" > /dev/null',
   'curl -fsS --retry 3 --max-time 20 "${site_url%/}/api/health" | jq -e \'.ok == true\' > /dev/null',
