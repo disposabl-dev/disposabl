@@ -151,10 +151,12 @@ http.route({
   handler: httpAction(async (_ctx, req) => {
     const token = /^Bearer (\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     const claims = token ? await verifyGitHubToken(token) : null;
-    if (!claims || claims.repository_id !== 1489697568 ||
-        claims.workflow_ref !== `disposabl-dev/disposabl-one/.github/workflows/deploy.yml@${claims.ref}` ||
-        !(claims.event_name === "push" && claims.ref === "refs/heads/main" ||
-          claims.event_name === "workflow_dispatch" && claims.ref.startsWith("refs/heads/"))) {
+    const authorizedRef = claims?.ref === "refs/heads/main"
+      ? claims.event_name === "push" || claims.event_name === "workflow_dispatch"
+      : claims?.event_name === "workflow_dispatch" && claims.ref.startsWith("refs/heads/") &&
+        claims.ref === env.GITHUB_ARTIFACT_PREVIEW_REF;
+    if (!claims || !authorizedRef || claims.repository_id !== 1489697568 ||
+        claims.workflow_ref !== `disposabl-dev/disposabl-one/.github/workflows/deploy.yml@${claims.ref}`) {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
     const body = artifacts.safeParse(await req.json().catch(() => null));

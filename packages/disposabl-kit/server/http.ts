@@ -72,7 +72,7 @@ export function registerPlatforms(http: HttpRouter) {
     http.route({ path: "/" + op.path, method: "POST", handler: httpAction(async (ctx, req) => {
       const authorization = req.headers.get("Authorization") ?? "";
       const userId = /^Bearer [\w-]+\.[\w-]+\.[\w-]+$/i.test(authorization)
-        ? await getAuthUserId(ctx as unknown as Parameters<typeof getAuthUserId>[0])
+        ? await getAuthUserId(ctx as unknown as Parameters<typeof getAuthUserId>[0]).catch(() => null)
         : (await mcp.authenticate(ctx, req))?.userId;
       if (!userId) return Response.json({ error: "unauthorized" }, { status: 401, headers: { "WWW-Authenticate": "Bearer" } });
       const body: unknown = await req.json().catch(() => undefined);

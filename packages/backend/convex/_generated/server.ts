@@ -48,6 +48,7 @@ type Env = {
   readonly DISPOSABL_GITHUB_INSTALLATION_ID: string | undefined;
   readonly DISPOSABL_GITHUB_OWNER: string | undefined;
   readonly EMBER_MODEL_ID: string | undefined;
+  readonly GITHUB_ARTIFACT_PREVIEW_REF: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;

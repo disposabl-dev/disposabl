@@ -38,6 +38,7 @@ const app = defineApp({
     DISPOSABL_CONVEX_TEAM_ID: v.optional(v.string()),
     DISPOSABL_CONVEX_ACCESS_TOKEN: v.optional(v.string()),
     CONNECTIONS_ENCRYPTION_KEY: v.optional(v.string()),
+    GITHUB_ARTIFACT_PREVIEW_REF: v.optional(v.string()),
     R2_BUCKET: v.optional(v.string()),
     R2_ENDPOINT: v.optional(v.string()),
     R2_ACCESS_KEY_ID: v.optional(v.string()),
