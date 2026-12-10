@@ -31,6 +31,13 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly BOAT_API_KEY: string;
+  readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
+  readonly DISPOSABL_CONVEX_ACCESS_TOKEN: string | undefined;
+  readonly DISPOSABL_CONVEX_TEAM_ID: string | undefined;
+  readonly DISPOSABL_GITHUB_APP_ID: string | undefined;
+  readonly DISPOSABL_GITHUB_APP_PRIVATE_KEY: string | undefined;
+  readonly DISPOSABL_GITHUB_INSTALLATION_ID: string | undefined;
+  readonly DISPOSABL_GITHUB_OWNER: string | undefined;
   readonly EMBER_MODEL_ID: string | undefined;
   readonly TITLE_MODEL_ID: string | undefined;
 };

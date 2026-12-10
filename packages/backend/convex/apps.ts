@@ -1,6 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import slugify from "slugify";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { mutation, query, type QueryCtx } from "./_generated/server";
 import schema from "./schema";
@@ -26,6 +27,7 @@ export const create = mutation({
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Unauthenticated");
     const name = rawName.trim();
+    if ([...name].length > 100) throw new Error("name must be at most 100 characters");
     if ([...name].length < 3) {
       throw new Error("name must be at least 3 characters");
     }
@@ -48,12 +50,15 @@ export const create = mutation({
         .withIndex("by_slug", (q) => q.eq("slug", slug))
         .first();
       if (!existing) {
-        return ctx.db.insert("apps", {
+        const appId = await ctx.db.insert("apps", {
           userId,
           slug,
           name,
           githubOwner: connection?.github?.owner,
+          provisioning: { status: "pending", updatedAt: Date.now() },
         });
+        await ctx.scheduler.runAfter(0, internal.provisioning.setup.run, { appId });
+        return appId;
       }
     }
     throw new Error("Could not allocate a unique slug");
@@ -64,4 +69,26 @@ export const get = query({
   args: { appId: v.id("apps") },
   returns: v.union(schema.doc("apps"), v.null()),
   handler: (ctx, { appId }) => getOwnedApp(ctx, appId),
+});
+
+/** Resume the same app after a failed provisioning attempt. */
+export const retryProvisioning = mutation({
+  args: { appId: v.id("apps") },
+  returns: v.null(),
+  handler: async (ctx, { appId }) => {
+    const app = await getOwnedApp(ctx, appId);
+    if (!app) throw new Error("App not found");
+    const state = app.provisioning;
+    if (state?.status === "ready") return null;
+    if (state && (state.status === "pending" || state.status === "running") &&
+        Date.now() - state.updatedAt < 15 * 60 * 1000) return null;
+    if (!state && (app.githubRepositoryId || app.convexProjectId)) {
+      throw new Error("This app is already linked to provider resources");
+    }
+    await ctx.db.patch("apps", appId, {
+      provisioning: { status: "pending", updatedAt: Date.now(), convexTeamId: state?.convexTeamId },
+    });
+    await ctx.scheduler.runAfter(0, internal.provisioning.setup.run, { appId });
+    return null;
+  },
 });

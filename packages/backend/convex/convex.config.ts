@@ -28,6 +28,13 @@ const app = defineApp({
     EMBER_MODEL_ID: v.optional(v.string()),
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
+    DISPOSABL_GITHUB_APP_ID: v.optional(v.string()),
+    DISPOSABL_GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
+    DISPOSABL_GITHUB_OWNER: v.optional(v.string()),
+    DISPOSABL_GITHUB_INSTALLATION_ID: v.optional(v.string()),
+    DISPOSABL_CONVEX_TEAM_ID: v.optional(v.string()),
+    DISPOSABL_CONVEX_ACCESS_TOKEN: v.optional(v.string()),
+    CONNECTIONS_ENCRYPTION_KEY: v.optional(v.string()),
   },
 });
 app.use(staticHosting, { httpPrefix: "/" });

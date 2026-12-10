@@ -89,6 +89,12 @@ export default defineSchema({
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.optional(v.number()),
+    provisioning: v.optional(v.object({
+      status: v.union(v.literal("pending"), v.literal("running"), v.literal("ready"), v.literal("failed")),
+      updatedAt: v.number(),
+      error: v.optional(v.string()),
+      convexTeamId: v.optional(v.number()),
+    })),
     agentThreadId: v.optional(v.string()),
     live: v.optional(v.object({
       web: v.string(),
