@@ -42,11 +42,11 @@ const reportBody = z.discriminatedUnion("environment", [
   { path: ["type"], message: "type is only valid for ios/android" },
 );
 
-async function verifyGitHubToken(token: string, audience: string) {
+async function verifyGitHubToken(token: string) {
   try {
     const { payload } = await jwtVerify(token, jwks, {
       issuer,
-      audience,
+      audience: env.CONVEX_SITE_URL,
       algorithms: ["RS256"],
       clockTolerance: 30,
       requiredClaims: ["exp", "iat", "nbf", "sub"],
@@ -85,8 +85,7 @@ http.route({
     const token = /^Bearer\s+(\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
     if (!token) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-    const audience = env.GITHUB_OIDC_AUDIENCE || env.CONVEX_SITE_URL;
-    const claims = await verifyGitHubToken(token, audience);
+    const claims = await verifyGitHubToken(token);
     if (!claims) return Response.json({ error: "unauthorized" }, { status: 401 });
 
     if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) {

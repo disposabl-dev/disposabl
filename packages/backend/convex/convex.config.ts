@@ -28,8 +28,6 @@ const app = defineApp({
     EMBER_MODEL_ID: v.optional(v.string()),
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
-    // Overrides the deployment site URL as the GitHub Actions OIDC audience.
-    GITHUB_OIDC_AUDIENCE: v.optional(v.string()),
   },
 });
 app.use(staticHosting, { httpPrefix: "/" });

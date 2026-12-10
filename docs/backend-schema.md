@@ -113,15 +113,14 @@ a rename or transfer.
 
 Send a JSON report to `POST /api/github/deployment-report` on the Convex
 deployment's site URL. Request a GitHub Actions OIDC token with that URL as
-the audience, or use the deployment's `GITHUB_OIDC_AUDIENCE` override.
+the audience.
 The workflow needs GitHub's `id-token: write` permission. Any workflow in
 the linked repository that can mint a token for the audience can report.
 
 ```sh
 # DISPOSABL_SITE_URL is the receiving deployment's https://…convex.site URL.
-audience=${GITHUB_OIDC_AUDIENCE:-$DISPOSABL_SITE_URL}
 token=$(curl -fsS --get "$ACTIONS_ID_TOKEN_REQUEST_URL" \
-  --data-urlencode "audience=$audience" \
+  --data-urlencode "audience=$DISPOSABL_SITE_URL" \
   -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" | jq -er .value)
 report=$(jq -n --arg sha "$GITHUB_SHA" \
   '{environment:"production", platform:"web", commitSha:$sha, status:"success"}')
