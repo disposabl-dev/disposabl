@@ -1,5 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
+import slugify from "slugify";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import schema from "./schema";
@@ -18,22 +19,6 @@ export async function getOwnedApp(
 const MAX_SLUG_LENGTH = 64;
 const MAX_SLUG_SUFFIX = 99;
 
-function slugFromName(name: string) {
-  if (!/[\p{L}\p{N}]/u.test(name)) {
-    throw new Error("name must contain a letter or number");
-  }
-  return (
-    name
-      .normalize("NFKD")
-      .toLowerCase()
-      .replace(/\p{M}/gu, "")
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-+/, "")
-      .slice(0, MAX_SLUG_LENGTH)
-      .replace(/-+$/, "") || "app"
-  );
-}
-
 export const create = mutation({
   args: { name: v.string() },
   returns: v.id("apps"),
@@ -41,9 +26,14 @@ export const create = mutation({
     const userId = await getAuthUserId(ctx);
     if (!userId) throw new Error("Unauthenticated");
     const name = rawName.trim();
-    if (!name) throw new Error("name is required");
+    if ([...name].length < 3) {
+      throw new Error("name must be at least 3 characters");
+    }
+    if (!/[\p{L}\p{N}]/u.test(name)) {
+      throw new Error("name must contain a letter or number");
+    }
 
-    const base = slugFromName(name);
+    const base = slugify(name, { lower: true, strict: true }) || "app";
     const connection = await ctx.db
       .query("connections")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
