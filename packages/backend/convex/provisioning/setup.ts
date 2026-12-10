@@ -88,7 +88,9 @@ export const run = internalAction({
       ]);
 
       stage = "GitHub starter commit";
-      await seedRepository(jwt, repository, () => starterFiles(app.name, repository.repo.default_branch, app.slug));
+      await seedRepository(jwt, repository, () => starterFiles(
+        app.name, repository.repo.default_branch, app.slug, env.CONVEX_SITE_URL,
+      ));
       await ctx.runMutation(internal.provisioning.state.finish, { appId });
     } catch (error) {
       const message = error instanceof ConvexError && typeof error.data === "string"

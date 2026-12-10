@@ -12,7 +12,7 @@ export function isAuthenticationEnabledValue(value: string | undefined): boolean
   return value === 'true'
 }
 
-// Optional authentication switch (see docs/authentication.md). The canonical
+// Optional web sign-in screen switch. The canonical
 // variable is DISPOSABL_AUTHENTICATION on the Convex deployment
 // (packages/backend/convex/authSettings.ts); app bundles only receive
 // VITE_-prefixed variables (One's environment rules), so CI mirrors the same
