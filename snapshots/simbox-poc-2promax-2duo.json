@@ -1,0 +1,151 @@
+{
+  "snapshotId": "simbox-poc-2promax-2duo",
+  "name": "simbox-poc-2promax-2duo",
+  "version": "1.0.0",
+  "description": "Named snapshot PoC: forking this spec (running scripts/fork-simbox-snapshot.sh on a fresh machine) provides exactly 2x iPhone 18 Pro Max (iPhone19,3) and 2x iPhone Duo (iPhone19,4) simulators. macOS uses native simctl; Linux x86_64 uses simbox/x86sim.",
+  "namingMapping": {
+    "note": "There is no 'iPhone 19 Pro Max' simdevicetype in Xcode 27.2. The marketed '19 Pro Max' maps to the simbox preset 'iphone-18-pro-max', model 'iPhone 18 Pro Max', modelIdentifier iPhone19,3, on macOS device type 'iPhone 18 Pro Max' with runtime iOS 27.2 build 24B8117. iPhone Duo is a separate device (iPhone19,4) on its own Duo-only runtime build 24B91016s ('s' build); it cannot run on 24B8117 and Pro Max devices cannot run on the Duo runtime.",
+    "marketedNameWithoutDeviceType": "iPhone 19 Pro Max",
+    "mappings": [
+      {
+        "marketedOrRequestedName": "iPhone 19 Pro Max",
+        "simboxPreset": "iphone-18-pro-max",
+        "model": "iPhone 18 Pro Max",
+        "modelIdentifier": "iPhone19,3",
+        "macDeviceType": "iPhone 18 Pro Max",
+        "runtimeBuild": "24B8117"
+      },
+      {
+        "marketedOrRequestedName": "iPhone Duo",
+        "simboxPreset": "iphone-duo",
+        "model": "iPhone Duo",
+        "modelIdentifier": "iPhone19,4",
+        "macDeviceType": "iPhone Duo",
+        "runtimeBuild": "24B91016s"
+      }
+    ]
+  },
+  "license": {
+    "simbox": "simbox is NON-COMMERCIAL only (personal, educational, and research use; commercial CI, SaaS, and hosting use require separate permission from the simbox authors). This spec references simbox by command and preset name only; no simbox source is copied into this repository.",
+    "appleSoftware": "This repository distributes NO Apple software: no simulator runtimes, no Xcode, no SimulatorHID, no CoreSimulatorBridge, and no V68.usdz. Each user supplies their own Xcode and fetches runtimes directly from Apple.",
+    "x86sim": "The x86sim engine is external to both this repository and simbox (GPL-3.0 per simbox docs) and is kept out-of-process. Install it with 'simbox engine install --backend x86sim'.",
+    "containsAppleSoftware": false,
+    "containsSecrets": false,
+    "attribution": "If simbox code is ever referenced or adapted, preserve its NOTICE/attribution. This PoC references simbox commands and preset names only."
+  },
+  "requirements": {
+    "macos": {
+      "xcode": "27.2 (the user's own installation; this repo never downloads Xcode)",
+      "runtimesInstalled": [
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+        "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4"
+      ],
+      "runtimePreflight": "xcrun simctl runtime list must show both runtime IDs as Ready/available before forking. Install them via your own Xcode (Xcode > Settings > Components, or the matching simulator runtime downloads from Apple) -- the fork script never downloads anything on macOS.",
+      "tools": ["bash", "python3 (used only to parse JSON; no jq assumption)"]
+    },
+    "linux": {
+      "architecture": "x86_64 only (simbox native backend is Linux-x86_64-only)",
+      "python": ">= 3.12",
+      "simbox": "git clone https://github.com/anshpay/simbox.git && cd simbox && pip install -e . (pin the clone to a commit/tag for reproducibility; unpinned upstream is a known open question)",
+      "engine": "simbox engine install --backend x86sim [--tag <tag>] (pin --tag for reproducibility; unpinned is a known open question)",
+      "userSuppliedXcode": "simbox native setup-xcode --xip <path-to-your-Xcode.xip> (exactly one of --xip/--pkg/--xcode-app/--from-vm; do NOT pass --no-3d-models or iPhone Duo breaks because V68.usdz is required)",
+      "runtimeFetch": [
+        "simbox native runtime fetch 24B8117",
+        "simbox native runtime fetch 24B91016s"
+      ],
+      "runtimeFetchNotes": "No Apple ID required; runtimes are fetched from the Apple CDN via x86sim. Each build is ~8.3 GB download / ~26 GB unpacked, with a 38 GiB base floor (45 GiB conservative if catalog size unavailable) enforced per fetch in simbox code. Only the fork script's opt-in --fetch-runtimes flag invokes these fetches, and only on Linux. Note: presence in the x86sim catalog ('simbox native runtime list') does not mean downloaded; the scripts require downloaded==true / LOCAL yes per build.",
+      "disk": "Budget at least 38 GiB base floor (45 GiB conservative if catalog size unavailable) free per runtime fetch, 76 GiB free for both builds (90 GiB conservative), plus per-device disk on top of that (per-device size on Linux is unmeasured -- see docs/simbox-snapshot.md open questions).",
+      "ram": "2 Pro Max + 2 Duo idle on Linux is approximately 15.5 GiB RAM (Pro Max ~2.84 GiB each, Duo ~4.89 GiB each). Do not promise simultaneous boot on small hosts; boot on demand, use 'simbox native boot <name> --wait-slot <seconds>', or freeze/thaw devices."
+    }
+  },
+  "runtimes": [
+    {
+      "build": "24B8117",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+      "macRuntimeName": "iOS 27.2",
+      "deviceTypeName": "iPhone 18 Pro Max",
+      "note": "Standard iOS 27.2 runtime. Verified size on macOS: 8,315,434,484 bytes."
+    },
+    {
+      "build": "24B91016s",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4",
+      "macRuntimeName": "iOS 27.2 (iPhone19,4)",
+      "deviceTypeName": "iPhone Duo",
+      "note": "Duo-only 's' build runtime. Verified size on macOS: 8,338,867,041 bytes. Supports iPhone Duo only."
+    }
+  ],
+  "devices": [
+    {
+      "index": 1,
+      "kind": "iphone-18-pro-max",
+      "macName": "Disposabl Snapshot ProMax 1",
+      "linuxName": "iphone18max1",
+      "simboxPreset": "iphone-18-pro-max",
+      "model": "iPhone 18 Pro Max",
+      "modelIdentifier": "iPhone19,3",
+      "macDeviceType": "iPhone 18 Pro Max",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+      "runtimeBuild": "24B8117",
+      "resolution": { "width": 1320, "height": 2868 },
+      "scale": 3,
+      "displayType": "single"
+    },
+    {
+      "index": 2,
+      "kind": "iphone-18-pro-max",
+      "macName": "Disposabl Snapshot ProMax 2",
+      "linuxName": "iphone18max2",
+      "simboxPreset": "iphone-18-pro-max",
+      "model": "iPhone 18 Pro Max",
+      "modelIdentifier": "iPhone19,3",
+      "macDeviceType": "iPhone 18 Pro Max",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2",
+      "runtimeBuild": "24B8117",
+      "resolution": { "width": 1320, "height": 2868 },
+      "scale": 3,
+      "displayType": "single"
+    },
+    {
+      "index": 1,
+      "kind": "iphone-duo",
+      "macName": "Disposabl Snapshot Duo 1",
+      "linuxName": "iphoneduo1",
+      "simboxPreset": "iphone-duo",
+      "model": "iPhone Duo",
+      "modelIdentifier": "iPhone19,4",
+      "macDeviceType": "iPhone Duo",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4",
+      "runtimeBuild": "24B91016s",
+      "resolution": { "width": 1398, "height": 2034 },
+      "innerResolution": { "width": 2007, "height": 2853, "orientation": "portrait (canonical)" },
+      "innerResolutionNote": "Canonical portrait 2007x2853 (simctl inner LCD-1). The same panel is 2853x2007 in landscape/unfolded orientation.",
+      "scale": 3,
+      "displayType": "dual_display",
+      "requiresV68Usdz": true
+    },
+    {
+      "index": 2,
+      "kind": "iphone-duo",
+      "macName": "Disposabl Snapshot Duo 2",
+      "linuxName": "iphoneduo2",
+      "simboxPreset": "iphone-duo",
+      "model": "iPhone Duo",
+      "modelIdentifier": "iPhone19,4",
+      "macDeviceType": "iPhone Duo",
+      "macRuntimeId": "com.apple.CoreSimulator.SimRuntime.iOS-27-2-iPhone19-4",
+      "runtimeBuild": "24B91016s",
+      "resolution": { "width": 1398, "height": 2034 },
+      "innerResolution": { "width": 2007, "height": 2853, "orientation": "portrait (canonical)" },
+      "innerResolutionNote": "Canonical portrait 2007x2853 (simctl inner LCD-1). The same panel is 2853x2007 in landscape/unfolded orientation.",
+      "scale": 3,
+      "displayType": "dual_display",
+      "requiresV68Usdz": true
+    }
+  ],
+  "fork": {
+    "macos": "scripts/fork-simbox-snapshot.sh dispatches to native simctl: xcrun simctl create \"<name>\" \"<deviceTypeName>\" \"<runtimeId>\"",
+    "linux": "scripts/fork-simbox-snapshot.sh dispatches to simbox native create <name> --preset <preset> --gpu auto",
+    "idempotency": "Both paths check for an existing device with the exact name first and skip/reuse it, converging on the 4 snapshot names on a host without pre-existing exact-name duplicates. simctl create is NOT idempotent: re-running it with an existing name exits 0 and creates a distinct duplicate UDID, so the lookup must happen before every create. If the device list is empty/unparseable, or >1 device matches an exact name, a real (non-dry-run) fork fails loudly (listing UDIDs for duplicates) instead of guessing; --dry-run warns and continues. The verify script likewise reports duplicates and fails.",
+    "savedStateForkLinuxOptional": "On Linux, simbox turbo saved save/restore can fork a stopped saved-state device (reflink filesystem) into a new named device. This is optional, local-only, and saved-state images must never be distributed or committed."
+  }
+}
