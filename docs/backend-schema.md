@@ -129,7 +129,8 @@ jobs:
       deployment_url: ${{ needs.deploy.outputs.site_url }}
 ```
 
-Use this job in workflows that deploy the default branch or pull requests.
+The job reports default-branch and pull-request deployments. It records
+`GITHUB_SHA`, which is the merge commit for runs triggered by `pull_request`.
 The Disposabl repo passes its own discovered site URL as the receiver so
 its PRs test report authentication against their Convex previews. An
 unlinked repository is reported as an error for customer workflows.
