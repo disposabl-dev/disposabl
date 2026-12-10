@@ -2,12 +2,12 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api.js";
-import { deriveSlugAndName } from "./apps.js";
+import { slugFromName } from "./apps.js";
 import schema from "./schema.js";
 
 const modules = import.meta.glob("./**/*.ts");
 
-const appArgs = { slug: "demo", name: "Demo" };
+const appArgs = { name: "Demo" };
 
 // Owner-path coverage via real sessions needs the auth components
 // registered; their password WASM glue doesn't resolve under
@@ -18,7 +18,11 @@ describe("signed-out access", () => {
     const t = convexTest(schema, modules);
     const ids = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      const appId = await ctx.db.insert("apps", { ...appArgs, userId });
+      const appId = await ctx.db.insert("apps", {
+        ...appArgs,
+        slug: "demo",
+        userId,
+      });
       const previewId = await ctx.db.insert("previews", {
         appId,
         previewSlug: "pr-1",
@@ -52,30 +56,13 @@ describe("signed-out access", () => {
   });
 });
 
-describe("deriveSlugAndName", () => {
-  test("derives slug from name and name from slug", () => {
-    expect(deriveSlugAndName({ name: "My Cool App" })).toEqual({
-      slug: "my-cool-app",
-      name: "My Cool App",
-    });
-    expect(deriveSlugAndName({ slug: "demo-app" })).toEqual({
-      slug: "demo-app",
-      name: "Demo App",
-    });
-    expect(deriveSlugAndName({ slug: "demo", name: "Demo" })).toEqual({
-      slug: "demo",
-      name: "Demo",
-    });
-    // Long names slugify-truncate to the 64-char slug limit.
-    expect(
-      deriveSlugAndName({ name: "word ".repeat(30) }).slug.length,
-    ).toBeLessThanOrEqual(64);
+describe("slugFromName", () => {
+  test("slugifies the name, truncated to 64 chars", () => {
+    expect(slugFromName("My Cool App")).toBe("my-cool-app");
+    expect(slugFromName("word ".repeat(30)).length).toBeLessThanOrEqual(64);
   });
 
-  test("requires one of slug/name and a valid slug", () => {
-    expect(() => deriveSlugAndName({})).toThrow("slug or name is required");
-    expect(() => deriveSlugAndName({ slug: "Bad Slug" })).toThrow(
-      "Invalid slug",
-    );
+  test("rejects names with no letter or number", () => {
+    expect(() => slugFromName("!!!")).toThrow("letter or number");
   });
 });
