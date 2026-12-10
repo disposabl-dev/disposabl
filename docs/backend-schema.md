@@ -101,6 +101,18 @@ Indexes: `by_appId_and_environment_and_platform` (latest production
 result per platform), `by_previewId_and_platform` (latest result
 per preview+platform).
 
+Transport: `POST /github/deployment-report` (`convex/http.ts`)
+verifies the GitHub Actions OIDC JWT (issuer
+`token.actions.githubusercontent.com`, audience
+`GITHUB_OIDC_AUDIENCE` env or `disposabl`) and takes
+`githubRepositoryId` from the verified `repository_id` claim —
+the payload never identifies the app. The internal mutation
+(`deployments.reportFromOidc`) resolves the app, creates previews
+on first report (`status: "pending"`), and upserts the deployment
+row. Reports accept every platform in the schema union; no emitter
+calls it for `api`/`mcp` yet, so those rows appear only when the
+kit starts reporting them.
+
 ## Deliberately not yet
 
 - Per-app store upload bookkeeping (source's `appleUploads` /

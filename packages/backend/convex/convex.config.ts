@@ -28,6 +28,9 @@ const app = defineApp({
     EMBER_MODEL_ID: v.optional(v.string()),
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
+    // Audience asked of GitHub Actions OIDC tokens (convex/http.ts).
+    // Unset falls back to "disposabl" in code.
+    GITHUB_OIDC_AUDIENCE: v.optional(v.string()),
   },
 });
 app.use(staticHosting, { httpPrefix: "/" });
