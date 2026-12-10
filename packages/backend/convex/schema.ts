@@ -1,10 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-// Ground-up schema, built one piece at a time (see
-// docs/backend-schema.md). So far: users + provider connections and
-// their resumable handshake flows. Apps/previews follow later.
-
 const provider = v.union(
   v.literal("github"),
   v.literal("convex"),
@@ -18,16 +14,7 @@ const githubAccount = v.object({
 });
 
 export default defineSchema({
-  // @convex-dev/auth account rows (convex/users.ts createUser).
   users: defineTable({}),
-
-  // One record per user holding every connected provider. A provider
-  // is connected when its field is present; disconnect clears the
-  // field. Secrets are sealed at rest (AES-GCM, see functions step);
-  // GitHub stores no secret — only the App installation reference.
-  // Apple's macOS signing identity is an optional sub-connection of
-  // the Apple connection because it belongs to the same issuer but
-  // expires independently.
   connections: defineTable({
     userId: v.id("users"),
     github: v.optional(githubAccount),
@@ -57,18 +44,9 @@ export default defineSchema({
     ),
   }).index("by_userId", ["userId"]),
 
-  // Pending/resumable connection handshakes, kept separate from the
-  // durable connections above. Starting a connect creates a flow;
-  // the user can stop midway (close the tab, pause between Apple's
-  // credentials and macOS stages, defer choosing a GitHub
-  // installation) and resume by returning with the same state until
-  // `expiresAt`. Finishing consumes the flow and writes the
-  // connection; abandoned flows expire and are swept.
   connectionFlows: defineTable({
     userId: v.id("users"),
     provider,
-    // Hash of the random state carried by the connect link/callback;
-    // the plaintext state itself is never stored.
     stateHash: v.string(),
     expiresAt: v.number(),
     consumed: v.optional(v.literal(true)),
@@ -89,4 +67,90 @@ export default defineSchema({
     .index("by_stateHash", ["stateHash"])
     .index("by_userId_and_provider", ["userId", "provider"])
     .index("by_expiresAt", ["expiresAt"]),
+
+  apps: defineTable({
+    userId: v.id("users"),
+    slug: v.string(),
+    name: v.string(),
+    icon: v.optional(v.string()),
+    githubOwner: v.string(),
+    githubRepoName: v.string(),
+    githubRepositoryId: v.number(),
+    convexProjectId: v.number(),
+    agentThreadId: v.optional(v.string()),
+    live: v.optional(v.object({
+      web: v.string(),
+      ios: v.optional(v.object({
+        appStoreUrl: v.optional(v.string()),
+        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+      })),
+      android: v.optional(v.object({
+        playStoreUrl: v.optional(v.string()),
+        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+      })),
+      macos: v.optional(v.string()),
+      api: v.optional(v.string()),
+      mcp: v.optional(v.string()),
+      cli: v.optional(v.string()),
+      sdk: v.optional(v.string()),
+      claudePlugin: v.optional(v.object({
+        claudeUrl: v.optional(v.string()),
+        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+      })),
+      codexPlugin: v.optional(v.object({
+        codexUrl: v.optional(v.string()),
+        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+      })),
+    })),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_slug", ["slug"])
+    .index("by_githubRepositoryId", ["githubRepositoryId"])
+    .index("by_agentThreadId", ["agentThreadId"]),
+
+  previews: defineTable({
+    appId: v.id("apps"),
+    previewSlug: v.string(),
+    prNumber: v.number(),
+    proofs: v.optional(
+      v.array(
+        v.object({
+          storageId: v.id("_storage")
+        }),
+      ),
+    ),
+  })
+    .index("by_appId", ["appId"])
+    .index("by_previewSlug", ["previewSlug"]),
+
+  
+  deployments: defineTable({
+    appId: v.id("apps"),
+    previewId: v.optional(v.id("previews")),
+    environment: v.union(v.literal("preview"), v.literal("production")),
+    platform: v.union(
+      v.literal("web"),
+      v.literal("ios"),
+      v.literal("android"),
+      v.literal("macos"),
+      v.literal("api"),
+      v.literal("mcp"),
+      v.literal("cli"),
+      v.literal("sdk"),
+      v.literal("claude-plugin"),
+      v.literal("codex-plugin"),
+    ),
+    commitSha: v.string(),
+    status: v.union(
+      v.literal("building"),
+      v.literal("success"),
+      v.literal("error"),
+      v.literal("failed"),
+    ),
+    url: v.optional(v.string()),
+    type: v.optional(v.union(v.literal("ota"), v.literal("native"))),
+    updatedAt: v.number(),
+  })
+    .index("by_appId_and_environment_and_platform", ["appId", "environment", "platform"])
+    .index("by_previewId_and_platform", ["previewId", "platform"])
 });

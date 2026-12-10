@@ -1,10 +1,10 @@
-# Backend schema (ground-up): connections
+# Backend schema (ground-up)
 
 Built one piece at a time from first principles, taking proven
 mechanics from `disposabl-dev/disposabl` where they earn it. Current
-scope: `users`, provider `connections`, and resumable
-`connectionFlows`. Apps/previews get their own ground-up redesign in
-later steps and are not in the schema yet. No functions yet.
+scope: `users`, provider `connections` + resumable
+`connectionFlows`, basic `apps`/`previews`, and per-platform
+`deployments`. No functions yet.
 
 Target: `packages/backend/convex/schema.ts`.
 
@@ -53,10 +53,42 @@ Lifecycle: start → flow pending → resume/finish anytime before
 expiry → flow consumed, connection written. Starting a new flow for
 the same user+provider supersedes the old one.
 
+## `apps` / `previews` — basic identity
+
+- `apps`: `userId`, `slug`, `name`, `githubOwner`, `githubRepoName`,
+  `githubRepositoryId` (mandatory — the OIDC join key: deploy reports
+  arrive authenticated by repository id), `convexProjectId`, and
+  optional `agentThreadId` (the chat thread that built it). Indexes:
+  `by_userId`, `by_slug`, `by_githubRepositoryId`, `by_agentThreadId`.
+  No release links here — deployments carry them.
+- `previews`: `appId`, `previewSlug`, and optional `proofs`
+  (Convex storage file references — screenshots/videos/webp captured
+  by CI or visual QA, served via `getUrl` at read time). Indexes:
+  `by_appId`, `by_previewSlug`. Builds live in `deployments` with
+  `environment: "preview"` and `previewId` set.
+
+## `deployments` — current result per platform
+
+Written only by GitHub Actions OIDC reports from the app repo's own
+deploy workflow — no polling, no bearer keys. Deliberately light:
+one current row per platform per channel, overwritten in place by
+newer reports (no run identity, no history). Production rows key by
+app + environment + platform; preview rows carry `previewId` and
+key by preview + platform, so simultaneous PR previews don't
+overwrite each other.
+
+Fields: `appId`, `previewId?`, `environment` (`preview` |
+`production`), `platform` (`web`, `ios`, `android`, `macos`, `api`,
+`mcp`, `cli`, `sdk`, `claude-plugin`, `codex-plugin`), `commitSha`,
+`status` (`building` | `success` | `error` | `failed`), `url?`, and
+for ios/android `type?` (`ota` | `native`).
+
+Indexes: `by_appId_and_environment_and_platform` (latest production
+result per platform), `by_previewId_and_platform` (latest result
+per preview+platform).
+
 ## Deliberately not yet
 
-- `apps` / `previews` tables and the deployments that write them
-  (next ground-up designs).
 - Per-app store upload bookkeeping (source's `appleUploads` /
   `playUploads`) — belongs with apps/deployments, consuming the
   sealed credentials above.
