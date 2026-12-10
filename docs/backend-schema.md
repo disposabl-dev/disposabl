@@ -4,7 +4,9 @@ Built one piece at a time from first principles, taking proven
 mechanics from `disposabl-dev/disposabl` where they earn it. Current
 scope: `users`, provider `connections` + resumable
 `connectionFlows`, basic `apps`/`previews`, and per-platform
-`deployments`. No functions yet.
+`deployments`. Functions so far: owner-only `apps.create`/`apps.get`,
+`previews.get`, `deployments.get` (null when signed out, missing, or
+not the caller's). GitHub OIDC report writers land in the stacked PR.
 
 Target: `packages/backend/convex/schema.ts`.
 
@@ -60,14 +62,16 @@ the same user+provider supersedes the old one.
   arrive authenticated by repository id), `convexProjectId`, and
   optional `agentThreadId` (the chat thread that built it). Indexes:
   `by_userId`, `by_slug`, `by_githubRepositoryId`, `by_agentThreadId`.
-  No release links here — deployments carry them.
+  `live?` carries published web/store links + review status;
+  deployments carry build results. Client-writable at creation: every
+  field except server-managed `userId`, `agentThreadId`, and `live`.
 - `previews`: `appId`, `previewSlug`, `prNumber`, `status`
   (`pending` | `published` | `archived` — created `pending`, the
   default, and moved by product actions only; deploy reports never
   change it), and optional `proofs`
   (Convex storage file references — screenshots/videos/webp captured
   by CI or visual QA, served via `getUrl` at read time). Indexes:
-  `by_appId`, `by_previewSlug`. Builds live in `deployments` with
+  `by_appId_and_previewSlug`. Builds live in `deployments` with
   `environment: "preview"` and `previewId` set.
 
 ## `deployments` — current result per platform
@@ -84,7 +88,8 @@ Fields: `appId`, `previewId?`, `environment` (`preview` |
 `production`), `platform` (`web`, `ios`, `android`, `macos`, `api`,
 `mcp`, `cli`, `sdk`, `claude-plugin`, `codex-plugin`), `commitSha`,
 `status` (`building` | `success` | `error` | `failed`), `url?`, and
-for ios/android `type?` (`ota` | `native`).
+for ios/android `type?` (`ota` | `native`), plus `updatedAt` (last
+report apply time, server-set).
 
 Indexes: `by_appId_and_environment_and_platform` (latest production
 result per platform), `by_previewId_and_platform` (latest result

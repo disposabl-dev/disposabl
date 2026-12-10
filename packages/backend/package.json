@@ -6,6 +6,7 @@
     "deploy": "bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
     "dev": "bunx convex dev",
     "lint": "bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0",
+    "test": "vitest run",
     "postinstall": "patch-package",
     "typecheck": "tsc -p convex"
   },
@@ -24,15 +25,18 @@
   },
   "devDependencies": {
     "@convex-dev/eslint-plugin": "^6.0.1",
+    "@edge-runtime/vm": "^5.0.0",
     "@eslint/eslintrc": "^3.3.7",
     "@eslint/js": "^10.0.1",
     "@types/node": "^26.6.6",
     "@typescript-eslint/eslint-plugin": "^8.72.2",
     "@typescript-eslint/parser": "^8.72.2",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "convex-test": "^0.0.76",
     "eslint": "^10.14.0",
     "globals": "^17.14.0",
     "patch-package": "8.0.1",
-    "typescript": "npm:@typescript/typescript6@^6.0.2"
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^5.1.2"
   }
 }

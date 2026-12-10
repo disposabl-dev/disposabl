@@ -13,6 +13,14 @@ const githubAccount = v.object({
   installationId: v.string(),
 });
 
+// App-store review state for a published platform link (apps.live).
+const storeStatus = v.union(
+  v.literal("reviewing"),
+  v.literal("action_required"),
+  v.literal("approved"),
+  v.literal("rejected"),
+);
+
 export default defineSchema({
   users: defineTable({}),
   connections: defineTable({
@@ -82,11 +90,11 @@ export default defineSchema({
       web: v.string(),
       ios: v.optional(v.object({
         appStoreUrl: v.optional(v.string()),
-        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+        status: storeStatus,
       })),
       android: v.optional(v.object({
         playStoreUrl: v.optional(v.string()),
-        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+        status: storeStatus,
       })),
       macos: v.optional(v.string()),
       api: v.optional(v.string()),
@@ -95,11 +103,11 @@ export default defineSchema({
       sdk: v.optional(v.string()),
       claudePlugin: v.optional(v.object({
         claudeUrl: v.optional(v.string()),
-        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+        status: storeStatus,
       })),
       codexPlugin: v.optional(v.object({
         codexUrl: v.optional(v.string()),
-        status: v.union(v.literal("reviewing"), v.literal("action_required"), v.literal("approved"), v.literal("rejected")),
+        status: storeStatus,
       })),
     })),
   })
@@ -128,8 +136,7 @@ export default defineSchema({
       ),
     ),
   })
-    .index("by_appId", ["appId"])
-    .index("by_previewSlug", ["previewSlug"]),
+    .index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
 
   
   deployments: defineTable({
