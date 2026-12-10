@@ -1,9 +1,9 @@
+import { downloadFile } from "../../../disposabl-kit/server/files";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import {
   abortStream,
   createThread,
-  getFile,
   getThreadMetadata,
   listMessages as listAgentMessages,
   listStreams,
@@ -37,45 +37,14 @@ import {
 // Threads API. Every function derives the user from the auth identity
 // server-side; unauthenticated callers can neither list nor use threads.
 
-async function requireUserId(ctx: QueryCtx | MutationCtx): Promise<string> {
+async function requireUserId(ctx: QueryCtx | MutationCtx) {
   const userId = await getAuthUserId(ctx);
   if (!userId) throw new Error("Unauthenticated");
-  return String(userId);
+  return userId;
 }
 
 /** Attachments per message (picker + backend allowlist supported types only; see convex/files.ts). */
 const MAX_ATTACHMENTS = 10;
-
-/**
- * Resolve agent-component fileIds (from `files.registerUpload`) to
- * AI SDK file/image parts via `getFile`. Saved on the user message
- * together with `metadata.fileIds`, which is what makes the
- * component track file usage (URL parts aren't auto-linked).
- */
-async function resolveFiles(
-  ctx: MutationCtx,
-  files: { fileId: string }[] | undefined,
-) {
-  const resolved = await Promise.all(
-    (files ?? []).map(async ({ fileId }) => {
-      const { file, filePart, imagePart } = await getFile(
-        ctx,
-        components.agent,
-        fileId,
-      );
-      return {
-        part: imagePart ?? filePart,
-        fileId: file.fileId,
-        filename: file.filename ?? "attachment",
-      };
-    }),
-  );
-  return {
-    parts: resolved.map((r) => r.part),
-    fileIds: resolved.map((r) => r.fileId),
-    filenames: resolved.map((r) => r.filename),
-  };
-}
 
 async function authorizeThread(ctx: QueryCtx | MutationCtx, threadId: string) {
   const userId = await requireUserId(ctx);
@@ -191,13 +160,10 @@ export const sendMessage = mutation({
           title: "New chat",
         });
 
-    // Attachments are agent-component files (see convex/files.ts):
-    // resolve fileIds to AI SDK parts and save them on the user
-    // message with `metadata.fileIds` tracking usage. Text-only
-    // sends keep the plain prompt form.
-    const resolved = await resolveFiles(ctx, args.files);
-    const hasResolvedFiles = resolved.parts.length > 0;
-    const { messageId, message } = hasResolvedFiles
+    const resolved = await Promise.all(
+      (args.files ?? []).map(({ fileId }) => downloadFile(ctx, fileId, userId)),
+    );
+    const { messageId, message } = resolved.length > 0
       ? await chatAgent.saveMessage(ctx, {
           threadId,
           userId,
@@ -207,10 +173,10 @@ export const sendMessage = mutation({
               ...(args.prompt.trim()
                 ? [{ type: "text" as const, text: args.prompt }]
                 : []),
-              ...resolved.parts,
+              ...resolved.map(file => file.part),
             ],
           },
-          metadata: { fileIds: resolved.fileIds },
+          metadata: { fileIds: resolved.flatMap(file => file.agentFileIds) },
           skipEmbeddings: true,
         })
       : await chatAgent.saveMessage(ctx, {
@@ -227,7 +193,7 @@ export const sendMessage = mutation({
       await ctx.scheduler.runAfter(0, internal.threads.index.generateTitle, {
         threadId,
         userId,
-        prompt: args.prompt.trim() ? args.prompt : resolved.filenames.join(", "),
+        prompt: args.prompt.trim() ? args.prompt : resolved.map(file => file.filename).join(", "),
       });
     }
 

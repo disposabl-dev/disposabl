@@ -7,7 +7,7 @@ const baseUrl = {
 
 export class ProviderError extends ConvexError<string> {
   constructor(provider: keyof typeof baseUrl, readonly status: number) {
-    super(`${provider} could not complete app setup (HTTP ${status}).`);
+    super(`${provider} could not complete the app operation (HTTP ${status}).`);
   }
 }
 

@@ -99,6 +99,15 @@ trace_api() {
   if [ -n "${DECIDE_TRACE_FILE:-}" ]; then printf '%s\n' "$1" >> "$DECIDE_TRACE_FILE"; fi
 }
 
+if [ "$mode" = preview-native ] && [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+  if [ "$is_main" != true ] && [ "${PREVIEW_NATIVE:-}" = true ]; then
+    emit_outputs true false true "temporary native artifact verification"
+  else
+    emit_outputs false false false "native preview verification disabled"
+  fi
+  exit 0
+fi
+
 if [ "$is_main" != true ]; then
   emit_outputs false false false "web-only preview (non-main ref: no automatic native/OTA/macOS, no evidence lookup)"
   exit 0
@@ -153,10 +162,10 @@ def step_ok(job_name, step_name):
             return any(s.get("name") == step_name and s.get("conclusion") == "success"
                        for s in j.get("steps", []))
     return False
-ios = step_ok("Build iOS app and upload to AppDrop, then macOS app",
-              "Package IPA and upload to AppDrop")
-android = step_ok("Build Android app and upload to AppDrop",
-                  "Upload APK to AppDrop")
+ios = step_ok("Build iOS and macOS artifacts", "Upload IPA to Backblaze") or step_ok(
+    "Build iOS app and upload to AppDrop, then macOS app", "Package IPA and upload to AppDrop")
+android = step_ok("Build Android artifact", "Upload APK to Backblaze") or step_ok(
+    "Build Android app and upload to AppDrop", "Upload APK to AppDrop")
 open(sys.argv[2], "w").write(f"{1 if ios else 0} {1 if android else 0}\n")
 PY
   then
@@ -292,7 +301,7 @@ fi
 native=false; ota=false; macos=false
 why="web-only preview (non-main ref: no automatic native/OTA/macOS)"
 hold_bump="binary-affecting drift since shipped platform binary (ios=${ios_release_sha:-none} android=${android_release_sha:-none}) under runtimeVersion $rv_new without a bump: OTA and same-runtime native rebuild held; bump runtimeVersion in apps/app/one.config.ts, then push or dispatch production-native"
-hold_unreleased="no verified successful production iOS+Android release for runtimeVersion $rv_new (no completed main run with both AppDrop upload steps successful): OTA held closed; recover with mode=production-native from main once the release failure cause is fixed"
+hold_unreleased="no verified successful production iOS+Android release for runtimeVersion $rv_new (no completed main run with both binary upload steps successful): OTA held closed; recover with mode=production-native from main once the release failure cause is fixed"
 hold_partial="partial production release for runtimeVersion $rv_new (ios=${ios_release_sha:-none} android=${android_release_sha:-none}): OTA held until both platforms ship this runtime; production-native recovery is allowed only with binary inputs unchanged since the shipped platform sha"
 hold_evidence="Actions evidence unavailable: fail closed for same-runtime OTA/native (cannot verify shipped platform binaries or drift for runtimeVersion $rv_new); retry when the public Actions API answers, or land a runtimeVersion bump in the push being released"
 case "$mode" in

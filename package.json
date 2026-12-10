@@ -1,0 +1,9 @@
+{
+  "name": "disposabl-one",
+  "private": true,
+  "workspaces": ["packages/backend", "packages/disposabl-kit"],
+  "scripts": {
+    "dev": "bun run --cwd packages/backend dev",
+    "postinstall": "patch-package --patch-dir packages/backend/patches"
+  }
+}

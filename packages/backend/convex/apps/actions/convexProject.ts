@@ -5,26 +5,31 @@ type Project = { id: number; name: string; slug: string; teamId: number; teamSlu
 type Deployment = { name: string; projectId: number; deploymentType: string; kind: string };
 const slugPattern = /^[a-z0-9_-]+$/;
 
-export async function ensureProject(token: string, teamId: number, name: string, projectId?: number) {
+async function verifyTeam(token: string, teamId: number) {
   const scope = await request<{ type: string; teamId?: number }>("Convex", token, "/token_details");
   if (scope.type !== "teamToken" || scope.teamId !== teamId) {
     throw new ConvexError("The Convex connection does not match the app's team.");
   }
 
+}
+
+async function findProject(token: string, teamId: number, name: string) {
+  const { items } = await request<{ items: Project[] }>(
+    "Convex", token, `/teams/${teamId}/projects?q=${encodeURIComponent(name)}`,
+  );
+  const matches = items.filter(item => item.name === name);
+  if (matches.length > 1) throw new ConvexError("Multiple Convex projects match this app.");
+  return matches[0];
+}
+
+export async function ensureProject(token: string, teamId: number, name: string, projectId?: number) {
+  await verifyTeam(token, teamId);
   let project: Project | undefined;
   if (projectId) {
     project = await request<Project>("Convex", token, `/projects/${projectId}`);
   } else {
     const path = `/teams/${teamId}`;
-    const lookup = async () => {
-      const { items } = await request<{ items: Project[] }>(
-        "Convex", token, `${path}/projects?q=${encodeURIComponent(name)}`,
-      );
-      const matches = items.filter((item) => item.name === name);
-      if (matches.length > 1) throw new ConvexError("Multiple Convex projects match this app.");
-      return matches[0];
-    };
-    project = await lookup();
+    project = await findProject(token, teamId, name);
     if (!project) {
       try {
         const created = await request<{ id: number }>("Convex", token, `${path}/create_project`, "POST", {
@@ -36,7 +41,7 @@ export async function ensureProject(token: string, teamId: number, name: string,
         }
         project = await request<Project>("Convex", token, `/projects/${created.id}`);
       } catch (error) {
-        project = await lookup();
+        project = await findProject(token, teamId, name);
         if (!project) throw error;
       }
     }
@@ -46,6 +51,18 @@ export async function ensureProject(token: string, teamId: number, name: string,
     throw new ConvexError("The Convex project does not match this app.");
   }
   return project;
+}
+
+export async function deleteProject(token: string, teamId: number, name: string, projectId?: number) {
+  await verifyTeam(token, teamId);
+  const project = projectId === undefined
+    ? await findProject(token, teamId, name)
+    : await find(request<Project>("Convex", token, `/projects/${projectId}`));
+  if (!project) return;
+  if (project.teamId !== teamId || (projectId !== undefined && project.id !== projectId)) {
+    throw new ConvexError("The Convex project does not match this app.");
+  }
+  await find(request("Convex", token, `/projects/${project.id}/delete`, "POST"));
 }
 
 export async function ensureProduction(token: string, projectId: number) {

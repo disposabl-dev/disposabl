@@ -1,3 +1,6 @@
+import r2 from "@convex-dev/r2/convex.config";
+import mcp from "@convex-dev/mcp/convex.config";
+
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import staticHosting from "@convex-dev/static-hosting/convex.config";
@@ -35,12 +38,24 @@ const app = defineApp({
     DISPOSABL_CONVEX_TEAM_ID: v.optional(v.string()),
     DISPOSABL_CONVEX_ACCESS_TOKEN: v.optional(v.string()),
     CONNECTIONS_ENCRYPTION_KEY: v.optional(v.string()),
+    R2_BUCKET: v.optional(v.string()),
+    R2_ENDPOINT: v.optional(v.string()),
+    R2_ACCESS_KEY_ID: v.optional(v.string()),
+    R2_SECRET_ACCESS_KEY: v.optional(v.string()),
   },
 });
 app.use(staticHosting, { httpPrefix: "/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
 app.use(agent);
 app.use(auth);
+app.use(mcp);
+app.use(r2, { env: {
+  R2_BUCKET: app.env.R2_BUCKET,
+  R2_ENDPOINT: app.env.R2_ENDPOINT,
+  R2_ACCESS_KEY_ID: app.env.R2_ACCESS_KEY_ID,
+  R2_SECRET_ACCESS_KEY: app.env.R2_SECRET_ACCESS_KEY,
+} });
+
 app.use(password);
 app.use(username);
 app.use(workflow);

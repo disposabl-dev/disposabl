@@ -1,3 +1,6 @@
+import { artifactUrls, downloadPathPrefix, redirectDownload } from "../../disposabl-kit/server/files";
+import { registerPlatforms } from "../../disposabl-kit/server/http";
+
 import { httpRouter } from "convex/server";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { z } from "zod";
@@ -20,6 +23,8 @@ const githubClaims = z.object({
   run_number: positiveIntegerClaim,
   run_attempt: positiveIntegerClaim,
   iat: z.int().positive(),
+  ref: z.string(),
+  event_name: z.string(),
 });
 
 const reportFields = {
@@ -108,7 +113,7 @@ http.route({
     }
 
     try {
-      const result = await ctx.runMutation(internal.deployments.reportFromOidc, {
+      const result = await ctx.runMutation(internal.deployments.internal.reportFromOidc, {
         report: report.data,
         repositoryId: claims.repository_id,
         order: {
@@ -134,5 +139,34 @@ http.route({
     }
   }),
 });
+
+const artifacts = z.strictObject({
+  file: z.enum(["Disposabl.apk", "Disposabl.ipa", "Disposabl-macOS.zip"]),
+  size: z.int().positive().max(1_073_741_824),
+});
+
+http.route({
+  path: "/github/artifact-upload",
+  method: "POST",
+  handler: httpAction(async (_ctx, req) => {
+    const token = /^Bearer (\S+)$/i.exec(req.headers.get("authorization") ?? "")?.[1];
+    const claims = token ? await verifyGitHubToken(token) : null;
+    if (!claims || claims.repository_id !== 1489697568 ||
+        claims.workflow_ref !== `disposabl-dev/disposabl-one/.github/workflows/deploy.yml@${claims.ref}` ||
+        !(claims.event_name === "push" && claims.ref === "refs/heads/main" ||
+          claims.event_name === "workflow_dispatch" && claims.ref.startsWith("refs/heads/"))) {
+      return Response.json({ error: "unauthorized" }, { status: 401 });
+    }
+    const body = artifacts.safeParse(await req.json().catch(() => null));
+    if (!body.success) return Response.json({ error: "invalid artifact" }, { status: 400 });
+    const { file, size } = body.data;
+    const urls = await artifactUrls(`disposabl-one/${claims.run_number}/${claims.run_attempt}/${file}`, size);
+    if (!urls) return Response.json({ error: "object storage unavailable" }, { status: 503 });
+    return Response.json(urls, { headers: { "Cache-Control": "no-store" } });
+  }),
+});
+
+registerPlatforms(http);
+http.route({ pathPrefix: downloadPathPrefix, method: "GET", handler: redirectDownload });
 
 export default http;

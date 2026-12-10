@@ -17,6 +17,7 @@ type Installation = {
   id: number;
   account: { login: string; type: string } | null;
   suspended_at: string | null;
+  repository_selection: "all" | "selected";
 };
 
 export function signGitHubApp(appId: string, key: string) {
@@ -38,12 +39,9 @@ async function installationToken(jwt: string, installationId: number, permission
   return response.token;
 }
 
-export async function ensureRepository(
-  jwt: string,
-  connection: { owner: string; installationId: string },
-  name: string,
-  expectedId?: number,
-) {
+type GitHub = { owner: string; installationId: string };
+
+async function installationFor(jwt: string, connection: GitHub) {
   if (!/^[a-z0-9-]+$/i.test(connection.owner) || !/^[0-9]+$/.test(connection.installationId)) {
     throw new ConvexError("Reconnect the GitHub organization before creating an app.");
   }
@@ -57,6 +55,16 @@ export async function ensureRepository(
     throw new ConvexError("Connect an active GitHub App installation for the target organization.");
   }
   const token = await installationToken(jwt, installation.id, { administration: "write" });
+  return { owner, id: installation.id, token, allRepositories: installation.repository_selection === "all" };
+}
+
+export async function ensureRepository(
+  jwt: string,
+  connection: GitHub,
+  name: string,
+  expectedId?: number,
+) {
+  const { owner, id, token } = await installationFor(jwt, connection);
   const path = `/repos/${owner}/${name}`;
   const description = `Disposabl app ${name}`;
   const lookup = () => find(request<Repo>("GitHub", token, path));
@@ -79,7 +87,28 @@ export async function ensureRepository(
       (expectedId !== undefined ? repo.id !== expectedId : repo.description !== description)) {
     throw new ConvexError("The GitHub repository does not match this app.");
   }
-  return { repo, path, installationId: installation.id };
+  return { repo, path, installationId: id };
+}
+
+export async function deleteRepository(
+  jwt: string, connection: GitHub, name: string, expectedId?: number,
+) {
+  const { owner, id, token, allRepositories } = await installationFor(jwt, connection);
+  const repo = await find(request<Repo>(
+    "GitHub", token, expectedId === undefined ? `/repos/${owner}/${name}` : `/repositories/${expectedId}`,
+  ));
+  if (!repo) {
+    if (expectedId !== undefined && !allRepositories) {
+      throw new ConvexError("The GitHub App cannot verify that the linked repository was removed.");
+    }
+    return;
+  }
+  if (repo.owner.login.toLowerCase() !== owner.toLowerCase() ||
+      (expectedId === undefined ? repo.description !== `Disposabl app ${name}` : repo.id !== expectedId)) {
+    throw new ConvexError("The GitHub repository does not match this app.");
+  }
+  const scoped = await installationToken(jwt, id, { administration: "write" }, repo.id);
+  await find(request("GitHub", scoped, `/repos/${owner}/${encodeURIComponent(repo.name)}`, "DELETE"));
 }
 
 type Repository = Awaited<ReturnType<typeof ensureRepository>>;
@@ -101,7 +130,7 @@ export async function ensureDeploySecrets(
   await sodium.ready;
   const encoding = sodium.base64_variants.ORIGINAL;
   const recipient = sodium.from_base64(publicKey.key, encoding);
-  await Promise.all(missing.map(async ({ name, create }) => {
+  const results = await Promise.allSettled(missing.map(async ({ name, create }) => {
     const value = await create();
     const encrypted = sodium.crypto_box_seal(value, recipient);
     await request("GitHub", token, `${path}/${name}`, "PUT", {
@@ -109,6 +138,7 @@ export async function ensureDeploySecrets(
       encrypted_value: sodium.to_base64(encrypted, encoding),
     });
   }));
+  for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
 export async function seedRepository(jwt: string, repository: Repository, files: () => Promise<Record<string, string>>) {

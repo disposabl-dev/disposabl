@@ -41,6 +41,13 @@ export default defineSchema({
     ),
   }).index("by_userId", ["userId"]),
 
+  fileObjects: defineTable({
+    userId: v.id("users"),
+    key: v.string(),
+    filename: v.string(),
+    mediaType: v.string(),
+  }).index("by_key", ["key"]),
+
   apps: defineTable({
     userId: v.id("users"),
     slug: v.string(),
@@ -50,10 +57,12 @@ export default defineSchema({
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.optional(v.number()),
     provisioning: v.optional(v.object({
-      status: v.union(v.literal("pending"), v.literal("running"), v.literal("ready"), v.literal("failed")),
+      status: v.union(v.literal("pending"), v.literal("running"), v.literal("ready"), v.literal("failed"),
+        v.literal("deleting"), v.literal("deleteFailed")),
       updatedAt: v.number(),
       error: v.optional(v.string()),
       convexTeamId: v.optional(v.number()),
+      githubInstallationId: v.optional(v.string()),
     })),
   })
     .index("by_slug", ["slug"])

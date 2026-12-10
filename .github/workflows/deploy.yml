@@ -11,13 +11,15 @@ on:
           Release mode. auto = event-based gating (PRs web-only, main
           gated by diff + verified-release evidence); web-only = Linux
           deploy only; production-ota, production-native and
-          production-macos require dispatching from main.
+          production-macos require dispatching from main. Preview-native
+          requires an enabled preview upload test.
         required: false
         default: auto
         type: choice
         options:
           - auto
           - web-only
+          - preview-native
           - production-ota
           - production-native
           - production-macos
@@ -97,6 +99,7 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
           MODE: ${{ inputs.mode }}
+          PREVIEW_NATIVE: ${{ vars.DISPOSABL_PREVIEW_NATIVE }}
         run: bash "$GITHUB_WORKSPACE/.github/scripts/decide-release.sh"
 
   report:
@@ -183,9 +186,12 @@ jobs:
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
   ios:
-    name: Build iOS app and upload to AppDrop, then macOS app
+    name: Build iOS and macOS artifacts
     needs: main
     if: needs.main.outputs.native == 'true' || needs.main.outputs.macos == 'true'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
@@ -227,26 +233,17 @@ jobs:
           PY
           one build --target ios --outdir ./build-ios
 
-      - name: Package IPA and upload to AppDrop
+      - name: Upload IPA to Backblaze
         if: needs.main.outputs.native == 'true'
         working-directory: apps/app
         env:
-          APPDROP_MANAGE_KEY_IOS: ${{ secrets.APPDROP_MANAGE_KEY_IOS }}
-          APPDROP_LINK_IOS: ${{ vars.APPDROP_LINK_IOS }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
         run: |
           set -euo pipefail
           mkdir -p Payload
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
-          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
-            out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS" --force)
-          else
-            out=$(bunx appdrop app.ipa)
-          fi
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          bun ../../.github/scripts/upload-build.ts app.ipa Disposabl.ipa "$SITE_URL"
 
       - name: Warm iOS runtime for macOS build
         if: needs.main.outputs.macos == 'true' && needs.main.outputs.native != 'true'
@@ -269,28 +266,23 @@ jobs:
           rm -rf build-ios/ios/bundle-cache
           one build --target macos --outdir ./build-macos
 
-      - name: Upload macOS app to AppDrop
+      - name: Upload macOS zip to Backblaze
         if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         env:
-          APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
-          APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
         run: |
           set -euo pipefail
-          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
-            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
-          else
-            out=$(bunx appdrop build-macos/macos/*.app)
-          fi
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          ditto -c -k --keepParent build-macos/macos/*.app macos.zip
+          bun ../../.github/scripts/upload-build.ts macos.zip Disposabl-macOS.zip "$SITE_URL"
 
   android:
-    name: Build Android app and upload to AppDrop
+    name: Build Android artifact
     needs: main
     if: needs.main.outputs.native == 'true'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
@@ -351,12 +343,8 @@ jobs:
           one build --target android --outdir ./build-android --signing-key ./release.jks --version 1.0.0 --build-number ${{ github.run_number }}
           ls -lh build-android/android/
 
-      - name: Upload APK to AppDrop
+      - name: Upload APK to Backblaze
         working-directory: apps/app
-        run: |
-          set -euo pipefail
-          out=$(bunx appdrop build-android/android/app.apk)
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SITE_URL: ${{ needs.main.outputs.site_url }}
+        run: bun ../../.github/scripts/upload-build.ts build-android/android/app.apk Disposabl.apk "$SITE_URL"
