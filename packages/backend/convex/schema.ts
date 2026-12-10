@@ -21,6 +21,28 @@ const storeStatus = v.union(
   v.literal("rejected"),
 );
 
+export const deploymentPlatforms = [
+  "web", "ios", "android", "macos", "api", "mcp", "cli", "sdk",
+  "claude-plugin", "codex-plugin",
+] as const;
+export const deploymentStatuses = ["building", "success", "error", "failed"] as const;
+export const deploymentTypes = ["ota", "native"] as const;
+
+export const deploymentFields = {
+  platform: v.union(...deploymentPlatforms.map((value) => v.literal(value))),
+  commitSha: v.string(),
+  status: v.union(...deploymentStatuses.map((value) => v.literal(value))),
+  url: v.optional(v.string()),
+  type: v.optional(v.union(...deploymentTypes.map((value) => v.literal(value)))),
+};
+
+export const reportOrder = v.object({
+  workflow: v.string(),
+  run: v.number(),
+  attempt: v.number(),
+  issuedAt: v.number(),
+});
+
 export default defineSchema({
   users: defineTable({}),
   connections: defineTable({
@@ -151,27 +173,8 @@ export default defineSchema({
     appId: v.id("apps"),
     previewId: v.optional(v.id("previews")),
     environment: v.union(v.literal("preview"), v.literal("production")),
-    platform: v.union(
-      v.literal("web"),
-      v.literal("ios"),
-      v.literal("android"),
-      v.literal("macos"),
-      v.literal("api"),
-      v.literal("mcp"),
-      v.literal("cli"),
-      v.literal("sdk"),
-      v.literal("claude-plugin"),
-      v.literal("codex-plugin"),
-    ),
-    commitSha: v.string(),
-    status: v.union(
-      v.literal("building"),
-      v.literal("success"),
-      v.literal("error"),
-      v.literal("failed"),
-    ),
-    url: v.optional(v.string()),
-    type: v.optional(v.union(v.literal("ota"), v.literal("native"))),
+    ...deploymentFields,
+    reportOrder: v.optional(reportOrder),
     updatedAt: v.number(),
   })
     .index("by_appId_and_environment_and_platform", [

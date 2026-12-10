@@ -3,7 +3,7 @@ import { v } from "convex/values";
 import slugify from "slugify";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { mutation, query, type QueryCtx } from "./_generated/server";
+import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import schema from "./schema";
 
 /** App ownership is inherited by its previews and deployments. */
@@ -89,6 +89,42 @@ export const retryProvisioning = mutation({
       provisioning: { status: "pending", updatedAt: Date.now(), convexTeamId: state?.convexTeamId },
     });
     await ctx.scheduler.runAfter(0, internal.provisioning.setup.run, { appId });
+    return null;
+  },
+});
+
+/** Called by trusted provisioning or a deployment administrator with verified repository metadata. */
+export const linkGitHubRepository = internalMutation({
+  args: {
+    appId: v.id("apps"),
+    repositoryId: v.number(),
+    owner: v.string(),
+    repo: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { appId, repositoryId, owner, repo }) => {
+    if (!Number.isSafeInteger(repositoryId) || repositoryId <= 0 || !owner.trim() || !repo.trim()) {
+      throw new Error("Valid GitHub repository metadata is required");
+    }
+    const app = await ctx.db.get("apps", appId);
+    if (!app) throw new Error("App not found");
+    if (app.githubRepositoryId !== undefined && app.githubRepositoryId !== repositoryId) {
+      throw new Error("App is already linked to a different GitHub repository");
+    }
+
+    const linked = await ctx.db
+      .query("apps")
+      .withIndex("by_githubRepositoryId", (q) => q.eq("githubRepositoryId", repositoryId))
+      .unique();
+    if (linked && linked._id !== appId) {
+      throw new Error("GitHub repository is already linked to another app");
+    }
+
+    await ctx.db.patch("apps", appId, {
+      githubRepositoryId: repositoryId,
+      githubOwner: owner.trim(),
+      githubRepoName: repo.trim(),
+    });
     return null;
   },
 });

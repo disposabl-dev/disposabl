@@ -6,7 +6,7 @@ scope: `users`, provider `connections` + resumable
 `connectionFlows`, basic `apps`/`previews`, and per-platform
 `deployments`. Functions so far: owner-only `apps.create`/`apps.get`,
 `previews.get`, `deployments.get` (null when signed out, missing, or
-not the caller's). GitHub OIDC report writers land in the stacked PR.
+not the caller's), trusted repository linking, and GitHub OIDC deployment reports.
 
 Target: `packages/backend/convex/schema.ts`.
 
@@ -85,7 +85,8 @@ the same user+provider supersedes the old one.
 Written only by GitHub Actions OIDC reports from the app repo's own
 deploy workflow — no polling, no bearer keys. Deliberately light:
 one current row per platform per channel, overwritten in place by
-newer reports (no run identity, no history). Production rows key by
+newer reports. Each row keeps the last accepted workflow run and attempt for ordering.
+Production rows key by
 app + environment + platform; preview rows carry `previewId` and
 key by preview + platform, so simultaneous PR previews don't
 overwrite each other.
@@ -95,11 +96,56 @@ Fields: `appId`, `previewId?`, `environment` (`preview` |
 `mcp`, `cli`, `sdk`, `claude-plugin`, `codex-plugin`), `commitSha`,
 `status` (`building` | `success` | `error` | `failed`), `url?`, and
 for ios/android `type?` (`ota` | `native`), plus `updatedAt` (last
-report apply time, server-set).
+report apply time, server-set) and optional `reportOrder` (verified workflow
+identity, run number, attempt, and token issue time).
 
 Indexes: `by_appId_and_environment_and_platform` (latest production
 result per platform), `by_previewId_and_platform` (latest result
 per preview+platform).
+
+### Reporting from a GitHub Actions workflow
+
+Create the app with `apps.create`, then use verified GitHub repository metadata
+to link it. Trusted provisioning code or a Convex deployment administrator can
+call `apps.linkGitHubRepository` with `{appId, repositoryId, owner, repo}`.
+The numeric repository ID uniquely identifies the app for future reports.
+The same ID can be linked again to update the repository name or owner after
+a rename or transfer.
+
+Use the reusable report job after the deploy job has published the web URL.
+The job requests a fresh GitHub OIDC token and sends the report to the central
+Disposabl backend. Its audience is the central backend's Convex site URL.
+The deployed app's URL comes from the deploy job output and is recorded
+in the report.
+
+```yaml
+jobs:
+  # The existing deploy job publishes outputs.site_url.
+  report:
+    needs: deploy
+    permissions:
+      id-token: write
+    uses: disposabl-dev/disposabl-one/.github/workflows/report-deployment.yml@main
+    with:
+      deployment_url: ${{ needs.deploy.outputs.site_url }}
+```
+
+The job reports default-branch and pull-request deployments. It records
+`GITHUB_SHA`, which is the merge commit for runs triggered by `pull_request`.
+The Disposabl repo passes its own discovered site URL as the receiver so
+its PRs test report authentication against their Convex previews. An
+unlinked repository is reported as an error for customer workflows.
+
+Preview reports use `environment: "preview"` and include `previewSlug` and
+`prNumber`. Reports create pending previews and preserve the current status
+of existing previews. A slug already assigned to a different PR returns 409.
+For each workflow, later runs and attempts take precedence. A run can move
+from building to a terminal result with the same token. Reports from
+different workflows are ordered by token issue time.
+
+The endpoint returns 200 with `{deploymentId, previewId?}`, 400 for invalid
+payloads, 401 for invalid or missing credentials, 404 for an unlinked
+repository, and 413 for payloads over 32 KiB.
 
 ## Deliberately not yet
 
@@ -109,5 +155,4 @@ per preview+platform).
 - `CONNECTIONS_ENCRYPTION_KEY` env typing in `convex.config.ts` —
   arrives with the connections functions step that seals secrets.
 
-All tables are new and empty; deploying is additive with no data
-migration. This schema is not deployed yet.
+The schema additions are compatible with existing records.

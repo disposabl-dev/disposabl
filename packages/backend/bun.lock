@@ -15,6 +15,7 @@
         "@convex-dev/workpool": "^0.5.1",
         "ai": "^7.1.4",
         "convex": "^1.51.2",
+        "jose": "^5.10.0",
         "libsodium-wrappers": "0.8.4",
         "slugify": "^1.6.9",
         "zod": "^4.6.7",

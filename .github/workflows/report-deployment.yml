@@ -1,0 +1,77 @@
+name: Report deployment
+
+on:
+  workflow_call:
+    inputs:
+      deployment_url:
+        description: URL of the deployed web app
+        required: true
+        type: string
+      receiver_url:
+        description: Canonical Convex site URL of the Disposabl backend that receives reports
+        default: https://patient-giraffe-483.convex.site
+        type: string
+      allow_unlinked:
+        description: Allow first-party deployments to run before the repository is linked
+        default: false
+        type: boolean
+
+jobs:
+  report:
+    name: Report web deployment
+    if: >
+      github.event_name == 'pull_request' ||
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - name: Send deployment report
+        shell: bash
+        env:
+          RECEIVER_URL: ${{ inputs.receiver_url }}
+          DEPLOYMENT_URL: ${{ inputs.deployment_url }}
+          ALLOW_UNLINKED: ${{ inputs.allow_unlinked }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "$RECEIVER_URL" =~ ^https://[a-z0-9-]+\.convex\.site$ ]]; then
+            echo "::error::Pass the canonical Convex site URL for the reporting backend."
+            exit 1
+          fi
+
+          report=$(jq -nc --arg sha "$GITHUB_SHA" --arg url "$DEPLOYMENT_URL" \
+            --arg pr "$PR_NUMBER" '
+            {environment: "production", platform: "web", commitSha: $sha, status: "success", url: $url}
+            | if $pr == "" then . else
+                . + {environment: "preview", prNumber: ($pr | tonumber), previewSlug: ("pr-" + $pr)}
+              end')
+
+          token=$(curl --fail --silent --show-error --max-time 20 --get \
+            --data-urlencode "audience=$RECEIVER_URL" \
+            -H "Authorization: Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN:?Grant id-token: write to the report job}" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL" | jq -er '.value | strings | select(length > 0)')
+          printf '::add-mask::%s\n' "$token"
+
+          response=$(mktemp)
+          trap 'rm -f "$response"' EXIT
+          status=$(curl --silent --show-error --max-time 20 --retry 2 \
+            --output "$response" --write-out '%{http_code}' \
+            -H "Authorization: Bearer $token" -H "Content-Type: application/json" \
+            --data "$report" "$RECEIVER_URL/api/github/deployment-report")
+
+          if [[ "$status" == 200 ]]; then
+            echo "Disposabl accepted the deployment report."
+          elif [[ "$status" == 404 ]] &&
+            jq -e '.error == "No app registered for this GitHub repository"' "$response" >/dev/null; then
+            if [[ "$ALLOW_UNLINKED" == true ]]; then
+              echo "Disposabl verified the GitHub token. Link this repository to record reports."
+            else
+              echo "::error::Link this repository to a Disposabl app before reporting deployments."
+              exit 1
+            fi
+          else
+            echo "::error::Disposabl rejected the deployment report (HTTP $status)."
+            exit 1
+          fi
