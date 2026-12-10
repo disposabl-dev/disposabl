@@ -65,8 +65,9 @@ the same user+provider supersedes the old one.
   resolve), optional `agentThreadId` (the chat thread that built
   it), `live?` (published web/store links + review status).
   Indexes: `by_userId`, `by_slug`, `by_githubRepositoryId`,
-  `by_agentThreadId`. `apps.create` takes only `name`; the slug is
-  derived from it, using `app` for names that yield no ASCII slug,
+  `by_agentThreadId`. `apps.create` requires a name with at least three
+  characters after trimming. It uses `slugify` to derive the slug, with
+  `app` as a fallback for names that yield no ASCII slug,
   and checked through suffix `-99` when the base is taken. The
   display name keeps its original characters. `githubOwner` copies
   from the caller's GitHub connection when present.

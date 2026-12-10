@@ -88,6 +88,22 @@ test("app creation copies the existing GitHub owner and allocates distinct slugs
   await expect(client.mutation(api.apps.create, { name: "!!!" })).rejects.toThrow("letter or number");
 });
 
+test("app names require at least three characters after trimming", async () => {
+  const t = setup();
+  const userId = await t.run(({ db }) => db.insert("users", {}));
+  const { client } = await signIn(t, userId);
+
+  for (const name of ["", " A ", " AB ", "猫🐈"]) {
+    await expect(client.mutation(api.apps.create, { name }))
+      .rejects.toThrow("name must be at least 3 characters");
+  }
+
+  const appId = await client.mutation(api.apps.create, { name: "  Æon  " });
+  expect(await client.query(api.apps.get, { appId })).toMatchObject({
+    name: "Æon", slug: "aeon",
+  });
+});
+
 test("the final slug suffix is available and fits the length limit", async () => {
   const t = setup();
   const base = "a".repeat(61);
