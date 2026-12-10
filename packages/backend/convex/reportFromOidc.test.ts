@@ -211,9 +211,12 @@ describe("deployments.reportFromOidc", () => {
       status: "success" as const,
     };
     await t.mutation(report, { ...base, previewSlug: "pr-7", prNumber: 7 });
-    await expect(
-      t.mutation(report, { ...base, previewSlug: "pr-7", prNumber: 8 }),
-    ).rejects.toThrow("already bound to a different PR");
+    const mismatch = await t.mutation(report, {
+      ...base,
+      previewSlug: "pr-7",
+      prNumber: 8,
+    });
+    expect(mismatch).toEqual({ ok: false, reason: "preview_pr_mismatch" });
     await expect(
       t.mutation(report, { ...base, prNumber: 7 }),
     ).rejects.toThrow("require previewSlug");
@@ -250,6 +253,21 @@ describe("deployments.reportFromOidc", () => {
     );
     expect(previews).toHaveLength(1);
     expect(previews[0].status).toBe("pending");
+
+    // A stale report must not flip it back: archive again, then send
+    // a report older than the deployment row.
+    await t.run(async (ctx) => {
+      await ctx.db.patch("previews", previewId, { status: "archived" });
+    });
+    await t.mutation(report, { ...args, commitSha: "stale", reportedAt: 1 });
+    const afterStale = await t.run(async (ctx) =>
+      ctx.db.query("previews").collect(),
+    );
+    expect(afterStale[0].status).toBe("archived");
+    const deployments = await t.run(async (ctx) =>
+      ctx.db.query("deployments").collect(),
+    );
+    expect(deployments[0].commitSha).toBe("abc");
   });
 
   test("stale report is ignored; newer report applies", async () => {

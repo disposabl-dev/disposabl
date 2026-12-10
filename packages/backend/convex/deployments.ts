@@ -1,6 +1,6 @@
 import { v } from "convex/values";
 import { getOwnedApp } from "./apps";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, query } from "./_generated/server";
 import schema from "./schema";
 
@@ -70,6 +70,10 @@ export const reportFromOidc = internalMutation({
       previewId: v.optional(v.id("previews")),
     }),
     v.object({ ok: v.literal(false) }),
+    v.object({
+      ok: v.literal(false),
+      reason: v.literal("preview_pr_mismatch"),
+    }),
   ),
   handler: async (ctx, args) => {
     if (!args.commitSha) throw new Error("commitSha is required");
@@ -81,7 +85,10 @@ export const reportFromOidc = internalMutation({
       .unique();
     if (!app) return { ok: false as const };
 
+    // Read phase: resolve preview/deployment without writing, so a
+    // stale report (below) leaves every row untouched.
     let previewId: Id<"previews"> | undefined;
+    let existingPreview: Doc<"previews"> | null = null;
     if (args.environment === "preview") {
       if (
         !args.previewSlug ||
@@ -95,30 +102,16 @@ export const reportFromOidc = internalMutation({
       }
       const previewSlug = args.previewSlug;
       const prNumber = args.prNumber;
-      const existingPreview = await ctx.db
+      existingPreview = await ctx.db
         .query("previews")
         .withIndex("by_appId_and_previewSlug", (q) =>
           q.eq("appId", app._id).eq("previewSlug", previewSlug),
         )
         .unique();
-      if (existingPreview) {
-        if (existingPreview.prNumber !== prNumber) {
-          throw new Error("previewSlug is already bound to a different PR");
-        }
-        if (existingPreview.status === "archived") {
-          await ctx.db.patch("previews", existingPreview._id, {
-            status: "pending",
-          });
-        }
-        previewId = existingPreview._id;
-      } else {
-        previewId = await ctx.db.insert("previews", {
-          appId: app._id,
-          previewSlug,
-          prNumber,
-          status: "pending",
-        });
+      if (existingPreview && existingPreview.prNumber !== prNumber) {
+        return { ok: false as const, reason: "preview_pr_mismatch" as const };
       }
+      previewId = existingPreview?._id;
     }
 
     const existingDeployment = previewId
@@ -128,17 +121,19 @@ export const reportFromOidc = internalMutation({
             q.eq("previewId", previewId).eq("platform", args.platform),
           )
           .unique()
-      : await ctx.db
-          .query("deployments")
-          .withIndex("by_appId_and_environment_and_platform", (q) =>
-            q
-              .eq("appId", app._id)
-              .eq("environment", args.environment)
-              .eq("platform", args.platform),
-          )
-          .unique();
+      : args.environment === "preview"
+        ? null
+        : await ctx.db
+            .query("deployments")
+            .withIndex("by_appId_and_environment_and_platform", (q) =>
+              q
+                .eq("appId", app._id)
+                .eq("environment", args.environment)
+                .eq("platform", args.platform),
+            )
+            .unique();
 
-    // Stale report (retried/out-of-order older token): leave the row as is.
+    // Stale report (retried/out-of-order older token): leave rows as is.
     if (
       existingDeployment &&
       args.reportedAt !== undefined &&
@@ -149,6 +144,25 @@ export const reportFromOidc = internalMutation({
         deploymentId: existingDeployment._id,
         ...(previewId ? { previewId } : {}),
       };
+    }
+
+    // Write phase.
+    if (args.environment === "preview") {
+      if (existingPreview) {
+        if (existingPreview.status === "archived") {
+          await ctx.db.patch("previews", existingPreview._id, {
+            status: "pending",
+          });
+        }
+      } else {
+        previewId = await ctx.db.insert("previews", {
+          appId: app._id,
+          // Validated present in the read phase above.
+          previewSlug: args.previewSlug as string,
+          prNumber: args.prNumber as number,
+          status: "pending",
+        });
+      }
     }
 
     const updatedAt = Date.now();

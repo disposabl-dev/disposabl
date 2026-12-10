@@ -132,8 +132,12 @@ http.route({
       return json({ error: "unauthorized" }, 401);
     }
 
+    const declaredLength = Number(req.headers.get("content-length"));
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_BODY_BYTES) {
+      return json({ error: "payload too large" }, 413);
+    }
     const text = await req.text();
-    if (text.length > MAX_BODY_BYTES) {
+    if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) {
       return json({ error: "payload too large" }, 413);
     }
     let body: unknown;
@@ -167,6 +171,12 @@ http.route({
       return json({ error: "internal" }, 500);
     }
     if (!result.ok) {
+      if ("reason" in result && result.reason === "preview_pr_mismatch") {
+        return json(
+          { error: "preview slug already bound to a different PR" },
+          409,
+        );
+      }
       return json(
         { error: "No app registered for this GitHub repository" },
         404,

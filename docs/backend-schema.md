@@ -109,8 +109,9 @@ unset fails closed with 500) and takes `githubRepositoryId` from
 the verified `repository_id` claim (digit string or number) — the
 payload never identifies the app. Responses: 200 `{deploymentId,
 previewId?}`, 400 invalid payload (with `issues` paths), 401
-unauthorized, 404 no app registered for the repository, 413 body
-over 32 KB, 500 internal/misconfigured. The internal mutation
+unauthorized, 404 no app registered for the repository, 409 preview
+slug bound to a different PR, 413 body over 32 KB, 500
+internal/misconfigured. The internal mutation
 (`deployments.reportFromOidc`) resolves the app, creates previews
 on first report (`status: "pending"`; a slug bound to a different
 PR is rejected, an archived preview re-enters pending on reuse),
