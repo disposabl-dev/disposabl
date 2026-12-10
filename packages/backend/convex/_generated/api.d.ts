@@ -12,7 +12,6 @@ import type * as agents from "../agents.js";
 import type * as ai from "../ai.js";
 import type * as apps from "../apps.js";
 import type * as auth from "../auth.js";
-import type * as authSettings from "../authSettings.js";
 import type * as bashTool from "../bashTool.js";
 import type * as boat from "../boat.js";
 import type * as deployments from "../deployments.js";
@@ -34,7 +33,6 @@ declare const fullApi: ApiFromModules<{
   ai: typeof ai;
   apps: typeof apps;
   auth: typeof auth;
-  authSettings: typeof authSettings;
   bashTool: typeof bashTool;
   boat: typeof boat;
   deployments: typeof deployments;

@@ -31,7 +31,6 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly BOAT_API_KEY: string;
-  readonly DISPOSABL_AUTHENTICATION: string | undefined;
   readonly EMBER_MODEL_ID: string | undefined;
   readonly TITLE_MODEL_ID: string | undefined;
 };

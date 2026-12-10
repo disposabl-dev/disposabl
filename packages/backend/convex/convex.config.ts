@@ -28,10 +28,6 @@ const app = defineApp({
     EMBER_MODEL_ID: v.optional(v.string()),
     TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
-    // Optional authentication switch (see convex/authSettings.ts and
-    // docs/authentication.md). Set to "true" on a deployment to enable
-    // username/password sign-in; anything else (or unset) disables it.
-    DISPOSABL_AUTHENTICATION: v.optional(v.string()),
   },
 });
 app.use(staticHosting, { httpPrefix: "/" });
