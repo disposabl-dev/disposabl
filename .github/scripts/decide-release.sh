@@ -1,85 +1,4 @@
 #!/usr/bin/env bash
-# Release gating for .github/workflows/deploy.yml (main job, "decide" step).
-#
-# Outputs (written to $GITHUB_OUTPUT): native / ota / macos (true|false).
-#
-# Core invariant: an OTA may publish only for a runtimeVersion that is
-# backed by an actual successful production native release — a completed
-# main-branch (non-PR) run of this workflow in which BOTH mobile AppDrop
-# upload steps succeeded (`Package IPA and upload to AppDrop` for iOS and
-# `Upload APK to AppDrop` for Android, checked independently at step
-# level). Git history alone proves nothing: a runtimeVersion bump whose
-# native release then failed/was skipped/cancelled leaves NO successful
-# release for the new runtime, so later JS pushes must not OTA to it.
-#
-# Evidence is now fetched lazily, bounded, and targeted (public API; this
-# repo is public, no token/permissions needed):
-#   * Early return (no API call at all) for non-main previews, mode=
-#     web-only / production-macos, and main auto pushes whose diff is
-#     docs/backend/web-only/CI-only only — the three outputs are
-#     decided purely from the diff classification below.
-#   * Otherwise one runs-list call (per_page=30, curl timeouts) and job
-#     lookups ONLY for relevant candidates (at most 6): ancestors whose
-#     runtimeVersion matches the configured one and which could have
-#     shipped a mobile binary (workflow_dispatch, root commit, or a
-#     commit whose parent diff is binary-affecting). Routine JS-only
-#     runs are skipped without a jobs call, so a normal OTA merge does
-#     not burn the unauthenticated jobs rate limit scanning history.
-# The one exception is the documented bootstrap floor below: run
-# 48378713517 at aab90aa is verified (both upload steps succeeded) and is
-# kept as a candidate so the original runtime stays released even if the
-# runs list window scrolls past it. It only ever counts when its
-# runtimeVersion equals the configured one and it is an ancestor of HEAD.
-# Missing/unfetchable evidence fails closed: OTA is held, and a
-# same-runtime native release is refused (a fresh runtimeVersion
-# introduced by this very push is the exception — no earlier main head
-# could have shipped a binary for it, and its same-run OTA is ordered
-# after both native jobs succeed in the workflow).
-#
-# Per-platform partial releases are tracked separately (newest shipped
-# sha per platform for the configured runtime). If only one platform
-# shipped (e.g. iOS succeeded, Android failed on a bump) and
-# binary-affecting inputs changed since that platform's shipped sha,
-# reusing the runtime is incompatible with the binary already in the
-# field: OTA and same-runtime native rebuild are held for a bump, and
-# no dispatch mode bypasses that. With unchanged binary inputs the
-# partial release can still be recovered by a production-native
-# dispatch (rebuilds both platforms; OTA only after both succeed).
-#
-# Rebuild triggers are current-push only. Persisted state (an unreleased
-# runtime, a partial release, or binary-affecting drift since a shipped
-# platform binary) only HOLDS ota/native; it never re-triggers builds on
-# later pushes (docs/backend/CI-only pushes after a held change still
-# allocate zero Mac, without even an evidence lookup). Recovery:
-#   * binary drift under a shipped runtime -> bump runtimeVersion in
-#     apps/app/one.config.ts, then the bump push (or a
-#     production-native dispatch) releases it;
-#   * unreleased runtime (failed/skipped bump release) -> fix the cause,
-#     then dispatch mode=production-native from main.
-# Manual dispatch has no BASE_SHA, so incompatibility is computed from
-# the verified-release evidence above, never from have_base.
-#
-# Classification: app dependency manifest/lock (apps/app/package.json,
-# apps/app/bun.lock) count conservatively as binary-affecting.
-# Platform-specific *mobile* JS (*.ios.* / *.android.* / *.native.*) is
-# ordinary JS for OTA purposes (bundled per platform at publish time),
-# not a native rebuild trigger; *.macos.* / routes/_desktop.ts are
-# desktop-specific.
-#
-# macOS desktop: ordinary shared-JS OTA pushes do NOT build desktop (and
-# do not pay for the discarded iOS warm build). Desktop builds only for
-# desktop-specific changes (*.macos.* / routes/_desktop.ts), as part of a
-# native/full release (native=true or mode=production-native), or via
-# mode=production-macos. Shared JS reaches desktop on its next desktop
-# release. The One iOS-runtime warm-up workaround in the ios job
-# therefore runs only when a desktop build actually runs.
-#
-# Test hooks (used by decide-release.test.sh; unset in CI):
-#   DECIDE_RUNS_FILE   path to a runs-list JSON fixture instead of curl
-#   DECIDE_JOBS_DIR    dir with <run_id>.json jobs fixtures
-#   DECIDE_BOOTSTRAP_SHA  override bootstrap floor (empty disables)
-#   DECIDE_TRACE_FILE  append one line per (simulated) API fetch
-#   DECIDE_MAX_JOBS_LOOKUPS  cap on jobs lookups (default 6)
 set -uo pipefail
 
 repo="${GITHUB_REPOSITORY:-disposabl-dev/disposabl-one}"
@@ -103,12 +22,7 @@ rv_at() { git show "$1:apps/app/one.config.ts" 2>/dev/null | parse_rv || true; }
 rv_new=$(rv_at "$head_sha")
 if [ -z "$rv_new" ]; then rv_new=$(parse_rv < apps/app/one.config.ts 2>/dev/null || true); fi
 
-# --- diff classification (current push only, local git: no API) ----------
-# Binary-affecting build inputs. App dependency manifest/lock are
-# included conservatively (a native dep change can alter the binary
-# without any .swift/.kt change). *.ios.*/*.android.* JS is NOT here.
 BIN_RE='^apps/app/(one\.config\.ts|package\.json|bun\.lock|package-lock\.json)$|^apps/app/scripts/patch-native-deps\.mjs$|^apps/app/public/|\.(swift|kt)$|(^|/)routes/_desktop\.ts$|(^|/)routes/_commands\.ts$'
-NATIVE_RE="$BIN_RE"
 DESKTOP_RE='\.(macos)\.|(^|/)routes/_desktop\.ts$'
 
 have_base=false
@@ -126,31 +40,26 @@ if [ "$have_base" = true ]; then
   if [ -n "$rv_old" ] && [ -n "$rv_new" ] && [ "$rv_old" != "$rv_new" ]; then rv_changed=true; fi
 fi
 
-app_affecting=false; ota_eligible_app=false
-native_mobile_current=false; binary_current=false; desktop_current=false
+ota_eligible_app=false
+native_mobile_current=false; desktop_current=false
 irrelevant_current=false
 why_diff=""
 if [ "$have_base" = true ]; then
   changed_nonmd=$(printf '%s\n' "$changed" | grep -v '\.md$' || true)
   app_files=$(printf '%s\n' "$changed_nonmd" | grep '^apps/app/' || true)
   if [ -n "$app_files" ]; then
-    app_affecting=true; why_diff="app files changed"
-    # Mobile platform JS (*.ios.*/*.android.*/*.native.*) and shared JS
-    # are OTA-eligible; only web-only and macOS-only files are not.
+    why_diff="app files changed"
     ota_files=$(printf '%s\n' "$app_files" | grep -vE '\.(web|macos)\.' || true)
     [ -n "$ota_files" ] && ota_eligible_app=true
   fi
-  native_files=$(printf '%s\n' "$changed" | grep -E "$NATIVE_RE" || true)
+  native_files=$(printf '%s\n' "$changed" | grep -E "$BIN_RE" || true)
   if [ -n "$native_files" ]; then
     why_diff="native-affecting files changed"
     mobile_native_files=$(printf '%s\n' "$native_files" | grep -vE "$DESKTOP_RE" || true)
     [ -n "$mobile_native_files" ] && native_mobile_current=true
   fi
-  if grep -Eq "$BIN_RE" <<<"$changed"; then binary_current=true; fi
   desktop_files=$(printf '%s\n' "$changed_nonmd" | grep -E "$DESKTOP_RE" || true)
   [ -n "$desktop_files" ] && desktop_current=true
-  # Docs/backend/web-only/CI-only diff: nothing here can alter a mobile
-  # binary or its OTA bundles, so evidence is never consulted.
   irrelevant_current=true
   while IFS= read -r f; do
     [ -z "$f" ] && continue
@@ -166,18 +75,17 @@ else
 fi
 [ "$rv_changed" = true ] && why_diff="${why_diff:+$why_diff; }runtimeVersion $rv_old -> $rv_new"
 
-# Evidence-derived state (filled in below only when actually needed).
 released=false; partial_release=false; requires_bump=false
-binary_since_verified=false; fresh_rv=false
+fresh_rv=false
 verified_sha=""; ios_release_sha=""; android_release_sha=""
 jobs_lookups=0
 
-emit_outputs() { # <native> <ota> <macos> <why>
+emit_outputs() {
   local n="$1" o="$2" m="$3" w="$4"
   {
     echo "### Release gating (mode=$mode, main=$is_main)"
-    echo "- app=$app_affecting ota_eligible=$ota_eligible_app desktop=$desktop_current native_mobile_current=$native_mobile_current binary_current=$binary_current irrelevant=$irrelevant_current"
-    echo "- runtimeVersion=$rv_old -> $rv_new changed=$rv_changed released=$released partial=$partial_release verified=${verified_sha:-none} ios_release=${ios_release_sha:-none} android_release=${android_release_sha:-none} binary_since_verified=$binary_since_verified requires_bump=$requires_bump fresh_rv=$fresh_rv evidence_error=$evidence_error jobs_lookups=$jobs_lookups/$max_jobs_lookups"
+    echo "- ota_eligible=$ota_eligible_app desktop=$desktop_current native_mobile_current=$native_mobile_current irrelevant=$irrelevant_current"
+    echo "- runtimeVersion=$rv_old -> $rv_new changed=$rv_changed released=$released partial=$partial_release verified=${verified_sha:-none} ios_release=${ios_release_sha:-none} android_release=${android_release_sha:-none} requires_bump=$requires_bump fresh_rv=$fresh_rv evidence_error=$evidence_error jobs_lookups=$jobs_lookups/$max_jobs_lookups"
     echo "- native=$n ota=$o macos=$m ($w)"
   } >> "${GITHUB_STEP_SUMMARY:-/dev/null}"
   echo "gating: native=$n ota=$o macos=$m ($w)"
@@ -187,11 +95,10 @@ emit_outputs() { # <native> <ota> <macos> <why>
   done
 }
 
-trace_api() { # <label> — test hook only; unset in CI
+trace_api() {
   if [ -n "${DECIDE_TRACE_FILE:-}" ]; then printf '%s\n' "$1" >> "$DECIDE_TRACE_FILE"; fi
 }
 
-# --- early returns: no evidence lookup needed -----------------------------
 if [ "$is_main" != true ]; then
   emit_outputs false false false "web-only preview (non-main ref: no automatic native/OTA/macOS, no evidence lookup)"
   exit 0
@@ -211,13 +118,6 @@ if [ "$mode" = auto ] && [ "$irrelevant_current" = true ]; then
   exit 0
 fi
 
-# --- verified-release evidence (bounded + targeted) -----------------------
-# fetch_jobs <run_id|bootstrap>: sets jobs_ios / jobs_android (step-level
-# AppDrop upload success, independent of other steps in the same jobs,
-# e.g. a later macOS step failing in the ios job). Returns non-zero and
-# sets evidence_error when the jobs payload is unavailable/unparseable;
-# a reachable payload in which a platform never uploaded is evidence
-# of no shipment for that platform, not an error.
 jobs_ios=false; jobs_android=false
 fetch_jobs() {
   local run_id="$1"
@@ -290,8 +190,6 @@ else
   fi
 fi
 
-# Candidate runs: sha -> run_id event lines, API order (newest first;
-# skip PRs and this run itself).
 CURRENT_RUN_ID="${GITHUB_RUN_ID:-}" python3 - "$runs_file" > "$candidates_file" <<'PY' || evidence_error=true
 import json, os, sys
 try:
@@ -313,18 +211,13 @@ for r in runs:
 PY
 [ -s "$candidates_file" ] || : > "$candidates_file"
 
-# Bootstrap floor candidate (verified run 48378713517; see header).
 if [ -n "$bootstrap_sha" ] && [ "$bootstrap_sha" != "$head_sha" ] \
    && git rev-parse --verify -q "$bootstrap_sha" >/dev/null 2>&1 \
    && git merge-base --is-ancestor "$bootstrap_sha" "$head_sha" 2>/dev/null; then
   printf '%s bootstrap bootstrap\n' "$bootstrap_sha" >> "$candidates_file"
 fi
 
-# A candidate could have shipped a mobile binary only if it was a manual
-# dispatch, the root commit, or its parent diff touched a mobile
-# binary-affecting input. Anything else (ordinary JS OTA runs) is
-# skipped locally without spending a jobs lookup.
-candidate_relevant() { # <sha> <event>
+candidate_relevant() {
   local sha="$1" event="$2"
   [ "$event" = workflow_dispatch ] && return 0
   [ "$sha" = "$bootstrap_sha" ] && return 0
@@ -342,7 +235,6 @@ EOF_PDIFF
   return 1
 }
 
-# Newest shipped sha per platform for rv_new (bounded jobs lookups).
 if [ -n "$rv_new" ] && [ -s "$candidates_file" ]; then
   while read -r csha crid cevent; do
     [ -n "$csha" ] || continue
@@ -369,12 +261,7 @@ if [ -n "$ios_release_sha" ] || [ -n "$android_release_sha" ]; then
   if [ -z "$ios_release_sha" ] || [ -z "$android_release_sha" ]; then partial_release=true; fi
 fi
 
-# Binary drift since a platform's shipped binary for rv_new. Computed
-# from evidence regardless of have_base, so manual dispatch (no
-# BASE_SHA) cannot bypass it. With a full release this is the classic
-# same-runtime drift; with a partial release it is the incompatible
-# reuse case (the shipped platform binary predates binary changes).
-drift_since() { # <sha>
+drift_since() {
   local sha="$1"
   [ -n "$sha" ] || return 1
   [ "$sha" != "$head_sha" ] || return 1
@@ -383,16 +270,11 @@ drift_since() { # <sha>
   [ -n "$d" ] || return 1
   grep -Eq "$BIN_RE" <<<"$d"
 }
-binary_since_verified=false
-if drift_since "$ios_release_sha" || drift_since "$android_release_sha"; then
-  binary_since_verified=true
-fi
 requires_bump=false
-[ "$binary_since_verified" = true ] && requires_bump=true
+if drift_since "$ios_release_sha" || drift_since "$android_release_sha"; then
+  requires_bump=true
+fi
 
-# Fresh runtime: rv_new was introduced by this push (rv_changed) or at
-# HEAD itself (intro commit == head, incl. the root/first run). No
-# earlier main head could have shipped a binary for a fresh runtime.
 rv_intro_sha=""
 if [ -n "$rv_new" ]; then
   for sha in $(git rev-list "$head_sha" 2>/dev/null || true); do
@@ -407,7 +289,6 @@ if [ "$rv_changed" = true ] || { [ -n "$rv_intro_sha" ] && [ "$rv_intro_sha" = "
   fresh_rv=true
 fi
 
-# --- apply mode / event rules ---------------------------------------------
 native=false; ota=false; macos=false
 why="web-only preview (non-main ref: no automatic native/OTA/macOS)"
 hold_bump="binary-affecting drift since shipped platform binary (ios=${ios_release_sha:-none} android=${android_release_sha:-none}) under runtimeVersion $rv_new without a bump: OTA and same-runtime native rebuild held; bump runtimeVersion in apps/app/one.config.ts, then push or dispatch production-native"
@@ -415,10 +296,6 @@ hold_unreleased="no verified successful production iOS+Android release for runti
 hold_partial="partial production release for runtimeVersion $rv_new (ios=${ios_release_sha:-none} android=${android_release_sha:-none}): OTA held until both platforms ship this runtime; production-native recovery is allowed only with binary inputs unchanged since the shipped platform sha"
 hold_evidence="Actions evidence unavailable: fail closed for same-runtime OTA/native (cannot verify shipped platform binaries or drift for runtimeVersion $rv_new); retry when the public Actions API answers, or land a runtimeVersion bump in the push being released"
 case "$mode" in
-  web-only|production-macos)
-    # Handled by the early returns above; kept for completeness.
-    why="handled before evidence lookup"
-    ;;
   production-ota)
     if [ "$requires_bump" = true ]; then
       why="production-ota held: $hold_bump"
@@ -452,28 +329,19 @@ case "$mode" in
     fi
     ;;
   auto|*)
-    # is_main is guaranteed here (non-main returned early).
     if [ "$requires_bump" = true ]; then
       native=false; ota=false
       [ "$desktop_current" = true ] && macos=true
     elif [ "$evidence_error" = true ] && [ "$fresh_rv" != true ]; then
-      # Same-runtime release with unavailable evidence: fail closed.
       native=false; ota=false
       [ "$desktop_current" = true ] && macos=true
     else
-      # Native rebuild triggers are current-push only (never persisted
-      # holds), and never under a runtime with binary drift.
       if [ "$rv_changed" = true ] || [ "$native_mobile_current" = true ]; then
         native=true
       elif [ "$have_base" != true ] && [ "$released" != true ]; then
         native=true
       fi
-      # Desktop: desktop-specific current change, or a native/full
-      # release in this run. Ordinary shared-JS OTA pushes: no desktop.
       if [ "$desktop_current" = true ] || [ "$native" = true ]; then macos=true; fi
-      # OTA: same-run native release (ordered after its success in the
-      # ota job), or a compatible change under an already-released
-      # runtime. Unreleased/partial + no same-run release = held closed.
       if [ "$native" = true ]; then
         ota=true
       elif [ "$released" = true ] && [ "$ota_eligible_app" = true ]; then

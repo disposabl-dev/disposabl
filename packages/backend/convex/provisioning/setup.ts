@@ -76,6 +76,11 @@ export const run = internalAction({
         convexTeamId: convex.teamId,
       });
 
+      const starterPromise = starterFiles(
+        app.name, repository.repo.default_branch, app.slug, env.CONVEX_SITE_URL,
+      );
+      starterPromise.catch(() => {});
+
       stage = "Convex project";
       const project = await ensureProject(convex.token, convex.teamId, name, app.convexProjectId);
       await ctx.runMutation(internal.provisioning.state.checkpoint, { appId, convexProjectId: project.id });
@@ -88,11 +93,10 @@ export const run = internalAction({
       ]);
 
       stage = "GitHub starter commit";
-      await seedRepository(jwt, repository, () => starterFiles(
-        app.name, repository.repo.default_branch, app.slug, env.CONVEX_SITE_URL,
-      ));
+      await seedRepository(jwt, repository, () => starterPromise);
       await ctx.runMutation(internal.provisioning.state.finish, { appId });
     } catch (error) {
+      console.error("Provisioning setup failed", stage, error);
       const message = error instanceof ConvexError && typeof error.data === "string"
         ? error.data
         : "App setup was interrupted. Retry to resume.";

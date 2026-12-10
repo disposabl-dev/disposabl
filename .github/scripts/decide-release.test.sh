@@ -1,29 +1,4 @@
 #!/usr/bin/env bash
-# Regression tests for .github/scripts/decide-release.sh.
-# Builds synthetic git histories and Actions API fixtures, then runs the
-# real gating script against them. No network. Run: bash this file.
-# Covered defects:
-#   * runtimeVersion bump whose native release failed/was skipped/
-#     cancelled, then a later JS push (and manual production-ota) must
-#     not publish OTA for the unreleased runtime;
-#   * manual dispatch without BASE_SHA must not bypass incompatibility,
-#     and production-native must refuse a same-runtime rebuild when
-#     binary-affecting drift exists under a released runtime;
-#   * docs/backend pushes after a held change allocate zero Mac (no
-#     gratuitous rebuilds from persisted holds);
-#   * ordinary shared-JS OTA pushes build no desktop; desktop-specific
-#     changes and mode=production-macos do;
-#   * same-run OTA ordering in deploy.yml (anchored greps + truth table);
-#   * compatible manual production-ota and the verified bootstrap floor;
-#   * partial release (one platform shipped): binary changes since the
-#     shipped platform binary refuse same-runtime manual recovery,
-#     unchanged binary inputs still permit it (both directions);
-#   * unavailable evidence fails closed for same-runtime OTA/native,
-#     while a fresh runtimeVersion bump in this push still releases;
-#   * preview and docs/backend/web/CI-only diffs skip the Actions API
-#     entirely (trace file stays empty);
-#   * platform-specific mobile JS (*.ios.*/*.android.*) is OTA-only,
-#     and app package.json/bun.lock count as binary-affecting.
 set -uo pipefail
 
 SCRIPT_DIR=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)
@@ -34,25 +9,25 @@ DEPLOY_YML="$REPO_ROOT/.github/workflows/deploy.yml"
 PASS=0; FAIL=0
 pass() { PASS=$((PASS + 1)); echo "ok - $1"; }
 fail() { FAIL=$((FAIL + 1)); echo "FAIL - $1"; }
-assert_eq() { # <label> <actual> <expected>
+assert_eq() {
   if [ "$2" = "$3" ]; then pass "$1"; else fail "$1 (got '$2', want '$3')"; fi
 }
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
-write_config() { # <dir> <rv>
+write_config() {
   mkdir -p "$1/apps/app/routes" "$1/apps/app/public" "$1/packages/backend"
   cat > "$1/apps/app/one.config.ts" <<EOF
 export default { native: { app: { updates: { runtimeVersion: '$2' } } } }
 EOF
 }
-commit_all() { # <dir> <msg> ; sets LAST_SHA
+commit_all() {
   git -C "$1" add -A >/dev/null
   git -C "$1" commit -qm "$2" >/dev/null
   LAST_SHA=$(git -C "$1" rev-parse HEAD)
 }
-make_repo() { # <dir>
+make_repo() {
   mkdir -p "$1"
   git init -q -b main "$1"
   git -C "$1" config user.email t@t
@@ -64,7 +39,7 @@ make_repo() { # <dir>
 }
 js_change() { printf '// js %s\n' "$RANDOM$RANDOM" >> "$1/apps/app/routes/index.tsx"; commit_all "$1" js; }
 
-write_jobs() { # <jobs_dir> <run_id> <ios_step> <android_step>
+write_jobs() {
   mkdir -p "$1"
   python3 - "$1/$2.json" "$3" "$4" <<'PY'
 import json, sys
@@ -84,7 +59,7 @@ jobs = [
 json.dump({"jobs": jobs}, open(sys.argv[1], "w"))
 PY
 }
-write_runs() { # <file> [<id> <sha> <event>]...
+write_runs() {
   local file="$1"; shift
   python3 - "$file" "$@" <<'PY'
 import json, sys
@@ -100,7 +75,7 @@ PY
 
 LAST_OUT=""
 LAST_TRACE=""
-run_decide() { # <label> <dir> <base> <mode> <runs> <jobsdir> <bootstrap> <ref>
+run_decide() {
   local label="$1" dir="$2" base="$3" mode="$4" runs="$5" jobsdir="$6" boot="$7" ref="$8"
   local out="$WORK/out.txt" sum="$WORK/sum.txt" log="$WORK/decide.log" trace="$WORK/trace.txt"
   : > "$out"; : > "$sum"; : > "$trace"
@@ -118,19 +93,18 @@ run_decide() { # <label> <dir> <base> <mode> <runs> <jobsdir> <bootstrap> <ref>
   LAST_OUT=$(printf 'native=%s ota=%s macos=%s' \
     "$(sed -n 's/^native=//p' "$out")" "$(sed -n 's/^ota=//p' "$out")" "$(sed -n 's/^macos=//p' "$out")")
 }
-assert_trace_empty() { # <label>
+assert_trace_empty() {
   if [ -z "$LAST_TRACE" ]; then pass "$1"; else fail "$1 (unexpected API trace: $LAST_TRACE)"; fi
 }
-assert_trace_nonempty() { # <label>
+assert_trace_nonempty() {
   if [ -n "$LAST_TRACE" ]; then pass "$1"; else fail "$1 (expected an evidence API fetch)"; fi
 }
-expect() { # <label> <native> <ota> <macos>
+expect() {
   assert_eq "$1" "$LAST_OUT" "native=$2 ota=$3 macos=$4"
 }
 
 MAIN_REF=refs/heads/main
 
-# === Repo A: compatible JS, failed/skipped bump, manual recovery ========
 A="$WORK/a"; make_repo "$A"; A1=$LAST_SHA
 js_change "$A"; A2=$LAST_SHA
 AJ="$WORK/ajobs"; mkdir -p "$AJ"
@@ -163,14 +137,12 @@ expect "A manual production-ota without base, unreleased rv" false false false
 run_decide "A manual production-native recovers unreleased rv" "$A" "" production-native "$WORK/aruns.json" "$AJ" "" "$MAIN_REF"
 expect "A manual production-native recovers unreleased rv" true true true
 
-# Simulate that recovery succeeding at A3, then a later compatible JS push.
 write_jobs "$AJ" 333 success success
 write_runs "$WORK/aruns.json" 333 "$A3" workflow_dispatch 222 "$AB" push 111 "$A1" push
 js_change "$A"
 run_decide "A after verified 2.0 release, JS OTA resumes" "$A" "$A3" auto "$WORK/aruns.json" "$AJ" "" "$MAIN_REF"
 expect "A after verified 2.0 release, JS OTA resumes" false true false
 
-# === Repo B: same-runtime binary drift + docs after held ===============
 B="$WORK/b"; make_repo "$B"; B1=$LAST_SHA
 BJ="$WORK/bjobs"; mkdir -p "$BJ"
 write_jobs "$BJ" 111 success success
@@ -195,7 +167,6 @@ write_config "$B" 2.0; commit_all "$B" bump
 run_decide "B bump after drift releases native+conditional OTA" "$B" "$B4" auto "$WORK/bruns.json" "$BJ" "" "$MAIN_REF"
 expect "B bump after drift releases native+conditional OTA" true true true
 
-# === Repo C: desktop gating ============================================
 C="$WORK/c"; make_repo "$C"; C1=$LAST_SHA
 CJ="$WORK/cjobs"; mkdir -p "$CJ"
 write_jobs "$CJ" 111 success success
@@ -214,7 +185,6 @@ printf 'export default 1\n' > "$C/apps/app/routes/_desktop.ts"; commit_all "$C" 
 run_decide "C _desktop change: desktop builds, mobile OTA held for bump" "$C" "$C3" auto "$WORK/cruns.json" "$CJ" "" "$MAIN_REF"
 expect "C _desktop change: desktop builds, mobile OTA held for bump" false false true
 
-# === Repo D: bootstrap floor, missing evidence, PR, manual OTA ==========
 D="$WORK/d"; make_repo "$D"; D1=$LAST_SHA
 js_change "$D"
 DJ="$WORK/djobs"; mkdir -p "$DJ"
@@ -234,7 +204,6 @@ run_decide "D PR ref production-native ignored without API" "$D" "" production-n
 expect "D PR ref production-native ignored without API" false false false
 assert_trace_empty "D PR preview manual mode: no evidence API lookup"
 
-# === Repo E: partial iOS-only release, incompatible vs recovery ========
 E="$WORK/e"; make_repo "$E"; E1=$LAST_SHA
 EJ="$WORK/ejobs"; mkdir -p "$EJ"
 write_jobs "$EJ" 111 success success
@@ -258,7 +227,6 @@ write_config "$E" 3.0; commit_all "$E" bump3
 run_decide "E bump to 3.0 after incompatible partial releases" "$E" "$ED" auto "$WORK/eruns.json" "$EJ" "" "$MAIN_REF"
 expect "E bump to 3.0 after incompatible partial releases" true true true
 
-# === Repo F: partial Android-only release (symmetric) ===================
 F="$WORK/f"; make_repo "$F"; F1=$LAST_SHA
 FJ="$WORK/fjobs"; mkdir -p "$FJ"
 write_jobs "$FJ" 111 success success
@@ -272,7 +240,6 @@ printf 'kotlin\n' > "$F/apps/app/public/Native.kt"; commit_all "$F" kotlin
 run_decide "F partial android-only + kt change: manual native refused (bump due)" "$F" "" production-native "$WORK/fruns.json" "$FJ" "" "$MAIN_REF"
 expect "F partial android-only + kt change: manual native refused (bump due)" false false false
 
-# === Repo G: unavailable evidence fails closed (same-runtime) ============
 G="$WORK/g"; make_repo "$G"; G1=$LAST_SHA
 GJ="$WORK/gjobs"; mkdir -p "$GJ"
 write_jobs "$GJ" 111 success success
@@ -294,7 +261,6 @@ expect "G unavailable evidence + fresh bump push still releases native" true tru
 run_decide "G unavailable evidence at bump commit: manual native allowed (fresh)" "$G" "" production-native "$WORK/no-such-runs.json" "$GJ" "" "$MAIN_REF"
 expect "G unavailable evidence at bump commit: manual native allowed (fresh)" true true true
 
-# === Repo H: irrelevant diffs skip the evidence API entirely =============
 H="$WORK/h"; make_repo "$H"; H1=$LAST_SHA
 HJ="$WORK/hjobs"; mkdir -p "$HJ"
 write_jobs "$HJ" 111 success success
@@ -316,7 +282,6 @@ run_decide "H web-only app push: all false" "$H" "$H4" auto "$WORK/hruns.json" "
 expect "H web-only app push: all false" false false false
 assert_trace_empty "H web-only app push: no evidence API lookup"
 
-# === Repo I: platform-specific mobile JS is OTA-only ======================
 I="$WORK/i"; make_repo "$I"; I1=$LAST_SHA
 IJ="$WORK/ijobs"; mkdir -p "$IJ"
 write_jobs "$IJ" 111 success success
@@ -332,7 +297,6 @@ mkdir -p "$I/apps/app/lib"; printf 'export default 1\n' > "$I/apps/app/lib/authS
 run_decide "I *.native.ts push: OTA only, no native build" "$I" "$I3" auto "$WORK/iruns.json" "$IJ" "" "$MAIN_REF"
 expect "I *.native.ts push: OTA only, no native build" false true false
 
-# === Repo J: app dependency manifest/lock are binary-affecting ============
 J="$WORK/j"; make_repo "$J"; J1=$LAST_SHA
 JJ="$WORK/jjobs"; mkdir -p "$JJ"
 write_jobs "$JJ" 111 success success
@@ -349,7 +313,6 @@ write_config "$J" 2.0; commit_all "$J" bump
 run_decide "J bump after deps change releases native+conditional OTA" "$J" "$J2" auto "$WORK/jruns.json" "$JJ" "" "$MAIN_REF"
 expect "J bump after deps change releases native+conditional OTA" true true true
 
-# === Same-run OTA ordering guard in deploy.yml ==========================
 if grep -Fq "needs.ios.result == 'success' && needs.android.result == 'success'" "$DEPLOY_YML"; then
   pass "same-run guard requires both native jobs success"
 else fail "same-run guard requires both native jobs success"; fi
@@ -359,18 +322,13 @@ else fail "same-run guard only relaxes ordering when native=false"; fi
 if grep -Fq "Package IPA and upload to AppDrop" "$DEPLOY_YML" && grep -Fq "Upload APK to AppDrop" "$DEPLOY_YML"; then
   pass "upload step names preserved for evidence checks"
 else fail "upload step names preserved for evidence checks"; fi
-same_run_ota() { # <native> <ios> <android> -> mirrors anchored expression
-  if [ "$1" != true ] || { [ "$2" = success ] && [ "$3" = success ]; }; then echo true; else echo false; fi
-}
-assert_eq "same-run native success+success publishes" "$(same_run_ota true success success)" true
-assert_eq "same-run native ios failure blocks OTA" "$(same_run_ota true failure success)" false
-assert_eq "same-run native android cancelled blocks OTA" "$(same_run_ota true success cancelled)" false
-assert_eq "same-run native skipped blocks OTA" "$(same_run_ota true skipped skipped)" false
-assert_eq "released-rv OTA (native=false) unaffected" "$(same_run_ota false skipped cancelled)" true
+if grep -Fq "name: Build iOS app and upload to AppDrop, then macOS app" "$DEPLOY_YML" && grep -Fq "name: Build Android app and upload to AppDrop" "$DEPLOY_YML"; then
+  pass "native job names preserved for evidence checks"
+else fail "native job names preserved for evidence checks"; fi
 if grep -Fq "!cancelled()" "$DEPLOY_YML" && grep -Fq "needs.main.result == 'success'" "$DEPLOY_YML"; then
   pass "ota gate requires main success and not cancelled"
 else fail "ota gate requires main success and not cancelled"; fi
-ota_gate() { # <main_result> <cancelled 0|1> <ota> <native> <ios> <android> -> mirrors ota job if
+ota_gate() {
   if [ "$2" = 1 ]; then echo false; return; fi
   if [ "$1" != success ] || [ "$3" != true ]; then echo false; return; fi
   if [ "$4" != true ] || { [ "$5" = success ] && [ "$6" = success ]; }; then echo true; else echo false; fi

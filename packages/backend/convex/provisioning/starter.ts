@@ -93,7 +93,6 @@ const deployScript = [
 ].join("\n");
 
 export async function starterFiles(appName: string, defaultBranch: string, appSlug: string, receiver?: string) {
-  // Pin the same preview selector fix the Disposabl web workflow uses.
   const patchUrl = "https://raw.githubusercontent.com/disposabl-dev/disposabl-one/" +
     patchCommit + "/packages/backend/" + patchPath;
   const response = await fetch(patchUrl, { signal: AbortSignal.timeout(15_000), redirect: "error" });

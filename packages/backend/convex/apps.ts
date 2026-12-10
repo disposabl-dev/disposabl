@@ -6,7 +6,6 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { internalMutation, mutation, query, type QueryCtx } from "./_generated/server";
 import schema from "./schema";
 
-/** App ownership is inherited by its previews and deployments. */
 export async function getOwnedApp(
   ctx: QueryCtx,
   appId: Id<"apps">,
@@ -71,7 +70,6 @@ export const get = query({
   handler: (ctx, { appId }) => getOwnedApp(ctx, appId),
 });
 
-/** Resume the same app after a failed provisioning attempt. */
 export const retryProvisioning = mutation({
   args: { appId: v.id("apps") },
   returns: v.null(),
@@ -93,7 +91,6 @@ export const retryProvisioning = mutation({
   },
 });
 
-/** Called by trusted provisioning or a deployment administrator with verified repository metadata. */
 export const linkGitHubRepository = internalMutation({
   args: {
     appId: v.id("apps"),

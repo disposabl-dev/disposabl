@@ -91,25 +91,24 @@ export async function ensureDeploySecrets(
 ) {
   const token = await installationToken(jwt, repository.installationId, { secrets: "write" }, repository.repo.id);
   const path = `${repository.path}/actions/secrets`;
-  const missing = [];
-  for (const entry of values) {
-    const existing = await find(request("GitHub", token, `${path}/${entry.name}`));
-    if (!existing) missing.push(entry);
-  }
+  const existing = await Promise.all(
+    values.map((entry) => find(request("GitHub", token, `${path}/${entry.name}`))),
+  );
+  const missing = values.filter((_, i) => !existing[i]);
   if (!missing.length) return;
 
   const publicKey = await request<{ key_id: string; key: string }>("GitHub", token, `${path}/public-key`);
   await sodium.ready;
   const encoding = sodium.base64_variants.ORIGINAL;
   const recipient = sodium.from_base64(publicKey.key, encoding);
-  for (const { name, create } of missing) {
+  await Promise.all(missing.map(async ({ name, create }) => {
     const value = await create();
     const encrypted = sodium.crypto_box_seal(value, recipient);
     await request("GitHub", token, `${path}/${name}`, "PUT", {
       key_id: publicKey.key_id,
       encrypted_value: sodium.to_base64(encrypted, encoding),
     });
-  }
+  }));
 }
 
 export async function seedRepository(jwt: string, repository: Repository, files: () => Promise<Record<string, string>>) {

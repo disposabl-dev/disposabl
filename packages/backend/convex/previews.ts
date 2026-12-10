@@ -3,7 +3,6 @@ import { getOwnedApp } from "./apps";
 import { query } from "./_generated/server";
 import schema from "./schema";
 
-/** One preview (its app's owner only; null when signed out, missing, or not theirs). */
 export const get = query({
   args: { previewId: v.id("previews") },
   returns: v.union(schema.doc("previews"), v.null()),

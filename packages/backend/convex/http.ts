@@ -88,10 +88,6 @@ http.route({
     const claims = await verifyGitHubToken(token);
     if (!claims) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-    if (Number(req.headers.get("content-length")) > MAX_BODY_BYTES) {
-      return Response.json({ error: "payload too large" }, { status: 413 });
-    }
-
     let body: unknown;
     try {
       const text = await readBody(req);
@@ -129,6 +125,8 @@ http.route({
           return Response.json({ error: "No app registered for this GitHub repository" }, { status: 404 });
         case "preview_conflict":
           return Response.json({ error: "Preview slug already bound to a different PR" }, { status: 409 });
+        default:
+          return Response.json({ error: "internal" }, { status: 500 });
       }
     } catch (error) {
       console.error("Deployment report failed", error);
