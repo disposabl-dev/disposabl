@@ -73,17 +73,21 @@ new drop link.
   (`https://<deployment>.convex.site/ota`) + `runtimeVersion` from
   `one.config.ts`. Builds without the public key have updates disabled.
 - OTA-first flow: one Linux `main` job (backend lint, `one check` /
-  `one test`, web deploy — production on `main`, preview on PRs) runs
-  the decide step, which sets `native` / `ota` / `macos` outputs from
-  the incremental diff, the successful-native baseline, and any
-  `workflow_dispatch` mode (see the CI trigger matrix below). The
-  separate `ota` job (macOS — `one updates publish` must run on an
-  Apple Silicon Mac) publishes whole-app signed bundles to the
-  production deployment's `/ota/` prefix (second static-hosting
-  instance in `packages/backend/convex/convex.config.ts` — no custom
-  schema) only when `ota=true`. iOS/Android native jobs run only when
+  `one test`, release-gating tests, web deploy — production on `main`,
+  preview on PRs) runs the decide step
+  (`.github/scripts/decide-release.sh`), which sets `native` / `ota` /
+  `macos` outputs from the current-push diff, verified-release
+  evidence (below), and any `workflow_dispatch` mode (see the CI
+  trigger matrix). The separate `ota` job (macOS — `one updates
+  publish` must run on an Apple Silicon Mac) publishes whole-app
+  signed bundles to the production deployment's `/ota/` prefix
+  (second static-hosting instance in
+  `packages/backend/convex/convex.config.ts` — no custom schema) only
+  when `ota=true`. iOS/Android native jobs run only when
   `native=true`; the macOS desktop build (same job as iOS, reusing its
-  warmed runtime) runs only when `macos=true`. Production is the prod
+  warmed runtime) runs only when `macos=true` — desktop-specific
+  changes, a full native release, or an explicit desktop dispatch,
+  never ordinary shared-JS OTA pushes. Production is the prod
   deployment with the configured `runtimeVersion` (bump it in
   `one.config.ts` on native changes). PRs preview on their own branch
   preview deployment **web-only**: the old per-PR `pr-<number>`
@@ -99,40 +103,55 @@ production on `main`, to a branch preview otherwise; the preview-auth
 mirror in `docs/authentication.md` is unchanged). The decide step
 then gates everything else. The configured `runtimeVersion` is always
 parsed from `apps/app/one.config.ts` (old vs new), never hardcoded,
-and no HTTP manifest lookup gates anything: a missing manifest is
-normal before the first OTA for a runtimeVersion and never
-auto-rebuilds (recover with `mode=production-ota`); a present
-manifest would not prove a native binary embedding that runtime was
-ever released.
+and no OTA-manifest lookup gates anything: a published manifest
+would not prove a native binary embedding that runtime was ever
+released, and a missing one proves nothing either. What gates OTA is
+verified-release evidence from the public GitHub Actions API (¹).
 
 | Event / diff | Prod OTA (Mac) | iOS + Android native | macOS desktop |
 | --- | --- | --- | --- |
 | PR (any diff) | — | — | — (web preview only) |
-| `main` push, backend-only / docs-only / web-only (`*.web.*`) / CI-only (this workflow) | — | — | — (zero Mac) |
-| `main` push, app JS/CSS/assets, compatible with baseline¹ | ✓ | — | ✓ |
-| `main` push, binary-affecting since baseline¹, no runtime bump | held | ✓ | ✓ |
-| `main` push, native-affecting build/platform JS², no runtime bump | ✓³ | ✓ | ✓ |
+| `main` push, backend-only / docs-only / web-only (`*.web.*`) / CI-only (this workflow) | — | — | — (zero Mac, also after a held change¹) |
+| `main` push, app JS/CSS/assets, compatible with verified release¹ | ✓ | — | — (shared JS ships to desktop on its next desktop release) |
+| `main` push, desktop-specific (`*.macos.*`, `routes/_desktop.ts`) | per rows above⁴ | — | ✓ |
+| `main` push, binary-affecting since verified release¹, no runtime bump | held | held (no same-runtime rebuild) | only if desktop-specific⁴ |
+| `main` push, native-affecting build/platform JS², no runtime bump | ✓³ | ✓ | ✓ (full release) |
 | `main` push, runtimeVersion bump | ✓³ | ✓ | ✓ |
 | `workflow_dispatch` `mode=web-only` | — | — | — |
-| `workflow_dispatch` `mode=production-ota` (from `main`, compatible) | ✓ | — | — |
-| `workflow_dispatch` `mode=production-native` (from `main`) | ✓³ | ✓ | ✓ |
+| `workflow_dispatch` `mode=production-ota` (from `main`, verified & compatible¹) | ✓ | — | — |
+| `workflow_dispatch` `mode=production-native` (from `main`; refused if a bump is required¹) | ✓³ | ✓ | ✓ |
+| `workflow_dispatch` `mode=production-macos` (from `main`) | — | — | ✓ |
 
-¹ **Baseline & incompatibility.** Binary-affecting = `one.config.ts`,
-`apps/app/public/`, `*.swift`/`*.kt`, `routes/_desktop.ts`,
-`routes/_commands.ts`. The baseline is the last *successful native
-release* of the configured runtime: the newest commit that introduced
-the current `runtimeVersion`, floored at `aab90aa` — main run
-48378713517, where all jobs including iOS/Android AppDrop uploads and
-the OTA upload succeeded for the existing runtime. If binary-affecting
-files changed after the baseline (this push, an earlier push whose
-native release failed or was skipped, or any push since — a manual
-OTA publish does not move the git baseline) and the runtime was not
-bumped in this push, OTA is **held**: JS matched to that native code
-must not reach binaries not known to contain it. Native + macOS
-rebuild now and on each later `main` push until a runtimeVersion bump
-lands (the forcing function); the bump push then releases OTA and
-native together. Recovery from a missed/failed release is a
-`production-native` dispatch from `main` after bumping.
+¹ **Verified release & incompatibility.** Binary-affecting =
+`one.config.ts`, `apps/app/public/`, `*.swift`/`*.kt`,
+`routes/_desktop.ts`, `routes/_commands.ts`. A runtimeVersion counts
+as released only when a completed non-PR `main` run of this workflow
+at a commit carrying that runtimeVersion had **both** mobile AppDrop
+upload steps succeed — `Package IPA and upload to AppDrop` (iOS) and
+`Upload APK to AppDrop` (Android), checked independently at step
+level via the public Actions REST API (`.../actions/workflows/
+deploy.yml/runs?branch=main&exclude_pull_requests=true&status=
+completed`, then each candidate run's jobs). Git history alone never
+counts: a bump commit whose native release failed, was skipped or
+was cancelled leaves the new runtime unreleased, and later JS pushes
+must not OTA to it. The bootstrap floor is `aab90aa` (main run
+48378713517, both upload steps successful) for the runtime it carries.
+Missing evidence fails OTA closed. If binary-affecting files changed
+after the verified release (this push or any push since — a manual
+OTA publish does not move the evidence) under the same runtimeVersion,
+OTA **and** any same-runtime native rebuild are held until a
+runtimeVersion bump lands; that requirement is computed from the
+evidence, so a dispatch with no diff base cannot bypass it and
+neither `production-ota` nor `production-native` overrides it
+(`production-macos` publishes neither OTA nor mobile native).
+Holds never trigger rebuilds by
+themselves: rebuilds come only from the current push (or an explicit
+dispatch), so docs/backend/web-only/CI-only pushes after a held
+change still allocate zero Mac. Recovery: bump `runtimeVersion` for
+drift (the bump push, or a `production-native` dispatch after it,
+releases native + conditional OTA), or dispatch `production-native`
+from `main` to make the first verified release of an unreleased
+runtime after fixing why its release failed.
 
 ² Native-affecting build/platform JS: `apps/app/package.json`,
 `apps/app/bun.lock`, `*.ios.*`/`*.android.*`/`*.macos.*` files,
@@ -143,14 +162,25 @@ allocate zero Mac; dispatch `production-native` if a workflow change
 altered native build steps.
 
 ³ When `native=true` in the same run, the OTA job needs both native
-jobs and publishes only after they succeed, so OTA for a changed
-runtime can never go live ahead of a matching successful native
-release in that run. `production-*` modes dispatched from a non-`main`
-ref are ignored with a step-summary notice (web-only preview still
-deploys). A dispatch with no diff base (`mode=auto` from `main`, or a
-first run) conservatively assumes app + native affecting (full
-release); `production-ota` respects the incompatibility hold above,
-`production-native` bypasses it as the explicit recovery.
+jobs and publishes only after they succeed (a failed, cancelled or
+skipped native job blocks it), so OTA for a changed runtime can
+never go live ahead of a matching successful native release in that
+run. `production-*` modes dispatched from a non-`main` ref are
+ignored with a step-summary notice (web-only preview still deploys).
+A dispatch with no diff base is gated by the same verified-release
+evidence (¹): a released compatible runtime may `production-ota`, an
+unreleased runtime recovers via `production-native` (first verified
+release, same-run conditional OTA), and a required bump is never
+bypassed.
+
+⁴ Desktop-specific = `*.macos.*` or `routes/_desktop.ts` in the
+current push. Those build the macOS desktop automatically; shared JS
+also in such a push ships to desktop with that build, while shared
+JS pushed alone rides OTA to mobile and reaches desktop on its next
+desktop release. `mode=production-macos` builds desktop on demand
+(main only, no mobile native, no OTA). The One 3.2.3 iOS-runtime
+warm-up build in the `ios` job runs only when a desktop build
+actually runs without a preceding iOS build in the same job.
 
 Why the split is safe on the pinned One 3.2.3: the installer ships a
 standalone Linux x64/arm64 binary, and `one check` (all-platform
@@ -160,7 +190,9 @@ need no Apple tooling. Only `one updates publish`, iOS/macOS native
 builds, and the iOS-runtime warm-up stay on Mac jobs, and each is
 gated as above. Android native builds already run on Linux. Validate
 workflow edits locally with `actionlint` (`.github/actionlint.yaml`
-declares the Blacksmith runner labels).
+declares the Blacksmith runner labels) and
+`bash .github/scripts/decide-release.test.sh` (the same synthetic
+regression tests run in the Linux `main` job on every run).
 
 ## Google Play (when a ready account exists)
 
@@ -173,9 +205,12 @@ AppDrop sideload links still work.
 
 ## macOS updates
 
-Ad-hoc builds (now produced only on `main` for app-affecting changes,
-or by a forced `production-native` dispatch — never automatically for
-PRs) update by replacing the app through the same AppDrop link
+Ad-hoc builds (produced on `main` only for desktop-specific changes
+or a full native release, or by a `production-native` /
+`production-macos` dispatch — never automatically for PRs, and not
+for ordinary shared-JS OTA pushes: shared JS reaches desktop on its
+next desktop release) update by replacing the app through the same
+AppDrop link
 (manage key above). True Sparkle auto-updates with a “Check for Updates”
 menu item require a paid Developer ID signing identity in One’s release
 flow (`--update-feed` + `ONE_SPARKLE_DIR`/`ONE_SPARKLE_PUBLIC_KEY`; the
