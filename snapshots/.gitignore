@@ -1,0 +1,57 @@
+# Apple runtimes, Xcode downloads, device data, saved states, and
+# screenshots must NEVER be committed to this repository. This snapshot
+# PoC is text only (spec JSON + scripts + docs); each user supplies their
+# own Xcode and fetches runtimes directly from Apple on their own machine.
+# NOTE: core.ignorecase is not portable, so uppercase variants of every
+# extension are listed explicitly below.
+
+# Fork output (screenshots taken by --boot, local logs)
+out/
+*.log
+*.LOG
+*.png
+*.PNG
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.mov
+*.MOV
+*.mp4
+*.MP4
+
+# Saved states (simbox/x86sim local device data)
+saved/
+saved-state*/
+*saved-state*/
+
+# Simulator device directories (CoreSimulator uses UDID-named dirs)
+devices/
+[0-9A-F]*-[0-9A-F]*-[0-9A-F]*-[0-9A-F]*-[0-9A-F]*/
+[0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*-[0-9a-f]*/
+
+# Apple software and device data (never commit, never distribute)
+*.simruntime/
+*.SIMRUNTIME/
+*.dmg
+*.DMG
+*.aar
+*.AAR
+*.xip
+*.XIP
+*.pkg
+*.PKG
+*.app/
+*.APP/
+*.usdz
+*.USDZ
+*.ipsw
+*.IPSW
+*.zip
+*.ZIP
+*.tar
+*.TAR
+*.tar.gz
+*.TAR.GZ
+*.tgz
+*.TGZ
