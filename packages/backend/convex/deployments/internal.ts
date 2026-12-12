@@ -1,5 +1,7 @@
-import { v, type Infer } from "convex/values";
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internalQuery } from "../../../disposabl-kit/server/functions";
+import { validatePageSize } from "../pagination";
 import { ownedApp } from "../apps/internal";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
@@ -12,6 +14,19 @@ export const get = internalQuery({
   handler: async (ctx, { deploymentId, userId }) => {
     const deployment = await ctx.db.get("deployments", deploymentId);
     return deployment && (await ownedApp(ctx, userId, deployment.appId)) ? deployment : null;
+  },
+});
+
+export const list = internalQuery({
+  platforms: true,
+  args: { userId: v.id("users"), appId: v.id("apps"), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(schema.doc("deployments")),
+  handler: async (ctx, { userId, appId, paginationOpts }) => {
+    if (!await ownedApp(ctx, userId, appId)) throw new ConvexError("App not found.");
+    validatePageSize(paginationOpts.numItems);
+    return ctx.db.query("deployments")
+      .withIndex("by_appId_and_environment_and_platform", q => q.eq("appId", appId))
+      .paginate(paginationOpts);
   },
 });
 
@@ -43,7 +58,7 @@ export const reportFromOidc = internalMutation({
         ...deploymentFields,
         environment: v.literal("preview"),
         previewSlug: v.string(),
-        prNumber: v.number(),
+        prNumber: v.optional(v.number()),
       }),
     ),
   },
@@ -65,27 +80,26 @@ export const reportFromOidc = internalMutation({
       return { status: "not_found" as const };
     }
 
+    const { environment, platform, commitSha, status, url, type } = report;
+    let preview: Doc<"previews"> | null = null;
     let previewId: Id<"previews"> | undefined;
     if (report.environment === "preview") {
       const { previewSlug, prNumber } = report;
-      const preview = await ctx.db
-        .query("previews")
-        .withIndex("by_appId_and_previewSlug", (q) =>
-          q.eq("appId", app._id).eq("previewSlug", previewSlug),
-        )
-        .unique();
-      if (preview && preview.prNumber !== prNumber) {
-        return { status: "preview_conflict" as const };
-      }
+      const [branch, pull] = await Promise.all([
+        ctx.db.query("previews")
+          .withIndex("by_appId_and_previewSlug", q => q.eq("appId", app._id).eq("previewSlug", previewSlug))
+          .unique(),
+        prNumber === undefined ? null : ctx.db.query("previews")
+          .withIndex("by_appId_and_prNumber", q => q.eq("appId", app._id).eq("prNumber", prNumber))
+          .unique(),
+      ]);
+      if (branch && pull && branch._id !== pull._id) return { status: "preview_conflict" as const };
+      preview = branch ?? pull ?? null;
       previewId = preview?._id ?? await ctx.db.insert("previews", {
-        appId: app._id,
-        previewSlug,
-        prNumber,
-        status: "pending",
+        appId: app._id, previewSlug, prNumber, status: status === "success" ? "published" : "pending",
       });
     }
 
-    const { environment, platform, commitSha, status, url, type } = report;
     const existing = previewId
       ? await ctx.db
           .query("deployments")
@@ -100,15 +114,20 @@ export const reportFromOidc = internalMutation({
           )
           .unique();
 
-    const result = { commitSha, status, url, type, reportOrder: order, updatedAt: Date.now() };
-    if (existing) {
-      if (shouldApply(existing, order, status)) {
-        await ctx.db.patch("deployments", existing._id, result);
+    const apply = !existing || shouldApply(existing, order, status);
+    if (preview && report.environment === "preview") {
+      // A PR-open event can finish after a newer branch push. Keep its identity
+      // without rewinding the deployment, or clearing the PR on a later push.
+      const prNumber = (report.prNumber ?? 0) > (preview.prNumber ?? 0) ? report.prNumber : preview.prNumber;
+      const previewSlug = apply ? report.previewSlug : preview.previewSlug;
+      const published = apply && status === "success" ? "published" : preview.status;
+      if (prNumber !== preview.prNumber || previewSlug !== preview.previewSlug || published !== preview.status) {
+        await ctx.db.patch("previews", preview._id, { prNumber, previewSlug, status: published });
       }
-      return { status: "ok" as const, deploymentId: existing._id, previewId };
     }
-
-    const deploymentId = await ctx.db.insert("deployments", {
+    const result = { commitSha, status, url, type, reportOrder: order, updatedAt: Date.now() };
+    if (existing && apply) await ctx.db.patch("deployments", existing._id, result);
+    const deploymentId = existing?._id ?? await ctx.db.insert("deployments", {
       ...result, appId: app._id, previewId, environment, platform,
     });
     return { status: "ok" as const, deploymentId, previewId };

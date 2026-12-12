@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 
-repo="${GITHUB_REPOSITORY:-disposabl-dev/disposabl-one}"
+repo="${GITHUB_REPOSITORY:-disposabl-dev/disposabl}"
 head_sha="${GITHUB_SHA:-$(git rev-parse HEAD 2>/dev/null || true)}"
 mode="${MODE:-auto}"
 base_sha="${BASE_SHA:-}"
