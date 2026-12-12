@@ -1,0 +1,21 @@
+{
+  "name": "create-disposabl-app",
+  "version": "2.0.0",
+  "description": "Create a One app with Convex",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/disposabl-dev/disposabl.git",
+    "directory": "packages/create-disposabl-app"
+  },
+  "bin": {
+    "create-disposabl-app": "index.mjs"
+  },
+  "files": ["index.mjs", "options.mjs", "starter.mjs", "deploy.mjs", "templates.json", "assets.json"],
+  "engines": { "node": ">=22.12.0" },
+  "scripts": {
+    "build": "node build.mjs",
+    "prepack": "node build.mjs",
+    "test": "node build.mjs && node --test test.mjs"
+  }
+}
