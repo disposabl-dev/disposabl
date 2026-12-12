@@ -1,9 +1,9 @@
 import { validatePageSize } from "../pagination";
 import {
-  abortStream, createThread, listMessages, listStreams, listUIMessages, syncStreams,
+  abortStream, createThread, listUIMessages, syncStreams,
   vStreamArgs, vStreamUIMessagesReturnValue, vThreadDoc,
 } from "@convex-dev/agent";
-import { cleanup, start, vWorkflowId } from "@convex-dev/workflow";
+import { cleanup, getStatus, start, vWorkflowId } from "@convex-dev/workflow";
 import { vResultValidator } from "@convex-dev/workpool";
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -20,7 +20,7 @@ const userId = v.id("users");
 const identity = { userId, agentId: v.string() };
 const page = { paginationOpts: paginationOptsValidator };
 export const messageFields = { prompt: v.string(), files: v.optional(v.array(v.object({ fileId: v.string() }))) };
-const run = { ...identity, promptMessageId: v.string() };
+const run = { ...identity, promptMessageId: v.string(), order: v.number() };
 
 // Convex Agent owns the history. Its thread ID is the stable agent ID, including for existing users.
 async function ownedAgent(ctx: QueryCtx, userId: Id<"users">, agentId: string) {
@@ -52,7 +52,8 @@ export const messages = internalQuery({
   returns: vStreamUIMessagesReturnValue,
   handler: async (ctx, { userId, agentId: threadId, paginationOpts, streamArgs }) => {
     await ownedAgent(ctx, userId, threadId);
-    validatePageSize(paginationOpts.numItems);
+    // useUIMessages subscribes to stream deltas with a zero-item page.
+    if (!streamArgs || paginationOpts.numItems !== 0) validatePageSize(paginationOpts.numItems);
     const [result, streams] = await Promise.all([
       listUIMessages(ctx, components.agent, { threadId, paginationOpts }),
       syncStreams(ctx, components.agent, { threadId, streamArgs }),
@@ -61,11 +62,16 @@ export const messages = internalQuery({
   },
 });
 
-async function startRun(ctx: MutationCtx, args: { agentId: string; userId: Id<"users">; promptMessageId: string }, order: number) {
-  await start(ctx, internal.workflows.agentWorkflow, args, {
+function activeRun(ctx: QueryCtx, agentId: string) {
+  return ctx.db.query("agentRuns").withIndex("by_agentId", q => q.eq("agentId", agentId)).unique();
+}
+
+async function startRun(ctx: MutationCtx, agentId: string, userId: Id<"users">, prompt: { promptMessageId: string; order: number }) {
+  const workflowId = await start(ctx, internal.workflows.agentWorkflow, { agentId, userId, ...prompt }, {
     onComplete: internal.agents.internal.complete,
-    context: { agentId: args.agentId, userId: args.userId, order },
+    context: { agentId, userId },
   });
+  await ctx.db.insert("agentRuns", { agentId, workflowId, ...prompt });
 }
 
 export const send = internalMutation({
@@ -91,10 +97,17 @@ export const send = internalMutation({
       },
       metadata: { fileIds: resolved.flatMap(file => file.agentFileIds) },
     });
-    const order = message.order;
-    const active = agentId && await listStreams(ctx, components.agent, { threadId, includeStatuses: ["streaming"] });
-    if (!active?.length) await startRun(ctx, { agentId: threadId, userId, promptMessageId: messageId }, order);
-    return { agentId: threadId, messageId, order };
+    // Claim the agent in this transaction, including the gap before a stream starts.
+    const current = agentId === undefined ? null : await activeRun(ctx, agentId);
+    const next = { promptMessageId: messageId, order: message.order };
+    if (current && (await getStatus(ctx, components.workflow, current.workflowId)).type === "inProgress") {
+      await ctx.db.patch("agentRuns", current._id, { pending: next });
+    } else {
+      // Recover if the workflow finished but its completion callback failed.
+      if (current) await ctx.db.delete("agentRuns", current._id);
+      await startRun(ctx, threadId, userId, next);
+    }
+    return { agentId: threadId, messageId, order: message.order };
   },
 });
 
@@ -104,18 +117,46 @@ export const stop = internalMutation({
   returns: v.boolean(),
   handler: async (ctx, { userId, agentId: threadId, order }) => {
     await ownedAgent(ctx, userId, threadId);
-    return abortStream(ctx, components.agent, { threadId, order, reason: "Stopped by user" });
+    const current = await activeRun(ctx, threadId);
+    if (!current) return false;
+    const queued = current.pending?.order === order ? current.pending : undefined;
+    if (!queued && current.order !== order) return false;
+    // Retain the stopped message for the user, but exclude it from future model context.
+    await ctx.runMutation(components.agent.messages.updateMessage, {
+      messageId: (queued ?? current).promptMessageId,
+      patch: { status: "failed", error: "Stopped by user" },
+    });
+    if (queued) {
+      await ctx.db.patch("agentRuns", current._id, { pending: undefined });
+      return true;
+    }
+    // Also cover the gap before the stream exists and a sandbox still starting up.
+    await ctx.db.patch("agentRuns", current._id, { order: undefined });
+    await abortStream(ctx, components.agent, { threadId, order, reason: "Stopped by user" });
+    return true;
   },
+});
+
+export const running = internalQuery({
+  args: { agentId: v.string(), order: v.number() },
+  returns: v.boolean(),
+  handler: async (ctx, { agentId, order }) => (await activeRun(ctx, agentId))?.order === order,
 });
 
 export const respond = internalAction({
   args: run,
   returns: v.null(),
-  handler: async (ctx, { userId, agentId, promptMessageId }) => {
-    const vm = sandbox(ctx, userId, agentId);
+  handler: async (ctx, { userId, agentId, promptMessageId, order }) => {
+    const running = (): Promise<boolean> => ctx.runQuery(internal.agents.internal.running, { agentId, order });
+    if (!await running()) return null;
+    const vm = sandbox(ctx, userId, agentId, running);
     try {
       const result = await agent.streamText(ctx, { userId, threadId: agentId }, {
         promptMessageId, model: meteredModel(ctx, userId), tools: { bash: vm.bash },
+        prepareStep: async () => {
+          if (!await running()) throw new Error("Stopped by user");
+          return {};
+        },
       }, { saveStreamDeltas: true });
       await result.consumeStream();
       await result.text;
@@ -129,19 +170,17 @@ export const respond = internalAction({
 export const complete = internalMutation({
   args: {
     workflowId: vWorkflowId, result: vResultValidator,
-    context: v.object({ ...identity, order: v.number() }),
+    context: v.object(identity),
   },
   returns: v.null(),
-  handler: async (ctx, { workflowId, result, context: { agentId, userId, order } }) => {
+  handler: async (ctx, { workflowId, result, context: { agentId, userId } }) => {
+    const current = await activeRun(ctx, agentId);
+    if (current?.workflowId !== workflowId) return null;
     if (result.kind === "failed") console.error("Agent run failed", agentId, result.error);
     await cleanup(ctx, components.workflow, workflowId);
-    // Coalesce messages received while streaming into one follow-up.
-    const { page: [last] } = await listMessages(ctx, components.agent, {
-      threadId: agentId, paginationOpts: { numItems: 1, cursor: null },
-    });
-    if (last?.message?.role === "user" && last.order > order) {
-      await startRun(ctx, { agentId, userId, promptMessageId: last._id }, last.order);
-    }
+    await ctx.db.delete("agentRuns", current._id);
+    // The newest prompt includes earlier queued messages in its history.
+    if (current.pending) await startRun(ctx, agentId, userId, current.pending);
     return null;
   },
 });

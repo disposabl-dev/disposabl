@@ -8,14 +8,16 @@ function truncate(text: string) {
 }
 
 // One closure per generation. Concurrent calls share startup and text-only replies never start a VM.
-export function sandbox(ctx: ActionCtx, ownerId: string, key: string) {
+export function sandbox(ctx: ActionCtx, ownerId: string, key: string, running: () => Promise<boolean>) {
   const ref = { ownerId, key };
   let ready: Promise<void> | undefined;
   const bash = tool({
     description: "Run one command in the agent's persistent Ubuntu sandbox.",
     inputSchema: z.object({ command: z.string().min(1).max(4_000) }),
-    execute: async ({ command }) => {
+    execute: async ({ command }, { abortSignal }) => {
+      abortSignal?.throwIfAborted();
       await (ready ??= ensureSandboxReady(ctx, ref));
+      if (!await running()) throw new Error("Stopped by user");
       const { exitCode, timedOut, stdout, stderr } = await boat.exec(ctx, {
         ...ref, command, timeoutSeconds: 60,
       });

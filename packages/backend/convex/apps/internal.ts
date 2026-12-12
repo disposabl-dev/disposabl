@@ -1,5 +1,5 @@
 import { paginationOptsValidator, paginationResultValidator } from "convex/server";
-import { normalizeOptions } from "../../../create-disposabl-app/options.mjs";
+import { normalizeOptions } from "create-disposabl-app/options.mjs";
 import { validatePageSize } from "../pagination";
 import { ConvexError, v } from "convex/values";
 import slugify from "slugify";

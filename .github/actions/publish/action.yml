@@ -19,10 +19,10 @@ runs:
       run: |
         bun install --frozen-lockfile
         bun run test
+    - if: inputs.package == 'cli'
+      shell: bash
+      working-directory: packages/cli
+      run: npm view "@disposabl/sdk@$(node -p 'require("./package.json").dependencies["@disposabl/sdk"]')" version
     - shell: bash
       working-directory: packages/${{ inputs.package }}
-      run: |
-        if [[ -n "$(node -p 'require("./package.json").dependencies?.["@disposabl/sdk"] ?? ""')" ]]; then
-          npm view "@disposabl/sdk@$(node -p 'require("./package.json").dependencies["@disposabl/sdk"]')" version
-        fi
-        npm publish --provenance --access public
+      run: npm publish --provenance --access public

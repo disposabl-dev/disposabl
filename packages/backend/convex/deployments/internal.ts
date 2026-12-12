@@ -97,7 +97,11 @@ export const reportFromOidc = internalMutation({
           .withIndex("by_appId_and_prNumber", q => q.eq("appId", app._id).eq("prNumber", prNumber))
           .unique(),
       ]);
-      if (branch && pull && branch._id !== pull._id) return { status: "preview_conflict" as const };
+      if (branch && pull && branch._id !== pull._id) {
+        if (pull.previewSlug !== `pr-${prNumber}`) return { status: "preview_conflict" as const };
+        // Preserve old PR-only deployment history while the signed branch becomes canonical.
+        await ctx.db.patch("previews", pull._id, { status: "archived", prNumber: undefined });
+      }
       preview = branch ?? pull ?? null;
       previewId = preview?._id ?? await ctx.db.insert("previews", {
         appId: app._id, previewSlug, prNumber,
@@ -107,7 +111,12 @@ export const reportFromOidc = internalMutation({
       if (preview && prNumber !== undefined && prNumber > (preview.prNumber ?? 0)) {
         await ctx.db.patch("previews", previewId, { prNumber });
       }
-      if ("link" in report) return { status: "linked" as const, previewId };
+      if ("link" in report) {
+        if (!branch && pull && pull.previewSlug !== previewSlug) {
+          await ctx.db.patch("previews", pull._id, { previewSlug });
+        }
+        return { status: "linked" as const, previewId };
+      }
     }
 
     const { environment, platform, commitSha, status, url, type } = report;

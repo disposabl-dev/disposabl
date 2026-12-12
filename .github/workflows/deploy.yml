@@ -29,13 +29,16 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.event.action == 'synchronize' && github.ref || github.head_ref || github.ref_name }}
+  group: >-
+    deploy-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{
+      (github.event.action == 'synchronize' || github.head_ref == 'main') && github.ref ||
+      github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   main:
     if: >
-      (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+      (github.event_name == 'pull_request' && github.head_ref != 'main' && github.event.action != 'synchronize' &&
        github.event.pull_request.head.repo.full_name == github.repository) ||
       (startsWith(github.ref, 'refs/heads/') && !github.event.deleted)
     name: Check + deploy web (Linux)
@@ -132,10 +135,12 @@ jobs:
     needs: main
     if: >
       !cancelled() &&
-      (needs.main.result != 'skipped' || github.event.action == 'synchronize')
+      (needs.main.result != 'skipped' ||
+       (github.event.action == 'synchronize' && github.head_ref != 'main' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
     permissions:
       id-token: write
-    uses: ./.github/workflows/report-deployment.yml
+    uses: disposabl-dev/create-disposabl-app/.github/workflows/report-deployment.yml@9492041df9b2cb0ac4456c6f6e06bd42f35700a8
     with:
       deployment_result: ${{ needs.main.result }}
       deployment_url: ${{ needs.main.outputs.site_url }}

@@ -6,7 +6,7 @@ const workflow = new WorkflowManager(components.workflow, { workpoolOptions: { m
 
 export const agentWorkflow = workflow
   .define({
-    args: { agentId: v.string(), userId: v.id("users"), promptMessageId: v.string() },
+    args: { agentId: v.string(), userId: v.id("users"), promptMessageId: v.string(), order: v.number() },
     returns: v.null(),
   })
   .handler(async (step, args): Promise<null> => {

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
+import { afterAll, beforeAll, expect, test } from "bun:test";
 import { convexTest } from "convex-test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { reportWorkflow } from "create-disposabl-app/deploy.mjs";
@@ -14,18 +14,18 @@ const success = { platform: "web", status: "success", url: "https://app.convex.s
 const { publicKey, privateKey } = await generateKeyPair("RS256");
 const previousSite = process.env.CONVEX_SITE_URL;
 const jwks = await exportJWK(publicKey);
-const fetchMock = spyOn(globalThis, "fetch");
+const originalFetch = globalThis.fetch;
 
 beforeAll(() => {
   process.env.CONVEX_SITE_URL = audience;
-  fetchMock.mockImplementation(async (url) => {
+  globalThis.fetch = async (url) => {
     expect(String(url)).toBe(issuer + "/.well-known/jwks");
     return Response.json({ keys: [jwks] });
-  });
+  };
 });
 
 afterAll(() => {
-  fetchMock.mockRestore();
+  globalThis.fetch = originalFetch;
   if (previousSite === undefined) delete process.env.CONVEX_SITE_URL;
   else process.env.CONVEX_SITE_URL = previousSite;
 });
@@ -111,6 +111,25 @@ test("an existing PR preview is reused by number and keeps a separate deployment
   expect(await previews()).toMatchObject([{ _id: previewId, previewSlug: branch, status: "published" }]);
   expect(await deployments()).toMatchObject([{ previewId }, { previewId }]);
 });
+
+for (const pushFirst of [true, false]) {
+  test(`an old PR slug maps to the branch when the ${pushFirst ? "push" : "link"} arrives first`, async () => {
+    const { t, args, report, previews, deployments } = await fixture();
+    await t.run(({ db }) => db.insert("previews", {
+      appId: args.appId, previewSlug: "pr-43", prNumber: 43, status: "published",
+    }));
+    if (pushFirst) await report();
+    const link = await report(pr, { link: true });
+    expect(link.status).toBe(200);
+    const { previewId } = await link.json();
+    expect((await (await report()).json()).previewId).toBe(previewId);
+    expect(await (await report(pr, { link: true })).json()).toEqual({ previewId });
+    expect((await previews()).filter(p => p.status !== "archived")).toMatchObject([
+      { _id: previewId, previewSlug: branch, prNumber: 43 },
+    ]);
+    expect(await deployments()).toMatchObject([{ previewId }]);
+  });
+}
 
 test("PR synchronization repairs a missed association without replacing the branch deployment", async () => {
   const { report, previews, deployments } = await fixture();

@@ -1,9 +1,11 @@
 import { defineSchema, defineTable } from "convex/server";
+import { vWorkflowId } from "@convex-dev/workflow";
 import { v } from "convex/values";
 
 const githubAccount = v.object({
   owner: v.string(),
   installationId: v.string(),
+  member: v.optional(v.object({ id: v.number(), login: v.string() })),
 });
 
 export const deploymentPlatforms = [
@@ -30,6 +32,15 @@ export const reportOrder = v.object({
 
 export default defineSchema({
   users: defineTable({}),
+  // One transient row per busy agent. Messages and history stay in the Agent component.
+  agentRuns: defineTable({
+    agentId: v.string(),
+    workflowId: vWorkflowId,
+    promptMessageId: v.string(),
+    order: v.optional(v.number()),
+    pending: v.optional(v.object({ promptMessageId: v.string(), order: v.number() })),
+  }).index("by_agentId", ["agentId"]),
+
   connections: defineTable({
     userId: v.id("users"),
     github: v.optional(githubAccount),

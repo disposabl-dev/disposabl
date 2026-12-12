@@ -3,6 +3,7 @@
 import { createSign } from "node:crypto";
 import { ConvexError } from "convex/values";
 import sodium from "libsodium-wrappers";
+import type { Doc } from "../../_generated/dataModel";
 import { env } from "../../_generated/server";
 import { find, request } from "./providers";
 
@@ -32,20 +33,27 @@ export function signGitHubApp() {
   return `${message}.${signature}`;
 }
 
-export async function verifyOrganization(org: string, token: string) {
-  const membership = await request<{ role: string; state: string }>(
-    "GitHub", token, `/user/memberships/orgs/${org}`,
-  );
-  if (membership.role !== "admin" || membership.state !== "active") {
+async function verifyOwner(token: string, path: string) {
+  const { role, state, user } = await request<{
+    role: string; state: string; user: { id: number; login: string };
+  }>("GitHub", token, path);
+  if (role !== "admin" || state !== "active" || !user?.login || !Number.isSafeInteger(user.id)) {
     throw new ConvexError("Connect as an active GitHub organization owner.");
   }
-  const installation = await request<Installation>("GitHub", signGitHubApp(), `/orgs/${org}/installation`);
+  return { id: user.id, login: user.login };
+}
+
+export async function verifyOrganization(org: string, token: string) {
+  const member = await verifyOwner(token, `/user/memberships/orgs/${org}`);
+  const jwt = signGitHubApp();
+  const installation = await request<Installation>("GitHub", jwt, `/orgs/${org}/installation`);
   const owner = installation.account?.login;
   if (!owner || owner.toLowerCase() !== org.toLowerCase() || installation.account?.type !== "Organization" ||
       installation.suspended_at || !Number.isSafeInteger(installation.id)) {
     throw new ConvexError("Install the Disposabl GitHub App for this organization.");
   }
-  return { owner, installationId: String(installation.id) };
+  await verifyInstallationMember(jwt, installation.id, owner, member);
+  return { owner, installationId: String(installation.id), member };
 }
 
 async function installationToken(jwt: string, installationId: number, permissions: object, repositoryId?: number) {
@@ -59,7 +67,15 @@ async function installationToken(jwt: string, installationId: number, permission
   return response.token;
 }
 
-type GitHub = { owner: string; installationId: string };
+type GitHub = NonNullable<Doc<"connections">["github"]>;
+
+// Installation access outlives an individual owner's membership.
+async function verifyInstallationMember(jwt: string, id: number, owner: string, member: GitHub["member"]) {
+  if (!member) throw new ConvexError("Reconnect GitHub to verify organization ownership.");
+  const read = await installationToken(jwt, id, { members: "read" });
+  const current = await verifyOwner(read, `/orgs/${owner}/memberships/${encodeURIComponent(member.login)}`);
+  if (current.id !== member.id) throw new ConvexError("Reconnect the GitHub organization owner.");
+}
 
 export async function installationFor(jwt: string, connection: GitHub) {
   if (!/^[a-z0-9-]+$/i.test(connection.owner) || !/^[0-9]+$/.test(connection.installationId)) {
@@ -74,6 +90,7 @@ export async function installationFor(jwt: string, connection: GitHub) {
       installation.suspended_at || String(installation.id) !== connection.installationId) {
     throw new ConvexError("Connect an active GitHub App installation for the target organization.");
   }
+  await verifyInstallationMember(jwt, installation.id, owner, connection.member);
   const token = await installationToken(jwt, installation.id, { administration: "write" });
   return { owner, id: installation.id, token, allRepositories: installation.repository_selection === "all" };
 }

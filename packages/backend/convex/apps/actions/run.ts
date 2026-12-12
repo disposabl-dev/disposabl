@@ -9,7 +9,7 @@ import { requiredGitHubConnection } from "../connections";
 import { createDeployKey, deleteProject, ensureProduction, ensureProject, verifyTeam } from "./convexProject";
 import { deleteRepository, ensureDeploySecrets, ensureRepository, installationFor, seedRepository, signGitHubApp } from "./githubRepo";
 import { convexCredential } from "../../connections/verify";
-import { starterFiles } from "./starter";
+import { createStarter } from "create-disposabl-app/starter.mjs";
 
 const state = internal.apps.actions.state;
 
@@ -65,7 +65,7 @@ export const provision = internalAction({
         { name: "CONVEX_DEPLOY_KEY", create: () => createDeployKey(token, project, production, "production") },
         { name: "CONVEX_DEPLOY_KEY_PREVIEW", create: () => createDeployKey(token, project, production, "preview") },
       ]);
-      await seedRepository(jwt, repository, () => starterFiles(app, env.CONVEX_SITE_URL));
+      await seedRepository(jwt, repository, () => createStarter(app, env.CONVEX_SITE_URL));
       await ctx.runMutation(state.finish, { appId });
     } catch (error) {
       await ctx.runMutation(state.finish, { appId, error: failure(error, appId) });

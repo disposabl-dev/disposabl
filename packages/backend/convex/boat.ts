@@ -5,6 +5,8 @@ import { components } from "./_generated/api";
 export const boat = new Boat(components.boat);
 
 const READY_STATES = new Set(["ready", "idle", "running"]);
+// Keep credentials out of both new and resumed machines. TTL covers interrupted actions.
+const options = { noEnv: true, ttlSeconds: 1800 };
 
 export async function ensureSandboxReady(
   ctx: ActionCtx,
@@ -15,15 +17,8 @@ export async function ensureSandboxReady(
     await boat.destroy(ctx, ref);
     row = null;
   }
-  if (!row) {
-    await boat.create(ctx, {
-      ...ref,
-      // Use an isolated environment without the Boat account credentials.
-      // ttlSeconds is the auto-stop backstop if the end-of-run stop
-      // is ever missed.
-      options: { noEnv: true, ttlSeconds: 1800 },
-    });
-  }
+  // A failed create can leave a reservation. Boat reuses its idempotency key.
+  if (!row?.sandboxId) await boat.create(ctx, { ...ref, options });
 
   const deadline = Date.now() + 180_000;
   for (;;) {
@@ -45,7 +40,7 @@ export async function ensureSandboxReady(
     // response that still reports the old state) — re-resuming on
     // `archived` each pass drives it to ready either way.
     if (row?.state === "archived") {
-      await boat.resume(ctx, ref);
+      await boat.resume(ctx, { ...ref, options });
     }
     if (Date.now() > deadline) {
       throw new Error(

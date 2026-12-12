@@ -16,7 +16,6 @@ import type * as apps_actions_convexProject from "../apps/actions/convexProject.
 import type * as apps_actions_githubRepo from "../apps/actions/githubRepo.js";
 import type * as apps_actions_providers from "../apps/actions/providers.js";
 import type * as apps_actions_run from "../apps/actions/run.js";
-import type * as apps_actions_starter from "../apps/actions/starter.js";
 import type * as apps_actions_state from "../apps/actions/state.js";
 import type * as apps_connections from "../apps/connections.js";
 import type * as apps_index from "../apps/index.js";
@@ -57,7 +56,6 @@ const fullApi: ApiFromModules<{
   "apps/actions/githubRepo": typeof apps_actions_githubRepo;
   "apps/actions/providers": typeof apps_actions_providers;
   "apps/actions/run": typeof apps_actions_run;
-  "apps/actions/starter": typeof apps_actions_starter;
   "apps/actions/state": typeof apps_actions_state;
   "apps/connections": typeof apps_connections;
   "apps/index": typeof apps_index;

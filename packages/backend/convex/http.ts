@@ -50,9 +50,7 @@ function deploymentTarget(claims: z.infer<typeof githubClaims>) {
   const { event_name, ref, head_ref, job_workflow_ref } = claims;
   if (event_name === "pull_request") {
     // Only the reporting workflow checks that a PR comes from this repository.
-    const local = claims.repository_id === 1489697568 &&
-      job_workflow_ref === `${claims.repository}/.github/workflows/report-deployment.yml@${ref}`;
-    if (!local && job_workflow_ref !== reportWorkflow) return null;
+    if (job_workflow_ref !== reportWorkflow) return null;
     const number = /^refs\/pull\/([1-9]\d*)\/merge$/.exec(ref)?.[1];
     if (!number || !head_ref || head_ref === "main" || !Number.isSafeInteger(Number(number))) return null;
     return { environment: "preview" as const, previewSlug: head_ref, prNumber: Number(number) };
