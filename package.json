@@ -1,9 +1,10 @@
 {
-  "name": "disposabl-one",
+  "name": "disposabl",
   "private": true,
-  "workspaces": ["packages/backend", "packages/disposabl-kit"],
+  "workspaces": ["packages/*"],
   "scripts": {
     "dev": "bun run --cwd packages/backend dev",
-    "postinstall": "patch-package --patch-dir packages/backend/patches"
+    "postinstall": "patch-package --patch-dir packages/backend/patches && node packages/create-disposabl-app/build.mjs",
+    "test": "bun test packages/backend/tests && bun run --cwd packages/sdk test && bun run --cwd packages/cli test && bun run --cwd packages/create-disposabl-app test"
   }
 }

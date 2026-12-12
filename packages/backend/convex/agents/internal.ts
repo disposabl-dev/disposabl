@@ -1,3 +1,4 @@
+import { validatePageSize } from "../pagination";
 import {
   abortStream, createThread, listMessages, listStreams, listUIMessages, syncStreams,
   vStreamArgs, vStreamUIMessagesReturnValue, vThreadDoc,
@@ -39,7 +40,10 @@ export const list = internalQuery({
   platforms: true,
   args: { userId, ...page },
   returns: paginationResultValidator(vThreadDoc),
-  handler: (ctx, args) => ctx.runQuery(components.agent.threads.listThreadsByUserId, { ...args, order: "desc" }),
+  handler: (ctx, args) => {
+    validatePageSize(args.paginationOpts.numItems);
+    return ctx.runQuery(components.agent.threads.listThreadsByUserId, { ...args, order: "desc" });
+  },
 });
 
 export const messages = internalQuery({
@@ -48,6 +52,7 @@ export const messages = internalQuery({
   returns: vStreamUIMessagesReturnValue,
   handler: async (ctx, { userId, agentId: threadId, paginationOpts, streamArgs }) => {
     await ownedAgent(ctx, userId, threadId);
+    validatePageSize(paginationOpts.numItems);
     const [result, streams] = await Promise.all([
       listUIMessages(ctx, components.agent, { threadId, paginationOpts }),
       syncStreams(ctx, components.agent, { threadId, streamArgs }),

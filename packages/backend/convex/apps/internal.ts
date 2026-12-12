@@ -1,3 +1,6 @@
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
+import { normalizeOptions } from "../../../create-disposabl-app/options.mjs";
+import { validatePageSize } from "../pagination";
 import { ConvexError, v } from "convex/values";
 import slugify from "slugify";
 import { internalMutation, internalQuery } from "../../../disposabl-kit/server/functions";
@@ -22,12 +25,31 @@ export const get = internalQuery({
   handler: (ctx, { userId, appId }) => ownedApp(ctx, userId, appId),
 });
 
+export const list = internalQuery({
+  platforms: true,
+  args: { ...user, paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(schema.doc("apps")),
+  handler: (ctx, { userId, paginationOpts }) => {
+    validatePageSize(paginationOpts.numItems);
+    return ctx.db.query("apps").withIndex("by_userId", q => q.eq("userId", userId))
+      .order("desc").paginate(paginationOpts);
+  },
+});
+
+export const createFields = schema.doc("apps").pick("name", "platforms", "features").fields;
+
 export const create = internalMutation({
   platforms: true,
   description: "Create an app and start provisioning its private GitHub repository and Convex project.",
-  args: { ...user, name: v.string() },
+  args: { ...user, ...createFields },
   returns: v.id("apps"),
-  handler: async (ctx, { userId, name: rawName }) => {
+  handler: async (ctx, { userId, name: rawName, ...selection }) => {
+    let options;
+    try {
+      options = normalizeOptions(selection);
+    } catch (error) {
+      throw new ConvexError(error instanceof Error ? error.message : "Invalid app configuration.");
+    }
     const name = rawName.trim();
     const length = [...name].length;
     if (length < 3 || length > 100 || !/[\p{L}\p{N}]/u.test(name)) {
@@ -43,7 +65,7 @@ export const create = internalMutation({
       const exists = await ctx.db.query("apps").withIndex("by_slug", q => q.eq("slug", slug)).first();
       if (exists) continue;
       const appId = await ctx.db.insert("apps", {
-        userId, slug, name, githubOwner,
+        userId, slug, name, githubOwner, ...options,
         provisioning: { status: "pending", updatedAt: Date.now(), githubInstallationId, convexTeamId, providersStarted: false },
       });
       await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });

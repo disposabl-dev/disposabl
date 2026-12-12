@@ -1,42 +1,21 @@
 "use node";
 
-import { createDecipheriv, createHash } from "node:crypto";
+import { createHash } from "node:crypto";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { env, internalAction } from "../../_generated/server";
-import { requiredConvexConnection, requiredGitHubConnection } from "../connections";
+import { requiredGitHubConnection } from "../connections";
 import { createDeployKey, deleteProject, ensureProduction, ensureProject, verifyTeam } from "./convexProject";
 import { deleteRepository, ensureDeploySecrets, ensureRepository, installationFor, seedRepository, signGitHubApp } from "./githubRepo";
+import { convexCredential } from "../../connections/verify";
 import { starterFiles } from "./starter";
-
-function convexCredential(app: Doc<"apps">, connection: Doc<"connections"> | null) {
-  const { teamId, sealedAccessToken } = requiredConvexConnection(connection, app);
-  const key = Buffer.from(env.CONNECTIONS_ENCRYPTION_KEY ?? "", "base64");
-  if (key.length !== 32) throw new ConvexError("The server cannot read saved Convex connections.");
-  try {
-    const packed = Buffer.from(sealedAccessToken, "base64url");
-    const decipher = createDecipheriv("aes-256-gcm", key, packed.subarray(0, 12));
-    decipher.setAAD(Buffer.from(`${app.userId}:convex:${teamId}`));
-    decipher.setAuthTag(packed.subarray(-16));
-    return { teamId, token: Buffer.concat([
-      decipher.update(packed.subarray(12, -16)),
-      decipher.final(),
-    ]).toString("utf8") };
-  } catch {
-    throw new ConvexError("Reconnect Convex before retrying app setup.");
-  }
-}
 
 const state = internal.apps.actions.state;
 
 function githubCredential(app: Doc<"apps">, connection: Doc<"connections"> | null) {
   const target = requiredGitHubConnection(connection, app);
-  if (!env.DISPOSABL_GITHUB_APP_PRIVATE_KEY || !env.DISPOSABL_GITHUB_APP_ID) {
-    throw new ConvexError("The server's GitHub App is missing its credentials.");
-  }
-  const jwt = signGitHubApp(env.DISPOSABL_GITHUB_APP_ID, env.DISPOSABL_GITHUB_APP_PRIVATE_KEY);
-  return { jwt, target };
+  return { jwt: signGitHubApp(), target };
 }
 
 function resourceName(app: Doc<"apps">) {
@@ -86,9 +65,7 @@ export const provision = internalAction({
         { name: "CONVEX_DEPLOY_KEY", create: () => createDeployKey(token, project, production, "production") },
         { name: "CONVEX_DEPLOY_KEY_PREVIEW", create: () => createDeployKey(token, project, production, "preview") },
       ]);
-      await seedRepository(jwt, repository, () => starterFiles(
-        app.name, repository.repo.default_branch, app.slug, env.CONVEX_SITE_URL,
-      ));
+      await seedRepository(jwt, repository, () => starterFiles(app, env.CONVEX_SITE_URL));
       await ctx.runMutation(state.finish, { appId });
     } catch (error) {
       await ctx.runMutation(state.finish, { appId, error: failure(error, appId) });

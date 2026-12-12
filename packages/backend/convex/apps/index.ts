@@ -1,3 +1,4 @@
+import { createFields } from "./internal";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
@@ -17,7 +18,7 @@ export const get = query({
 });
 
 export const create = mutation({
-  args: { name: v.string() },
+  args: createFields,
   returns: v.id("apps"),
   handler: async (ctx, args): Promise<Id<"apps">> => {
     const userId = await getAuthUserId(ctx);

@@ -3,6 +3,7 @@
 import { createSign } from "node:crypto";
 import { ConvexError } from "convex/values";
 import sodium from "libsodium-wrappers";
+import { env } from "../../_generated/server";
 import { find, request } from "./providers";
 
 type Repo = {
@@ -20,12 +21,31 @@ type Installation = {
   repository_selection: "all" | "selected";
 };
 
-export function signGitHubApp(appId: string, key: string) {
+export function signGitHubApp() {
+  const appId = env.DISPOSABL_GITHUB_APP_ID;
+  const key = env.DISPOSABL_GITHUB_APP_PRIVATE_KEY;
+  if (!appId || !key) throw new ConvexError("The server's GitHub App is missing its credentials.");
   const now = Math.floor(Date.now() / 1000);
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const message = `${encode({ alg: "RS256", typ: "JWT" })}.${encode({ iss: appId, iat: now - 60, exp: now + 540 })}`;
   const signature = createSign("RSA-SHA256").update(message).sign(key.replaceAll("\\n", "\n"), "base64url");
   return `${message}.${signature}`;
+}
+
+export async function verifyOrganization(org: string, token: string) {
+  const membership = await request<{ role: string; state: string }>(
+    "GitHub", token, `/user/memberships/orgs/${org}`,
+  );
+  if (membership.role !== "admin" || membership.state !== "active") {
+    throw new ConvexError("Connect as an active GitHub organization owner.");
+  }
+  const installation = await request<Installation>("GitHub", signGitHubApp(), `/orgs/${org}/installation`);
+  const owner = installation.account?.login;
+  if (!owner || owner.toLowerCase() !== org.toLowerCase() || installation.account?.type !== "Organization" ||
+      installation.suspended_at || !Number.isSafeInteger(installation.id)) {
+    throw new ConvexError("Install the Disposabl GitHub App for this organization.");
+  }
+  return { owner, installationId: String(installation.id) };
 }
 
 async function installationToken(jwt: string, installationId: number, permissions: object, repositoryId?: number) {
@@ -140,12 +160,15 @@ export async function ensureDeploySecrets(
   for (const result of results) if (result.status === "rejected") throw result.reason;
 }
 
-export async function seedRepository(jwt: string, repository: Repository, files: () => Promise<Record<string, string>>) {
+export async function seedRepository(jwt: string, repository: Repository, files: () => Record<string, string>) {
   const token = await installationToken(
     jwt, repository.installationId, { contents: "write", workflows: "write" }, repository.repo.id,
   );
   const path = `${repository.path}/git`;
-  const ref = repository.repo.default_branch.split("/").map(encodeURIComponent).join("/");
+  if (repository.repo.default_branch !== "main") {
+    throw new ConvexError("Set this repository's default branch to main and retry setup.");
+  }
+  const ref = "main";
   const head = await request<{ object: { sha: string } }>("GitHub", token, `${path}/ref/heads/${ref}`);
   const commit = await request<{ tree: { sha: string } }>("GitHub", token, `${path}/commits/${head.object.sha}`);
   const tree = await request<{ tree: { path: string }[] }>("GitHub", token, `${path}/trees/${commit.tree.sha}`);
@@ -153,7 +176,7 @@ export async function seedRepository(jwt: string, repository: Repository, files:
   if (tree.tree.some(({ path }) => path !== "README.md")) {
     throw new ConvexError("The GitHub repository contains files unrelated to this app setup.");
   }
-  const starter = await files();
+  const starter = files();
   const result = await request<{ sha: string }>("GitHub", token, `${path}/trees`, "POST", {
     base_tree: commit.tree.sha,
     tree: Object.entries(starter).map(([path, content]) => ({ path, content, mode: "100644", type: "blob" })),

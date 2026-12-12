@@ -66,11 +66,16 @@ jobs:
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Check backend
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check backend and packages
         run: |
           bun install --frozen-lockfile
           bun run --cwd packages/backend lint
-          bun test packages/backend/tests/deployments.test.ts
+          bun run test
 
       - name: Check One app
         working-directory: apps/app
