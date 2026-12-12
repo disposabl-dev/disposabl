@@ -18,6 +18,7 @@ export function createStarter({ name, slug, ...options }) {
     dev: auth ? 'convex dev --start "bun run web"' : "one dev",
     web: "VITE_CONVEX_URL=${VITE_CONVEX_URL:-$CONVEX_URL} one dev",
     check: "one check",
+    test: "one test",
     build: "one export",
   };
   for (const platform of native) {
@@ -46,6 +47,10 @@ export function createStarter({ name, slug, ...options }) {
       'import password from "@convex-dev/auth/components/password/convex.config.js";',
       'import username from "@convex-dev/auth/components/username/convex.config.js";');
     components.push("app.use(auth);", "app.use(password);", "app.use(username);");
+    if (native.length) {
+      scripts.postinstall += " && node scripts/patch-native.mjs";
+      include("scripts/patch-native.mjs");
+    }
     ui.push("Session");
   }
   if (registry) {
@@ -98,6 +103,13 @@ export function createStarter({ name, slug, ...options }) {
       ] : ["        <p>Edit routes/index.tsx to get started.</p>"]),
       "      </section>", "    </main>", "  );", "}", "",
     ].join("\n"),
+    "home.one.test.ts": `import { expect, open, test } from "one/test";
+
+test("home opens", async () => {
+  const app = await open("/");
+  await expect(app.getByRole("heading", { name: ${JSON.stringify(name)} })).toExist();
+});
+`,
     "routes/home.css": `main {
   display: flex;
   align-items: center;
@@ -155,8 +167,11 @@ button {
       "Install Bun and One 3.2.5. Run `bun install`, then `bun run dev`.",
       auth ? "Convex prompts for a development deployment and starts One. Choose local development or sign in to Convex. Create an account in the app."
            : "For backend development, run `bunx convex dev` in another terminal.",
-      "Edit `routes/index.tsx`. Run `one check` and `one export` to check and export the web app.",
-      ...native.map(p => "Run `bun run " + p + "` to build for " + p + " with the appropriate native toolchain."),
+      "Edit `routes/index.tsx`. Run `one check`, `one test` and `one export` to check, test and export the web app.",
+      ...native.map(p => "Run `bun run " + p + "` to build " + (p === "android"
+        ? "the APK on Linux x86_64 with JDK 17 and the Android SDK (command-line tools 22.0, build-tools 37.0.0, platform 37 and the NDK)."
+        : (p === "ios" ? "for the iOS simulator" : "for macOS") + " on an Apple Silicon Mac with Xcode.")),
+      ...(auth && native.length ? ["Set `VITE_CONVEX_URL` to a deployment reachable from your device before building."] : []),
       ...(registry ? ["", "## Personal API keys", "",
         "Sign in and create a key. Send it as `Authorization: Bearer <key>` to your Convex site URL.",
         ...(platforms.includes("api") ? ["Send `POST /api/profile/me` with an empty JSON object to read your username."] : []),

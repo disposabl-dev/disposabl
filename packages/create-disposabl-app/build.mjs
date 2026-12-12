@@ -13,6 +13,7 @@ write("assets.json", {
 });
 
 const files = [
+  "scripts/patch-native.mjs",
   "convex/auth.ts", "convex/auth.config.ts", "convex/users.ts", "convex/schema.ts",
   "convex/billing.ts", "convex/profile/internal.ts", "components/Account.tsx",
   "components/Checkout.tsx", "components/ApiKeys.tsx", "components/Session.tsx",
