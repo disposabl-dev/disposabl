@@ -1,0 +1,3 @@
+{
+  "platforms": ["web", "ios", "android", "macos", "api", "mcp"]
+}

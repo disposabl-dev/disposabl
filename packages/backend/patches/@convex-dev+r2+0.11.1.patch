@@ -1,0 +1,15 @@
+diff --git a/node_modules/@convex-dev/r2/dist/shared.js b/node_modules/@convex-dev/r2/dist/shared.js
+--- a/node_modules/@convex-dev/r2/dist/shared.js
++++ b/node_modules/@convex-dev/r2/dist/shared.js
+@@ -7,8 +7,10 @@
+     secretAccessKey: v.string(),
+ });
+ export const createR2Client = (args) => {
++    const region = /^s3\.([a-z0-9-]+)\.backblazeb2\.com$/.exec(new URL(args.endpoint).hostname)?.[1];
+     return new S3Client({
+-        region: "auto",
++        region: region ?? "auto",
++        forcePathStyle: !!region,
+         endpoint: args.endpoint,
+         credentials: {
+             accessKeyId: args.accessKeyId,

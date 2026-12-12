@@ -1,44 +1,56 @@
 name: Deploy app
 
-# main -> production key/deployment; any other branch/PR -> preview key
-# and a preview deployment named after the branch.
 on:
   pull_request:
+    types: [opened, reopened, synchronize]
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
+    inputs:
+      mode:
+        description: >-
+          Release mode. auto = event-based gating (PRs web-only, main
+          gated by diff + verified-release evidence); web-only = Linux
+          deploy only; production-ota, production-native and
+          production-macos require dispatching from main. Preview-native
+          requires an enabled preview upload test.
+        required: false
+        default: auto
+        type: choice
+        options:
+          - auto
+          - web-only
+          - preview-native
+          - production-ota
+          - production-native
+          - production-macos
 
 permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: >-
+    deploy-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{
+      (github.event.action == 'synchronize' || github.head_ref == 'main') && github.ref ||
+      github.head_ref || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
-  # One machine for everything except native app builds: lint, check/test,
-  # web deploy (prod on main, preview on other branches), then decide +
-  # publish OTA. The publisher needs a Mac, so this runs on a Blacksmith
-  # macos-27 runner (Xcode 27 by default). Steps that need Xcode 27.2+
-  # select the newest installed Xcode_27*.app instead of a hardcoded path:
-  # Blacksmith's 27.2 install may be Xcode_27.2_Release_Candidate.app,
-  # unlike GitHub's xcode-27 image.
-  # Android job below runs only when decide outputs native=true. The
-  # iOS job below always runs after this job: its iOS steps are gated
-  # on native=true, but its macOS steps always run (macOS has no OTA),
-  # in the same job so they reuse the iOS runtime warmed on that
-  # runner. All native builds receive this job's convex_url output
-  # (production on main, branch preview otherwise).
   main:
-    name: Deploy + OTA
-    runs-on: blacksmith-6vcpu-macos-27
+    if: >
+      (github.event_name == 'pull_request' && github.head_ref != 'main' && github.event.action != 'synchronize' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
+      (startsWith(github.ref, 'refs/heads/') && !github.event.deleted)
+    name: Check + deploy web (Linux)
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     outputs:
       site_url: ${{ steps.deployment.outputs.site_url }}
       convex_url: ${{ steps.deployment.outputs.convex_url }}
       native: ${{ steps.decide.outputs.native }}
+      ota: ${{ steps.decide.outputs.ota }}
+      macos: ${{ steps.decide.outputs.macos }}
     env:
-      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
       CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -52,65 +64,55 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # bun install's postinstall applies the static-hosting preview patch.
-      - name: Install backend dependencies and lint
-        working-directory: packages/backend
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      - name: Check backend and packages
         run: |
           bun install --frozen-lockfile
-          bun run lint
+          bun run --cwd packages/backend lint
+          bun run test
 
-      - name: Check and test One app
+      - name: Check One app
         working-directory: apps/app
         run: |
           bun install --frozen-lockfile
-          one check && one test
+          one check
 
-      # Builds via `one export` (the deploy script's --build-command),
-      # deploys the backend, and uploads apps/app/dist/static.
-      # VITE_DISPOSABL_AUTHENTICATION mirrors the deployment's
-      # DISPOSABL_AUTHENTICATION switch (docs/authentication.md); it is only
-      # set on build steps, never on the check/test step above, so tests
-      # always run against the no-auth app.
+      - id: target
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "key=CONVEX_DEPLOY_KEY" >> "$GITHUB_OUTPUT"
+          else
+            echo "key=CONVEX_DEPLOY_KEY_PREVIEW" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy
         working-directory: packages/backend
         env:
+          CONVEX_DEPLOY_KEY: ${{ secrets[steps.target.outputs.key] }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-        run: bun run deploy
-
-      # Preview deployments start with no environment variables, so an
-      # auth-enabled app bundle (vars.DISPOSABL_AUTHENTICATION above)
-      # would face an auth-disabled backend and sign-in could never
-      # work on a PR preview. Mirror the switch onto the preview
-      # deployment, with fresh JWT keys per deploy (preview sessions
-      # reset on every push — fine for an ephemeral deployment) and
-      # SITE_URL. Prod/main is configured once by hand (see
-      # docs/authentication.md) and is untouched here.
-      - name: Configure preview deployment auth
-        if: github.ref != 'refs/heads/main'
-        working-directory: packages/backend
-        env:
-          DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
-          set -euo pipefail
-          bunx convex env set DISPOSABL_AUTHENTICATION "$DISPOSABL_AUTHENTICATION" --preview-name "$CONVEX_PREVIEW_NAME"
-          if [ "$DISPOSABL_AUTHENTICATION" = "true" ]; then
-            openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$RUNNER_TEMP/jwt-private.pem"
-            openssl rsa -pubout -in "$RUNNER_TEMP/jwt-private.pem" -out "$RUNNER_TEMP/jwt-public.pem"
-            bunx convex env set JWT_PRIVATE_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-private.pem"
-            bunx convex env set JWT_PUBLIC_KEY --preview-name "$CONVEX_PREVIEW_NAME" < "$RUNNER_TEMP/jwt-public.pem"
-            site_url=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | python3 -c "import sys,json;print(json.load(sys.stdin)['siteUrl'])")
-            bunx convex env set SITE_URL "$site_url" --preview-name "$CONVEX_PREVIEW_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ "$CONVEX_DEPLOY_KEY" == prod:* ]]
+          else
+            [[ "$CONVEX_DEPLOY_KEY" == preview:* ]]
           fi
+          bun run deploy
 
       - name: Deployment URL
         id: deployment
         working-directory: packages/backend
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets[steps.target.outputs.key] }}
         run: |
           sel=(--prod); [ "$GITHUB_REF" != refs/heads/main ] && sel=(--preview-name "$CONVEX_PREVIEW_NAME")
           out=$(bunx convex run "${sel[@]}" --component staticHosting lib:getUrls '{}')
@@ -121,55 +123,76 @@ jobs:
           echo "Web: $url" >> "$GITHUB_STEP_SUMMARY"
           echo "Convex: $convex_url" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Check OTA channel and native-affecting diff
+      - name: Decide OTA/native/macOS gating from diff and mode
         id: decide
-        working-directory: packages/backend
         env:
-          SITE_URL: ${{ steps.deployment.outputs.site_url }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           BASE_SHA: ${{ github.event.before || github.event.pull_request.base.sha }}
+          MODE: ${{ inputs.mode }}
+          PREVIEW_NATIVE: ${{ vars.DISPOSABL_PREVIEW_NATIVE }}
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/decide-release.sh"
+
+  report:
+    needs: main
+    if: >
+      !cancelled() &&
+      (needs.main.result != 'skipped' ||
+       (github.event.action == 'synchronize' && github.head_ref != 'main' &&
+        github.event.pull_request.head.repo.full_name == github.repository))
+    permissions:
+      id-token: write
+    uses: disposabl-dev/create-disposabl-app/.github/workflows/report-deployment.yml@9492041df9b2cb0ac4456c6f6e06bd42f35700a8
+    with:
+      deployment_result: ${{ needs.main.result }}
+      deployment_url: ${{ needs.main.outputs.site_url }}
+      allow_unlinked: true
+
+  ota:
+    name: Publish production OTA (macOS)
+    needs: [main, ios, android]
+    if: >-
+      !cancelled() && needs.main.result == 'success' &&
+      needs.main.outputs.ota == 'true' &&
+      (needs.main.outputs.native != 'true' ||
+      (needs.ios.result == 'success' && needs.android.result == 'success'))
+    runs-on: blacksmith-6vcpu-macos-27
+    timeout-minutes: 20
+    env:
+      CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+
+      - name: Install One
+        env:
+          ONE_VERSION: '3.2.5'
+          ONE_NO_MODIFY_PATH: '1'
         run: |
-          set -euo pipefail
-          # Channels: main -> prod deployment + rv 1.0 (bump in
-          # one.config.ts on native changes); PR -> its branch preview
-          # deployment + rv pr-<number>. Each PR channel is isolated by
-          # deployment host AND runtimeVersion, so many PRs can preview
-          # simultaneously. A PR's first run builds native once (channel
-          # baked into the binary); later JS-only pushes are OTA-only.
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          native=false; why=""
-          for platform in ios android; do
-            code=$(curl -s --max-time 15 -o /dev/null -w "%{http_code}" "$SITE_URL/ota/$platform/$rv/manifest.json" || true)
-            [ "$code" = 200 ] || { native=true; why="no OTA channel yet for $platform ($code)"; }
-          done
-          if [ -z "$BASE_SHA" ] || [ "$BASE_SHA" = 0000000000000000000000000000000000000000 ] || ! git rev-parse --verify -q "$BASE_SHA" >/dev/null; then
-            native=true; why="no diff base (first run)"
-          else
-            changed=$(git diff --name-only "$BASE_SHA" "$GITHUB_SHA" || true)
-            echo "changed files:"; echo "$changed"
-            if printf '%s\n' "$changed" | grep -Eq 'one\.config\.ts|package\.json|bun\.lock|apps/app/public/|\.(swift|kt)$|\.(macos|ios|android|linux|windows)\.|routes/_desktop\.ts|routes/_commands\.ts|\.github/workflows/deploy\.yml'; then
-              native=true; why="native-affecting files changed"
-            fi
-          fi
-          echo "native rebuild: $native ($why)" >> "$GITHUB_STEP_SUMMARY"
-          echo "native=$native" >> "$GITHUB_OUTPUT"
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Install backend dependencies
+        run: bun install --frozen-lockfile
 
       - name: Publish OTA bundles
         working-directory: apps/app
         env:
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
-          SITE_URL: ${{ steps.deployment.outputs.site_url }}
-          # OTA bundles talk to the same deployment that hosts them:
-          # production on main, the branch preview on PRs.
-          VITE_CONVEX_URL: ${{ steps.deployment.outputs.convex_url }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
+          VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
           printf '%s' "$OTA_SIGNING_KEY_PEM" > /tmp/ota-signing-key.pem
           chmod 600 /tmp/ota-signing-key.pem
-          rv="1.0"; [ "$GITHUB_EVENT_NAME" = pull_request ] && rv="pr-$PR_NUMBER"
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          rv=$(sed -n "s/.*runtimeVersion:[[:space:]]*['\"]\([^'\"]*\)['\"].*/\1/p" one.config.ts | head -n 1)
+          test -n "$rv"
+          echo "OTA runtimeVersion (configured): $rv"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
@@ -177,12 +200,10 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
-          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
-          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata gitCommit=$GITHUB_SHA
+          one updates publish --root . --out /tmp/dist-ota-ios --signing-key /tmp/ota-signing-key.pem --metadata "gitCommit=$GITHUB_SHA"
+          one updates publish --target android --root . --out /tmp/dist-ota-android --signing-key /tmp/ota-signing-key.pem --metadata "gitCommit=$GITHUB_SHA"
           rm -rf /tmp/ota-site
           mkdir -p "/tmp/ota-site/ios/$rv" "/tmp/ota-site/android/$rv"
           cp -R /tmp/dist-ota-ios/. "/tmp/ota-site/ios/$rv/"
@@ -194,17 +215,13 @@ jobs:
         working-directory: packages/backend
         run: bunx @convex-dev/static-hosting upload --component otaHosting --dist /tmp/ota-site
 
-  # After the web deploy above (preview on PRs, production on main),
-  # build the iOS device app (only when decide outputs native=true),
-  # package it as an unsigned IPA, and upload it to AppDrop
-  # (https://appdrop.app): anyone opening the link signs the app with
-  # their own Apple ID on their iPhone (free Apple ID = 7-day expiry).
-  # macOS then builds in this same job on this runner so it reuses the
-  # iOS runtime the iOS build just warmed (see the macOS steps below);
-  # macOS has no OTA, so those steps always run.
   ios:
-    name: Build iOS app and upload to AppDrop, then macOS app
+    name: Build iOS and macOS artifacts
     needs: main
+    if: needs.main.outputs.native == 'true' || needs.main.outputs.macos == 'true'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: blacksmith-6vcpu-macos-27
     timeout-minutes: 30
     env:
@@ -220,24 +237,12 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # One 3.2.3's iOS runtime requires Xcode 27.2+; the Blacksmith
-      # macos-27 image defaults to Xcode 27 and also installs 27.2 (under
-      # a suffixed name on some images), so steps select the newest
-      # Xcode_27*.app. The device build needs no
-      # signing team or provisioning profile (ad-hoc signed; AppDrop
-      # re-signs per installer).
-      # Builds embed the OTA public key (vars.ONE_UPDATES_PUBLIC_KEY) and a
-      # Channel: PR builds use the branch preview OTA URL + runtimeVersion pr-<num>;
-      # main builds keep the committed prod URL + 1.0.
-      # rewritten into one.config.ts for this build only. bun install first
-      # so react resolves from the project (module-contract generation
-      # rejects the bun-cache copy).
       - name: Build iOS app
         if: needs.main.outputs.native == 'true'
         working-directory: apps/app
@@ -245,9 +250,8 @@ jobs:
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           python3 - <<'PY'
@@ -255,113 +259,60 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           one build --target ios --outdir ./build-ios
 
-      - name: Package IPA and upload to AppDrop
+      - name: Upload IPA to Backblaze
         if: needs.main.outputs.native == 'true'
         working-directory: apps/app
         env:
-          APPDROP_MANAGE_KEY_IOS: ${{ secrets.APPDROP_MANAGE_KEY_IOS }}
-          APPDROP_LINK_IOS: ${{ vars.APPDROP_LINK_IOS }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
         run: |
           set -euo pipefail
           mkdir -p Payload
           cp -R build-ios/ios/*.app Payload/
           zip -qr app.ipa Payload
-          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "${APPDROP_MANAGE_KEY_IOS:-}" ] && [ -n "${APPDROP_LINK_IOS:-}" ]; then
-            out=$(bunx appdrop app.ipa --update "$APPDROP_LINK_IOS" --key "$APPDROP_MANAGE_KEY_IOS" --force)
-          else
-            out=$(bunx appdrop app.ipa)
-          fi
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### iOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          bun ../../.github/scripts/upload-build.ts app.ipa Disposabl.ipa "$SITE_URL"
 
-      # macOS has no OTA, so it always needs a fresh native build (the
-      # steps below are unconditional, unlike the iOS steps above). It
-      # runs in this job after the iOS AppDrop upload so it reuses the
-      # iOS device runtime the iOS build just warmed on this runner;
-      # when decide skipped the iOS build (JS-only push), warm it here.
-      # It waits for the main job (via this job's needs) so the build
-      # embeds the right deployment's Convex URL (production on main,
-      # branch preview otherwise).
       - name: Warm iOS runtime for macOS build
-        if: needs.main.outputs.native != 'true'
+        if: needs.main.outputs.macos == 'true' && needs.main.outputs.native != 'true'
         working-directory: apps/app
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
           bun install --frozen-lockfile
           one build --target ios --outdir /tmp/build-ios-warm
 
-      # Workaround for a One 3.2.3 bug: with an icon/splash configured, the
-      # macOS builder recompiles ios-app-image.swift from the native-compiler
-      # package, but that file isn't shipped in any build support. The iOS
-      # runtime ships the same tool prebuilt (2-prepare-image), so patch the
-      # builder chunk to copy that binary instead of compiling. Remove once
-      # upstream fixes the macOS path.
-      - name: Patch native-compiler image tool for macOS build
-        working-directory: apps/app
-        run: |
-          python3 - <<'PY'
-          import glob, pathlib
-          old1 = 'function Zt(e){let t=ee("packages/one-v3/src/build/ios/ios-app-image.swift");return C("xcrun",["--sdk","macosx","swiftc","-O",t,"-o",e],{stdio:"inherit"}),e}'
-          new1 = 'function Zt(e){let t=ee("../runtime-iphoneos-arm64/2-prepare-image");return C("cp",[t,e],{stdio:"inherit"}),C("chmod",["+x",e],{stdio:"inherit"}),e}'
-          old2 = 'k=l??ee("packages/one-v3/src/build/ios/ios-app-image.swift")'
-          new2 = 'k=l??ee("../runtime-iphoneos-arm64/2-prepare-image")'
-          hits = 0
-          for f in glob.glob(str(pathlib.Path.home() / ".one/native/installed/*/node_modules/@one/native-compiler/dist/chunk-*.js")):
-            s = pathlib.Path(f).read_text()
-            if old1 in s:
-              pathlib.Path(f).write_text(s.replace(old1, new1).replace(old2, new2))
-              hits += 1
-          assert hits == 1, f"expected 1 chunk to patch, found {hits}"
-          PY
-
       - name: Build macOS app
+        if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         env:
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_27*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(printf '%s\n' /Applications/Xcode_27*.app | sort -V | tail -1)"
           xcodebuild -version
-          # The macOS builder re-checks the iOS build's bundle-cache sources
-          # and aborts reading hundreds of members that don't exist in its
-          # type environment. Drop the iOS bundle-cache so macOS generates
-          # its own; the iOS .app was already packaged and uploaded above.
           rm -rf build-ios/ios/bundle-cache
           one build --target macos --outdir ./build-macos
 
-      - name: Upload macOS app to AppDrop
+      - name: Upload macOS zip to Backblaze
+        if: needs.main.outputs.macos == 'true'
         working-directory: apps/app
         env:
-          APPDROP_MANAGE_KEY_MACOS: ${{ secrets.APPDROP_MANAGE_KEY_MACOS }}
-          APPDROP_LINK_MACOS: ${{ vars.APPDROP_LINK_MACOS }}
+          SITE_URL: ${{ needs.main.outputs.site_url }}
         run: |
           set -euo pipefail
-          if [ -n "${APPDROP_MANAGE_KEY_MACOS:-}" ] && [ -n "${APPDROP_LINK_MACOS:-}" ]; then
-            out=$(bunx appdrop build-macos/macos/*.app --update "$APPDROP_LINK_MACOS" --key "$APPDROP_MANAGE_KEY_MACOS" --force)
-          else
-            out=$(bunx appdrop build-macos/macos/*.app)
-          fi
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### macOS install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+          ditto -c -k --keepParent build-macos/macos/*.app macos.zip
+          bun ../../.github/scripts/upload-build.ts macos.zip Disposabl-macOS.zip "$SITE_URL"
 
-  # After the web deploy above (preview on PRs, production on main),
-  # build the Android app and upload the APK to AppDrop (debug-signed by One when no
-  # signing key is given; Android recipients download it directly).
   android:
-    name: Build Android app and upload to AppDrop
+    name: Build Android artifact
     needs: main
     if: needs.main.outputs.native == 'true'
+    permissions:
+      contents: read
+      id-token: write
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
@@ -375,18 +326,12 @@ jobs:
 
       - name: Install One
         env:
-          ONE_VERSION: '3.2.3'
+          ONE_VERSION: '3.2.5'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # The ubuntu runner's Android SDK (ANDROID_HOME, build-tools 37.0.0,
-      # android-37.0, NDK) plus JDK 17 satisfy One's Android prerequisites,
-      # except its preinstalled cmdline-tools 12.0 lacks
-      # lib/build-system/manifest-merger/tools.manifest-merger.jar, which One
-      # looks for in cmdline-tools/*/lib. Install cmdline-tools 22.0 (which
-      # has it) alongside. ANDROID_HOME must be writable + licenses accepted.
       - name: Set up Android SDK
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
@@ -396,23 +341,16 @@ jobs:
           "$sdk" --sdk_root="$ANDROID_HOME" "cmdline-tools;22.0"
           ls "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar"
 
-      # Release build (signed APK + AAB). Uses the stable upload keystore
-      # from secrets when set (enables Play uploads and in-place updates);
-      # otherwise generates an ephemeral per-run keystore (starter-kit
-      # fallback — each build must be installed fresh). Builds embed the
-      # OTA public key and the PR channel (preview OTA URL + preview
-      # runtimeVersion rewritten into one.config.ts for this build only).
       - name: Build Android app (release)
         working-directory: apps/app
         env:
           ONE_UPDATES_PUBLIC_KEY: ${{ vars.ONE_UPDATES_PUBLIC_KEY }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          ANDROID_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEY_ALIAS || '' }}
           SITE_URL: ${{ needs.main.outputs.site_url }}
           VITE_CONVEX_URL: ${{ needs.main.outputs.convex_url }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           export JAVA_HOME="${JAVA_HOME_17_X64:-$JAVA_HOME}"
           export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/build-tools/37.0.0:$PATH"
@@ -422,8 +360,6 @@ jobs:
           p = pathlib.Path("one.config.ts")
           s = p.read_text()
           s = s.replace("https://patient-giraffe-483.convex.site", os.environ["SITE_URL"])
-          if os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-            s = s.replace("runtimeVersion: '1.0'", f"runtimeVersion: 'pr-{os.environ['PR_NUMBER']}'")
           p.write_text(s)
           PY
           if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
@@ -437,12 +373,8 @@ jobs:
           one build --target android --outdir ./build-android --signing-key ./release.jks --version 1.0.0 --build-number ${{ github.run_number }}
           ls -lh build-android/android/
 
-      - name: Upload APK to AppDrop
+      - name: Upload APK to Backblaze
         working-directory: apps/app
-        run: |
-          set -euo pipefail
-          out=$(bunx appdrop build-android/android/app.apk)
-          echo "$out"
-          url=$(printf '%s' "$out" | grep -oE 'https://appdrop\.app/d/[A-Za-z0-9]+' | head -1)
-          test -n "$url"
-          printf '### Android install (AppDrop)\n%s\n' "$url" >> "$GITHUB_STEP_SUMMARY"
+        env:
+          SITE_URL: ${{ needs.main.outputs.site_url }}
+        run: bun ../../.github/scripts/upload-build.ts build-android/android/app.apk Disposabl.apk "$SITE_URL"

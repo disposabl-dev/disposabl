@@ -10,7 +10,7 @@
  *
  * Ported verbatim from sandboxer (vivek-yast/sandboxer src/lib/attachments.ts).
  * Pure module with no JSX/DOM imports, so tests can import it directly
- * (see the test-bundler note in docs/chat-frontend.md).
+ *.
  */
 export const SUPPORTED_ATTACHMENT_TYPES = [
   'image/*',

@@ -1,0 +1,25 @@
+{
+  "name": "@disposabl/sdk",
+  "version": "4.0.0",
+  "description": "Typed client for the Disposabl API",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": ["dist"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/disposabl-dev/disposabl.git",
+    "directory": "packages/sdk"
+  },
+  "publishConfig": { "access": "public" },
+  "scripts": {
+    "build": "tsc",
+    "prepack": "npm run build",
+    "test": "npm run build && node --test"
+  },
+  "devDependencies": { "typescript": "npm:@typescript/typescript6@^6.0.2" }
+}

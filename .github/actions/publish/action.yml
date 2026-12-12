@@ -1,0 +1,28 @@
+name: Publish a Disposabl package
+description: Test the release and publish from a GitHub-hosted runner using npm OIDC.
+inputs:
+  package:
+    description: Workspace directory under packages
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version: '24'
+        registry-url: https://registry.npmjs.org
+        package-manager-cache: false
+    - uses: oven-sh/setup-bun@v2.2.0
+      with:
+        bun-version: '1.4.5'
+    - shell: bash
+      run: |
+        bun install --frozen-lockfile
+        bun run test
+    - if: inputs.package == 'cli'
+      shell: bash
+      working-directory: packages/cli
+      run: npm view "@disposabl/sdk@$(node -p 'require("./package.json").dependencies["@disposabl/sdk"]')" version
+    - shell: bash
+      working-directory: packages/${{ inputs.package }}
+      run: npm publish --provenance --access public

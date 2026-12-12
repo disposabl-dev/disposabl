@@ -1,0 +1,10 @@
+{
+  "name": "disposabl",
+  "private": true,
+  "workspaces": ["packages/*"],
+  "scripts": {
+    "dev": "bun run --cwd packages/backend dev",
+    "postinstall": "patch-package --patch-dir packages/backend/patches",
+    "test": "bun test packages/backend/tests && bun run --cwd packages/sdk test && bun run --cwd packages/cli test"
+  }
+}

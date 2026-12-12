@@ -1,0 +1,17 @@
+name: Publish cli
+on: workflow_dispatch
+concurrency: publish-cli
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    if: github.repository_id == '1489697568' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/publish
+        with:
+          package: cli
