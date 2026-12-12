@@ -1,5 +1,9 @@
+import { One } from 'one'
 import { useState } from 'react'
-import { useSignInWithUsernamePassword, useSignUpWithUsernamePassword } from '@convex-dev/auth/methods/username-password/react'
+import {
+  useSignInWithUsernamePassword,
+  useSignUpWithUsernamePassword,
+} from '@convex-dev/auth/methods/username-password/react'
 import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/username-password'
 import { signInWithUsernamePasswordRef, signUpWithUsernamePasswordRef } from '../lib/auth'
 
@@ -13,7 +17,7 @@ const hintStyle = {
   margin: '0 0 20px',
   fontSize: 15,
   lineHeight: '20px',
-  color: 'light-dark(#444, #d4d4d8)',
+  color: 'var(--muted)',
 } satisfies One.CSSProperties
 
 const labelStyle = {
@@ -31,12 +35,12 @@ const inputStyle = {
   minHeight: 48,
   padding: '10px 14px',
   borderRadius: 12,
-  border: '1px solid light-dark(#d4d4d8, #48484a)',
+  border: '1px solid var(--line)',
   fontFamily: 'inherit',
   fontSize: 17,
   lineHeight: '24px',
-  color: 'light-dark(#000, #fff)',
-  backgroundColor: 'light-dark(#fff, #2c2c2e)',
+  color: 'var(--ink)',
+  backgroundColor: 'var(--paper)',
 } satisfies One.CSSProperties
 
 const buttonStyle = {
@@ -57,8 +61,8 @@ const primaryButtonStyle = {
   ...buttonStyle,
   marginTop: 24,
   width: '100%',
-  color: '#fff',
-  backgroundColor: '#111111',
+  color: 'var(--on-action)',
+  backgroundColor: 'var(--action)',
 } satisfies One.CSSProperties
 
 const linkButtonStyle = {
@@ -91,7 +95,7 @@ type FlowFailure = {
 }
 
 function errorMessage(failure: FlowFailure): string {
-  const { error, minimumLength, maximumLength, retryAfterMs, cause } = failure.userError
+  const { error, minimumLength, maximumLength, retryAfterMs } = failure.userError
   switch (error) {
     case 'INVALID_CREDENTIALS':
     case 'USER_NOT_FOUND':
@@ -118,12 +122,6 @@ function errorMessage(failure: FlowFailure): string {
       const seconds = Math.max(1, Math.ceil((retryAfterMs ?? 1000) / 1000))
       return `Too many attempts. Try again in ${seconds}s.`
     }
-    case 'OTHER_ERROR':
-      // The backend throws this while DISPOSABL_AUTHENTICATION is off on the
-      // deployment (packages/backend/convex/authSettings.ts).
-      return cause instanceof Error && cause.message.includes('not enabled')
-        ? 'Authentication is not enabled on this deployment.'
-        : 'Something went wrong. Check your connection and try again.'
     default:
       return 'Something went wrong. Please try again.'
   }
@@ -170,7 +168,7 @@ export default function AuthScreen() {
       <h1 style={titleStyle}>{mode === 'signIn' ? 'Sign in' : 'Create account'}</h1>
       <p style={hintStyle}>
         {mode === 'signIn'
-          ? 'Sign in with your Disposabl username and password.'
+          ? 'Continue building your apps and games.'
           : `Choose a username and a password of at least ${DEFAULT_MIN_PASSWORD_LENGTH} characters.`}
       </p>
       <form
@@ -215,10 +213,10 @@ export default function AuthScreen() {
           </div>
         ) : null}
         <button
-          type="button"
+          type={One.platform === 'web' ? 'submit' : 'button'}
+          onClick={One.platform === 'web' ? undefined : () => void submit()}
           style={primaryButtonStyle}
           disabled={pending}
-          onClick={() => void submit()}
         >
           {pending ? 'Please wait…' : mode === 'signIn' ? 'Sign in' : 'Create account'}
         </button>

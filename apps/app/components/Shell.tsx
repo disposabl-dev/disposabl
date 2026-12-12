@@ -1,66 +1,23 @@
 import './Shell.css'
-import { useEffect, useState } from 'react'
+import { Component, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, useKeyboardValues } from 'one'
-import { ConvexReactClient, ConvexProvider, useConvexAuth, useQuery } from 'convex/react'
-import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
-import { useAppUpdates } from '../hooks/useAppUpdates'
-import { authenticationEnabled, convexAuthApi, viewerRef } from '../lib/auth'
+import { Link, usePathname, useKeyboardValues } from 'one'
+import { ConvexReactClient, useConvexAuth } from 'convex/react'
+import { ConvexAuthProvider } from '@convex-dev/auth/react'
+import { AppFrame } from './Navigation'
+import { convexUrl } from '../hooks/useProjects'
+import { examples } from '../lib/examples'
+import { convexAuthApi } from '../lib/auth'
 import { tokenStorage } from '../lib/authStorage'
 import AuthScreen from './AuthScreen'
-import { ThreadSheet } from './ThreadSheet'
+import { Mark } from './Icon'
 
-// Sandboxer tokens (vivek-yast/sandboxer src/index.css): white canvas in
-// light, forced black in dark — same look Home had, now as the app frame
-// the chat screen fills.
 const pageStyle = {
-  colorScheme: 'light dark',
-  color: 'light-dark(oklch(0.145 0 0), oklch(0.985 0 0))',
-  backgroundColor: 'light-dark(oklch(1 0 0), oklch(0 0 0))',
-  boxSizing: 'border-box',
+  color: 'var(--ink)',
+  backgroundColor: 'var(--paper)',
   fontFamily: 'system-ui',
-  minHeight: '100vh',
   display: 'flex',
   flexDirection: 'column',
-} satisfies One.CSSProperties
-
-const headerStyle = {
-  display: 'flex',
-  alignItems: 'center',
-  gap: 8,
-  height: 48,
-  flexShrink: 0,
-  borderBottom: '1px solid light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%))',
-  paddingLeft: 12,
-  paddingRight: 12,
-  paddingTop: 'env(safe-area-inset-top, 0px)',
-} satisfies One.CSSProperties
-
-const titleLinkStyle = {
-  fontSize: 14,
-  fontWeight: 600,
-  lineHeight: '20px',
-  color: 'inherit',
-  textDecoration: 'none',
-} satisfies One.CSSProperties
-
-const headerButtonStyle = {
-  border: 0,
-  borderRadius: 8,
-  minHeight: 36,
-  padding: '6px 12px',
-  fontFamily: 'inherit',
-  fontSize: 14,
-  fontWeight: 600,
-  lineHeight: '20px',
-  color: 'light-dark(oklch(0.145 0 0), oklch(0.985 0 0))',
-  backgroundColor: 'light-dark(oklch(0.97 0 0), oklch(0.269 0 0))',
-} satisfies One.CSSProperties
-
-const usernameStyle = {
-  fontSize: 14,
-  fontWeight: 600,
-  lineHeight: '20px',
 } satisfies One.CSSProperties
 
 const toastStyle = {
@@ -69,8 +26,8 @@ const toastStyle = {
   fontSize: 17,
   fontWeight: 600,
   lineHeight: '24px',
-  color: 'light-dark(#14532d, #bbf7d0)',
-  backgroundColor: 'light-dark(rgba(22, 163, 74, 0.12), rgba(74, 222, 128, 0.18))',
+  color: 'var(--muted)',
+  backgroundColor: 'transparent',
 } satisfies One.CSSProperties
 
 const errorToastStyle = {
@@ -92,90 +49,34 @@ const centeredStyle = {
   boxSizing: 'border-box',
 } satisfies One.CSSProperties
 
-// CI injects VITE_CONVEX_URL per deployment (production on main, branch
-// preview otherwise); locally .env.example points at the dev deployment.
-const convexUrl = process.env.VITE_CONVEX_URL || 'https://patient-giraffe-483.convex.cloud'
-
-function UpdateButton() {
-  const { available, updating, applyUpdate } = useAppUpdates()
-  if (!available) return null
-  return (
-    <button
-      type="button"
-      style={headerButtonStyle}
-      disabled={updating}
-      onClick={() => void applyUpdate()}
-    >
-      {updating ? 'Updating…' : 'Update available'}
-    </button>
-  )
-}
-
-/** Username + sign-out controls for the header (auth-enabled shell only). */
-function SignedInControls() {
-  const viewer = useQuery(viewerRef, {})
-  const { signOut } = useAuthActions()
-  const [signingOut, setSigningOut] = useState(false)
-
-  return (
-    <>
-      <span style={usernameStyle}>{viewer ? viewer.name : 'Signed in'}</span>
-      <button
-        type="button"
-        style={headerButtonStyle}
-        disabled={signingOut}
-        onClick={() => {
-          setSigningOut(true)
-          void signOut().catch(() => setSigningOut(false))
-        }}
-      >
-        {signingOut ? 'Signing out…' : 'Sign out'}
-      </button>
-    </>
-  )
-}
-
-function AppFrame({
-  children,
-  signedInControls,
-}: {
-  children: ReactNode
-  signedInControls: boolean
-}) {
-  return (
-    <>
-      <header style={headerStyle}>
-        <ThreadSheet />
-        <Link href="/" style={titleLinkStyle}>
-          Disposabl
-        </Link>
-        <span style={{ flex: 1 }} />
-        <UpdateButton />
-        {signedInControls ? <SignedInControls /> : null}
-      </header>
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          flex: 1,
-          minHeight: 0,
-          width: '100%',
-        }}
-      >
-        {children}
+class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() {
+    return { failed: true }
+  }
+  render() {
+    if (!this.state.failed) return this.props.children
+    return (
+      <div className="page stack" role="alert">
+        <h2>We couldn’t open this page</h2>
+        <p className="muted">Check your connection or choose another app.</p>
+        <div className="cluster">
+          <button className="secondary" onClick={() => this.setState({ failed: false })}>
+            Try again
+          </button>
+          <Link className="quiet" href="/">
+            Go home
+          </Link>
+        </div>
       </div>
-    </>
-  )
+    )
+  }
 }
 
-/**
- * Gate for the signed-in app. While the stored session is being restored
- * (refresh-token exchange) this shows a holding state instead of flashing
- * either the sign-in screen or protected content; signed-out users get the
- * sign-in screen and never see the app children.
- */
 function AuthGate({ children }: { children: ReactNode }) {
+  const path = usePathname()
   const { isLoading, isAuthenticated } = useConvexAuth()
+  if (path === '/' || examples.some((item) => path === '/apps/' + item.id)) return <>{children}</>
   if (isLoading) {
     return (
       <div style={centeredStyle}>
@@ -188,22 +89,21 @@ function AuthGate({ children }: { children: ReactNode }) {
   if (!isAuthenticated) {
     return (
       <div style={centeredStyle}>
-        <AuthScreen />
+        <div className="auth stack">
+          <Link className="brand" href="/">
+            <Mark size={34} />
+            Disposabl
+          </Link>
+          <AuthScreen />
+        </div>
       </div>
     )
   }
   return <>{children}</>
 }
 
-/**
- * App shell shared by every route (see routes/_layout.tsx +
- * routes/_layout.web.tsx): creates the Convex client once, mounts the
- * optional-auth gate when the deployment has opted in, and frames the
- * routed screen under a slim header. This is what sandboxer's App.tsx
- * does with its web-only SidebarProvider shell; the thread list rides
- * along as a one/ui Sheet (see ThreadSheet).
- */
 export default function Shell({ children }: { children: ReactNode }) {
+  const path = usePathname()
   const [client, setClient] = useState<ConvexReactClient>()
   const [error, setError] = useState('')
   // Keyboard avoidance: pad the root frame by the on-screen keyboard's
@@ -227,7 +127,7 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   if (error) {
     return (
-      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
+      <main className="shell" style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
         <div style={centeredStyle}>
           <div role="status" aria-live="polite" style={errorToastStyle}>
             Convex unavailable: {error}
@@ -238,7 +138,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   }
   if (!client) {
     return (
-      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
+      <main className="shell" style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
         <div style={centeredStyle}>
           <div role="status" aria-live="polite" style={toastStyle}>
             Loading…
@@ -247,27 +147,19 @@ export default function Shell({ children }: { children: ReactNode }) {
       </main>
     )
   }
-  if (!authenticationEnabled) {
-    // Default mode: no auth provider, no sign-in screen.
-    return (
-      <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
-        <ConvexProvider client={client}>
-          <AppFrame signedInControls={false}>{children}</AppFrame>
-        </ConvexProvider>
-      </main>
-    )
-  }
   return (
-    <main style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
+    <main className="shell" style={pageStyle} motion={{ paddingBottom: keyboardHeight }}>
       <ConvexAuthProvider
         client={client}
         api={convexAuthApi}
         storage={tokenStorage}
         ambientSignIns={[]}
       >
-        <AuthGate>
-          <AppFrame signedInControls>{children}</AppFrame>
-        </AuthGate>
+        <PageBoundary key={path}>
+          <AuthGate>
+            <AppFrame>{children}</AppFrame>
+          </AuthGate>
+        </PageBoundary>
       </ConvexAuthProvider>
     </main>
   )

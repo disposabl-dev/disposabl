@@ -71,3 +71,11 @@ export function isSupportedAttachment(
 /** Attachment limits — mirror the backend (convex/files.ts, convex/threads). */
 export const MAX_ATTACHMENTS = 10
 export const MAX_ATTACHMENT_SIZE_BYTES = 20 * 1024 * 1024
+
+export type PendingAttachment = {
+  id: string
+  filename: string
+  mediaType?: string
+  uri: string
+  size?: number
+}

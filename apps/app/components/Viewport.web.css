@@ -1,0 +1,18 @@
+html, body { overscroll-behavior: none; }
+button, a { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+textarea { resize: none; }
+main.shell { height: 100dvh; }
+button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid #43816c; outline-offset: 3px; }
+.composer:focus-within { border-color: var(--muted); }
+.composer textarea:focus { outline: none; }
+@media (hover: hover) {
+  .example:hover .art { box-shadow: 0 5px 14px #10211626; }
+  .example:hover .example-label { color: var(--ink); }
+  .nav-item:hover, .item:hover, .quiet:hover, .secondary:hover { background: var(--soft); }
+  .primary:hover { opacity: .86; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .example .art, button, a { transition: background-color .15s, box-shadow .18s, opacity .15s; }
+}
+.intro h1 { text-wrap: balance; }
+.composer textarea::placeholder { color: var(--muted); }

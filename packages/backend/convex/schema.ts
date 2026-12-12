@@ -30,8 +30,21 @@ export const reportOrder = v.object({
   issuedAt: v.number(),
 });
 
+export const storeStage = v.union(
+  v.literal("setup"), v.literal("ready"), v.literal("processing"), v.literal("testing"),
+  v.literal("review"), v.literal("changes"), v.literal("live"),
+);
+
 export default defineSchema({
   users: defineTable({}),
+  // The Agent component owns the thread. Only app conversations have a link.
+  appChats: defineTable({
+    appId: v.id("apps"),
+    threadId: v.string(),
+  })
+    .index("by_appId", ["appId"])
+    .index("by_threadId", ["threadId"]),
+
   // One transient row per busy agent. Messages and history stay in the Agent component.
   agentRuns: defineTable({
     agentId: v.string(),
@@ -65,6 +78,7 @@ export default defineSchema({
     name: v.string(),
     platforms: v.optional(v.array(v.string())),
     features: v.optional(v.array(v.string())),
+    manualStoreStatus: v.optional(v.object({ ios: v.optional(storeStage), android: v.optional(storeStage) })),
     githubOwner: v.optional(v.string()),
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
