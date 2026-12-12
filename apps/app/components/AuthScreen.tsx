@@ -37,6 +37,7 @@ export function SignInProvider({ children }: { children: ReactNode }) {
       }}
     >
       {children}
+      {open && One.platform === 'macos' && <div aria-hidden="true" className="mac-dimmer" />}
       <Dialog.Root
         presentation="adaptive"
         open={open}
@@ -140,7 +141,7 @@ export default function AuthScreen({ sending, close }: { sending?: boolean; clos
 
   const title = mode === 'signIn' ? 'Continue to Disposabl' : 'Create an account'
   return (
-    <section className="login" aria-label={title}>
+    <section className={One.platform === 'macos' ? 'login mac-login' : 'login'} aria-label={title}>
       {close ? (
         <button
           type="button"

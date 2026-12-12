@@ -421,3 +421,5 @@ body, h1, h2, h3, p { margin: 0; }
 .macos .conversation { flex: none; height: 100%; }
 .macos .auth { max-height: none; overflow-y: visible; }
 .macos .scroll { overflow-y: visible; flex: none; min-height: 100%; }
+.mac-dimmer { position: absolute; inset: 0; background-color: rgba(5, 12, 21, .48); pointer-events: none; }
+.mac-login { background-color: var(--surface); border-radius: 20px; border: 1px solid var(--line); box-shadow: 0 14px 42px var(--shadow); }
