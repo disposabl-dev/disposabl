@@ -9,6 +9,7 @@
  */
 
 import type * as agents from "../agents.js";
+import type * as agents_internal from "../agents/internal.js";
 import type * as ai from "../ai.js";
 import type * as apps from "../apps.js";
 import type * as apps_actions_convexProject from "../apps/actions/convexProject.js";
@@ -46,6 +47,7 @@ import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
   agents: typeof agents;
+  "agents/internal": typeof agents_internal;
   ai: typeof ai;
   apps: typeof apps;
   "apps/actions/convexProject": typeof apps_actions_convexProject;

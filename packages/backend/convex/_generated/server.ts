@@ -49,7 +49,6 @@ type Env = {
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;
   readonly R2_SECRET_ACCESS_KEY: string | undefined;
-  readonly TITLE_MODEL_ID: string | undefined;
 };
 
 /**

@@ -28,7 +28,7 @@ export async function request<T>(
       ...(provider === "GitHub" ? {
         Accept: "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
-        "User-Agent": "disposabl-one",
+        "User-Agent": "disposabl",
       } : {}),
     },
     body: body === undefined ? undefined : JSON.stringify(body),

@@ -12,24 +12,10 @@ import workflow from "@convex-dev/workflow/convex.config.js";
 import aiBudget from "@convex-dev/ai-budget/convex.config";
 import boat from "@boatdev/convex/convex.config.js";
 
-// The web app owns `/` on the Convex site URL (`https://<deployment>.convex.site`).
-// A second static-hosting instance at `/ota/` serves published One OTA update
-// bundles (`/ota/<platform>/<runtimeVersion>/manifest.json` + assets),
-// independently of web deploys. No custom schema or HTTP handlers needed:
-// each component instance keeps its own file manifest in its own storage.
-//
-// Chat backend (moved from sandboxer): agent threads/streaming, auth,
-// workflows, AI spend metering, and Boat sandboxes. Model overrides are
-// typed env vars (see convex/agents.ts):
-// `npx convex env set EMBER_MODEL_ID <gateway-slug>`.
-// Boat credential (required by the @boatdev/convex component binding
-// below — deploys fail without it; set it before merging):
-// `npx convex env set BOAT_API_KEY ...`
 const app = defineApp({
   httpPrefix: "/api",
   env: {
     EMBER_MODEL_ID: v.optional(v.string()),
-    TITLE_MODEL_ID: v.optional(v.string()),
     BOAT_API_KEY: v.string(),
     DISPOSABL_GITHUB_APP_ID: v.optional(v.string()),
     DISPOSABL_GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),

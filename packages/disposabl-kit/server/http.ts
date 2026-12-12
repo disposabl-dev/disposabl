@@ -37,7 +37,7 @@ const enabled = (op: Operation, platform: "api" | "mcp") =>
   platforms[platform] && (op.platforms === true || op.platforms?.[platform] === true);
 
 const mcp = new McpServer(components.mcp, {
-  name: "disposabl-one",
+  name: "disposabl",
   version: "0.1.0",
   path: "/api/mcp",
   consentUrl: "/",

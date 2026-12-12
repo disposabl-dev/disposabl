@@ -1,9 +1,11 @@
-import * as module0 from "./convex/apps/internal";
-import * as module1 from "./convex/deployments/internal";
-import * as module2 from "./convex/previews/internal";
+import * as module0 from "./convex/agents/internal";
+import * as module1 from "./convex/apps/internal";
+import * as module2 from "./convex/deployments/internal";
+import * as module3 from "./convex/previews/internal";
 
 export default {
-  "apps/internal": module0,
-  "deployments/internal": module1,
-  "previews/internal": module2,
+  "agents/internal": module0,
+  "apps/internal": module1,
+  "deployments/internal": module2,
+  "previews/internal": module3,
 };
