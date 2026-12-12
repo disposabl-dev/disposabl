@@ -1,0 +1,29 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "tasks": {
+    "dev": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["CONVEX_*", "VITE_*", "ONE_*"]
+    },
+    "check": {},
+    "lint": { "cache": false },
+    "format": { "cache": false },
+    "format:check": { "cache": false },
+    "//#format:root": { "cache": false },
+    "//#format:check:root": { "cache": false },
+    "typecheck": { "cache": false },
+    "test": { "dependsOn": ["^test"], "cache": false },
+    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },
+    "//#dev:app": {
+      "cache": false,
+      "persistent": true,
+      "passThroughEnv": ["ONE_*", "VITE_*"]
+    },
+    "//#check:app": { "cache": false },
+    "//#build:app": {
+      "cache": false,
+      "passThroughEnv": ["ONE_*", "VITE_*"]
+    }
+  }
+}

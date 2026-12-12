@@ -9,17 +9,26 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist"],
+  "files": [
+    "dist"
+  ],
   "repository": {
     "type": "git",
     "url": "git+https://github.com/disposabl-dev/disposabl.git",
     "directory": "packages/sdk"
   },
-  "publishConfig": { "access": "public" },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "build": "tsc",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "typecheck": "tsc --noEmit",
     "prepack": "npm run build",
     "test": "npm run build && node --test"
   },
-  "devDependencies": { "typescript": "npm:@typescript/typescript6@^6.0.2" }
+  "devDependencies": {
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
+  }
 }

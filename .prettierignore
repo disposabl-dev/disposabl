@@ -1,0 +1,5 @@
+apps/app/.one/
+apps/app/build-*/
+apps/app/generated/
+apps/app/Payload/
+apps/app/routes/routes.d.ts
