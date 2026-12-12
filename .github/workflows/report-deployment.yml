@@ -21,8 +21,9 @@ jobs:
     name: Report web deployment
     timeout-minutes: 5
     if: >
-      github.event_name == 'pull_request' ||
-      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+       startsWith(github.ref, 'refs/heads/') && !github.event.deleted)
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -33,7 +34,6 @@ jobs:
           RECEIVER_URL: ${{ inputs.receiver_url }}
           DEPLOYMENT_URL: ${{ inputs.deployment_url }}
           ALLOW_UNLINKED: ${{ inputs.allow_unlinked }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
 
@@ -42,12 +42,7 @@ jobs:
             exit 1
           fi
 
-          report=$(jq -nc --arg sha "$GITHUB_SHA" --arg url "$DEPLOYMENT_URL" \
-            --arg pr "$PR_NUMBER" '
-            {environment: "production", platform: "web", commitSha: $sha, status: "success", url: $url}
-            | if $pr == "" then . else
-                . + {environment: "preview", prNumber: ($pr | tonumber), previewSlug: ("pr-" + $pr)}
-              end')
+          report=$(jq -nc --arg url "$DEPLOYMENT_URL" '{platform: "web", status: "success", url: $url}')
 
           token=$(curl --fail --silent --show-error --max-time 20 --get \
             --data-urlencode "audience=$RECEIVER_URL" \
@@ -63,7 +58,7 @@ jobs:
             --data "$report" "$RECEIVER_URL/api/github/deployment-report")
 
           if [[ "$status" == 200 ]]; then
-            echo "Disposabl accepted the deployment report."
+            jq -er '"Deployment: " + .deploymentId + (if .previewId then "\nPreview: " + .previewId else "" end)' "$response" | tee -a "$GITHUB_STEP_SUMMARY"
           elif [[ "$status" == 404 ]] &&
             jq -e '.error == "No app registered for this GitHub repository"' "$response" >/dev/null; then
             if [[ "$ALLOW_UNLINKED" == true ]]; then
