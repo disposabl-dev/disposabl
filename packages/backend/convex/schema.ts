@@ -52,6 +52,8 @@ export default defineSchema({
     userId: v.id("users"),
     slug: v.string(),
     name: v.string(),
+    platforms: v.optional(v.array(v.string())),
+    features: v.optional(v.array(v.string())),
     githubOwner: v.optional(v.string()),
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
@@ -66,19 +68,22 @@ export default defineSchema({
       providersStarted: v.optional(v.boolean()),
     })),
   })
+    .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"]),
 
   previews: defineTable({
     appId: v.id("apps"),
     previewSlug: v.string(),
-    prNumber: v.number(),
+    prNumber: v.optional(v.number()),
     status: v.union(
       v.literal("pending"),
       v.literal("published"),
       v.literal("archived"),
     ),
-  }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
+  })
+    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
+    .index("by_appId_and_prNumber", ["appId", "prNumber"]),
 
   deployments: defineTable({
     appId: v.id("apps"),

@@ -2,8 +2,9 @@ name: Deploy app
 
 on:
   pull_request:
+    types: [opened, reopened]
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
     inputs:
       mode:
@@ -28,11 +29,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: deploy-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: false
 
 jobs:
   main:
+    if: >
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (startsWith(github.ref, 'refs/heads/') && !github.event.deleted)
     name: Check + deploy web (Linux)
     runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
@@ -43,7 +47,6 @@ jobs:
       ota: ${{ steps.decide.outputs.ota }}
       macos: ${{ steps.decide.outputs.macos }}
     env:
-      CONVEX_DEPLOY_KEY: ${{ github.ref == 'refs/heads/main' && secrets.CONVEX_DEPLOY_KEY || secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
       CONVEX_PREVIEW_NAME: ${{ github.head_ref || github.ref_name }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -64,10 +67,10 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Check backend
-        working-directory: packages/backend
         run: |
           bun install --frozen-lockfile
-          bun run lint
+          bun run --cwd packages/backend lint
+          bun test packages/backend/tests/deployments.test.ts
 
       - name: Check One app
         working-directory: apps/app
@@ -75,15 +78,32 @@ jobs:
           bun install --frozen-lockfile
           one check
 
+      - id: target
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            echo "key=CONVEX_DEPLOY_KEY" >> "$GITHUB_OUTPUT"
+          else
+            echo "key=CONVEX_DEPLOY_KEY_PREVIEW" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Deploy
         working-directory: packages/backend
         env:
+          CONVEX_DEPLOY_KEY: ${{ secrets[steps.target.outputs.key] }}
           VITE_DISPOSABL_AUTHENTICATION: ${{ vars.DISPOSABL_AUTHENTICATION }}
-        run: bun run deploy
+        run: |
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            [[ "$CONVEX_DEPLOY_KEY" == prod:* ]]
+          else
+            [[ "$CONVEX_DEPLOY_KEY" == preview:* ]]
+          fi
+          bun run deploy
 
       - name: Deployment URL
         id: deployment
         working-directory: packages/backend
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets[steps.target.outputs.key] }}
         run: |
           sel=(--prod); [ "$GITHUB_REF" != refs/heads/main ] && sel=(--preview-name "$CONVEX_PREVIEW_NAME")
           out=$(bunx convex run "${sel[@]}" --component staticHosting lib:getUrls '{}')
@@ -103,16 +123,12 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/.github/scripts/decide-release.sh"
 
   report:
-    if: >
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     needs: main
     permissions:
       id-token: write
     uses: ./.github/workflows/report-deployment.yml
     with:
       deployment_url: ${{ needs.main.outputs.site_url }}
-      receiver_url: ${{ needs.main.outputs.site_url }}
       allow_unlinked: true
 
   ota:
@@ -145,7 +161,6 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Install backend dependencies
-        working-directory: packages/backend
         run: bun install --frozen-lockfile
 
       - name: Publish OTA bundles

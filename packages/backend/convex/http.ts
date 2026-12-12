@@ -1,3 +1,4 @@
+import { reportWorkflow } from "../../create-disposabl-app/deploy.mjs";
 import { artifactUrls, downloadPathPrefix, redirectDownload } from "../../disposabl-kit/server/files";
 import { registerPlatforms } from "../../disposabl-kit/server/http";
 
@@ -19,33 +20,48 @@ const positiveIntegerClaim = z.preprocess(
 );
 const githubClaims = z.object({
   repository_id: positiveIntegerClaim,
-  workflow_ref: z.string().regex(/^[^@]+@.+$/),
+  repository: z.string().regex(/^[^/]+\/[^/]+$/),
+  workflow_ref: z.string(),
+  sha: z.string().regex(/^[0-9a-f]{40}$/),
+  head_ref: z.string().optional(),
+  job_workflow_ref: z.string().optional(),
   run_number: positiveIntegerClaim,
   run_attempt: positiveIntegerClaim,
   iat: z.int().positive(),
   ref: z.string(),
   event_name: z.string(),
-});
+}).refine(({ repository, workflow_ref, ref }) =>
+  workflow_ref === `${repository}/.github/workflows/deploy.yml@${ref}`,
+);
 
-const reportFields = {
+const reportBody = z.strictObject({
   platform: z.enum(deploymentPlatforms),
-  commitSha: z.string().trim().min(1).max(64),
   status: z.enum(deploymentStatuses),
   url: z.url({ protocol: /^https$/ }).max(2048).optional(),
   type: z.enum(deploymentTypes).optional(),
-};
-const reportBody = z.discriminatedUnion("environment", [
-  z.strictObject({ ...reportFields, environment: z.literal("production") }),
-  z.strictObject({
-    ...reportFields,
-    environment: z.literal("preview"),
-    previewSlug: z.string().max(128).regex(/^[A-Za-z0-9][A-Za-z0-9._-]*$/),
-    prNumber: z.int().positive(),
-  }),
-]).refine(
+}).refine(
   ({ type, platform }) => type === undefined || platform === "ios" || platform === "android",
   { path: ["type"], message: "type is only valid for ios/android" },
 );
+
+function deploymentTarget(claims: z.infer<typeof githubClaims>) {
+  const { event_name, ref, head_ref, job_workflow_ref } = claims;
+  if (event_name === "pull_request") {
+    // Only the reporting workflow checks that a PR comes from this repository.
+    const local = claims.repository_id === 1489697568 &&
+      job_workflow_ref === `${claims.repository}/.github/workflows/report-deployment.yml@${ref}`;
+    if (!local && job_workflow_ref !== reportWorkflow) return null;
+    const number = /^refs\/pull\/([1-9]\d*)\/merge$/.exec(ref)?.[1];
+    if (!number || !head_ref || head_ref === "main" || !Number.isSafeInteger(Number(number))) return null;
+    return { environment: "preview" as const, previewSlug: head_ref, prNumber: Number(number) };
+  }
+  if (event_name !== "push" && event_name !== "workflow_dispatch") return null;
+  const branch = /^refs\/heads\/(.+)$/.exec(ref)?.[1];
+  if (!branch) return null;
+  return branch === "main"
+    ? { environment: "production" as const }
+    : { environment: "preview" as const, previewSlug: branch };
+}
 
 async function verifyGitHubToken(token: string) {
   try {
@@ -93,6 +109,9 @@ http.route({
     const claims = await verifyGitHubToken(token);
     if (!claims) return Response.json({ error: "unauthorized" }, { status: 401 });
 
+    const target = deploymentTarget(claims);
+    if (!target) return Response.json({ error: "unsupported deployment ref" }, { status: 403 });
+
     let body: unknown;
     try {
       const text = await readBody(req);
@@ -114,7 +133,7 @@ http.route({
 
     try {
       const result = await ctx.runMutation(internal.deployments.internal.reportFromOidc, {
-        report: report.data,
+        report: { ...report.data, ...target, commitSha: claims.sha },
         repositoryId: claims.repository_id,
         order: {
           workflow: claims.workflow_ref.split("@", 1)[0],
@@ -129,7 +148,7 @@ http.route({
         case "not_found":
           return Response.json({ error: "No app registered for this GitHub repository" }, { status: 404 });
         case "preview_conflict":
-          return Response.json({ error: "Preview slug already bound to a different PR" }, { status: 409 });
+          return Response.json({ error: "Branch and PR have different previews" }, { status: 409 });
         default:
           return Response.json({ error: "internal" }, { status: 500 });
       }
@@ -156,7 +175,7 @@ http.route({
       : claims?.event_name === "workflow_dispatch" && claims.ref.startsWith("refs/heads/") &&
         claims.ref === env.GITHUB_ARTIFACT_PREVIEW_REF;
     if (!claims || !authorizedRef || claims.repository_id !== 1489697568 ||
-        claims.workflow_ref !== `disposabl-dev/disposabl-one/.github/workflows/deploy.yml@${claims.ref}`) {
+        claims.repository !== "disposabl-dev/disposabl") {
       return Response.json({ error: "unauthorized" }, { status: 401 });
     }
     const body = artifacts.safeParse(await req.json().catch(() => null));
