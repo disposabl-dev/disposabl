@@ -64,7 +64,13 @@ const pages = [
   { href: '/apps', name: 'My apps', icon: 'apps' },
 ] as const
 
-export function AppFrame({ children }: { children: ReactNode }) {
+export function AppFrame({
+  children,
+  showContinue = true,
+}: {
+  children: ReactNode
+  showContinue?: boolean
+}) {
   const path = usePathname()
   const { requestSignIn } = useSignInPanel()
   const { isAuthenticated } = useConvexAuth()
@@ -111,11 +117,11 @@ export function AppFrame({ children }: { children: ReactNode }) {
         )}
         {isAuthenticated ? (
           <Account />
-        ) : (
+        ) : showContinue ? (
           <button className="primary continue" onClick={() => requestSignIn('account')}>
             Continue
           </button>
-        )}
+        ) : null}
       </header>
       <div className="route-content">
         {showThreads && (

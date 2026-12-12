@@ -1,7 +1,7 @@
 import './Shell.css'
 import { Component, useEffect, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link, usePathname, useKeyboardValues } from 'one'
+import { Link, One, usePathname, useKeyboardValues } from 'one'
 import { ConvexReactClient, useConvexAuth } from 'convex/react'
 import { ConvexAuthProvider } from '@convex-dev/auth/react'
 import { AppFrame } from './Navigation'
@@ -72,11 +72,16 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
   }
 }
 
+function isPublicPage(path: string) {
+  return (
+    path === '/' || path === '/downloads' || examples.some((item) => path === '/apps/' + item.id)
+  )
+}
+
 function AuthGate({ children }: { children: ReactNode }) {
   const path = usePathname()
   const { isLoading, isAuthenticated } = useConvexAuth()
-  if (path === '/' || path === '/downloads' || examples.some((item) => path === '/apps/' + item.id))
-    return <>{children}</>
+  if (isPublicPage(path)) return <>{children}</>
   if (isLoading) {
     return (
       <div style={centeredStyle}>
@@ -151,13 +156,25 @@ export default function Shell({ children }: { children: ReactNode }) {
         storage={tokenStorage}
         ambientSignIns={[]}
       >
-        <PageBoundary key={path}>
-          <AuthGate>
-            <SignInProvider>
-              <AppFrame>{children}</AppFrame>
-            </SignInProvider>
-          </AuthGate>
-        </PageBoundary>
+        {One.platform === 'macos' ? (
+          // Keep the native scroll view mounted when switching routes or signing in.
+          // Replacing it on navigation leaves the new AppKit document blank.
+          <SignInProvider>
+            <AppFrame showContinue={isPublicPage(path)}>
+              <PageBoundary key={path}>
+                <AuthGate>{children}</AuthGate>
+              </PageBoundary>
+            </AppFrame>
+          </SignInProvider>
+        ) : (
+          <PageBoundary key={path}>
+            <AuthGate>
+              <SignInProvider>
+                <AppFrame>{children}</AppFrame>
+              </SignInProvider>
+            </AuthGate>
+          </PageBoundary>
+        )}
       </ConvexAuthProvider>
     </main>
   )

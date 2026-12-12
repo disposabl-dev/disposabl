@@ -385,7 +385,7 @@ body, h1, h2, h3, p { margin: 0; }
 .public-footer a, .public-footer button { min-height: 44px; }
 .footer-brand { margin-right: auto; flex-shrink: 0; white-space: nowrap; }
 .footer-links { gap: 18px; }
-@media (max-width: 1024px) {
+@media (max-width: 930px) {
   .rail .public-footer { padding: 8px 22px; }
   .rail .footer-inner { column-gap: 8px; padding-top: 6px; }
   .rail .footer-links { width: 100%; justify-content: space-between; gap: 8px; }
@@ -416,3 +416,8 @@ body, h1, h2, h3, p { margin: 0; }
   .footer-links a, .footer-links button { gap: 3px; }
   .public-footer { font-size: 12px; padding: 8px 12px; }
 }
+/* On Mac the frame owns page scrolling across route changes. */
+.macos .route-slot { overflow-y: auto; }
+.macos .conversation { flex: none; height: 100%; }
+.macos .auth { max-height: none; overflow-y: visible; }
+.macos .scroll { overflow-y: visible; flex: none; min-height: 100%; }

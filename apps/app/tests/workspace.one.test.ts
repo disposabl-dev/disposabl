@@ -77,3 +77,29 @@ test(
   },
   { targets: ['web'] },
 )
+
+test(
+  'macOS keeps route content visible after leaving the home screen',
+  async () => {
+    const app = await open({ path: '/' })
+    const go = async (name: string) => {
+      await app.getByRole('link', { name }).tap()
+      await app.clock.advance(450)
+    }
+    await app.clock.advance(850)
+    await go('My apps')
+    await go('Close')
+    await app.clock.advance(600)
+    await expect(app.getByRole('button', { name: 'Platforms, Web' })).toExist()
+    await go('Downloads')
+    for (const name of ['Download for Mac', 'App Store', 'Google Play']) {
+      await expect(app.getByRole('button', { name })).toExist()
+    }
+    await go('New')
+    await go('Pocket Chef')
+    await expect(app.getByRole('button', { name: 'Android, Failed' })).toExist()
+    await go('Use idea')
+    await expect(app.getByRole('button', { name: 'Platforms, Web' })).toExist()
+  },
+  { targets: ['macos'] },
+)
