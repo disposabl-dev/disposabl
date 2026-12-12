@@ -9,22 +9,38 @@ const symbols = {
   ios: 'iphone',
   android: 'apps.iphone',
   macos: 'laptopcomputer',
+  api: 'point.3.connected.trianglepath.dotted',
+  mcp: 'link',
+  cli: 'terminal',
+  sdk: 'shippingbox',
+  'claude-plugin': 'sun.max',
+  'codex-plugin': 'chevron.left.forwardslash.chevron.right',
 } as const
 
-export function PlatformIcons({ selected }: { selected: readonly string[] }) {
+const notes: Partial<Record<Platform, string>> = {
+  web: 'Included',
+  cli: 'Uses API',
+  sdk: 'Uses API',
+  'claude-plugin': 'Uses MCP',
+  'codex-plugin': 'Uses MCP',
+}
+
+export function PlatformIcons({
+  selected,
+  compact = false,
+}: {
+  selected: readonly string[]
+  compact?: boolean
+}) {
+  const active = platforms.filter((p) => selected.includes(p))
+  const visible = compact && active.length > 4 ? active.slice(0, 3) : active
   return (
-    <span
-      className="platform-icons"
-      aria-label={platforms
-        .filter((p) => selected.includes(p))
-        .map((p) => platformNames[p])
-        .join(', ')}
-    >
-      {platforms.map((platform) => (
-        <span key={platform} className={selected.includes(platform) ? 'included' : 'omitted'}>
-          <Icon name={platform} size={18} />
-        </span>
+    <span className="platform-icons" aria-label={active.map((p) => platformNames[p]).join(', ')}>
+      {visible.map((platform) => (
+        <Icon key={platform} name={platform} size={18} />
       ))}
+      {compact && active.length === 1 && platformNames[active[0]]}
+      {visible.length < active.length && <span>+{active.length - visible.length}</span>}
     </span>
   )
 }
@@ -40,12 +56,7 @@ export function PlatformChoices({
   onOpenChange?: (open: boolean) => void
   disabled?: boolean
 }) {
-  const label =
-    selected.length === platforms.length
-      ? 'All platforms'
-      : selected.length === 1
-        ? 'Web'
-        : selected.length + ' platforms'
+  const label = 'Platforms, ' + selected.map((p) => platformNames[p]).join(', ')
   return (
     <Menu.Root
       onOpenChange={(open) => {
@@ -60,11 +71,11 @@ export function PlatformChoices({
         disabled={disabled}
       >
         <span data-testid="platform-picker" className="trigger-icons">
-          <PlatformIcons selected={selected} />
+          <PlatformIcons selected={selected} compact />
         </span>
         <Icon name="down" size={14} />
       </Menu.Trigger>
-      <Menu.Popup className="platform-dropdown" side="bottom" align="start">
+      <Menu.Popup className="platform-dropdown target-list" side="bottom" align="start">
         {platforms.map((platform) => {
           const checked = selected.includes(platform)
           const name = platformNames[platform]
@@ -79,15 +90,19 @@ export function PlatformChoices({
               disabled={platform === 'web'}
               onCheckedChange={(include) => {
                 feedback('selection')
-                onChange(platforms.filter((p) => (p === platform ? include : selected.includes(p))))
+                onChange(
+                  platforms.filter(
+                    (p) => p === 'web' || (p === platform ? include : selected.includes(p)),
+                  ),
+                )
               }}
             >
               <Menu.ItemIcon ios={{ name: symbols[platform] }}>
                 <Icon name={platform} />
               </Menu.ItemIcon>
               {name}
-              {platform === 'web' && (
-                <Menu.ItemSubtitle className="platform-note">Included</Menu.ItemSubtitle>
+              {notes[platform] && (
+                <Menu.ItemSubtitle className="platform-note">{notes[platform]}</Menu.ItemSubtitle>
               )}
               {One.platform === 'web' && (
                 <span className={checked ? 'platform-check checked' : 'platform-check'}>

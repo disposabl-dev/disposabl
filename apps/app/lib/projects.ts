@@ -1,6 +1,18 @@
-export const platformNames = { web: 'Web', ios: 'iOS', android: 'Android', macos: 'macOS' }
+export const platformNames = {
+  web: 'Web',
+  ios: 'iOS',
+  android: 'Android',
+  macos: 'macOS',
+  api: 'API',
+  mcp: 'MCP',
+  cli: 'CLI',
+  sdk: 'SDK',
+  'claude-plugin': 'Claude plugin',
+  'codex-plugin': 'Codex plugin',
+}
 export type Platform = keyof typeof platformNames
 export const platforms = Object.keys(platformNames) as Platform[]
+export const defaultPlatforms: Platform[] = ['web']
 export type Project = {
   _id: string
   name: string

@@ -6,6 +6,12 @@ This app is built with One: React, HTML and CSS in one set of files that runs on
 
 One's documentation is in `.one/docs/`. Start with `.one/docs/README.md`. `one mcp` gives a coding agent the same docs with search, plus `one check` and `one verify`. One 3 is not One 2, Vite, Metro or React Native, so look an API up before you use it.
 
+## Icons and logos
+
+- Always use recognizable icons for actions and the product or platform logo for branded destinations. Prefer these over text-only controls in pickers, toolbars, app lists, deployments, downloads and footers.
+- Reuse the shared artwork in `components/Icon.tsx` and the store badges in `assets/`. Give every icon-only control an accessible name. Keep a short visible label when it clarifies the action or distinguishes similar targets.
+- Keep icon slots and hit areas stable as selections change. Check contrast and alignment on light and dark backgrounds at phone and desktop widths.
+
 ## Write HTML and CSS
 
 - Build screens from HTML elements (`main`, `section`, `header`, `nav`, `button`, `input`, `ul`, `a`, `img`). Style them with camelCase inline styles typed as `One.CSSProperties`, with CSS files, or with `style()` classes from `one`. CSS variables and `light-dark()` work on every platform.

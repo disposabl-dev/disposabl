@@ -75,7 +75,8 @@ class PageBoundary extends Component<{ children: ReactNode }, { failed: boolean 
 function AuthGate({ children }: { children: ReactNode }) {
   const path = usePathname()
   const { isLoading, isAuthenticated } = useConvexAuth()
-  if (path === '/' || examples.some((item) => path === '/apps/' + item.id)) return <>{children}</>
+  if (path === '/' || path === '/downloads' || examples.some((item) => path === '/apps/' + item.id))
+    return <>{children}</>
   if (isLoading) {
     return (
       <div style={centeredStyle}>

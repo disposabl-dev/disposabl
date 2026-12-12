@@ -29,11 +29,24 @@ test(
   'the platform menu stays open for multiple selections',
   async () => {
     const app = await open({ path: '/', width: 390, height: 844 })
-    await app.getByRole('button', { name: 'All platforms' }).tap()
+    const picker = (names: string) => app.getByRole('button', { name: 'Platforms, ' + names })
+    await picker('Web').tap()
     const choice = (name: string) => app.getByRole('menuitemcheckbox', { name })
-    await choice('macOS').tap()
-    await choice('Android').tap()
-    await expect(app.getByRole('button', { name: '2 platforms' })).toExist()
+    const targets = [
+      'iOS',
+      'Android',
+      'macOS',
+      'API',
+      'MCP',
+      'CLI',
+      'SDK',
+      'Claude plugin',
+      'Codex plugin',
+    ]
+    for (const name of targets) await choice(name).tap()
+    await expect(picker(['Web', ...targets].join(', '))).toExist()
+    for (const name of targets) await choice(name).tap()
+    await expect(picker('Web')).toExist()
   },
   { targets: ['web'] },
 )
@@ -49,4 +62,18 @@ test(
     await expect(app.getByRole('button', { name: 'Send' })).toExist()
   },
   { targets: ['web', 'ios', 'android', 'macos'] },
+)
+
+test(
+  'Downloads is public and links to all three clients',
+  async () => {
+    const app = await open({ path: '/', width: 320, height: 640 })
+    await app.getByRole('link', { name: 'Downloads' }).tap()
+    for (const name of ['Download for Mac', 'App Store', 'Google Play', 'Continue in browser']) {
+      await expect(app.getByRole('link', { name })).toExist()
+    }
+    await app.getByRole('link', { name: 'Continue in browser' }).tap()
+    await expect(app.getByTestId('platform-picker')).toExist()
+  },
+  { targets: ['web'] },
 )

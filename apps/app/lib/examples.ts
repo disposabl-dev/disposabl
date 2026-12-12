@@ -4,7 +4,9 @@ import inbox from '../assets/inbox-zero.jpg'
 import scout from '../assets/codebase-scout.jpg'
 import pulse from '../assets/pulse-studio.jpg'
 import type { Deployment, Preview, Releases } from './projects'
-import { platforms } from './projects'
+import type { Platform } from './projects'
+
+const platforms: Platform[] = ['web', 'ios', 'android', 'macos']
 
 export const examples = [
   {

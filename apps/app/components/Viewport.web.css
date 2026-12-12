@@ -31,3 +31,12 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 @media (hover: hover) {
   .slide-link:hover, .chat-link:hover { opacity: .88; }
 }
+.target-list { max-height: min(80dvh, var(--available-height, 80dvh)); overflow-y: auto; overscroll-behavior: contain; }
+@media (hover: hover) {
+  .public-footer a:hover { color: var(--ink); text-decoration: underline; }
+  .download-row:hover .download-action { opacity: .85; }
+}
+@media (max-width: 380px) {
+  .platform-dropdown.target-list .platform-option { gap: 7px; padding: 0 8px; font-size: 14px; white-space: nowrap; }
+  .target-list .platform-note { font-size: 11px; }
+}

@@ -27,7 +27,8 @@ import { useSignInPanel } from './AuthScreen'
 import { feedback } from '../lib/feedback'
 import { useDictation, joinSpeech } from '../hooks/useDictation'
 import { examples } from '../lib/examples'
-import { platforms, platformNames, type Platform } from '../lib/projects'
+import { Footer } from './Footer'
+import { defaultPlatforms, platformNames, type Platform } from '../lib/projects'
 import { PlatformChoices } from './Platforms'
 import { Examples, Headline } from './Examples'
 import { Icon } from './Icon'
@@ -446,7 +447,7 @@ export function Chat({
   const example = examples[idea]
   const [template, setTemplate] = useState(Math.max(idea, 0))
   const [draft, setDraft] = useState(example ? example.prompt : '')
-  const [targets, setTargets] = useState<Platform[]>(platforms)
+  const [targets, setTargets] = useState<Platform[]>(defaultPlatforms)
   const [selecting, setSelecting] = useState(false)
   const [sending, setSending] = useState(false)
   const voice = useDictation(setDraft)
@@ -624,7 +625,7 @@ export function Chat({
     if (open && voice.active) voice.cancel()
   }, [open, voice.active, voice.cancel])
   return (
-    <div className={home ? 'scroll' : 'conversation'}>
+    <div className={home ? 'scroll public-page' : 'conversation'}>
       {!home && (
         <div className="chat-header">
           <Link className="quiet" href={app ? `/apps/${app._id}` : '/chats'}>
@@ -896,6 +897,7 @@ export function Chat({
         </div>
         {home && <Examples stage={{ index: template, setIndex: setTemplate, stopped }} />}
       </div>
+      {home && <Footer />}
     </div>
   )
 }

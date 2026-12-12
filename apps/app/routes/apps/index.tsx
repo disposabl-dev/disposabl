@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Link, useRouter } from 'one'
 import { useMutation } from 'convex/react'
 import { createAppRef, useApps } from '../../hooks/useProjects'
-import { platforms, type Platform } from '../../lib/projects'
+import { defaultPlatforms, type Platform } from '../../lib/projects'
 import { Icon } from '../../components/Icon'
 import { PlatformChoices, PlatformIcons } from '../../components/Platforms'
 import { Examples } from '../../components/Examples'
@@ -11,7 +11,7 @@ function CreateApp({ cancel }: { cancel: () => void }) {
   const router = useRouter()
   const create = useMutation(createAppRef)
   const [name, setName] = useState('')
-  const [targets, setTargets] = useState<Platform[]>(platforms)
+  const [targets, setTargets] = useState<Platform[]>(defaultPlatforms)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   async function submit() {

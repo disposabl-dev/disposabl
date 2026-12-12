@@ -237,7 +237,16 @@ export function ReleasePanel({
                   }}
                 >
                   <span className="tile">
-                    <Icon name={store} size={22} />
+                    <Icon
+                      name={
+                        store === 'android'
+                          ? 'google-play'
+                          : stage === 'testing'
+                            ? 'testflight'
+                            : 'app-store'
+                      }
+                      size={24}
+                    />
                   </span>
                   <span className="grow">
                     <span className="emphasis">{info.name}</span>

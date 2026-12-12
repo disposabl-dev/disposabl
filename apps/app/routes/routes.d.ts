@@ -11,6 +11,7 @@ declare module 'one' {
         | `/apps`
         | `/chats/new`
         | `/chats`
+        | `/downloads`
       DynamicRoutes:
         | `/apps/${OneRouter.SingleRoutePart<T>}/chat`
         | `/apps/${OneRouter.SingleRoutePart<T>}`
