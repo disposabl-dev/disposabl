@@ -5,6 +5,9 @@
   "scripts": {
     "deploy": "bun run generate:platforms && bunx @convex-dev/static-hosting deploy --dist ../../apps/app/dist/static --build-command \"cd ../../apps/app && one export\"",
     "dev": "bun ../disposabl-kit/server/platforms-build.ts --dev",
+    "test": "bun test ./tests",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
     "lint": "bun run generate:platforms && bun run typecheck && eslint . --report-unused-disable-directives --max-warnings 0",
     "typecheck": "tsc -p convex",
     "generate:platforms": "bun ../disposabl-kit/server/platforms-build.ts"

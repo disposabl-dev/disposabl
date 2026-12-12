@@ -1,10 +1,30 @@
 {
   "name": "disposabl",
   "private": true,
-  "workspaces": ["packages/*"],
+  "packageManager": "bun@1.4.5",
+  "workspaces": [
+    "apps/*",
+    "!apps/app",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "bun run --cwd packages/backend dev",
-    "postinstall": "patch-package --patch-dir packages/backend/patches",
-    "test": "bun test packages/backend/tests && bun run --cwd packages/sdk test && bun run --cwd packages/cli test"
+    "dev": "turbo run dev dev:app",
+    "check": "turbo run check typecheck check:app",
+    "lint": "turbo run lint",
+    "format": "turbo run format format:root",
+    "format:check": "turbo run format:check format:check:root --continue",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "build": "turbo run build build:app",
+    "dev:app": "cd apps/app && bun ../../scripts/dev-app.ts",
+    "check:app": "cd apps/app && one check",
+    "build:app": "cd apps/app && one export",
+    "format:root": "prettier --write '*.{json,md}' scripts apps/app",
+    "format:check:root": "prettier --check '*.{json,md}' scripts apps/app",
+    "postinstall": "patch-package --patch-dir packages/backend/patches && cd apps/app && bun install --frozen-lockfile"
+  },
+  "devDependencies": {
+    "prettier": "3.10.2",
+    "turbo": "2.11.14"
   }
 }
