@@ -40,10 +40,8 @@ function shouldApply(
   if (incoming.workflow === previous.workflow) {
     if (incoming.run !== previous.run) return incoming.run > previous.run;
     if (incoming.attempt !== previous.attempt) return incoming.attempt > previous.attempt;
-    if (status !== existing.status) {
-      if (existing.status === "building") return true;
-      if (status === "building") return false;
-    }
+    // Only a new attempt can replace a terminal result.
+    return existing.status === "building" && status !== "building";
   }
   return incoming.issuedAt > previous.issuedAt;
 }
@@ -53,6 +51,12 @@ export const reportFromOidc = internalMutation({
     repositoryId: v.number(),
     order: reportOrder,
     report: v.union(
+      v.object({
+        environment: v.literal("preview"),
+        previewSlug: v.string(),
+        prNumber: v.number(),
+        link: v.literal(true),
+      }),
       v.object({ ...deploymentFields, environment: v.literal("production") }),
       v.object({
         ...deploymentFields,
@@ -64,6 +68,7 @@ export const reportFromOidc = internalMutation({
   },
   returns: v.union(
     v.object({ status: v.literal("not_found") }),
+    v.object({ status: v.literal("linked"), previewId: v.id("previews") }),
     v.object({ status: v.literal("preview_conflict") }),
     v.object({
       status: v.literal("ok"),
@@ -80,7 +85,6 @@ export const reportFromOidc = internalMutation({
       return { status: "not_found" as const };
     }
 
-    const { environment, platform, commitSha, status, url, type } = report;
     let preview: Doc<"previews"> | null = null;
     let previewId: Id<"previews"> | undefined;
     if (report.environment === "preview") {
@@ -96,10 +100,17 @@ export const reportFromOidc = internalMutation({
       if (branch && pull && branch._id !== pull._id) return { status: "preview_conflict" as const };
       preview = branch ?? pull ?? null;
       previewId = preview?._id ?? await ctx.db.insert("previews", {
-        appId: app._id, previewSlug, prNumber, status: status === "success" ? "published" : "pending",
+        appId: app._id, previewSlug, prNumber,
+        status: "status" in report && report.status === "success" ? "published" : "pending",
       });
+      // A PR can arrive after a newer push. Link it independently of deployment order.
+      if (preview && prNumber !== undefined && prNumber > (preview.prNumber ?? 0)) {
+        await ctx.db.patch("previews", previewId, { prNumber });
+      }
+      if ("link" in report) return { status: "linked" as const, previewId };
     }
 
+    const { environment, platform, commitSha, status, url, type } = report;
     const existing = previewId
       ? await ctx.db
           .query("deployments")
@@ -115,17 +126,16 @@ export const reportFromOidc = internalMutation({
           .unique();
 
     const apply = !existing || shouldApply(existing, order, status);
-    if (preview && report.environment === "preview") {
-      // A PR-open event can finish after a newer branch push. Keep its identity
-      // without rewinding the deployment, or clearing the PR on a later push.
-      const prNumber = (report.prNumber ?? 0) > (preview.prNumber ?? 0) ? report.prNumber : preview.prNumber;
-      const previewSlug = apply ? report.previewSlug : preview.previewSlug;
-      const published = apply && status === "success" ? "published" : preview.status;
-      if (prNumber !== preview.prNumber || previewSlug !== preview.previewSlug || published !== preview.status) {
-        await ctx.db.patch("previews", preview._id, { prNumber, previewSlug, status: published });
+    if (apply && preview && report.environment === "preview") {
+      const next = status === "success" ? "published" : platform === "web" ? "pending" : preview.status;
+      if (report.previewSlug !== preview.previewSlug || next !== preview.status) {
+        await ctx.db.patch("previews", preview._id, { previewSlug: report.previewSlug, status: next });
       }
     }
-    const result = { commitSha, status, url, type, reportOrder: order, updatedAt: Date.now() };
+    const result = {
+      commitSha, status, type, url: status === "success" ? url : undefined,
+      reportOrder: order, updatedAt: Date.now(),
+    };
     if (existing && apply) await ctx.db.patch("deployments", existing._id, result);
     const deploymentId = existing?._id ?? await ctx.db.insert("deployments", {
       ...result, appId: app._id, previewId, environment, platform,

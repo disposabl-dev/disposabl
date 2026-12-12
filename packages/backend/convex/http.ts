@@ -1,4 +1,4 @@
-import { reportWorkflow } from "../../create-disposabl-app/deploy.mjs";
+import { reportWorkflow } from "create-disposabl-app/deploy.mjs";
 import { artifactUrls, downloadPathPrefix, redirectDownload } from "../../disposabl-kit/server/files";
 import { registerPlatforms } from "../../disposabl-kit/server/http";
 
@@ -34,7 +34,7 @@ const githubClaims = z.object({
   workflow_ref === `${repository}/.github/workflows/deploy.yml@${ref}`,
 );
 
-const reportBody = z.strictObject({
+const deployment = z.strictObject({
   platform: z.enum(deploymentPlatforms),
   status: z.enum(deploymentStatuses),
   url: z.url({ protocol: /^https$/ }).max(2048).optional(),
@@ -43,6 +43,8 @@ const reportBody = z.strictObject({
   ({ type, platform }) => type === undefined || platform === "ios" || platform === "android",
   { path: ["type"], message: "type is only valid for ios/android" },
 );
+
+const reportBody = z.union([deployment, z.strictObject({ link: z.literal(true) })]);
 
 function deploymentTarget(claims: z.infer<typeof githubClaims>) {
   const { event_name, ref, head_ref, job_workflow_ref } = claims;
@@ -131,9 +133,16 @@ http.route({
       );
     }
 
+    const payload = "link" in report.data
+      ? target.environment === "preview" && target.prNumber !== undefined
+        ? { ...target, prNumber: target.prNumber, link: true as const }
+        : null
+      : { ...report.data, ...target, commitSha: claims.sha };
+    if (!payload) return Response.json({ error: "PR ref required" }, { status: 403 });
+
     try {
       const result = await ctx.runMutation(internal.deployments.internal.reportFromOidc, {
-        report: { ...report.data, ...target, commitSha: claims.sha },
+        report: payload,
         repositoryId: claims.repository_id,
         order: {
           workflow: claims.workflow_ref.split("@", 1)[0],
@@ -143,6 +152,8 @@ http.route({
         },
       });
       switch (result.status) {
+        case "linked":
+          return Response.json({ previewId: result.previewId });
         case "ok":
           return Response.json({ deploymentId: result.deploymentId, previewId: result.previewId });
         case "not_found":

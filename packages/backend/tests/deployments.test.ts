@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, spyOn, test } from "bun:test";
 import { convexTest } from "convex-test";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
-import { reportWorkflow } from "../../create-disposabl-app/deploy.mjs";
+import { reportWorkflow } from "create-disposabl-app/deploy.mjs";
 import { internal } from "../convex/_generated/api";
 import schema from "../convex/schema";
 
@@ -112,6 +112,43 @@ test("an existing PR preview is reused by number and keeps a separate deployment
   expect(await deployments()).toMatchObject([{ previewId }, { previewId }]);
 });
 
+test("PR synchronization repairs a missed association without replacing the branch deployment", async () => {
+  const { report, previews, deployments } = await fixture();
+  const ids = await (await report()).json();
+  const before = await deployments();
+  const response = await report({ ...pr, run_number: "9", sha: "d".repeat(40) }, { link: true });
+  expect(await response.json()).toEqual({ previewId: ids.previewId });
+  expect(await previews()).toMatchObject([{ _id: ids.previewId, prNumber: 43, status: "published" }]);
+  expect(await deployments()).toEqual(before);
+  await report({ run_number: "8", sha: "f".repeat(40) });
+  expect(await deployments()).toMatchObject([{ _id: ids.deploymentId, commitSha: "f".repeat(40) }]);
+});
+
+test("a PR linking before a push creates one pending preview and no synthetic deployment", async () => {
+  const { report, previews, deployments } = await fixture();
+  const { previewId } = await (await report(pr, { link: true })).json();
+  expect(await deployments()).toEqual([]);
+  expect(await previews()).toMatchObject([{ _id: previewId, prNumber: 43, status: "pending" }]);
+  await report({ ...pr, ref: "refs/pull/42/merge" }, { link: true });
+  expect((await (await report()).json()).previewId).toBe(previewId);
+  expect(await previews()).toMatchObject([{ _id: previewId, prNumber: 43, status: "published" }]);
+});
+
+test("failure clears the previous URL, stale reports stay ignored, and retry restores publication", async () => {
+  const { report, previews, deployments } = await fixture();
+  const ids = await (await report()).json();
+  const next = { ...pr, run_number: "3", sha: "b".repeat(40) };
+  expect(await (await report(next, { platform: "web", status: "failed" })).json()).toEqual(ids);
+  await report({ run_number: "2", run_attempt: "9" });
+  await report(next);
+  expect(await deployments()).toMatchObject([{ _id: ids.deploymentId, status: "failed", commitSha: next.sha }]);
+  expect((await deployments())[0].url).toBeUndefined();
+  expect(await previews()).toMatchObject([{ _id: ids.previewId, prNumber: 43, status: "pending" }]);
+  await report({ ...next, run_attempt: "2" });
+  expect(await deployments()).toMatchObject([{ _id: ids.deploymentId, status: "success", url: success.url }]);
+  expect(await previews()).toMatchObject([{ _id: ids.previewId, status: "published" }]);
+});
+
 test("main is production and has no preview, even after a merge", async () => {
   const { report, previews, deployments } = await fixture();
   const main = { ref: "refs/heads/main" };
@@ -129,6 +166,10 @@ test("invalid identities, unsupported refs and payload overrides never create re
   expect((await report({ workflow_ref: repository + "/.github/workflows/other.yml@refs/heads/main" })).status).toBe(401);
   expect((await report({ repository_id: "456" })).status).toBe(404);
   expect((await report({ ref: "refs/tags/main" })).status).toBe(403);
+  expect((await report({}, { link: true })).status).toBe(403);
+  expect((await report({ ref: "refs/heads/main" }, { link: true })).status).toBe(403);
+  expect((await report(pr, { link: true, prNumber: 99 })).status).toBe(400);
+  expect((await report({ ...pr, job_workflow_ref: "other/workflow" }, { link: true })).status).toBe(403);
   expect((await report({ ...pr, head_ref: "" })).status).toBe(403);
   expect((await report({ ...pr, job_workflow_ref: "other/workflow" })).status).toBe(403);
   expect((await report({ event_name: "pull_request_target", ref: "refs/heads/main" })).status).toBe(403);

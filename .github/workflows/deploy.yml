@@ -2,7 +2,7 @@ name: Deploy app
 
 on:
   pull_request:
-    types: [opened, reopened]
+    types: [opened, reopened, synchronize]
   push:
     branches: ['**']
   workflow_dispatch:
@@ -29,13 +29,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: deploy-${{ github.head_ref || github.ref_name }}
+  group: deploy-${{ github.event.action == 'synchronize' && github.ref || github.head_ref || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   main:
     if: >
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) ||
+      (github.event_name == 'pull_request' && github.event.action != 'synchronize' &&
+       github.event.pull_request.head.repo.full_name == github.repository) ||
       (startsWith(github.ref, 'refs/heads/') && !github.event.deleted)
     name: Check + deploy web (Linux)
     runs-on: blacksmith-4vcpu-ubuntu-2404
@@ -129,10 +130,14 @@ jobs:
 
   report:
     needs: main
+    if: >
+      !cancelled() &&
+      (needs.main.result != 'skipped' || github.event.action == 'synchronize')
     permissions:
       id-token: write
     uses: ./.github/workflows/report-deployment.yml
     with:
+      deployment_result: ${{ needs.main.result }}
       deployment_url: ${{ needs.main.outputs.site_url }}
       allow_unlinked: true
 
