@@ -1,8 +1,4 @@
-import type {
-  FunctionReference,
-  PaginationOptions,
-  PaginationResult,
-} from 'convex/server'
+import type { FunctionReference, PaginationOptions, PaginationResult } from 'convex/server'
 import type { StreamArgs, SyncStreamsReturnValue } from '@convex-dev/agent'
 import type { UIMessage } from '@convex-dev/agent/react'
 
@@ -56,6 +52,7 @@ export type SendMessageResult = {
 /** threads/index:sendMessage — creates the thread on first send (no threadId). */
 export const sendMessageRef = mutationRef<
   {
+    appId?: string
     threadId?: string
     prompt: string
     files?: { fileId: string }[]
@@ -89,7 +86,7 @@ export type ThreadSummary = {
   userId?: string
 }
 
-/** threads/index:listThreads — the signed-in user's threads, newest first. */
+/** threads/index:listThreads — the signed-in user's unlinked threads, newest first. */
 export const listThreadsRef = queryRef<
   { paginationOpts: { numItems: number; cursor: string | null } },
   {
@@ -100,6 +97,7 @@ export const listThreadsRef = queryRef<
 >('threads/index:listThreads')
 
 /** threads/index:getThread — one thread (owner only). */
-export const getThreadRef = queryRef<{ threadId: string }, ThreadSummary>(
-  'threads/index:getThread',
-)
+export const getThreadRef = queryRef<{ threadId: string }, ThreadSummary>('threads/index:getThread')
+
+export const appThreadRef = queryRef<{ appId: string }, string | null>('threads/index:appThread')
+export const threadAppRef = queryRef<{ threadId: string }, string | null>('threads/index:threadApp')

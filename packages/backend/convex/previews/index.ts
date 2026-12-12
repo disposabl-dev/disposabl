@@ -1,3 +1,4 @@
+import { paginationOptsValidator, paginationResultValidator, type PaginationResult } from "convex/server";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
@@ -11,5 +12,15 @@ export const get = query({
   handler: async (ctx, args): Promise<Doc<"previews"> | null> => {
     const userId = await getAuthUserId(ctx);
     return userId ? ctx.runQuery(internal.previews.internal.get, { ...args, userId }) : null;
+  },
+});
+
+export const list = query({
+  args: { appId: v.id("apps"), paginationOpts: paginationOptsValidator },
+  returns: paginationResultValidator(schema.doc("previews")),
+  handler: async (ctx, args): Promise<PaginationResult<Doc<"previews">>> => {
+    const userId = await getAuthUserId(ctx);
+    return userId ? ctx.runQuery(internal.previews.internal.list, { ...args, userId })
+      : { page: [], isDone: true, continueCursor: args.paginationOpts.cursor ?? "" };
   },
 });

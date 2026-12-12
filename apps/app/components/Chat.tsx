@@ -1,8 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
-import { One, useRouter } from 'one'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Link, One, useRouter, useSearchParams } from 'one'
 import type { VirtualListHandle } from 'one'
 import * as UI from 'one/ui'
-import { useAction, useMutation } from 'convex/react'
+import { useAction, useMutation, useConvexAuth } from 'convex/react'
 import { optimisticallySendMessage, useUIMessages } from '@convex-dev/agent/react'
 import type { UIMessage } from '@convex-dev/agent/react'
 import {
@@ -13,6 +13,7 @@ import {
   stopMessageRef,
 } from '../lib/chat'
 import {
+  type PendingAttachment,
   isSupportedAttachment,
   MAX_ATTACHMENTS,
   MAX_ATTACHMENT_SIZE_BYTES,
@@ -22,44 +23,23 @@ import {
 import { WorkDivider } from './WorkDivider'
 import { MessageMarkdown } from './MessageMarkdown'
 
-/**
- * Chat screen — the sandboxer ChatView (vivek-yast/sandboxer
- * src/components/chat-view.tsx) rebuilt with One primitives instead of
- * the web-only stack around it there:
- *
- * | sandboxer (web)                    | here (web + native)            |
- * |------------------------------------|--------------------------------|
- * | AI Elements Conversation           | UI.VirtualList (followEnd)     |
- * | (use-stick-to-bottom, DOM scroll)  |                                |
- * | Streamdown markdown + plugins      | one/markdown Markdown          |
- * | PromptInput (1463 lines: hidden    | UI.TextArea + Send/Stop button |
- * | file input, FileReader, drag-drop, |                                |
- * | clipboard paste, screen capture)   |                                |
- * | lucide-react icons, Tailwind/shadcn| semantic HTML + inline styles  |
- * | classes, Radix tooltips/menus      | with sandboxer's oklch tokens  |
- *
- * The data layer is unchanged: `useUIMessages` over
- * `threads/index:listMessages` (stream: true) is plain React + Convex
- * queries, and the backend in packages/backend mirrors sandboxer's.
- * Attachments use One.DocumentPicker (system file picker on every
- * platform) instead of PromptInput's hidden `<input type=file>`: the
- * picker hands back a readable URI (`file://` copy on native, blob URL
- * on web) and `fetch(uri).blob()` feeds the same upload flow sandboxer
- * uses. What still does not carry over: PromptInput's drag-drop,
- * clipboard paste, and screen capture (web-only DOM features), and the
- * signed-out prompt queue (the optional-auth gate in Shell already
- * keeps signed-out users on the sign-in screen when auth is enabled).
- */
+import { useSignInPanel } from './AuthScreen'
+import { feedback } from '../lib/feedback'
+import { useDictation, joinSpeech } from '../hooks/useDictation'
+import { examples } from '../lib/examples'
+import { Footer } from './Footer'
+import { defaultPlatforms, platformNames, type Platform } from '../lib/projects'
+import { PlatformChoices } from './Platforms'
+import { Examples, Headline } from './Examples'
+import { Icon } from './Icon'
 
-// sandboxer design tokens (src/index.css), via light-dark() so one
-// style object serves the light theme and the forced-black dark theme.
 const tokens = {
-  background: 'light-dark(oklch(1 0 0), oklch(0 0 0))',
-  foreground: 'light-dark(oklch(0.145 0 0), oklch(0.985 0 0))',
-  mutedForeground: 'light-dark(oklch(0.556 0 0), oklch(0.708 0 0))',
-  secondary: 'light-dark(oklch(0.97 0 0), oklch(0.269 0 0))',
-  border: 'light-dark(oklch(0.922 0 0), oklch(1 0 0 / 10%))',
-  destructive: 'light-dark(oklch(0.577 0.245 27.325), oklch(0.704 0.191 22.216))',
+  background: 'var(--surface)',
+  foreground: 'var(--ink)',
+  mutedForeground: 'var(--muted)',
+  secondary: 'var(--soft)',
+  border: 'var(--line)',
+  destructive: 'var(--danger)',
 } as const
 
 function formatMessageTime(creationTime: number): string {
@@ -127,20 +107,6 @@ const fileChipStyle = {
   color: tokens.foreground,
 } satisfies One.CSSProperties
 
-/**
- * A file picked in the composer, not yet sent. Sandboxer keeps Blob
- * objects in memory; here we keep the picker URI (a cache-file copy on
- * native, a blob URL on web) and materialize the Blob at submit time —
- * the retry banner can re-read it after a failed send.
- */
-type PendingAttachment = {
-  id: string
-  filename: string
-  mediaType?: string
-  uri: string
-  size?: number
-}
-
 const attachmentChipStyle = {
   position: 'relative',
   display: 'flex',
@@ -161,8 +127,8 @@ const attachmentRemoveStyle = {
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
-  width: 16,
-  height: 16,
+  width: 44,
+  height: 44,
   borderRadius: 999,
   border: `1px solid ${tokens.border}`,
   backgroundColor: tokens.background,
@@ -189,7 +155,7 @@ function AttachmentChips({
             <img
               src={file.uri}
               alt=""
-              style={{ width: 24, height: 24, borderRadius: 4, objectFit: 'cover' }}
+              style={{ width: 32, height: 32, borderRadius: 6, objectFit: 'cover' }}
             />
           ) : null}
           <span
@@ -207,7 +173,7 @@ function AttachmentChips({
             style={attachmentRemoveStyle}
             onClick={() => onRemove(file.id)}
           >
-            ×
+            <Icon name="close" size={16} />
           </button>
         </div>
       ))}
@@ -233,9 +199,7 @@ function MessageRow({ message }: { message: UIMessage }) {
       >
         {isUser ? (
           <div style={userBubbleStyle}>
-            {message.text ? (
-              <span style={{ whiteSpace: 'pre-wrap' }}>{message.text}</span>
-            ) : null}
+            {message.text ? <span style={{ whiteSpace: 'pre-wrap' }}>{message.text}</span> : null}
             {message.parts.flatMap((part, partIndex) => {
               if (part.type !== 'file') return []
               if (part.mediaType?.startsWith('image/') && part.url) {
@@ -244,7 +208,7 @@ function MessageRow({ message }: { message: UIMessage }) {
                     key={partIndex}
                     src={part.url}
                     alt={part.filename ?? 'attachment'}
-                    style={{ maxHeight: 192, width: 'auto', borderRadius: 8 }}
+                    style={{ maxHeight: 192, maxWidth: '100%', width: 'auto', borderRadius: 8 }}
                   />,
                 ]
               }
@@ -267,10 +231,7 @@ function MessageRow({ message }: { message: UIMessage }) {
           <span style={assistantTextStyle}>Response stopped or failed.</span>
         ) : (
           <div style={{ ...assistantTextStyle, width: '100%', minWidth: 0 }}>
-            <MessageMarkdown
-              source={message.text}
-              streaming={message.status === 'streaming'}
-            />
+            <MessageMarkdown source={message.text} streaming={message.status === 'streaming'} />
           </div>
         )}
         {/* Streamed rows carry a client-side timestamp that jumps when the
@@ -291,23 +252,13 @@ function DividerRow({ row }: { row: Extract<Row, { kind: 'divider' }> }) {
   )
 }
 
-const composerBoxStyle = {
-  display: 'flex',
-  flexDirection: 'column',
-  gap: 8,
-  borderRadius: 16,
-  border: `1px solid ${tokens.border}`,
-  backgroundColor: tokens.background,
-  padding: 12,
-} satisfies One.CSSProperties
-
 const sendButtonStyle = {
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
   flexShrink: 0,
-  width: 36,
-  height: 36,
+  width: 44,
+  height: 44,
   borderRadius: 999,
   border: 0,
   fontSize: 18,
@@ -348,7 +299,20 @@ const smallButtonStyle = {
   lineHeight: '20px',
 } satisfies One.CSSProperties
 
-export function Chat({ threadId }: { threadId?: string }) {
+export function Chat({
+  threadId,
+  app,
+  direct,
+}: {
+  threadId?: string
+  app?: { _id: string; name: string }
+  direct?: boolean
+}) {
+  const { isAuthenticated } = useConvexAuth()
+  const { requestSignIn, open } = useSignInPanel()
+  const [editing, setEditing] = useState(false)
+  const home = !threadId && !app && !direct
+  const appId = app?._id
   const router = useRouter()
   const sendMessageBase = useMutation(sendMessageRef)
   // Existing threads get the library optimistic update (the user bubble
@@ -386,7 +350,8 @@ export function Chat({ threadId }: { threadId?: string }) {
   const isAwaitingReply =
     !!threadId &&
     !!lastMessage &&
-    (lastMessage.role === 'user' || lastMessage.status === 'pending')
+    ((lastMessage.role === 'user' && lastMessage.status !== 'failed') ||
+      lastMessage.status === 'pending')
   const isBusy = isStreaming || isAwaitingReply
   const lastUserMessage = [...messages].reverse().find((message) => message.role === 'user')
   const showWorkDivider = isBusy && lastUserMessage !== undefined
@@ -419,11 +384,7 @@ export function Chat({ threadId }: { threadId?: string }) {
   } else if (!isStreaming && streamingTurn) {
     setStreamingTurn(null)
     const finished = messages.find((message) => message.key === streamingTurn.key)
-    if (
-      finished?.role === 'assistant' &&
-      finished.text &&
-      !workedDividers[streamingTurn.key]
-    ) {
+    if (finished?.role === 'assistant' && finished.text && !workedDividers[streamingTurn.key]) {
       setWorkedDividers({
         ...workedDividers,
         [streamingTurn.key]: {
@@ -445,8 +406,7 @@ export function Chat({ threadId }: { threadId?: string }) {
         (streamingAssistant
           ? message.key === streamingAssistant.key
           : index === messages.length - 1)
-      const worked =
-        message.role === 'assistant' ? workedDividers[message.key] : undefined
+      const worked = message.role === 'assistant' ? workedDividers[message.key] : undefined
       const divider: Row | null =
         isActiveAssistant && lastUserMessage
           ? {
@@ -471,12 +431,7 @@ export function Chat({ threadId }: { threadId?: string }) {
       if (divider) out.push(divider)
       out.push({ kind: 'message', key: message.key, message })
     })
-    if (
-      showWorkDivider &&
-      !streamingAssistant &&
-      lastMessage?.role === 'user' &&
-      lastUserMessage
-    ) {
+    if (showWorkDivider && !streamingAssistant && lastMessage?.role === 'user' && lastUserMessage) {
       out.push({
         kind: 'divider',
         key: `divider:pending:${lastUserMessage.key}`,
@@ -484,23 +439,18 @@ export function Chat({ threadId }: { threadId?: string }) {
       })
     }
     return out
-  }, [
-    messages,
-    showWorkDivider,
-    streamingAssistant,
-    workedDividers,
-    lastMessage,
-    lastUserMessage,
-  ])
+  }, [messages, showWorkDivider, streamingAssistant, workedDividers, lastMessage, lastUserMessage])
 
-  // A failed send keeps its text and attachments in a retry banner
-  // instead of losing them (sandboxer keeps the blobs; we keep the
-  // picker URIs and re-read them).
-  const [failedSend, setFailedSend] = useState<{
-    prompt: string
-    files: PendingAttachment[]
-  } | null>(null)
-  const [draft, setDraft] = useState('')
+  const [failedSend, setFailedSend] = useState(false)
+  const params = useSearchParams()
+  const idea = home ? examples.findIndex((item) => item.id === params.get('idea')) : -1
+  const example = examples[idea]
+  const [template, setTemplate] = useState(Math.max(idea, 0))
+  const [draft, setDraft] = useState(example ? example.prompt : '')
+  const [targets, setTargets] = useState<Platform[]>(defaultPlatforms)
+  const [selecting, setSelecting] = useState(false)
+  const [sending, setSending] = useState(false)
+  const voice = useDictation(setDraft)
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
@@ -511,19 +461,35 @@ export function Chat({ threadId }: { threadId?: string }) {
   const generateUploadUrl = useMutation(generateUploadUrlRef)
   const registerUpload = useAction(registerUploadRef)
 
-  async function pickAttachments() {
+  async function pickAttachments(photos = false) {
     if (picking) return
+    feedback('selection')
+    setAttachmentError(null)
     setPicking(true)
     try {
-      const picked = await One.DocumentPicker.getDocument({
-        type: [...SUPPORTED_ATTACHMENT_TYPES],
-        multiple: true,
-      })
+      const picked = photos
+        ? await One.ImagePicker.launchLibrary({
+            mediaTypes: 'images',
+            selectionLimit: MAX_ATTACHMENTS - attachments.length,
+          })
+        : await One.DocumentPicker.getDocument({
+            type: [...SUPPORTED_ATTACHMENT_TYPES],
+            multiple: true,
+          })
       if (picked.canceled) return
       const unsupported: string[] = []
       const oversized: string[] = []
       const accepted: PendingAttachment[] = []
-      for (const asset of picked.assets) {
+      for (const value of picked.assets) {
+        const asset =
+          'name' in value
+            ? value
+            : {
+                name: value.fileName ?? 'Photo.jpg',
+                mimeType: value.mimeType ?? 'image/jpeg',
+                size: value.fileSize,
+                uri: value.uri,
+              }
         if (!isSupportedAttachment(asset.mimeType, asset.name)) {
           unsupported.push(asset.name)
           continue
@@ -542,13 +508,9 @@ export function Chat({ threadId }: { threadId?: string }) {
         })
       }
       if (unsupported.length > 0) {
-        setAttachmentError(
-          `${UNSUPPORTED_ATTACHMENT_MESSAGE} Removed: ${unsupported.join(', ')}.`,
-        )
+        setAttachmentError(`${UNSUPPORTED_ATTACHMENT_MESSAGE} Removed: ${unsupported.join(', ')}.`)
       } else if (oversized.length > 0) {
-        setAttachmentError(
-          `Files must be 20MB or smaller. Removed: ${oversized.join(', ')}.`,
-        )
+        setAttachmentError(`Files must be 20MB or smaller. Removed: ${oversized.join(', ')}.`)
       }
       const room = Math.max(0, MAX_ATTACHMENTS - attachments.length)
       if (accepted.length > room && unsupported.length === 0 && oversized.length === 0) {
@@ -556,9 +518,7 @@ export function Chat({ threadId }: { threadId?: string }) {
       }
       setAttachments([...attachments, ...accepted.slice(0, room)])
     } catch (err) {
-      setAttachmentError(
-        err instanceof Error ? err.message : 'Could not open the file picker.',
-      )
+      setAttachmentError(err instanceof Error ? err.message : 'Could not open the file picker.')
     } finally {
       setPicking(false)
     }
@@ -577,7 +537,7 @@ export function Chat({ threadId }: { threadId?: string }) {
         // Backstop (pickAttachments already filters): never upload an
         // unsupported type and fail the generation downstream.
         if (!isSupportedAttachment(file.mediaType, file.filename)) {
-          throw new Error(UNSUPPORTED_ATTACHMENT_MESSAGE);
+          throw new Error(UNSUPPORTED_ATTACHMENT_MESSAGE)
         }
         // Materialize the blob from the picker URI — works for native
         // cache files and web blob URLs alike (see .one/docs/native/document-picker.md).
@@ -604,39 +564,40 @@ export function Chat({ threadId }: { threadId?: string }) {
         uploaded.push({ fileId })
       }
       const filesArg = uploaded.length > 0 ? { files: uploaded } : {}
-      if (threadId) {
-        await sendMessage({ threadId, prompt, ...filesArg })
+      if (appId || threadId) {
+        await sendMessage({ appId, threadId, prompt, ...filesArg })
       } else {
-        const result = await sendMessage({ prompt, ...filesArg })
+        const targetNames = targets.map((p) => platformNames[p]).join(', ')
+        const text = home ? prompt + '\n\nBuild for ' + targetNames + '.' : prompt
+        const result = await sendMessage({ prompt: text, ...filesArg })
         await router.push(`/threads/${result.threadId}`)
       }
     },
-    [threadId, sendMessage, router, generateUploadUrl, registerUpload],
+    [threadId, appId, home, sendMessage, router, generateUploadUrl, registerUpload, targets],
   )
 
   async function handleSubmit() {
     const prompt = draft.trim()
     const files = attachments
     if (!prompt && files.length === 0) return
-    setDraft('')
-    setAttachments([])
-    setFailedSend(null)
+    if (sending || voice.active || picking) return
+    if (!isAuthenticated) {
+      requestSignIn('send')
+      return
+    }
+    feedback('impact')
+    setSending(true)
+    setFailedSend(false)
     setAttachmentError(null)
     try {
       await deliver(prompt, files)
+      setDraft('')
+      setAttachments([])
     } catch {
-      setFailedSend({ prompt, files })
-    }
-  }
-
-  async function retryFailed() {
-    if (!failedSend) return
-    const send = failedSend
-    setFailedSend(null)
-    try {
-      await deliver(send.prompt, send.files)
-    } catch {
-      setFailedSend(send)
+      feedback('error')
+      setFailedSend(true)
+    } finally {
+      setSending(false)
     }
   }
 
@@ -658,16 +619,21 @@ export function Chat({ threadId }: { threadId?: string }) {
   const isLoadingThread =
     !!threadId && paginationStatus === 'LoadingFirstPage' && messages.length === 0
 
+  const stopped =
+    open || editing || !!draft || !!attachments.length || voice.active || picking || selecting
+  useEffect(() => {
+    if (open && voice.active) voice.cancel()
+  }, [open, voice.active, voice.cancel])
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        flex: 1,
-        minHeight: 0,
-        width: '100%',
-      }}
-    >
+    <div className={home ? 'scroll public-page' : 'conversation'}>
+      {!home && (
+        <div className="chat-header">
+          <Link className="quiet" href={app ? `/apps/${app._id}` : '/chats'}>
+            <Icon name="back" />
+            <span>{app?.name ?? 'Chats'}</span>
+          </Link>
+        </div>
+      )}
       {isLoadingThread ? (
         <div
           role="status"
@@ -682,49 +648,16 @@ export function Chat({ threadId }: { threadId?: string }) {
           }}
         >
           <UI.Spinner size="large" aria-label="Loading conversation" />
-          <span style={{ fontSize: 14, color: tokens.mutedForeground }}>
-            Loading conversation…
-          </span>
+          <span style={{ fontSize: 14, color: tokens.mutedForeground }}>Loading conversation…</span>
         </div>
       ) : messages.length === 0 ? (
-        // New chat (or a thread with no saved messages yet): sandboxer's
-        // ConversationEmptyState. Rendered directly rather than via
-        // VirtualList's `empty` slot so the first-run screen does not
-        // depend on list virtualization mounting.
-        <div
-          style={{
-            display: 'flex',
-            flex: 1,
-            minHeight: 0,
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 4,
-            padding: 32,
-            textAlign: 'center',
-          }}
-        >
-          <h1
-            style={{
-              margin: 0,
-              fontSize: 14,
-              fontWeight: 600,
-              lineHeight: '20px',
-              color: tokens.foreground,
-            }}
-          >
-            Disposabl
-          </h1>
-          <div
-            style={{
-              fontSize: 14,
-              lineHeight: '20px',
-              color: tokens.mutedForeground,
-            }}
-          >
-            Send a message to start a new chat
+        home ? null : (
+          <div className="empty">
+            {app
+              ? 'What would you like to change in ' + app.name + '?'
+              : 'Chat with Disposabl outside your apps.'}
           </div>
-        </div>
+        )
       ) : (
         <div style={{ display: 'flex', flex: 1, minHeight: 0, position: 'relative' }}>
           <UI.VirtualList
@@ -753,9 +686,7 @@ export function Chat({ threadId }: { threadId?: string }) {
                     disabled={paginationStatus === 'LoadingMore'}
                     onClick={() => loadMore(50)}
                   >
-                    {paginationStatus === 'LoadingMore'
-                      ? 'Loading…'
-                      : 'Load earlier messages'}
+                    {paginationStatus === 'LoadingMore' ? 'Loading…' : 'Load earlier messages'}
                   </button>
                 </div>
               ) : null
@@ -791,75 +722,57 @@ export function Chat({ threadId }: { threadId?: string }) {
         </div>
       )}
 
-      <div
-        style={{
-          width: '100%',
-          maxWidth: 768,
-          marginLeft: 'auto',
-          marginRight: 'auto',
-          boxSizing: 'border-box',
-          flexShrink: 0,
-          padding: 16,
-          paddingBottom: 'calc(16px + env(safe-area-inset-bottom, 0px))',
-        }}
-      >
-        {failedSend ? (
+      <div className={home ? 'welcome' : 'reply'}>
+        {home && <Headline key={template} index={template} stopped={stopped} />}
+        {failedSend && (
           <div role="alert" style={bannerStyle}>
-            <span style={{ minWidth: 0 }}>
-              Message failed to send:{' '}
-              <span style={{ color: tokens.foreground }}>
-                {failedSend.prompt || '(attachments)'}
-              </span>
-              {failedSend.files.length > 0 ? (
-                <span>
-                  {' '}
-                  + {failedSend.files.length} attachment
-                  {failedSend.files.length === 1 ? '' : 's'}
-                </span>
-              ) : null}
-            </span>
-            <button
-              type="button"
-              style={smallButtonStyle}
-              onClick={() => void retryFailed()}
-            >
+            <span>Couldn’t send your message. Your text and attachments are still here.</span>
+            <button style={smallButtonStyle} onClick={() => void handleSubmit()}>
               Retry
             </button>
           </div>
-        ) : null}
+        )}
         {attachmentError ? (
           <div role="alert" style={bannerStyle}>
             <span style={{ minWidth: 0 }}>{attachmentError}</span>
-            <button
-              type="button"
-              style={smallButtonStyle}
-              onClick={() => setAttachmentError(null)}
-            >
+            <button type="button" style={smallButtonStyle} onClick={() => setAttachmentError(null)}>
               Dismiss
             </button>
           </div>
         ) : null}
-        <div style={composerBoxStyle}>
+        <div className="composer">
           <AttachmentChips
             attachments={attachments}
             onRemove={(id) =>
+              !sending &&
+              !picking &&
               setAttachments((current) => current.filter((file) => file.id !== id))
             }
           />
           <UI.TextArea
-            value={draft}
+            value={joinSpeech(draft, voice.transcript)}
+            readOnly={voice.active || sending}
+            onFocus={() => setEditing(true)}
+            onBlur={() => setEditing(false)}
             onValueChange={(next) => setDraft(next)}
-            placeholder="Message Disposabl…"
+            placeholder={
+              home
+                ? 'A racing game set in space…'
+                : app
+                  ? 'What should we change?'
+                  : 'Message Disposabl…'
+            }
             aria-label="Message Disposabl"
             enterKeyHint="send"
-            rows={2}
+            rows={home ? 3 : 2}
             style={{
               width: '100%',
               boxSizing: 'border-box',
               border: 0,
               backgroundColor: 'transparent',
               color: tokens.foreground,
-              fontSize: 15,
+              minHeight: home ? 66 : 44,
+              fontSize: 16,
               lineHeight: '22px',
               fontFamily: 'inherit',
               padding: 0,
@@ -868,57 +781,123 @@ export function Chat({ threadId }: { threadId?: string }) {
               // Enter sends (and steers a running generation — the
               // composer stays enabled while streaming); Shift+Enter
               // inserts a newline.
-              if (event.key === 'Enter' && !event.shiftKey) {
+              if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) {
                 event.preventDefault()
                 void handleSubmit()
               }
             }}
           />
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-            }}
-          >
-            <button
-              type="button"
-              aria-label="Attach files"
-              style={{
-                ...smallButtonStyle,
-                opacity: picking ? 0.5 : 1,
-              }}
-              disabled={picking}
-              onClick={() => void pickAttachments()}
-            >
-              Attach
-            </button>
-            {isBusy ? (
+          {voice.error && (
+            <div role="alert" className="cluster caption">
+              <span className="grow">{voice.error}</span>
               <button
                 type="button"
-                aria-label="Stop"
-                style={stopButtonStyle}
-                onClick={handleStop}
+                aria-label="Dismiss dictation error"
+                className="quiet icon"
+                onClick={voice.dismiss}
               >
-                ■
+                <Icon name="close" />
               </button>
-            ) : (
+            </div>
+          )}
+          <div className="between compose-actions">
+            <div className="cluster">
+              {One.platform === 'ios' || One.platform === 'android' ? (
+                <UI.Menu.Root onOpenChange={setSelecting}>
+                  <UI.Menu.Trigger
+                    aria-label="Attach files"
+                    className="quiet icon"
+                    disabled={
+                      picking || voice.active || sending || attachments.length >= MAX_ATTACHMENTS
+                    }
+                  >
+                    <Icon name="attach" size={21} />
+                  </UI.Menu.Trigger>
+                  <UI.Menu.Popup>
+                    <UI.Menu.Item onClick={() => void pickAttachments(true)}>Photos</UI.Menu.Item>
+                    <UI.Menu.Item onClick={() => void pickAttachments()}>Files</UI.Menu.Item>
+                  </UI.Menu.Popup>
+                </UI.Menu.Root>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Attach files"
+                  className="quiet icon"
+                  disabled={
+                    picking || voice.active || sending || attachments.length >= MAX_ATTACHMENTS
+                  }
+                  onClick={() => void pickAttachments()}
+                >
+                  <Icon name="attach" size={21} />
+                </button>
+              )}
+              {home && !voice.active && (
+                <PlatformChoices
+                  selected={targets}
+                  onChange={setTargets}
+                  disabled={sending}
+                  onOpenChange={setSelecting}
+                />
+              )}
+              {voice.active && (
+                <span role="status" className="caption">
+                  {voice.phase === 'requesting'
+                    ? 'Starting…'
+                    : voice.phase === 'finishing'
+                      ? 'Finishing…'
+                      : 'Listening…'}
+                </span>
+              )}
+            </div>
+            <div className="cluster">
+              {voice.active && (
+                <button className="quiet" onClick={voice.cancel}>
+                  Cancel
+                </button>
+              )}
               <button
                 type="button"
-                aria-label="Send"
-                style={{
-                  ...sendButtonStyle,
-                  opacity: draft.trim() || attachments.length > 0 ? 1 : 0.35,
+                aria-label={voice.active ? 'Stop dictation' : 'Dictate message'}
+                className={voice.active ? 'quiet icon recording' : 'quiet icon'}
+                disabled={
+                  sending || picking || voice.phase === 'requesting' || voice.phase === 'finishing'
+                }
+                onClick={() => {
+                  feedback('selection')
+                  void voice.toggle()
                 }}
-                disabled={!draft.trim() && attachments.length === 0}
-                onClick={() => void handleSubmit()}
               >
-                ↑
+                <Icon name={voice.active ? 'stop' : 'mic'} size={21} />
               </button>
-            )}
+              {voice.active ? null : isBusy ? (
+                <button
+                  type="button"
+                  aria-label="Stop"
+                  style={stopButtonStyle}
+                  onClick={handleStop}
+                >
+                  ■
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Send"
+                  style={{
+                    ...sendButtonStyle,
+                    opacity: draft.trim() || attachments.length > 0 ? 1 : 0.35,
+                  }}
+                  disabled={sending || picking || (!draft.trim() && attachments.length === 0)}
+                  onClick={() => void handleSubmit()}
+                >
+                  {sending ? '…' : <Icon name="arrow" size={22} />}
+                </button>
+              )}
+            </div>
           </div>
         </div>
+        {home && <Examples stage={{ index: template, setIndex: setTemplate, stopped }} />}
       </div>
+      {home && <Footer />}
     </div>
   )
 }

@@ -22,11 +22,15 @@ export default {
         width: 200,
       },
       imagePicker: {
-        camera: 'Take profile photos.',
+        camera: 'Attach a photo to your build prompt.',
+      },
+      speech: {
+        microphone: 'Use your microphone to dictate a build prompt.',
+        recognition: 'Turn your speech into editable text for your app or game.',
       },
       updates: {
         url: 'https://patient-giraffe-483.convex.site/ota',
-        runtimeVersion: '1.0',
+        runtimeVersion: '1.1',
       },
       ios: { bundleId: 'dev.disposabl.one' },
       android: { applicationId: 'dev.disposabl.one' },

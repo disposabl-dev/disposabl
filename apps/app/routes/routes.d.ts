@@ -6,11 +6,24 @@ import type { OneRouter } from 'one'
 declare module 'one' {
   export namespace OneRouter {
     export interface __routes<T extends string = string> extends Record<string, unknown> {
-      StaticRoutes: `/`
-      DynamicRoutes: `/threads/${OneRouter.SingleRoutePart<T>}`
-      DynamicRouteTemplate: `/threads/[threadId]`
+      StaticRoutes:
+        | `/`
+        | `/apps`
+        | `/chats/new`
+        | `/chats`
+        | `/downloads`
+      DynamicRoutes:
+        | `/apps/${OneRouter.SingleRoutePart<T>}/chat`
+        | `/apps/${OneRouter.SingleRoutePart<T>}`
+        | `/threads/${OneRouter.SingleRoutePart<T>}`
+      DynamicRouteTemplate:
+        | `/apps/[appId]/chat`
+        | `/apps/[appId]`
+        | `/threads/[threadId]`
       IsTyped: true
       RouteTypes: {
+        "/apps/[appId]": RouteInfo<{ "appId": string }, "/apps/[appId]">
+        "/apps/[appId]/chat": RouteInfo<{ "appId": string }, "/apps/[appId]/chat">
         "/threads/[threadId]": RouteInfo<{ "threadId": string }, "/threads/[threadId]">
       }
     }
