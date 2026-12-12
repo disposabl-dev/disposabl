@@ -1,4 +1,9 @@
-import { One } from 'one'
+import { One, Link } from 'one'
+import { Dialog } from 'one/ui'
+import { useConvexAuth } from 'convex/react'
+import { useContext, createContext, useEffect, type ReactNode } from 'react'
+import { Icon, Mark } from './Icon'
+import { feedback } from '../lib/feedback'
 import { useState } from 'react'
 import {
   useSignInWithUsernamePassword,
@@ -7,82 +12,48 @@ import {
 import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/username-password'
 import { signInWithUsernamePasswordRef, signUpWithUsernamePasswordRef } from '../lib/auth'
 
-const titleStyle = {
-  margin: '0 0 8px',
-  fontSize: 28,
-  lineHeight: '34px',
-} satisfies One.CSSProperties
+type Intent = 'account' | 'send'
+const SignInContext = createContext<{ open: boolean; requestSignIn: (intent: Intent) => void }>({
+  open: false,
+  requestSignIn: () => {},
+})
+export const useSignInPanel = () => useContext(SignInContext)
 
-const hintStyle = {
-  margin: '0 0 20px',
-  fontSize: 15,
-  lineHeight: '20px',
-  color: 'var(--muted)',
-} satisfies One.CSSProperties
-
-const labelStyle = {
-  display: 'block',
-  fontSize: 15,
-  fontWeight: 600,
-  lineHeight: '20px',
-  marginTop: 16,
-  marginBottom: 6,
-} satisfies One.CSSProperties
-
-const inputStyle = {
-  boxSizing: 'border-box',
-  width: '100%',
-  minHeight: 48,
-  padding: '10px 14px',
-  borderRadius: 12,
-  border: '1px solid var(--line)',
-  fontFamily: 'inherit',
-  fontSize: 17,
-  lineHeight: '24px',
-  color: 'var(--ink)',
-  backgroundColor: 'var(--paper)',
-} satisfies One.CSSProperties
-
-const buttonStyle = {
-  color: 'light-dark(#000, #fff)',
-  backgroundColor: 'light-dark(#eee, #3a3a3c)',
-  border: 0,
-  borderRadius: 12,
-  minHeight: 48,
-  minWidth: 64,
-  padding: '10px 16px',
-  fontFamily: 'inherit',
-  fontSize: 17,
-  fontWeight: 600,
-  lineHeight: '24px',
-} satisfies One.CSSProperties
-
-const primaryButtonStyle = {
-  ...buttonStyle,
-  marginTop: 24,
-  width: '100%',
-  color: 'var(--on-action)',
-  backgroundColor: 'var(--action)',
-} satisfies One.CSSProperties
-
-const linkButtonStyle = {
-  ...buttonStyle,
-  marginTop: 16,
-  minHeight: 44,
-  backgroundColor: 'transparent',
-  fontWeight: 400,
-} satisfies One.CSSProperties
-
-const errorStyle = {
-  marginTop: 16,
-  padding: '10px 16px',
-  borderRadius: 12,
-  fontSize: 15,
-  fontWeight: 600,
-  lineHeight: '20px',
-  color: 'light-dark(#7f1d1d, #fecaca)',
-  backgroundColor: 'light-dark(rgba(220, 38, 38, 0.12), rgba(248, 113, 113, 0.18))',
-} satisfies One.CSSProperties
+export function SignInProvider({ children }: { children: ReactNode }) {
+  const { isAuthenticated } = useConvexAuth()
+  const [intent, setIntent] = useState<Intent>()
+  useEffect(() => {
+    if (isAuthenticated) setIntent(undefined)
+  }, [isAuthenticated])
+  const open = !!intent && !isAuthenticated
+  return (
+    <SignInContext.Provider
+      value={{
+        open,
+        requestSignIn: (value) => {
+          feedback('impact')
+          setIntent(value)
+        },
+      }}
+    >
+      {children}
+      <Dialog.Root
+        presentation="adaptive"
+        open={open}
+        onOpenChange={(value) => {
+          if (!value) setIntent(undefined)
+        }}
+      >
+        <Dialog.Viewport>
+          <Dialog.Backdrop className="login-backdrop" />
+          <Dialog.Popup className="login-popup">
+            {open && <AuthScreen sending={intent === 'send'} close={() => setIntent(undefined)} />}
+          </Dialog.Popup>
+        </Dialog.Viewport>
+      </Dialog.Root>
+    </SignInContext.Provider>
+  )
+}
 
 type FlowFailure = {
   userError: {
@@ -127,7 +98,7 @@ function errorMessage(failure: FlowFailure): string {
   }
 }
 
-export default function AuthScreen() {
+export default function AuthScreen({ sending, close }: { sending?: boolean; close?: () => void }) {
   const { signIn, pending: signingIn } = useSignInWithUsernamePassword({
     signInWithUsernamePassword: signInWithUsernamePasswordRef,
   })
@@ -152,34 +123,61 @@ export default function AuthScreen() {
       setError('Enter a password.')
       return
     }
-    const result =
-      mode === 'signIn'
-        ? await signIn({ username: trimmedUsername, password })
-        : await signUp({ username: trimmedUsername, password })
-    if (result.status !== 'complete') {
-      setError(errorMessage(result))
+    try {
+      const result =
+        mode === 'signIn'
+          ? await signIn({ username: trimmedUsername, password })
+          : await signUp({ username: trimmedUsername, password })
+      if (result.status !== 'complete') {
+        feedback('error')
+        setError(errorMessage(result))
+      } else feedback('success')
+    } catch {
+      feedback('error')
+      setError('Couldn’t connect. Please try again.')
     }
-    // On success ConvexAuthProvider adopts the session and AuthGate swaps
-    // this screen for the app.
   }
 
+  const title = mode === 'signIn' ? 'Continue to Disposabl' : 'Create an account'
   return (
-    <section style={{ width: '100%', maxWidth: 380 }} aria-label="Sign in">
-      <h1 style={titleStyle}>{mode === 'signIn' ? 'Sign in' : 'Create account'}</h1>
-      <p style={hintStyle}>
-        {mode === 'signIn'
-          ? 'Continue building your apps and games.'
-          : `Choose a username and a password of at least ${DEFAULT_MIN_PASSWORD_LENGTH} characters.`}
-      </p>
+    <section className="login" aria-label={title}>
+      {close ? (
+        <button
+          type="button"
+          className="login-close"
+          disabled={pending}
+          aria-label={sending ? 'Back to your idea' : 'Close'}
+          onClick={close}
+        >
+          <Icon name="close" />
+        </button>
+      ) : (
+        <Link href="/" className="login-close" aria-label="Close">
+          <Icon name="close" />
+        </Link>
+      )}
+      <div className="login-title">
+        <Mark size={38} />
+        {close ? (
+          <Dialog.Title className="login-heading">{title}</Dialog.Title>
+        ) : (
+          <h1 className="login-heading">{title}</h1>
+        )}
+        {mode === 'signUp' ? (
+          <p>Use at least {DEFAULT_MIN_PASSWORD_LENGTH} characters for your password.</p>
+        ) : (
+          sending && (
+            <p>Sign in to send your idea. Your text and files will be here when you return.</p>
+          )
+        )}
+      </div>
       <form
         onSubmit={(event) => {
           event.preventDefault()
           void submit()
         }}
       >
-        <label style={labelStyle} htmlFor="disposabl-username">
-          Username
-        </label>
+        <label htmlFor="disposabl-username">Username</label>
         <input
           id="disposabl-username"
           name="username"
@@ -191,11 +189,9 @@ export default function AuthScreen() {
           disabled={pending}
           value={username}
           onChange={(event) => setUsername(event.currentTarget.value)}
-          style={inputStyle}
+          className="login-field"
         />
-        <label style={labelStyle} htmlFor="disposabl-password">
-          Password
-        </label>
+        <label htmlFor="disposabl-password">Password</label>
         <input
           id="disposabl-password"
           name="password"
@@ -205,32 +201,33 @@ export default function AuthScreen() {
           disabled={pending}
           value={password}
           onChange={(event) => setPassword(event.currentTarget.value)}
-          style={inputStyle}
+          className="login-field"
         />
         {error ? (
-          <div role="alert" aria-live="polite" style={errorStyle}>
+          <div role="alert" aria-live="polite" className="login-error">
             {error}
           </div>
         ) : null}
         <button
           type={One.platform === 'web' ? 'submit' : 'button'}
           onClick={One.platform === 'web' ? undefined : () => void submit()}
-          style={primaryButtonStyle}
-          disabled={pending}
+          className="login-primary"
+          disabled={pending || !username.trim() || !password}
         >
-          {pending ? 'Please wait…' : mode === 'signIn' ? 'Sign in' : 'Create account'}
+          {pending ? 'Please wait…' : mode === 'signIn' ? 'Continue' : 'Create account'}
         </button>
       </form>
       <button
         type="button"
-        style={linkButtonStyle}
+        className="login-toggle"
         disabled={pending}
         onClick={() => {
+          feedback('selection')
           setMode(mode === 'signIn' ? 'signUp' : 'signIn')
           setError('')
         }}
       >
-        {mode === 'signIn' ? 'Need an account? Create one' : 'Already have an account? Sign in'}
+        {mode === 'signIn' ? 'Create an account' : 'Back to sign in'}
       </button>
     </section>
   )

@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { Link, useRouter } from 'one'
 import { useMutation } from 'convex/react'
 import { createAppRef, useApps } from '../../hooks/useProjects'
-import { platformNames, platforms, type Platform } from '../../lib/projects'
+import { platforms, type Platform } from '../../lib/projects'
 import { Icon } from '../../components/Icon'
-import { PlatformChoices } from '../../components/Platforms'
+import { PlatformChoices, PlatformIcons } from '../../components/Platforms'
 import { Examples } from '../../components/Examples'
 
 function CreateApp({ cancel }: { cancel: () => void }) {
@@ -44,7 +44,10 @@ function CreateApp({ cancel }: { cancel: () => void }) {
         disabled={pending}
         onChange={(event) => setName(event.currentTarget.value)}
       />
-      <PlatformChoices selected={targets} onChange={setTargets} />
+      <div className="between">
+        <span className="muted">Platforms</span>
+        <PlatformChoices selected={targets} onChange={setTargets} disabled={pending} />
+      </div>
       <p className="muted">
         This creates a private GitHub repository and a Convex project in your connected accounts.
       </p>
@@ -87,9 +90,7 @@ function CloudApps() {
               <span className="tile">{app.name.slice(0, 1)}</span>
               <span className="grow">
                 <span className="emphasis">{app.name}</span>
-                <span className="caption">
-                  {(app.platforms ?? []).map((p) => platformNames[p as Platform] ?? p).join(' · ')}
-                </span>
+                <PlatformIcons selected={app.platforms ?? ['web']} />
               </span>
               {app.provisioning && app.provisioning.status !== 'ready' && (
                 <span className="caption">

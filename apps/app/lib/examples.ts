@@ -1,5 +1,7 @@
 import chef from '../assets/pocket-chef.jpg'
 import drift from '../assets/neon-drift.jpg'
+import inbox from '../assets/inbox-zero.jpg'
+import scout from '../assets/codebase-scout.jpg'
 import pulse from '../assets/pulse-studio.jpg'
 import type { Deployment, Preview, Releases } from './projects'
 import { platforms } from './projects'
@@ -7,6 +9,7 @@ import { platforms } from './projects'
 export const examples = [
   {
     id: 'pocket-chef',
+    headline: ['Make your own', 'software'],
     name: 'Pocket Chef',
     category: 'Meal planner',
     image: chef,
@@ -19,6 +22,7 @@ export const examples = [
   },
   {
     id: 'neon-drift',
+    headline: ['Build games for', 'every screen'],
     name: 'Neon Drift',
     category: 'Racing game',
     image: drift,
@@ -30,7 +34,21 @@ export const examples = [
     builds: ['success', 'building', 'success', 'success'],
   },
   {
+    id: 'inbox-zero',
+    headline: ['Run AI agents', 'on autopilot'],
+    name: 'Inbox Zero',
+    category: 'Email assistant',
+    image: inbox,
+    prompt:
+      'Build an email assistant that highlights urgent messages, finds travel plans and suggests replies I can edit.',
+    version: '1.0',
+    change: 'Travel plans',
+    releases: { ios: 'ready', android: 'processing' },
+    builds: ['success', 'success', 'building', 'success'],
+  },
+  {
     id: 'pulse-studio',
+    headline: ['Craft apps that', 'feel native'],
     name: 'Pulse Studio',
     category: 'Habit tracker',
     image: pulse,
@@ -39,6 +57,19 @@ export const examples = [
     version: '2.1',
     change: 'Weekly streaks',
     releases: { ios: 'live', android: 'review' },
+    builds: ['success', 'success', 'success', 'success'],
+  },
+  {
+    id: 'codebase-scout',
+    headline: ['Ship apps, games', '& AI agents'],
+    name: 'Codebase Scout',
+    category: 'Code review assistant',
+    image: scout,
+    prompt:
+      'Make an assistant that reviews pull requests, summarizes what changed in plain language and checks the test results.',
+    version: '1.1',
+    change: 'Review summary',
+    releases: { ios: 'changes', android: 'live' },
     builds: ['success', 'success', 'success', 'success'],
   },
 ] as const

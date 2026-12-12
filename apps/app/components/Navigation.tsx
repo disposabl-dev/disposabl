@@ -1,4 +1,5 @@
 import { Link, One, usePathname, useWindowSize } from 'one'
+import { Menu } from 'one/ui'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { useConvexAuth, useQuery } from 'convex/react'
 import type { ReactNode } from 'react'
@@ -6,48 +7,55 @@ import { useState } from 'react'
 import { useAppUpdates } from '../hooks/useAppUpdates'
 import { viewerRef } from '../lib/auth'
 import { Icon, Mark } from './Icon'
+import { useSignInPanel } from './AuthScreen'
+import { feedback, hapticsEnabled, setHaptics, supportsHaptics } from '../lib/feedback'
 import { Threads } from './Threads'
 
 function Account() {
   const viewer = useQuery(viewerRef, {})
   const { signOut } = useAuthActions()
+  const [haptic, setHaptic] = useState(hapticsEnabled)
   const [pending, setPending] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [confirm, setConfirm] = useState(false)
-  if (!confirm)
-    return (
-      <button
-        type="button"
-        className="nav-item"
-        aria-label="Account"
-        onClick={() => setConfirm(true)}
-      >
+  return (
+    <Menu.Root
+      onOpenChange={(open) => {
+        if (open) feedback('selection')
+      }}
+    >
+      <Menu.Trigger className="nav-item" aria-label="Account" disabled={pending}>
         <Icon name="account" />
         <span className="account-name">{viewer?.name || 'Account'}</span>
-      </button>
-    )
-  return (
-    <div className="cluster">
-      <button
-        type="button"
-        className="nav-item"
-        disabled={pending}
-        aria-label={failed ? 'Retry sign out' : 'Sign out'}
-        onClick={() => {
-          setPending(true)
-          void signOut().catch(() => {
-            setPending(false)
-            setFailed(true)
-          })
-        }}
-      >
-        <Icon name="logout" />
-        <span>{failed ? 'Retry' : pending ? 'Signing out…' : 'Sign out'}</span>
-      </button>
-      <button className="quiet icon" aria-label="Cancel sign out" onClick={() => setConfirm(false)}>
-        <Icon name="close" />
-      </button>
-    </div>
+      </Menu.Trigger>
+      <Menu.Popup align="end" className="platform-dropdown">
+        {supportsHaptics && (
+          <Menu.CheckboxItem
+            className="platform-option"
+            checked={haptic}
+            closeOnClick={false}
+            onCheckedChange={(enabled) => {
+              setHaptics(enabled)
+              setHaptic(enabled)
+            }}
+          >
+            Haptic feedback
+          </Menu.CheckboxItem>
+        )}
+        <Menu.Item
+          className="platform-option"
+          disabled={pending}
+          onClick={() => {
+            setPending(true)
+            void signOut().catch(() => {
+              setPending(false)
+              setFailed(true)
+            })
+          }}
+        >
+          {failed ? 'Retry sign out' : 'Sign out'}
+        </Menu.Item>
+      </Menu.Popup>
+    </Menu.Root>
   )
 }
 
@@ -58,6 +66,7 @@ const pages = [
 
 export function AppFrame({ children }: { children: ReactNode }) {
   const path = usePathname()
+  const { requestSignIn } = useSignInPanel()
   const { isAuthenticated } = useConvexAuth()
   const { width, height } = useWindowSize()
   const { available, updating, applyUpdate } = useAppUpdates()
@@ -82,6 +91,7 @@ export function AppFrame({ children }: { children: ReactNode }) {
                 key={page.href}
                 href={page.href}
                 className={active ? 'nav-item selected' : 'nav-item'}
+                onClick={() => feedback('selection')}
                 aria-label={page.name}
                 aria-current={active ? 'page' : undefined}
               >
@@ -99,7 +109,13 @@ export function AppFrame({ children }: { children: ReactNode }) {
             {updating ? 'Updating…' : 'Update'}
           </button>
         )}
-        {isAuthenticated && <Account />}
+        {isAuthenticated ? (
+          <Account />
+        ) : (
+          <button className="primary continue" onClick={() => requestSignIn('account')}>
+            Continue
+          </button>
+        )}
       </header>
       <div className="route-content">
         {showThreads && (

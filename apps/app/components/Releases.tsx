@@ -1,3 +1,4 @@
+import { feedback } from '../lib/feedback'
 import { useState } from 'react'
 import { One } from 'one'
 import { useMutation } from 'convex/react'
@@ -230,7 +231,10 @@ export function ReleasePanel({
                   className="item"
                   aria-label={info.name + ', ' + (stage ? stageName(stage, store) : 'Manage')}
                   aria-expanded={open}
-                  onClick={() => select(open ? undefined : store)}
+                  onClick={() => {
+                    feedback('selection')
+                    select(open ? undefined : store)
+                  }}
                 >
                   <span className="tile">
                     <Icon name={store} size={22} />

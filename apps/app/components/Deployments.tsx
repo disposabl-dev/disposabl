@@ -1,3 +1,4 @@
+import { feedback } from '../lib/feedback'
 import { useState } from 'react'
 import { One } from 'one'
 import { Spinner } from 'one/ui'
@@ -131,7 +132,10 @@ export function Deployments({
               key={p._id}
               className="secondary branch"
               aria-pressed={p._id === preview?._id}
-              onClick={() => setSelection(p._id)}
+              onClick={() => {
+                feedback('selection')
+                setSelection(p._id)
+              }}
             >
               {p.previewSlug}
               {p.prNumber && ' · #' + p.prNumber}
@@ -141,7 +145,10 @@ export function Deployments({
             <button
               className="secondary"
               aria-pressed={!preview}
-              onClick={() => setSelection('production')}
+              onClick={() => {
+                feedback('selection')
+                setSelection('production')
+              }}
             >
               Production
             </button>
@@ -166,7 +173,10 @@ export function Deployments({
                   className="item"
                   aria-label={name + ', ' + label}
                   aria-expanded={open}
-                  onClick={() => setSelected(open ? '' : row._id)}
+                  onClick={() => {
+                    feedback('selection')
+                    setSelected(open ? '' : row._id)
+                  }}
                 >
                   <span className="tile">
                     <Icon name={platforms.includes(platform) ? platform : 'layers'} size={22} />

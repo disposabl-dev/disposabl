@@ -16,3 +16,18 @@ button:focus-visible, a:focus-visible, input:focus-visible { outline: 3px solid 
 }
 .intro h1 { text-wrap: balance; }
 .composer textarea::placeholder { color: var(--muted); }
+.shell .platform-picker:hover, .shell .platform-picker[aria-expanded="true"], .platform-option[data-highlighted] { background-color: var(--soft); }
+.login button:focus-visible, .login input:focus-visible { outline: 3px solid #43816c; outline-offset: 3px; }
+@media (prefers-reduced-motion: no-preference) {
+  .indicators span { transition: width .25s ease-out, background-color .25s ease-out; }
+  .platform-icons span { transition: opacity .15s ease; }
+}
+.login-backdrop { background: #07142357; backdrop-filter: blur(6px); }
+.login .login-close { border-radius: 50%; }
+.login .login-close:focus-visible { outline-width: 2px; outline-offset: -5px; }
+.platform-dropdown .platform-note { color: var(--muted); font-size: 12px; font-weight: 400; }
+.platform-dropdown .platform-option { cursor: pointer; }
+.platform-dropdown .platform-option[aria-disabled="true"] { cursor: default; }
+@media (hover: hover) {
+  .slide-link:hover, .chat-link:hover { opacity: .88; }
+}

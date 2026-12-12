@@ -1,4 +1,7 @@
 const paths = {
+  pause: 'M9 5v14M15 5v14',
+  play: 'M7 4v16l12-8Z',
+  left: 'm15 6-6 6 6 6',
   plus: 'M12 5v14M5 12h14',
   apps: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   chat: 'M7 20l-4 1 1-5a9 9 0 1 1 3 4ZM8 10h8M8 14h5',

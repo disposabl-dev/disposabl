@@ -23,12 +23,13 @@ import {
 import { WorkDivider } from './WorkDivider'
 import { MessageMarkdown } from './MessageMarkdown'
 
-import AuthScreen from './AuthScreen'
+import { useSignInPanel } from './AuthScreen'
+import { feedback } from '../lib/feedback'
 import { useDictation, joinSpeech } from '../hooks/useDictation'
 import { examples } from '../lib/examples'
 import { platforms, platformNames, type Platform } from '../lib/projects'
 import { PlatformChoices } from './Platforms'
-import { Examples } from './Examples'
+import { Examples, Headline } from './Examples'
 import { Icon } from './Icon'
 
 const tokens = {
@@ -306,8 +307,9 @@ export function Chat({
   app?: { _id: string; name: string }
   direct?: boolean
 }) {
-  const { isAuthenticated, isLoading } = useConvexAuth()
-  const [needsSignIn, setNeedsSignIn] = useState(false)
+  const { isAuthenticated } = useConvexAuth()
+  const { requestSignIn, open } = useSignInPanel()
+  const [editing, setEditing] = useState(false)
   const home = !threadId && !app && !direct
   const appId = app?._id
   const router = useRouter()
@@ -440,20 +442,15 @@ export function Chat({
 
   const [failedSend, setFailedSend] = useState(false)
   const params = useSearchParams()
-  const example = home && examples.find((item) => item.id === params.get('idea'))
+  const idea = home ? examples.findIndex((item) => item.id === params.get('idea')) : -1
+  const example = examples[idea]
+  const [template, setTemplate] = useState(Math.max(idea, 0))
   const [draft, setDraft] = useState(example ? example.prompt : '')
   const [targets, setTargets] = useState<Platform[]>(platforms)
-  const targetLabel =
-    targets.length === platforms.length
-      ? 'All platforms'
-      : targets.length === 1
-        ? 'Web'
-        : targets.length + ' platforms'
   const [selecting, setSelecting] = useState(false)
   const [sending, setSending] = useState(false)
   const voice = useDictation(setDraft)
   const [attachments, setAttachments] = useState<PendingAttachment[]>([])
-  const [choosing, setChoosing] = useState(false)
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [picking, setPicking] = useState(false)
   const attachmentIdRef = useRef(0)
@@ -465,7 +462,7 @@ export function Chat({
 
   async function pickAttachments(photos = false) {
     if (picking) return
-    setChoosing(false)
+    feedback('selection')
     setAttachmentError(null)
     setPicking(true)
     try {
@@ -584,11 +581,10 @@ export function Chat({
     if (!prompt && files.length === 0) return
     if (sending || voice.active || picking) return
     if (!isAuthenticated) {
-      setNeedsSignIn(true)
+      requestSignIn('send')
       return
     }
-    setSelecting(false)
-    setChoosing(false)
+    feedback('impact')
     setSending(true)
     setFailedSend(false)
     setAttachmentError(null)
@@ -597,6 +593,7 @@ export function Chat({
       setDraft('')
       setAttachments([])
     } catch {
+      feedback('error')
       setFailedSend(true)
     } finally {
       setSending(false)
@@ -621,19 +618,11 @@ export function Chat({
   const isLoadingThread =
     !!threadId && paginationStatus === 'LoadingFirstPage' && messages.length === 0
 
-  if (needsSignIn && !isAuthenticated) {
-    return (
-      <div className="scroll">
-        <div className="auth sign-in stack">
-          <button className="quiet" onClick={() => setNeedsSignIn(false)}>
-            <Icon name="back" />
-            Back to your idea
-          </button>
-          {isLoading ? <p role="status">Checking your account…</p> : <AuthScreen />}
-        </div>
-      </div>
-    )
-  }
+  const stopped =
+    open || editing || !!draft || !!attachments.length || voice.active || picking || selecting
+  useEffect(() => {
+    if (open && voice.active) voice.cancel()
+  }, [open, voice.active, voice.cancel])
   return (
     <div className={home ? 'scroll' : 'conversation'}>
       {!home && (
@@ -733,12 +722,7 @@ export function Chat({
       )}
 
       <div className={home ? 'welcome' : 'reply'}>
-        {home && (
-          <div className="intro">
-            <h1>What do you want to build?</h1>
-            <p>Describe an app or game in your own words.</p>
-          </div>
-        )}
+        {home && <Headline key={template} index={template} stopped={stopped} />}
         {failedSend && (
           <div role="alert" style={bannerStyle}>
             <span>Couldn’t send your message. Your text and attachments are still here.</span>
@@ -767,6 +751,8 @@ export function Chat({
           <UI.TextArea
             value={joinSpeech(draft, voice.transcript)}
             readOnly={voice.active || sending}
+            onFocus={() => setEditing(true)}
+            onBlur={() => setEditing(false)}
             onValueChange={(next) => setDraft(next)}
             placeholder={
               home
@@ -815,37 +801,42 @@ export function Chat({
           )}
           <div className="between compose-actions">
             <div className="cluster">
-              <button
-                type="button"
-                aria-label="Attach files"
-                className="quiet icon"
-                disabled={
-                  picking || voice.active || sending || attachments.length >= MAX_ATTACHMENTS
-                }
-                onClick={() => {
-                  if (One.platform === 'ios' || One.platform === 'android') {
-                    setSelecting(false)
-                    setChoosing(!choosing)
-                  } else void pickAttachments()
-                }}
-              >
-                <Icon name="attach" size={21} />
-              </button>
-              {home && !voice.active && (
+              {One.platform === 'ios' || One.platform === 'android' ? (
+                <UI.Menu.Root onOpenChange={setSelecting}>
+                  <UI.Menu.Trigger
+                    aria-label="Attach files"
+                    className="quiet icon"
+                    disabled={
+                      picking || voice.active || sending || attachments.length >= MAX_ATTACHMENTS
+                    }
+                  >
+                    <Icon name="attach" size={21} />
+                  </UI.Menu.Trigger>
+                  <UI.Menu.Popup>
+                    <UI.Menu.Item onClick={() => void pickAttachments(true)}>Photos</UI.Menu.Item>
+                    <UI.Menu.Item onClick={() => void pickAttachments()}>Files</UI.Menu.Item>
+                  </UI.Menu.Popup>
+                </UI.Menu.Root>
+              ) : (
                 <button
                   type="button"
-                  className="quiet target"
-                  aria-label={targetLabel}
-                  aria-expanded={selecting}
-                  onClick={() => {
-                    setChoosing(false)
-                    setSelecting(!selecting)
-                  }}
+                  aria-label="Attach files"
+                  className="quiet icon"
+                  disabled={
+                    picking || voice.active || sending || attachments.length >= MAX_ATTACHMENTS
+                  }
+                  onClick={() => void pickAttachments()}
                 >
-                  <Icon name="devices" />
-                  <span>{targetLabel}</span>
-                  <Icon name="down" size={14} />
+                  <Icon name="attach" size={21} />
                 </button>
+              )}
+              {home && !voice.active && (
+                <PlatformChoices
+                  selected={targets}
+                  onChange={setTargets}
+                  disabled={sending}
+                  onOpenChange={setSelecting}
+                />
               )}
               {voice.active && (
                 <span role="status" className="caption">
@@ -871,8 +862,7 @@ export function Chat({
                   sending || picking || voice.phase === 'requesting' || voice.phase === 'finishing'
                 }
                 onClick={() => {
-                  setChoosing(false)
-                  setSelecting(false)
+                  feedback('selection')
                   void voice.toggle()
                 }}
               >
@@ -903,19 +893,8 @@ export function Chat({
               )}
             </div>
           </div>
-          {choosing && (
-            <div className="cluster">
-              <button className="secondary" onClick={() => void pickAttachments(true)}>
-                Photos
-              </button>
-              <button className="secondary" onClick={() => void pickAttachments()}>
-                Files
-              </button>
-            </div>
-          )}
-          {selecting && <PlatformChoices selected={targets} onChange={setTargets} />}
         </div>
-        {home && <Examples />}
+        {home && <Examples stage={{ index: template, setIndex: setTemplate, stopped }} />}
       </div>
     </div>
   )

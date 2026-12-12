@@ -9,8 +9,7 @@ import { convexUrl } from '../hooks/useProjects'
 import { examples } from '../lib/examples'
 import { convexAuthApi } from '../lib/auth'
 import { tokenStorage } from '../lib/authStorage'
-import AuthScreen from './AuthScreen'
-import { Mark } from './Icon'
+import AuthScreen, { SignInProvider } from './AuthScreen'
 
 const pageStyle = {
   color: 'var(--ink)',
@@ -89,11 +88,7 @@ function AuthGate({ children }: { children: ReactNode }) {
   if (!isAuthenticated) {
     return (
       <div style={centeredStyle}>
-        <div className="auth stack">
-          <Link className="brand" href="/">
-            <Mark size={34} />
-            Disposabl
-          </Link>
+        <div className="auth">
           <AuthScreen />
         </div>
       </div>
@@ -157,7 +152,9 @@ export default function Shell({ children }: { children: ReactNode }) {
       >
         <PageBoundary key={path}>
           <AuthGate>
-            <AppFrame>{children}</AppFrame>
+            <SignInProvider>
+              <AppFrame>{children}</AppFrame>
+            </SignInProvider>
           </AuthGate>
         </PageBoundary>
       </ConvexAuthProvider>
