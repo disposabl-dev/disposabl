@@ -9,7 +9,7 @@ import { requiredGitHubConnection } from "../connections";
 import { createDeployKey, deleteProject, ensureProduction, ensureProject, verifyTeam } from "./convexProject";
 import { deleteRepository, ensureDeploySecrets, ensureRepository, installationFor, seedRepository, signGitHubApp } from "./githubRepo";
 import { convexCredential } from "../../connections/verify";
-import { createStarter } from "create-disposabl-app/starter.mjs";
+import { createStarter } from "../../../starter/generate";
 
 const state = internal.apps.actions.state;
 
