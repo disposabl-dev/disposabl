@@ -128,7 +128,8 @@ section, form {
   max-width: 360px;
 }
 button, input {
-  padding: 14px;
+  padding: 10px 14px;
+  min-height: 44px;
   font-size: 16px;
   border: 1px solid #bbc9c1;
   border-radius: 12px;
@@ -138,6 +139,16 @@ button, input {
 button {
   background: #19342d;
   color: white;
+}
+.switch {
+  background: transparent;
+  border: none;
+  color: #19342d;
+  padding: 0;
+  text-align: left;
+}
+h1 {
+  margin: 0;
 }
 `,
     "convex.json": json({ codegen: { fileType: "ts" } }),
