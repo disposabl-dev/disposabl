@@ -9,20 +9,32 @@ const platform = v.union(
   v.literal("macos"),
 );
 
+export const provider = v.union(v.literal("github"), v.literal("convex"));
+export const github = v.object({
+  owner: v.string(),
+  installationId: v.string(),
+  member: v.object({ id: v.number(), login: v.string() }),
+});
+export const convex = v.object({ teamId: v.number(), sealedAccessToken: v.string() });
+
 export default defineSchema({
   ...authTables,
 
   connections: defineTable({
     userId: v.id("users"),
-    github: v.optional(
-      v.object({
-        owner: v.string(),
-        installationId: v.string(),
-        member: v.object({ id: v.number(), login: v.string() }),
-      }),
-    ),
-    convex: v.optional(v.object({ teamId: v.number(), sealedAccessToken: v.string() })),
+    github: v.optional(github),
+    convex: v.optional(convex),
   }).index("by_userId", ["userId"]),
+
+  // A pending attempt leaves the current connection intact until verification succeeds.
+  connectionFlows: defineTable({
+    userId: v.id("users"),
+    provider,
+    stateHash: v.string(),
+    expiresAt: v.number(),
+  })
+    .index("by_stateHash", ["stateHash"])
+    .index("by_userId_and_provider", ["userId", "provider"]),
 
   apps: defineTable({
     userId: v.id("users"),
