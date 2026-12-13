@@ -1,8 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "./_generated/dataModel";
-import { mutation, type MutationCtx } from "./_generated/server";
-import { downloadBucket, signedUrl, uploadBucket } from "./buckets";
+import { env, mutation, type MutationCtx } from "./_generated/server";
 
 async function requireUser(ctx: MutationCtx) {
   const userId = await getAuthUserId(ctx);
@@ -10,86 +8,133 @@ async function requireUser(ctx: MutationCtx) {
   return userId;
 }
 
-async function ownedFile(ctx: MutationCtx, fileId: Id<"files">) {
-  const userId = await requireUser(ctx);
-  const file = await ctx.db.get("files", fileId);
-  if (!file || file.userId !== userId) throw new ConvexError("File not found");
-  return file;
+function storage(prefix: "B2" | "R2") {
+  const variables: Readonly<Record<string, string | undefined>> = env;
+  const read = (key: string) => variables[`${prefix}_${key}`]?.trim();
+  const bucket = read("BUCKET");
+  const endpoint = read("ENDPOINT");
+  const keyId = read("ACCESS_KEY_ID");
+  const secret = read("SECRET_ACCESS_KEY");
+  if (!bucket || !endpoint || !keyId || !secret) return null;
+
+  // One also uses R2_* with a regional Backblaze S3 endpoint.
+  const url = new URL(endpoint);
+  const region = /^s3\.([a-z0-9-]+)\.backblazeb2\.com$/.exec(url.hostname)?.[1];
+  if (url.protocol !== "https:" || (prefix === "B2" && !region)) {
+    throw new ConvexError(`Invalid ${prefix} endpoint`);
+  }
+  const base = `${url.origin}/${encodeURIComponent(bucket)}/files`;
+  return { base, region: region ?? "auto", keyId, secret };
 }
 
-// Convex returns a storage ID to the client. Bind it to this exact upload
-// through the stored MIME parameter so another user can't claim a known ID.
-const uploadTag = (fileId: Id<"files">) => `disposabl-upload=${fileId}`;
+const encoder = new TextEncoder();
+const hex = (bytes: ArrayBuffer) =>
+  Array.from(new Uint8Array(bytes), (b) =>
+    b.toString(16).padStart(2, "0"),
+  ).join("");
 
+async function hmac(key: ArrayBuffer, text: string) {
+  const signingKey = await crypto.subtle.importKey(
+    "raw",
+    key,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  return crypto.subtle.sign("HMAC", signingKey, encoder.encode(text));
+}
+
+// S3 Signature V4 for a direct GET or PUT. Only the host header is signed.
+async function presign(
+  { region, keyId, secret }: NonNullable<ReturnType<typeof storage>>,
+  method: "GET" | "PUT",
+  fileId: string,
+) {
+  const url = new URL(fileId);
+  const timestamp = new Date().toISOString().replace(/[:-]|\.\d{3}/g, "");
+  const scope = [timestamp.slice(0, 8), region, "s3", "aws4_request"];
+  const algorithm = "AWS4-HMAC-SHA256";
+  const query = new URLSearchParams({
+    "X-Amz-Algorithm": algorithm,
+    "X-Amz-Credential": [keyId, ...scope].join("/"),
+    "X-Amz-Date": timestamp,
+    "X-Amz-Expires": method === "PUT" ? "3600" : "300",
+    "X-Amz-SignedHeaders": "host",
+  });
+  const request = [
+    method,
+    url.pathname,
+    query.toString(),
+    `host:${url.host}\n`,
+    "host",
+    "UNSIGNED-PAYLOAD",
+  ].join("\n");
+  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(request));
+  const message = [algorithm, timestamp, scope.join("/"), hex(digest)].join(
+    "\n",
+  );
+  let key = encoder.encode("AWS4" + secret).buffer;
+  for (const part of scope) key = await hmac(key, part);
+  query.set("X-Amz-Signature", hex(await hmac(key, message)));
+  return `${fileId}?${query.toString()}`;
+}
+
+const ownerTag = (userId: string) => `disposabl-owner=${userId}`;
+
+// Send the raw bytes using the returned method and exact Content-Type.
+// Save fileId for PUT, or the storageId from the POST response for Convex.
 export const generateUploadUrl = mutation({
-  args: { contentType: v.string() },
+  args: { contentType: v.optional(v.string()) },
   returns: v.object({
-    fileId: v.id("files"),
+    method: v.union(v.literal("POST"), v.literal("PUT")),
     url: v.string(),
-    method: v.union(v.literal("PUT"), v.literal("POST")),
     contentType: v.string(),
+    fileId: v.optional(v.string()),
   }),
-  handler: async (ctx, { contentType }) => {
+  handler: async (ctx, args) => {
     const userId = await requireUser(ctx);
-    const bucket = uploadBucket();
-    const fileId = await ctx.db.insert("files", {
-      userId,
-      storage: bucket ? { bucketUrl: bucket.bucketUrl } : null,
-    });
-    const type = contentType || "application/octet-stream";
-    if (bucket) {
+    const contentType = args.contentType || "application/octet-stream";
+    const target = storage("B2") ?? storage("R2");
+    if (!target) {
       return {
-        fileId,
-        url: await signedUrl(bucket, userId, fileId, "PUT"),
-        method: "PUT" as const,
-        contentType: type,
+        method: "POST" as const,
+        url: await ctx.storage.generateUploadUrl(),
+        contentType: `${contentType}; ${ownerTag(userId)}`,
       };
     }
-    return {
-      fileId,
-      url: await ctx.storage.generateUploadUrl(),
-      method: "POST" as const,
-      contentType: `${type}; ${uploadTag(fileId)}`,
-    };
+
+    const fileId = `${target.base}/${userId}/${crypto.randomUUID()}`;
+    const url = await presign(target, "PUT", fileId);
+    return { method: "PUT" as const, url, contentType, fileId };
   },
 });
 
-export const finishConvexUpload = mutation({
-  args: { fileId: v.id("files"), storageId: v.id("_storage") },
-  returns: v.null(),
-  handler: async (ctx, { fileId, storageId }) => {
-    const { storage } = await ownedFile(ctx, fileId);
-    if (storage !== null) {
-      throw new ConvexError("Upload already complete");
-    }
-    const metadata = await ctx.db.system.get("_storage", storageId);
-    if (
-      metadata?.contentType?.split(";").at(-1)?.trim() !== uploadTag(fileId)
-    ) {
-      throw new ConvexError("Invalid upload");
-    }
-    await ctx.db.patch("files", fileId, { storage: { storageId } });
-    return null;
-  },
-});
-
-// A fresh signature is required on each call, even when the row hasn't changed.
 export const getFile = mutation({
-  args: { fileId: v.id("files") },
+  args: { fileId: v.string() },
   returns: v.string(),
   handler: async (ctx, { fileId }) => {
-    const { userId, storage } = await ownedFile(ctx, fileId);
-    if (!storage) throw new ConvexError("File not found");
-    if ("bucketUrl" in storage) {
-      return signedUrl(
-        downloadBucket(storage.bucketUrl),
-        userId,
-        fileId,
-        "GET",
-      );
+    const userId = await requireUser(ctx);
+    const id = ctx.db.system.normalizeId("_storage", fileId);
+    if (id) {
+      const file = await ctx.db.system.get("_storage", id);
+      if (file?.contentType?.split(";").at(-1)?.trim() === ownerTag(userId)) {
+        const url = await ctx.storage.getUrl(id);
+        if (url) return url;
+      }
+    } else {
+      // Only sign a configured location under this user's exact prefix.
+      for (const provider of ["B2", "R2"] as const) {
+        const target = storage(provider);
+        if (!target) continue;
+        const prefix = `${target.base}/${userId}/`;
+        if (
+          fileId.startsWith(prefix) &&
+          /^[a-f0-9-]{36}$/.test(fileId.slice(prefix.length))
+        ) {
+          return presign(target, "GET", fileId);
+        }
+      }
     }
-    const url = await ctx.storage.getUrl(storage.storageId);
-    if (!url) throw new ConvexError("File not found");
-    return url;
+    throw new ConvexError("File not found");
   },
 });

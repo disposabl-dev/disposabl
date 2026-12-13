@@ -1,7 +1,0 @@
-{
-  "extends": "../convex/tsconfig.json",
-  "compilerOptions": {
-    "types": ["bun"]
-  },
-  "include": ["./**/*.ts", "../../sdk/**/*.ts"]
-}

@@ -1,17 +1,4 @@
 {
   "name": "@disposabl/sdk",
-  "private": true,
-  "exports": {
-    "./files": "./files.ts"
-  },
-  "imports": {
-    "#upload": {
-      "browser": "./upload.web.ts",
-      "default": "./upload.ts"
-    }
-  },
-  "dependencies": {
-    "backend": "workspace:*",
-    "convex": "^1.51.2"
-  }
+  "private": true
 }
