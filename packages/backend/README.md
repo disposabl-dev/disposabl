@@ -22,6 +22,81 @@ without creating an account, run the auth query. It should return `false`.
 bunx convex run auth:isAuthenticated '{}'
 ```
 
+## App creation
+
+Set these on the Disposabl Convex deployment. Keep them out of the client and
+out of the GitHub repositories created for users.
+
+| Variable | Value |
+| --- | --- |
+| `DISPOSABL_GITHUB_APP_ID` | The GitHub App ID |
+| `DISPOSABL_GITHUB_APP_PRIVATE_KEY` | Its RSA private key in PEM format |
+| `CONNECTIONS_ENCRYPTION_KEY` | A persistent random 32-byte key encoded as base64 |
+
+Install the GitHub App in the target organization with Members read and
+Administration, Contents, Workflows and Secrets write. It needs access to newly
+created repositories. Use `main` as the organization's default branch.
+
+### Connect the signed-in user's accounts
+
+Use a signed-in Convex client. Supply an active organization owner's GitHub
+user token with permission to read membership and a Convex team access token.
+These actions aren't exposed to API keys or MCP. Each state expires after ten
+minutes and works once for the user and provider that requested it. Starting
+again for that provider invalidates its earlier state.
+
+```ts
+const githubState = await client.action(api.connections.start, { provider: "github" });
+await client.action(api.connections.complete, {
+  state: githubState,
+  account: { provider: "github", owner, token: githubUserToken },
+});
+const convexState = await client.action(api.connections.start, { provider: "convex" });
+await client.action(api.connections.complete, {
+  state: convexState,
+  account: { provider: "convex", teamId, token: convexTeamToken },
+});
+```
+
+The backend verifies both accounts. It stores the GitHub installation and
+member IDs and logins, and encrypts the Convex team token with AES-256-GCM
+bound to the user and team. Changing the encryption key requires reconnecting
+Convex unless the saved tokens are re-encrypted first.
+
+### Create and read an app
+
+```ts
+const appId = await client.mutation(api.apps.create, { name: "Field Notes" });
+const app = await client.query(api.apps.get, { appId });
+```
+
+The same operations are available as `POST /api/apps/create` and
+`GET /api/apps/get?appId=…`, with the `apps_create` and `apps_get` scopes and
+MCP tools. The authenticated account owns the app. Reads for missing apps
+and apps owned by another user return `null`.
+
+A name must have 3–100 characters including a letter or number. The optional
+`platforms` array defaults to web, Android, iOS and macOS. Web is always included.
+The optional `features` array defaults to `["authentication"]`. Pass `[]` to
+omit authentication in the generated app.
+
+Creation returns the app ID as soon as the job is scheduled. Watch
+`provisioning.status` for `pending`, `running`, `ready` or `failed`. Setup creates
+a private organization repository and a Convex project with a production
+deployment. It encrypts `CONVEX_DEPLOY_KEY` and `CONVEX_DEPLOY_KEY_PREVIEW` for
+the repository before pushing the starter workflow to `main`. Ready means
+the push succeeded. The first workflow can still be running.
+
+Setup uses the [pinned starter](convex/apps/starter.ts) and the CLI's package
+exclusions. Update its revision when adopting a new starter version.
+If setup fails, inspect `provisioning.error` and call
+`client.mutation(api.apps.retryProvisioning, { appId })` with the original
+GitHub installation and Convex team connected. This resumes saved work. It
+also recovers an interrupted job after 15 minutes. Failed setup leaves
+resources in place for retry.
+
+Run `bun run test` in this package to exercise the flow with simulated providers.
+
 ## Authentication
 
 The app and Convex read the same [disposabl.json](../../disposabl.json).
