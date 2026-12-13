@@ -33,7 +33,7 @@ jobs:
         name: Install One
         shell: bash
         env:
-          ONE_VERSION: '3.3.2'
+          ONE_VERSION: '3.5.0'
           ONE_NO_MODIFY_PATH: '1'
         run: |
           curl -fsSL https://onestack.dev/install.sh | sh
@@ -157,13 +157,20 @@ jobs:
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
+          OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.web.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
           VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
           ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.web.outputs.mobile, matrix.platform) && needs.web.outputs.public_key || '' }}
           ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ONE_ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
-          if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+          if [[ "$PLATFORM" == macos ]]; then
+            node ../../packages/disposabl-kit/macos/build.mjs
+            unset OTA_SIGNING_KEY_PEM
+            if [[ -f .one/native/macos/updates/appcast.xml ]]; then
+              echo "sparkle=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
             if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
               echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ONE_ANDROID_KEYSTORE_PASSWORD."
               exit 1
@@ -190,11 +197,11 @@ jobs:
               mv .one/native/ios/*.app Payload/
               zip -qry "$artifact.ipa" Payload
               ;;
-            macos) ditto -c -k --sequesterRsrc --keepParent .one/native/macos/*.app "$artifact.zip" ;;
+            macos) mv .one/native/macos/release.zip "$artifact.zip" ;;
             android)
               mv .one/native/android/app.apk "$artifact.apk"
               if [[ -f .one/native/android/app.aab ]]; then
-                mv .one/native/android/app.aab "${name:-app}.aab"
+                mv .one/native/android/app.aab "./${name:-app}.aab"
               fi
               ;;
           esac
@@ -209,6 +216,22 @@ jobs:
           path: apps/app/*.aab
           archive: false
           if-no-files-found: error
+
+      - name: Publish signed macOS updates
+        if: matrix.platform == 'macos' && steps.build.outputs.sparkle == 'true'
+        working-directory: packages/backend
+        shell: bash
+        env:
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        run: |
+          site=$(bunx convex run --component macosHosting lib:getUrls '{}' | jq -er .siteUrl)
+          [[ "${site%/}" == "${CONVEX_SITE_URL%/}/updates/macos" ]] || { echo "::error::Wrong macOS update host"; exit 1; }
+          dist=../../apps/app/.one/native/macos/updates
+          bun run static-hosting upload --component macosHosting --dist "$dist" --no-spa
+          for path in "$dist"/appcast.xml "$dist"/*.zip; do
+            curl -fsSL --retry 3 "${site%/}/${path##*/}" | cmp - "$path"
+          done
 
   ota:
     needs: [web, native]
@@ -247,11 +270,5 @@ jobs:
         env:
           CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-        shell: bash
-        run: |
-          site=$(bunx convex run --component otaHosting lib:getUrls '{}' | jq -er .siteUrl)
-          if [[ "$site" != "${CONVEX_SITE_URL%/}/ota" ]]; then
-            echo "::error::The OTA host does not match the production site."
-            exit 1
-          fi
-          bun run static-hosting upload --component otaHosting --dist "$RUNNER_TEMP/ota" --no-spa
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"

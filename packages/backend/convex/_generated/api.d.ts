@@ -86,6 +86,7 @@ export declare const components: {
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
+  macosHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"macosHosting">;
   otaHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"otaHosting">;
   files: import("@disposabl/kit/server/files/_generated/component.js").ComponentApi<"files">;
 };

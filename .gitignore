@@ -9,3 +9,6 @@ node_modules/
 *.jks
 *.p12
 *.pem
+
+# One native bindings
+.one-native-source.*

@@ -1,6 +1,7 @@
 import './Web.web.css'
 import { useRouter } from 'one'
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { CancelAction, useDialogClose } from './client'
 import { AppLogo } from '../AppLogo'
 
 export function AccountDialog({
@@ -14,7 +15,7 @@ export function AccountDialog({
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
   const router = useRouter()
-  const close = onClose ?? (() => router.replace('/'))
+  const { action, dismiss } = useDialogClose(onClose ?? (() => router.replace('/')))
   useLayoutEffect(() => {
     const element = dialog.current
     if (!element) return
@@ -31,10 +32,10 @@ export function AccountDialog({
       ref={dialog}
       onCancel={(event) => {
         event.preventDefault()
-        close()
+        dismiss()
       }}
       onClick={(event) => {
-        if (event.target === event.currentTarget) close()
+        if (event.target === event.currentTarget) dismiss()
       }}
     >
       <div className="auth-card">
@@ -43,7 +44,7 @@ export function AccountDialog({
           type="button"
           data-choice="close"
           aria-label="Close"
-          onClick={close}
+          onClick={dismiss}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path
@@ -55,7 +56,7 @@ export function AccountDialog({
           </svg>
         </button>
         <AppLogo />
-        {children}
+        <CancelAction.Provider value={action}>{children}</CancelAction.Provider>
       </div>
     </dialog>
   )

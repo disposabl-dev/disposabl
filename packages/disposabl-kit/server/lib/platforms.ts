@@ -132,7 +132,10 @@ export function createPlatforms(
     });
   }
 
-  const server = new McpServer(component, { ...options, tools, scopes });
+  const server = new McpServer(component, {
+    ...options, tools, scopes,
+    allowedOrigins: [new URL(options.consentUrl).origin],
+  });
   // Personal keys may also grant API-only operations. Never advertise those to OAuth clients.
   const keys = new McpServer(component, { ...options, tools: {}, scopes: keyScopes });
   // The plugin types only auth, but passes the full Convex context including runQuery.

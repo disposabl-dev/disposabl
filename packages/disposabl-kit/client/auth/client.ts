@@ -1,8 +1,36 @@
 import { ConvexReactClient } from 'convex/react'
-import { useEffect, useRef, useState } from 'react'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type RefObject,
+} from 'react'
 import type { ApiFromModules } from 'convex/server'
 import type { setupAuth } from '../../server/auth/setup'
 import type { desktopAuth } from '../../server/auth/desktop'
+
+// One close control per dialog. A nested step may need to cancel work first.
+type Cancel = (close: () => void) => void
+export const CancelAction = createContext<RefObject<Cancel | undefined> | null>(null)
+
+export function useDialogClose(close: () => void) {
+  const action = useRef<Cancel | undefined>(undefined)
+  return { action, dismiss: () => (action.current ? action.current(close) : close()) }
+}
+
+export function useCancel(cancel?: Cancel) {
+  const action = useContext(CancelAction)
+  useLayoutEffect(() => {
+    if (!action || !cancel) return
+    action.current = cancel
+    return () => {
+      action.current = undefined
+    }
+  }, [action, cancel])
+}
 
 // Convex connects when the first subscription mounts. Keep the client for the
 // layout's lifetime, including React's development-only effect replay.

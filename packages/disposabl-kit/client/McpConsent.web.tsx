@@ -45,8 +45,8 @@ export function McpConsent({ api, requestId, signedOut, account }: ConsentProps)
     }
   }
 
-  if (decision !== null) return <p role="status">Returning to the client…</p>
-  if (request === undefined) return <p role="status">Checking request…</p>
+  if (decision !== null) return <div role="status" aria-busy="true" />
+  if (request === undefined) return <div role="status" aria-busy="true" />
   if (!request || request.status !== 'pending') {
     return (
       <>
@@ -56,7 +56,7 @@ export function McpConsent({ api, requestId, signedOut, account }: ConsentProps)
     )
   }
 
-  if (isLoading) return <p role="status">Checking session…</p>
+  if (isLoading) return <div role="status" aria-busy="true" />
   if (!isAuthenticated) return <>{signedOut}</>
 
   const redirect = new URL(request.redirectUri)

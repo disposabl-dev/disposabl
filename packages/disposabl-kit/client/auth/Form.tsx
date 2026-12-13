@@ -5,7 +5,7 @@ import { useAuthActions } from '@convex-dev/auth/react'
 import { useMutation, useQuery } from 'convex/react'
 import { useState, type ReactNode } from 'react'
 import project from '../../../../disposabl.json'
-import type { AuthApi, Mode, Social } from './client'
+import { useCancel, type AuthApi, type Mode, type Social } from './client'
 
 type Props = {
   mode: Mode
@@ -50,6 +50,85 @@ function message(error: {
     default:
       return 'Check your username and password and try again.'
   }
+}
+
+function PasswordField({
+  name,
+  value,
+  onChange,
+  disabled,
+  signup,
+}: {
+  name: 'password' | 'current-password' | 'new-password'
+  value: string
+  onChange: (value: string) => void
+  disabled: boolean
+  signup?: boolean
+}) {
+  const [visible, setVisible] = useState(false)
+  const label =
+    name === 'password' ? 'Password' : name === 'new-password' ? 'New password' : 'Current password'
+  const hint = 'At least ' + DEFAULT_MIN_PASSWORD_LENGTH + ' characters'
+  return (
+    <div className="auth-password">
+      <div className="auth-password-label">
+        <label htmlFor={name}>{label}</label>
+        {name === 'password' && (
+          <span
+            id="password-hint"
+            className="auth-hint"
+            aria-hidden={!signup}
+            style={{ opacity: signup ? 1 : 0 }}
+          >
+            {hint}
+          </span>
+        )}
+      </div>
+      <div className="auth-secret">
+        <input
+          type={visible ? 'text' : 'password'}
+          id={name}
+          name={name}
+          aria-describedby={signup ? 'password-hint' : undefined}
+          autoComplete={signup || name === 'new-password' ? 'new-password' : 'current-password'}
+          autoCapitalize="none"
+          spellCheck={false}
+          placeholder={name === 'new-password' ? hint : label}
+          required
+          disabled={disabled}
+          value={value}
+          onChange={(event) => onChange(event.currentTarget.value)}
+        />
+        <button
+          type="button"
+          className="auth-eye"
+          aria-label={(visible ? 'Hide ' : 'Show ') + label.toLowerCase()}
+          onClick={() => setVisible(!visible)}
+        >
+          <svg
+            width={20}
+            height={20}
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth={1.8}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            {visible ? (
+              <path d="M3 3l18 18M9.4 5.4A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 4M6 6.8A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.2-1.5M10 10a3 3 0 0 0 4.2 4.2" />
+            ) : (
+              <>
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+                <circle cx={12} cy={12} r={3} />
+              </>
+            )}
+          </svg>
+        </button>
+      </div>
+    </div>
+  )
 }
 
 export function Credentials({
@@ -151,31 +230,14 @@ export function Credentials({
             onChange={(e) => setUsername(e.currentTarget.value)}
           />
         </label>
-        <div className="auth-password">
-          <div className="auth-password-label">
-            <label htmlFor="account-password">Password</label>
-            <span
-              id="password-hint"
-              className="auth-hint"
-              aria-hidden={!signup}
-              style={{ opacity: signup ? 1 : 0 }}
-            >
-              At least {DEFAULT_MIN_PASSWORD_LENGTH} characters
-            </span>
-          </div>
-          <input
-            type="password"
-            name="password"
-            id="account-password"
-            aria-describedby={signup ? 'password-hint' : undefined}
-            autoComplete={signup ? 'new-password' : 'current-password'}
-            placeholder="Password"
-            required
-            disabled={inputsDisabled}
-            value={password}
-            onChange={(e) => setPassword(e.currentTarget.value)}
-          />
-        </div>
+        <PasswordField
+          key={mode}
+          name="password"
+          value={password}
+          onChange={setPassword}
+          signup={signup}
+          disabled={inputsDisabled}
+        />
         {alert && <p role="alert">{alert}</p>}
         <button className="auth-primary" disabled={!ready} aria-busy={pending} type="submit">
           {signup ? 'Create account' : 'Continue'}
@@ -237,6 +299,14 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
     setChanging(false)
   }
 
+  useCancel(
+    changing
+      ? () => {
+          if (!pending) clear()
+        }
+      : undefined,
+  )
+
   async function save() {
     if (pending) return
     setPending(true)
@@ -280,38 +350,17 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
             void save()
           }}
         >
-          <label>
-            Current password
-            <input
-              type="password"
-              name="current-password"
-              autoComplete="current-password"
-              required
-              value={current}
-              disabled={pending}
-              onChange={(e) => setCurrent(e.currentTarget.value)}
-            />
-          </label>
-          <label>
-            New password
-            <input
-              type="password"
-              name="new-password"
-              autoComplete="new-password"
-              required
-              placeholder={'At least ' + DEFAULT_MIN_PASSWORD_LENGTH + ' characters'}
-              value={next}
-              disabled={pending}
-              onChange={(e) => setNext(e.currentTarget.value)}
-            />
-          </label>
+          <PasswordField
+            name="current-password"
+            value={current}
+            onChange={setCurrent}
+            disabled={pending}
+          />
+          <PasswordField name="new-password" value={next} onChange={setNext} disabled={pending} />
           <p>Changing your password signs you out on other devices.</p>
           {error && <p role="alert">{error}</p>}
           <button type="submit" className="auth-primary" disabled={pending}>
-            {pending ? 'Saving…' : 'Save password'}
-          </button>
-          <button type="button" className="auth-link" disabled={pending} onClick={clear}>
-            Cancel
+            Save password
           </button>
         </form>
       ) : (

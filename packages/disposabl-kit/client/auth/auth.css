@@ -7,6 +7,8 @@
   font-size: 16px;
 }
 .auth-body h2 {
+  align-self: stretch;
+  text-align: center;
   font-size: 26px;
   font-weight: 650;
   line-height: 32px;
@@ -33,7 +35,8 @@
   font-weight: 550;
 }
 .auth-body button,
-.auth-body input {
+.auth-body input,
+.auth-secret {
   box-sizing: border-box;
   border-radius: 10px;
   border: 1px solid light-dark(#d6d7dd, #4c4d55);
@@ -98,7 +101,6 @@
   font-weight: 500;
 }
 .auth-credentials h2 {
-  text-align: center;
   font-size: 23px;
   line-height: 28px;
   font-weight: 750;
@@ -114,5 +116,30 @@
 .auth-hint {
   font-size: 12px;
   font-weight: 400;
+  color: light-dark(#535a68, #c1c9db);
+}
+.auth-body .auth-secret {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  padding: 0;
+}
+.auth-body .auth-secret input {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding-right: 0;
+  border: 0;
+  background-color: transparent;
+}
+.auth-body .auth-eye {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
   color: light-dark(#535a68, #c1c9db);
 }

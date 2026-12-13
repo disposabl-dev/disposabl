@@ -13,4 +13,4 @@ export function hasAuthentication(settings: unknown) {
 }
 
 export const authenticationEnabled = hasAuthentication(config)
-export const mobileCallback = config.scheme + '://auth/callback'
+export const mobileCallback = config.scheme.toLowerCase() + '://auth/callback'

@@ -60,7 +60,7 @@ export function resolveApp({
       bun: { plugins: [convexImports] },
       app: {
         name,
-        scheme,
+        scheme: scheme.toLowerCase(),
         icon: { source: "./public/app-icon.png", backgroundColor: "#F8F5EF" },
       },
       web: {

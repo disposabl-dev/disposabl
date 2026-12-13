@@ -37,6 +37,23 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - name: Pack the CLI
         run: npm pack --pack-destination "$RUNNER_TEMP"
+      - name: Install One
+        shell: bash
+        env:
+          ONE_VERSION: '3.5.0'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Generate, check and export the packed starter
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm exec --yes --offline -- ./create-disposabl-app-*.tgz starter
+          cd starter
+          bun install --frozen-lockfile
+          bun run check
+          bun run build
+          test -s apps/app/dist/static/index.html
       - uses: actions/upload-artifact@v7.0.2
         if: steps.release.outputs.version
         with:

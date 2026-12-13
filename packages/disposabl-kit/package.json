@@ -2,10 +2,11 @@
   "name": "@disposabl/kit",
   "private": true,
   "scripts": {
-    "lint": "tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/platforms.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
+    "lint": "tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
   },
   "exports": {
     "./features": "./features.ts",
+    "./macos": "./macos/AppMenu/Menu.swift",
     "./client/logo": "./client/AppLogo.tsx",
     "./server/auth/*": "./server/auth/*.ts",
     "./client/legal": "./client/legal/Legal.web.tsx",
@@ -21,7 +22,6 @@
     "./client/auth/native": "./client/auth/Native.tsx",
     "./server/lib/http": "./server/lib/http.ts",
     "./server/lib/files": "./server/lib/files.ts",
-    "./client/starter": "./client/starter/Starter.tsx",
     "./client/web": "./client/Web.web.tsx",
     "./routes": "./routes.ts"
   },

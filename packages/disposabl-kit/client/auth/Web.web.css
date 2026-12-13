@@ -96,13 +96,21 @@ body:has(.auth-dialog[open]) {
   gap: 5px;
 }
 .auth-dialog .auth-body input,
-.auth-dialog .auth-body .auth-provider {
+.auth-dialog .auth-body .auth-provider,
+.auth-dialog .auth-secret {
   min-height: 44px;
   min-width: 0;
   border-color: var(--auth-line);
   border-radius: 11px;
-  padding: 10px 12px;
   font-size: 16px;
+}
+.auth-dialog .auth-body input,
+.auth-dialog .auth-body .auth-provider {
+  padding: 10px 12px;
+}
+.auth-dialog .auth-secret input,
+.auth-dialog .auth-secret .auth-eye {
+  min-height: 42px;
 }
 .auth-dialog .auth-body input::placeholder {
   color: light-dark(#757780, #737378);
@@ -157,12 +165,14 @@ body:has(.auth-dialog[open]) {
 .auth-menu a:hover {
   opacity: 0.82;
 }
-.auth-dialog :focus-visible {
+.auth-dialog :focus-visible,
+.auth-dialog .auth-secret:has(input:focus-visible) {
   outline: 2px solid #5583d6;
   outline-offset: 2px;
 }
 .auth-menu {
   display: flex;
+  justify-content: center;
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
@@ -207,4 +217,10 @@ body:has(.auth-dialog[open]) {
   .auth-dialog .auth-primary[aria-busy='true']::after {
     animation: none;
   }
+}
+.auth-dialog .auth-secret input:focus-visible {
+  outline: none;
+}
+.auth-secret input::-ms-reveal {
+  display: none;
 }

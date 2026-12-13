@@ -1,6 +1,7 @@
 import { useQuery } from 'convex/react'
 import { Head, Slot, usePathname, useRouter } from 'one'
 import { useEffect, type ComponentType, type ReactNode } from 'react'
+import { authenticationEnabled } from '../features'
 import project from '../../../disposabl.json'
 import {
   WebAuthMenu,
@@ -51,7 +52,7 @@ function Login({ requestId }: { requestId: string }) {
     const redirectTo = `/connect?request=${encodeURIComponent(requestId)}`
     router.replace(`/login?redirectTo=${encodeURIComponent(redirectTo)}`)
   }, [router, requestId])
-  return <p role="status">Redirecting…</p>
+  return null
 }
 
 function Connect({ api }: { api: ConsentProps['api'] }) {
@@ -60,7 +61,7 @@ function Connect({ api }: { api: ConsentProps['api'] }) {
   return (
     <ConsentPage appName={project.name}>
       {requestId === undefined ? (
-        <p role="status">Checking request…</p>
+        <div role="status" aria-busy="true" />
       ) : !requestId ? (
         <>
           <h1>No connection request</h1>
@@ -81,7 +82,7 @@ function Connect({ api }: { api: ConsentProps['api'] }) {
   )
 }
 
-// One queues links during startup. Also preserve the last guide or form selection
+// One queues links during startup. Also preserve the form selection
 // if the static page is visible before React has attached its handlers.
 const earlyChoice = `
   (() => {
@@ -115,6 +116,7 @@ export function WebPage({
 
   if (path === '/legal/privacy') return <PrivacyPolicy />
   if (path === '/legal/terms-of-use') return <TermsOfUse />
+  if (!authenticationEnabled) return <Home />
 
   // Only return to a local consent request with an opaque, URL-safe MCP request ID.
   const returnTo =

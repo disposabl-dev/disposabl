@@ -13,7 +13,7 @@ The CLI copies the starter into a new or empty directory. Omit the directory to 
 
 ## Run the web app
 
-Install [Bun](https://bun.com) and [One](https://onestack.dev), then run these commands from your new project.
+Install [Bun](https://bun.com) and [One 3.5.0](https://github.com/onejs/one/releases/tag/v3.5.0), then run these commands from your new project.
 
 ```sh
 bun install
@@ -52,7 +52,7 @@ Native builds and over-the-air updates use the same Convex deployment as the pro
 
 ## GitHub Actions
 
-The [pipeline](.github/workflows/pipeline.yml) builds the starter without secrets. Pull requests only build the web app and can deploy a web preview. Merges and direct pushes to `main` build web and the platforms selected in [disposabl.json](disposabl.json). Only these pushes can publish production or mobile updates.
+The [pipeline](.github/workflows/pipeline.yml) builds the starter without secrets. Pull requests only build the web app and can deploy a web preview. Merges and direct pushes to `main` build web and the platforms selected in [disposabl.json](disposabl.json). Only these pushes can deploy production or publish mobile and macOS updates.
 
 Add the secrets for the features you want under **Settings → Secrets and variables → Actions**. No repository variables are required.
 
@@ -62,12 +62,12 @@ Add the secrets for the features you want under **Settings → Secrets and varia
 | `CONVEX_DEPLOY_KEY_PREVIEW` | Deploy same-repository PRs using a [Convex preview key](https://docs.convex.dev/production/multiple-deployments). Branch `feat/search` on PR #42 reuses `feat-search-42`. The workflow summary links to the preview. |
 | `ANDROID_KEYSTORE_BASE64` | Base64 contents of a single-key Android keystore. |
 | `ONE_ANDROID_KEYSTORE_PASSWORD` | Password shared by the keystore and its signing key. |
-| `OTA_SIGNING_KEY_PEM` | Ed25519 private key in PEM format for signing mobile updates. |
+| `OTA_SIGNING_KEY_PEM` | Ed25519 private key in PEM format for signing mobile updates and deriving a separate macOS update key. |
 
 ### Native builds
 
 - iOS produces an IPA for physical devices. Re-sign it with your Apple certificate and provisioning profile before installing.
-- macOS produces a ZIP containing the app bundle.
+- macOS produces a ZIP with an ad hoc signed Apple silicon app. The pipeline does not perform Developer ID signing or notarization.
 - Android produces a debug APK by default. With both Android secrets, it produces a release-signed APK and a signed AAB for Google Play. It uses the workflow run number as the Android version code. The workflow uploads these files as artifacts.
 
 Keep the same [Android signing key](https://developer.android.com/studio/publish/app-signing) for future releases. For a new app, run the following outside the project and keep a secure backup of the keystore and password.
@@ -92,4 +92,16 @@ bun -e '
 
 The pipeline derives `ONE_UPDATES_PUBLIC_KEY` from that private key and sets the update URL to the production Convex site plus `/ota`. A separate `otaHosting` component serves [signed updates](https://onestack.dev/docs/guides-ota-updates) independently of website deployments. No public key variable or URL in `disposabl.json` is needed.
 
-Install the first release build to receive updates. After successful native builds, the pipeline publishes signed mobile bundles. The app downloads updates on launch or return to the foreground and applies them on the next cold start. For native code, permission or One runtime changes, bump `updates.runtimeVersion` and ship new binaries. Omit `updates` from `disposabl.json` to disable OTA.
+Install the first release build to receive updates. After successful native builds, the pipeline publishes signed mobile bundles. The app downloads updates on launch or return to the foreground and applies them on the next cold start. For native code, permission, One runtime or OTA key changes, bump `updates.runtimeVersion` and ship new binaries.
+
+Each release replaces only the platform and runtime pairs it publishes. An iOS-only release keeps the last signed Android update, and older runtimes stay available to installed apps. Omitting `updates` from `disposabl.json` disables OTA for new builds and leaves published updates in place.
+
+To retire unsupported versions, add a list such as `"retire": ["ios/1.0", "android/1.0"]` under `updates` in `disposabl.json`. Remove the list after the next successful mobile release. The pipeline rejects a path being published in the same release and stops if the combined manifest would exceed 1,800 files.
+
+### macOS updates
+
+Keep `macos` in `platforms` and `updates` in [disposabl.json](disposabl.json). With `CONVEX_DEPLOY_KEY` and `OTA_SIGNING_KEY_PEM` set, pushes to `main` publish the full app ZIP and a signed [Sparkle 2](https://sparkle-project.org/) feed at `/updates/macos/appcast.xml` on your production Convex site. The `macosHosting` component keeps these files separate from the website and mobile bundles. The build number uses the workflow run number and attempt. Convex can serve ZIPs up to 100 MiB through this component.
+
+Unzip the first configured build and move the app to Applications. In the app menu, **About** shows the installed version. Choose **Check for Updates…** to check immediately. Sparkle also checks periodically. Builds without update settings still run with **Check for Updates…** disabled.
+
+Keep the app ID, production site and signing key stable. The [macOS build](packages/disposabl-kit/macos/build.mjs) uses HKDF with the app ID and a Sparkle-specific label to derive a separate Ed25519 key. Changing the ID or key requires installing a new build manually.

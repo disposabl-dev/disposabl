@@ -24,6 +24,7 @@ const app = defineApp({
 installAuth(app, { auth, password, username, google, apple });
 app.use(mcp);
 app.use(staticHosting);
+app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
 
 const keys = Object.keys(fileEnv) as (keyof typeof fileEnv)[];
