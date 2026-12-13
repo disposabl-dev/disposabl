@@ -1,15 +1,22 @@
-import { defineApp } from "convex/server";
 import auth from "@convex-dev/auth/convex.config.js";
-import authPassword from "@convex-dev/auth/components/password/convex.config.js";
-import authUsername from "@convex-dev/auth/components/username/convex.config.js";
+import password from "@convex-dev/auth/components/password/convex.config.js";
+import username from "@convex-dev/auth/components/username/convex.config.js";
+import google from "@convex-dev/auth/components/google/convex.config.js";
+import apple from "@convex-dev/auth/components/apple/convex.config.js";
+
+import { defineApp } from "convex/server";
+import mcp from "@convex-dev/mcp/convex.config.js";
+import staticHosting from "@convex-dev/static-hosting/convex.config.js";
+import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
-const app = defineApp({ env: fileEnv });
-
-app.use(auth);
-app.use(authPassword);
-app.use(authUsername);
+const app = defineApp({ env: { ...fileEnv, ...authEnv } });
+installAuth(app, { auth, password, username, google, apple });
+app.use(mcp);
+app.use(staticHosting);
+app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
+app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
 
 const keys = Object.keys(fileEnv) as (keyof typeof fileEnv)[];
 app.use(files, { env: Object.fromEntries(keys.map((key) => [key, app.env[key]])) });

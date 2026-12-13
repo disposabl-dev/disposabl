@@ -1,0 +1,159 @@
+import { getAuthUserId } from "@convex-dev/auth/server";
+import { checkValue, McpServer, tool, type McpServerOptions, type ToolCtx } from "@convex-dev/mcp";
+import { httpActionGeneric, makeFunctionReference, type FunctionType, type HttpRouter } from "convex/server";
+import { ConvexError, convexToJson, v, type Value } from "convex/values";
+import { exposed } from "./functions";
+
+type Modules = Record<string, Record<string, unknown>>;
+
+function operations(modules: Modules) {
+  return Object.entries(modules).flatMap(([module, exports]) =>
+    Object.entries(exports).flatMap(([name, fn]) => {
+      const definition = exposed.get(fn as object);
+      if (!definition?.platforms) return [];
+      const { platforms, kind, destructive = false } = definition;
+      const { userId, ...args } = definition.args;
+      const id = `${module}:${name}`;
+      if (userId?.kind !== "id" || userId.tableName !== "users" || userId.isOptional !== "required") {
+        throw new Error(`${id} requires userId: v.id("users")`);
+      }
+      const path = [module.replace(/(^|\/)internal$/, ""), name].filter(Boolean).join("/");
+      return [
+        {
+          id,
+          kind,
+          args,
+          path,
+          destructive,
+          api: platforms === true || platforms.api === true,
+          mcp: platforms === true || platforms.mcp === true,
+          name: path.replaceAll("/", "_"),
+          description: definition.description?.trim() || path,
+          returns: definition.returns,
+        },
+      ];
+    }),
+  );
+}
+
+type Operation = ReturnType<typeof operations>[number];
+
+function invoke(ctx: ToolCtx, op: Operation, args: Record<string, Value>, userId: string) {
+  // Convex handles the wire format. Only the verified credential supplies userId.
+  const input = { ...args, userId };
+  const ref = <T extends FunctionType>() => makeFunctionReference<T, typeof input, Value>(op.id);
+  switch (op.kind) {
+    case "query":
+      return ctx.runQuery(ref<"query">(), input);
+    case "mutation":
+      return ctx.runMutation(ref<"mutation">(), input);
+    case "action":
+      return ctx.runAction(ref<"action">(), input);
+  }
+}
+
+async function readArgs(request: Request, op: Operation): Promise<unknown> {
+  if (request.method !== "GET") {
+    const body = await request.text();
+    return body === "" ? {} : JSON.parse(body);
+  }
+  const params = new URL(request.url).searchParams;
+  if (params.has("args")) {
+    if (params.size !== 1) throw new Error("Ambiguous arguments");
+    return JSON.parse(params.get("args")!);
+  }
+  const fields = Object.fromEntries(params);
+  if (Object.keys(fields).length !== params.size) throw new Error("Duplicate argument");
+  return Object.fromEntries(
+    Object.entries(fields).map(([key, value]) => {
+      // Keep text such as "123" intact when the validator accepts a string.
+      const field = op.args[key];
+      return [key, !field || checkValue(field, value).ok ? value : JSON.parse(value)];
+    }),
+  );
+}
+
+function apiHandler(server: McpServer, op: Operation) {
+  return httpActionGeneric(async (ctx, request) => {
+    const user = await server.authenticate(ctx, request);
+    if (!user || user.clientId !== undefined) {
+      return Response.json(
+        { error: "Unauthorized" },
+        {
+          status: 401,
+          headers: { "WWW-Authenticate": "Bearer" },
+        },
+      );
+    }
+    if (!user.scopes.includes(op.name)) {
+      return Response.json({ error: "Insufficient scope" }, { status: 403 });
+    }
+    let raw: unknown;
+    try {
+      raw = await readArgs(request, op);
+    } catch {
+      return Response.json({ error: "Invalid JSON arguments" }, { status: 400 });
+    }
+    const input = checkValue(v.object(op.args), raw);
+    if (!input.ok) return Response.json({ error: input.error }, { status: 400 });
+    try {
+      const result = await invoke(ctx, op, input.value as Record<string, Value>, user.userId);
+      return Response.json(convexToJson(result), { headers: { "Cache-Control": "no-store" } });
+    } catch (error) {
+      if (error instanceof ConvexError && typeof error.data === "string") {
+        return Response.json({ error: error.data }, { status: 400 });
+      }
+      throw error;
+    }
+  });
+}
+
+export function createPlatforms(
+  component: McpServer["component"],
+  modules: Modules,
+  options: Pick<McpServerOptions, "name" | "version" | "consentUrl" | "siteUrl">,
+) {
+  const all = operations(modules);
+  const tools: McpServerOptions["tools"] = {};
+  const scopes: Record<string, string> = {};
+  const keyScopes: Record<string, string> = {};
+  for (const op of all) {
+    if (Object.hasOwn(keyScopes, op.name)) throw new Error(`Duplicate platform name: ${op.name}`);
+    keyScopes[op.name] = op.destructive ? `${op.description} (destructive)` : op.description;
+    if (!op.mcp) continue;
+    scopes[op.name] = keyScopes[op.name];
+    tools[op.name] = tool({
+      args: op.args,
+      returns: op.returns,
+      scope: op.name,
+      description: op.description,
+      annotations: { readOnlyHint: op.kind === "query" && !op.destructive, destructiveHint: op.destructive },
+      handler: (ctx, args, user) => invoke(ctx, op, args, user.userId),
+    });
+  }
+
+  const server = new McpServer(component, {
+    ...options, tools, scopes,
+    allowedOrigins: [new URL(options.consentUrl).origin],
+  });
+  // Personal keys may also grant API-only operations. Never advertise those to OAuth clients.
+  const keys = new McpServer(component, { ...options, tools: {}, scopes: keyScopes });
+  // The plugin types only auth, but passes the full Convex context including runQuery.
+  const auth = {
+    getUserId: (ctx: Pick<ToolCtx, "auth">) => getAuthUserId(ctx as Parameters<typeof getAuthUserId>[0]),
+  };
+  return {
+    api: { ...server.api(auth), createApiKey: keys.api(auth).createApiKey },
+    registerRoutes: (http: HttpRouter) => {
+      server.registerRoutes(http);
+      for (const op of all) {
+        if (!op.api) continue;
+        http.route({
+          path: `/api/${op.path}`,
+          method: op.destructive ? "DELETE" : op.kind === "query" ? "GET" : "POST",
+          handler: apiHandler(server, op),
+        });
+      }
+    },
+  };
+}

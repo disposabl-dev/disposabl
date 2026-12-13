@@ -2,23 +2,48 @@
   "name": "@disposabl/kit",
   "private": true,
   "scripts": {
-    "lint": "tsc -p server && eslint --config ../backend/eslint.config.mjs server --report-unused-disable-directives --max-warnings 0"
+    "lint": "tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
   },
   "exports": {
-    "./server/lib/auth.js": "./server/lib/auth.ts",
+    "./one": "./one.ts",
+    "./features": "./features.ts",
+    "./macos": "./macos/AppMenu/Menu.swift",
+    "./client/logo": "./client/AppLogo.tsx",
+    "./server/auth/*": "./server/auth/*.ts",
+    "./client/legal": "./client/legal/Legal.web.tsx",
+    "./client/mcp-consent": "./client/McpConsent.web.tsx",
+    "./server/files/_generated/component.js": "./server/files/_generated/component.ts",
     "./server/files/convex.config.js": "./server/files/convex.config.ts",
     "./server/files/schema.js": "./server/files/schema.ts",
-    "./server/files/_generated/component.js": "./server/files/_generated/component.ts"
+    "./server/lib/auth.js": "./server/lib/auth.ts",
+    "./server/lib/functions": "./server/lib/functions.ts",
+    "./server/lib/functions.js": "./server/lib/functions.ts",
+    "./server/lib/platforms.js": "./server/lib/platforms.ts",
+    "./client/auth/web": "./client/auth/Web.web.tsx",
+    "./client/auth/native": "./client/auth/Native.tsx",
+    "./server/lib/http": "./server/lib/http.ts",
+    "./server/lib/files": "./server/lib/files.ts",
+    "./client/web": "./client/Web.web.tsx",
+    "./routes": "./routes.ts"
   },
   "dependencies": {
+    "@convex-dev/mcp": "0.1.0-alpha.0",
+    "@convex-dev/static-hosting": "0.2.2",
     "aws4fetch": "^1.0.20"
   },
   "devDependencies": {
+    "@convex-dev/eslint-plugin": "^6.0.1",
+    "@eslint/js": "^10.0.1",
+    "@types/bun": "^1.4.5",
+    "@typescript-eslint/eslint-plugin": "^8.74.0",
+    "@typescript-eslint/parser": "^8.74.0",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "eslint": "^10.16.0"
+    "eslint": "^10.16.0",
+    "globals": "^17.14.0"
   },
   "peerDependencies": {
     "@convex-dev/auth": "^2.1.0",
-    "convex": "^1.51.2"
+    "convex": "^1.51.2",
+    "react": "^19.0.0"
   }
 }

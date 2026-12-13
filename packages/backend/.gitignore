@@ -14,3 +14,9 @@ playground-temp
 temp
 TODOs.md
 .eslintcache
+
+# Convex installs its generated agent resources per development checkout.
+/.agents/skills/convex*/
+/.claude/skills/convex*/
+/skills-lock.json
+/convex/_generated/ai/

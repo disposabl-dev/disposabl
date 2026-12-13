@@ -30,6 +30,12 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly AUTH_APPLE_CLIENT_ID: string | undefined;
+  readonly AUTH_APPLE_KEY_ID: string | undefined;
+  readonly AUTH_APPLE_PRIVATE_KEY: string | undefined;
+  readonly AUTH_APPLE_TEAM_ID: string | undefined;
+  readonly AUTH_GOOGLE_CLIENT_ID: string | undefined;
+  readonly AUTH_GOOGLE_CLIENT_SECRET: string | undefined;
   readonly B2_ACCESS_KEY_ID: string | undefined;
   readonly B2_BUCKET: string | undefined;
   readonly B2_ENDPOINT: string | undefined;

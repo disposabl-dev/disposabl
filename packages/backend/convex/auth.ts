@@ -1,15 +1,26 @@
+import { desktopAuth } from "@disposabl/kit/server/auth/desktop";
+import { setupAuth, checkProvider } from "@disposabl/kit/server/auth/setup";
 import { components, internal } from "./_generated/api";
-import { setupConvexAuth } from "@convex-dev/auth/server";
-import { setupUsernamePassword } from "@convex-dev/auth/methods/username-password/server";
+import { env } from "./_generated/server";
 
-const auth = setupConvexAuth({ component: components.auth });
-export const { signOut, refreshSession, isAuthenticated } = auth;
-
+export { createUser } from "@disposabl/kit/server/auth/setup";
+export const onSignIn = checkProvider(env);
 export const {
+  providers,
+  account,
+  signOut,
+  refreshSession,
+  isAuthenticated,
   signUpWithUsernamePassword,
   signInWithUsernamePassword,
   changePassword,
-} = setupUsernamePassword(auth, {
-  component: components.authPassword,
-  usernameComponent: components.authUsername,
-}).attachUserCallbacks({ createUser: internal.users.createUser });
+  startSignInWithGoogle,
+  completeSignInWithGoogle,
+  startSignInWithApple,
+  completeSignInWithApple,
+} = setupAuth(components, internal.auth, env);
+
+export { expireDesktop } from "@disposabl/kit/server/auth/desktop";
+export const { startDesktop, desktopStatus, approveDesktop, takeDesktop } = desktopAuth(
+  internal.auth.expireDesktop,
+);

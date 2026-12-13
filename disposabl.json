@@ -1,0 +1,17 @@
+{
+  "name": "Disposabl",
+  "id": "dev.disposabl.one",
+  "scheme": "disposabl",
+  "features": [
+    "authentication"
+  ],
+  "platforms": [
+    "web",
+    "android",
+    "ios",
+    "macos"
+  ],
+  "updates": {
+    "runtimeVersion": "2.0"
+  }
+}

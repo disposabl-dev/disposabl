@@ -1,0 +1,43 @@
+:root {
+  color-scheme: light dark;
+  --app-background: light-dark(#faf9f6, #0c1220);
+  --app-foreground: light-dark(#101a32, #faf9f6);
+  --app-control: light-dark(#eae9e6, #222c40);
+  --app-font: system-ui;
+  --app-radius: 12px;
+}
+
+body {
+  background-color: var(--app-background);
+  margin: 0;
+}
+
+.home {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100vh;
+  box-sizing: border-box;
+  padding: calc(24px + env(safe-area-inset-top, 0px)) calc(20px + env(safe-area-inset-right, 0px))
+    calc(24px + env(safe-area-inset-bottom, 0px)) calc(20px + env(safe-area-inset-left, 0px));
+  font-family: var(--app-font);
+  color: var(--app-foreground);
+}
+.home h1 {
+  text-align: center;
+  font-size: 42px;
+  letter-spacing: -1.8px;
+  margin: 12px 0 6px;
+  overflow-wrap: anywhere;
+}
+.home p {
+  margin: 0 0 28px;
+  font-size: 16px;
+  color: light-dark(#535a68, #b9c1d0);
+}
+.home code {
+  font-size: 14px;
+  color: var(--app-foreground);
+}

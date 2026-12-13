@@ -1,0 +1,272 @@
+name: Pipeline
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pipeline-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      convex_url: ${{ steps.production.outputs.convex_url }}
+      site_url: ${{ steps.production.outputs.site_url }}
+      native: ${{ steps.platforms.outputs.native }}
+      mobile: ${{ steps.platforms.outputs.mobile }}
+      public_key: ${{ steps.signing.outputs.public_key }}
+      runtime: ${{ steps.platforms.outputs.runtime }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+      - &install-one
+        name: Install One
+        shell: bash
+        env:
+          ONE_VERSION: '3.5.0'
+          ONE_NO_MODIFY_PATH: '1'
+        run: |
+          curl -fsSL https://onestack.dev/install.sh | sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      - run: bun run lint
+      - name: Check formatting
+        run: bun run --cwd apps/app format --no-write --check
+
+      - name: Deploy web preview
+        id: preview
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        working-directory: packages/backend
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
+          PR_NUMBER: ${{ github.event.number }}
+        run: |
+          if [[ -z "$CONVEX_DEPLOY_KEY" ]]; then
+            echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
+            exit 0
+          fi
+          [[ "$CONVEX_DEPLOY_KEY" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
+          branch=$(printf '%s' "$GITHUB_HEAD_REF" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+          export CONVEX_PREVIEW_NAME="${branch:-preview}-$PR_NUMBER"
+          bun run deploy
+          site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
+          echo "[Open web preview]($site)" >> "$GITHUB_STEP_SUMMARY"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy production web
+        id: production
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        working-directory: packages/backend
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        run: |
+          if [[ -z "$CONVEX_DEPLOY_KEY" ]]; then
+            echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
+            exit 0
+          fi
+          [[ "$CONVEX_DEPLOY_KEY" == prod:patient-giraffe-483"|"* ]] || { echo "::error::Expected a disposabl-one production key"; exit 1; }
+          bun run deploy
+          urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
+          cloud=$(jq -er .cloudUrl <<< "$urls")
+          site=$(jq -er .siteUrl <<< "$urls")
+          echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
+          echo "site_url=$site" >> "$GITHUB_OUTPUT"
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Build web without deployment
+        if: steps.preview.outputs.deployed != 'true' && steps.production.outputs.deployed != 'true'
+        run: bun run build --filter=app
+
+      - name: Select native platforms
+        id: platforms
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+        run: |
+          bun -e '
+            import project from "./disposabl.json";
+            import { resolveApp } from "./packages/disposabl-kit/one";
+            const { targets } = resolveApp(project);
+            console.log("native=" + JSON.stringify(targets.filter(p => p !== "web")));
+            const mobile = targets.filter(p => p === "ios" || (p === "android" && process.env.SIGN_ANDROID === "true"));
+            if (project.updates && mobile.length) {
+              console.log("mobile=" + mobile.join(" "));
+              console.log("runtime=" + project.updates.runtimeVersion);
+            }
+          ' >> "$GITHUB_OUTPUT"
+
+      - name: Derive the mobile verification key
+        id: signing
+        if: steps.production.outputs.deployed == 'true' && steps.platforms.outputs.mobile != ''
+        env:
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+        run: |
+          if [[ -z "$OTA_SIGNING_KEY_PEM" ]]; then exit 0; fi
+          node -e '
+            const { createPrivateKey, createPublicKey } = require("node:crypto");
+            const key = createPrivateKey(process.env.OTA_SIGNING_KEY_PEM);
+            if (key.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 OTA private key");
+            const raw = createPublicKey(key).export({ type: "spki", format: "der" }).subarray(-32);
+            console.log("public_key=" + raw.toString("base64"));
+          ' >> "$GITHUB_OUTPUT"
+
+  native:
+    needs: web
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.web.outputs.native != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.web.outputs.native || '[]') }}
+    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || 'xcode-27' }}
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: oven-sh/setup-bun@v2.2.0
+      - *install-one
+      - run: bun install --frozen-lockfile
+      - name: Install Android build tools
+        if: matrix.platform == 'android'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
+            "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+      - &select-xcode
+        name: Select Xcode 27.2
+        if: runner.os == 'macOS'
+        run: echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+      - name: Check native app
+        working-directory: apps/app
+        run: one check --target "${{ matrix.platform }}"
+      - name: Build and package
+        id: build
+        working-directory: apps/app
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.web.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
+          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.web.outputs.mobile, matrix.platform) && needs.web.outputs.public_key || '' }}
+          ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
+          ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+        run: |
+          if [[ "$PLATFORM" == macos ]]; then
+            node ../../packages/disposabl-kit/macos/build.mjs
+            unset OTA_SIGNING_KEY_PEM
+            if [[ -f .one/native/macos/updates/appcast.xml ]]; then
+              echo "sparkle=true" >> "$GITHUB_OUTPUT"
+            fi
+          elif [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+            if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+              echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+              exit 1
+            fi
+            store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX")
+            trap 'rm -f "$store"' EXIT
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+            unset ANDROID_KEYSTORE_BASE64
+            one build --target android --signing-key "$store" --build-number "$GITHUB_RUN_NUMBER"
+            unset ONE_ANDROID_KEYSTORE_PASSWORD
+            echo "signed=true" >> "$GITHUB_OUTPUT"
+          else
+            if [[ "$PLATFORM" == android ]]; then
+              echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA."
+            fi
+            one build --target "$PLATFORM"
+          fi
+          mkdir artifacts
+          name=$(bun -p 'require("../../disposabl.json").name.trim().replace(/^\.+|[\\/:*?"<>|\p{Cc}]/gu, "-")')
+          artifact="artifacts/${name:-app}"
+          case "$PLATFORM" in
+            ios)
+              mkdir Payload
+              mv .one/native/ios/*.app Payload/
+              zip -qry "$artifact.ipa" Payload
+              ;;
+            macos) mv .one/native/macos/release.zip "$artifact.zip" ;;
+            android)
+              mv .one/native/android/app.apk "$artifact.apk"
+              if [[ -f .one/native/android/app.aab ]]; then
+                mv .one/native/android/app.aab "./${name:-app}.aab"
+              fi
+              ;;
+          esac
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          path: apps/app/artifacts/*
+          archive: false
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7.0.2
+        if: steps.build.outputs.signed == 'true'
+        with:
+          path: apps/app/*.aab
+          archive: false
+          if-no-files-found: error
+
+      - name: Publish signed macOS updates
+        if: matrix.platform == 'macos' && steps.build.outputs.sparkle == 'true'
+        working-directory: packages/backend
+        shell: bash
+        env:
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+        run: |
+          site=$(bunx convex run --component macosHosting lib:getUrls '{}' | jq -er .siteUrl)
+          [[ "${site%/}" == "${CONVEX_SITE_URL%/}/updates/macos" ]] || { echo "::error::Wrong macOS update host"; exit 1; }
+          dist=../../apps/app/.one/native/macos/updates
+          bun run static-hosting upload --component macosHosting --dist "$dist" --no-spa
+          for path in "$dist"/appcast.xml "$dist"/*.zip; do
+            curl -fsSL --retry 3 "${site%/}/${path##*/}" | cmp - "$path"
+          done
+
+  ota:
+    needs: [web, native]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.web.outputs.public_key != ''
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - uses: oven-sh/setup-bun@v2.2.0
+      - *install-one
+      - *select-xcode
+      - run: bun install --frozen-lockfile
+      - name: Sign mobile updates
+        working-directory: apps/app
+        env:
+          PLATFORMS: ${{ needs.web.outputs.mobile }}
+          RUNTIME: ${{ needs.web.outputs.runtime }}
+          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+        shell: bash
+        run: |
+          key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
+          unset OTA_SIGNING_KEY_PEM
+          mkdir "$RUNNER_TEMP/ota"
+          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
+          for platform in $PLATFORMS; do
+            one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$RUNTIME" \
+              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA"
+          done
+      - name: Publish updates to Convex
+        working-directory: packages/backend
+        env:
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
