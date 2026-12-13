@@ -9,6 +9,10 @@
     "dev": "one dev",
     "build": "one export"
   },
+  "dependencies": {
+    "@disposabl/sdk": "workspace:*",
+    "convex": "^1.51.2"
+  },
   "devDependencies": {
     "prettier": "3.10.2"
   },
