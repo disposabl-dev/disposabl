@@ -13,6 +13,7 @@ import {
 } from "./_generated/server";
 
 const hour = 60 * 60 * 1000;
+const uploadTag = (id: Id<"files">) => `; disposabl-upload=${id}`;
 const byId = { fileId: v.id("files") };
 const owned = { ...byId, userId: v.string() };
 const completion = { ...owned, storageId: v.optional(v.id("_storage")) };
@@ -81,12 +82,7 @@ export const generateUploadUrl = mutation({
     }
     // Bind the blob returned by Convex POST to this specific upload.
     const url = await ctx.storage.generateUploadUrl();
-    return {
-      fileId,
-      url,
-      method: "POST" as const,
-      contentType: `${contentType}; disposabl-upload=${fileId}`,
-    };
+    return { fileId, url, method: "POST" as const, contentType: contentType + uploadTag(fileId) };
   },
 });
 
@@ -99,13 +95,17 @@ export const completeUpload = action({
   args: completion,
   returns: v.id("files"),
   handler: async (ctx, args): Promise<Id<"files">> => {
-    const { fileId, userId } = args;
+    const { fileId, userId, storageId } = args;
+    // Convex POSTs can check ownership and the stored blob in one mutation.
+    if (storageId) return ctx.runMutation(internal.lib.finish, args);
+
     const file = requireOwner(await ctx.runQuery(internal.lib.lookup, { fileId }), userId);
-    if (file.bucket && file.state === "pending") {
-      const { client, key } = bucket(file.bucket)!;
-      const response = await client.fetch(key(userId, fileId), { method: "HEAD", redirect: "error" });
-      if (!response.ok) throw new ConvexError("Could not verify upload");
-    }
+    if (!file.bucket) throw new ConvexError("Missing storage ID");
+    if (file.state === "ready") return fileId;
+
+    const { client, key } = bucket(file.bucket)!;
+    const response = await client.fetch(key(userId, fileId), { method: "HEAD", redirect: "error" });
+    if (!response.ok) throw new ConvexError("Could not verify upload");
     return ctx.runMutation(internal.lib.finish, args);
   },
 });
@@ -123,7 +123,7 @@ export const finish = internalMutation({
       if (storageId) throw new ConvexError("Unexpected storage ID");
     } else {
       const blob = storageId && (await ctx.db.system.get("_storage", storageId));
-      if (!blob?.contentType?.endsWith(`; disposabl-upload=${fileId}`))
+      if (!blob?.contentType?.endsWith(uploadTag(fileId)))
         throw new ConvexError("Upload does not match file");
     }
     await ctx.db.patch("files", fileId, { storageId, state: "ready", cleanupAt: undefined });
