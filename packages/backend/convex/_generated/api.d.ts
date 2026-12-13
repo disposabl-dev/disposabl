@@ -10,7 +10,6 @@
 
 import type * as auth from "../auth.js";
 import type * as files from "../files.js";
-import type * as lib_auth from "../lib/auth.js";
 import type * as users from "../users.js";
 
 import type {
@@ -22,7 +21,6 @@ import type {
 declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   files: typeof files;
-  "lib/auth": typeof lib_auth;
   users: typeof users;
 }>;
 

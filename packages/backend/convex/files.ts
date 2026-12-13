@@ -1,8 +1,8 @@
 import { uploadResult } from "@disposabl/kit/server/files/schema.js";
+import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { action, mutation } from "./_generated/server";
-import { requireUserId } from "./lib/auth";
 
 export const generateUploadUrl = mutation({
   args: { contentType: v.optional(v.string()) },

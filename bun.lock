@@ -51,6 +51,7 @@
         "eslint": "^10.16.0",
       },
       "peerDependencies": {
+        "@convex-dev/auth": "^2.1.0",
         "convex": "^1.51.2",
       },
     },

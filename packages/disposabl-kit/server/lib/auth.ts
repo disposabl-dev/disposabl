@@ -1,8 +1,10 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
+import type { GenericActionCtx, GenericDataModel } from "convex/server";
 import { ConvexError } from "convex/values";
-import type { ActionCtx, QueryCtx } from "../_generated/server";
 
-export async function requireUserId(ctx: QueryCtx | ActionCtx) {
+type AuthCtx = Pick<GenericActionCtx<GenericDataModel>, "auth" | "runQuery">;
+
+export async function requireUserId(ctx: AuthCtx) {
   const userId = await getAuthUserId({
     auth: ctx.auth,
     // Actions accept the query arguments without the optional transaction limits.

@@ -5,6 +5,7 @@
     "lint": "tsc -p server && eslint --config ../backend/eslint.config.mjs server --report-unused-disable-directives --max-warnings 0"
   },
   "exports": {
+    "./server/lib/auth.js": "./server/lib/auth.ts",
     "./server/files/convex.config.js": "./server/files/convex.config.ts",
     "./server/files/schema.js": "./server/files/schema.ts",
     "./server/files/_generated/component.js": "./server/files/_generated/component.ts"
@@ -17,6 +18,7 @@
     "eslint": "^10.16.0"
   },
   "peerDependencies": {
+    "@convex-dev/auth": "^2.1.0",
     "convex": "^1.51.2"
   }
 }
