@@ -3,7 +3,6 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
 export const platform = v.union(v.literal("web"), v.literal("android"), v.literal("ios"), v.literal("macos"));
-export const feature = v.literal("authentication");
 
 export const provider = v.union(v.literal("github"), v.literal("convex"));
 export const github = v.object({
@@ -12,6 +11,15 @@ export const github = v.object({
   member: v.object({ id: v.number(), login: v.string() }),
 });
 export const convex = v.object({ teamId: v.number(), sealedAccessToken: v.string() });
+
+export const appResources = {
+  slug: v.string(),
+  githubOwner: v.string(),
+  githubInstallationId: v.string(),
+  githubRepositoryId: v.number(),
+  convexTeamId: v.number(),
+  convexProjectId: v.number(),
+};
 
 export default defineSchema({
   ...authTables,
@@ -36,17 +44,9 @@ export default defineSchema({
 
   apps: defineTable({
     userId: v.id("users"),
-    slug: v.string(),
     name: v.string(),
     platforms: v.array(platform),
-    features: v.array(feature),
-    // Pin the selected targets before scheduling any provider work.
-    githubOwner: v.string(),
-    githubInstallationId: v.string(),
-    convexTeamId: v.number(),
-    githubRepoName: v.optional(v.string()),
-    githubRepositoryId: v.optional(v.number()),
-    convexProjectId: v.optional(v.number()),
+    ...appResources,
     provisioning: v.object({
       status: v.union(v.literal("pending"), v.literal("running"), v.literal("ready"), v.literal("failed")),
       updatedAt: v.number(),
@@ -54,5 +54,5 @@ export default defineSchema({
     }),
   })
     .index("by_userId", ["userId"])
-    .index("by_slug", ["slug"]),
+    .index("by_githubOwner_and_slug", ["githubOwner", "slug"]),
 });

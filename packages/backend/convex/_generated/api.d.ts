@@ -8,21 +8,21 @@
  * @module
  */
 
-import type * as apps from "../apps.js";
-import type * as apps_actions_convexProject from "../apps/actions/convexProject.js";
-import type * as apps_actions_githubRepo from "../apps/actions/githubRepo.js";
-import type * as apps_actions_providers from "../apps/actions/providers.js";
-import type * as apps_actions_run from "../apps/actions/run.js";
-import type * as apps_actions_starter from "../apps/actions/starter.js";
-import type * as apps_actions_state from "../apps/actions/state.js";
-import type * as apps_connections from "../apps/connections.js";
+import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
+import type * as apps_provision from "../apps/provision.js";
+import type * as apps_starter from "../apps/starter.js";
 import type * as auth from "../auth.js";
 import type * as connections from "../connections.js";
 import type * as connections_flows from "../connections/flows.js";
+import type * as connections_internal from "../connections/internal.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as lib_convex from "../lib/convex.js";
+import type * as lib_github from "../lib/github.js";
+import type * as lib_http from "../lib/http.js";
+import type * as lib_signing from "../lib/signing.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as users from "../users.js";
 
@@ -33,21 +33,21 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  apps: typeof apps;
-  "apps/actions/convexProject": typeof apps_actions_convexProject;
-  "apps/actions/githubRepo": typeof apps_actions_githubRepo;
-  "apps/actions/providers": typeof apps_actions_providers;
-  "apps/actions/run": typeof apps_actions_run;
-  "apps/actions/starter": typeof apps_actions_starter;
-  "apps/actions/state": typeof apps_actions_state;
-  "apps/connections": typeof apps_connections;
+  "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
+  "apps/provision": typeof apps_provision;
+  "apps/starter": typeof apps_starter;
   auth: typeof auth;
   connections: typeof connections;
   "connections/flows": typeof connections_flows;
+  "connections/internal": typeof connections_internal;
   files: typeof files;
   http: typeof http;
+  "lib/convex": typeof lib_convex;
+  "lib/github": typeof lib_github;
+  "lib/http": typeof lib_http;
+  "lib/signing": typeof lib_signing;
   platformKeys: typeof platformKeys;
   users: typeof users;
 }>;

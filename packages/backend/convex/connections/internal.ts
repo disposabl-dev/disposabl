@@ -1,6 +1,7 @@
-import { ConvexError } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
+import { env, internalQuery, type QueryCtx } from "../_generated/server";
+import { github, convex } from "../schema";
 
 export function findAppConnection(ctx: QueryCtx, userId: Id<"users">) {
   return ctx.db
@@ -11,8 +12,12 @@ export function findAppConnection(ctx: QueryCtx, userId: Id<"users">) {
 
 export function requiredAppConnections(connection: Doc<"connections"> | null, app?: Doc<"apps">) {
   const { github, convex } = connection ?? {};
-  if (!github) throw new ConvexError("Connect your GitHub organization to set up an app.");
-  if (!convex) throw new ConvexError("Connect your Convex team to set up an app.");
+  if (!github)
+    throw new ConvexError(
+      `Connect your GitHub organization at ${env.CONVEX_SITE_URL}/connections?provider=github`,
+    );
+  if (!convex)
+    throw new ConvexError(`Connect your Convex team at ${env.CONVEX_SITE_URL}/connections?provider=convex`);
   if (
     app &&
     (github.installationId !== app.githubInstallationId ||
@@ -23,3 +28,9 @@ export function requiredAppConnections(connection: Doc<"connections"> | null, ap
   }
   return { github, convex };
 }
+
+export const forCreation = internalQuery({
+  args: { userId: v.id("users") },
+  returns: v.object({ github, convex }),
+  handler: async (ctx, { userId }) => requiredAppConnections(await findAppConnection(ctx, userId)),
+});

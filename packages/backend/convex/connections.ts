@@ -6,8 +6,8 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, env } from "./_generated/server";
-import { verifyTeam } from "./apps/actions/convexProject";
-import { verifyOrganization } from "./apps/actions/githubRepo";
+import { verifyTeam } from "./lib/convex";
+import { githubInstallUrl, verifyOrganization } from "./lib/github";
 import { convex, provider } from "./schema";
 
 const digest = (state: string) => createHash("sha256").update(state).digest("hex");
@@ -41,6 +41,15 @@ export function convexToken(userId: Id<"users">, { teamId, sealedAccessToken }: 
   }
 }
 
+export const installationUrl = action({
+  args: {},
+  returns: v.string(),
+  handler: async (ctx) => {
+    await requireUserId(ctx);
+    return githubInstallUrl();
+  },
+});
+
 export const start = action({
   args: { provider },
   returns: v.string(),
@@ -58,7 +67,7 @@ export const complete = action({
     state: v.string(),
     account: v.union(
       v.object({ provider: v.literal("github"), owner: v.string(), token: v.string() }),
-      v.object({ provider: v.literal("convex"), teamId: v.number(), token: v.string() }),
+      v.object({ provider: v.literal("convex"), teamId: v.optional(v.number()), token: v.string() }),
     ),
   },
   returns: v.null(),
@@ -81,9 +90,7 @@ export const complete = action({
         connection: { github },
       });
     }
-    const { teamId } = account;
-    if (!Number.isSafeInteger(teamId) || teamId < 1) throw new ConvexError("Invalid Convex team.");
-    await verifyTeam(token, teamId);
+    const teamId = await verifyTeam(token, account.teamId);
     return ctx.runMutation(internal.connections.flows.finish, {
       userId,
       stateHash,

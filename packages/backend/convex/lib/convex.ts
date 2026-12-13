@@ -1,60 +1,34 @@
 import { ConvexError } from "convex/values";
-import { find, request } from "./providers";
+import { find, request } from "./http";
 
-type Project = { id: number; name: string; slug: string; teamId: number; teamSlug: string; tags: string[] };
+type Project = { id: number; name: string; slug: string; teamId: number; teamSlug: string };
 type Deployment = { name: string; projectId: number; deploymentType: string; kind: string };
 const slugPattern = /^[a-z0-9_-]+$/i;
 
-export async function verifyTeam(token: string, teamId: number) {
+export async function verifyTeam(token: string, expectedTeamId?: number) {
   const scope = await request<{ type: string; teamId?: number }>("Convex", token, "/token_details");
-  if (scope.type !== "teamToken" || scope.teamId !== teamId) {
-    throw new ConvexError("The Convex connection does not match the app's team.");
+  if (
+    scope.type !== "teamToken" ||
+    !scope.teamId ||
+    !Number.isSafeInteger(scope.teamId) ||
+    scope.teamId < 1 ||
+    (expectedTeamId !== undefined && scope.teamId !== expectedTeamId)
+  ) {
+    throw new ConvexError("Use a Convex team access token for the selected team.");
   }
+  return scope.teamId;
 }
 
-async function findProject(token: string, teamId: number, name: string) {
-  const { items, pagination } = await request<{ items: Project[]; pagination: { hasMore: boolean } }>(
-    "Convex",
-    token,
-    `/teams/${teamId}/projects?q=${encodeURIComponent(name)}`,
-  );
-  const matches = items.filter((item) => item.name === name);
-  if (pagination.hasMore || matches.length > 1)
-    throw new ConvexError("Multiple Convex projects match this app.");
-  return matches[0];
+export async function createConvexProject(token: string, teamId: number, slug: string) {
+  const { id } = await request<{ id: number }>("Convex", token, `/teams/${teamId}/create_project`, "POST", {
+    projectName: slug,
+    deploymentType: "prod",
+  });
+  if (!Number.isSafeInteger(id) || id < 1) throw new ConvexError("Convex did not return a project ID.");
+  return id;
 }
 
-export async function ensureProject(
-  token: string,
-  teamId: number,
-  name: string,
-  tag: string,
-  projectId?: number,
-) {
-  // A create can succeed just before the action loses its response. Only
-  // recover a project by name if it also has our independent app tag.
-  if (projectId === undefined) {
-    const match = await findProject(token, teamId, name);
-    if (match) {
-      if (!match.tags.includes(tag)) throw new ConvexError("A different Convex project uses this name.");
-      projectId = match.id;
-    } else {
-      const created = await request<{ id: number }>(
-        "Convex",
-        token,
-        `/teams/${teamId}/create_project`,
-        "POST",
-        {
-          projectName: name,
-          deploymentType: "prod",
-          tags: [tag],
-        },
-      );
-      projectId = created.id;
-    }
-  }
-  if (!Number.isSafeInteger(projectId) || projectId < 1)
-    throw new ConvexError("Convex did not return a project ID.");
+export async function getProject(token: string, teamId: number, projectId: number, name: string) {
   const project = await request<Project>("Convex", token, `/projects/${projectId}`);
   if (
     project.id !== projectId ||

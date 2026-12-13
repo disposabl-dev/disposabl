@@ -39,7 +39,12 @@ created repositories. Use `main` as the organization's default branch.
 
 ### Connect the signed-in user's accounts
 
-Use a signed-in Convex client. Supply an active organization owner's GitHub
+When a connection is missing, create throws a `ConvexError` with an absolute
+link to `/connections?provider=github` or `/connections?provider=convex` on
+this deployment. An agent can give the link to the user, who signs in and
+connects the account in the browser. Keep tokens out of agent chats.
+
+A signed-in Convex client can also supply an active organization owner's GitHub
 user token with permission to read membership and a Convex team access token.
 These actions aren't exposed to API keys or MCP. Each state expires after ten
 minutes and works once for the user and provider that requested it. Starting
@@ -66,8 +71,11 @@ Convex unless the saved tokens are re-encrypted first.
 ### Create and read an app
 
 ```ts
-const appId = await client.mutation(api.apps.create, { name: "Field Notes" });
-const app = await client.query(api.apps.get, { appId });
+const appId = await client.action(api.apps.index.create, {
+  name: "Field Notes",
+  platforms: ["web", "ios"],
+});
+const app = await client.query(api.apps.index.get, { appId });
 ```
 
 The same operations are available as `POST /api/apps/create` and
@@ -77,23 +85,36 @@ and apps owned by another user return `null`.
 
 A name must have 3–100 characters including a letter or number. The optional
 `platforms` array defaults to web, Android, iOS and macOS. Web is always included.
-The optional `features` array defaults to `["authentication"]`. Pass `[]` to
-omit authentication in the generated app.
 
-Creation returns the app ID as soon as the job is scheduled. Watch
-`provisioning.status` for `pending`, `running`, `ready` or `failed`. Setup creates
-a private organization repository and a Convex project with a production
-deployment. It encrypts `CONVEX_DEPLOY_KEY` and `CONVEX_DEPLOY_KEY_PREVIEW` for
-the repository before pushing the starter workflow to `main`. Ready means
-the push succeeded. The first workflow can still be running.
+Creation verifies both connections and requests a private GitHub repository
+using the slugified name. Only a name conflict triggers a suffix such as
+`field-notes-2`. The accepted slug becomes the Convex project name. The action
+waits for both providers and saves their IDs before returning the app ID.
+If Convex creation fails, the error includes the GitHub repository URL.
+No app is saved and the repository stays in the organization.
 
-Setup uses the [pinned starter](convex/apps/actions/starter.ts) and the CLI's package
+The insert schedules setup in the same transaction. Watch `provisioning.status`
+for `pending`, `running`, `ready` or `failed`. Setup writes five encrypted
+GitHub Actions secrets for every app, including web-only apps.
+
+| Secret | Purpose |
+| --- | --- |
+| `CONVEX_DEPLOY_KEY` | Production deployment |
+| `CONVEX_DEPLOY_KEY_PREVIEW` | Project preview deployments |
+| `OTA_SIGNING_KEY_PEM` | Per-app Ed25519 signing key. CI derives the public verification key. |
+| `ANDROID_KEYSTORE_BASE64` | Per-app PKCS12 release keystore |
+| `ONE_ANDROID_KEYSTORE_PASSWORD` | Password for the keystore and its single key |
+
+Only then does setup advance `main` to start the first workflow. Ready means
+the push succeeded. The deployment can still be running. The signing secrets
+are held in GitHub Actions only. Disposabl keeps no backup of the private keys.
+
+Setup uses the [pinned starter](convex/apps/starter.ts) and the CLI's package
 exclusions. Update its revision when adopting a new starter version.
 If setup fails, inspect `provisioning.error` and call
-`client.mutation(api.apps.retryProvisioning, { appId })` with the original
-GitHub installation and Convex team connected. This resumes saved work. It
-also recovers an interrupted job after 15 minutes. Failed setup leaves
-resources in place for retry.
+`client.mutation(api.apps.index.retryProvisioning, { appId })` with the original
+GitHub installation and Convex team connected. A retry checks the saved
+resource IDs, skips existing keys and recovers an interrupted job after 15 minutes.
 
 Run `bun run test` in this package to exercise the flow with simulated providers.
 
@@ -197,8 +218,8 @@ Check ownership of each resource in the handler.
 | `internalMutation`, `internalAction` | POST | JSON object in the body |
 | Any of these with `destructive: true` | DELETE | JSON object in the body |
 
-Routes follow `/api/<module>/<export>`. A trailing `internal` module segment
-is omitted, so `convex/items/internal.ts` exporting `save` becomes
+Routes follow `/api/<module>/<export>`. A trailing `internal` or `actions` module
+segment is omitted, so `convex/items/internal.ts` exporting `save` becomes
 `/api/items/save`. Tool and scope names use underscores, such as `items_save`.
 Use `description` to explain the operation in the tool listing and consent page.
 

@@ -1,17 +1,10 @@
 import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v } from "convex/values";
-import slugify from "slugify";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import schema, { feature, platform } from "../schema";
-import { findAppConnection, requiredAppConnections } from "./connections";
-
-export const createFields = {
-  name: v.string(),
-  platforms: v.optional(v.array(platform)),
-  features: v.optional(v.array(feature)),
-};
+import schema, { appResources, platform } from "../schema";
+import { findAppConnection, requiredAppConnections } from "../connections/internal";
 
 async function ownedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await ctx.db.get("apps", appId);
@@ -32,47 +25,15 @@ export const get = internalQuery({
   },
 });
 
-async function uniqueSlug(ctx: QueryCtx, name: string) {
-  const base = slugify(name, { lower: true, strict: true }) || "app";
-  for (let n = 1; n <= 99; n++) {
-    const suffix = n === 1 ? "" : `-${n}`;
-    const slug = base.slice(0, 64 - suffix.length).replace(/-+$/, "") + suffix;
-    if (
-      !(await ctx.db
-        .query("apps")
-        .withIndex("by_slug", (q) => q.eq("slug", slug))
-        .first())
-    )
-      return slug;
-  }
-  throw new ConvexError("Could not allocate a unique slug.");
-}
-
-export const create = internalMutation({
-  platforms: true,
-  description:
-    "Create an app with a private GitHub repository and a Convex project in your connected accounts.",
-  args: { userId: v.id("users"), ...createFields },
+export const save = internalMutation({
+  args: { userId: v.id("users"), name: v.string(), platforms: v.array(platform), ...appResources },
   returns: v.id("apps"),
-  handler: async (ctx, { userId, name: rawName, platforms, features }): Promise<Id<"apps">> => {
-    const name = rawName.trim();
-    const length = [...name].length;
-    if (length < 3 || length > 100 || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}]/u.test(name)) {
-      throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
-    }
-    const { github, convex } = requiredAppConnections(await findAppConnection(ctx, userId));
+  handler: async (ctx, args): Promise<Id<"apps">> => {
     const appId = await ctx.db.insert("apps", {
-      userId,
-      name,
-      slug: await uniqueSlug(ctx, name),
-      platforms: [...new Set<typeof platform.type>(["web", ...(platforms ?? ["android", "ios", "macos"])])],
-      features: features ? [...new Set(features)] : ["authentication"],
-      githubOwner: github.owner,
-      githubInstallationId: github.installationId,
-      convexTeamId: convex.teamId,
+      ...args,
       provisioning: { status: "pending", updatedAt: Date.now() },
     });
-    await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
+    await ctx.scheduler.runAfter(0, internal.apps.provision.setup, { appId });
     return appId;
   },
 });
@@ -88,7 +49,32 @@ export const retryProvisioning = internalMutation({
     if (status === "ready" || (status !== "failed" && Date.now() - updatedAt < 15 * 60_000)) return null;
     requiredAppConnections(await findAppConnection(ctx, userId), app);
     await ctx.db.patch("apps", appId, { provisioning: { status: "pending", updatedAt: Date.now() } });
-    await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
+    await ctx.scheduler.runAfter(0, internal.apps.provision.setup, { appId });
+    return null;
+  },
+});
+
+export const claim = internalMutation({
+  args: { appId: v.id("apps") },
+  returns: v.union(
+    v.null(),
+    v.object({ app: schema.doc("apps"), connection: v.union(schema.doc("connections"), v.null()) }),
+  ),
+  handler: async (ctx, { appId }) => {
+    const app = await ctx.db.get("apps", appId);
+    if (app?.provisioning.status !== "pending") return null;
+    await ctx.db.patch("apps", appId, { provisioning: { status: "running", updatedAt: Date.now() } });
+    return { app, connection: await findAppConnection(ctx, app.userId) };
+  },
+});
+
+export const finish = internalMutation({
+  args: { appId: v.id("apps"), error: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { appId, error }) => {
+    await ctx.db.patch("apps", appId, {
+      provisioning: { status: error ? "failed" : "ready", updatedAt: Date.now(), error },
+    });
     return null;
   },
 });

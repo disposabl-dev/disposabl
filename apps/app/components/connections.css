@@ -1,0 +1,32 @@
+.provider-form label {
+  display: block;
+  margin-top: 16px;
+  font-weight: 600;
+}
+.provider-form input {
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  border: 1px solid var(--auth-line);
+  border-radius: var(--app-radius);
+  background: var(--app-background);
+  color: var(--app-foreground);
+  padding: 12px;
+  font: inherit;
+  font-weight: 400;
+}
+.provider-form a,
+.provider-form p button {
+  padding: 0;
+  border: none;
+  min-height: 0;
+  color: var(--app-foreground);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.provider-form button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}

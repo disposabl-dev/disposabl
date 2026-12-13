@@ -3,17 +3,17 @@ import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { mutation, query } from "../_generated/server";
+import { action, mutation, query } from "../_generated/server";
 import schema from "../schema";
-import { createFields } from "./internal";
+import { createApp, createFields } from "./actions";
 
 const appArgs = { appId: v.id("apps") };
 
-export const create = mutation({
+export const create = action({
   args: createFields,
   returns: v.id("apps"),
   handler: async (ctx, args): Promise<Id<"apps">> =>
-    ctx.runMutation(internal.apps.internal.create, { ...args, userId: await requireUserId(ctx) }),
+    createApp(ctx, { ...args, userId: await requireUserId(ctx) }),
 });
 
 export const get = query({

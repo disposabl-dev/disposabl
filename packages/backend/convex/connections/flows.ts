@@ -2,7 +2,7 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalMutation, type QueryCtx } from "../_generated/server";
-import { findAppConnection } from "../apps/connections";
+import { findAppConnection } from "./internal";
 import { convex, github, provider } from "../schema";
 
 const flow = { userId: v.id("users"), provider, stateHash: v.string() };

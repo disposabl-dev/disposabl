@@ -1,15 +1,17 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHash, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { zipSync } from "fflate";
+import forge from "node-forge";
 import sodium from "libsodium-wrappers";
 import { api, internal } from "../convex/_generated/api";
 import { convexToken } from "../convex/connections";
 import schema from "../convex/schema";
 
 const settings = {
+  CONVEX_SITE_URL: "https://test.convex.site",
   DISPOSABL_GITHUB_APP_ID: "1",
   DISPOSABL_GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey.export({
     type: "pkcs8",
@@ -35,11 +37,11 @@ const convex = { provider: "convex", teamId: 7, token: "team-token" } as const;
 async function setup() {
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../convex/_generated/api"),
-    "./apps.ts": () => import("../convex/apps"),
     "./apps/index.ts": () => import("../convex/apps/index"),
     "./apps/internal.ts": () => import("../convex/apps/internal"),
-    "./apps/actions/state.ts": () => import("../convex/apps/actions/state"),
-    "./apps/actions/run.ts": () => import("../convex/apps/actions/run"),
+    "./apps/actions.ts": () => import("../convex/apps/actions"),
+    "./connections/internal.ts": () => import("../convex/connections/internal"),
+    "./apps/provision.ts": () => import("../convex/apps/provision"),
     "./connections.ts": () => import("../convex/connections"),
     "./connections/flows.ts": () => import("../convex/connections/flows"),
   });
@@ -81,8 +83,12 @@ async function providers() {
     failPreview: false,
     seeded: false,
     losePublishResponse: false,
+    failPublish: false,
     repoCollision: false,
-    projectCollision: false,
+    invalidRepo: false,
+    failProject: false,
+    failKeystore: false,
+    repoNames: [] as string[],
     files: [] as { path: string; content?: string; sha?: string }[],
     repo: null as null | { id: number; name: string; private: boolean },
     project: null as null | {
@@ -91,7 +97,6 @@ async function providers() {
       teamId: number;
       slug: string;
       teamSlug: string;
-      tags: string[];
     },
     secrets,
     writes,
@@ -122,6 +127,8 @@ async function providers() {
       );
     }
     switch (path) {
+      case "/app":
+        return Response.json({ slug: "test-app" });
       case "/user/memberships/orgs/example":
         return Response.json(owner);
       case "/orgs/example/installation":
@@ -134,20 +141,26 @@ async function providers() {
           throw new Error("Expected a repository-scoped token");
         return Response.json({ token: "installation-token" });
       case "/orgs/example/repos":
+        data.repoNames.push(body.name);
+        if (data.repoCollision && data.repoNames.length === 1) {
+          return Response.json(
+            { errors: [{ field: "name", code: "custom", message: "name already exists on this account" }] },
+            { status: 422 },
+          );
+        }
+        if (data.invalidRepo)
+          return Response.json({ errors: [{ field: "name", code: "invalid" }] }, { status: 422 });
         data.repo = { ...body, id: 42, owner: { login: "example" }, default_branch: "main" };
         return Response.json(data.repo);
       case "/v1/token_details":
         return Response.json({ type: "teamToken", teamId: 7 });
-      case "/v1/teams/7/projects":
-        return Response.json({
-          items: data.projectCollision ? [{ name: data.repo!.name, tags: [] }] : [],
-          pagination: { hasMore: false },
-        });
       case "/v1/teams/7/create_project":
+        if (!data.repo || body.projectName !== data.repo.name || body.deploymentType !== "prod")
+          throw new Error("Project name must match the created repository");
+        if (data.failProject) return new Response("sensitive provider body", { status: 503 });
         data.project = {
           id: 17,
           name: body.projectName,
-          tags: body.tags,
           teamId: 7,
           slug: "project",
           teamSlug: "team",
@@ -169,15 +182,6 @@ async function providers() {
         return Response.json({ previewDeployKey: preview });
     }
     if (path.startsWith("/repos/example/")) {
-      if (data.repoCollision) {
-        return Response.json({
-          id: 42,
-          name: path.split("/").at(-1),
-          private: true,
-          owner: { login: "example" },
-          description: "unrelated",
-        });
-      }
       if (!data.repo) return missing();
       const subpath = path.slice(`/repos/example/${data.repo.name}`.length);
       switch (subpath) {
@@ -202,6 +206,7 @@ async function providers() {
           return Response.json({ sha: "seed" });
         case "/git/refs/heads/main":
           if (body.force !== false) throw new Error("Refusing force push");
+          if (data.failPublish) return new Response(null, { status: 503 });
           writes.push("main");
           data.seeded = true;
           if (data.losePublishResponse) throw new Error("Connection closed after push");
@@ -213,6 +218,8 @@ async function providers() {
         const name = subpath.split("/").at(-1)!;
         if (method === "GET") return secrets.has(name) ? Response.json({ name }) : missing();
         if (method === "PUT" && body.key_id === "key") {
+          if (name === "ANDROID_KEYSTORE_BASE64" && data.failKeystore)
+            return new Response(null, { status: 503 });
           const plaintext = sodium.crypto_box_seal_open(
             Buffer.from(body.encrypted_value, "base64"),
             keys.publicKey,
@@ -233,12 +240,19 @@ async function providers() {
 test("requires authentication, a valid name and both connected providers before reserving an app", async () => {
   const { t, user, connect } = await setup();
   const provider = await providers();
-  await expect(t.mutation(api.apps.create, { name: "Notes" })).rejects.toThrow("Sign in");
+  await expect(t.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow("Sign in");
   await expect(t.action(api.connections.start, { provider: "github" })).rejects.toThrow("Sign in");
-  await expect(user.mutation(api.apps.create, { name: " !!! " })).rejects.toThrow("name");
-  await expect(user.mutation(api.apps.create, { name: "Notes" })).rejects.toThrow("GitHub");
+  await expect(user.action(api.apps.index.create, { name: " !!! " })).rejects.toThrow("name");
+  await expect(user.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow(
+    "https://test.convex.site/connections?provider=github",
+  );
+  expect(await user.action(api.connections.installationUrl, {})).toBe(
+    "https://github.com/apps/test-app/installations/new",
+  );
   await connect(github);
-  await expect(user.mutation(api.apps.create, { name: "Notes" })).rejects.toThrow("Convex");
+  await expect(user.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow(
+    "https://test.convex.site/connections?provider=convex",
+  );
   expect(await t.run(({ db }) => db.query("apps").first())).toBeNull();
   expect(provider.repo).toBeNull();
 });
@@ -260,7 +274,11 @@ test("flows are single-use, owner-bound, provider-bound, superseded and expiring
   await expect(
     user.action(api.connections.complete, { state, account: { ...convex, teamId: 8 } }),
   ).rejects.toThrow("team");
-  await user.action(api.connections.complete, { state, account: convex });
+  await user.action(api.connections.complete, {
+    state,
+    account: { provider: "convex", token: convex.token },
+  });
+  expect((await t.run(({ db }) => db.query("connections").unique()))?.convex?.teamId).toBe(7);
   await expect(user.action(api.connections.complete, { state, account: convex })).rejects.toThrow("expired");
   const expired = await start();
   const id = await t.run(async ({ db }) => {
@@ -275,7 +293,7 @@ test("flows are single-use, owner-bound, provider-bound, superseded and expiring
   expect(await t.run(({ db }) => db.query("connectionFlows").first())).toBeNull();
 });
 
-test("create schedules a private repo, app-scoped encrypted secrets and the customized starter before main", async () => {
+test("create returns both IDs before scheduling all five encrypted secrets and publishing main", async () => {
   const { t, user, userId, other, otherId, connect } = await setup();
   const p = await providers();
   await connect(github);
@@ -285,28 +303,38 @@ test("create schedules a private repo, app-scoped encrypted secrets and the cust
   expect(convexToken(userId, row!.convex!)).toBe(convex.token);
   expect(() => convexToken(otherId, row!.convex!)).toThrow("Reconnect");
   expect(() => convexToken(userId, { ...row!.convex!, teamId: 8 })).toThrow("Reconnect");
-  const appId = await user.mutation(api.apps.create, {
+  const appId = await user.action(api.apps.index.create, {
     name: "  My Notes  ",
     platforms: ["ios", "ios"],
-    features: [],
+  });
+  expect(p.repo?.name).toBe("my-notes");
+  expect(p.project?.name).toBe("my-notes");
+  expect(p.writes).toHaveLength(0);
+  expect(await user.query(api.apps.index.get, { appId })).toMatchObject({
+    githubRepositoryId: 42,
+    convexProjectId: 17,
   });
   await t.finishAllScheduledFunctions(() => {});
-  const app = await user.query(api.apps.get, { appId });
-  expect(await user.query(api.apps.index.get, { appId })).toEqual(app);
+  const app = await user.query(api.apps.index.get, { appId });
   expect(app).toMatchObject({
     name: "My Notes",
     slug: "my-notes",
     platforms: ["web", "ios"],
-    features: [],
     githubOwner: "example",
     githubRepositoryId: 42,
     convexProjectId: 17,
     provisioning: { status: "ready" },
   });
-  expect(app!.githubRepoName).toBe(p.project!.name);
+  expect(app!.slug).toBe(p.project!.name);
   expect(p.repo!.private).toBe(true);
   expect(p.secrets.get("CONVEX_DEPLOY_KEY")).toBe(p.prod);
   expect(p.secrets.get("CONVEX_DEPLOY_KEY_PREVIEW")).toBe(p.preview);
+  const key = createPrivateKey(p.secrets.get("OTA_SIGNING_KEY_PEM")!);
+  expect(key.asymmetricKeyType).toBe("ed25519");
+  const manifest = Buffer.from("OTA manifest");
+  expect(verify(null, manifest, key, sign(null, manifest, key))).toBe(true);
+  checkKeystore(p.secrets);
+  expect(p.secrets.size).toBe(5);
   expect(p.writes.at(-1)).toBe("main");
   expect(JSON.stringify(app)).not.toMatch(/token|secret/i);
   expect(p.files.find((f) => f.path === "app-icon.png")?.sha).toBe("iVBORw==");
@@ -314,17 +342,16 @@ test("create schedules a private repo, app-scoped encrypted secrets and the cust
   expect(JSON.parse(p.files.find((f) => f.path === "disposabl.json")!.content!)).toMatchObject({
     name: "My Notes",
     platforms: ["web", "ios"],
-    features: [],
   });
-  expect(await other.query(api.apps.get, { appId })).toBeNull();
-  expect(await t.query(api.apps.get, { appId })).toBeNull();
+  expect(await other.query(api.apps.index.get, { appId })).toBeNull();
+  expect(await t.query(api.apps.index.get, { appId })).toBeNull();
   await expect(t.query(internal.apps.internal.get, { userId, appId: otherId })).rejects.toThrow(
     "Invalid app ID",
   );
   expect(await t.query(internal.apps.internal.get, { userId: otherId, appId })).toBeNull();
-  await expect(other.mutation(api.apps.retryProvisioning, { appId })).rejects.toThrow("not found");
+  await expect(other.mutation(api.apps.index.retryProvisioning, { appId })).rejects.toThrow("not found");
   const before = p.requests.length;
-  await t.action(internal.apps.actions.run.provision, { appId });
+  await t.action(internal.apps.provision.setup, { appId });
   expect(p.requests).toHaveLength(before);
 });
 
@@ -334,18 +361,25 @@ test("a failed preview key leaves main untouched and retries only missing setup"
   await connect(convex);
   await connect(github);
   p.failPreview = true;
-  const appId = await t.mutation(internal.apps.internal.create, { userId, name: "Notes" });
+  const appId = await t.action(internal.apps.actions.create, { userId, name: "Notes" });
   await t.finishAllScheduledFunctions(() => {});
-  const failed = await user.query(api.apps.get, { appId });
+  const failed = await user.query(api.apps.index.get, { appId });
   expect(failed?.provisioning.status).toBe("failed");
   expect(failed?.provisioning.error).toContain("503");
   expect(failed?.provisioning.error).not.toContain("sensitive");
   expect(p.writes).toEqual(["CONVEX_DEPLOY_KEY"]);
   p.failPreview = false;
-  await user.mutation(api.apps.retryProvisioning, { appId });
+  await user.mutation(api.apps.index.retryProvisioning, { appId });
   await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.get, { appId }))?.provisioning.status).toBe("ready");
-  expect(p.writes).toEqual(["CONVEX_DEPLOY_KEY", "CONVEX_DEPLOY_KEY_PREVIEW", "main"]);
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("ready");
+  expect(p.writes).toEqual([
+    "CONVEX_DEPLOY_KEY",
+    "CONVEX_DEPLOY_KEY_PREVIEW",
+    "OTA_SIGNING_KEY_PEM",
+    "ONE_ANDROID_KEYSTORE_PASSWORD",
+    "ANDROID_KEYSTORE_BASE64",
+    "main",
+  ]);
   expect(p.requests.filter((r) => r === "POST /orgs/example/repos")).toHaveLength(1);
   expect(p.requests.filter((r) => r.endsWith("/create_project"))).toHaveLength(1);
   expect(p.requests.filter((r) => r.endsWith("/create_deploy_key"))).toHaveLength(1);
@@ -357,39 +391,111 @@ test("rechecks GitHub membership and will not silently retry against another tea
   await connect(github);
   await connect(convex);
   p.member = { ...p.member, role: "member" };
-  const appId = await user.mutation(api.apps.create, { name: "Notes" });
-  await t.finishAllScheduledFunctions(() => {});
-  const failed = await user.query(api.apps.get, { appId });
-  expect(failed?.provisioning.error).toContain("owner");
+  await expect(user.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow("owner");
   expect(p.repo).toBeNull();
   expect(p.project).toBeNull();
+  p.member = { ...p.member, role: "admin" };
+  p.failPreview = true;
+  const appId = await user.action(api.apps.index.create, { name: "Notes" });
+  await t.finishAllScheduledFunctions(() => {});
   await t.run(async ({ db }) => {
     const row = await db.query("connections").unique();
     await db.patch("connections", row!._id, { convex: { ...row!.convex!, teamId: 8 } });
   });
-  await expect(user.mutation(api.apps.retryProvisioning, { appId })).rejects.toThrow("original");
-  expect(p.writes).toHaveLength(0);
+  await expect(user.mutation(api.apps.index.retryProvisioning, { appId })).rejects.toThrow("original");
+  expect(p.writes).toEqual(["CONVEX_DEPLOY_KEY"]);
 });
 
-test("matching names alone never authorize use of existing provider resources", async () => {
+test("only a GitHub name collision retries and the winning slug is shared by both providers", async () => {
   const { t, user, connect } = await setup();
   const p = await providers();
   await connect(github);
   await connect(convex);
   p.repoCollision = true;
-  const appId = await user.mutation(api.apps.create, { name: "Notes" });
+  const appId = await user.action(api.apps.index.create, { name: "My Notes", platforms: ["web"] });
+  expect(p.repoNames).toEqual(["my-notes", "my-notes-2"]);
+  expect(p.project!.name).toBe("my-notes-2");
   await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.get, { appId }))?.provisioning.error).toContain("repository");
+  expect(await user.query(api.apps.index.get, { appId })).toMatchObject({
+    slug: "my-notes-2",
+    platforms: ["web"],
+    provisioning: { status: "ready" },
+  });
+  expect(p.secrets.size).toBe(5);
+});
+
+test("other GitHub errors and failed Convex creation leave no app or scheduled secret writes", async () => {
+  const { t, user, connect } = await setup();
+  const p = await providers();
+  await connect(github);
+  await connect(convex);
+  p.invalidRepo = true;
+  await expect(user.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow("422");
+  expect(p.repoNames).toEqual(["notes"]);
   expect(p.project).toBeNull();
-  p.repoCollision = false;
-  p.projectCollision = true;
-  await user.mutation(api.apps.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.get, { appId }))?.provisioning.error).toContain(
-    "different Convex project",
+  p.invalidRepo = false;
+  p.failProject = true;
+  await expect(user.action(api.apps.index.create, { name: "Notes" })).rejects.toThrow(
+    "https://github.com/example/notes",
   );
+  expect(await t.run(({ db }) => db.query("apps").first())).toBeNull();
+  await t.finishAllScheduledFunctions(() => {});
   expect(p.writes).toHaveLength(0);
-  expect(p.requests.some((r) => r.includes("deploy_key"))).toBe(false);
+});
+
+function checkKeystore(secrets: Map<string, string>) {
+  const der = forge.util.decode64(secrets.get("ANDROID_KEYSTORE_BASE64")!);
+  const store = forge.pkcs12.pkcs12FromAsn1(
+    forge.asn1.fromDer(der),
+    secrets.get("ONE_ANDROID_KEYSTORE_PASSWORD")!,
+  );
+  const bags = store.safeContents.flatMap((contents) => contents.safeBags);
+  expect(bags.filter((bag) => bag.key)).toHaveLength(1);
+  expect(bags.filter((bag) => bag.cert)).toHaveLength(1);
+}
+
+test("a failed Android write retries the pair without rotating OTA or deploy keys", async () => {
+  const { t, user, connect } = await setup();
+  const p = await providers();
+  await connect(github);
+  await connect(convex);
+  p.failKeystore = true;
+  const appId = await user.action(api.apps.index.create, { name: "Notes", platforms: ["web"] });
+  await t.finishAllScheduledFunctions(() => {});
+  expect(p.seeded).toBe(false);
+  expect(p.secrets.has("ONE_ANDROID_KEYSTORE_PASSWORD")).toBe(true);
+  const ota = p.secrets.get("OTA_SIGNING_KEY_PEM");
+  p.failKeystore = false;
+  await user.mutation(api.apps.index.retryProvisioning, { appId });
+  await t.finishAllScheduledFunctions(() => {});
+  expect(p.secrets.get("OTA_SIGNING_KEY_PEM")).toBe(ota);
+  expect(p.seeded).toBe(true);
+  checkKeystore(p.secrets);
+});
+
+test("a failed push preserves all five secrets and refuses to seed a replacement repository", async () => {
+  const { t, user, connect } = await setup();
+  const p = await providers();
+  await connect(github);
+  await connect(convex);
+  p.failPublish = true;
+  const appId = await user.action(api.apps.index.create, { name: "Notes" });
+  await t.finishAllScheduledFunctions(() => {});
+  const saved = new Map(p.secrets);
+  expect(saved.size).toBe(5);
+  expect(p.seeded).toBe(false);
+  p.failPublish = false;
+  p.repo!.id = 99;
+  await user.mutation(api.apps.index.retryProvisioning, { appId });
+  await t.finishAllScheduledFunctions(() => {});
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.error).toContain("repository");
+  expect(p.seeded).toBe(false);
+  p.repo!.id = 42;
+  await user.mutation(api.apps.index.retryProvisioning, { appId });
+  await t.finishAllScheduledFunctions(() => {});
+  expect(p.seeded).toBe(true);
+  expect(p.secrets).toEqual(saved);
+  expect(p.writes).toHaveLength(6);
 });
 
 test("a lost response after publishing main recovers without another push or secret write", async () => {
@@ -398,12 +504,12 @@ test("a lost response after publishing main recovers without another push or sec
   await connect(github);
   await connect(convex);
   p.losePublishResponse = true;
-  const appId = await user.mutation(api.apps.create, { name: "Notes" });
+  const appId = await user.action(api.apps.index.create, { name: "Notes" });
   await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.get, { appId }))?.provisioning.status).toBe("failed");
-  expect(p.writes).toHaveLength(3);
-  await user.mutation(api.apps.retryProvisioning, { appId });
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("failed");
+  expect(p.writes).toHaveLength(6);
+  await user.mutation(api.apps.index.retryProvisioning, { appId });
   await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.get, { appId }))?.provisioning.status).toBe("ready");
-  expect(p.writes).toHaveLength(3);
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("ready");
+  expect(p.writes).toHaveLength(6);
 });
