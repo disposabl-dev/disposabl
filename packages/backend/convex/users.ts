@@ -1,17 +1,5 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
+import { internalMutation } from "./_generated/server";
 import { v } from "convex/values";
-import { internal } from "./_generated/api";
-import type { Doc } from "./_generated/dataModel";
-import { internalMutation, internalQuery, type ActionCtx, type QueryCtx } from "./_generated/server";
-
-export async function getCurrentUser(ctx: QueryCtx | ActionCtx): Promise<Doc<"users"> | null> {
-  // Actions need a query to read the user row.
-  if (!("db" in ctx)) return ctx.runQuery(internal.users.currentUser);
-  const id = await getAuthUserId(ctx);
-  return id ? ctx.db.get("users", id) : null;
-}
-
-export const currentUser = internalQuery({ args: {}, handler: getCurrentUser });
 
 /**
  * Create the user row for a new password account and return its id. This

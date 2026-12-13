@@ -21,6 +21,6 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["./**/*", "../../disposabl-kit/server/**/*.ts"],
+  "include": ["./**/*"],
   "exclude": ["./_generated"]
 }

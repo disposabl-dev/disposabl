@@ -7,7 +7,7 @@
     "predev": "convex dev --until-success && convex dashboard",
     "logs": "convex logs",
     "typecheck": "tsc -p convex",
-    "lint": "npm run typecheck && cd .. && eslint --config backend/eslint.config.mjs backend disposabl-kit/server --report-unused-disable-directives --max-warnings 0"
+    "lint": "npm run typecheck && eslint . --report-unused-disable-directives --max-warnings 0"
   },
   "dependencies": {
     "@convex-dev/auth": "^2.1.0",

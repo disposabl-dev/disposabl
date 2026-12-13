@@ -6,7 +6,7 @@ import js from "@eslint/js";
 import convexPlugin from "@convex-dev/eslint-plugin";
 
 import { FlatCompat } from "@eslint/eslintrc";
-import { join, dirname } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -17,7 +17,7 @@ const compat = new FlatCompat({
   allConfig: js.configs.all,
 });
 
-const files = ["**/convex/**/*.ts", "disposabl-kit/server/**/*.ts"];
+const files = ["convex/**/*.ts", "server/**/*.ts"];
 
 export default defineConfig([
   {
@@ -31,7 +31,7 @@ export default defineConfig([
       parser: tsParser,
 
       parserOptions: {
-        project: join(__dirname, "convex", "tsconfig.json"),
+        project: true,
       },
     },
 
