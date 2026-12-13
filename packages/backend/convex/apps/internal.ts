@@ -2,14 +2,8 @@ import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/funct
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
 import schema, { appResources, platform } from "../schema";
-import { findAppConnection, requiredAppConnections } from "../connections/internal";
-
-async function ownedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
-  const app = await ctx.db.get("apps", appId);
-  return app?.userId === userId ? app : null;
-}
+import { findAppConnection } from "../connections/internal";
 
 export const get = internalQuery({
   platforms: true,
@@ -18,10 +12,11 @@ export const get = internalQuery({
   // yields a client error instead of a failed internal function invocation.
   args: { userId: v.id("users"), appId: v.string() },
   returns: v.union(schema.doc("apps"), v.null()),
-  handler: (ctx, { userId, appId }) => {
+  handler: async (ctx, { userId, appId }) => {
     const id = ctx.db.normalizeId("apps", appId);
     if (!id) throw new ConvexError("Invalid app ID.");
-    return ownedApp(ctx, userId, id);
+    const app = await ctx.db.get("apps", id);
+    return app?.userId === userId ? app : null;
   },
 });
 
@@ -35,22 +30,6 @@ export const save = internalMutation({
     });
     await ctx.scheduler.runAfter(0, internal.apps.provision.setup, { appId });
     return appId;
-  },
-});
-
-export const retryProvisioning = internalMutation({
-  args: { userId: v.id("users"), appId: v.id("apps") },
-  returns: v.null(),
-  handler: async (ctx, { userId, appId }) => {
-    const app = await ownedApp(ctx, userId, appId);
-    if (!app) throw new ConvexError("App not found.");
-    const { status, updatedAt } = app.provisioning;
-    // A Node action has a ten-minute runtime limit. Allow recovery after a hard timeout.
-    if (status === "ready" || (status !== "failed" && Date.now() - updatedAt < 15 * 60_000)) return null;
-    requiredAppConnections(await findAppConnection(ctx, userId), app);
-    await ctx.db.patch("apps", appId, { provisioning: { status: "pending", updatedAt: Date.now() } });
-    await ctx.scheduler.runAfter(0, internal.apps.provision.setup, { appId });
-    return null;
   },
 });
 

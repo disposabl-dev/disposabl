@@ -37,7 +37,7 @@ export function convexToken(userId: Id<"users">, { teamId, sealedAccessToken }: 
     decipher.setAuthTag(packed.subarray(-16));
     return Buffer.concat([decipher.update(packed.subarray(12, -16)), decipher.final()]).toString("utf8");
   } catch {
-    throw new ConvexError("Reconnect Convex before retrying app setup.");
+    throw new ConvexError("Reconnect Convex to create an app.");
   }
 }
 

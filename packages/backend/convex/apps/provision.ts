@@ -74,8 +74,7 @@ async function setupSecrets(
   if (!(await secrets.has("OTA_SIGNING_KEY_PEM"))) {
     await secrets.set("OTA_SIGNING_KEY_PEM", createOtaSigningKey());
   }
-  // Prepare Android even for web-only apps. Write the password first so a
-  // retry can safely regenerate an incomplete pair without replacing a key.
+  // Prepare Android even for web-only apps. Never replace an existing signing key.
   if (!(await secrets.has("ANDROID_KEYSTORE_BASE64"))) {
     const { password, base64 } = createAndroidKeystore();
     await secrets.set("ONE_ANDROID_KEYSTORE_PASSWORD", password);
@@ -103,17 +102,14 @@ export const setup = internalAction({
       ]);
       const repository = await getRepository(installation, app.slug, app.githubRepositoryId);
       const publish = await prepareSeed(jwt, repository, files);
-      // A retry after a lost push response sees the existing app marker.
-      if (publish) {
-        const project = await getProject(token, convex.teamId, app.convexProjectId, app.slug);
-        await setupSecrets(await actionsSecrets(jwt, repository), token, project);
-        await publish();
-      }
+      const project = await getProject(token, convex.teamId, app.convexProjectId, app.slug);
+      await setupSecrets(await actionsSecrets(jwt, repository), token, project);
+      await publish();
     } catch (error) {
       const message =
         error instanceof ConvexError && typeof error.data === "string"
           ? error.data
-          : "App setup was interrupted. Retry to resume.";
+          : "App setup was interrupted.";
       return ctx.runMutation(internal.apps.internal.finish, { appId, error: message });
     }
     return ctx.runMutation(internal.apps.internal.finish, { appId });

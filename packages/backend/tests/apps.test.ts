@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { createHash, createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
 import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { convexTest } from "convex-test";
@@ -191,12 +191,8 @@ async function providers() {
           return Response.json({ object: { sha: "first" } });
         case "/git/commits/first":
           return Response.json({ tree: { sha: "original" } });
-        case "/git/trees/original": {
-          if (!data.seeded) return Response.json({ tree: [{ path: "README.md" }] });
-          const marker = data.files.find((f) => f.path === ".disposabl-app")!.content!;
-          const sha = createHash("sha1").update(`blob ${marker.length}\0${marker}`).digest("hex");
-          return Response.json({ tree: [{ path: ".disposabl-app", sha }] });
-        }
+        case "/git/trees/original":
+          return Response.json({ tree: [{ path: "README.md" }] });
         case "/git/blobs":
           return Response.json({ sha: body.content });
         case "/git/trees":
@@ -349,13 +345,12 @@ test("create returns both IDs before scheduling all five encrypted secrets and p
     "Invalid app ID",
   );
   expect(await t.query(internal.apps.internal.get, { userId: otherId, appId })).toBeNull();
-  await expect(other.mutation(api.apps.index.retryProvisioning, { appId })).rejects.toThrow("not found");
   const before = p.requests.length;
   await t.action(internal.apps.provision.setup, { appId });
   expect(p.requests).toHaveLength(before);
 });
 
-test("a failed preview key leaves main untouched and retries only missing setup", async () => {
+test("a failed preview key leaves main untouched and setup cannot run again", async () => {
   const { t, user, userId, connect } = await setup();
   const p = await providers();
   await connect(convex);
@@ -368,24 +363,13 @@ test("a failed preview key leaves main untouched and retries only missing setup"
   expect(failed?.provisioning.error).toContain("503");
   expect(failed?.provisioning.error).not.toContain("sensitive");
   expect(p.writes).toEqual(["CONVEX_DEPLOY_KEY"]);
-  p.failPreview = false;
-  await user.mutation(api.apps.index.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("ready");
-  expect(p.writes).toEqual([
-    "CONVEX_DEPLOY_KEY",
-    "CONVEX_DEPLOY_KEY_PREVIEW",
-    "OTA_SIGNING_KEY_PEM",
-    "ONE_ANDROID_KEYSTORE_PASSWORD",
-    "ANDROID_KEYSTORE_BASE64",
-    "main",
-  ]);
-  expect(p.requests.filter((r) => r === "POST /orgs/example/repos")).toHaveLength(1);
-  expect(p.requests.filter((r) => r.endsWith("/create_project"))).toHaveLength(1);
-  expect(p.requests.filter((r) => r.endsWith("/create_deploy_key"))).toHaveLength(1);
+  const before = p.requests.length;
+  await t.action(internal.apps.provision.setup, { appId });
+  expect(p.requests).toHaveLength(before);
+  expect(await user.query(api.apps.index.get, { appId })).toEqual(failed);
 });
 
-test("rechecks GitHub membership and will not silently retry against another team", async () => {
+test("rechecks GitHub membership and refuses a changed team during setup", async () => {
   const { t, user, connect } = await setup();
   const p = await providers();
   await connect(github);
@@ -395,15 +379,14 @@ test("rechecks GitHub membership and will not silently retry against another tea
   expect(p.repo).toBeNull();
   expect(p.project).toBeNull();
   p.member = { ...p.member, role: "admin" };
-  p.failPreview = true;
   const appId = await user.action(api.apps.index.create, { name: "Notes" });
-  await t.finishAllScheduledFunctions(() => {});
   await t.run(async ({ db }) => {
     const row = await db.query("connections").unique();
     await db.patch("connections", row!._id, { convex: { ...row!.convex!, teamId: 8 } });
   });
-  await expect(user.mutation(api.apps.index.retryProvisioning, { appId })).rejects.toThrow("original");
-  expect(p.writes).toEqual(["CONVEX_DEPLOY_KEY"]);
+  await t.finishAllScheduledFunctions(() => {});
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.error).toContain("original");
+  expect(p.writes).toHaveLength(0);
 });
 
 test("only a GitHub name collision retries and the winning slug is shared by both providers", async () => {
@@ -454,7 +437,7 @@ function checkKeystore(secrets: Map<string, string>) {
   expect(bags.filter((bag) => bag.cert)).toHaveLength(1);
 }
 
-test("a failed Android write retries the pair without rotating OTA or deploy keys", async () => {
+test("a failed Android write stops the first push even for a web-only app", async () => {
   const { t, user, connect } = await setup();
   const p = await providers();
   await connect(github);
@@ -464,16 +447,23 @@ test("a failed Android write retries the pair without rotating OTA or deploy key
   await t.finishAllScheduledFunctions(() => {});
   expect(p.seeded).toBe(false);
   expect(p.secrets.has("ONE_ANDROID_KEYSTORE_PASSWORD")).toBe(true);
-  const ota = p.secrets.get("OTA_SIGNING_KEY_PEM");
-  p.failKeystore = false;
-  await user.mutation(api.apps.index.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect(p.secrets.get("OTA_SIGNING_KEY_PEM")).toBe(ota);
-  expect(p.seeded).toBe(true);
-  checkKeystore(p.secrets);
+  expect(p.secrets.has("ANDROID_KEYSTORE_BASE64")).toBe(false);
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("failed");
 });
 
-test("a failed push preserves all five secrets and refuses to seed a replacement repository", async () => {
+test("setup refuses to seed a replacement repository", async () => {
+  const { t, user, connect } = await setup();
+  const p = await providers();
+  await connect(github);
+  await connect(convex);
+  const appId = await user.action(api.apps.index.create, { name: "Notes" });
+  p.repo!.id = 99;
+  await t.finishAllScheduledFunctions(() => {});
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.error).toContain("repository");
+  expect(p.writes).toHaveLength(0);
+});
+
+test("a failed push leaves all five secrets in place", async () => {
   const { t, user, connect } = await setup();
   const p = await providers();
   await connect(github);
@@ -481,24 +471,12 @@ test("a failed push preserves all five secrets and refuses to seed a replacement
   p.failPublish = true;
   const appId = await user.action(api.apps.index.create, { name: "Notes" });
   await t.finishAllScheduledFunctions(() => {});
-  const saved = new Map(p.secrets);
-  expect(saved.size).toBe(5);
+  expect(p.secrets.size).toBe(5);
   expect(p.seeded).toBe(false);
-  p.failPublish = false;
-  p.repo!.id = 99;
-  await user.mutation(api.apps.index.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.error).toContain("repository");
-  expect(p.seeded).toBe(false);
-  p.repo!.id = 42;
-  await user.mutation(api.apps.index.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect(p.seeded).toBe(true);
-  expect(p.secrets).toEqual(saved);
-  expect(p.writes).toHaveLength(6);
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("failed");
 });
 
-test("a lost response after publishing main recovers without another push or secret write", async () => {
+test("a lost push response records a failure without another push or secret write", async () => {
   const { t, user, connect } = await setup();
   const p = await providers();
   await connect(github);
@@ -508,8 +486,7 @@ test("a lost response after publishing main recovers without another push or sec
   await t.finishAllScheduledFunctions(() => {});
   expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("failed");
   expect(p.writes).toHaveLength(6);
-  await user.mutation(api.apps.index.retryProvisioning, { appId });
-  await t.finishAllScheduledFunctions(() => {});
-  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.status).toBe("ready");
-  expect(p.writes).toHaveLength(6);
+  expect((await user.query(api.apps.index.get, { appId }))?.provisioning.error).toBe(
+    "App setup was interrupted.",
+  );
 });

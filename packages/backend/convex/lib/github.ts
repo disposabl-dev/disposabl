@@ -1,6 +1,6 @@
 "use node";
 
-import { createHash, createSign } from "node:crypto";
+import { createSign } from "node:crypto";
 import { ConvexError } from "convex/values";
 import sodium from "libsodium-wrappers";
 import slugify from "slugify";
@@ -202,7 +202,7 @@ export async function actionsSecrets(jwt: string, repository: Repository) {
 // Validate the checkout before writing any secrets. Never force-push over user changes.
 export async function prepareSeed(jwt: string, repository: Repository, files: Record<string, Uint8Array>) {
   if (repository.repo.default_branch !== "main") {
-    throw new ConvexError("Set the repository's default branch to main and retry setup.");
+    throw new ConvexError("App setup requires main as the repository's default branch.");
   }
   const token = await installationToken(
     jwt,
@@ -217,14 +217,11 @@ export async function prepareSeed(jwt: string, repository: Repository, files: Re
     token,
     `${path}/commits/${head.object.sha}`,
   );
-  const tree = await request<{ tree: { path: string; sha: string }[]; truncated: boolean }>(
+  const tree = await request<{ tree: { path: string }[]; truncated: boolean }>(
     "GitHub",
     token,
     `${path}/trees/${commit.tree.sha}`,
   );
-  const marker = files[".disposabl-app"];
-  const blob = createHash("sha1").update(`blob ${marker.length}\0`).update(marker).digest("hex");
-  if (tree.tree.some((entry) => entry.path === ".disposabl-app" && entry.sha === blob)) return null;
   if (tree.truncated || tree.tree.some((entry) => entry.path !== "README.md")) {
     throw new ConvexError("The GitHub repository contains files unrelated to app setup.");
   }

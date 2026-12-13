@@ -111,10 +111,8 @@ are held in GitHub Actions only. Disposabl keeps no backup of the private keys.
 
 Setup uses the [pinned starter](convex/apps/starter.ts) and the CLI's package
 exclusions. Update its revision when adopting a new starter version.
-If setup fails, inspect `provisioning.error` and call
-`client.mutation(api.apps.index.retryProvisioning, { appId })` with the original
-GitHub installation and Convex team connected. A retry checks the saved
-resource IDs, skips existing keys and recovers an interrupted job after 15 minutes.
+Setup runs once. If it fails, read `provisioning.error` with `api.apps.index.get`.
+The existing repository, project and any secrets already written stay in place.
 
 Run `bun run test` in this package to exercise the flow with simulated providers.
 

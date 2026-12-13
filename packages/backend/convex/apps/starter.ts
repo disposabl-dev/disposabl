@@ -44,6 +44,5 @@ export async function createStarter(app: Doc<"apps">): Promise<Starter> {
     platforms: app.platforms,
   };
   files["disposabl.json"] = Buffer.from(JSON.stringify(config, null, 2) + "\n");
-  files[".disposabl-app"] = Buffer.from(`${app._id}\n`);
   return files;
 }
