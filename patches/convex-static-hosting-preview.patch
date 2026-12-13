@@ -1,0 +1,58 @@
+--- a/dist/cli/commands.js
++++ b/dist/cli/commands.js
+@@ -4,7 +4,12 @@
+ import { fileURLToPath } from "url";
+ const requireFromCwd = createRequire(join(process.cwd(), "package.json"));
+-function convexBinPath() {
++const preview = process.env.CONVEX_PREVIEW_NAME;
++if (Boolean(preview) !== /^preview:[^:|]+:[^:|]+\|.+/.test(process.env.CONVEX_DEPLOY_KEY ?? "")) {
++    throw new Error("Set CONVEX_PREVIEW_NAME and a Convex preview deploy key together.");
++}
++function convexArgs(args) {
+     const packageJsonPath = requireFromCwd.resolve("convex/package.json");
+-    return join(dirname(packageJsonPath), "bin", "main.js");
++    if (preview) args = [...args.filter(arg => arg !== "--prod"), "--preview-name", preview];
++    return [join(dirname(packageJsonPath), "bin", "main.js"), ...args];
+ }
+ function shellCommand(command) {
+@@ -14,5 +19,5 @@
+ }
+ export function runConvex(args) {
+-    return execFileSync(process.execPath, [convexBinPath(), ...args], {
++    return execFileSync(process.execPath, convexArgs(args), {
+         encoding: "utf-8",
+         stdio: ["pipe", "pipe", "pipe"],
+@@ -21,5 +26,5 @@
+ export function runConvexAsync(args, options = {}) {
+     return new Promise((resolve, reject) => {
+-        execFile(process.execPath, [convexBinPath(), ...args], { encoding: "utf-8" }, (error, stdout, stderr) => {
++        execFile(process.execPath, convexArgs(args), { encoding: "utf-8" }, (error, stdout, stderr) => {
+             if (error) {
+                 // Callers that probe optional components (e.g. resolving a legacy
+@@ -37,5 +42,5 @@
+ }
+ export function spawnConvex(args) {
+-    return spawnSync(process.execPath, [convexBinPath(), ...args], {
++    return spawnSync(process.execPath, convexArgs(args), {
+         stdio: "inherit",
+     }).status;
+--- a/dist/cli/upload.js
++++ b/dist/cli/upload.js
+@@ -517,4 +517,5 @@
+     // Set global prod flag
+     useProd = args.prod;
++    const envLabel = process.env.CONVEX_PREVIEW_NAME ? "preview" : useProd ? "production" : "development";
+     // The component knows both its CONVEX_SITE_URL (where the app is served,
+     // including the mount prefix) and CONVEX_CLOUD_URL (what the frontend
+@@ -525,5 +526,4 @@
+     if (args.build) {
+         const basePath = new URL(componentSiteUrl).pathname || "/";
+-        const envLabel = useProd ? "production" : "development";
+         console.log(`🔨 Building for ${envLabel}...`);
+         console.log(`   Build command: ${args.buildCommand}`);
+@@ -578,5 +578,4 @@
+     }
+     await cleanUpAbandonedUploads(componentName, args.cdnDeleteFunction);
+-    const envLabel = useProd ? "production" : "development";
+     console.log(`🚀 Deploying to ${envLabel} environment`);
+     if (useCdn) {

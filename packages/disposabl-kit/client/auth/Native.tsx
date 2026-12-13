@@ -1,0 +1,381 @@
+import { ConvexAuthProvider, useAuthActions, type TokenStorage } from '@convex-dev/auth/react'
+import { InMemoryStorage } from '@convex-dev/auth/browser'
+import { ConvexProvider, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import { One } from 'one'
+import { Button, Dialog, SafeArea } from 'one/ui'
+import { CloseButton, Layout, mobile, Panel } from './Shell'
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from 'react'
+import { authenticationEnabled, mobileCallback } from '../../features'
+import { AppLogo } from '../AppLogo'
+import { Account, AuthForm } from './Form'
+import { deviceKeys, openSession } from './transfer'
+import {
+  CancelAction,
+  useAppClient,
+  useCancel,
+  useDialogClose,
+  type AuthApi,
+  type Mode,
+  type Provider,
+} from './client'
+
+const useMobileScheme = mobile?.useScheme ?? (() => undefined)
+
+function tokenStorage(): TokenStorage {
+  const memory = new InMemoryStorage()
+  if (!mobile && One.platform !== 'macos') return memory
+  const options = { keychainAccessible: 'whenUnlockedThisDeviceOnly' } as const
+  // A host without a working secure store gets a process-only session.
+  // Never fall back to a file, preferences, or unencrypted local storage.
+  const available = (async () => {
+    try {
+      await One.SecureStore.getItem('disposabl.auth.probe', options)
+      return true
+    } catch {
+      return false
+    }
+  })()
+  return {
+    getItem: async (key) =>
+      (await available) ? One.SecureStore.getItem(key, options) : memory.getItem(key),
+    setItem: async (key, value) =>
+      (await available) ? One.SecureStore.setItem(key, value, options) : memory.setItem(key, value),
+    removeItem: async (key) =>
+      (await available) ? One.SecureStore.deleteItem(key, options) : memory.removeItem(key),
+  }
+}
+
+type SignInProps = { api: AuthApi; loading: boolean; config?: AuthApi['providers']['_returnType'] }
+
+function MobileSignIn({ api, loading, config }: SignInProps) {
+  const [mode, setMode] = useState<Mode>('sign-in')
+  const startGoogle = useMutation(api.startSignInWithGoogle)
+  const startApple = useMutation(api.startSignInWithApple)
+  const finishGoogle = useMutation(api.completeSignInWithGoogle)
+  const finishApple = useMutation(api.completeSignInWithApple)
+  const { setSession } = useAuthActions()
+  const supported = typeof One.Browser?.openAuthSession === 'function'
+
+  async function signIn(provider: Provider) {
+    if (!config?.[provider] || !supported) return
+    const start = provider === 'google' ? startGoogle : startApple
+    const finish = provider === 'google' ? finishGoogle : finishApple
+    const { redirect, state } = await start({ redirectTo: config.mobileReturn })
+    const result = await One.Browser.openAuthSession(redirect, mobileCallback)
+    if (result.type !== 'success') return
+    if (result.url.split('?')[0] !== mobileCallback) throw new Error('Invalid callback')
+    const params = new URL(result.url).searchParams
+    if (params.get('error') === 'cancelled') return
+    const code = params.get('code')
+    if (!code) throw new Error('Sign-in failed')
+    const response = await finish({ state, code })
+    if (response.status !== 'complete') throw new Error('Sign-in expired')
+    await setSession(response.tokens)
+  }
+
+  return (
+    <AuthForm
+      api={api}
+      mode={mode}
+      waiting={loading || config === undefined}
+      unavailable={config?.enabled === false ? 'Sign-in is unavailable.' : undefined}
+      onMode={setMode}
+      social={{
+        google: supported && !!config?.google,
+        apple: supported && !!config?.apple,
+        signIn,
+      }}
+    />
+  )
+}
+
+type Request = AuthApi['startDesktop']['_returnType'] & { privateKey: CryptoKey; url: string }
+
+function DesktopSignIn({ api, loading, config }: SignInProps) {
+  const start = useMutation(api.startDesktop)
+  const take = useMutation(api.takeDesktop)
+  const refresh = useMutation(api.refreshSession)
+  const { setSession } = useAuthActions()
+  const [request, setRequest] = useState<Request>()
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState<string>()
+  const [copied, setCopied] = useState(false)
+  const status = useQuery(api.desktopStatus, request ? { request: request.id } : 'skip')
+  const claiming = useRef(false)
+  const cancelled = useRef(false)
+
+  function cancel({ id, proof }: Pick<Request, 'id' | 'proof'>) {
+    // The local proof is discarded on close. Offline requests expire after five minutes.
+    void take({ id, proof, cancel: true }).catch(() => {})
+  }
+
+  useCancel((close) => {
+    if (claiming.current || status?.approved) return
+    cancelled.current = true
+    if (request) cancel(request)
+    close()
+  })
+
+  async function open(url: string) {
+    try {
+      await One.Linking.open(url)
+    } catch {
+      setError('Couldn’t open the browser. Copy the link to another browser.')
+    }
+  }
+
+  async function begin() {
+    if (loading || pending || !config?.enabled) return
+    setPending(true)
+    setError(undefined)
+    setCopied(false)
+    try {
+      const { publicKey, privateKey } = await deviceKeys()
+      if (cancelled.current) return
+      const device = await start({ publicKey })
+      if (cancelled.current) return cancel(device)
+      const url = new URL('/device', config.site)
+      url.searchParams.set('request', device.id)
+      setRequest({ ...device, privateKey, url: url.href })
+      await open(url.href)
+    } catch {
+      setError('Couldn’t start desktop sign-in. Please try again.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  useEffect(() => {
+    if (!request || claiming.current || status === undefined) return
+    if (status === null) {
+      setRequest(undefined)
+      setError('This request has ended. Start again to get a new code.')
+      return
+    }
+    if (!status.approved) return
+    claiming.current = true
+    setPending(true)
+    const { id, proof, privateKey } = request
+    async function complete() {
+      try {
+        const approved = await take({ id, proof, cancel: false })
+        if (!approved) throw new Error('Expired request')
+        const refreshToken = await openSession(privateKey, approved.sealed)
+        const session = await refresh({ refreshToken })
+        if (session.kind !== 'rotated' || session.tokens.userId !== approved.userId) {
+          throw new Error('Invalid session')
+        }
+        await setSession(session.tokens)
+      } catch {
+        setRequest(undefined)
+        setError('Couldn’t finish signing in. Start a new request.')
+      } finally {
+        claiming.current = false
+        setPending(false)
+      }
+    }
+    void complete()
+  }, [status, request, take, refresh, setSession])
+
+  return (
+    <div className="auth-body">
+      <h2>Sign in on desktop</h2>
+      {request ? (
+        <>
+          <p>
+            Enter this code in your browser within five minutes. Only approve a computer you trust.
+          </p>
+          <strong style={{ fontSize: 28, letterSpacing: 3 }}>{request.code}</strong>
+          <Button
+            className="auth-primary"
+            aria-busy={pending}
+            disabled={pending}
+            onClick={() => open(request.url)}
+          >
+            Open browser
+          </Button>
+          <Button
+            className="auth-social"
+            disabled={pending}
+            onClick={async () => {
+              try {
+                const success = await One.Clipboard.setString(request.url)
+                if (!success) throw new Error('Clipboard unavailable')
+                setCopied(true)
+              } catch {
+                setError('Couldn’t copy the sign-in link.')
+              }
+            }}
+          >
+            {copied ? 'Link copied' : 'Copy sign-in link'}
+          </Button>
+        </>
+      ) : (
+        <>
+          <p>Use your browser here or on another device to sign in.</p>
+          <Button
+            className="auth-primary"
+            disabled={loading || pending || !config?.enabled}
+            onClick={begin}
+          >
+            Continue in browser
+          </Button>
+        </>
+      )}
+      {error && <p role="alert">{error}</p>}
+    </div>
+  )
+}
+
+export type PanelProps = {
+  open: boolean
+  scheme?: string
+  dismiss: () => void
+  children: ReactNode
+}
+type HomeOptions = { home: ComponentType<{ actions?: ReactNode }> }
+
+function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
+  const { isAuthenticated: signedIn, isLoading: loading } = useConvexAuth()
+  const methods = useQuery(api.providers)
+  const site = methods?.site
+  const scheme = useMobileScheme()
+  const [open, setOpen] = useState(false)
+  // Let guests explore if restoring a session is slow. Submitting still waits for auth.
+  const [restoring, setRestoring] = useState(Boolean(mobile && loading))
+  useEffect(() => {
+    if (!restoring) return
+    if (!loading) return setRestoring(false)
+    const timer = setTimeout(() => setRestoring(false), 500)
+    return () => clearTimeout(timer)
+  }, [loading, restoring])
+  useEffect(() => {
+    if (mobile) setOpen(false)
+  }, [signedIn])
+  const { action, dismiss } = useDialogClose(() => setOpen(false))
+  if (restoring && loading)
+    return (
+      <div
+        className={'mobile-shell mobile-' + scheme}
+        aria-busy="true"
+        style={{ alignItems: 'center', justifyContent: 'center' }}
+      >
+        <AppLogo size={72} />
+      </div>
+    )
+  if (methods?.enabled === false) return <OfflineHome home={Home} />
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dismiss())}
+      presentation={mobile ? 'sheet' : 'adaptive'}
+    >
+      {mobile ? (
+        <mobile.Screen
+          api={api}
+          home={Home}
+          signedIn={signedIn}
+          paused={open}
+          site={site}
+          onLogin={() => setOpen(true)}
+        />
+      ) : (
+        <Home
+          actions={
+            <Dialog.Trigger
+              style={{
+                minHeight: 44,
+                padding: '10px 24px',
+                border: 0,
+                fontWeight: 600,
+                borderRadius: 12,
+                backgroundColor: 'var(--app-foreground)',
+                color: 'var(--app-background)',
+              }}
+            >
+              {signedIn ? 'Account' : 'Sign in'}
+            </Dialog.Trigger>
+          }
+        />
+      )}
+      <Panel open={open} scheme={scheme} dismiss={dismiss}>
+        <CancelAction.Provider value={action}>
+          <SafeArea.View
+            edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
+            style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16, paddingBottom: 24 }}
+          >
+            <div
+              style={{
+                position: 'relative',
+                display: 'flex',
+                width: '100%',
+                alignItems: 'center',
+                flexDirection: 'column',
+                paddingTop: mobile ? 22 : 0,
+                marginBottom: 10,
+              }}
+            >
+              <AppLogo />
+              <CloseButton onClose={dismiss} scheme={scheme} />
+            </div>
+            <div style={{ paddingInline: 6 }}>
+              {signedIn && !loading ? (
+                <Account api={api} desktop={!mobile} />
+              ) : mobile ? (
+                <>
+                  <MobileSignIn api={api} loading={loading} config={methods} />
+                  <mobile.Agreement site={site} />
+                </>
+              ) : (
+                <DesktopSignIn api={api} loading={loading} config={methods} />
+              )}
+            </div>
+          </SafeArea.View>
+        </CancelAction.Provider>
+      </Panel>
+    </Dialog.Root>
+  )
+}
+
+function OfflineHome({ home: Home }: HomeOptions) {
+  return mobile ? <mobile.Screen home={Home} /> : <Home />
+}
+
+const AccountApi = createContext<AuthApi | null>(null)
+
+export function NativeHome(props: HomeOptions) {
+  const api = useContext(AccountApi)
+  return api ? <ConnectedHome {...props} api={api} /> : <OfflineHome {...props} />
+}
+
+export function NativeLayout({ auth }: { auth: AuthApi }) {
+  const client = useAppClient()
+  useEffect(() => {
+    if (!One.Updates.isEnabled) return
+
+    // Stage verified updates for the next launch. Offline starts use the installed app.
+    const download = () => void One.Updates.fetch().catch(() => {})
+    download()
+    return One.AppState.subscribe((state) => {
+      if (state === 'active') download()
+    })
+  }, [])
+
+  const [storage] = useState(() => (authenticationEnabled && client ? tokenStorage() : undefined))
+  const screen = <Layout />
+  if (!client) return screen
+  if (!authenticationEnabled) return <ConvexProvider client={client}>{screen}</ConvexProvider>
+  return (
+    <ConvexAuthProvider client={client} api={auth} storage={storage} ambientSignIns={[]}>
+      <AccountApi.Provider value={auth}>{screen}</AccountApi.Provider>
+    </ConvexAuthProvider>
+  )
+}

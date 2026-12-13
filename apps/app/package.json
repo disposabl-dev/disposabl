@@ -3,10 +3,9 @@
   "private": true,
   "scripts": {
     "check": "one check",
-    "test": "one test",
     "lint": "one check --no-types",
     "format": "prettier --write '**/*.{ts,tsx,css}'",
-    "dev": "one dev",
+    "dev": "bun --watch ../../scripts/dev.ts",
     "build": "one export"
   },
   "devDependencies": {
@@ -16,5 +15,12 @@
     "printWidth": 100,
     "singleQuote": true,
     "semi": false
+  },
+  "dependencies": {
+    "@convex-dev/auth": "2.1.0",
+    "@disposabl/kit": "workspace:*",
+    "convex": "^1.51.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   }
 }

@@ -1,5 +1,4 @@
-import { defineSchema, defineTable } from "convex/server";
+import { defineSchema } from "convex/server";
+import { authTables } from "@disposabl/kit/server/auth/schema";
 
-export default defineSchema({
-  users: defineTable({}),
-});
+export default defineSchema({ ...authTables });

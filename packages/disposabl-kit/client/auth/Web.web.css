@@ -1,0 +1,197 @@
+.auth-dialog {
+  color-scheme: light dark;
+  --app-foreground: light-dark(#101a32, #f8f5ef);
+  --app-background: light-dark(#fff, #000);
+  --auth-muted: light-dark(#49566c, #c1c9db);
+  --auth-line: light-dark(#d4d7dd, #2e2e2e);
+  color: var(--app-foreground);
+  background: var(--app-background);
+  font-family: var(--app-font, system-ui);
+  width: min(364px, calc(100% - 20px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  margin: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  max-width: none;
+  max-height: calc(100% - 20px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  position: relative;
+  padding: 21px;
+  overflow: auto;
+  outline: none;
+  border: 1px solid light-dark(#c1c9db, #46556c);
+  border-radius: 14px;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+  box-shadow: 0 16px 64px #050b1a24;
+}
+/* Show the static card until One moves the dialog to the top layer. */
+.auth-overlay[data-open]:not([open]) {
+  display: block;
+  z-index: 2;
+}
+.auth-backdrop {
+  background: light-dark(#101a3260, #010716ac);
+}
+body:has(.auth-overlay[data-open]) {
+  overflow: hidden;
+}
+.auth-dialog > [role='status'],
+.mcp-consent > [role='status'] {
+  display: grid;
+  place-items: center;
+  min-height: min(40dvh, 280px);
+  margin: 0;
+  color: var(--auth-muted);
+  text-align: center;
+  font-size: 14px;
+}
+.auth-dialog > .app-logo {
+  display: block;
+  margin: 0 auto 8px;
+}
+@media (prefers-color-scheme: dark) {
+  .app-logo {
+    filter: var(--app-logo-dark-filter, invert(1) hue-rotate(180deg));
+  }
+}
+.auth-close {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  top: 6px;
+  right: 6px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  cursor: pointer;
+  color: var(--auth-muted);
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+.auth-close:hover {
+  color: var(--app-foreground);
+}
+.auth-dialog .auth-credentials {
+  gap: 10px;
+}
+.auth-dialog .auth-body h2 {
+  text-align: center;
+  margin: 0 0 6px;
+  font-size: 22px;
+  line-height: 26px;
+  letter-spacing: -0.035em;
+  font-weight: 760;
+}
+.auth-dialog .auth-body form {
+  gap: 8px;
+}
+.auth-dialog .auth-body .auth-field {
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 650;
+  gap: 5px;
+}
+.auth-dialog .auth-body input,
+.auth-dialog .auth-body .auth-provider,
+.auth-dialog .auth-secret {
+  min-height: 44px;
+  min-width: 0;
+  border-color: var(--auth-line);
+  border-radius: 11px;
+  font-size: 16px;
+}
+.auth-dialog .auth-body input,
+.auth-dialog .auth-body .auth-provider {
+  padding: 10px 12px;
+}
+.auth-dialog .auth-body .auth-secret .auth-input,
+.auth-dialog .auth-body .auth-secret .auth-eye {
+  min-height: 42px;
+}
+.auth-dialog .auth-body input::placeholder {
+  color: light-dark(#757780, #737378);
+}
+.auth-dialog .auth-body .auth-provider {
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+}
+.auth-provider img,
+.auth-provider svg {
+  width: 16px;
+  height: 16px;
+}
+.auth-dialog .auth-divider {
+  font-size: 13px;
+  line-height: 18px;
+  color: light-dark(#62636a, #a4a4a4);
+  gap: 10px;
+}
+.auth-dialog .auth-divider div {
+  background: var(--auth-line);
+}
+.auth-dialog .auth-body .auth-primary {
+  margin-top: 4px;
+  border-radius: 12px;
+  font-weight: 650;
+}
+.auth-dialog .auth-body .auth-primary:disabled {
+  opacity: 1;
+  background: light-dark(#e8e9ed, #262626);
+  color: light-dark(#686d77, #909090);
+  cursor: default;
+}
+.auth-dialog .auth-body .auth-link {
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 500;
+  text-underline-offset: 2px;
+}
+.auth-dialog .auth-switch {
+  margin: -3px 0 -6px;
+}
+.auth-dialog .auth-body .auth-agreement {
+  color: var(--auth-muted);
+  font-size: 12px;
+  line-height: 17px;
+  text-align: center;
+}
+.auth-dialog button:enabled:hover,
+.auth-dialog a:hover,
+.auth-menu a:hover {
+  opacity: 0.82;
+}
+.auth-dialog :focus-visible,
+.auth-dialog .auth-secret:has(input:focus-visible) {
+  outline: 2px solid #5583d6;
+  outline-offset: 2px;
+}
+.auth-menu {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.auth-menu a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-size: 15px;
+  font-weight: 550;
+  color: inherit;
+  text-decoration: none;
+  border-radius: var(--app-radius);
+  padding: 0 15px;
+}
+.auth-menu .auth-cta {
+  background: var(--app-foreground);
+  color: var(--app-background);
+}
+
+.auth-dialog .auth-secret input:focus-visible {
+  outline: none;
+}
+.auth-secret input::-ms-reveal {
+  display: none;
+}

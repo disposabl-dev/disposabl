@@ -2,16 +2,20 @@
   "name": "disposabl-starter",
   "private": true,
   "packageManager": "bun@1.4.5",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": ["apps/*", "packages/*", "!packages/create-disposabl-app"],
   "scripts": {
     "check": "turbo run check",
-    "test": "turbo run test",
     "lint": "turbo run lint",
     "format": "turbo run format",
-    "dev": "turbo run dev",
-    "build": "turbo run build"
+    "dev": "bun --env-file=.env --env-file=.env.local turbo run dev",
+    "dev:web": "bun --env-file=.env --env-file=.env.local turbo run dev --filter=app",
+    "build": "bun --env-file=.env --env-file=.env.local turbo run build"
   },
   "devDependencies": {
     "turbo": "2.11.14"
+  },
+  "patchedDependencies": {
+    "@convex-dev/auth@2.1.0": "patches/convex-auth.patch",
+    "@convex-dev/static-hosting@0.2.2": "patches/convex-static-hosting-preview.patch"
   }
 }

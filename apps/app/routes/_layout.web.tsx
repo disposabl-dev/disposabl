@@ -1,12 +1,6 @@
-import { Head, Slot } from 'one'
+import { WebLayout } from '@disposabl/kit/client/web'
+import { api } from '../../../packages/backend/convex/_generated/api'
 
 export default function Layout() {
-  return (
-    <>
-      <Head>
-        <title>My One app</title>
-      </Head>
-      <Slot />
-    </>
-  )
+  return <WebLayout auth={api.auth} />
 }

@@ -1,0 +1,51 @@
+--- a/dist/components/google/convex.config.js
++++ b/dist/components/google/convex.config.js
+@@ -16,8 +16,8 @@
+  */
+ const component = defineComponent("authGoogle", {
+     env: {
+-        CLIENT_ID: v.string(),
+-        CLIENT_SECRET: v.string(),
++        CLIENT_ID: v.optional(v.string()),
++        CLIENT_SECRET: v.optional(v.string()),
+     },
+ });
+ export default component;
+--- a/dist/components/apple/convex.config.js
++++ b/dist/components/apple/convex.config.js
+@@ -28,10 +28,10 @@
+  */
+ const component = defineComponent("authApple", {
+     env: {
+-        CLIENT_ID: v.string(),
+-        TEAM_ID: v.string(),
+-        KEY_ID: v.string(),
+-        PRIVATE_KEY: v.string(),
++        CLIENT_ID: v.optional(v.string()),
++        TEAM_ID: v.optional(v.string()),
++        KEY_ID: v.optional(v.string()),
++        PRIVATE_KEY: v.optional(v.string()),
+     },
+ });
+ export default component;
+--- a/dist/lib/password.js
++++ b/dist/lib/password.js
+@@ -10,3 +10,3 @@
+  * `validateNewPassword`.
+  */
+-export const DEFAULT_MIN_PASSWORD_LENGTH = 10;
++export const DEFAULT_MIN_PASSWORD_LENGTH = 8;
+--- a/dist/lib/password.d.ts
++++ b/dist/lib/password.d.ts
+@@ -8,3 +8,3 @@
+  * `validateNewPassword`.
+  */
+-export declare const DEFAULT_MIN_PASSWORD_LENGTH = 10;
++export declare const DEFAULT_MIN_PASSWORD_LENGTH = 8;
+--- a/src/lib/password.ts
++++ b/src/lib/password.ts
+@@ -10,3 +10,3 @@
+  * `validateNewPassword`.
+  */
+-export const DEFAULT_MIN_PASSWORD_LENGTH = 10;
++export const DEFAULT_MIN_PASSWORD_LENGTH = 8;

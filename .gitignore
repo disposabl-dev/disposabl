@@ -1,2 +1,14 @@
 node_modules/
 .turbo/
+/.env
+/.env.*
+!/.env.example
+
+# Local signing material
+*.keystore
+*.jks
+*.p12
+*.pem
+
+# One native bindings
+.one-native-source.*
