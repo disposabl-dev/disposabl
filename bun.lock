@@ -19,7 +19,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@convex-dev/auth": "^2.1.0",
-        "aws4fetch": "^1.0.20",
+        "@disposabl/kit": "workspace:*",
         "convex": "^1.51.2",
       },
       "devDependencies": {
@@ -43,6 +43,12 @@
     },
     "packages/disposabl-kit": {
       "name": "@disposabl/kit",
+      "dependencies": {
+        "aws4fetch": "^1.0.20",
+      },
+      "peerDependencies": {
+        "convex": "^1.51.2",
+      },
     },
     "packages/sdk": {
       "name": "@disposabl/sdk",

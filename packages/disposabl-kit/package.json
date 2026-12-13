@@ -1,4 +1,15 @@
 {
   "name": "@disposabl/kit",
-  "private": true
+  "private": true,
+  "exports": {
+    "./server/files/convex.config.js": "./server/files/convex.config.ts",
+    "./server/files/schema.js": "./server/files/schema.ts",
+    "./server/files/_generated/component.js": "./server/files/_generated/component.ts"
+  },
+  "dependencies": {
+    "aws4fetch": "^1.0.20"
+  },
+  "peerDependencies": {
+    "convex": "^1.51.2"
+  }
 }

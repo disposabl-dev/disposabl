@@ -4,6 +4,7 @@
     "check": { "dependsOn": ["^check"] },
     "test": { "dependsOn": ["^build"] },
     "lint": {},
+    "backend#lint": { "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/disposabl-kit/server/**"] },
     "format": { "cache": false },
     "dev": { "cache": false, "persistent": true },
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] }

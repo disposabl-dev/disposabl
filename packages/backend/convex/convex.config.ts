@@ -2,8 +2,8 @@ import { defineApp } from "convex/server";
 import auth from "@convex-dev/auth/convex.config.js";
 import authPassword from "@convex-dev/auth/components/password/convex.config.js";
 import authUsername from "@convex-dev/auth/components/username/convex.config.js";
-import files from "./components/files/convex.config.js";
-import { fileEnv } from "./components/files/schema.js";
+import files from "@disposabl/kit/server/files/convex.config.js";
+import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
 const app = defineApp({ env: fileEnv });
 
