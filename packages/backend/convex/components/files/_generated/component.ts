@@ -23,21 +23,19 @@ import type { FunctionReference } from "convex/server";
  */
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
-    cleanup: {
-      deleteUserFiles: FunctionReference<
-        "mutation",
-        "internal",
-        { cursor?: string; userId: string },
-        null,
-        Name
-      >;
-    };
     lib: {
       completeUpload: FunctionReference<
         "action",
         "internal",
         { fileId: string; storageId?: string; userId: string },
         string,
+        Name
+      >;
+      deleteUserFiles: FunctionReference<
+        "mutation",
+        "internal",
+        { cursor?: string; userId: string },
+        null,
         Name
       >;
       generateUploadUrl: FunctionReference<

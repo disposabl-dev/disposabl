@@ -8,9 +8,6 @@
  * @module
  */
 
-import type * as bucket from "../bucket.js";
-import type * as cleanup from "../cleanup.js";
-import type * as config from "../config.js";
 import type * as crons from "../crons.js";
 import type * as lib from "../lib.js";
 
@@ -22,9 +19,6 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
-  bucket: typeof bucket;
-  cleanup: typeof cleanup;
-  config: typeof config;
   crons: typeof crons;
   lib: typeof lib;
 }> = anyApi as any;
