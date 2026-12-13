@@ -27,7 +27,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       deleteUserFiles: FunctionReference<
         "mutation",
         "internal",
-        { cursor?: string; userId: string },
+        { userId: string },
         null,
         Name
       >;

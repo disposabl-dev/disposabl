@@ -2,18 +2,18 @@ import { cronJobs } from "convex/server";
 import { v } from "convex/values";
 import { internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
+import { readUploadKey, saveBlob } from "./lib";
 
 const crons = cronJobs();
-crons.interval("Expire uploads and retry deletions", { minutes: 15 }, internal.lib.sweep);
-crons.daily("Remove unclaimed uploads", { hourUTC: 3 }, internal.crons.sweepBlobs, {});
+crons.interval("Reconcile uploads and retry deletions", { minutes: 15 }, internal.crons.sweepBlobs, {});
 export default crons;
 
-// A client may finish a POST without ever sending us the storage ID.
-// Only scan new blobs in this component's own storage, after a day's grace.
+// Recover interrupted POSTs before expiring reservations. Only scan new blobs in this component.
 export const sweepBlobs = internalMutation({
   args: { cursor: v.optional(v.string()), before: v.optional(v.number()) },
-  handler: async (ctx, { cursor, before = Date.now() - 86_400_000 }) => {
-    const scan = await ctx.db.query("storageScan").unique();
+  returns: v.null(),
+  handler: async (ctx, { cursor, before = Date.now() }) => {
+    const scan = await ctx.db.query("storageScan").first();
     if (scan && scan.scannedBefore >= before) return;
     const batch = await ctx.db.system
       .query("_storage")
@@ -22,18 +22,31 @@ export const sweepBlobs = internalMutation({
       )
       .paginate({ numItems: 50, cursor: cursor ?? null });
     for (const blob of batch.page) {
-      const file = await ctx.db
+      const attached = await ctx.db
         .query("files")
         .withIndex("by_storageId", (q) => q.eq("storageId", blob._id))
         .first();
-      if (!file) await ctx.storage.delete(blob._id);
+      if (attached) continue;
+      // A file ID alone must never authorize attaching a client-supplied blob.
+      const key = readUploadKey(blob.contentType);
+      const file =
+        key &&
+        (await ctx.db
+          .query("files")
+          .withIndex("by_uploadKey", (q) => q.eq("uploadKey", key))
+          .first());
+      if (file && file.state === "pending" && !file.bucket) {
+        await saveBlob(ctx, file._id, blob._id);
+      } else {
+        await ctx.storage.delete(blob._id);
+      }
     }
     if (!batch.isDone) {
       await ctx.scheduler.runAfter(0, internal.crons.sweepBlobs, { cursor: batch.continueCursor, before });
-    } else if (scan) {
-      await ctx.db.patch("storageScan", scan._id, { scannedBefore: before });
-    } else {
-      await ctx.db.insert("storageScan", { scannedBefore: before });
+      return;
     }
+    if (scan) await ctx.db.patch("storageScan", scan._id, { scannedBefore: before });
+    else await ctx.db.insert("storageScan", { scannedBefore: before });
+    await ctx.scheduler.runAfter(0, internal.lib.sweep, { before });
   },
 });

@@ -1,11 +1,12 @@
 import { AwsClient } from "aws4fetch";
 import { ConvexError, v } from "convex/values";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { env, internalAction, internalMutation, mutation, type MutationCtx } from "./_generated/server";
+import { uploadResult } from "./schema";
 
 const hour = 60 * 60 * 1000;
-const uploadTag = (id: Id<"files">) => `; disposabl-upload=${id}`;
+const uploadTag = "; disposabl-upload=";
 const job = { fileId: v.id("files"), state: v.union(v.literal("pending"), v.literal("deleting")) };
 
 // New files use the first configured bucket. Existing files keep their original location.
@@ -17,6 +18,7 @@ function bucket(original?: string) {
     const secretAccessKey = env[`${prefix}_SECRET_ACCESS_KEY`]?.trim();
     if (!name || !endpoint || !accessKeyId || !secretAccessKey) continue;
 
+    if (!URL.canParse(endpoint)) throw new ConvexError(`Invalid ${prefix} endpoint`);
     const host = new URL(endpoint);
     const url = `${host.origin}/${encodeURIComponent(name)}`;
     if (original && original !== url) continue;
@@ -32,11 +34,21 @@ function bucket(original?: string) {
       region: region ?? "auto",
       retries: 2,
     });
-    const key = (userId: string, fileId: string) => new URL(`${url}/files/${userId}/${fileId}`);
-    async function sign(method: "GET" | "PUT", userId: string, fileId: string) {
+    // Keep opaque subjects in one path segment even after the S3 signer decodes it.
+    const key = (userId: string, fileId: string) => {
+      const owner = encodeURIComponent(userId).replaceAll(".", "%2E").replaceAll("%", "%25");
+      return new URL(`${url}/files/${owner}/${fileId}`);
+    };
+    async function sign(userId: string, fileId: string, contentType?: string) {
+      const method = contentType ? "PUT" : "GET";
       const object = key(userId, fileId);
       object.searchParams.set("X-Amz-Expires", method === "PUT" ? "3600" : "300");
-      return (await client.sign(object, { method, aws: { signQuery: true } })).url;
+      const signed = await client.sign(object, {
+        method,
+        headers: contentType ? { "Content-Type": contentType } : undefined,
+        aws: { signQuery: true, allHeaders: true },
+      });
+      return signed.url;
     }
     return { url, client, key, sign, versioned: !!region };
   }
@@ -45,53 +57,69 @@ function bucket(original?: string) {
 
 export const generateUploadUrl = mutation({
   args: { userId: v.string(), contentType: v.optional(v.string()) },
-  returns: v.object({
-    fileId: v.id("files"),
-    url: v.string(),
-    method: v.union(v.literal("PUT"), v.literal("POST")),
-    contentType: v.string(),
-  }),
+  returns: uploadResult,
   handler: async (ctx, { userId, contentType: type }) => {
-    const contentType = type?.trim() || "application/octet-stream";
-    if (contentType.length > 255 || /[^ -~]/.test(contentType)) throw new ConvexError("Invalid content type");
+    const contentType = type?.split(";", 1)[0].trim() || "application/octet-stream";
+    if (contentType.length > 255 || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(contentType))
+      throw new ConvexError("Invalid content type");
     const target = bucket();
+    const uploadKey = target ? undefined : crypto.randomUUID();
     const fileId = await ctx.db.insert("files", {
       userId,
       bucket: target?.url,
+      uploadKey,
       state: "pending",
-      // Match the orphan scan's 24-hour grace period for interrupted POST clients.
       cleanupAt: Date.now() + (target ? 2 : 24) * hour,
     });
     if (target) {
-      const url = await target.sign("PUT", userId, fileId);
+      const url = await target.sign(userId, fileId, contentType);
       return { fileId, url, method: "PUT" as const, contentType };
     }
     // Bind the blob returned by Convex POST to this specific upload.
     const url = await ctx.storage.generateUploadUrl();
-    return { fileId, url, method: "POST" as const, contentType: contentType + uploadTag(fileId) };
+    return { fileId, url, method: "POST" as const, contentType: contentType + uploadTag + uploadKey };
   },
 });
 
-async function attachBlob(ctx: MutationCtx, file: Doc<"files">, storageId: Id<"_storage">) {
+export function readUploadKey(contentType?: string) {
+  const parts = contentType?.split(uploadTag);
+  return parts?.length === 2 ? parts[1] : undefined;
+}
+
+export function saveBlob(ctx: MutationCtx, fileId: Id<"files">, storageId: Id<"_storage">) {
+  return ctx.db.patch("files", fileId, {
+    storageId,
+    uploadKey: undefined,
+    state: "ready",
+    cleanupAt: undefined,
+  });
+}
+
+async function attachBlob(ctx: MutationCtx, file: Doc<"files">, rawId: string) {
+  const storageId = ctx.db.system.normalizeId("_storage", rawId);
+  if (!storageId) throw new ConvexError("File not found");
   if (file.bucket) throw new ConvexError("Unexpected storage ID");
-  if (file.storageId === storageId) return;
+  if (file.storageId === storageId) return storageId;
   if (file.storageId) throw new ConvexError("Already uploaded");
   const blob = await ctx.db.system.get("_storage", storageId);
-  if (!blob?.contentType?.endsWith(uploadTag(file._id))) throw new ConvexError("Upload does not match file");
-  await ctx.db.patch("files", file._id, { storageId, state: "ready", cleanupAt: undefined });
+  // Reservations issued before upload keys were introduced carry the file ID instead.
+  if (readUploadKey(blob?.contentType) !== (file.uploadKey ?? file._id))
+    throw new ConvexError("Upload does not match file");
+  await saveBlob(ctx, file._id, storageId);
+  return storageId;
 }
 
 export const getFile = mutation({
-  args: { fileId: v.id("files"), userId: v.string(), storageId: v.optional(v.id("_storage")) },
+  args: { fileId: v.string(), userId: v.string(), storageId: v.optional(v.string()) },
   returns: v.string(),
   handler: async (ctx, { fileId, userId, storageId }) => {
-    const file = await ctx.db.get("files", fileId);
+    const id = ctx.db.normalizeId("files", fileId);
+    const file = id && (await ctx.db.get("files", id));
     if (!file || file.userId !== userId || file.state === "deleting") throw new ConvexError("File not found");
     // A successful PUT is immediately readable. A POST can attach its blob on first read.
-    if (storageId) await attachBlob(ctx, file, storageId);
-    if (file.bucket) return bucket(file.bucket)!.sign("GET", userId, fileId);
-    const id = storageId ?? file.storageId;
-    const url = id && (await ctx.storage.getUrl(id));
+    const blob = storageId === undefined ? file.storageId : await attachBlob(ctx, file, storageId);
+    if (file.bucket) return bucket(file.bucket)!.sign(userId, file._id);
+    const url = blob && (await ctx.storage.getUrl(blob));
     if (!url) throw new ConvexError("File not found");
     return url;
   },
@@ -115,24 +143,33 @@ async function cleanup(ctx: MutationCtx, file: Doc<"files">, state: "pending" | 
   });
 }
 
+async function deletePage(ctx: MutationCtx, { userId, cursor }: { userId: string; cursor?: string }) {
+  const batch = await ctx.db
+    .query("files")
+    .withIndex("by_userId", (q) => q.eq("userId", userId))
+    .paginate({ numItems: 50, cursor: cursor ?? null });
+  for (const file of batch.page) {
+    if (file.state !== "deleting") await cleanup(ctx, file, "deleting");
+  }
+  if (!batch.isDone)
+    await ctx.scheduler.runAfter(0, internal.lib.deleteBatch, { userId, cursor: batch.continueCursor });
+}
+
 export const deleteUserFiles = mutation({
-  args: { userId: v.string(), cursor: v.optional(v.string()) },
+  args: { userId: v.string() },
   returns: v.null(),
-  handler: async (ctx, { userId, cursor }) => {
-    const batch = await ctx.db
-      .query("files")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .paginate({ numItems: 50, cursor: cursor ?? null });
-    for (const file of batch.page) {
-      if (file.state !== "deleting") await cleanup(ctx, file, "deleting");
-    }
-    if (!batch.isDone)
-      await ctx.scheduler.runAfter(0, api.lib.deleteUserFiles, { userId, cursor: batch.continueCursor });
-  },
+  handler: deletePage,
+});
+
+export const deleteBatch = internalMutation({
+  args: { userId: v.string(), cursor: v.string() },
+  returns: v.null(),
+  handler: deletePage,
 });
 
 export const reconcile = internalAction({
   args: { ...job, userId: v.string(), bucketUrl: v.string() },
+  returns: v.null(),
   handler: async (ctx, { fileId, state, userId, bucketUrl }) => {
     const target = bucket(bucketUrl)!;
     const { client, versioned } = target;
@@ -140,7 +177,8 @@ export const reconcile = internalAction({
       // A client can close immediately after PUT. Only a definitive 404 means it was abandoned.
       const head = await client.fetch(target.key(userId, fileId), { method: "HEAD", redirect: "error" });
       if (!head.ok && head.status !== 404) throw new Error(`Upload check failed (${head.status})`);
-      await ctx.runMutation(internal.lib.settle, { fileId, state, exists: head.ok });
+      const exists = head.ok || head.headers.get("x-amz-delete-marker") === "true";
+      await ctx.runMutation(internal.lib.settle, { fileId, state, exists });
       return;
     }
     for (let remaining = 20; remaining > 0; remaining--) {
@@ -148,9 +186,10 @@ export const reconcile = internalAction({
       // B2 needs an explicit version ID to erase each PUT instead of hiding it.
       if (versioned) {
         const head = await client.fetch(key, { method: "HEAD", redirect: "error" });
-        if (head.status === 404) break;
+        const marker = head.status === 404 && head.headers.get("x-amz-delete-marker") === "true";
+        if (head.status === 404 && !marker) break;
         const version = head.headers.get("x-amz-version-id");
-        if (!head.ok || !version) throw new Error("Cannot identify B2 version");
+        if ((!head.ok && !marker) || !version) throw new Error("Cannot identify B2 version");
         key.searchParams.set("versionId", version);
       }
       const result = await client.fetch(key, { method: "DELETE", redirect: "error" });
@@ -164,6 +203,7 @@ export const reconcile = internalAction({
 
 export const settle = internalMutation({
   args: { ...job, exists: v.boolean() },
+  returns: v.null(),
   handler: async (ctx, { fileId, state, exists }) => {
     // Ignore a stale HEAD if the user was deleted while it was in flight.
     const file = await ctx.db.get("files", fileId);
@@ -174,15 +214,17 @@ export const settle = internalMutation({
 });
 
 export const sweep = internalMutation({
-  args: {},
-  handler: async (ctx) => {
+  args: { before: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { before }) => {
     const files = await ctx.db
       .query("files")
-      .withIndex("by_cleanupAt", (q) => q.gt("cleanupAt", undefined).lte("cleanupAt", Date.now()))
+      .withIndex("by_cleanupAt", (q) => q.gt("cleanupAt", undefined).lte("cleanupAt", before))
       .take(50);
     for (const file of files) {
-      if (file.state !== "ready") await cleanup(ctx, file, file.state);
+      if (file.state === "ready") await ctx.db.patch("files", file._id, { cleanupAt: undefined });
+      else await cleanup(ctx, file, file.state);
     }
-    if (files.length === 50) await ctx.scheduler.runAfter(0, internal.lib.sweep);
+    if (files.length === 50) await ctx.scheduler.runAfter(0, internal.lib.sweep, { before });
   },
 });

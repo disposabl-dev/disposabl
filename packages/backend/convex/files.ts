@@ -1,17 +1,20 @@
+import { uploadResult } from "@disposabl/kit/server/files/schema.js";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
-import { mutation } from "./_generated/server";
+import { action, mutation } from "./_generated/server";
 import { requireUserId } from "./lib/auth";
 
 export const generateUploadUrl = mutation({
   args: { contentType: v.optional(v.string()) },
+  returns: uploadResult,
   handler: async (ctx, args) =>
     ctx.runMutation(components.files.lib.generateUploadUrl, { ...args, userId: await requireUserId(ctx) }),
 });
 
-/** After a Convex POST, pass its storageId once to attach the upload. A successful PUT needs only fileId. */
-export const getFile = mutation({
+/** Pass the POST response’s storageId for immediate access. Later reads and PUTs need only fileId. */
+export const getFile = action({
   args: { fileId: v.string(), storageId: v.optional(v.string()) },
+  returns: v.string(),
   handler: async (ctx, args) =>
     ctx.runMutation(components.files.lib.getFile, { ...args, userId: await requireUserId(ctx) }),
 });
