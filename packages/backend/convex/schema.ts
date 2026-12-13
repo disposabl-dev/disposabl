@@ -9,13 +9,31 @@ const platform = v.union(
   v.literal("macos"),
 );
 
-export const provider = v.union(v.literal("github"), v.literal("convex"));
+export const provider = v.union(
+  v.literal("github"),
+  v.literal("convex"),
+  v.literal("apple"),
+  v.literal("play"),
+);
+
 export const github = v.object({
   owner: v.string(),
   installationId: v.string(),
   member: v.object({ id: v.number(), login: v.string() }),
 });
 export const convex = v.object({ teamId: v.number(), sealedAccessToken: v.string() });
+export const apple = v.object({
+  issuerId: v.string(),
+  sealedCredentials: v.string(),
+  macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })),
+});
+export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
+
+const flow = {
+  userId: v.id("users"),
+  stateHash: v.string(),
+  expiresAt: v.number(),
+};
 
 export default defineSchema({
   ...authTables,
@@ -24,15 +42,23 @@ export default defineSchema({
     userId: v.id("users"),
     github: v.optional(github),
     convex: v.optional(convex),
+    apple: v.optional(apple),
+    play: v.optional(play),
   }).index("by_userId", ["userId"]),
 
   // A pending attempt leaves the current connection intact until verification succeeds.
-  connectionFlows: defineTable({
-    userId: v.id("users"),
-    provider,
-    stateHash: v.string(),
-    expiresAt: v.number(),
-  })
+  connectionFlows: defineTable(
+    v.union(
+      v.object({ ...flow, provider }),
+      v.object({ ...flow, provider: v.literal("apple"), appleStage: v.literal("credentials") }),
+      v.object({
+        ...flow,
+        provider: v.literal("apple"),
+        appleStage: v.literal("macos"),
+        macosRequest: v.object({ csr: v.string(), sealedKey: v.string() }),
+      }),
+    ),
+  )
     .index("by_stateHash", ["stateHash"])
     .index("by_userId_and_provider", ["userId", "provider"]),
 
