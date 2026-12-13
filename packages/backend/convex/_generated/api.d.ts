@@ -9,13 +9,15 @@
  */
 
 import type * as apps from "../apps.js";
-import type * as apps_convexProject from "../apps/convexProject.js";
-import type * as apps_github from "../apps/github.js";
+import type * as apps_actions_convexProject from "../apps/actions/convexProject.js";
+import type * as apps_actions_githubRepo from "../apps/actions/githubRepo.js";
+import type * as apps_actions_providers from "../apps/actions/providers.js";
+import type * as apps_actions_run from "../apps/actions/run.js";
+import type * as apps_actions_starter from "../apps/actions/starter.js";
+import type * as apps_actions_state from "../apps/actions/state.js";
+import type * as apps_connections from "../apps/connections.js";
+import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
-import type * as apps_providers from "../apps/providers.js";
-import type * as apps_provision from "../apps/provision.js";
-import type * as apps_starter from "../apps/starter.js";
-import type * as apps_state from "../apps/state.js";
 import type * as auth from "../auth.js";
 import type * as connections from "../connections.js";
 import type * as connections_flows from "../connections/flows.js";
@@ -32,13 +34,15 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   apps: typeof apps;
-  "apps/convexProject": typeof apps_convexProject;
-  "apps/github": typeof apps_github;
+  "apps/actions/convexProject": typeof apps_actions_convexProject;
+  "apps/actions/githubRepo": typeof apps_actions_githubRepo;
+  "apps/actions/providers": typeof apps_actions_providers;
+  "apps/actions/run": typeof apps_actions_run;
+  "apps/actions/starter": typeof apps_actions_starter;
+  "apps/actions/state": typeof apps_actions_state;
+  "apps/connections": typeof apps_connections;
+  "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
-  "apps/providers": typeof apps_providers;
-  "apps/provision": typeof apps_provision;
-  "apps/starter": typeof apps_starter;
-  "apps/state": typeof apps_state;
   auth: typeof auth;
   connections: typeof connections;
   "connections/flows": typeof connections_flows;

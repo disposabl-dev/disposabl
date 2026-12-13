@@ -87,7 +87,7 @@ deployment. It encrypts `CONVEX_DEPLOY_KEY` and `CONVEX_DEPLOY_KEY_PREVIEW` for
 the repository before pushing the starter workflow to `main`. Ready means
 the push succeeded. The first workflow can still be running.
 
-Setup uses the [pinned starter](convex/apps/starter.ts) and the CLI's package
+Setup uses the [pinned starter](convex/apps/actions/starter.ts) and the CLI's package
 exclusions. Update its revision when adopting a new starter version.
 If setup fails, inspect `provisioning.error` and call
 `client.mutation(api.apps.retryProvisioning, { appId })` with the original

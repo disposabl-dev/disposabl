@@ -2,17 +2,23 @@
 
 import { createHash } from "node:crypto";
 import { ConvexError, v } from "convex/values";
-import { internal } from "../_generated/api";
-import { internalAction } from "../_generated/server";
-import { convexToken } from "../connections";
+import { internal } from "../../_generated/api";
+import { internalAction } from "../../_generated/server";
+import { convexToken } from "../../connections";
+import { requiredAppConnections } from "../connections";
 import { createDeployKey, ensureProduction, ensureProject, verifyTeam } from "./convexProject";
-import { ensureDeploySecrets, ensureRepository, installationFor, prepareSeed, signGitHubApp } from "./github";
-import { targets } from "./internal";
+import {
+  ensureDeploySecrets,
+  ensureRepository,
+  installationFor,
+  prepareSeed,
+  signGitHubApp,
+} from "./githubRepo";
 import { createStarter } from "./starter";
 
-const state = internal.apps.state;
+const state = internal.apps.actions.state;
 
-export const run = internalAction({
+export const provision = internalAction({
   args: { appId: v.id("apps") },
   returns: v.null(),
   handler: async (ctx, { appId }): Promise<null> => {
@@ -20,7 +26,7 @@ export const run = internalAction({
     if (!claimed) return null;
     const { app, connection } = claimed;
     try {
-      const { github, convex } = targets(connection, app);
+      const { github, convex } = requiredAppConnections(connection, app);
       const jwt = signGitHubApp();
       const token = convexToken(app.userId, convex);
       // Derive independent recovery markers so knowing the resource name alone

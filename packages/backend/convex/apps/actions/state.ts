@@ -1,7 +1,7 @@
 import { v } from "convex/values";
-import { internalMutation } from "../_generated/server";
-import { forUser } from "../connections/flows";
-import schema from "../schema";
+import { internalMutation } from "../../_generated/server";
+import schema from "../../schema";
+import { findAppConnection } from "../connections";
 
 const appId = v.id("apps");
 
@@ -18,7 +18,7 @@ export const claim = internalMutation({
     const app = await ctx.db.get("apps", appId);
     if (app?.provisioning.status !== "pending") return null;
     await ctx.db.patch("apps", appId, { provisioning: { status: "running", updatedAt: Date.now() } });
-    return { app, connection: await forUser(ctx, app.userId) };
+    return { app, connection: await findAppConnection(ctx, app.userId) };
   },
 });
 

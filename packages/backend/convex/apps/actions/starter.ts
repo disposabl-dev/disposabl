@@ -2,7 +2,7 @@
 
 import { unzipSync } from "fflate";
 import { ConvexError } from "convex/values";
-import type { Doc } from "../_generated/dataModel";
+import type { Doc } from "../../_generated/dataModel";
 
 // Pin the upstream starter, never this backend or a moving branch. Match the
 // CLI's pack.mjs exclusions until the unified starter is published on npm.

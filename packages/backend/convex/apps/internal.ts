@@ -2,10 +2,10 @@ import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/funct
 import { ConvexError, v } from "convex/values";
 import slugify from "slugify";
 import { internal } from "../_generated/api";
-import type { Doc, Id } from "../_generated/dataModel";
+import type { Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { forUser } from "../connections/flows";
 import schema, { feature, platform } from "../schema";
+import { findAppConnection, requiredAppConnections } from "./connections";
 
 export const createFields = {
   name: v.string(),
@@ -13,7 +13,7 @@ export const createFields = {
   features: v.optional(v.array(feature)),
 };
 
-export async function ownedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
+async function ownedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
 }
@@ -31,21 +31,6 @@ export const get = internalQuery({
     return ownedApp(ctx, userId, id);
   },
 });
-
-export function targets(connection: Doc<"connections"> | null, app?: Doc<"apps">) {
-  const { github, convex } = connection ?? {};
-  if (!github) throw new ConvexError("Connect your GitHub organization to set up an app.");
-  if (!convex) throw new ConvexError("Connect your Convex team to set up an app.");
-  if (
-    app &&
-    (github.installationId !== app.githubInstallationId ||
-      github.owner.toLowerCase() !== app.githubOwner.toLowerCase() ||
-      convex.teamId !== app.convexTeamId)
-  ) {
-    throw new ConvexError("Reconnect the original GitHub organization and Convex team for this app.");
-  }
-  return { github, convex };
-}
 
 async function uniqueSlug(ctx: QueryCtx, name: string) {
   const base = slugify(name, { lower: true, strict: true }) || "app";
@@ -75,7 +60,7 @@ export const create = internalMutation({
     if (length < 3 || length > 100 || !/[\p{L}\p{N}]/u.test(name) || /[\p{Cc}]/u.test(name)) {
       throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
     }
-    const { github, convex } = targets(await forUser(ctx, userId));
+    const { github, convex } = requiredAppConnections(await findAppConnection(ctx, userId));
     const appId = await ctx.db.insert("apps", {
       userId,
       name,
@@ -87,7 +72,23 @@ export const create = internalMutation({
       convexTeamId: convex.teamId,
       provisioning: { status: "pending", updatedAt: Date.now() },
     });
-    await ctx.scheduler.runAfter(0, internal.apps.provision.run, { appId });
+    await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
     return appId;
+  },
+});
+
+export const retryProvisioning = internalMutation({
+  args: { userId: v.id("users"), appId: v.id("apps") },
+  returns: v.null(),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await ownedApp(ctx, userId, appId);
+    if (!app) throw new ConvexError("App not found.");
+    const { status, updatedAt } = app.provisioning;
+    // A Node action has a ten-minute runtime limit. Allow recovery after a hard timeout.
+    if (status === "ready" || (status !== "failed" && Date.now() - updatedAt < 15 * 60_000)) return null;
+    requiredAppConnections(await findAppConnection(ctx, userId), app);
+    await ctx.db.patch("apps", appId, { provisioning: { status: "pending", updatedAt: Date.now() } });
+    await ctx.scheduler.runAfter(0, internal.apps.actions.run.provision, { appId });
+    return null;
   },
 });

@@ -6,8 +6,8 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { action, env } from "./_generated/server";
-import { verifyTeam } from "./apps/convexProject";
-import { verifyOrganization } from "./apps/github";
+import { verifyTeam } from "./apps/actions/convexProject";
+import { verifyOrganization } from "./apps/actions/githubRepo";
 import { convex, provider } from "./schema";
 
 const digest = (state: string) => createHash("sha256").update(state).digest("hex");

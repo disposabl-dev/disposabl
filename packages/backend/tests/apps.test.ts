@@ -36,9 +36,10 @@ async function setup() {
   const t = convexTest(schema, {
     "./_generated/api.js": () => import("../convex/_generated/api"),
     "./apps.ts": () => import("../convex/apps"),
+    "./apps/index.ts": () => import("../convex/apps/index"),
     "./apps/internal.ts": () => import("../convex/apps/internal"),
-    "./apps/state.ts": () => import("../convex/apps/state"),
-    "./apps/provision.ts": () => import("../convex/apps/provision"),
+    "./apps/actions/state.ts": () => import("../convex/apps/actions/state"),
+    "./apps/actions/run.ts": () => import("../convex/apps/actions/run"),
     "./connections.ts": () => import("../convex/connections"),
     "./connections/flows.ts": () => import("../convex/connections/flows"),
   });
@@ -291,6 +292,7 @@ test("create schedules a private repo, app-scoped encrypted secrets and the cust
   });
   await t.finishAllScheduledFunctions(() => {});
   const app = await user.query(api.apps.get, { appId });
+  expect(await user.query(api.apps.index.get, { appId })).toEqual(app);
   expect(app).toMatchObject({
     name: "My Notes",
     slug: "my-notes",
@@ -322,7 +324,7 @@ test("create schedules a private repo, app-scoped encrypted secrets and the cust
   expect(await t.query(internal.apps.internal.get, { userId: otherId, appId })).toBeNull();
   await expect(other.mutation(api.apps.retryProvisioning, { appId })).rejects.toThrow("not found");
   const before = p.requests.length;
-  await t.action(internal.apps.provision.run, { appId });
+  await t.action(internal.apps.actions.run.provision, { appId });
   expect(p.requests).toHaveLength(before);
 });
 

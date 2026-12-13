@@ -2,14 +2,8 @@ import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalMutation, type QueryCtx } from "../_generated/server";
+import { findAppConnection } from "../apps/connections";
 import { convex, github, provider } from "../schema";
-
-export function forUser(ctx: QueryCtx, userId: Id<"users">) {
-  return ctx.db
-    .query("connections")
-    .withIndex("by_userId", (q) => q.eq("userId", userId))
-    .unique();
-}
 
 const flow = { userId: v.id("users"), provider, stateHash: v.string() };
 
@@ -74,7 +68,7 @@ export const finish = internalMutation({
   handler: async (ctx, { userId, stateHash, connection }) => {
     // Recheck after the provider call, in the same transaction as the upsert.
     const row = await activeFlow(ctx, userId, stateHash, "github" in connection ? "github" : "convex");
-    const existing = await forUser(ctx, userId);
+    const existing = await findAppConnection(ctx, userId);
     if (existing) await ctx.db.patch("connections", existing._id, connection);
     else await ctx.db.insert("connections", { userId, ...connection });
     await ctx.db.delete("connectionFlows", row._id);

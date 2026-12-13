@@ -3,8 +3,8 @@
 import { createHash, createSign } from "node:crypto";
 import { ConvexError } from "convex/values";
 import sodium from "libsodium-wrappers";
-import type { Doc } from "../_generated/dataModel";
-import { env } from "../_generated/server";
+import type { Doc } from "../../_generated/dataModel";
+import { env } from "../../_generated/server";
 import { find, request } from "./providers";
 import type { Starter } from "./starter";
 
