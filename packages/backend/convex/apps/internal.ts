@@ -15,7 +15,15 @@ export const create = internalMutation({
         .query("apps")
         .withIndex("by_slug", (q) => q.eq("slug", slug))
         .first();
-      if (!taken) return ctx.db.insert("apps", { ...args, slug });
+      if (taken) continue;
+      return ctx.db.insert("apps", {
+        ...args,
+        slug,
+        githubOwner: "yast-ai",
+        githubRepoName: slug,
+        githubRepositoryId: 0,
+        convexProjectId: 0,
+      });
     }
     throw new ConvexError("Could not allocate a unique app slug.");
   },

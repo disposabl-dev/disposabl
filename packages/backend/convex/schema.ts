@@ -87,10 +87,10 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.optional(v.array(v.literal("authentication"))),
 
-    githubOwner: v.optional(v.string()),
-    githubRepoName: v.optional(v.string()),
-    githubRepositoryId: v.optional(v.number()),
-    convexProjectId: v.optional(v.number()),
+    githubOwner: v.string(),
+    githubRepoName: v.string(),
+    githubRepositoryId: v.number(),
+    convexProjectId: v.number(),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
