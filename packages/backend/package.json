@@ -15,7 +15,8 @@
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/static-hosting": "0.2.2",
     "@disposabl/kit": "workspace:*",
-    "convex": "^1.51.2"
+    "convex": "^1.51.2",
+    "jose": "5.10.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

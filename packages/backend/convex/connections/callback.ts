@@ -3,7 +3,7 @@ import { internal } from "../_generated/api";
 import { env, httpAction } from "../_generated/server";
 import { verifyTeam } from "../lib/convex";
 import { githubAuthorizationUrl, verifyInstallation } from "../lib/github";
-import { ConfigurationError } from "../lib/oauth";
+import { ConfigurationError, ProviderUnavailable } from "../lib/oauth";
 import { hashState } from "./flows";
 
 const headers = {
@@ -59,6 +59,7 @@ export function callback(provider: "github" | "convex") {
       return text(`${name} connected. You may close this window.`);
     } catch (error) {
       if (error instanceof ConfigurationError) return text(`${name} connections are not configured.`, 503);
+      if (error instanceof ProviderUnavailable) return text(error.data, 502);
       if (error instanceof ConvexError && typeof error.data === "string") return text(error.data, 403);
       return text(`Couldn’t connect to ${name}. Please try again.`, 502);
     }
