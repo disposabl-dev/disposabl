@@ -1,0 +1,79 @@
+.payments,
+.payment-label {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.payments {
+  font-size: 15px;
+  padding: 14px;
+  background-color: light-dark(#f3f4f7, #191a1d);
+  color: var(--app-foreground);
+  border-radius: 16px;
+}
+.payments button {
+  background-color: var(--app-background);
+  color: var(--app-foreground);
+  border: 1px solid light-dark(#d6d7dd, #4c4d55);
+  border-radius: 10px;
+  padding: 8px;
+  min-height: 44px;
+  cursor: pointer;
+  font-size: 14px;
+  font-weight: 550;
+}
+.payments .payment-summary,
+.payments .payment-plan,
+.payment-amounts {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.payments .payment-summary {
+  background-color: transparent;
+  border: 0;
+  padding: 0 4px;
+  font-size: 16px;
+}
+.payment-label {
+  gap: 3px;
+  text-align: left;
+}
+.payment-caption {
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 450;
+  color: light-dark(#54565d, #c6c7cd);
+}
+.payment-amounts {
+  flex-wrap: wrap;
+}
+.payment-amounts button {
+  flex-grow: 1;
+  padding: 4px;
+}
+.payments .payment-buy,
+.payments .payment-chosen {
+  background-color: var(--app-foreground);
+  color: var(--app-background);
+}
+.payments button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.payments.test-store {
+  padding: 24px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  gap: 14px;
+  background-color: var(--app-background);
+}
+.test-store-title {
+  font-size: 21px;
+  font-weight: 650;
+}
+.test-store .payment-plan {
+  padding: 14px;
+  border-radius: 12px;
+  background-color: light-dark(#f3f4f7, #232429);
+}

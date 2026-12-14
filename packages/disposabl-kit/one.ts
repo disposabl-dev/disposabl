@@ -1,10 +1,17 @@
 import { resolveSync, type BunPlugin } from "bun";
+import { paymentsEnabled } from "./features";
 
-// One follows Convex's source maps on native. Resolve its .js specifiers
-// against the original TypeScript files just as Bun does on the web.
-const convexImports: BunPlugin = {
-  name: "convex-imports",
+const kitImports: BunPlugin = {
+  name: "disposabl-imports",
   setup(build) {
+    // Keep Play Billing and its Gradle build out of apps without payments.
+    if (!paymentsEnabled) {
+      build.onResolve({ filter: /^\.\.\/payments\/Store$/ }, () => ({
+        path: resolveSync("./client/payments/Store.off.ts", import.meta.dir),
+      }));
+    }
+    // One follows Convex's source maps on native. Resolve its .js specifiers
+    // against the original TypeScript files just as Bun does on the web.
     build.onResolve({ filter: /\.js$/ }, ({ importer, path, resolveDir }) => {
       if (importer.includes("/convex/src/"))
         return { path: resolveSync(path, resolveDir) };
@@ -17,6 +24,9 @@ const supported = ["web", "android", "ios", "macos"] as const;
 type Project = {
   name: string;
   id: string;
+  androidId: string;
+  macosId?: string;
+  version?: string;
   scheme: string;
   platforms?: string[];
   updates?: { runtimeVersion: string };
@@ -25,6 +35,9 @@ type Project = {
 export function resolveApp({
   name,
   id,
+  androidId,
+  macosId = id,
+  version,
   scheme,
   platforms = [],
   updates,
@@ -41,6 +54,7 @@ export function resolveApp({
   const targets = supported.filter((p) => p === "web" || platforms.includes(p));
   const apple = targets.includes("ios") || targets.includes("macos");
   const android = targets.includes("android");
+  const desktop = process.env.DISPOSABL_MACOS_BUILD === "1" || process.env.ONE_PLATFORM === "macos";
   const mobile = android || targets.includes("ios");
   const site = process.env.CONVEX_SITE_URL;
   if (updates && !/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(updates.runtimeVersion ?? "")) {
@@ -57,9 +71,10 @@ export function resolveApp({
   return {
     targets,
     options: {
-      bun: { plugins: [convexImports] },
+      bun: { plugins: [kitImports] },
       app: {
         name,
+        version,
         scheme: scheme.toLowerCase(),
         icon: { source: "./public/app-icon.png", backgroundColor: "#F8F5EF" },
       },
@@ -72,10 +87,16 @@ export function resolveApp({
         apple || android
           ? {
               reactNative: false,
+              ...(android && paymentsEnabled && {
+                androidModules: {
+                  sources: ["native/PlayBilling.kt"],
+                  dependencies: ["com.android.billingclient:billing:9.1.0"],
+                },
+              }),
               app: {
                 ...(ota && { updates: ota }),
-                ...(apple && { ios: { bundleId: id } }),
-                ...(android && { android: { applicationId: id } }),
+                ...(apple && { ios: { bundleId: desktop ? macosId : id } }),
+                ...(android && { android: { applicationId: androidId } }),
               },
             }
           : false,

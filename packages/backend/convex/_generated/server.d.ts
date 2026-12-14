@@ -30,12 +30,16 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly APP_STORE_ISSUER_ID: string | undefined;
+  readonly APP_STORE_KEY_ID: string | undefined;
+  readonly APP_STORE_PRIVATE_KEY: string | undefined;
   readonly AUTH_APPLE_CLIENT_ID: string | undefined;
   readonly AUTH_APPLE_KEY_ID: string | undefined;
   readonly AUTH_APPLE_PRIVATE_KEY: string | undefined;
   readonly AUTH_APPLE_TEAM_ID: string | undefined;
   readonly AUTH_GOOGLE_CLIENT_ID: string | undefined;
   readonly AUTH_GOOGLE_CLIENT_SECRET: string | undefined;
+  readonly AUTUMN_SECRET_KEY: string | undefined;
   readonly B2_ACCESS_KEY_ID: string | undefined;
   readonly B2_BUCKET: string | undefined;
   readonly B2_ENDPOINT: string | undefined;
@@ -46,10 +50,13 @@ type Env = {
   readonly GITHUB_APP_PRIVATE_KEY: string | undefined;
   readonly GITHUB_CLIENT_ID: string | undefined;
   readonly GITHUB_CLIENT_SECRET: string | undefined;
+  readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;
   readonly R2_SECRET_ACCESS_KEY: string | undefined;
+  readonly STORE_TEST_MODE: string | undefined;
+  readonly STORE_WEBHOOK_SECRET: string | undefined;
 };
 
 /**

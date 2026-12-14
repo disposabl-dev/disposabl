@@ -1,9 +1,13 @@
 {
   "name": "Disposabl",
-  "id": "dev.disposabl.one",
+  "id": "dev.disposabl.mobile",
+  "androidId": "com.yastai.disposabl",
+  "macosId": "dev.disposabl.one",
+  "version": "1.2.0",
   "scheme": "disposabl",
   "features": [
-    "authentication"
+    "authentication",
+    "payments"
   ],
   "platforms": [
     "web",
@@ -12,6 +16,6 @@
     "macos"
   ],
   "updates": {
-    "runtimeVersion": "2.0"
+    "runtimeVersion": "3.0"
   }
 }

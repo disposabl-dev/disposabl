@@ -23,7 +23,10 @@ import type * as lib_convex from "../lib/convex.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_oauth from "../lib/oauth.js";
+import type * as payments from "../payments.js";
 import type * as platformKeys from "../platformKeys.js";
+import type * as stores from "../stores.js";
+import type * as testStore from "../testStore.js";
 import type * as users from "../users.js";
 
 import type {
@@ -48,7 +51,10 @@ declare const fullApi: ApiFromModules<{
   "lib/errors": typeof lib_errors;
   "lib/github": typeof lib_github;
   "lib/oauth": typeof lib_oauth;
+  payments: typeof payments;
   platformKeys: typeof platformKeys;
+  stores: typeof stores;
+  testStore: typeof testStore;
   users: typeof users;
 }>;
 
