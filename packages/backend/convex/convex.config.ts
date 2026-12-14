@@ -9,6 +9,7 @@ import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
+import workflow from "@convex-dev/workflow/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
@@ -28,6 +29,7 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, username, google, apple });
 app.use(agent);
+app.use(workflow);
 app.use(mcp);
 app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });

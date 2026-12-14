@@ -1,17 +1,19 @@
 import {
   createThread,
-  listMessages,
+  saveMessage,
   listUIMessages,
   syncStreams,
   vStreamArgs,
   vStreamUIMessagesReturnValue,
 } from "@convex-dev/agent";
+import { cancel, start } from "@convex-dev/workflow";
 import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { paginationOptsValidator } from "convex/server";
 import { v, type Infer, type ObjectType } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
+import { attachment, filePart, resolveFiles } from "./attachments";
 
 const { agent } = components;
 const threadArgs = { userId: v.id("users"), threadId: v.optional(v.string()) };
@@ -25,41 +27,37 @@ async function ownedThread(ctx: QueryCtx, { userId, threadId }: ObjectType<typeo
 
 export const sendMessage = internalMutation({
   platforms: true,
-  description: "Send a message in your thread, or start a new thread if threadId is omitted.",
-  args: { ...threadArgs, message: v.string() },
-  returns: v.object({ threadId: v.string(), userMessageId: v.string(), assistantMessageId: v.string() }),
-  handler: async (ctx, args) => {
-    ensure(args.message.trim(), "Message cannot be empty.");
-    const threadId =
-      (await ownedThread(ctx, args)) ?? (await createThread(ctx, agent, { userId: args.userId }));
-    const { messages } = await ctx.runMutation(agent.messages.addMessages, {
+  description: "Send text or uploaded files in your thread. Omit threadId to start a new thread.",
+  args: { ...threadArgs, message: v.optional(v.string()), attachments: v.optional(v.array(attachment)) },
+  returns: v.object({ threadId: v.string(), userMessageId: v.string() }),
+  handler: async (ctx, args): Promise<{ threadId: string; userMessageId: string }> => {
+    const { userId, message, attachments = [] } = args;
+    ensure(message?.trim() || attachments.length, "Message cannot be empty.");
+    const existing = await ownedThread(ctx, args);
+    const files = await Promise.all(attachments.map((file) => filePart(ctx, userId, file)));
+    const threadId = existing ?? (await createThread(ctx, agent, { userId }));
+    const content = message?.trim() ? [{ type: "text" as const, text: message }, ...files] : files;
+    const { messageId: promptMessageId, message: prompt } = await saveMessage(ctx, agent, {
       threadId,
-      messages: [
-        { message: { role: "user", content: args.message } },
-        { message: { role: "assistant", content: "" }, status: "pending" },
-      ],
-      createStream: { format: "UIMessageChunk" },
+      userId,
+      message: { role: "user", content },
     });
-    const [user, assistant] = messages;
-    await ctx.scheduler.runAfter(0, internal.agent.internal.processMessage, { messageId: assistant._id });
-    return { threadId, userMessageId: user._id, assistantMessageId: assistant._id };
-  },
-});
-
-export const processMessage = internalMutation({
-  args: { messageId: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { messageId }) => {
-    const [reply] = await ctx.runQuery(agent.messages.getMessagesByIds, { messageIds: [messageId] });
-    if (reply?.status !== "pending" || reply.message?.role !== "assistant") return null;
-
-    // updateMessage can't change a pending reply's status. Finalize the reply and its stream together.
-    await ctx.runMutation(agent.messages.updateMessage, {
-      messageId,
-      patch: { message: { role: "assistant", content: "Done" } },
-    });
-    await ctx.runMutation(agent.messages.finalizeMessage, { messageId, result: { status: "success" } });
-    return null;
+    const workflowId = await start(
+      ctx,
+      internal.agent.workflow.processMessage,
+      {
+        threadId,
+        userId,
+        promptMessageId,
+      },
+      {
+        startAsync: true,
+        onComplete: internal.agent.workflow.finished,
+        context: { threadId, order: prompt.order, promptMessageId },
+      },
+    );
+    await ctx.db.insert("agentRuns", { threadId, order: prompt.order, workflowId });
+    return { threadId, userMessageId: promptMessageId };
   },
 });
 
@@ -71,17 +69,13 @@ export const stopMessage = internalMutation({
   handler: async (ctx, args) => {
     const threadId = await ownedThread(ctx, args);
     if (!threadId) return false;
-    const { page } = await listMessages(ctx, agent, {
-      threadId,
-      statuses: ["pending"],
-      paginationOpts: { cursor: null, numItems: 1 },
-    });
-    const [reply] = page;
-    if (reply?.message?.role !== "assistant") return false;
-    await ctx.runMutation(agent.messages.finalizeMessage, {
-      messageId: reply._id,
-      result: { status: "failed", error: "Stopped by user" },
-    });
+    const run = await ctx.db
+      .query("agentRuns")
+      .withIndex("by_threadId_and_order", (q) => q.eq("threadId", threadId))
+      .order("desc")
+      .first();
+    if (!run) return false;
+    await cancel(ctx, components.workflow, run.workflowId);
     return true;
   },
 });
@@ -101,6 +95,7 @@ export const getMessages = internalQuery({
       return empty;
     }
     const messages = await listUIMessages(ctx, agent, { threadId, paginationOpts });
+    await resolveFiles(ctx, args.userId, messages.page);
     const streams = await syncStreams(ctx, agent, { threadId, streamArgs });
     return { ...messages, streams };
   },

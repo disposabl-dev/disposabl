@@ -1,3 +1,4 @@
+import { vWorkflowId } from "@convex-dev/workflow";
 import { authTables } from "@disposabl/kit/server/auth/schema";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
@@ -62,6 +63,13 @@ const flow = {
 
 export default defineSchema({
   ...authTables,
+
+  // Only active turns need a handle for cancellation. Agent owns the message history.
+  agentRuns: defineTable({
+    threadId: v.string(),
+    order: v.number(),
+    workflowId: vWorkflowId,
+  }).index("by_threadId_and_order", ["threadId", "order"]),
 
   connections: defineTable({
     userId: v.id("users"),

@@ -2,7 +2,7 @@ import { AwsClient } from "aws4fetch";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { env, internalAction, internalMutation, mutation, type MutationCtx } from "./_generated/server";
+import { env, internalAction, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
 import { uploadResult } from "./schema";
 
 const hour = 60 * 60 * 1000;
@@ -69,6 +69,8 @@ export const generateUploadUrl = mutation({
     const fileId = await ctx.db.insert("files", {
       userId,
       bucket: target?.url,
+      // The bucket PUT signature binds Content-Type. Convex uploads have blob metadata instead.
+      contentType: target ? contentType : undefined,
       uploadKey,
       state: "pending",
       cleanupAt: Date.now() + (target ? 2 : 24) * hour,
@@ -111,19 +113,43 @@ async function attachBlob(ctx: MutationCtx, file: Doc<"files">, rawId: string) {
   return storageId;
 }
 
+async function ownedFile(ctx: QueryCtx, userId: string, fileId: string) {
+  const id = ctx.db.normalizeId("files", fileId);
+  const file = id && (await ctx.db.get("files", id));
+  if (!file || file.userId !== userId || file.state === "deleting") throw new ConvexError("File not found");
+  return file;
+}
+
+async function downloadUrl(ctx: QueryCtx, file: Doc<"files">, storageId = file.storageId) {
+  if (file.bucket) return bucket(file.bucket)!.sign(file.userId, file._id);
+  const url = storageId && (await ctx.storage.getUrl(storageId));
+  if (!url) throw new ConvexError("File not found");
+  return url;
+}
+
 export const getFile = mutation({
   args: { fileId: v.string(), userId: v.string(), storageId: v.optional(v.string()) },
   returns: v.string(),
   handler: async (ctx, { fileId, userId, storageId }) => {
-    const id = ctx.db.normalizeId("files", fileId);
-    const file = id && (await ctx.db.get("files", id));
-    if (!file || file.userId !== userId || file.state === "deleting") throw new ConvexError("File not found");
+    const file = await ownedFile(ctx, userId, fileId);
     // A successful PUT is immediately readable. A POST can attach its blob on first read.
     const blob = storageId === undefined ? file.storageId : await attachBlob(ctx, file, storageId);
-    if (file.bucket) return bucket(file.bucket)!.sign(userId, file._id);
-    const url = blob && (await ctx.storage.getUrl(blob));
-    if (!url) throw new ConvexError("File not found");
-    return url;
+    return downloadUrl(ctx, file, blob);
+  },
+});
+
+export const fileInfo = query({
+  args: { fileId: v.string(), userId: v.string() },
+  returns: v.object({ url: v.string(), contentType: v.string() }),
+  handler: async (ctx, { fileId, userId }) => {
+    const file = await ownedFile(ctx, userId, fileId);
+    const contentType = file.storageId
+      ? (await ctx.db.system.get("_storage", file.storageId))?.contentType
+      : file.contentType;
+    return {
+      url: await downloadUrl(ctx, file),
+      contentType: contentType?.split(";", 1)[0].trim().toLowerCase() || "application/octet-stream",
+    };
   },
 });
 
