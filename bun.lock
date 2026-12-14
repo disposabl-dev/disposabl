@@ -30,13 +30,10 @@
         "@convex-dev/static-hosting": "0.2.2",
         "@disposabl/kit": "workspace:*",
         "convex": "^1.51.2",
-        "slugify": "1.6.9",
       },
       "devDependencies": {
-        "@types/bun": "^1.4.5",
         "@types/node": "^26.6.11",
         "@typescript/native": "npm:typescript@^7.0.2",
-        "convex-test": "^0.0.76",
         "eslint": "^10.16.0",
         "typescript": "npm:@typescript/typescript6@^6.0.2",
       },
@@ -320,8 +317,6 @@
 
     "convex-helpers": ["convex-helpers@0.1.139", "", { "peerDependencies": { "@standard-schema/spec": "^1.0.0", "convex": "^1.49.0", "hono": "^4.0.5", "prettier": "^3.0.0", "react": "^17.0.2 || ^18.0.0 || ^19.0.0", "typescript": "^5.5 || ^6.0.0 || ^7.0.0", "zod": "^3.25.0 || ^4.0.0" }, "optionalPeers": ["@standard-schema/spec", "hono", "prettier", "react", "typescript", "zod"], "bin": { "convex-helpers": "dist/bin.cjs" } }, "sha512-z+5nwqR5l8n8siCTFVC+Wii9RkPRHZJhePu+I0EsKrFeyqjgIr7yT+S/q9df5Bcyg6W1avEjfqtuR3Q+ygg2Jg=="],
 
-    "convex-test": ["convex-test@0.0.76", "", { "peerDependencies": { "convex": "^1.46.0" } }, "sha512-I0btEK1YAdqUMm056EEJOQk5IMmQvWlOg5jvPH7Q/yuw0M0RNQSmS+14s8VpAy5Lt3Ww9xUwt9JZtS7b6oAvPQ=="],
-
     "cookie": ["cookie@1.1.1", "", {}, "sha512-ei8Aos7ja0weRpFzJnEA9UHJ/7XQmqglbRwnf2ATjcB9Wq874VKH9kfjjirM6UhU2/E5fFYadylyhFldcqSidQ=="],
 
     "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
@@ -439,8 +434,6 @@
     "shebang-command": ["shebang-command@2.0.0", "", { "dependencies": { "shebang-regex": "^3.0.0" } }, "sha512-kHxr2zZpYtdmrN1qDjrrX/Z1rR1kG8Dx+gkpK1G4eXmvXswmcE1hTWBWYUzlraYw1/yZp6YuDY77YtvbN0dmDA=="],
 
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
-
-    "slugify": ["slugify@1.6.9", "", {}, "sha512-vZ7rfeehZui7wQs438JXBckYLkIIdfHOXsaVEUMyS5fHo1483l1bMdo0EDSWYclY0yZKFOipDy4KHuKs6ssvdg=="],
 
     "tinyglobby": ["tinyglobby@0.2.17", "", { "dependencies": { "fdir": "^6.5.0", "picomatch": "^4.0.4" } }, "sha512-wXR/dYpcqKmfWpEdZjiKJOwCNFndD0DMnrW/cYjVGttEkBfVgcLFHoNrlj47mjOVic9yyNu65alsgF4NQyTa2g=="],
 

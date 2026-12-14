@@ -4,7 +4,6 @@
   "version": "0.0.0",
   "scripts": {
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
-    "test": "tsc -p tests && bun test ./tests",
     "logs": "convex logs",
     "typecheck": "tsc -p convex",
     "lint": "bun run generate:platforms && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
@@ -16,14 +15,11 @@
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/static-hosting": "0.2.2",
     "@disposabl/kit": "workspace:*",
-    "convex": "^1.51.2",
-    "slugify": "1.6.9"
+    "convex": "^1.51.2"
   },
   "devDependencies": {
-    "@types/bun": "^1.4.5",
     "@types/node": "^26.6.11",
     "@typescript/native": "npm:typescript@^7.0.2",
-    "convex-test": "^0.0.76",
     "eslint": "^10.16.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }

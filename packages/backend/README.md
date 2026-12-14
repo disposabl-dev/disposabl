@@ -100,37 +100,6 @@ password-only deployments can start. It also sets the shared minimum for new
 passwords to 8 characters. Existing passwords still work for sign-in.
 Check both settings when updating the dependency.
 
-## Creating an app
-
-Call `api.apps.index.create` from a signed-in client, or use `POST /api/apps/create`
-or the `apps_create` MCP tool with the `apps_create` scope. All three return
-the new app ID. For example, a signed-in client can call
-
-```ts
-await client.action(api.apps.index.create, {
-  name: "Field Notes",
-  platforms: ["web", "ios"],
-  features: ["authentication"],
-});
-```
-
-Web is always included. Omitting `platforms` selects web only. Omitting
-`features` leaves it unset. The caller must already have a GitHub organization
-and Convex team saved in `connections`.
-
-Set `DISPOSABL_GITHUB_APP_ID`, `DISPOSABL_GITHUB_APP_PRIVATE_KEY` (PEM) and
-`CONNECTIONS_ENCRYPTION_KEY` (the base64-encoded 32-byte key used to seal
-the saved tokens) on the backend. The GitHub App needs organization Members
-read access and repository Administration write access.
-
-Creation verifies both connections, creates a private GitHub repository and
-a Convex project with a production deployment, then saves the app. If a later
-step fails, check the resources named in the error before retrying. The action
-leaves external resources intact.
-
-Run `bun run --cwd packages/backend test` from the repo root to exercise this
-flow with simulated provider responses.
-
 ## Exposing an internal function
 
 Use the kit builders in a TypeScript module under `convex/`. For example,
@@ -155,8 +124,8 @@ Check ownership of each resource in the handler.
 | `internalMutation`, `internalAction` | POST | JSON object in the body |
 | Any of these with `destructive: true` | DELETE | JSON object in the body |
 
-Routes follow `/api/<module>/<export>`. A trailing `internal` or `actions` module
-segment is omitted, so `convex/items/internal.ts` exporting `save` becomes
+Routes follow `/api/<module>/<export>`. A trailing `internal` module segment
+is omitted, so `convex/items/internal.ts` exporting `save` becomes
 `/api/items/save`. Tool and scope names use underscores, such as `items_save`.
 Use `description` to explain the operation in the tool listing and consent page.
 

@@ -9,8 +9,7 @@ export const createFields = { name, platforms: v.optional(platforms), features }
 
 export const create = internalAction({
   platforms: true,
-  description:
-    "Create an app with a private GitHub repository and a Convex project in your connected accounts.",
+  description: "Create an app and return its ID.",
   args: { userId: v.id("users"), ...createFields },
   returns: v.id("apps"),
   handler: async (ctx, args): Promise<Id<"apps">> => {
@@ -20,20 +19,11 @@ export const create = internalAction({
       throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
     }
     const { userId, platforms = [], features } = args;
-    const resources = await ctx.runAction(internal.apps.resources.create, { userId, name });
-    try {
-      return await ctx.runMutation(internal.apps.internal.save, {
-        userId,
-        name,
-        platforms: [...new Set(["web" as const, ...platforms])],
-        features: features && [...new Set(features)],
-        ...resources,
-      });
-    } catch {
-      const { githubOwner, githubRepoName, convexProjectId } = resources;
-      throw new ConvexError(
-        `Could not confirm the app was saved. Check https://github.com/${githubOwner}/${githubRepoName} and Convex project ${convexProjectId} before retrying.`,
-      );
-    }
+    return ctx.runMutation(internal.apps.internal.create, {
+      userId,
+      name,
+      platforms: [...new Set(["web" as const, ...platforms])],
+      features: features && [...new Set(features)],
+    });
   },
 });

@@ -87,7 +87,7 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.optional(v.array(v.literal("authentication"))),
 
-    githubOwner: v.string(),
+    githubOwner: v.optional(v.string()),
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.optional(v.number()),

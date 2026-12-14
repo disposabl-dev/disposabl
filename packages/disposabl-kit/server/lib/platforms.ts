@@ -17,7 +17,7 @@ function operations(modules: Modules) {
       if (userId?.kind !== "id" || userId.tableName !== "users" || userId.isOptional !== "required") {
         throw new Error(`${id} requires userId: v.id("users")`);
       }
-      const path = [module.replace(/(^|\/)(?:internal|actions)$/, ""), name].filter(Boolean).join("/");
+      const path = [module.replace(/(^|\/)internal$/, ""), name].filter(Boolean).join("/");
       return [
         {
           id,

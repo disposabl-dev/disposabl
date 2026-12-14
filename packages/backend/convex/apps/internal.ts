@@ -1,45 +1,16 @@
 import { ConvexError, v } from "convex/values";
-import { internalMutation, internalQuery } from "../_generated/server";
-import { slugs } from "../lib/slugs";
-import schema, { convex, github } from "../schema";
+import { internalMutation } from "../_generated/server";
+import schema from "../schema";
 
-export const connections = internalQuery({
-  args: { userId: v.id("users") },
-  returns: v.object({ github, convex }),
-  handler: async (ctx, { userId }) => {
-    if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable");
-    const connection = await ctx.db
-      .query("connections")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .unique();
-    if (!connection?.github) throw new ConvexError("Connect your GitHub organization first.");
-    if (!connection.convex) throw new ConvexError("Connect your Convex team first.");
-    return { github: connection.github, convex: connection.convex };
-  },
-});
-
-export const resources = v.object({
-  githubOwner: v.string(),
-  githubRepoName: v.string(),
-  githubRepositoryId: v.number(),
-  convexProjectId: v.number(),
-});
-
-export const save = internalMutation({
-  args: {
-    ...schema.doc("apps").pick("userId", "name", "platforms", "features").fields,
-    ...resources.fields,
-  },
+export const create = internalMutation({
+  args: schema.doc("apps").pick("userId", "name", "platforms", "features").fields,
   returns: v.id("apps"),
   handler: async (ctx, args) => {
-    const existing = await ctx.db
-      .query("apps")
-      .withIndex("by_githubRepositoryId", (q) => q.eq("githubRepositoryId", args.githubRepositoryId))
-      .first();
-    if (existing) throw new ConvexError("This repository is already linked to an app.");
-
-    // Repository names are unique per organization, while app slugs are global.
-    for (const slug of slugs(args.githubRepoName, 99)) {
+    if (!(await ctx.db.get("users", args.userId))) throw new ConvexError("Account unavailable");
+    const base = args.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "app";
+    for (let n = 1; n <= 99; n++) {
+      const suffix = n === 1 ? "" : `-${n}`;
+      const slug = base.slice(0, 64 - suffix.length).replace(/-$/, "") + suffix;
       const taken = await ctx.db
         .query("apps")
         .withIndex("by_slug", (q) => q.eq("slug", slug))

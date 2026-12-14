@@ -11,14 +11,9 @@
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
-import type * as apps_resources from "../apps/resources.js";
 import type * as auth from "../auth.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
-import type * as lib_convex from "../lib/convex.js";
-import type * as lib_github from "../lib/github.js";
-import type * as lib_http from "../lib/http.js";
-import type * as lib_slugs from "../lib/slugs.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as users from "../users.js";
 
@@ -32,14 +27,9 @@ declare const fullApi: ApiFromModules<{
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
-  "apps/resources": typeof apps_resources;
   auth: typeof auth;
   files: typeof files;
   http: typeof http;
-  "lib/convex": typeof lib_convex;
-  "lib/github": typeof lib_github;
-  "lib/http": typeof lib_http;
-  "lib/slugs": typeof lib_slugs;
   platformKeys: typeof platformKeys;
   users: typeof users;
 }>;
