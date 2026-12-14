@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
-import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, readAccess } from "./oauth";
+import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, post, readAccess } from "./oauth";
 
 export const convexCallbackPath = "/webhooks/connections/convex";
 const api = "https://api.convex.dev";
@@ -71,4 +71,18 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
     throw new ConvexError("Authorize access to a Convex team.");
   }
   return { teamId, teamSlug, sealedAccessToken: await seal(token, userId, teamId) };
+}
+
+export async function createConvexProject(token: string, teamId: number, slug: string): Promise<number> {
+  const response = await post(`${api}/v1/teams/${teamId}/create_project`, token, {
+    projectName: slug,
+    deploymentType: "prod",
+  });
+  const id = response.ok && (await response.json()).id;
+  if (!Number.isSafeInteger(id) || id < 1) {
+    throw new ConvexError(
+      `Couldn’t create the Convex project for ${slug}. The GitHub repository is saved for retry.`,
+    );
+  }
+  return id;
 }

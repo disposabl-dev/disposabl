@@ -52,3 +52,12 @@ export async function readAccess<T>(
   if (!result?.ok) throw new ConvexError("Couldn’t check your connections. Retry app creation later.");
   return result.json();
 }
+
+export function post(url: string, token: string, body: object, headers?: Record<string, string>) {
+  return fetch(url, {
+    method: "POST",
+    redirect: "error",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers },
+    body: JSON.stringify(body),
+  });
+}

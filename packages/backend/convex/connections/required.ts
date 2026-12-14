@@ -6,7 +6,7 @@ import { checkConvex, convexConnectionUrl } from "../lib/convex";
 import { checkGithub, githubAuthorizationUrl, githubConnectionUrl } from "../lib/github";
 import { hashState } from "./flows";
 
-async function connect(
+export async function connect(
   ctx: ActionCtx,
   userId: Id<"users">,
   provider: "github" | "convex",

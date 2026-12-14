@@ -11,6 +11,7 @@
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
+import type * as apps_provision from "../apps/provision.js";
 import type * as auth from "../auth.js";
 import type * as connections_callback from "../connections/callback.js";
 import type * as connections_flows from "../connections/flows.js";
@@ -35,6 +36,7 @@ declare const fullApi: ApiFromModules<{
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
+  "apps/provision": typeof apps_provision;
   auth: typeof auth;
   "connections/callback": typeof connections_callback;
   "connections/flows": typeof connections_flows;

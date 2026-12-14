@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { env } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
-import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, readAccess } from "./oauth";
+import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, post, readAccess } from "./oauth";
 
 export const githubCallbackPath = "/webhooks/connections/github";
 function config() {
@@ -111,4 +111,64 @@ export async function checkGithub({ installationId, owner }: GitHub) {
     return null;
   }
   return token;
+}
+
+export async function repositoryCreator(github: GitHub, appToken: string) {
+  const { owner, installationId, member } = github;
+  const response = await post(
+    `${api}/app/installations/${installationId}/access_tokens`,
+    appToken,
+    {
+      permissions: { administration: "write", members: "read" },
+    },
+    headers,
+  );
+  const token = response.ok && (await response.json()).token;
+  if (!token) throw new ConvexError("GitHub requires repository administration and member access.");
+
+  const org = `${api}/orgs/${encodeURIComponent(owner)}`;
+  const membership = await readAccess<Membership>(
+    `${org}/memberships/${encodeURIComponent(member.login)}`,
+    token,
+    [404],
+    headers,
+  );
+  if (membership?.state !== "active" || membership.role !== "admin" || membership.user?.id !== member.id) {
+    return null;
+  }
+
+  async function verifyRepository(slug: string, id: number) {
+    const repo = await get<{ id: number; private: boolean }>(
+      `${api}/repos/${encodeURIComponent(owner)}/${slug}`,
+      token,
+      headers,
+    );
+    if (repo.id !== id || !repo.private) throw new ConvexError("The saved GitHub repository has changed.");
+  }
+
+  async function createGithubRepo(slug: string): Promise<number | null> {
+    const response = await post(`${org}/repos`, token, { name: slug, private: true }, headers);
+    const repo = await response.json().catch(() => null);
+    if (response.status === 422 && Array.isArray(repo?.errors) && repo.errors.some(isNameConflict))
+      return null;
+    if (
+      response.status !== 201 ||
+      !repo?.private ||
+      repo.name !== slug ||
+      repo.owner?.login !== owner ||
+      !Number.isSafeInteger(repo.id) ||
+      repo.id < 1
+    ) {
+      throw new ConvexError(`Couldn’t create the private GitHub repository ${owner}/${slug}.`);
+    }
+    return repo.id;
+  }
+  return { createGithubRepo, verifyRepository };
+}
+
+function isNameConflict(error: { field?: string; code?: string; message?: string }) {
+  return (
+    error.field === "name" &&
+    (error.code === "already_exists" || /name already exists/i.test(error.message ?? ""))
+  );
 }
