@@ -1,44 +1,73 @@
 .mcp-consent {
   font-size: 14px;
   line-height: 1.5;
-}
-.mcp-consent header {
-  font-size: 22px;
-  line-height: 1.22;
-  font-weight: 750;
-  letter-spacing: -0.035em;
   text-align: center;
-  margin-bottom: 20px;
 }
 .mcp-consent h1 {
-  font-size: 18px;
-  line-height: 1.3;
-  letter-spacing: -0.02em;
+  font-size: 20px;
+  line-height: 1.25;
+  font-weight: 700;
+  letter-spacing: -0.025em;
   margin: 0;
 }
-.mcp-consent h2 {
-  font-size: 14px;
-  margin: 18px 0 6px;
-}
 .mcp-consent p {
-  margin: 10px 0 0;
+  margin: 8px 0 0;
   color: var(--auth-muted);
 }
 .mcp-consent strong {
   color: var(--app-foreground);
 }
-.mcp-consent ul {
-  margin: 0 0 16px;
-  padding: 0 0 16px 20px;
-  border-bottom: 1px solid var(--auth-line);
+.mcp-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 28px 0;
 }
-.mcp-consent li + li {
-  margin-top: 6px;
+.mcp-loading .app-logo {
+  animation: mcp-pulse 1.2s ease-in-out infinite;
+}
+@keyframes mcp-pulse {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: scale(0.94);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.04);
+  }
+}
+.mcp-scopes {
+  margin-top: 16px;
+  text-align: left;
+  border-top: 1px solid var(--auth-line);
+  border-bottom: 1px solid var(--auth-line);
+  padding: 10px 0;
+}
+.mcp-scopes summary {
+  cursor: pointer;
+  color: var(--auth-muted);
+  font-size: 13px;
+  font-weight: 500;
+  user-select: none;
+}
+.mcp-scopes ul {
+  margin: 8px 0 0;
+  padding: 0 0 0 18px;
+  color: var(--auth-muted);
+  font-size: 13px;
+}
+.mcp-scopes li + li {
+  margin-top: 4px;
+}
+.mcp-account {
+  margin-top: 12px;
+  font-size: 13px;
 }
 .mcp-consent footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   margin-top: 20px;
 }
 .mcp-consent button {
@@ -46,7 +75,7 @@
   background: var(--app-background);
   border: 1px solid var(--auth-line);
   border-radius: 12px;
-  min-height: 46px;
+  min-height: 44px;
   padding: 10px 16px;
   color: inherit;
   font: inherit;

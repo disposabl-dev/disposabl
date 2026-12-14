@@ -58,20 +58,23 @@ function run(id, env = {}, project = {}) {
   }
 }
 
-test("same-repo previews deploy to the branch and PR slug with the preview key only", () => {
+test("same-repo PRs and non-main branch pushes deploy previews with the preview key only", () => {
   expect(step("preview").if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
+  expect(step("preview").if).toContain("github.event_name == 'push' && github.ref != 'refs/heads/main'");
   expect(step("preview").env.CONVEX_DEPLOY_KEY).toBe("${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}");
   expect(run("preview")).toEqual([]);
   expect(() => run("preview", { CONVEX_DEPLOY_KEY: "prod:qa|fake" })).toThrow(/preview key/);
-  for (const [branch, slug] of [
-    ["Feat/Android-Update", "feat-android-update-42"],
-    ["新機能", "preview-42"],
+  for (const [branch, prNumber, slug] of [
+    ["Feat/Android-Update", "42", "feat-android-update-42"],
+    ["新機能", "42", "preview-42"],
+    ["Feat/Android-Update", "", "feat-android-update"],
+    ["新機能", "", "preview"],
   ]) {
     expect(
       run("preview", {
         CONVEX_DEPLOY_KEY: "preview:team:project|fake",
-        PR_NUMBER: "42",
-        GITHUB_HEAD_REF: branch,
+        PR_NUMBER: prNumber,
+        PREVIEW_BRANCH: branch,
       }),
     ).toEqual(["target=" + slug, "site_url=https://site.invalid", "deployed=true"]);
   }
@@ -116,7 +119,7 @@ test("only signed Android binaries opt into mobile updates and the public key ma
 
 test("workflow job names and release gates match signed delivery fixtures", () => {
   expect(workflow.name).toBe("Pipeline");
-  expect(workflow.on.push.branches).toEqual(["main"]);
+  expect(workflow.on.push.branches).toEqual(["**"]);
   expect(web.name).toContain("web (PR {0})");
   expect(web.steps.some((s) => s.name?.startsWith("Published web at "))).toBe(true);
   expect(native.name).toBe("native-${{ matrix.platform }}");
@@ -125,8 +128,11 @@ test("workflow job names and release gates match signed delivery fixtures", () =
   expect(native.permissions["id-token"]).toBe("write");
   const upload = native.steps.find((s) => s.name === "Upload native builds to Backblaze");
   expect(upload.run).toBe('bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"');
-  expect(upload.if).toBe(starter ? undefined : "github.repository != 'disposabl-dev/disposabl'");
+  expect(upload.if).toBeUndefined();
   expect(upload["continue-on-error"]).toBeUndefined();
+  for (const job of [web, native, ota]) {
+    expect(job.steps.some((step) => /^actions\/(upload|download)-artifact@/.test(step.uses))).toBe(false);
+  }
   expect(upload["working-directory"]).toBeUndefined();
   expect(upload.env).toBeUndefined();
   expect(ota.name).toBe("ota (${{ needs.web.outputs.mobile }})");

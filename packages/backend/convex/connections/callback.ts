@@ -54,7 +54,7 @@ export function callback(provider: Provider) {
       const { flowId, userId } = await ctx.runMutation(claim, { provider, stateHash });
       const connection =
         provider === "github"
-          ? { github: await verifyInstallation(code, id) }
+          ? { github: await verifyInstallation(code, userId, id) }
           : { convex: await verifyTeam(code, userId) };
       await ctx.runMutation(save, { flowId, connection });
       return text(`${name} connected. You may close this window.`);

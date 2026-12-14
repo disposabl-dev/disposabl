@@ -3,14 +3,14 @@ name: Pipeline
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: ['**']
 
 permissions:
   contents: read
 
 concurrency:
   group: pipeline-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   web:
@@ -56,19 +56,20 @@ jobs:
 
       - name: Deploy web preview
         id: preview
-        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref != 'refs/heads/main')
         working-directory: packages/backend
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY_PREVIEW }}
           PR_NUMBER: ${{ github.event.number }}
+          PREVIEW_BRANCH: ${{ github.head_ref || github.ref_name }}
         run: |
           if [[ -z "$CONVEX_DEPLOY_KEY" ]]; then
             echo "::notice::Set CONVEX_DEPLOY_KEY_PREVIEW to enable web previews."
             exit 0
           fi
           [[ "$CONVEX_DEPLOY_KEY" == preview:*:*"|"* ]] || { echo "::error::Expected a Convex preview key"; exit 1; }
-          branch=$(printf '%s' "$GITHUB_HEAD_REF" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
-          export CONVEX_PREVIEW_NAME="${branch:-preview}-$PR_NUMBER"
+          branch=$(printf '%s' "${PREVIEW_BRANCH:-$GITHUB_HEAD_REF}" | LC_ALL=C tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9]+/-/g; s/^-|-$//g')
+          export CONVEX_PREVIEW_NAME="${branch:-preview}${PR_NUMBER:+-$PR_NUMBER}"
           bun run deploy
           site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
           echo "site_url=$site" >> "$GITHUB_OUTPUT"
@@ -225,7 +226,7 @@ jobs:
               mv .one/native/ios/*.app Payload/
               zip -qry "$artifact.ipa" Payload
               ;;
-            macos) mv .one/native/macos/release.zip "$artifact.zip" ;;
+            macos) mv .one/native/macos/release.dmg "$artifact.dmg" ;;
             android)
               mv .one/native/android/app.apk "$artifact.apk"
               if [[ "$signed" == true ]]; then
@@ -234,8 +235,6 @@ jobs:
               ;;
           esac
       - name: Upload native builds to Backblaze
-        # Disposabl itself has no managed app record or owner for private downloads.
-        if: github.repository != 'disposabl-dev/disposabl'
         run: bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"
 
       - name: Publish signed macOS updates

@@ -2,10 +2,8 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { action, query } from "../_generated/server";
-import { latestDeployments } from "../deployments/internal";
-import schema from "../schema";
 import { createApp, createFields } from "./actions";
-import { getOwnedApp } from "./internal";
+import { getAppResult, getAppWithDeployments } from "./internal";
 
 export const create = action({
   args: createFields,
@@ -15,15 +13,9 @@ export const create = action({
 
 export const get = query({
   args: { appId: v.id("apps") },
-  returns: v.union(
-    v.object({ app: schema.doc("apps"), deployments: v.array(schema.doc("deployments")) }),
-    v.null(),
-  ),
+  returns: getAppResult,
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
-    if (!userId) return null;
-    const app = await getOwnedApp(ctx, userId, appId);
-    if (!app) return null;
-    return { app, deployments: await latestDeployments(ctx, appId) };
+    return userId ? getAppWithDeployments(ctx, userId, appId) : null;
   },
 });

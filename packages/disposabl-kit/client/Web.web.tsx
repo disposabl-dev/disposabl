@@ -13,7 +13,7 @@ import {
 import type { AuthApi } from './auth/client'
 import { AccountDialog } from './auth/Dialog.web'
 import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
-import { ConsentPage, McpConsent, type ConsentProps } from './McpConsent.web'
+import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
 
 const pageTitles: Record<string, string> = {
   '/connect': 'Connect an agent',
@@ -74,16 +74,18 @@ function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
   if (!isLoading && !isAuthenticated) return <WebAuthOverlay appName={project.name} />
   return (
     <AccountDialog label="Download build">
-      <p role="status">
-        {state === 'failed' && 'Build unavailable. Check that you signed in as the app owner.'}
-        {state === 'loading' && 'Preparing your download…'}
-        {state === 'ready' && (
-          <>
-            Your download should start automatically.{' '}
-            <a href={`/download?file=${encodeURIComponent(fileId)}`}>Try again</a>
-          </>
-        )}
-      </p>
+      {state === 'loading' ? (
+        <LogoLoading />
+      ) : (
+        <p role="status">
+          {state === 'failed' && 'Build unavailable. Sign in as the app owner and try again.'}
+          {state === 'ready' && (
+            <>
+              Download started. <a href={`/download?file=${encodeURIComponent(fileId)}`}>Try again</a>
+            </>
+          )}
+        </p>
+      )}
     </AccountDialog>
   )
 }
@@ -103,18 +105,19 @@ function Connect({ api }: { api: ConsentProps['api'] }) {
   return (
     <ConsentPage appName={project.name}>
       {requestId === undefined ? (
-        <div role="status" aria-busy="true" />
+        <LogoLoading />
       ) : !requestId ? (
         <>
-          <h1>No connection request</h1>
-          <p>Start a connection from your MCP client to review its access here.</p>
+          <h1>No request found</h1>
+          <p>Start a connection from your app to continue.</p>
         </>
       ) : !connection ? (
-        <p role="status">A connection requires authentication in a top-level browser window.</p>
+        <p role="status">Open this link in your browser to continue.</p>
       ) : (
         <McpConsent
           key={requestId}
           api={api}
+          appName={project.name}
           requestId={requestId}
           account={<Account api={connection.api} />}
           signedOut={<Login requestId={requestId} />}

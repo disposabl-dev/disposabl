@@ -2,10 +2,10 @@
 // notarization. Link Sparkle into the Swift package for ad hoc builds instead.
 import { execFileSync } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, hkdfSync } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { basename, resolve } from "node:path";
 
-const { id, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
+const { id, name, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
 const { OTA_SIGNING_KEY_PEM: pem, CONVEX_SITE_URL: site } = process.env;
 delete process.env.OTA_SIGNING_KEY_PEM;
 const build = `${process.env.GITHUB_RUN_NUMBER ?? 1}.${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
@@ -84,10 +84,23 @@ if (key) {
 }
 run("codesign", ["--force", "--sign", "-", "--preserve-metadata=entitlements", app]);
 run("codesign", ["--verify", "--deep", "--strict", app]);
-const archive = resolve(output, "release.zip");
-run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, archive]);
+
+// Package a DMG with an Applications shortcut so users can drag the app into /Applications for Sparkle updates.
+const volumeName = (name || "App").replace(/[/:\0]+/g, " ").trim() || "App";
+const stage = resolve(output, "dmg");
+const dmg = resolve(output, "release.dmg");
+rmSync(stage, { recursive: true, force: true });
+rmSync(dmg, { force: true });
+mkdirSync(stage, { recursive: true });
+run("ditto", [app, resolve(stage, basename(app))]);
+symlinkSync("/Applications", resolve(stage, "Applications"));
+run("hdiutil", ["create", "-volname", volumeName, "-srcfolder", stage, "-ov", "-format", "UDZO", dmg]);
+run("hdiutil", ["verify", dmg]);
+rmSync(stage, { recursive: true, force: true });
 
 if (key) {
+  const archive = resolve(output, "release.zip");
+  run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, archive]);
   if (statSync(archive).size > 100 * 1024 * 1024) {
     throw new Error("The macOS ZIP exceeds the 100 MiB Convex HTTP response limit");
   }

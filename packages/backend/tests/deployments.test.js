@@ -386,6 +386,30 @@ test("an atomic OTA release updates only its listed targets and leaves native hi
   });
 });
 
+test("branch pushes without a PR create and update a branch preview independently of main and PRs", async () => {
+  const { t, appId, owner, history, run, job } = await setup();
+  const branchRun = { ...main, id: 792, head_branch: "Feat/Direct-Branch", pull_requests: [] };
+  expect(await run(branchRun)).toBe(204);
+  await job(1, "web", "completed", {
+    run_id: branchRun.id,
+    head_branch: branchRun.head_branch,
+    steps: [{ name: "Published web at https://branch-preview.example.org", conclusion: "success" }],
+  });
+  const preview = await t.run(({ db }) => db.query("previews").unique());
+  expect(preview).toMatchObject({
+    appId,
+    branchId: "refs/heads/Feat/Direct-Branch",
+    previewSlug: "feat-direct-branch",
+    status: "published",
+  });
+  const result = await owner.query(api.previews.index.get, { previewId: preview._id });
+  expect(result.preview.status).toBe("published");
+  expect(result.deployments).toMatchObject([
+    { platform: "web", environment: "preview", status: "success", url: "https://branch-preview.example.org" },
+  ]);
+  expect(await history()).toEqual([]);
+});
+
 test("invalid signatures, unrelated runs, forks and another installation cannot write", async () => {
   const { t, deliver, run, history } = await setup();
   const payload = { action: "requested", workflow_run: main };
@@ -394,7 +418,6 @@ test("invalid signatures, unrelated runs, forks and another installation cannot 
   await deliver("workflow_run", { ...payload, repository: { id: 456 } });
   await run({ ...pr, head_repository: { id: 456 } });
   await run({ ...main, path: ".github/workflows/other.yml" });
-  await run({ ...main, head_branch: "dev" });
   expect(await history()).toEqual([]);
   expect(await t.run(({ db }) => db.query("previews").first())).toBeNull();
   delete process.env.GITHUB_WEBHOOK_SECRET;
@@ -423,6 +446,23 @@ const claims = {
 };
 const prepare = api.deployments.index.generateUploadUrls;
 
+test("a registered repository can publish private builds without a current OAuth connection", async () => {
+  const { t, appId, userId, run, job, history } = await setup();
+  await t.run(async ({ db }) => {
+    await db.delete("connections", (await db.query("connections").unique())._id);
+    await db.patch("apps", appId, { githubInstallationId: String(source.installation.id) });
+  });
+  await run(main);
+  await job(2, "native-android", "in_progress");
+  const runner = t.withIdentity(claims);
+  const [apk] = await runner.mutation(prepare, { platform: "android", includeBundle: false });
+  expect(new URL(apk.url).pathname).toStartWith(`/test-bucket/files/${userId}/`);
+  await job(2, "native-android", "completed");
+  const build = (await history()).find((row) => row.platform === "android");
+  expect(build.artifacts[0].name).toBe("search.apk");
+  expect(build.status).toBe("success");
+});
+
 test("native uploads use the owner's B2 bucket and appear only after the job succeeds", async () => {
   const { t, run, job, history, userId } = await setup();
   await run(main);
@@ -430,7 +470,7 @@ test("native uploads use the owner's B2 bucket and appear only after the job suc
   for (const [id, platform, extensions] of [
     [2, "android", ["apk", "aab"]],
     [3, "ios", ["ipa"]],
-    [4, "macos", ["zip"]],
+    [4, "macos", ["dmg"]],
   ]) {
     await job(id, "native-" + platform, "in_progress");
     const args = { platform, includeBundle: platform === "android" };
@@ -521,7 +561,7 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
     await insert(other, "android", 5, "native", "success", "other.apk");
     await insert(undefined, "ios", 6, "native", "success", "main.ipa");
     await insert(undefined, "ios", 7, "ota", "success");
-    await insert(undefined, "macos", 7, "native", "success", "main.zip");
+    await insert(undefined, "macos", 7, "native", "success", "main.dmg");
   });
   const preview = await owner.query(api.previews.index.get, { previewId: first });
   expect(preview.deployments).toHaveLength(2);
@@ -532,7 +572,7 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
   expect(preview.deployments.find((d) => d.platform === "android").url).toBeUndefined();
   const rows = await history();
   expect(rows.find((d) => d.platform === "ios")).toMatchObject({ type: "ota", url: "main.ipa" });
-  expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.zip" });
+  expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.dmg" });
 });
 
 test("a superseded run finishing late cannot publish over the next PR commit", async () => {

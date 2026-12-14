@@ -82,16 +82,13 @@ Add the secrets for the features you want under **Settings → Secrets and varia
 ### Native builds
 
 - iOS produces an IPA for physical devices. Re-sign it with your Apple certificate and provisioning profile before installing.
-- macOS produces a ZIP with an ad hoc signed Apple silicon app. The pipeline does not perform Developer ID signing or notarization.
+- macOS produces a DMG containing the ad hoc signed Apple silicon app alongside an `Applications` shortcut so users can drag it into Applications for updates. The pipeline does not perform Developer ID signing or notarization.
 - Android produces a debug APK by default. With both Android secrets, it produces a release-signed APK and a signed AAB for Google Play. For a multi-key store, select the key with `ANDROID_KEY_ALIAS`. It uses the workflow run number as the Android version code.
 
-For managed apps, each native job uses GitHub OIDC to upload its files to private
-Backblaze B2 storage. This requires [deployment tracking and storage](packages/backend/README.md#tracking-github-actions-deployments)
-on Disposabl. A failed upload blocks OTA.
-
-The `disposabl-dev/disposabl` repository runs the service itself. It has no managed
-app owner for private downloads. It builds and signs each target and publishes
-updates without retaining standalone binaries in B2 or GitHub Actions.
+Each native job uses GitHub OIDC to upload its files to private Backblaze B2
+storage. Disposabl itself follows the same rules as generated apps. Its repository
+needs a registered owner and [deployment tracking](packages/backend/README.md#tracking-github-actions-deployments).
+Failed uploads block OTA. The workflows never store binaries in GitHub Actions.
 
 Keep the same [Android signing key](https://developer.android.com/studio/publish/app-signing) for future releases. For a new app, run the following outside the project and keep a secure backup of the keystore and password.
 
@@ -125,6 +122,6 @@ To retire unsupported versions, add a list such as `"retire": ["ios/1.0", "andro
 
 Keep `macos` in `platforms` and `updates` in [disposabl.json](disposabl.json). With `CONVEX_DEPLOY_KEY` and `OTA_SIGNING_KEY_PEM` set, pushes to `main` publish the full app ZIP and a signed [Sparkle 2](https://sparkle-project.org/) feed at `/updates/macos/appcast.xml` on your production Convex site. The `macosHosting` component keeps these files separate from the website and mobile bundles. The build number uses the workflow run number and attempt. Convex can serve ZIPs up to 100 MiB through this component.
 
-Unzip the first configured build and move the app to Applications. In the app menu, **About** shows the installed version. Choose **Check for Updates…** to check immediately. Sparkle also checks periodically. Builds without update settings still run with **Check for Updates…** disabled.
+Open the first configured DMG and drag the app into Applications. In the app menu, **About** shows the installed version. Choose **Check for Updates…** to check immediately. Sparkle also checks periodically. Builds without update settings still run with **Check for Updates…** disabled.
 
 Keep the app ID, production site and signing key stable. The [macOS build](packages/disposabl-kit/macos/build.mjs) uses HKDF with the app ID and a Sparkle-specific label to derive a separate Ed25519 key. Changing the ID or key requires installing a new build manually.

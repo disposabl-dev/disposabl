@@ -14,7 +14,7 @@ const args = { userId: v.id("users"), ...createFields };
 
 export const create = internalAction({
   platforms: true,
-  description: "Create an app with a private GitHub repository and a Convex project, and return its ID.",
+  description: "Create new apps.",
   args,
   returns: v.id("apps"),
   handler: createApp,
@@ -29,22 +29,45 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
     "Use a name of 3–100 characters containing a letter or number.",
   );
 
-  const { github, teamId, createGithubRepo, createConvexProject } = await requireConnections(ctx, userId);
+  const { github, teamId, createRepo, getRepoPublicKey, putRepoSecret, createConvexProject } =
+    await requireConnections(ctx, userId);
   const { nextSlug, create: save } = internal.apps.internal;
   const target = { userId, name, github, teamId };
   let repo, githubRepositoryId;
   let from = 1;
   do {
     repo = await ctx.runQuery(nextSlug, { ...target, from });
-    githubRepositoryId = await createGithubRepo(repo.slug);
+    githubRepositoryId = await createRepo(repo.slug);
     from = repo.attempt + 1;
   } while (!githubRepositoryId);
 
   const { slug, attempt } = repo;
   const created = `Created GitHub repository ${github.owner}/${slug}`;
-  const convexProjectId = await createConvexProject(slug).catch(() => {
+  const convexProject = await createConvexProject(slug).catch(() => {
     throw new ConvexError(`${created}. Check Convex for project ${slug} before retrying.`);
   });
+  const { projectId: convexProjectId, deployKey, previewDeployKey } = convexProject;
+
+  try {
+    const publicKey = await getRepoPublicKey(slug);
+    const encrypted = await ctx.runAction(internal.lib.secretsNode.prepareRepoSecrets, {
+      publicKey: publicKey.key,
+      deployKey,
+      previewDeployKey,
+    });
+    await Promise.all(
+      encrypted.map(({ name: secretName, encryptedValue }) =>
+        putRepoSecret(slug, secretName, encryptedValue, publicKey.key_id),
+      ),
+    );
+  } catch (error) {
+    const reason =
+      error instanceof ConvexError ? error.data : "Couldn’t configure GitHub Actions secrets.";
+    throw new ConvexError(
+      `${reason} ${created} and Convex project ${slug} (ID ${convexProjectId}). Check both before retrying.`,
+    );
+  }
+
   try {
     return await ctx.runMutation(save, {
       target: { ...target, from: attempt },

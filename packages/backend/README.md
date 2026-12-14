@@ -272,7 +272,7 @@ iOS or Android record is an OTA without a download, its returned `url` and
 `artifacts` come from the latest successful native build for the same app,
 platform and preview or production environment. Without a matching build,
 there is no download link. The OTA keeps its own status, commit and update time.
-The current PR pipeline builds web only. macOS uses a native ZIP and Sparkle.
+The current PR pipeline builds web only. macOS uses a native DMG and Sparkle.
 
 ### Native build uploads
 
@@ -289,7 +289,7 @@ and commit to an active native build. The files component issues
 [presigned B2 uploads](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api#pre-signed-urls)
 owned by the app's user. Missing tracking or B2 configuration fails the job.
 
-The runner sends the IPA, ZIP, APK and optional signed AAB directly to B2.
+The runner sends the IPA, DMG, APK and optional signed AAB directly to B2.
 Only a successful job exposes `artifacts`. Each entry has a `name`, a `fileId`
 and a stable download link. The deployment's `url` opens the primary build
 (APK on Android). Opening the link signs the owner in if needed and calls

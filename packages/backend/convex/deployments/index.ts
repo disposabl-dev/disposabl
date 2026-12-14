@@ -17,12 +17,12 @@ const githubJob = z.object({
   workflow_ref: z.string(),
   sha: z.string(),
 });
-const primary = { ios: "ipa", android: "apk", macos: "zip" } as const;
+const primary = { ios: "ipa", android: "apk", macos: "dmg" } as const;
 const contentTypes = {
   apk: "application/vnd.android.package-archive",
   aab: "application/octet-stream",
   ipa: "application/octet-stream",
-  zip: "application/zip",
+  dmg: "application/x-apple-diskimage",
 };
 
 export const generateUploadUrls = mutation({

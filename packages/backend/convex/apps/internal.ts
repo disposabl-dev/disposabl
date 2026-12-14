@@ -1,7 +1,9 @@
+import { internalQuery } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v, type ObjectType } from "convex/values";
 import type { Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
+import { internalMutation, type QueryCtx } from "../_generated/server";
 import { getConnections, connectionKey } from "../connections/internal";
+import { latestDeployments } from "../deployments/internal";
 import { ensure } from "../lib/errors";
 import schema, { github } from "../schema";
 
@@ -9,6 +11,37 @@ export async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
 }
+
+export const getAppResult = v.union(
+  v.object({ app: schema.doc("apps"), deployments: v.array(schema.doc("deployments")) }),
+  v.null(),
+);
+
+export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
+  const app = await getOwnedApp(ctx, userId, appId);
+  if (!app) return null;
+  return { app, deployments: await latestDeployments(ctx, appId) };
+}
+
+export const get = internalQuery({
+  platforms: true,
+  description: "View your apps and downloads.",
+  args: { userId: v.id("users"), appId: v.id("apps") },
+  returns: getAppResult,
+  handler: (ctx, { userId, appId }) => getAppWithDeployments(ctx, userId, appId),
+});
+
+export const list = internalQuery({
+  platforms: true,
+  description: "See your list of apps.",
+  args: { userId: v.id("users") },
+  returns: v.array(schema.doc("apps")),
+  handler: (ctx, { userId }) =>
+    ctx.db
+      .query("apps")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .collect(),
+});
 
 const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
 
