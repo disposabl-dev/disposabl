@@ -58,6 +58,13 @@ Native builds and over-the-air updates use the same Convex deployment as the pro
 - `bun run dev` restarts One when you save the manifest. The config is read directly on startup.
 - `bun run build` exports the website to `apps/app/dist/static` for every platform selection.
 
+## Test app creation and releases offline
+
+After `bun install --frozen-lockfile`, run `bun run test:offline` from the
+repository root. The [backend test guide](packages/backend/README.md#offline-tests)
+covers the simulated providers, deployment and preview checks, and signed Android updates.
+No GitHub or Convex login, deployment key, or mobile device is needed.
+
 ## GitHub Actions
 
 The [pipeline](.github/workflows/pipeline.yml) builds the web app without secrets. Pull requests can deploy a web preview. Merges and direct pushes to `main` deploy the production backend and website when a production key is configured. Only after that deployment succeeds do the native builds selected in [disposabl.json](disposabl.json) run. Mobile OTA publishing also requires those builds to succeed.

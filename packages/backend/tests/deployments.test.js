@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { defineTestApp } from "convex-test";
 import { httpRouter, queryGeneric } from "convex/server";
@@ -26,6 +26,7 @@ const secret = crypto.randomUUID();
 const environment = {
   CONVEX_SITE_URL: "https://local.convex.site",
   GITHUB_WEBHOOK_SECRET: secret,
+  R2_BUCKET: "", // Do not inherit a developer's fallback bucket.
   B2_ENDPOINT: "https://s3.us-west-004.backblazeb2.com",
   B2_BUCKET: "test-bucket",
   B2_ACCESS_KEY_ID: "test-id",
@@ -150,9 +151,11 @@ test("signed PR events reuse one preview and do not expose preview history to ot
     appId,
     branchId: "refs/pull/42/merge",
     previewSlug: "feat-search-42",
+    status: "published",
   });
   const args = { previewId: preview._id };
   const result = await owner.query(api.previews.index.get, args);
+  expect(result.preview.status).toBe("published");
   expect(result.deployments).toHaveLength(1);
   expect(result.deployments[0]).toMatchObject({
     url: "https://preview.example.org",
@@ -167,13 +170,67 @@ test("signed PR events reuse one preview and do not expose preview history to ot
     type: "native",
     commitSha: "b".repeat(40),
   });
-  expect(await t.run(({ db }) => db.query("previews").unique())).toEqual(preview);
+  expect(next.preview).toEqual({ ...preview, status: "pending" });
+  expect(await t.run(({ db }) => db.query("previews").unique())).toEqual(next.preview);
   expect(await history()).toEqual([]);
   const stranger = t.withIdentity({ subject: await t.run(({ db }) => db.insert("users", {})) });
   for (const visitor of [stranger, t]) {
     expect(await visitor.query(api.previews.index.get, args)).toBeNull();
     expect(await visitor.query(api.apps.index.get, { appId })).toBeNull();
   }
+});
+
+test("preview publication follows the latest web deployment across late events and retries", async () => {
+  const { t, run, job, owner } = await setup();
+  const head_sha = "b".repeat(40);
+  const created_at = "2026-12-10T12:08:00Z";
+  const published = [{ name: "Published web at https://preview.example.org", conclusion: "success" }];
+  await run(pr);
+  await run({ ...pr, id: 790, head_sha, created_at });
+  const previewId = (await t.run(({ db }) => db.query("previews").unique()))._id;
+  const status = async () => {
+    const result = await owner.query(api.previews.index.get, { previewId });
+    expect(result.deployments[0].commitSha).toBe(head_sha);
+    expect(result.preview.status).toBe((await t.run(({ db }) => db.get("previews", previewId))).status);
+    return result.preview.status;
+  };
+  const head_branch = pr.head_branch;
+  await job(1, "web (PR 42)", "completed", { head_branch, steps: published });
+  expect(await status()).toBe("pending");
+  const current = { run_id: 790, head_branch, head_sha, created_at, completed_at: "2026-12-10T12:09:00Z" };
+  await job(2, "web (PR 42)", "completed", { ...current, steps: published });
+  expect(await status()).toBe("published");
+  const retry = { run_id: 790, head_branch, head_sha, created_at: "2026-12-10T12:10:00Z" };
+  await job(3, "web (PR 42)", "queued", retry);
+  await job(2, "web (PR 42)", "completed", { ...current, steps: published });
+  expect(await status()).toBe("pending");
+  await job(3, "web (PR 42)", "completed", {
+    ...retry,
+    completed_at: "2026-12-10T12:11:00Z",
+    conclusion: "failure",
+  });
+  expect(await status()).toBe("pending");
+  await t.run(({ db }) => db.patch("previews", previewId, { status: "archived" }));
+  await job(4, "web (PR 42)", "completed", {
+    ...current,
+    created_at: "2026-12-10T12:12:00Z",
+    completed_at: "2026-12-10T12:13:00Z",
+    steps: published,
+  });
+  expect(await status()).toBe("archived");
+});
+
+test("older previews report their published status without another webhook", async () => {
+  const { t, run, job, owner } = await setup();
+  await run(pr);
+  await job(1, "web (PR 42)", "completed", {
+    head_branch: pr.head_branch,
+    steps: [{ name: "Deploy web preview", conclusion: "success" }],
+  });
+  const previewId = (await t.run(({ db }) => db.query("previews").unique()))._id;
+  await t.run(({ db }) => db.patch("previews", previewId, { status: "pending" }));
+  const result = await owner.query(api.previews.index.get, { previewId });
+  expect(result.preview.status).toBe("published");
 });
 
 test("one commit can be on main and two PRs without mixing deployments", async () => {
@@ -422,6 +479,7 @@ test("upload authorization rejects unrelated identities, inactive builds and non
       { repository_id: "456" },
       { workflow_ref: "test/search/.github/workflows/pipeline.yml@refs/heads/dev" },
       { sha: "b".repeat(40) },
+      { run_id: "999" },
     ].map((overrides) => t.withIdentity({ ...claims, ...overrides })),
   ]) {
     await expect(client.mutation(prepare, args)).rejects.toThrow();
@@ -475,4 +533,74 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
   const rows = await history();
   expect(rows.find((d) => d.platform === "ios")).toMatchObject({ type: "ota", url: "main.ipa" });
   expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.zip" });
+});
+
+test("a superseded run finishing late cannot publish over the next PR commit", async () => {
+  const { t, run, job, owner } = await setup();
+  await run(pr);
+  const head_branch = pr.head_branch;
+  await job(1, "web (PR 42)", "in_progress", { head_branch });
+  const next = { ...pr, id: 790, created_at: "2026-12-10T12:05:00Z", head_sha: "b".repeat(40) };
+  await run(next);
+  await job(1, "web (PR 42)", "completed", {
+    head_branch,
+    steps: [{ name: "Published web at https://old.example.org", conclusion: "success" }],
+  });
+  await run(pr, "completed");
+  const preview = await t.run(({ db }) => db.query("previews").unique());
+  expect(preview.status).toBe("pending");
+  const result = await owner.query(api.previews.index.get, { previewId: preview._id });
+  expect(result.deployments).toMatchObject([{ commitSha: next.head_sha, status: "pending" }]);
+});
+
+test("a completed run delivered first uses its creation time to order distinct main commits", async () => {
+  const { run, job, history } = await setup();
+  const next = { ...main, id: 790, created_at: "2026-12-10T12:05:00Z", head_sha: "b".repeat(40) };
+  await run(next);
+  await run(main, "completed");
+  await job(2, "native-android", "completed");
+  expect((await history()).map((row) => row.commitSha)).toEqual(Array(4).fill(next.head_sha));
+});
+
+test("force-pushing a previous PR head reopens that commit and rejects stale jobs", async () => {
+  const { t, run, job, owner } = await setup();
+  await run(pr);
+  const previewId = (await t.run(({ db }) => db.query("previews").unique()))._id;
+  const latest = async () => (await owner.query(api.previews.index.get, { previewId })).deployments[0];
+  const head_branch = pr.head_branch;
+  const steps = [{ name: "Published web at https://preview.example.org", conclusion: "success" }];
+  await job(1, "web (PR 42)", "completed", { head_branch, steps });
+  const original = await latest();
+  const created_at = "2026-12-10T12:08:00Z";
+  await run({ ...pr, id: 790, head_sha: "b".repeat(40), created_at });
+  await run({ ...pr, id: 791, created_at });
+  expect(await latest()).toMatchObject({ _id: original._id, runId: 791, status: "pending" });
+  expect((await latest()).url).toBeUndefined();
+  const late = { head_branch, steps, created_at, completed_at: "2026-12-10T12:09:00Z" };
+  await job(1, "web (PR 42)", "completed", late);
+  await run({ ...pr, updated_at: late.completed_at }, "completed");
+  expect((await latest()).status).toBe("pending");
+  await job(2, "web (PR 42)", "completed", { ...late, run_id: 791 });
+  expect(await latest()).toMatchObject({ commitSha: pr.head_sha, status: "success", runId: 791 });
+  expect(await t.run(({ db }) => db.query("deployments").collect())).toHaveLength(2);
+});
+
+test("a job delivered before the run is retried without creating unverified previews", async () => {
+  jest.useFakeTimers();
+  try {
+    const { t, run, job, owner } = await setup();
+    await job(1, "web (PR 42)", "completed", {
+      head_branch: pr.head_branch,
+      steps: [{ name: "Published web at https://preview.example.org", conclusion: "success" }],
+    });
+    expect(await t.run(({ db }) => db.query("previews").first())).toBeNull();
+    await run(pr);
+    await t.finishAllScheduledFunctions(() => jest.runAllTimers());
+    const preview = await t.run(({ db }) => db.query("previews").unique());
+    expect(preview.status).toBe("published");
+    const result = await owner.query(api.previews.index.get, { previewId: preview._id });
+    expect(result.deployments).toMatchObject([{ status: "success", url: "https://preview.example.org" }]);
+  } finally {
+    jest.useRealTimers();
+  }
 });

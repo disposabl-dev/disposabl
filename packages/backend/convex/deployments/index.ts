@@ -13,6 +13,7 @@ const githubJob = z.object({
   ref: z.literal("refs/heads/main"),
   repository: z.string(),
   repository_id: id,
+  run_id: id,
   workflow_ref: z.string(),
   sha: z.string(),
 });
@@ -60,7 +61,9 @@ export const generateUploadUrls = mutation({
       )
       .unique();
     ensure(
-      build?.environment === "production" && build.status === "building",
+      build?.environment === "production" &&
+        build.status === "building" &&
+        (build.runId === undefined || String(build.runId) === job.run_id),
       "No active native job for this platform.",
     );
     ensure(!build.artifacts, "Upload URLs already issued for this build.");

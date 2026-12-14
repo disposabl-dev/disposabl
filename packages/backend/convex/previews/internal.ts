@@ -1,5 +1,5 @@
 import { v, type ObjectType } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
 import { latestDeployments } from "../deployments/internal";
@@ -12,10 +12,21 @@ export const getResult = v.union(
 );
 const args = { ...getArgs, userId: v.id("users") };
 
+export function previewStatus(preview: Doc<"previews">, web?: Doc<"deployments"> | null) {
+  if (!web || preview.status === "archived") return preview.status;
+  return web.status === "success" ? "published" : "pending";
+}
+
 export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectType<typeof args>) {
   const preview = await ctx.db.get("previews", previewId);
   if (!preview || !(await getOwnedApp(ctx, userId, preview.appId))) return null;
-  return { preview, deployments: await latestDeployments(ctx, preview.appId, previewId) };
+  const deployments = await latestDeployments(ctx, preview.appId, previewId);
+  // Existing previews may predate status tracking.
+  const status = previewStatus(
+    preview,
+    deployments.find((d) => d.platform === "web"),
+  );
+  return { preview: { ...preview, status }, deployments };
 }
 
 export const get = internalQuery({

@@ -1,11 +1,14 @@
 {
   "name": "backend",
+  "type": "module",
   "private": true,
   "version": "0.0.0",
   "scripts": {
+    "test:offline": "bun test ./tests && bun run test:e2e",
+    "test:e2e": "E2E_TELEMETRY_DISABLED=1 CONVEX_SITE_URL=https://some.convex.site e2e run",
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
     "logs": "convex logs",
-    "typecheck": "tsc -p convex",
+    "typecheck": "tsc -p convex && tsc -p tests",
     "lint": "bun run generate:platforms && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
     "generate:platforms": "bun ../disposabl-kit/scripts/platforms.ts",
     "deploy": "bun run generate:platforms && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""
@@ -27,9 +30,12 @@
     "zod": "^4"
   },
   "devDependencies": {
+    "@emulators/core": "0.15.0",
+    "@emulators/github": "0.15.0",
     "@types/node": "^26.6.11",
     "@typescript/native": "npm:typescript@^7.0.2",
     "convex-test": "^0.0.76",
+    "e2e": "0.26.1",
     "eslint": "^10.16.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2"
   }

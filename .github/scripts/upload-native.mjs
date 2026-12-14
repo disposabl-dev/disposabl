@@ -1,14 +1,18 @@
 import { ConvexHttpClient } from "convex/browser";
-import { api } from "../convex/_generated/api.js";
+import { anyApi as disposabl } from "convex/server";
 
-const { ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN, DISPOSABL_CLOUD_URL, PLATFORM } =
-  process.env;
+// Native builds belong to Disposabl, even when the app has its own Convex project.
+const [platform, cloudUrl = "https://patient-giraffe-483.convex.cloud"] = process.argv.slice(2);
+if (!["ios", "macos", "android"].includes(platform)) {
+  throw new Error("Expected a native platform (ios, macos or android).");
+}
 
-if (!ACTIONS_ID_TOKEN_REQUEST_URL || !ACTIONS_ID_TOKEN_REQUEST_TOKEN || !DISPOSABL_CLOUD_URL) {
-  throw new Error("GitHub OIDC and the Disposabl backend URL are required.");
+const { ACTIONS_ID_TOKEN_REQUEST_URL, ACTIONS_ID_TOKEN_REQUEST_TOKEN } = process.env;
+if (!ACTIONS_ID_TOKEN_REQUEST_URL || !ACTIONS_ID_TOKEN_REQUEST_TOKEN) {
+  throw new Error("GitHub OIDC requires id-token: write on the native job.");
 }
 const request = new URL(ACTIONS_ID_TOKEN_REQUEST_URL);
-request.searchParams.set("audience", DISPOSABL_CLOUD_URL);
+request.searchParams.set("audience", cloudUrl);
 const identity = await fetch(request, {
   headers: { Authorization: `Bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}` },
   redirect: "error",
@@ -17,12 +21,11 @@ if (!identity.ok) throw new Error(`GitHub OIDC failed (${identity.status}).`);
 const { value } = await identity.json();
 if (!value) throw new Error("GitHub did not issue an identity token.");
 
-const client = new ConvexHttpClient(DISPOSABL_CLOUD_URL);
-client.setAuth(value);
-const artifact = (extension) => Bun.file(`../../apps/app/artifacts/app.${extension}`);
-const uploads = await client.mutation(api.deployments.index.generateUploadUrls, {
-  platform: PLATFORM,
-  includeBundle: PLATFORM === "android" && (await artifact("aab").exists()),
+const client = new ConvexHttpClient(cloudUrl, { auth: value });
+const artifact = (extension) => Bun.file(`apps/app/artifacts/app.${extension}`);
+const uploads = await client.mutation(disposabl.deployments.index.generateUploadUrls, {
+  platform,
+  includeBundle: platform === "android" && (await artifact("aab").exists()),
 });
 
 for (const { extension, contentType, disposition, url } of uploads) {
