@@ -1,3 +1,4 @@
+import agent from "@convex-dev/agent/convex.config.js";
 import auth from "@convex-dev/auth/convex.config.js";
 import password from "@convex-dev/auth/components/password/convex.config.js";
 import username from "@convex-dev/auth/components/username/convex.config.js";
@@ -26,6 +27,7 @@ const app = defineApp({
   },
 });
 installAuth(app, { auth, password, username, google, apple });
+app.use(agent);
 app.use(mcp);
 app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });

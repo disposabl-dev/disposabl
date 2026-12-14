@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as agent_internal from "../agent/internal.js";
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
@@ -38,6 +39,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "agent/internal": typeof agent_internal;
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
@@ -94,6 +96,7 @@ export declare const components: {
   authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
   authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
+  agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;
   macosHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"macosHosting">;

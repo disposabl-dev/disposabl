@@ -11,6 +11,7 @@
     "deploy": "bun run generate:platforms && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""
   },
   "dependencies": {
+    "@convex-dev/agent": "0.7.12",
     "@convex-dev/auth": "2.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/static-hosting": "0.2.2",
