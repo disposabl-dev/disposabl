@@ -30,7 +30,7 @@ export const github = v.object({
 export const convex = v.object({
   teamId: v.number(),
   // Only team metadata provides the display name. The token's name is its own label.
-  teamName: v.optional(v.string()),
+  teamName: v.string(),
   sealedAccessToken: v.string(),
 });
 export const apple = v.object({
@@ -80,23 +80,12 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.array(v.union(v.literal("authentication"), v.literal("billing"))),
 
-    // Keep the original targets even if the user connects different accounts later.
+    // Keep the original GitHub owner and Convex team if the user reconnects.
     githubOwner: v.string(),
-    githubInstallationId: v.string(),
     convexTeamId: v.number(),
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.optional(v.number()),
-    provisioning: v.object({
-      status: v.union(
-        v.literal("pending"),
-        v.literal("running"),
-        v.literal("ready"),
-        v.literal("failed"),
-      ),
-      updatedAt: v.number(),
-      error: v.optional(v.string()),
-    }),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
