@@ -6,6 +6,7 @@ import {
   loginPassword,
   logout,
   resolveApiKey,
+  resolveCloudOrigin,
   resolveOrigin,
   rotateCliApiKey,
   sessionToken,
@@ -434,8 +435,14 @@ function parseSimpleFlags(tokens, allowed) {
 export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = process.env }) {
   const { origin: flagOrigin, help, version, rest } = extractGlobalFlags(argv);
   const tree = buildTree(manifest.operations || []);
-  const authOpts = { scheme: manifest.scheme, bin: manifest.bin, name: manifest.name, env };
   const getOrigin = () => resolveOrigin({ flagOrigin, manifest, pkg, pkgDir, env });
+  const getAuthOpts = (origin) => ({
+    scheme: manifest.scheme,
+    bin: manifest.bin,
+    name: manifest.name,
+    env,
+    cloudOrigin: resolveCloudOrigin({ origin, manifest, pkg, pkgDir, env }),
+  });
 
   if (version) {
     console.log(pkg.version);
@@ -467,6 +474,7 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
       "--no-browser": "boolean",
     });
     const origin = getOrigin();
+    const authOpts = getAuthOpts(origin);
     if (opts["--username"]) {
       output(await loginPassword(origin, opts["--username"], authOpts));
     } else {
@@ -481,7 +489,8 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
       return;
     }
     if (tail.length) throw new Error(`Unexpected argument "${tail[0]}".`);
-    output(await logout(getOrigin(), authOpts));
+    const origin = getOrigin();
+    output(await logout(origin, getAuthOpts(origin)));
     return;
   }
 
@@ -492,12 +501,13 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
     }
     if (tail.length) throw new Error(`Unexpected argument "${tail[0]}".`);
     const origin = getOrigin();
+    const authOpts = getAuthOpts(origin);
     const usersMe = (manifest.operations || []).find((op) => op.path === "users/me");
     if (usersMe) {
       output(await callOperation(origin, usersMe, {}, authOpts));
     } else {
       const token = await sessionToken(origin, authOpts);
-      output(await convexRpc(origin, "query", "auth:account", {}, token));
+      output(await convexRpc(origin, "query", "auth:account", {}, token, authOpts.cloudOrigin));
     }
     return;
   }
@@ -518,6 +528,7 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
     }
     const [sub, ...subArgs] = tail;
     const origin = getOrigin();
+    const authOpts = getAuthOpts(origin);
     if (sub === "create") {
       const opts = parseSimpleFlags(subArgs, { "--name": "string", "--scopes": "string" });
       if (!opts["--name"]) throw new Error("Missing required option --name.");
@@ -595,5 +606,5 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
 
   const args = await parseOperationArgs(node.op, remaining);
   const origin = getOrigin();
-  output(await callOperation(origin, node.op, args, authOpts));
+  output(await callOperation(origin, node.op, args, getAuthOpts(origin)));
 }

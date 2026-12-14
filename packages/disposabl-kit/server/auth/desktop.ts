@@ -64,7 +64,8 @@ export function desktopAuth(expire: Expire, enabled = authenticationEnabled) {
       const userId = await requireUserId(ctx);
       const row = await ctx.db.get("desktopRequests", id);
       if (!enabled || !row || row.approval || row.expiresAt <= Date.now()) return "expired" as const;
-      if (sealed.byteLength !== 256 || code.length !== 8 || (await hash(code)) !== row.codeHash) {
+      const normalized = code.replace(/[\s-]/g, "").toUpperCase();
+      if (sealed.byteLength !== 256 || normalized.length !== 8 || (await hash(normalized)) !== row.codeHash) {
         if (row.attempts >= 4) {
           await ctx.db.delete("desktopRequests", id);
           return "expired" as const;

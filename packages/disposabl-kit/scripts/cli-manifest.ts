@@ -15,7 +15,7 @@ type CliPackage = {
   name?: string;
   private?: boolean;
   bin?: string | Record<string, string>;
-  disposabl?: { origin?: string };
+  disposabl?: { origin?: string; cloudOrigin?: string };
 };
 
 type Operation = {
@@ -143,6 +143,7 @@ const manifest = {
   bin,
   scheme: project.scheme || bin,
   ...(pkg.disposabl?.origin ? { defaultOrigin: pkg.disposabl.origin } : {}),
+  ...(pkg.disposabl?.cloudOrigin ? { defaultCloudOrigin: pkg.disposabl.cloudOrigin } : {}),
   operations,
 };
 

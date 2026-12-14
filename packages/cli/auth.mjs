@@ -49,7 +49,7 @@ export function cloudToSiteOrigin(rawUrl) {
   return normalizeOrigin(url.origin);
 }
 
-export function siteToCloudOrigin(origin) {
+export function siteToCloudOrigin(origin, cloudOrigin) {
   const url = new URL(origin);
   if (url.hostname.endsWith(".convex.site")) {
     url.hostname = url.hostname.replace(/\.site$/, ".cloud");
@@ -59,7 +59,40 @@ export function siteToCloudOrigin(origin) {
     if (url.port === "3211") url.port = "3210";
     return url.origin;
   }
+  if (cloudOrigin) return normalizeOrigin(cloudOrigin);
   throw new Error("Use an API key for custom domains.");
+}
+
+export function resolveCloudOrigin({ origin, manifest, pkg, pkgDir, env = process.env }) {
+  const prefix = envPrefix(manifest.bin);
+  const direct = env[`${prefix}_CLOUD_ORIGIN`] || env.DISPOSABL_CLOUD_ORIGIN;
+  if (direct) return normalizeOrigin(direct);
+
+  const url = new URL(origin);
+  if (url.hostname.endsWith(".convex.site") || LOCAL_HOSTS.has(url.hostname)) {
+    return siteToCloudOrigin(origin);
+  }
+
+  const configuredOrigin = pkg.disposabl?.origin || manifest.defaultOrigin;
+  const configuredCloud = pkg.disposabl?.cloudOrigin || manifest.defaultCloudOrigin;
+  if (configuredOrigin && configuredCloud && normalizeOrigin(configuredOrigin) === origin) {
+    return normalizeOrigin(configuredCloud);
+  }
+
+  if (isWorkspaceCheckout(pkgDir)) {
+    const workspaceRoot = join(pkgDir, "../..");
+    const rootEnv = readEnvFile(join(workspaceRoot, ".env.local"));
+    const backendEnv = readEnvFile(join(workspaceRoot, "packages/backend/.env.local"));
+    const cloudCandidate =
+      env.VITE_CONVEX_URL ||
+      env.CONVEX_URL ||
+      rootEnv.VITE_CONVEX_URL ||
+      rootEnv.CONVEX_URL ||
+      backendEnv.CONVEX_URL;
+    if (cloudCandidate) return normalizeOrigin(cloudCandidate);
+  }
+
+  return undefined;
 }
 
 function readEnvFile(file) {
@@ -144,8 +177,8 @@ export function loadSession(origin, { scheme, bin = "disposabl", env = process.e
   }
 }
 
-export async function convexRpc(origin, type, path, args, accessToken) {
-  const cloudOrigin = siteToCloudOrigin(origin);
+export async function convexRpc(origin, type, path, args, accessToken, cloudOriginOverride) {
+  const cloudOrigin = siteToCloudOrigin(origin, cloudOriginOverride);
   const url = new URL(`/api/${type}`, cloudOrigin);
   const response = await fetch(url, {
     method: "POST",
@@ -240,7 +273,7 @@ function decodeConvexBytes(value) {
   throw new Error("Unexpected binary payload from server.");
 }
 
-async function mintCliKey(origin, accessToken, bin) {
+async function mintCliKey(origin, accessToken, bin, cloudOrigin) {
   const host = hostname().slice(0, 40) || "local";
   const created = await convexRpc(
     origin,
@@ -248,29 +281,41 @@ async function mintCliKey(origin, accessToken, bin) {
     "platformKeys:createApiKey",
     { name: `${bin} CLI (${host})` },
     accessToken,
+    cloudOrigin,
   );
   return { keyId: created.id, apiKey: created.apiKey };
 }
 
-export async function loginPassword(origin, username, { scheme, bin = "disposabl", name = "Disposabl", env = process.env }) {
+export async function loginPassword(
+  origin,
+  username,
+  { scheme, bin = "disposabl", name = "Disposabl", env = process.env, cloudOrigin },
+) {
   const password = await readHiddenPassword(`${name} password`);
   if (!password) throw new Error("Enter a password or supply it on stdin.");
-  const result = await convexRpc(origin, "mutation", "auth:signInWithUsernamePassword", {
-    username,
-    password,
-  });
+  const result = await convexRpc(
+    origin,
+    "mutation",
+    "auth:signInWithUsernamePassword",
+    {
+      username,
+      password,
+    },
+    undefined,
+    cloudOrigin,
+  );
   if (result.status !== "complete") {
     throw new Error(`Login failed (${result.userError?.error || "invalid credentials"}).`);
   }
   const tokens = result.tokens;
-  const key = await mintCliKey(origin, tokens.accessToken, bin);
+  const key = await mintCliKey(origin, tokens.accessToken, bin, cloudOrigin);
   saveSession(origin, { ...tokens, ...key }, scheme, env);
   return { origin, userId: tokens.userId };
 }
 
 export async function loginBrowser(
   origin,
-  { scheme, bin = "disposabl", openBrowser = true, pollIntervalMs = 1500, env = process.env },
+  { scheme, bin = "disposabl", openBrowser = true, pollIntervalMs = 1500, env = process.env, cloudOrigin },
 ) {
   const { publicKey, privateKey } = await globalThis.crypto.subtle.generateKey(
     { ...RSA_PARAMS, modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]) },
@@ -278,12 +323,20 @@ export async function loginBrowser(
     ["encrypt", "decrypt"],
   );
   const spki = await globalThis.crypto.subtle.exportKey("spki", publicKey);
-  const device = await convexRpc(origin, "mutation", "auth:startDesktop", {
-    publicKey: { $bytes: Buffer.from(spki).toString("base64") },
-  });
+  const device = await convexRpc(
+    origin,
+    "mutation",
+    "auth:startDesktop",
+    {
+      publicKey: { $bytes: Buffer.from(spki).toString("base64") },
+    },
+    undefined,
+    cloudOrigin,
+  );
 
   const url = new URL("/device", origin);
   url.searchParams.set("request", device.id);
+  url.searchParams.set("client", "cli");
   const formattedCode = `${device.code.slice(0, 4)}-${device.code.slice(4)}`;
   process.stderr.write(`Open this URL to sign in:\n  ${url.href}\nCode: ${formattedCode}\n`);
   if (openBrowser) openUrlInBrowser(url.href);
@@ -297,24 +350,45 @@ export async function loginBrowser(
 
   try {
     while (!cancelled && Date.now() < device.expiresAt) {
-      const status = await convexRpc(origin, "query", "auth:desktopStatus", { request: device.id });
+      const status = await convexRpc(
+        origin,
+        "query",
+        "auth:desktopStatus",
+        { request: device.id },
+        undefined,
+        cloudOrigin,
+      );
       if (!status) throw new Error("Sign-in request expired. Try again.");
       if (status.approved) break;
       await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
     }
     if (cancelled) {
-      await convexRpc(origin, "mutation", "auth:takeDesktop", {
-        id: device.id,
-        proof: device.proof,
-        cancel: true,
-      }).catch(() => {});
+      await convexRpc(
+        origin,
+        "mutation",
+        "auth:takeDesktop",
+        {
+          id: device.id,
+          proof: device.proof,
+          cancel: true,
+        },
+        undefined,
+        cloudOrigin,
+      ).catch(() => {});
       throw new Error("Login cancelled.");
     }
-    const approval = await convexRpc(origin, "mutation", "auth:takeDesktop", {
-      id: device.id,
-      proof: device.proof,
-      cancel: false,
-    });
+    const approval = await convexRpc(
+      origin,
+      "mutation",
+      "auth:takeDesktop",
+      {
+        id: device.id,
+        proof: device.proof,
+        cancel: false,
+      },
+      undefined,
+      cloudOrigin,
+    );
     if (!approval) throw new Error("Sign-in request expired. Try again.");
 
     const decrypted = await globalThis.crypto.subtle.decrypt(
@@ -323,11 +397,18 @@ export async function loginBrowser(
       decodeConvexBytes(approval.sealed),
     );
     const refreshToken = new TextDecoder().decode(decrypted);
-    const rotated = await convexRpc(origin, "mutation", "auth:refreshSession", { refreshToken });
+    const rotated = await convexRpc(
+      origin,
+      "mutation",
+      "auth:refreshSession",
+      { refreshToken },
+      undefined,
+      cloudOrigin,
+    );
     if (rotated.kind !== "rotated") throw new Error("Failed to establish session. Try again.");
 
     const tokens = { ...rotated.tokens, userId: approval.userId };
-    const key = await mintCliKey(origin, tokens.accessToken, bin);
+    const key = await mintCliKey(origin, tokens.accessToken, bin, cloudOrigin);
     saveSession(origin, { ...tokens, ...key }, scheme, env);
     return { origin, userId: approval.userId };
   } finally {
@@ -342,7 +423,14 @@ export async function sessionToken(origin, options) {
   const payload = JSON.parse(Buffer.from(accessToken.split(".")[1], "base64url").toString("utf8"));
   if (payload.exp * 1000 > Date.now() + 5_000) return accessToken;
 
-  const result = await convexRpc(origin, "mutation", "auth:refreshSession", { refreshToken });
+  const result = await convexRpc(
+    origin,
+    "mutation",
+    "auth:refreshSession",
+    { refreshToken },
+    undefined,
+    options.cloudOrigin,
+  );
   if (result.kind !== "rotated") {
     throw new Error(`Session expired. Run \`${options.bin || "disposabl"} login\`.`);
   }
@@ -359,7 +447,7 @@ export async function resolveApiKey(origin, options) {
   if (session.apiKey) return { apiKey: session.apiKey, managed: true };
 
   const token = await sessionToken(origin, options);
-  const key = await mintCliKey(origin, token, options.bin || "disposabl");
+  const key = await mintCliKey(origin, token, options.bin || "disposabl", options.cloudOrigin);
   saveSession(origin, { ...session, ...key }, options.scheme, options.env);
   return { apiKey: key.apiKey, managed: true };
 }
@@ -367,11 +455,16 @@ export async function resolveApiKey(origin, options) {
 export async function rotateCliApiKey(origin, options) {
   const session = loadSession(origin, options);
   const token = await sessionToken(origin, options);
-  const key = await mintCliKey(origin, token, options.bin || "disposabl");
+  const key = await mintCliKey(origin, token, options.bin || "disposabl", options.cloudOrigin);
   if (session.keyId) {
-    await convexRpc(origin, "mutation", "platformKeys:revokeConnection", { id: session.keyId }, token).catch(
-      () => {},
-    );
+    await convexRpc(
+      origin,
+      "mutation",
+      "platformKeys:revokeConnection",
+      { id: session.keyId },
+      token,
+      options.cloudOrigin,
+    ).catch(() => {});
   }
   saveSession(origin, { ...session, ...key }, options.scheme, options.env);
   return key.apiKey;
@@ -379,7 +472,7 @@ export async function rotateCliApiKey(origin, options) {
 
 export async function keysRpc(origin, type, method, args, options) {
   const token = await sessionToken(origin, options);
-  return convexRpc(origin, type, `platformKeys:${method}`, args, token);
+  return convexRpc(origin, type, `platformKeys:${method}`, args, token, options.cloudOrigin);
 }
 
 export async function logout(origin, options) {
@@ -387,13 +480,27 @@ export async function logout(origin, options) {
   if (session.keyId) {
     try {
       const token = await sessionToken(origin, options);
-      await convexRpc(origin, "mutation", "platformKeys:revokeConnection", { id: session.keyId }, token);
+      await convexRpc(
+        origin,
+        "mutation",
+        "platformKeys:revokeConnection",
+        { id: session.keyId },
+        token,
+        options.cloudOrigin,
+      );
     } catch {
       // Best-effort revocation; still sign out the session below.
     }
   }
   if (session.refreshToken) {
-    await convexRpc(origin, "mutation", "auth:signOut", { refreshToken: session.refreshToken });
+    await convexRpc(
+      origin,
+      "mutation",
+      "auth:signOut",
+      { refreshToken: session.refreshToken },
+      undefined,
+      options.cloudOrigin,
+    );
   }
   rmSync(sessionFile(origin, options.scheme, options.env), { force: true });
   return { origin, signedOut: true };

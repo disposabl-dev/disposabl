@@ -10,15 +10,19 @@ import { useSignInWithApple } from '@convex-dev/auth/methods/apple/react'
 import { useSignInWithGoogle } from '@convex-dev/auth/methods/google/react'
 import { useOauth } from '@convex-dev/auth/methods/oauth/react'
 import { ConvexProvider, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { Field, Form, Input } from 'one/ui'
+import { Field, Form } from 'one/ui'
 import { Link, usePathname, useRouter, useSearchParams } from 'one'
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
+  type ClipboardEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from 'react'
 import { authenticationEnabled } from '../../features'
@@ -122,24 +126,174 @@ function WebSignIn({
   )
 }
 
+const CODE_LENGTH = 8
+const cleanDeviceCode = (raw: string) =>
+  raw
+    .replace(/[^a-fA-F0-9]/g, '')
+    .toUpperCase()
+    .slice(0, CODE_LENGTH)
+
+function DeviceCodeInput({
+  value,
+  onChange,
+  disabled,
+  label,
+}: {
+  value: string[]
+  onChange: (next: string[]) => void
+  disabled: boolean
+  label: string
+}) {
+  const refs = useRef<Array<HTMLInputElement | null>>([])
+
+  useEffect(() => {
+    refs.current[0]?.focus()
+  }, [])
+
+  const focusBox = (index: number) => {
+    const clamped = Math.max(0, Math.min(CODE_LENGTH - 1, index))
+    const input = refs.current[clamped]
+    if (input) {
+      input.focus()
+      input.select()
+    }
+  }
+
+  const applyChars = (startIndex: number, raw: string) => {
+    const cleaned = cleanDeviceCode(raw)
+    if (!cleaned) return
+    const next = [...value]
+    const start = cleaned.length >= CODE_LENGTH ? 0 : startIndex
+    for (let i = 0; i < cleaned.length && start + i < CODE_LENGTH; i++) {
+      next[start + i] = cleaned[i]
+    }
+    onChange(next)
+    const nextEmpty = next.findIndex((c, idx) => idx >= start + cleaned.length && !c)
+    focusBox(nextEmpty !== -1 ? nextEmpty : Math.min(CODE_LENGTH - 1, start + cleaned.length))
+  }
+
+  const handleKeyDown = (index: number, e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Backspace') {
+      e.preventDefault()
+      const next = [...value]
+      if (next[index]) {
+        next[index] = ''
+        onChange(next)
+      } else if (index > 0) {
+        next[index - 1] = ''
+        onChange(next)
+        focusBox(index - 1)
+      }
+      return
+    }
+    if (e.key === 'Delete') {
+      e.preventDefault()
+      const next = [...value]
+      next[index] = ''
+      onChange(next)
+      return
+    }
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      focusBox(index - 1)
+      return
+    }
+    if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      focusBox(index + 1)
+      return
+    }
+    if (e.key === 'Home') {
+      e.preventDefault()
+      focusBox(0)
+      return
+    }
+    if (e.key === 'End') {
+      e.preventDefault()
+      focusBox(CODE_LENGTH - 1)
+    }
+  }
+
+  const handlePaste = (index: number, e: ClipboardEvent<HTMLInputElement>) => {
+    e.preventDefault()
+    applyChars(index, e.clipboardData.getData('text'))
+  }
+
+  const handleCopy = (e: ClipboardEvent<HTMLInputElement>) => {
+    const joined = value.join('')
+    if (!joined) return
+    e.preventDefault()
+    const formatted =
+      joined.length > 4 ? `${joined.slice(0, 4)}-${joined.slice(4)}` : joined
+    e.clipboardData.setData('text/plain', formatted)
+  }
+
+  return (
+    <div className="auth-code-boxes" role="group" aria-label={label}>
+      {value.map((char, index) => (
+        <Fragment key={index}>
+          {index === 4 && (
+            <span className="auth-code-dash" aria-hidden="true">
+              -
+            </span>
+          )}
+          <input
+            ref={(el) => {
+              refs.current[index] = el
+            }}
+            type="text"
+            inputMode="text"
+            className="auth-code-box"
+            aria-label={`${label} character ${index + 1} of ${CODE_LENGTH}`}
+            value={char}
+            disabled={disabled}
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            onFocus={(e) => e.currentTarget.select()}
+            onChange={(e) => {
+              const raw = e.currentTarget.value
+              if (!raw) {
+                const next = [...value]
+                next[index] = ''
+                onChange(next)
+                return
+              }
+              applyChars(index, raw)
+            }}
+            onKeyDown={(e) => handleKeyDown(index, e)}
+            onPaste={(e) => handlePaste(index, e)}
+            onCopy={handleCopy}
+          />
+        </Fragment>
+      ))}
+    </div>
+  )
+}
+
 function DesktopApproval({
   api,
   request,
   token,
+  isCli,
 }: {
   api: AuthApi
   request: string
   token: () => string | null
+  isCli: boolean
 }) {
   const status = useQuery(api.desktopStatus, { request })
   const { isAuthenticated, isLoading } = useConvexAuth()
   const account = useQuery(api.account, isAuthenticated ? {} : 'skip')
   const approve = useMutation(api.approveDesktop)
   const { signOut } = useAuthActions()
-  const [code, setCode] = useState('')
+  const [chars, setChars] = useState<string[]>(() => Array<string>(CODE_LENGTH).fill(''))
   const [error, setError] = useState<string>()
   const [pending, setPending] = useState(false)
+  const code = chars.join('')
   const ready = !!account && !pending && /^[A-F0-9]{8}$/.test(code)
+  const targetLabel = isCli ? 'CLI' : 'desktop'
+  const codeLabel = isCli ? 'Code shown in your terminal' : 'Code shown in the desktop app'
 
   useCancel(
     isAuthenticated && status && !status.approved
@@ -154,21 +308,40 @@ function DesktopApproval({
 
   if (status === undefined || isLoading) return <div role="status" aria-busy="true" />
   if (!status || status.approved)
-    return <p role="status">This request has ended. Start again from the desktop app.</p>
+    return (
+      <p role="status">
+        {isCli
+          ? 'This sign-in request has ended. Run login again in your terminal.'
+          : 'This request has ended. Start again from the desktop app.'}
+      </p>
+    )
   if (!isAuthenticated) {
     return (
       <div className="auth-body">
-        <p>Sign in for the desktop app. Only continue if you started this request.</p>
+        <p>
+          {isCli
+            ? 'Sign in to authorize the CLI. Only continue if you started this request.'
+            : 'Sign in for the desktop app. Only continue if you started this request.'}
+        </p>
         <WebSignIn api={api} initialMode="sign-in" />
       </div>
     )
   }
   return (
     <div className="auth-body">
-      <h2>Authorize desktop</h2>
+      <h2>Authorize {targetLabel}</h2>
       <p>
-        This will sign the requesting computer in as <strong>{account?.label}</strong>. Only approve
-        a computer you trust.
+        {isCli ? (
+          <>
+            This will sign the CLI in as <strong>{account?.label}</strong>. Only approve a terminal
+            you trust.
+          </>
+        ) : (
+          <>
+            This will sign the requesting computer in as <strong>{account?.label}</strong>. Only
+            approve a computer you trust.
+          </>
+        )}
       </p>
       <Form.Root
         onFormSubmit={async () => {
@@ -182,32 +355,37 @@ function DesktopApproval({
             const result = await approve({ id: status.id, code, sealed })
             if (result === 'approved') {
               // Destroy this tab's temporary client before it can refresh again.
-              window.location.replace('/device?complete=1')
+              window.location.replace(isCli ? '/device?complete=1&client=cli' : '/device?complete=1')
               return
             }
             setError(
-              result === 'incorrect' ? 'Check the code on your computer.' : 'This request expired.',
+              result === 'incorrect'
+                ? isCli
+                  ? 'Check the code in your terminal.'
+                  : 'Check the code on your computer.'
+                : 'This request expired.',
             )
           } catch {
-            setError('Couldn’t authorize this computer. Try again.')
+            setError(`Couldn’t authorize this ${isCli ? 'CLI session' : 'computer'}. Try again.`)
           }
           setPending(false)
         }}
       >
         <Field.Root className="auth-field" name="code">
-          <Field.Label>Code shown in the desktop app</Field.Label>
-          <Input
-            className="auth-input"
-            value={code}
-            onValueChange={(value) => setCode(value.replace(/\s/g, '').toUpperCase())}
-            autoComplete="off"
+          <Field.Label>{codeLabel}</Field.Label>
+          <DeviceCodeInput
+            value={chars}
+            onChange={(next) => {
+              setChars(next)
+              if (error) setError(undefined)
+            }}
             disabled={pending}
-            required
+            label={codeLabel}
           />
         </Field.Root>
         {error && <p role="alert">{error}</p>}
         <Form.Submit className="auth-primary" disabled={!ready}>
-          Authorize desktop
+          Authorize {targetLabel}
         </Form.Submit>
       </Form.Root>
     </div>
@@ -268,6 +446,7 @@ export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnT
   const params = usePageParams()
   const device = path === '/device'
   const request = params?.get('request')
+  const isCli = params?.get('client') === 'cli'
   const signup = signupPaths.includes(path)
   const initial = signup && !returnTo && params?.get('mode') !== 'sign-in' ? 'sign-up' : 'sign-in'
   const [mode, setMode] = useState<Mode>()
@@ -283,8 +462,12 @@ export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnT
       ) : device && !request ? (
         <p role="status">
           {params?.has('complete')
-            ? 'Desktop authorized. You can close this tab.'
-            : 'Start sign-in from the desktop app.'}
+            ? isCli
+              ? 'CLI authorized. You can close this tab.'
+              : 'Desktop authorized. You can close this tab.'
+            : isCli
+              ? 'Start sign-in from your terminal.'
+              : 'Start sign-in from the desktop app.'}
         </p>
       ) : !connection ? (
         <Credentials
@@ -294,7 +477,12 @@ export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnT
           unavailable="Sign-in is unavailable. Check the app configuration."
         />
       ) : device && request && connection.storage ? (
-        <DesktopApproval api={connection.api} request={request} token={connection.storage.token} />
+        <DesktopApproval
+          api={connection.api}
+          request={request}
+          token={connection.storage.token}
+          isCli={isCli}
+        />
       ) : (
         <ActivePanel key={initial} api={connection.api} mode={initial} returnTo={returnTo} />
       )}
