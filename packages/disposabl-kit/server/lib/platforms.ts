@@ -108,6 +108,19 @@ function apiHandler(server: McpServer, op: Operation) {
   });
 }
 
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function randomApiKey(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  let bin = "";
+  for (const byte of bytes) bin += String.fromCharCode(byte);
+  return `mcp_sk_${btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`;
+}
+
 export function createPlatforms(
   component: McpServer["component"],
   modules: Modules,
@@ -138,12 +151,48 @@ export function createPlatforms(
   });
   // Personal keys may also grant API-only operations. Never advertise those to OAuth clients.
   const keys = new McpServer(component, { ...options, tools: {}, scopes: keyScopes });
+  const allKeyScopes = Object.keys(keyScopes);
   // The plugin types only auth, but passes the full Convex context including runQuery.
   const auth = {
     getUserId: (ctx: Pick<ToolCtx, "auth">) => getAuthUserId(ctx as Parameters<typeof getAuthUserId>[0]),
   };
+  const createUserApiKey = async (
+    ctx: Pick<ToolCtx, "runMutation">,
+    args: { userId: string; name: string; scopes?: string[] },
+  ) => {
+    const name = args.name.trim().slice(0, 100) || "API key";
+    const granted = args.scopes ?? allKeyScopes;
+    if (granted.some((scope) => !Object.hasOwn(keyScopes, scope))) {
+      throw new ConvexError("Unknown scope");
+    }
+    const apiKey = randomApiKey();
+    const id = await ctx.runMutation(component.grants.createApiKey, {
+      userId: args.userId,
+      name,
+      scopes: granted,
+      resource: keys.resource,
+      hash: await sha256Hex(apiKey),
+    });
+    return { id, apiKey, origin: keys.siteUrl, url: keys.resource };
+  };
+  const revokeUserApiKeysByName = async (
+    ctx: Pick<ToolCtx, "runQuery" | "runMutation">,
+    args: { userId: string; name: string },
+  ) => {
+    const grants = await ctx.runQuery(component.grants.list, { userId: args.userId });
+    let revoked = 0;
+    for (const grant of grants) {
+      if (grant.kind !== "apiKey" || grant.name !== args.name) continue;
+      if (await ctx.runMutation(component.grants.revoke, { userId: args.userId, grantId: grant._id })) {
+        revoked++;
+      }
+    }
+    return revoked;
+  };
   return {
     api: { ...server.api(auth), createApiKey: keys.api(auth).createApiKey },
+    createUserApiKey,
+    revokeUserApiKeysByName,
     registerRoutes: (http: HttpRouter) => {
       server.registerRoutes(http);
       for (const op of all) {

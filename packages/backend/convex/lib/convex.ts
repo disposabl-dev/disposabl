@@ -31,11 +31,17 @@ async function teamIdFor(token: string) {
   return team.safeParse(data).data?.teamId;
 }
 
-export async function checkConvex(userId: Id<"users">, { teamId, sealedAccessToken }: Team) {
+export async function resolveConvexToken(userId: Id<"users">, { teamId, sealedAccessToken }: Team) {
   const token = await unsealSecret(userId, `convex:${teamId}`, sealedAccessToken);
   if (!token) return null;
   if ((await teamIdFor(token)) !== teamId) return null;
-  return (slug: string, feedbackKey?: string) => createConvexProject(token, teamId, slug, feedbackKey);
+  return token;
+}
+
+export async function checkConvex(userId: Id<"users">, connection: Team) {
+  const token = await resolveConvexToken(userId, connection);
+  if (!token) return null;
+  return (slug: string, feedbackKey?: string) => createConvexProject(token, connection.teamId, slug, feedbackKey);
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {

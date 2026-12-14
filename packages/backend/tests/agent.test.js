@@ -1,12 +1,30 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { dirname, join } from "node:path";
 import { defineTestApp } from "convex-test";
 import { actionGeneric, queryGeneric } from "convex/server";
 import * as agent from "../convex/agent/internal";
 import * as workflow from "../convex/agent/workflow";
+import * as connections from "../convex/connections/internal";
+import { sealSecret } from "../convex/lib/crypto";
 import schema from "../convex/schema";
 import * as files from "../../disposabl-kit/server/files/lib";
 import fileSchema from "../../disposabl-kit/server/files/schema";
+
+const TEST_SITE_URL = "https://some.convex.site";
+const testEnv = {
+  BOAT_API_KEY: "test-boat-key",
+  CONVEX_SITE_URL: TEST_SITE_URL,
+  GITHUB_CLIENT_ID: "Iv1.test",
+  GITHUB_CLIENT_SECRET: "test-gh-secret",
+  GITHUB_APP_PRIVATE_KEY: generateKeyPairSync("rsa", { modulusLength: 2048 })
+    .privateKey.export({ format: "der", type: "pkcs8" })
+    .toString("base64"),
+  CONNECTIONS_ENCRYPTION_KEY: Buffer.alloc(32, 1).toString("base64"),
+};
+const originalEnv = { ...process.env };
+process.env.CONVEX_SITE_URL ??= TEST_SITE_URL;
+const platformKeys = await import("../convex/platformKeys");
 
 // These components' test helpers use Vite's import.meta.glob. Load the same modules with Bun.
 async function component(pkg, name = pkg.split("/").at(-1), parent = import.meta.dir) {
@@ -22,28 +40,33 @@ async function component(pkg, name = pkg.split("/").at(-1), parent = import.meta
 }
 const agents = await component("@convex-dev/agent", "agent");
 const boats = await component("@boatdev/convex", "boat");
+const mcps = await component("@convex-dev/mcp", "mcp");
 const workflows = await component("@convex-dev/workflow", "workflow");
 const workpool = await component("@convex-dev/workpool", "workpool", workflows.directory);
 const batch = await component("@convex-dev/batch-worker", "batch-worker", workpool.directory);
 const { internal, createTest } = defineTestApp({ schema }).defineModules({
   "agent/internal": agent,
   "agent/workflow": workflow,
+  "connections/internal": connections,
+  platformKeys,
 });
 const { sendMessage, stopMessage, getMessages } = internal.agent.internal;
 const paginationOpts = { cursor: null, numItems: 2 };
 const streamArgs = { kind: "list" };
 const model = "meta/muse-ember-1.1:free";
 const originalFetch = globalThis.fetch;
-const originalBoatKey = process.env.BOAT_API_KEY;
+const sha256Hex = (value) => createHash("sha256").update(value).digest("hex");
 
 beforeEach(() => {
-  process.env.BOAT_API_KEY = "test-boat-key";
+  Object.assign(process.env, testEnv);
   jest.useFakeTimers();
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
-  if (originalBoatKey === undefined) delete process.env.BOAT_API_KEY;
-  else process.env.BOAT_API_KEY = originalBoatKey;
+  for (const key of Object.keys(testEnv)) {
+    if (originalEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = originalEnv[key];
+  }
   jest.useRealTimers();
 });
 
@@ -82,10 +105,11 @@ function bashCall(command = "echo ok") {
   );
 }
 
-async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
+async function setup(reply = () => stream({ content: "Hello" }), boatHandler, providerHandler) {
   const t = createTest({ transactionLimits: true });
   agents.register(t);
   const boatApi = boats.register(t);
+  const mcpApi = mcps.register(t);
   batch.register(t, "workflow/workpool/batchWorker");
   workpool.register(t, "workflow/workpool");
   const workflowApi = workflows.register(t);
@@ -113,10 +137,11 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
   const boatCalls = [];
   let sandboxState = "ready";
   globalThis.fetch = async (url, init) => {
-    const href = String(url);
+    const request = url instanceof Request ? url : new Request(url, init);
+    const href = request.url;
     if (href.startsWith("https://boat.dev/api/v1/")) {
       const path = href.slice("https://boat.dev/api/v1".length);
-      const method = init?.method ?? "GET";
+      const method = request.method;
       const body = init?.body ? JSON.parse(init.body) : undefined;
       boatCalls.push({ method, path, body });
       const custom = boatHandler?.({ method, path, body, count: boatCalls.length });
@@ -139,9 +164,18 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
       if (method === "DELETE") return Response.json({ ok: true });
       return Response.json({ sandbox: { id: "sb_1", name: "test", state: sandboxState } });
     }
+    if (
+      href.startsWith("https://api.github.com/") ||
+      href.startsWith("https://github.com/") ||
+      href.startsWith("https://api.convex.dev/")
+    ) {
+      const custom = await providerHandler?.(request);
+      if (custom) return custom;
+      throw new Error(`Unexpected provider call: ${request.method} ${href}`);
+    }
     if (href.includes("/api/storage/")) {
-      downloads.push({ url: href, range: init?.headers?.Range });
-      if (init?.headers?.Range === "bytes=0-0") {
+      downloads.push({ url: href, range: request.headers.get("Range") ?? undefined });
+      if (request.headers.get("Range") === "bytes=0-0") {
         const size = Number(new URL(href).searchParams.get("size") ?? 6);
         return new Response("s", {
           status: 206,
@@ -174,11 +208,11 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
     }
     throw new Error("Workflow did not finish");
   }
-  return { t, userId, boatApi, boatCalls, workflowApi, requests, downloads, upload, finish };
+  return { t, userId, boatApi, mcpApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
 test("a bash tool call and its streamed continuation run in separate durable steps with one sandbox per user", async () => {
-  const { t, userId, requests, boatApi, boatCalls, finish, workflowApi } = await setup((n) =>
+  const { t, userId, requests, boatApi, mcpApi, boatCalls, finish, workflowApi } = await setup((n) =>
     n === 1 ? bashCall("ls -la") : stream({ content: "Done" }),
   );
   const { threadId } = await t.mutation(sendMessage, { userId, message: "List files" });
@@ -194,11 +228,25 @@ test("a bash tool call and its streamed continuation run in separate durable ste
     stream: true,
   });
   expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
+  const createdKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
   expect(boatCalls).toEqual([
-    { method: "POST", path: "/sandboxes", body: { noEnv: true, ttlSeconds: 1800 } },
+    {
+      method: "POST",
+      path: "/sandboxes",
+      body: {
+        noEnv: true,
+        ttlSeconds: 1800,
+        env: {
+          DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
+          DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+        },
+      },
+    },
     { method: "POST", path: "/sandboxes/sb_1/commands", body: { command: "ls -la", timeoutSeconds: 60 } },
     { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
   ]);
+  expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(createdKey), now: Date.now() })).toBeNull();
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
   expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
     ownerId: userId,
     key: userId,
@@ -217,13 +265,28 @@ test("a bash tool call and its streamed continuation run in separate durable ste
   });
   expect(page.at(-1)).toMatchObject({ status: "success", text: "Done" });
 
-  // A follow-up turn resumes the same per-user sandbox and stops it again in finally.
+  // A follow-up turn resumes the same per-user sandbox with a fresh CLI key and revokes it on stop.
   await t.mutation(sendMessage, { userId, threadId, message: "Again" });
   await finish();
+  const resumedKey = boatCalls[3].body.env.DISPOSABL_API_KEY;
   expect(boatCalls.slice(3)).toEqual([
-    { method: "POST", path: "/sandboxes/sb_1/resume", body: { noEnv: true, ttlSeconds: 1800 } },
+    {
+      method: "POST",
+      path: "/sandboxes/sb_1/resume",
+      body: {
+        noEnv: true,
+        ttlSeconds: 1800,
+        env: {
+          DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
+          DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+        },
+      },
+    },
     { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
   ]);
+  expect(resumedKey).not.toBe(createdKey);
+  expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(resumedKey), now: Date.now() })).toBeNull();
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
 });
 
 test("optional threads, pagination and stopping only the newest queued reply", async () => {
@@ -461,7 +524,7 @@ test("a restarted action resumes from a saved tool result before the workflow jo
 });
 
 test("stopping between tool execution and continuation prevents the next workflow step and stops the sandbox", async () => {
-  const { t, userId, requests, boatApi, boatCalls, finish } = await setup((n) =>
+  const { t, userId, requests, boatApi, mcpApi, boatCalls, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Should not run" }),
   );
   const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
@@ -483,6 +546,7 @@ test("stopping between tool execution and continuation prevents the next workflo
   expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
     state: "archived",
   });
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
   const { page } = await t.query(getMessages, {
     threadId,
     userId,
@@ -575,4 +639,239 @@ test("500 MB attachment limit applies per message rather than across thread hist
     paginationOpts: { cursor: null, numItems: 10 },
   });
   expect(page.filter((m) => m.role === "assistant").every((m) => m.status === "success")).toBe(true);
+});
+
+test("sandbox create and resume inject personal GitHub, Convex, and Disposabl CLI auth and refresh expired GitHub tokens", async () => {
+  let validGithubToken = "ghu_initial_token";
+  const convexToken = "team:acme|secret_team_token";
+  const providerCalls = [];
+  const { t, userId, mcpApi, boatCalls, finish } = await setup(
+    (n) => (n === 1 ? bashCall("disposabl whoami") : stream({ content: "Authenticated" })),
+    undefined,
+    async (request) => {
+      const { host, pathname } = new URL(request.url);
+      providerCalls.push(`${request.method} ${host}${pathname}`);
+      if (host === "api.github.com" && pathname === "/user") {
+        if (request.headers.get("authorization") === `token ${validGithubToken}`) {
+          return Response.json({ id: 7, login: "octocat" });
+        }
+        return Response.json({ message: "Bad credentials" }, { status: 401 });
+      }
+      if (host === "github.com" && pathname === "/login/oauth/access_token") {
+        const body = new URLSearchParams(await request.text());
+        expect(body.get("grant_type")).toBe("refresh_token");
+        expect(body.get("refresh_token")).toBe("ghr_refresh_1");
+        validGithubToken = "ghu_refreshed_token";
+        return Response.json({
+          access_token: validGithubToken,
+          refresh_token: "ghr_refresh_2",
+        });
+      }
+      if (host === "api.convex.dev" && pathname === "/v1/token_details") {
+        expect(request.headers.get("authorization")).toBe(`Bearer ${convexToken}`);
+        return Response.json({ type: "teamToken", teamId: 99 });
+      }
+    },
+  );
+
+  const sealedUserToken = await sealSecret(userId, "github:7", validGithubToken);
+  const sealedRefreshToken = await sealSecret(userId, "github:7", "ghr_refresh_1");
+  const sealedAccessToken = await sealSecret(userId, "convex:99", convexToken);
+  await t.run(({ db }) =>
+    db.insert("connections", {
+      userId,
+      github: {
+        owner: "octocat",
+        installationId: "123",
+        member: { id: 7, login: "octocat" },
+        sealedUserToken,
+        sealedRefreshToken,
+      },
+      convex: { teamId: 99, teamSlug: "acme", sealedAccessToken },
+    }),
+  );
+
+  // Step 0 opens the sandbox and leaves it running after a tool call so we can verify the key is live mid-turn.
+  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check auth" });
+  const saved = await t.action(internal.agent.workflow.streamStep, {
+    threadId,
+    userId,
+    after: userMessageId,
+    promptMessageId: userMessageId,
+    order: 0,
+    index: 0,
+  });
+  expect(saved).not.toBe("done");
+  expect(saved).not.toBe("failed");
+
+  const createEnv = { ...boatCalls[0].body.env };
+  const createdApiKey = createEnv.DISPOSABL_API_KEY;
+  expect(createdApiKey).toMatch(/^mcp_sk_/);
+  expect(createEnv).toMatchObject({
+    DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+    GH_TOKEN: "ghu_initial_token",
+    GITHUB_TOKEN: "ghu_initial_token",
+    GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+    GIT_CONFIG_VALUE_1: expect.stringContaining("$GH_TOKEN"),
+    CONVEX_OVERRIDE_ACCESS_TOKEN: convexToken,
+    CONVEX_ACCESS_TOKEN: convexToken,
+  });
+
+  // The minted Disposabl CLI key is valid mid-turn for this user and grants CLI scopes.
+  const verified = await t.query(mcpApi.tokens.verify, {
+    hash: sha256Hex(createdApiKey),
+    now: Date.now(),
+  });
+  expect(verified).toMatchObject({
+    userId,
+    kind: "apiKey",
+    resource: `${TEST_SITE_URL}/mcp`,
+  });
+  expect(verified.scopes).toContain("users_me");
+  expect(verified.scopes).toContain("apps_list");
+  expect(verified.scopes).toContain("connections_list");
+
+  // Completing the turn stops the sandbox and revokes the managed CLI key.
+  await finish();
+  expect(
+    await t.query(mcpApi.tokens.verify, { hash: sha256Hex(createdApiKey), now: Date.now() }),
+  ).toBeNull();
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
+
+  // On the next turn, expire the initial GitHub token and verify resume receives the refreshed token and a new CLI key.
+  validGithubToken = "ghu_expired_now";
+  boatCalls.length = 0;
+  await t.mutation(sendMessage, { userId, threadId, message: "Push changes" });
+  await finish();
+
+  expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "POST /sandboxes/sb_1/resume",
+    "POST /sandboxes/sb_1/stop",
+  ]);
+  const resumedApiKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
+  expect(resumedApiKey).toMatch(/^mcp_sk_/);
+  expect(resumedApiKey).not.toBe(createdApiKey);
+  expect(boatCalls[0].body.env).toMatchObject({
+    DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+    GH_TOKEN: "ghu_refreshed_token",
+    GITHUB_TOKEN: "ghu_refreshed_token",
+    CONVEX_OVERRIDE_ACCESS_TOKEN: convexToken,
+    CONVEX_ACCESS_TOKEN: convexToken,
+  });
+  const updated = await t.query(internal.connections.internal.get, { userId });
+  expect(updated.github.sealedUserToken).not.toBe(sealedUserToken);
+  expect(updated.github.sealedRefreshToken).not.toBe(sealedRefreshToken);
+  expect(providerCalls).toContain("POST github.com/login/oauth/access_token");
+});
+
+test("sandbox create and resume mint an organization GitHub installation token when no personal token is stored", async () => {
+  const tokenRequestBodies = [];
+  let tokenCount = 0;
+  const { t, userId, boatCalls, finish } = await setup(
+    () => stream({ content: "Org ready" }),
+    undefined,
+    async (request) => {
+      const { host, pathname } = new URL(request.url);
+      if (host === "api.github.com" && pathname === "/app/installations/42") {
+        return Response.json({
+          id: 42,
+          app_slug: "disposabl-dev",
+          account: { type: "Organization", login: "acme-org" },
+        });
+      }
+      if (host === "api.github.com" && pathname === "/app/installations/42/access_tokens") {
+        tokenRequestBodies.push(await request.text());
+        return Response.json({ token: `ghs_org_token_${++tokenCount}` }, { status: 201 });
+      }
+      if (host === "api.github.com" && pathname === "/orgs/acme-org/memberships/alice") {
+        return Response.json({ state: "active", role: "admin", user: { id: 22, login: "alice" } });
+      }
+    },
+  );
+
+  await t.run(({ db }) =>
+    db.insert("connections", {
+      userId,
+      github: {
+        owner: "acme-org",
+        installationId: "42",
+        member: { id: 22, login: "alice" },
+      },
+    }),
+  );
+
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Clone org repo" });
+  await finish();
+  expect(boatCalls[0].body.env).toMatchObject({
+    GH_TOKEN: "ghs_org_token_1",
+    GITHUB_TOKEN: "ghs_org_token_1",
+    GIT_CONFIG_COUNT: "2",
+    DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
+    DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+  });
+  expect(boatCalls[0].body.env.CONVEX_OVERRIDE_ACCESS_TOKEN).toBeUndefined();
+  // Full installation permissions are requested (no restricted permissions payload).
+  expect(tokenRequestBodies[0]).toBe("");
+
+  boatCalls.length = 0;
+  await t.mutation(sendMessage, { userId, threadId, message: "Resume org repo" });
+  await finish();
+  expect(boatCalls[0]).toMatchObject({
+    method: "POST",
+    path: "/sandboxes/sb_1/resume",
+    body: {
+      noEnv: true,
+      ttlSeconds: 1800,
+      env: expect.objectContaining({
+        GH_TOKEN: "ghs_org_token_2",
+        GITHUB_TOKEN: "ghs_org_token_2",
+      }),
+    },
+  });
+});
+
+test("revoked GitHub and Convex connections degrade gracefully while keeping Disposabl CLI auto-login", async () => {
+  const { t, userId, mcpApi, boatCalls, finish } = await setup(
+    () => stream({ content: "Still works" }),
+    undefined,
+    async (request) => {
+      const { host, pathname } = new URL(request.url);
+      if (host === "api.github.com" && pathname === "/user") {
+        return Response.json({ message: "Bad credentials" }, { status: 401 });
+      }
+      if (host === "api.convex.dev" && pathname === "/v1/token_details") {
+        return Response.json({ error: "Unauthorized" }, { status: 401 });
+      }
+    },
+  );
+
+  await t.run(async ({ db }) =>
+    db.insert("connections", {
+      userId,
+      github: {
+        owner: "octocat",
+        installationId: "123",
+        member: { id: 7, login: "octocat" },
+        sealedUserToken: await sealSecret(userId, "github:7", "ghu_revoked"),
+      },
+      convex: {
+        teamId: 99,
+        teamSlug: "acme",
+        sealedAccessToken: await sealSecret(userId, "convex:99", "team:acme|revoked"),
+      },
+    }),
+  );
+
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Hello" });
+  await finish();
+  expect(boatCalls[0].body.env).toEqual({
+    DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
+    DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+  });
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
+  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Still works" });
 });

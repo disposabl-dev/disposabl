@@ -6,8 +6,11 @@ import { APICallError, stepCountIs, type ModelMessage } from "ai";
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
+import { resolveConvexToken } from "../lib/convex";
 import { ensure } from "../lib/errors";
+import { resolveGithubToken } from "../lib/github";
 import { checkBudget, stopped } from "./internal";
 
 const { agent: agentComp, boat: boatComp, files, workflow } = components;
@@ -15,7 +18,9 @@ const boat = new Boat(boatComp);
 const turn = { userId: v.id("users"), threadId: v.string(), promptMessageId: v.string(), order: v.number() };
 const maxSteps = 8;
 const fail = "Generation failed";
-const options = { noEnv: true, ttlSeconds: 1800 };
+const baseOptions = { noEnv: true, ttlSeconds: 1800 } as const;
+const gitHubCredentialHelper =
+  '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const ready = new Set(["ready", "idle", "running"]);
 const broken = new Set(["error", "cancelled", "deleted"]);
 const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: userId });
@@ -26,7 +31,7 @@ const agent = new Agent(agentComp, {
   name: "Disposabl",
   languageModel: convexGateway("meta/muse-ember-1.1:free"),
   instructions:
-    "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). Report what you verified.",
+    "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), and the Disposabl CLI (disposabl) are already authenticated via environment variables. Report what you verified.",
   stopWhen: stepCountIs(1),
   callSettings: { maxRetries: 0 },
   tools: {
@@ -84,25 +89,80 @@ async function withFileUrls(ctx: ActionCtx, userId: string, messages: ModelMessa
   return messages;
 }
 
+async function sandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<Record<string, string>> {
+  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+  const [githubToken, convexToken, disposablKey] = await Promise.all([
+    saved?.github
+      ? resolveGithubToken(userId, saved.github, async (tokens) => {
+          await ctx.runMutation(internal.connections.internal.updateGithubTokens, {
+            userId,
+            installationId: saved.github!.installationId,
+            ...tokens,
+          });
+        }).catch((error) => {
+          console.warn("Sandbox GitHub token unavailable", userId, error);
+          return null;
+        })
+      : Promise.resolve(null),
+    saved?.convex
+      ? resolveConvexToken(userId, saved.convex).catch((error) => {
+          console.warn("Sandbox Convex token unavailable", userId, error);
+          return null;
+        })
+      : Promise.resolve(null),
+    ctx.runAction(internal.platformKeys.issueSandboxApiKey, { userId }),
+  ]);
+
+  const envVars: Record<string, string> = {
+    DISPOSABL_API_KEY: disposablKey.apiKey,
+    DISPOSABL_API_ORIGIN: disposablKey.origin,
+  };
+  if (githubToken) {
+    envVars.GH_TOKEN = githubToken;
+    envVars.GITHUB_TOKEN = githubToken;
+    envVars.GIT_CONFIG_COUNT = "2";
+    envVars.GIT_CONFIG_KEY_0 = "credential.https://github.com.helper";
+    envVars.GIT_CONFIG_VALUE_0 = "";
+    envVars.GIT_CONFIG_KEY_1 = "credential.https://github.com.helper";
+    envVars.GIT_CONFIG_VALUE_1 = gitHubCredentialHelper;
+  }
+  if (convexToken) {
+    envVars.CONVEX_OVERRIDE_ACCESS_TOKEN = convexToken;
+    envVars.CONVEX_ACCESS_TOKEN = convexToken;
+  }
+  return envVars;
+}
+
 async function ensureSandbox(
   ctx: ActionCtx,
+  userId: Id<"users">,
   ref: SandboxRef,
   check: boolean,
   halted: () => Promise<boolean>,
 ) {
   let row = await ctx.runQuery(boatComp.sandboxes.get, ref);
-  if (!row?.sandboxId || (check && ready.has(row.state))) row = await boat.create(ctx, { ...ref, options });
+  let openOptions: { noEnv: true; ttlSeconds: number; env: Record<string, string> } | undefined;
+  const getOpenOptions = async () =>
+    (openOptions ??= { ...baseOptions, env: await sandboxEnv(ctx, userId) });
+
+  if (!row?.sandboxId) {
+    row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
+  } else if (check && ready.has(row.state)) {
+    row = await boat.refresh(ctx, ref);
+  }
   if (broken.has(row.state)) {
     await boat.destroy(ctx, ref);
-    row = await boat.create(ctx, { ...ref, options });
+    row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
   }
   for (const deadline = Date.now() + 180_000; !ready.has(row.state);) {
     if (await halted()) return false;
     if (broken.has(row.state))
       throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
-    if (row.state === "archived") row = await boat.resume(ctx, { ...ref, options });
-    else if (Date.now() > deadline) throw new Error(`Boat sandbox timed out (${row.state})`);
-    else {
+    if (row.state === "archived") {
+      row = await boat.resume(ctx, { ...ref, options: await getOpenOptions() });
+    } else if (Date.now() > deadline) {
+      throw new Error(`Boat sandbox timed out (${row.state})`);
+    } else {
       await new Promise((r) => setTimeout(r, 2_000));
       row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!;
     }
@@ -141,7 +201,7 @@ export const streamStep = internalAction({
       }
       if (last.status === "failed" && !last.text)
         await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [last._id] });
-      if (!(await ensureSandbox(ctx, ref, index === 0, halted))) return outcome;
+      if (!(await ensureSandbox(ctx, userId, ref, index === 0, halted))) return outcome;
       const result = await agent.streamText(
         ctx,
         { threadId, userId },
@@ -172,11 +232,13 @@ export const streamStep = internalAction({
       if (isPermanent(streamError ?? error)) return "failed";
       throw error;
     } finally {
-      if (
-        (outcome === "done" || outcome === "failed") &&
-        ready.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? "")
-      )
-        await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e));
+      if (outcome === "done" || outcome === "failed") {
+        if (ready.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? ""))
+          await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e));
+        await ctx
+          .runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId })
+          .catch((e) => console.warn("Sandbox API key revoke failed", userId, e));
+      }
     }
   },
 });
@@ -196,6 +258,7 @@ export const finished = internalMutation({
     const ref = userRef(userId);
     if (ready.has((await boat.get(ctx, ref))?.state ?? ""))
       await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+    await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
   },
 });

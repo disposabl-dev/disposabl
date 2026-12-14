@@ -356,6 +356,10 @@ The agent uses `meta/muse-ember-1.1:free` through [Convex AI Gateway](https://do
 and runs its `bash` tool inside a persistent per-user [Boat](https://boat.dev) sandbox via `@boatdev/convex`
 (`ownerId` and `key` are both `userId`). Set `BOAT_API_KEY` on the Convex deployment and use a deployment with
 Gateway access. The workflow starts or resumes the sandbox before `streamText` and stops it when the turn ends.
+On every sandbox create or resume, the backend injects environment variables so the Disposabl CLI
+(`DISPOSABL_API_KEY` and `DISPOSABL_API_ORIGIN`, using a managed per-turn API key that is revoked when the sandbox stops)
+and, when connected, GitHub (`GH_TOKEN`, `GITHUB_TOKEN`, and HTTPS git credentials) and Convex
+(`CONVEX_OVERRIDE_ACCESS_TOKEN`, `CONVEX_ACCESS_TOKEN`) are authenticated automatically.
 The corresponding MCP tools and key scopes are `agent_sendMessage`, `agent_getMessages` and `agent_stopMessage`.
 
 To exercise a tool call, send a message and read the thread again as it streams.
