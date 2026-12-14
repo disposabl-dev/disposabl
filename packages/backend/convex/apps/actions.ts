@@ -2,6 +2,7 @@ import { internalAction } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
+import { convexConnectionUrl } from "../lib/convex";
 import { githubConnectionUrl } from "../lib/github";
 import schema from "../schema";
 
@@ -27,7 +28,10 @@ export const create = internalAction({
         `To create an app, connect your GitHub organization at ${githubConnectionUrl(state)}`,
       );
     }
-    if (!connections.convex) throw new ConvexError("Connect your Convex team to create an app.");
+    if (!connections.convex) {
+      const state = await ctx.runMutation(internal.connections.flows.start, { userId, provider: "convex" });
+      throw new ConvexError(`To create an app, connect your Convex team at ${convexConnectionUrl(state)}`);
+    }
 
     return ctx.runMutation(internal.apps.internal.create, {
       userId,
