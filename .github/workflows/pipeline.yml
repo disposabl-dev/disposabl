@@ -234,11 +234,7 @@ jobs:
               ;;
           esac
       - name: Upload native builds to Backblaze
-        working-directory: packages/backend
-        env:
-          PLATFORM: ${{ matrix.platform }}
-          DISPOSABL_CLOUD_URL: https://patient-giraffe-483.convex.cloud
-        run: bun scripts/upload-native.mjs
+        run: bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"
 
       - name: Publish signed macOS updates
         if: matrix.platform == 'macos' && steps.build.outputs.sparkle == 'true'

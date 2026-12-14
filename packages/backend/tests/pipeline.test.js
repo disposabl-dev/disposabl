@@ -4,7 +4,8 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
-const root = resolve(import.meta.dir, "../../..");
+const starter = process.env.DISPOSABL_TEST_STARTER;
+const root = starter || resolve(import.meta.dir, "../../..");
 const workflow = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/pipeline.yml"), "utf8"));
 const { web, native, ota } = workflow.jobs;
 const step = (id) => web.steps.find((s) => s.id === id);
@@ -86,8 +87,12 @@ test("copied workflows accept a new project's production key and keep the contro
   for (const key of ["preview:team:demo|fake", "dev:project|fake", "prod:qa|", controllerKey]) {
     expect(() => deploy(key)).toThrow(/production key/);
   }
-  expect(() => deploy(childKey, controller)).toThrow(/production key/);
-  expect(deploy(controllerKey, controller)).toContain("deployed=true");
+  if (starter) {
+    expect(() => deploy(controllerKey, controller)).toThrow(/production key/);
+  } else {
+    expect(() => deploy(childKey, controller)).toThrow(/production key/);
+    expect(deploy(controllerKey, controller)).toContain("deployed=true");
+  }
   expect(deploy(childKey)).toEqual([
     "target=",
     "convex_url=https://qa.invalid",
@@ -118,6 +123,10 @@ test("workflow job names and release gates match signed delivery fixtures", () =
   expect(native.needs).toBe("web");
   expect(native.if).toContain("needs.web.outputs.deployed == 'true'");
   expect(native.permissions["id-token"]).toBe("write");
+  const upload = native.steps.find((s) => s.name === "Upload native builds to Backblaze");
+  expect(upload.run).toBe('bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"');
+  expect(upload["working-directory"]).toBeUndefined();
+  expect(upload.env).toBeUndefined();
   expect(ota.name).toBe("ota (${{ needs.web.outputs.mobile }})");
   expect(ota.needs).toEqual(["web", "native"]);
   expect(ota.if).toContain("needs.web.outputs.public_key != ''");

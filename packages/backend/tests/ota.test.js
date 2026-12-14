@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync, sign, verify } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -15,8 +16,12 @@ const { default: schema } = await import(new URL("schema.js", component));
 const lib = await import(new URL("lib.js", component));
 const http = await import(new URL("http.js", component));
 const { api, internal, createTest } = defineTestApp({ schema }).defineModules({ lib, http });
-const publisher = new URL("../../disposabl-kit/scripts/publish-ota.ts", import.meta.url);
-const appId = "dev.disposabl.ota";
+const starter = process.env.DISPOSABL_TEST_STARTER;
+const project = starter && (await Bun.file(join(starter, "disposabl.json")).json());
+const publisher = starter
+  ? join(starter, "packages/disposabl-kit/scripts/publish-ota.ts")
+  : new URL("../../disposabl-kit/scripts/publish-ota.ts", import.meta.url);
+const appId = project?.id ?? "dev.disposabl.ota";
 const site = "https://qa.invalid";
 const hash = (data) => createHash("sha256").update(data).digest("base64url");
 
@@ -70,6 +75,8 @@ async function withHosting(check) {
     await writeFile(join(temp, "disposabl.json"), JSON.stringify({ id: appId }));
     await writeFile(join(temp, "bunx"), '#!/bin/sh\nexec "$BUN_BIN" "$CLI" "$@"\n', { mode: 0o700 });
 
+    const rawKey = publicKey.export({ type: "spki", format: "der" }).subarray(-32).toString("base64");
+
     async function publish(commit, { runtime = "2.0", platform = "android", manifest = {}, corrupt } = {}) {
       const dist = await mkdtemp(join(temp, "dist-"));
       const dir = join(dist, platform, runtime);
@@ -97,6 +104,11 @@ async function withHosting(check) {
       await writeFile(join(dir, "manifest.json"), bytes);
       await writeFile(join(dir, "assets", hash(bytes) + ".sig"), signature);
       await writeFile(join(dir, url), bundle);
+      await upload(dist, commit);
+      return { bytes, url, bundle };
+    }
+
+    async function upload(dist, commit) {
       const child = Bun.spawn([process.execPath, "--no-env-file", entry, dist], {
         cwd: temp,
         env: {
@@ -106,10 +118,7 @@ async function withHosting(check) {
           CLI: join(import.meta.dir, "ota/bunx.js"),
           OTA_TEST_SERVER: server.url.href,
           CONVEX_SITE_URL: site,
-          ONE_UPDATES_PUBLIC_KEY: publicKey
-            .export({ type: "spki", format: "der" })
-            .subarray(-32)
-            .toString("base64"),
+          ONE_UPDATES_PUBLIC_KEY: rawKey,
           GITHUB_SHA: commit,
         },
         stdout: "ignore",
@@ -117,9 +126,8 @@ async function withHosting(check) {
       });
       const error = await new Response(child.stderr).text();
       if (await child.exited) throw new Error(error);
-      return { bytes, url, bundle };
     }
-    await check({ t, publish, publicKey, calls, unavailable });
+    await check({ t, publish, publicKey, calls, unavailable, upload, privateKey, rawKey, temp });
   } finally {
     server.stop(true);
     await rm(temp, { recursive: true, force: true });
@@ -181,3 +189,44 @@ test("OTA rejects bad signatures, corrupt assets and incompatible signed manifes
     expect(calls).not.toContain("publishDeployment");
   });
 });
+
+if (starter) {
+  test("the packed starter signs and serves the merged Android commit", async () => {
+    await withHosting(async ({ t, upload, privateKey, publicKey, rawKey, temp }) => {
+      const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: starter, encoding: "utf8" }).trim();
+      const pipeline = Bun.YAML.parse(await Bun.file(join(starter, ".github/workflows/pipeline.yml")).text());
+      const signStep = pipeline.jobs.ota.steps.find((s) => s.name === "Sign mobile updates");
+      const runtime = project.updates.runtimeVersion;
+      execFileSync("/bin/bash", ["-eo", "pipefail", "-c", signStep.run], {
+        cwd: join(starter, signStep["working-directory"]),
+        env: {
+          PATH: process.env.PATH,
+          HOME: process.env.HOME,
+          RUNNER_TEMP: temp,
+          GITHUB_SHA: commit,
+          PLATFORMS: "android",
+          RUNTIME: runtime,
+          VITE_CONVEX_URL: "https://offline-qa-123.convex.cloud",
+          CONVEX_SITE_URL: site,
+          ONE_UPDATES_PUBLIC_KEY: rawKey,
+          OTA_SIGNING_KEY_PEM: privateKey.export({ type: "pkcs8", format: "pem" }),
+        },
+      });
+      await upload(join(temp, "ota"), commit);
+      const read = async (path) => {
+        const response = await t.fetch(`/android/${runtime}/${path}`);
+        expect(response.status).toBe(200);
+        return Buffer.from(await response.arrayBuffer());
+      };
+      const bytes = await read("manifest.json");
+      expect(verify(null, bytes, publicKey, await read("assets/" + hash(bytes) + ".sig"))).toBe(true);
+      const manifest = JSON.parse(bytes);
+      expect(manifest.applicationId).toBe(project.id);
+      expect(manifest.runtimeVersion).toBe(runtime);
+      expect(manifest.metadata.gitCommit).toBe(commit);
+      for (const asset of [manifest.launchAsset, ...manifest.assets]) {
+        expect(hash(await read(asset.url))).toBe(asset.hash);
+      }
+    });
+  }, 60000);
+}

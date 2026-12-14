@@ -76,7 +76,9 @@ for (let i = 0; i < files.length; i += 100) {
     const body = Bun.file(join(dist, path));
     const contentType = path.includes("/assets/") ? "application/octet-stream" : body.type;
     const response = await fetch(urls[index], {
-      method: "POST", headers: { "Content-Type": contentType }, body,
+      method: "POST",
+      headers: { "Content-Type": contentType, "Content-Length": String(body.size) },
+      body: body.stream(),
     });
     if (!response.ok) throw new Error(`Upload failed for ${path}: ${response.status}`);
     const { storageId } = await response.json();

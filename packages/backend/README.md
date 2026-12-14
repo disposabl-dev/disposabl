@@ -61,6 +61,22 @@ bun test --randomize --seed 1412 packages/backend/tests
 bun test packages/backend/tests/deployments.test.js
 ```
 
+To check a local starter branch before publishing it, install One 3.5.0 and cache
+the starter dependencies once with Bun. Run from the Disposabl root with the
+path to the trusted starter checkout. This uses its committed `HEAD`.
+
+```sh
+bun run test:starter ../create-disposabl-app
+```
+
+The [starter test](../../scripts/test-starter.sh) packs the CLI, generates a web
+and Android app without authentication and pushes two changes through a branch
+and merge in a temporary file-only Git remote. It checks the web export, exercises
+the upload client against loopback, signs a real One bundle with the workflow
+step and serves it through the local Convex hosting component. It reads back the
+signature, app ID, merge commit, runtime and asset hashes. No publish token or
+deployment key is required.
+
 The suite uses simulated consent, GitHub's REST model of commits, signed event
 fixtures and test OIDC identities. A live smoke test is still needed to verify
 provider configuration and quotas, Git transport, hosted runners, actual B2
@@ -261,9 +277,9 @@ The current PR pipeline builds web only. macOS uses a native ZIP and Sparkle.
 
 Set `B2_BUCKET`, `B2_ENDPOINT`, `B2_ACCESS_KEY_ID` and `B2_SECRET_ACCESS_KEY`
 on the same Disposabl backend. Use a private bucket and its regional HTTPS
-S3 endpoint. The [pipeline](../../.github/workflows/pipeline.yml) supplies
-`DISPOSABL_CLOUD_URL` for the backend that owns the app and deployment records.
-Keep this URL pointed at Disposabl when generating workflows for other apps.
+S3 endpoint. The [native upload script](../../.github/scripts/upload-native.mjs)
+uses the Disposabl backend that owns the deployment records. Generated apps
+need no upload URL, storage credentials or extra repository variables.
 
 Only the native job has `id-token: write`. GitHub supplies the
 [OIDC request credentials](https://docs.github.com/en/actions/reference/security/oidc#methods-for-requesting-the-oidc-token).

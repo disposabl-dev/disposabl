@@ -5,6 +5,7 @@
     "": {
       "name": "disposabl-starter",
       "devDependencies": {
+        "convex": "^1.51.2",
         "turbo": "2.11.14",
       },
     },
