@@ -2,10 +2,11 @@ import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { internalMutation } from "../_generated/server";
-import { ensure } from "../lib/oauth";
-import { convex, github, provider } from "../schema";
-import { getConnections, githubIdentity } from "./internal";
+import { ensure } from "../lib/errors";
+import { convex, github } from "../schema";
+import { getConnections, connectionKey } from "./internal";
 
+const provider = v.union(v.literal("github"), v.literal("convex"));
 const lifetime = 10 * 60_000;
 
 export async function hashState(state: string) {
@@ -18,8 +19,7 @@ export const start = internalMutation({
   returns: v.null(),
   handler: async (ctx, { userId, provider, stateHash, expected }) => {
     const saved = await getConnections(ctx, userId);
-    const current = provider === "github" ? githubIdentity(saved?.github) : saved?.convex?.sealedAccessToken;
-    ensure(current === expected, "Connections changed. Retry app creation.");
+    ensure(connectionKey(saved?.[provider]) === expected, "Connections changed. Retry app creation.");
     const previous = await ctx.db
       .query("connectionFlows")
       .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId).eq("provider", provider))
@@ -68,7 +68,8 @@ export const save = internalMutation({
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
     const provider = "github" in connection ? "github" : "convex";
-    const { userId } = validate(await ctx.db.get("connectionFlows", flowId), provider);
+    const { userId, stateHash } = validate(await ctx.db.get("connectionFlows", flowId), provider);
+    ensure(stateHash === "", "Connection link was not claimed.");
     const existing = await getConnections(ctx, userId);
     if (existing) await ctx.db.patch("connections", existing._id, connection);
     else await ctx.db.insert("connections", { userId, ...connection });

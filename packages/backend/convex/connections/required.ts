@@ -3,11 +3,11 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
-import { checkConvex, convexConnectionUrl, createConvexProject } from "../lib/convex";
-import { checkGithub, githubAuthorizationUrl, repositoryCreator } from "../lib/github";
+import { checkConvex, convexConnectionUrl } from "../lib/convex";
+import { checkGithub, githubAuthorizationUrl } from "../lib/github";
 import type { Provider } from "../lib/oauth";
 import { hashState } from "./flows";
-import { githubIdentity } from "./internal";
+import { connectionKey } from "./internal";
 
 function connectionLink(provider: Provider, state: string) {
   if (provider === "convex")
@@ -17,28 +17,23 @@ function connectionLink(provider: Provider, state: string) {
 }
 
 export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
-  const { github, convex } = (await ctx.runQuery(internal.connections.internal.get, { userId })) ?? {};
+  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
   async function connect(provider: Provider): Promise<never> {
     const state = crypto.randomUUID();
     const link = connectionLink(provider, state);
     const stateHash = await hashState(state);
-    const expected = provider === "github" ? githubIdentity(github) : convex?.sealedAccessToken;
+    const expected = connectionKey(saved?.[provider]);
     await ctx.runMutation(internal.connections.flows.start, { userId, provider, stateHash, expected });
     throw new ConvexError(`Only open your own private connection link. Do not share it.\n${link}`);
   }
 
-  if (!github) return connect("github");
-  if (!convex) return connect("convex");
-  const [access, token] = await Promise.all([checkGithub(github), checkConvex(userId, convex)]);
-  if (!access) return connect("github");
-  if (!token) return connect("convex");
-  const createGithubRepo = await repositoryCreator(access, github);
+  const github = saved?.github ?? (await connect("github"));
+  const convex = saved?.convex ?? (await connect("convex"));
+  const [createGithubRepo, createConvexProject] = await Promise.all([
+    checkGithub(github),
+    checkConvex(userId, convex),
+  ]);
   if (!createGithubRepo) return connect("github");
-  const { teamId } = convex;
-  return {
-    github,
-    teamId,
-    createGithubRepo,
-    createProject: (slug: string) => createConvexProject(token, teamId, slug),
-  };
+  if (!createConvexProject) return connect("convex");
+  return { github, teamId: convex.teamId, createGithubRepo, createConvexProject };
 }

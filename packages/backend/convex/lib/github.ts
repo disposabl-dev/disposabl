@@ -1,10 +1,12 @@
 import { createAppAuth, createOAuthUserAuth } from "@octokit/auth-app";
+import { ConvexError } from "convex/values";
 import { Octokit, RequestError } from "octokit";
-import { z } from "zod";
+import { z } from "zod/mini";
 import type { Doc } from "../_generated/dataModel";
 import { env } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
-import { ConnectionError, credentials, ensure, positiveId } from "./oauth";
+import { ensure, HttpError } from "./errors";
+import { credentials, positiveId } from "./oauth";
 
 type Connection = NonNullable<Doc<"connections">["github"]>;
 const GitHub = Octokit.defaults({
@@ -14,35 +16,36 @@ const GitHub = Octokit.defaults({
   throttle: { enabled: false },
 });
 
-const login = z.string().min(1);
+const login = z.string().check(z.minLength(1));
 const user = z.object({ id: positiveId, login });
 const membership = z.object({ state: z.literal("active"), role: z.literal("admin"), user });
 const installation = z.object({
   id: positiveId,
   app_slug: z.literal(GITHUB_APP_NAME),
-  suspended_at: z.null().optional(),
+  suspended_at: z.optional(z.null()),
   account: z.union([
-    user.extend({ type: z.literal("User") }),
+    z.extend(user, { type: z.literal("User") }),
     z.object({ type: z.literal("Organization"), login }),
   ]),
 });
 
 export function githubAuthorizationUrl(state: string) {
-  const { clientId, redirectUrl } = credentials("github");
-  const params = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUrl, state });
+  const { client_id, redirect_uri } = credentials("github");
+  const params = new URLSearchParams({ client_id, redirect_uri, state });
   return `https://github.com/login/oauth/authorize?${params}`;
 }
 
-function githubError(error: unknown): never {
-  ensure(error instanceof RequestError && error.status < 500, "GitHub unavailable. Retry later.", 502);
+function githubError(error: unknown, fallback = "GitHub unavailable. Retry later."): never {
+  ensure(error instanceof RequestError, fallback, 502);
   const headers = error.response?.headers;
   const limited =
     headers?.["retry-after"] ||
     headers?.["x-ratelimit-remaining"] === "0" ||
     /secondary rate limit/i.test(error.message);
   if (error.status === 429 || (error.status === 403 && limited))
-    throw new ConnectionError("GitHub rate limit reached. Retry later.", 502);
-  throw new ConnectionError("GitHub denied the request. Check your permissions.");
+    throw new HttpError("GitHub rate limit reached. Retry later.", 502);
+  ensure([400, 401, 403, 404, 422].includes(error.status), fallback, 502);
+  throw new ConvexError("GitHub denied the request. Check your permissions.");
 }
 
 function missingAccess(error: unknown) {
@@ -52,17 +55,26 @@ function missingAccess(error: unknown) {
 
 async function selectInstallation(client: Octokit, id?: string) {
   const list = client.rest.apps.listInstallationsForAuthenticatedUser;
-  const apps = await client.paginate(list, { per_page: 100 }).catch(githubError);
-  const active = apps.flatMap((app) => installation.safeParse(app).data ?? []);
-  if (id) return active.find((app) => String(app.id) === id);
-  const personal = active.find((app) => app.account.type === "User");
-  ensure(personal || active.length <= 1, "Select the organization from the GitHub installation link.");
-  return personal ?? active[0];
+  let selected: z.infer<typeof installation> | undefined;
+  const active = await client
+    .paginate(list, { per_page: 100 }, ({ data }, done) => {
+      const page = data.flatMap((app) => installation.safeParse(app).data ?? []);
+      selected = page.find((app) => (id ? String(app.id) === id : app.account.type === "User"));
+      if (selected) done();
+      return page;
+    })
+    .catch(githubError);
+  if (id || selected) return selected;
+  ensure(active.length <= 1, "Select the organization from the GitHub installation link.");
+  return active[0];
 }
 
 export async function verifyInstallation(code: string, id?: string): Promise<Connection> {
+  const { client_id, client_secret, redirect_uri } = credentials("github");
   const authorize = createOAuthUserAuth({
-    ...credentials("github"),
+    clientId: client_id,
+    clientSecret: client_secret,
+    redirectUrl: redirect_uri,
     clientType: "github-app",
     code,
     request: new GitHub().request,
@@ -72,23 +84,26 @@ export async function verifyInstallation(code: string, id?: string): Promise<Con
   const client = new GitHub({ auth: token });
   const selected = await selectInstallation(client, id);
   ensure(selected, "Install the GitHub App on your account or an organization you own.");
-  const { account, id: installationId } = selected;
+  const { account } = selected;
   const owner = account.login;
+  const installationId = String(selected.id);
   if (account.type === "User") {
     const { data } = await client.rest.users.getAuthenticated().catch(githubError);
-    ensure(
-      data.id === account.id && data.login === owner,
-      "Connect the GitHub account that owns this installation.",
-    );
-    return { owner, installationId: String(installationId), member: { id: account.id, login: owner } };
+    const matches = data?.id === account.id && data.login === owner;
+    ensure(matches, "Connect the GitHub account that owns this installation.");
+    return { owner, installationId, member: { id: account.id, login: owner } };
   }
-  const { data } = await client.rest.orgs
-    .getMembershipForAuthenticatedUser({ org: owner })
-    .catch(githubError);
+  const { orgs } = client.rest;
+  const { data } = await orgs.getMembershipForAuthenticatedUser({ org: owner }).catch(githubError);
   const member = membership.safeParse(data).data?.user;
   ensure(member, "Connect GitHub with an organization owner account.");
-  return { owner, installationId: String(installationId), member };
+  return { owner, installationId, member };
 }
+
+const repoPermissions = {
+  User: { administration: "write" },
+  Organization: { administration: "write", members: "read" },
+} as const;
 
 export async function checkGithub({ installationId, owner, member }: Connection) {
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
@@ -97,39 +112,26 @@ export async function checkGithub({ installationId, owner, member }: Connection)
   const sign = createAppAuth({ appId, privateKey });
   const jwt = await sign({ type: "app" }).catch(() => null);
   ensure(jwt, "Invalid GitHub App private key.", 503);
-  const app = new GitHub({ auth: jwt.token });
-  const result = await app.rest.apps
-    .getInstallation({ installation_id: Number(installationId) })
-    .catch(missingAccess);
+  const { apps } = new GitHub({ auth: jwt.token }).rest;
+  const installation_id = Number(installationId);
+  const result = await apps.getInstallation({ installation_id }).catch(missingAccess);
   const current = installation.safeParse(result?.data).data;
   if (!current || String(current.id) !== installationId || current.account.login !== owner) return null;
   const { account } = current;
   const personal = account.type === "User";
   if (personal && (account.id !== member.id || owner !== member.login)) return null;
-  return { app, personal };
-}
 
-type Access = NonNullable<Awaited<ReturnType<typeof checkGithub>>>;
-
-export async function repositoryCreator(
-  { app, personal }: Access,
-  { owner, installationId, member }: Connection,
-) {
-  const permissions = personal
-    ? ({ administration: "write" } as const)
-    : ({ administration: "write", members: "read" } as const);
+  const permissions = repoPermissions[account.type];
   const approval = personal
     ? "Approve repository administration (write) in the GitHub App."
     : `Ask an owner of ${owner} to approve repository administration (write) and organization members (read).`;
-  const result = await app.rest.apps
-    .createInstallationAccessToken({ installation_id: Number(installationId), permissions })
-    .catch((error) => {
-      ensure(!(error instanceof RequestError) || error.status !== 422, approval);
-      return missingAccess(error);
-    });
-  if (!result) return null;
-  ensure(result.data.token, "GitHub did not grant repository access.");
-  const client = new GitHub({ auth: result.data.token });
+  const access = await apps.createInstallationAccessToken({ installation_id, permissions }).catch((error) => {
+    ensure(!(error instanceof RequestError) || error.status !== 422, approval);
+    return missingAccess(error);
+  });
+  if (!access) return null;
+  ensure(access.data?.token, "GitHub did not grant repository access.");
+  const client = new GitHub({ auth: access.data.token });
   const create = (slug: string) => createRepo(client, owner, personal, slug);
   if (personal) return create;
   const admin = await client.rest.orgs
@@ -138,12 +140,11 @@ export async function repositoryCreator(
   return membership.safeParse(admin?.data).data?.user.id === member.id ? create : null;
 }
 
-const conflict = z
-  .object({ field: z.literal("name"), code: z.string().optional(), message: z.string().optional() })
-  .refine((item) => item.code === "already_exists" || /name already exists/i.test(item.message ?? ""));
-const nameTaken = z.object({
-  errors: z.array(z.unknown()).refine((items) => items.some((item) => conflict.safeParse(item).success)),
-});
+const nameConflict = z.union([
+  z.object({ field: z.literal("name"), code: z.literal("already_exists") }),
+  z.object({ field: z.literal("name"), message: z.string().check(z.regex(/name already exists/i)) }),
+]);
+const validationError = z.object({ errors: z.array(z.unknown()) });
 
 async function createRepo(client: Octokit, owner: string, personal: boolean, name: string) {
   const options = { name, private: true };
@@ -151,17 +152,14 @@ async function createRepo(client: Octokit, owner: string, personal: boolean, nam
   const request = personal ? createForAuthenticatedUser(options) : createInOrg({ org: owner, ...options });
   const warning = `Check GitHub for ${owner}/${name} before retrying. Repository creation could not be confirmed.`;
   const response = await request.catch((error) => {
-    if (!(error instanceof RequestError) || error.status >= 500) throw new ConnectionError(warning, 502);
-    if (error.status === 422 && nameTaken.safeParse(error.response?.data).success) return null;
-    return githubError(error);
+    const errors = validationError.safeParse(error?.response?.data).data?.errors;
+    if (error?.status === 422 && errors?.some((item) => nameConflict.safeParse(item).success)) return null;
+    return githubError(error, warning);
   });
   if (!response) return null;
   const { data: repo, status } = response;
-  const id = positiveId.safeParse(repo?.id).data;
-  ensure(
-    id && status === 201 && repo.private && repo.name === name && repo.owner?.login === owner,
-    warning,
-    502,
-  );
+  ensure(status === 201 && repo?.private && repo.name === name, warning, 502);
+  const id = positiveId.safeParse(repo.id).data;
+  ensure(id && repo.owner?.login === owner, warning, 502);
   return id;
 }

@@ -2,15 +2,16 @@ import { internalQuery } from "@disposabl/kit/server/lib/functions";
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { ensure } from "../lib/oauth";
+import { ensure } from "../lib/errors";
 import schema, { provider } from "../schema";
 
 const args = { userId: v.id("users") };
 const providers = provider.members.map(({ value }) => value);
 
-export function githubIdentity(github: Doc<"connections">["github"]) {
-  if (!github) return;
-  const { installationId, owner, member } = github;
+export function connectionKey(connection: Doc<"connections">["github" | "convex"]) {
+  if (!connection) return;
+  if ("sealedAccessToken" in connection) return connection.sealedAccessToken;
+  const { installationId, owner, member } = connection;
   return `${installationId}:${owner}:${member.id}:${member.login}`;
 }
 
