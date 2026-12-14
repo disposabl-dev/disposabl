@@ -14,12 +14,16 @@
     "deploy": "bun run generate:platforms && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""
   },
   "dependencies": {
+    "@convex-dev/agent": "0.7.12",
+    "@convex-dev/ai-sdk-provider": "^0.3.1",
     "@convex-dev/auth": "2.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/static-hosting": "0.2.2",
+    "@convex-dev/workflow": "0.5.1",
     "@disposabl/kit": "workspace:*",
     "@octokit/auth-app": "^8.3.1",
     "@octokit/webhooks-methods": "^6.0.0",
+    "ai": "7.1.5",
     "convex": "^1.51.2",
     "jose": "5.10.0",
     "libsodium-wrappers": "^0.8.4",

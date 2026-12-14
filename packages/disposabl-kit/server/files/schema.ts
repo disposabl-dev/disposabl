@@ -24,6 +24,7 @@ export default defineSchema({
   files: defineTable({
     userId: v.string(),
     bucket: optional,
+    contentType: optional,
     uploadKey: optional,
     storageId: v.optional(v.id("_storage")),
     state: v.union(v.literal("pending"), v.literal("ready"), v.literal("deleting")),

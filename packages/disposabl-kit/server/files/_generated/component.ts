@@ -31,6 +31,13 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         null,
         Name
       >;
+      fileInfo: FunctionReference<
+        "query",
+        "internal",
+        { fileId: string; userId: string },
+        { contentType: string; size?: number; url: string },
+        Name
+      >;
       generateUploadUrl: FunctionReference<
         "mutation",
         "internal",
