@@ -352,3 +352,96 @@ test("concurrent requests for the same name keep distinct repositories and match
     expect(projects.find((project) => project.id === app.convexProjectId)?.name).toBe(app.githubRepoName);
   }
 });
+
+for (const org of [false, true]) {
+  test(
+    "delete app removes the GitHub repository, Convex project, previews and deployments for " +
+      (org ? "organization" : "personal account"),
+    async ({ services }) => {
+      const { t, owner, create, connect, git } = await account();
+      await connect(org);
+      const appId = await create();
+      const { app } = (await owner.query(api.apps.index.get, { appId }))!;
+      const publish = pipeline(t, app.githubRepositoryId, org ? 101 : 102);
+      await publish("a".repeat(40), { branch: "feat/demo", number: 7 });
+      await publish("b".repeat(40));
+
+      expect(await t.run(({ db }) => db.query("previews").collect())).toHaveLength(1);
+      expect((await t.run(({ db }) => db.query("deployments").collect())).length).toBeGreaterThan(1);
+
+      const deleted = await owner.action(api.apps.index.delete, { appId });
+      expect(deleted).toMatchObject({
+        appId,
+        deletedGithubRepo: true,
+        deletedConvexProject: true,
+        deletedPreviews: 1,
+        deletedFiles: 0,
+      });
+      expect(deleted.deletedDeployments).toBeGreaterThan(1);
+
+      expect(await owner.query(api.apps.index.get, { appId })).toBeNull();
+      expect(await t.run(({ db }) => db.query("apps").collect())).toEqual([]);
+      expect(await t.run(({ db }) => db.query("previews").collect())).toEqual([]);
+      expect(await t.run(({ db }) => db.query("deployments").collect())).toEqual([]);
+      expect(await services.providers.projects()).toEqual([]);
+      await assert.rejects(
+        git.repos.get({ owner: app.githubOwner, repo: app.githubRepoName }),
+        (error: { status?: number }) => error.status === 404,
+      );
+    },
+  );
+}
+
+test("delete app finds renamed repos by ID, retries idempotently after partial failure, and enforces ownership", async ({
+  services,
+}) => {
+  const { t, owner, create, connect, git } = await account();
+  await connect(true);
+  const appId = await create();
+  const { app } = (await owner.query(api.apps.index.get, { appId }))!;
+
+  // Anonymous and non-owners cannot delete the app.
+  await assert.rejects(t.action(api.apps.index.delete, { appId }), /Sign in required/);
+  const strangerId = await t.run(({ db }) => db.insert("users", {}));
+  await assert.rejects(
+    t.withIdentity({ subject: strangerId }).action(api.apps.index.delete, { appId }),
+    /App not found/,
+  );
+
+  // Rename the GitHub repo after creation; deletion still locates it by githubRepositoryId.
+  await git.repos.update({ owner: app.githubOwner, repo: app.githubRepoName, name: "renamed-demo" });
+
+  // If GitHub fails after Convex deletes the project, the app stays in DB and retry completes cleanly.
+  await services.providers.failNextRepoDelete();
+  await assert.rejects(owner.action(api.apps.index.delete, { appId }), /Could not delete GitHub repository/);
+  expect(await owner.query(api.apps.index.get, { appId })).not.toBeNull();
+  expect(await services.providers.projects()).toEqual([]);
+
+  const retry = await owner.action(api.apps.index.delete, { appId });
+  expect(retry).toEqual({
+    appId,
+    deletedGithubRepo: true,
+    deletedConvexProject: false,
+    deletedPreviews: 0,
+    deletedDeployments: 0,
+    deletedFiles: 0,
+  });
+  expect(await owner.query(api.apps.index.get, { appId })).toBeNull();
+  await assert.rejects(
+    git.repos.get({ owner: app.githubOwner, repo: "renamed-demo" }),
+    (error: { status?: number }) => error.status === 404,
+  );
+});
+
+test("delete app blocks when connected GitHub account does not match the app owner", async () => {
+  const { t, owner, create, connect } = await account();
+  await connect(true);
+  const appId = await create();
+  await t.run(async ({ db }) => {
+    const saved = await db.query("connections").unique();
+    await db.delete("connections", saved!._id);
+  });
+  await connect(false);
+  await assert.rejects(owner.action(api.apps.index.delete, { appId }), /Connect GitHub account qa-studio/);
+  expect(await owner.query(api.apps.index.get, { appId })).not.toBeNull();
+});

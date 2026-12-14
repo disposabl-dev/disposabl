@@ -1,7 +1,8 @@
+import { ConvexError } from "convex/values";
 import { z } from "zod/mini";
 import type { Doc, Id } from "../_generated/dataModel";
 import { keyBytes, sealSecret, unsealSecret } from "./crypto";
-import { ensure } from "./errors";
+import { ensure, HttpError } from "./errors";
 import { credentials, positiveId } from "./oauth";
 
 const api = "https://api.convex.dev";
@@ -41,7 +42,11 @@ export async function resolveConvexToken(userId: Id<"users">, { teamId, sealedAc
 export async function checkConvex(userId: Id<"users">, connection: Team) {
   const token = await resolveConvexToken(userId, connection);
   if (!token) return null;
-  return (slug: string, feedbackKey?: string) => createConvexProject(token, connection.teamId, slug, feedbackKey);
+  return {
+    createConvexProject: (slug: string, feedbackKey?: string) =>
+      createConvexProject(token, connection.teamId, slug, feedbackKey),
+    deleteConvexProject: (projectId: number) => deleteConvexProject(token, projectId),
+  };
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {
@@ -132,4 +137,25 @@ async function createConvexProject(
     ]);
   }
   return { projectId, deployKey, previewDeployKey };
+}
+
+async function deleteConvexProject(token: string, projectId: number) {
+  const response = await fetch(`${api}/v1/projects/${projectId}/delete`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    redirect: "error",
+  }).catch(() => null);
+  const unavailable = "Convex unavailable. Retry later.";
+  if (!response) throw new HttpError(unavailable, 502);
+  if (response.status === 404) return false;
+  if (response.status === 401 || response.status === 403) {
+    throw new ConvexError("Convex denied deleting this project. Check your connected Convex team.");
+  }
+  if (response.status === 400) {
+    const body = await response.text().catch(() => "");
+    if (/not\s*found|already\s+deleted/i.test(body)) return false;
+    throw new ConvexError("Convex rejected deleting this project.");
+  }
+  ensure(response.ok, unavailable, 502);
+  return true;
 }

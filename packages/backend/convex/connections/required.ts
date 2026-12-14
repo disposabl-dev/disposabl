@@ -29,7 +29,7 @@ export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
 
   const github = saved?.github ?? (await connect("github"));
   const convex = saved?.convex ?? (await connect("convex"));
-  const [githubActions, createConvexProject] = await Promise.all([
+  const [githubActions, convexActions] = await Promise.all([
     checkGithub(userId, github, async (tokens) => {
       await ctx.runMutation(internal.connections.internal.updateGithubTokens, {
         userId,
@@ -40,6 +40,6 @@ export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
     checkConvex(userId, convex),
   ]);
   if (!githubActions) return connect("github");
-  if (!createConvexProject) return connect("convex");
-  return { github, teamId: convex.teamId, ...githubActions, createConvexProject };
+  if (!convexActions) return connect("convex");
+  return { github, teamId: convex.teamId, ...githubActions, ...convexActions };
 }

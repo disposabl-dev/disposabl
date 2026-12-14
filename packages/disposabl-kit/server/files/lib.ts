@@ -191,6 +191,22 @@ async function deletePage(ctx: MutationCtx, { userId, cursor }: { userId: string
     await ctx.scheduler.runAfter(0, internal.lib.deleteBatch, { userId, cursor: batch.continueCursor });
 }
 
+export const deleteFiles = mutation({
+  args: { userId: v.string(), fileIds: v.array(v.string()) },
+  returns: v.number(),
+  handler: async (ctx, { userId, fileIds }) => {
+    let deleted = 0;
+    for (const rawId of new Set(fileIds)) {
+      const id = ctx.db.normalizeId("files", rawId);
+      const file = id && (await ctx.db.get("files", id));
+      if (!file || file.userId !== userId || file.state === "deleting") continue;
+      await cleanup(ctx, file, "deleting");
+      deleted++;
+    }
+    return deleted;
+  },
+});
+
 export const deleteUserFiles = mutation({
   args: { userId: v.string() },
   returns: v.null(),
