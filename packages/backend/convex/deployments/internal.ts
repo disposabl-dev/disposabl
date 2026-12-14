@@ -1,187 +1,133 @@
-import type { WithoutSystemFields } from "convex/server";
-import { v, type Infer } from "convex/values";
+import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type MutationCtx, type QueryCtx } from "../_generated/server";
+import { internalMutation, type QueryCtx } from "../_generated/server";
 import { getConnections } from "../connections/internal";
-import schema, { deploymentTypes } from "../schema";
+import { findPreview } from "../previews/internal";
+import schema from "../schema";
 
-const source = {
-  repositoryId: v.number(),
-  installationId: v.string(),
-  runId: v.number(),
-  attempt: v.number(),
-  commitSha: v.string(),
-};
-const runEvent = v.object({
-  ...source,
-  preview: v.optional(schema.doc("previews").pick("branchId", "previewSlug")),
-  requestedAt: v.number(),
-  completedAt: v.optional(v.number()),
-});
-const jobEvent = v.object({
-  ...source,
-  jobId: v.number(),
-  platforms: v.array(schema.doc("deployments").fields.platform),
-  ...deploymentTypes.fields,
-  ...schema
-    .doc("deployments")
-    .pick("status", "queuedAt", "startedAt", "completedAt", "url", "errorMessage").fields,
-});
+type Scope = Pick<Doc<"deployments">, "appId" | "previewId" | "commitSha">;
+const platforms = ["web", "ios", "android", "macos"] as const;
 
-type Run = Infer<typeof runEvent>;
-type Job = Infer<typeof jobEvent>;
-type Target = Pick<Doc<"deployments">, "platform" | "type">;
-
-export function findDeployment(ctx: QueryCtx, githubRunKey: string, { platform, type }: Target) {
+export function findApp(ctx: QueryCtx, repositoryId: number) {
   return ctx.db
-    .query("deployments")
-    .withIndex("by_githubRunKey_and_platform_and_type", (q) =>
-      q.eq("githubRunKey", githubRunKey).eq("platform", platform).eq("type", type),
-    )
-    .unique();
-}
-
-async function context(ctx: MutationCtx, event: Run | Job) {
-  const { repositoryId, installationId, runId, attempt, commitSha } = event;
-  const app = await ctx.db
     .query("apps")
     .withIndex("by_githubRepositoryId", (q) => q.eq("githubRepositoryId", repositoryId))
     .unique();
-  if (!app) return null;
-  const connection = await getConnections(ctx, app.userId);
-  if (connection?.github?.installationId !== installationId) return null;
-
-  const githubRunKey = `${repositoryId}:${runId}:${attempt}`;
-  const run = await ctx.db
-    .query("workflowRuns")
-    .withIndex("by_githubRunKey", (q) => q.eq("githubRunKey", githubRunKey))
-    .unique();
-  if (run && (run.appId !== app._id || run.commitSha !== commitSha)) return null;
-  return { app, run, githubRunKey };
 }
 
-async function skipPending(ctx: MutationCtx, githubRunKey: string, completedAt: number) {
-  // A blocked matrix may never emit platform jobs. An active job can still deliver its result late.
-  const builds = await ctx.db
+function builds(ctx: QueryCtx, { appId, previewId, commitSha }: Scope) {
+  return ctx.db
     .query("deployments")
-    .withIndex("by_githubRunKey_and_platform_and_type", (q) => q.eq("githubRunKey", githubRunKey))
-    .take(6); // Four native targets and two mobile OTA releases.
-  for (const build of builds) {
-    if (build.status === "pending") {
-      await ctx.db.patch("deployments", build._id, {
-        status: "skipped",
-        completedAt,
-        updatedAt: Date.now(),
-      });
-    }
-  }
+    .withIndex("by_commit", (q) =>
+      q.eq("appId", appId).eq("previewId", previewId).eq("commitSha", commitSha),
+    )
+    .take(6); // Web, three native platforms and two mobile updates.
 }
 
-function create(ctx: MutationCtx, run: WithoutSystemFields<Doc<"workflowRuns">>, target: Target) {
-  const { appId, previewId, githubRunKey, commitSha, requestedAt } = run;
-  return ctx.db.insert("deployments", {
-    appId,
-    previewId,
-    githubRunKey,
-    commitSha,
-    requestedAt,
-    ...target,
-    environment: previewId ? "preview" : "production",
-    status: "pending",
-    updatedAt: Date.now(),
-  });
-}
+const event = v.object({
+  repositoryId: v.number(),
+  installationId: v.string(),
+  commitSha: v.string(),
+  preview: v.optional(schema.doc("previews").pick("branchId", "previewSlug")),
+  updatedAt: v.number(),
+  finished: v.boolean(),
+  job: v.optional(
+    v.object({
+      platforms: v.array(schema.doc("deployments").fields.platform),
+      createdAt: v.number(),
+      ...schema.doc("deployments").pick("type", "status", "url", "errorMessage").fields,
+    }),
+  ),
+});
 
-export const reportRun = internalMutation({
-  args: { event: runEvent },
+export const report = internalMutation({
+  args: { event, retry: v.optional(v.number()) },
   returns: v.null(),
-  handler: async (ctx, { event }) => {
-    const source = await context(ctx, event);
-    if (!source || source.run?.completedAt) return null;
-    const { app, githubRunKey } = source;
-    let runId = source.run?._id;
-    if (!runId) {
-      const previewId: Id<"previews"> | undefined =
-        event.preview &&
-        (await ctx.runMutation(internal.previews.internal.create, { appId: app._id, ...event.preview }));
-      const run = {
-        githubRunKey,
-        appId: app._id,
-        previewId,
-        commitSha: event.commitSha,
-        requestedAt: event.requestedAt,
-      };
-      runId = await ctx.db.insert("workflowRuns", run);
-      // A rerun can include just one failed job. Let those jobs declare their own targets.
-      if (event.attempt === 1) {
-        await create(ctx, run, { platform: "web", type: "native" });
-        if (!previewId) {
-          for (const platform of new Set(app.platforms)) {
-            if (platform === "ios" || platform === "android" || platform === "macos") {
-              await create(ctx, run, { platform, type: "native" });
-            }
-          }
+  handler: async (ctx, { event, retry = 0 }) => {
+    const { repositoryId, installationId, commitSha, preview, job, updatedAt } = event;
+    const app = await findApp(ctx, repositoryId);
+    if (!app || (await getConnections(ctx, app.userId))?.github?.installationId !== installationId)
+      return null;
+
+    const appId = app._id;
+    let previewId: Id<"previews"> | undefined;
+    if (preview) {
+      previewId = job
+        ? (await findPreview(ctx, appId, preview.previewSlug))?._id
+        : await ctx.runMutation(internal.previews.internal.create, { appId, ...preview });
+    }
+    const scope = { appId, previewId, commitSha };
+    const environment = preview ? "preview" : "production";
+    const rows = preview && !previewId ? [] : await builds(ctx, scope);
+    if (!rows.length) {
+      if (job) {
+        // Only a verified workflow_run can open a deployment. Delivery order is not guaranteed.
+        const delay = [1000, 5000, 30000][retry];
+        if (delay)
+          await ctx.scheduler.runAfter(delay, internal.deployments.internal.report, {
+            event,
+            retry: retry + 1,
+          });
+        return null;
+      }
+      for (const platform of platforms) {
+        if (platform !== "web" && (preview || !app.platforms.includes(platform))) continue;
+        await ctx.db.insert("deployments", {
+          ...scope,
+          environment,
+          platform,
+          type: "native",
+          status: event.finished ? "skipped" : "pending",
+          updatedAt,
+        });
+      }
+      return null;
+    }
+
+    if (job) {
+      const { platforms: targets, createdAt, ...result } = job;
+      for (const platform of targets) {
+        const row = rows.find((d) => d.platform === platform && d.type === job.type);
+        if (!row) {
+          await ctx.db.insert("deployments", { ...scope, environment, platform, ...result, updatedAt });
+          continue;
+        }
+        // A new job for the same commit can reopen a finished deployment.
+        const newJob = createdAt > row.updatedAt;
+        const terminal = job.status !== "pending" && job.status !== "building";
+        // A real result can arrive after workflow completion inferred a skip.
+        const lateResult = row.status === "skipped" && terminal && job.status !== "skipped";
+        if (!newJob && !lateResult) {
+          if (updatedAt < row.updatedAt || row.status === job.status) continue;
+          if (row.status !== "pending" && !(row.status === "building" && terminal)) continue;
+        }
+        const artifacts = newJob || (terminal && job.status !== "success") ? undefined : row.artifacts;
+        await ctx.db.patch("deployments", row._id, {
+          status: job.status,
+          updatedAt,
+          errorMessage: job.errorMessage,
+          artifacts,
+          url: job.status === "success" ? (artifacts?.[0]?.url ?? job.url) : undefined,
+        });
+      }
+    }
+
+    // GitHub can skip an entire matrix without sending a job event for each blocked platform.
+    if (event.finished) {
+      for (const row of rows) {
+        if (
+          row.status === "pending" &&
+          row.updatedAt <= updatedAt &&
+          !job?.platforms.includes(row.platform)
+        ) {
+          await ctx.db.patch("deployments", row._id, { status: "skipped", updatedAt });
         }
       }
     }
-
-    if (event.completedAt !== undefined) {
-      const completedAt = event.completedAt;
-      await ctx.db.patch("workflowRuns", runId, { completedAt });
-      await skipPending(ctx, githubRunKey, completedAt);
-    }
     return null;
   },
 });
-
-export const reportJob = internalMutation({
-  args: { event: jobEvent, retry: v.optional(v.number()) },
-  returns: v.null(),
-  handler: async (ctx, { event, retry = 0 }) => {
-    const source = await context(ctx, event);
-    if (!source) return null;
-    const { run, githubRunKey } = source;
-    if (!run) {
-      // Job deliveries can beat the run event containing the workflow path and PR number.
-      const delay = [1000, 5000, 30000][retry];
-      if (delay)
-        await ctx.scheduler.runAfter(delay, internal.deployments.internal.reportJob, {
-          event,
-          retry: retry + 1,
-        });
-      return null;
-    }
-    const { platforms, type, status, queuedAt, startedAt, completedAt, jobId, errorMessage, url } =
-      event;
-    if (run.completedAt && !completedAt) return null;
-    for (const platform of platforms) {
-      if (run.previewId && platform !== "web") continue;
-      const row = await findDeployment(ctx, githubRunKey, { platform, type });
-      if (row?.githubJobId && row.githubJobId !== jobId) continue;
-      if (row?.status === status && row.githubJobId && row.completedAt === completedAt) continue;
-      if (!completedAt && (row?.completedAt || row?.status === "building")) continue;
-      const id = row?._id ?? (await create(ctx, run, { platform, type }));
-      await ctx.db.patch("deployments", id, {
-        githubJobId: jobId,
-        status,
-        queuedAt,
-        startedAt,
-        completedAt,
-        ...(completedAt && status !== "success" && { artifacts: undefined }),
-        url: status === "success" ? (row?.artifacts?.[0]?.url ?? url) : undefined,
-        errorMessage,
-        updatedAt: Date.now(),
-      });
-      if (platform === "web" && !run.previewId && completedAt && status !== "success") {
-        await skipPending(ctx, githubRunKey, completedAt);
-      }
-    }
-    return null;
-  },
-});
-
-const platforms = ["web", "ios", "android", "macos"] as const;
 
 export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previewId?: Id<"previews">) {
   const environment = previewId ? "preview" : "production";
@@ -189,7 +135,7 @@ export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previe
     platforms.map(async (platform) => {
       const latest = await ctx.db
         .query("deployments")
-        .withIndex("by_target_and_requestedAt", (q) =>
+        .withIndex("by_target", (q) =>
           q
             .eq("appId", appId)
             .eq("environment", environment)

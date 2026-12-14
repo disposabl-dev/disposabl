@@ -10,8 +10,6 @@ const runDelivery = z.object({
   ...source,
   action: z.enum(["requested", "in_progress", "completed"]),
   workflow_run: z.object({
-    id: positiveId,
-    run_attempt: positiveId,
     path: z.literal(".github/workflows/pipeline.yml"),
     event: z.enum(["push", "pull_request"]),
     head_repository: reference,
@@ -26,7 +24,6 @@ const runDelivery = z.object({
       ),
     ),
     created_at: z.string(),
-    run_started_at: z.nullish(z.string()),
     updated_at: z.optional(z.string()),
   }),
 });
@@ -34,9 +31,7 @@ const jobDelivery = z.object({
   ...source,
   action: z.enum(["waiting", "queued", "in_progress", "completed"]),
   workflow_job: z.object({
-    id: positiveId,
-    run_id: positiveId,
-    run_attempt: positiveId,
+    head_branch: z.string(),
     workflow_name: z.literal("Pipeline"),
     head_sha: z.string().check(z.minLength(1)),
     name: z.string(),
@@ -57,6 +52,15 @@ function timestamp(value?: string | null) {
   return typeof time === "number" && Number.isFinite(time) ? time : undefined;
 }
 
+function previewTarget(branch: string, number: number) {
+  const slug =
+    branch
+      .match(/[a-zA-Z0-9]+/g)
+      ?.join("-")
+      .toLowerCase() ?? "preview";
+  return { branchId: `refs/pull/${number}/merge`, previewSlug: `${slug}-${number}` };
+}
+
 function runTarget(run: Run, repositoryId: number) {
   if (run.head_repository.id !== repositoryId) return;
   if (run.event === "push" && run.head_branch === "main") return {};
@@ -65,16 +69,18 @@ function runTarget(run: Run, repositoryId: number) {
     (pr) => pr.head.repo.id === repositoryId && pr.head.ref === run.head_branch,
   );
   if (prs?.length !== 1) return;
-  const number = prs[0].number;
-  const slug =
-    run.head_branch
-      .match(/[a-zA-Z0-9]+/g)
-      ?.join("-")
-      .toLowerCase() ?? "preview";
-  return { preview: { branchId: `refs/pull/${number}/merge`, previewSlug: `${slug}-${number}` } };
+  return { preview: previewTarget(run.head_branch, prs[0].number) };
 }
 
-function targets(name: string) {
+function targets({ name, head_branch }: Job) {
+  const pr = /^web \(PR (\d+)\)$/.exec(name);
+  if (pr)
+    return {
+      type: "native",
+      platforms: ["web"],
+      preview: previewTarget(head_branch, Number(pr[1])),
+    } as const;
+  if (head_branch !== "main") return;
   if (name === "web") return { type: "native", platforms: ["web"] } as const;
   for (const platform of ["ios", "android", "macos"] as const) {
     if (name === `native-${platform}` || name === `native (${platform})`) {
@@ -88,7 +94,7 @@ function targets(name: string) {
   return { type: "ota", platforms } as const;
 }
 
-function outcome(job: Job) {
+function outcome(job: Job, web: boolean) {
   if (job.status === "waiting" || job.status === "queued") return { status: "pending" } as const;
   if (job.status === "in_progress") return { status: "building" } as const;
   if (job.status !== "completed" || !job.conclusion) return;
@@ -99,7 +105,7 @@ function outcome(job: Job) {
     const errorMessage = failure ? `Failed step: ${failure.name.slice(0, 256)}` : job.conclusion;
     return { status: "error", errorMessage } as const;
   }
-  if (job.name === "web") {
+  if (web) {
     const successful = job.steps?.filter((step) => step.conclusion === "success") ?? [];
     if (successful.some((step) => step.name === "Build web without deployment")) {
       return { status: "skipped" } as const;
@@ -139,46 +145,44 @@ export const workflowEvent = httpAction(async (ctx, request) => {
     if (!payload) return ignored;
     const { workflow_run: run, action, repository, installation } = payload;
     const target = runTarget(run, repository.id);
-    const requestedAt = timestamp(run.run_attempt === 1 ? run.created_at : run.run_started_at);
-    const completedAt = action === "completed" ? timestamp(run.updated_at) : undefined;
-    if (!target || !requestedAt || (action === "completed" && !completedAt)) return ignored;
-    await ctx.runMutation(internal.deployments.internal.reportRun, {
+    const finished = action === "completed";
+    const updatedAt = timestamp(finished ? run.updated_at : run.created_at);
+    if (!target || !updatedAt) return ignored;
+    await ctx.runMutation(internal.deployments.internal.report, {
       event: {
         ...target,
         repositoryId: repository.id,
         installationId: String(installation.id),
-        runId: run.id,
-        attempt: run.run_attempt,
         commitSha: run.head_sha,
-        requestedAt,
-        completedAt,
+        updatedAt,
+        finished,
       },
     });
   } else {
     const payload = jobDelivery.safeParse(data).data;
     if (!payload || payload.action !== payload.workflow_job.status) return ignored;
     const { workflow_job: job, repository, installation } = payload;
-    const target = targets(job.name);
-    const result = outcome(job);
-    const completedAt = job.status === "completed" ? timestamp(job.completed_at) : undefined;
-    if (!target || !result || (job.status === "completed" && !completedAt)) return ignored;
-    await ctx.runMutation(internal.deployments.internal.reportJob, {
+    const target = targets(job);
+    if (!target) return ignored;
+    const web = target.platforms[0] === "web";
+    const result = outcome(job, web);
+    const createdAt = timestamp(job.created_at);
+    const updatedAt =
+      job.status === "completed"
+        ? timestamp(job.completed_at)
+        : job.status === "in_progress"
+          ? timestamp(job.started_at)
+          : createdAt;
+    if (!result || !createdAt || !updatedAt) return ignored;
+    await ctx.runMutation(internal.deployments.internal.report, {
       event: {
         repositoryId: repository.id,
         installationId: String(installation.id),
-        ...result,
-        type: target.type,
-        platforms: [...target.platforms],
-        jobId: job.id,
-        runId: job.run_id,
-        attempt: job.run_attempt,
         commitSha: job.head_sha,
-        queuedAt: timestamp(job.created_at),
-        startedAt:
-          result.status === "pending" || job.conclusion === "skipped"
-            ? undefined
-            : timestamp(job.started_at),
-        completedAt,
+        updatedAt,
+        preview: "preview" in target ? target.preview : undefined,
+        finished: web && (result.status === "error" || result.status === "skipped"),
+        job: { ...result, type: target.type, platforms: [...target.platforms], createdAt },
       },
     });
   }

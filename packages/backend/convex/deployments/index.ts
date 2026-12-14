@@ -4,7 +4,7 @@ import { components } from "../_generated/api";
 import { env, mutation } from "../_generated/server";
 import { GITHUB_ACTIONS_ISSUER } from "../constants";
 import { ensure } from "../lib/errors";
-import { findDeployment } from "./internal";
+import { findApp } from "./internal";
 
 const id = z.string().check(z.regex(/^[1-9]\d*$/));
 const githubJob = z.object({
@@ -14,8 +14,6 @@ const githubJob = z.object({
   repository: z.string(),
   repository_id: id,
   workflow_ref: z.string(),
-  run_id: id,
-  run_attempt: id,
   sha: z.string(),
 });
 const primary = { ios: "ipa", android: "apk", macos: "zip" } as const;
@@ -48,20 +46,21 @@ export const generateUploadUrls = mutation({
     );
     ensure(!includeBundle || platform === "android", "Only Android publishes a bundle.");
 
-    const key = `${job.repository_id}:${job.run_id}:${job.run_attempt}`;
-    const run = await ctx.db
-      .query("workflowRuns")
-      .withIndex("by_githubRunKey", (q) => q.eq("githubRunKey", key))
+    const app = await findApp(ctx, Number(job.repository_id));
+    ensure(app && String(app.githubRepositoryId) === job.repository_id, "Repository mismatch.");
+    const build = await ctx.db
+      .query("deployments")
+      .withIndex("by_commit", (q) =>
+        q
+          .eq("appId", app._id)
+          .eq("previewId", undefined)
+          .eq("commitSha", job.sha)
+          .eq("platform", platform)
+          .eq("type", "native"),
+      )
       .unique();
     ensure(
-      run && !run.completedAt && !run.previewId && run.commitSha === job.sha,
-      "Inactive workflow run.",
-    );
-    const app = await ctx.db.get("apps", run.appId);
-    ensure(app && String(app.githubRepositoryId) === job.repository_id, "Repository mismatch.");
-    const build = await findDeployment(ctx, key, { platform, type: "native" });
-    ensure(
-      build && build.appId === app._id && build.status === "building" && build.githubJobId,
+      build?.environment === "production" && build.status === "building",
       "No active native job for this platform.",
     );
     ensure(!build.artifacts, "Upload URLs already issued for this build.");

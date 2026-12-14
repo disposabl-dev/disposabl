@@ -125,6 +125,7 @@ async function setup() {
         run_id: main.id,
         run_attempt: 1,
         head_sha: main.head_sha,
+        head_branch: "main",
         created_at: queued,
         started_at: started,
         steps: [],
@@ -139,7 +140,8 @@ test("signed PR events reuse one preview and do not expose preview history to ot
   const { t, appId, owner, history, run, job } = await setup();
   expect(await run(pr)).toBe(204);
   await run(pr, "in_progress");
-  await job(1, "web", "completed", {
+  await job(1, "web (PR 42)", "completed", {
+    head_branch: pr.head_branch,
     steps: [{ name: "Published web at https://preview.example.org", conclusion: "success" }],
   });
 
@@ -153,11 +155,10 @@ test("signed PR events reuse one preview and do not expose preview history to ot
   const result = await owner.query(api.previews.index.get, args);
   expect(result.deployments).toHaveLength(1);
   expect(result.deployments[0]).toMatchObject({
-    githubJobId: 1,
     url: "https://preview.example.org",
     status: "success",
   });
-  await run({ ...pr, id: 790, head_sha: "b".repeat(40) });
+  await run({ ...pr, id: 790, created_at: "2026-12-10T12:08:00Z", head_sha: "b".repeat(40) });
   const next = await owner.query(api.previews.index.get, args);
   expect(next.deployments).toHaveLength(1);
   expect(next.deployments[0]).toMatchObject({
@@ -173,6 +174,27 @@ test("signed PR events reuse one preview and do not expose preview history to ot
     expect(await visitor.query(api.previews.index.get, args)).toBeNull();
     expect(await visitor.query(api.apps.index.get, { appId })).toBeNull();
   }
+});
+
+test("one commit can be on main and two PRs without mixing deployments", async () => {
+  const { t, appId, owner, run, job, history } = await setup();
+  await run(main);
+  await run(pr);
+  await run({ ...pr, pull_requests: [{ ...pr.pull_requests[0], number: 43 }] });
+  await job(1, "web (PR 42)", "completed", {
+    head_branch: pr.head_branch,
+    steps: [{ name: "Deploy web preview", conclusion: "success" }],
+  });
+  const previewStatus = async (number) => {
+    const previewId = await t.mutation(internal.previews.internal.create, {
+      appId,
+      previewSlug: `feat-search-${number}`,
+    });
+    return (await owner.query(api.previews.index.get, { previewId })).deployments[0].status;
+  };
+  expect(await previewStatus(42)).toBe("success");
+  expect(await previewStatus(43)).toBe("pending");
+  expect((await history()).every((row) => row.status === "pending")).toBe(true);
 });
 
 test("the same preview slug is independent for each app", async () => {
@@ -211,22 +233,36 @@ test("web gates native jobs, queue time includes provisioning and job events nev
   const ios = async () => (await history()).find((d) => d.platform === "ios");
   expect(await ios()).toMatchObject({
     status: "pending",
-    requestedAt: Date.parse(requested),
-    queuedAt: Date.parse(queued),
+    updatedAt: Date.parse(queued),
   });
-  expect((await ios()).startedAt).toBeUndefined();
   await job(2, "native-ios", "in_progress");
   await job(2, "native-ios", "queued");
-  expect(await ios()).toMatchObject({ status: "building", startedAt: Date.parse(started) });
+  expect(await ios()).toMatchObject({ status: "building", updatedAt: Date.parse(started) });
   await job(2, "native-ios", "completed");
   await job(2, "native-ios", "completed");
   await job(2, "native-ios", "in_progress");
   expect(await ios()).toMatchObject({
     status: "success",
-    completedAt: Date.parse(finished),
-    githubJobId: 2,
+    updatedAt: Date.parse(finished),
   });
   expect(await history()).toHaveLength(4);
+});
+
+test("a partial rerun updates the same deployment and ignores an earlier result", async () => {
+  const { t, run, job, history } = await setup();
+  await run(main);
+  await job(1, "native-ios", "completed", { conclusion: "failure" });
+  const before = await history();
+  const created_at = "2026-12-10T12:09:00Z";
+  await job(2, "native-ios", "in_progress", { created_at, started_at: "2026-12-10T12:10:00Z" });
+  await job(1, "native-ios", "completed", { conclusion: "failure" });
+  const after = await history();
+  expect(after.find((d) => d.platform === "ios")).toMatchObject({
+    _id: before.find((d) => d.platform === "ios")._id,
+    status: "building",
+  });
+  expect(after.filter((d) => d.platform !== "ios")).toEqual(before.filter((d) => d.platform !== "ios"));
+  expect(await t.run(({ db }) => db.query("deployments").take(5))).toHaveLength(4);
 });
 
 test("web errors and build-only jobs leave blocked native targets skipped", async () => {
@@ -247,7 +283,7 @@ test("web errors and build-only jobs leave blocked native targets skipped", asyn
     if (expected === "error") expect(web.errorMessage).toContain(step);
     const blocked = results.filter((d) => d.platform !== "web");
     expect(blocked.map((d) => d.status)).toEqual(["skipped", "skipped", "skipped"]);
-    expect(blocked.every((d) => !d.startedAt)).toBe(true);
+    expect(blocked.every((d) => d.updatedAt === Date.parse(finished))).toBe(true);
   }
 });
 
@@ -264,10 +300,11 @@ test("an atomic OTA release updates only its listed targets and leaves native hi
     await job(id, "native-" + platform, "completed");
   }
   const native = await history();
-  await job(4, "ota (ios android)", "in_progress");
+  const ota = { created_at: "2026-12-10T12:07:00Z", started_at: "2026-12-10T12:08:00Z" };
+  await job(4, "ota (ios android)", "in_progress", ota);
   await run(main, "completed");
   expect((await history()).filter((d) => d.status === "building")).toHaveLength(2);
-  await job(4, "ota (ios android)", "completed");
+  await job(4, "ota (ios android)", "completed", { ...ota, completed_at: "2026-12-10T12:09:00Z" });
   const rows = await history();
   expect(
     rows
@@ -275,16 +312,19 @@ test("an atomic OTA release updates only its listed targets and leaves native hi
       .map((d) => d.platform)
       .sort(),
   ).toEqual(["android", "ios"]);
-  expect(rows.filter((d) => d.githubJobId === 4 && d.status === "success")).toHaveLength(2);
+  expect(rows.filter((d) => d.type === "ota" && d.status === "success")).toHaveLength(2);
   for (const row of rows.filter((d) => d.type === "ota")) {
     expect(row.url).toBeDefined();
     expect(row.url).toBe(native.find((build) => build.platform === row.platform).url);
   }
   await run({ ...main, run_attempt: 2 }, "in_progress");
-  await job(5, "ota (ios)", "completed", { run_attempt: 2 });
+  await job(5, "ota (ios)", "completed", {
+    created_at: "2026-12-10T12:11:00Z",
+    completed_at: "2026-12-10T12:12:00Z",
+  });
   expect(await history()).toHaveLength(4);
   expect((await history()).find((d) => d.platform === "ios" && d.type === "ota")).toMatchObject({
-    githubJobId: 5,
+    updatedAt: Date.parse("2026-12-10T12:12:00Z"),
     url: native.find((build) => build.platform === "ios").url,
   });
 });
@@ -307,10 +347,10 @@ test("invalid signatures, unrelated runs, forks and another installation cannot 
 test("a late older run cannot replace the latest deployment for any platform", async () => {
   const { run, history } = await setup();
   await run(main);
-  await run({ ...main, id: 788, created_at: "2026-12-09T12:01:00Z" });
+  await run({ ...main, id: 788, head_sha: "b".repeat(40), created_at: "2026-12-09T12:01:00Z" });
   const rows = await history();
   expect(rows).toHaveLength(4);
-  expect(rows.every((row) => row.githubRunKey === "123:789:1")).toBe(true);
+  expect(rows.every((row) => row.commitSha === main.head_sha)).toBe(true);
 });
 
 const claims = {
@@ -380,7 +420,7 @@ test("upload authorization rejects unrelated identities, inactive builds and non
       { event_name: "pull_request" },
       { workflow_ref: "test/search/.github/workflows/test.yml@refs/heads/main" },
       { repository_id: "456" },
-      { run_attempt: "2" },
+      { workflow_ref: "test/search/.github/workflows/pipeline.yml@refs/heads/dev" },
       { sha: "b".repeat(40) },
     ].map((overrides) => t.withIdentity({ ...claims, ...overrides })),
   ]) {
@@ -402,18 +442,17 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
   const first = await t.mutation(internal.previews.internal.create, { appId, previewSlug: "first-1" });
   const other = await t.mutation(internal.previews.internal.create, { appId, previewSlug: "other-2" });
   await t.run(async ({ db }) => {
-    const insert = (previewId, platform, requestedAt, type, status, url) =>
+    const insert = (previewId, platform, updatedAt, type, status, url) =>
       db.insert("deployments", {
         appId,
         previewId,
         environment: previewId ? "preview" : "production",
         platform,
         commitSha: main.head_sha,
-        requestedAt,
         type,
         status,
         url,
-        updatedAt: requestedAt,
+        updatedAt,
       });
     await insert(first, "ios", 1, "native", "success", "first-old.ipa");
     await insert(first, "ios", 2, "native", "success", "first.ipa");

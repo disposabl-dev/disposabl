@@ -180,13 +180,13 @@ Creating an empty repository does not provision that workflow or its deploy keys
 Tracking requires no additional repository secrets or reporting steps.
 
 Same-repository pull requests reuse a web preview per app and slug (for example
-`feat-search-42`). Pushes to `main` record production deployments. Each attempt
-is separate. The first attempt starts pending for web and the configured native
-platforms. Partial reruns only record jobs that GitHub retries.
+`feat-search-42`). The web job includes the PR number in its name so two
+previews can build the same commit independently. Pushes to `main` record
+production deployments. Retrying a job updates the same deployment for that
+commit, platform, type and preview or production environment.
 
 - Waiting for dependencies or a runner counts as `pending`. Each job becomes
-  `building` when it starts. Times are Unix milliseconds in `requestedAt`,
-  `queuedAt`, `startedAt` and `completedAt` when available.
+  `building` when it starts. GitHub keeps the full timing and attempt history.
 - Web and `native-<platform>` use type `native`. A shared `ota (ios android)`
   job creates one `ota` record per listed platform. Keep these job names in
   sync with [the event handler](convex/deployments/github.ts).
@@ -198,13 +198,13 @@ platforms. Partial reruns only record jobs that GitHub retries.
 The signed-in owner can call `client.query(api.previews.index.get, { previewId })`
 or `client.query(api.apps.index.get, { appId })`. Each result contains
 the `preview` or `app` and one latest deployment per platform. App results
-contain production deployments only. Older attempts stay in the database.
+contain production deployments only.
 
 Mobile OTA jobs publish signed bundles for installed apps. When the latest
 iOS or Android record is an OTA without a download, its returned `url` and
 `artifacts` come from the latest successful native build for the same app,
 platform and preview or production environment. Without a matching build,
-there is no download link. The OTA keeps its own status, commit and timestamps.
+there is no download link. The OTA keeps its own status, commit and update time.
 The current PR pipeline builds web only. macOS uses a native ZIP and Sparkle.
 
 ### Native build uploads
@@ -217,8 +217,8 @@ Keep this URL pointed at Disposabl when generating workflows for other apps.
 
 Only the native job has `id-token: write`. GitHub supplies the
 [OIDC request credentials](https://docs.github.com/en/actions/reference/security/oidc#methods-for-requesting-the-oidc-token).
-Convex verifies the token and matches the production pipeline, repository,
-attempt and commit to an active native build. The files component issues
+Convex verifies the token and matches the production pipeline, repository
+and commit to an active native build. The files component issues
 [presigned B2 uploads](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api#pre-signed-urls)
 owned by the app's user. Missing tracking or B2 configuration fails the job.
 
