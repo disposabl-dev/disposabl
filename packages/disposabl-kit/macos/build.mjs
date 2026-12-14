@@ -5,7 +5,7 @@ import { createHash, createPrivateKey, createPublicKey, hkdfSync } from "node:cr
 import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-const { id, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
+const { macosId: id, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
 const { OTA_SIGNING_KEY_PEM: pem, CONVEX_SITE_URL: site } = process.env;
 delete process.env.OTA_SIGNING_KEY_PEM;
 const build = `${process.env.GITHUB_RUN_NUMBER ?? 1}.${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
@@ -58,6 +58,8 @@ if (base && (base.protocol !== "https:" || base.username || base.password)) {
 }
 rmSync(dist, { recursive: true, force: true });
 if (key) prepareSparkle();
+// Keep the installed desktop identity and Sparkle signing key across mobile releases.
+process.env.DISPOSABL_MACOS_BUILD = "1";
 run("one", ["build", "--target", "macos"]);
 const app = resolve(output, readFileSync(resolve(output, "last-app"), "utf8").split("\n")[0]);
 const plist = resolve(app, "Contents/Info.plist");

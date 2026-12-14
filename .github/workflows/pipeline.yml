@@ -42,6 +42,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run check
       - run: bun run lint
+      - run: bun test packages/disposabl-kit/tests
       - name: Check formatting
         run: bun run --cwd apps/app format --no-write --check
 

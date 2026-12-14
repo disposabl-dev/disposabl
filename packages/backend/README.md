@@ -29,13 +29,16 @@ The app and Convex read the same [disposabl.json](../../disposabl.json).
 ```json
 {
   "name": "Disposabl",
-  "id": "dev.disposabl.starter",
-  "scheme": "disposabl-starter",
-  "features": ["authentication"]
+  "id": "dev.disposabl.mobile",
+  "androidId": "com.yastai.disposabl",
+  "macosId": "dev.disposabl.one",
+  "version": "1.2.0",
+  "scheme": "disposabl",
+  "features": ["authentication", "payments"]
 }
 ```
 
-Remove `"authentication"` or omit `features` to hide the account UI and stop
+Remove both `"authentication"` and `"payments"` or omit `features` to hide the account UI and stop
 sign-in, refresh, desktop approvals and the authenticated HTTP API and MCP
 routes. Protected functions still require a user. The component registrations
 and tables stay in place so adding the feature again preserves existing accounts.
@@ -248,3 +251,79 @@ For a pending request, signed-out users go to `/login` with the original
 `/connect?request=…` path encoded in `redirectTo`. Signing in returns them to
 that request for an explicit decision. Only local consent requests are accepted
 as return paths. The agent receives the decision through its registered redirect URI.
+
+## Payments
+
+Disposabl includes `payments` in the app manifest. This enables accounts even if `authentication` is omitted. Deploy Convex and rebuild the clients together when changing the manifest. Removing the feature hides checkout, removes the HTTP and MCP operations and rejects payment actions. Existing subscriptions continue at the provider.
+
+Set `AUTUMN_SECRET_KEY` only in Convex. Never put store credentials or the Autumn key in a client build. A test key (`am_sk_test_…`) accepts only sandbox transactions. A live key accepts only production transactions. An empty catalog or a missing key never switches a live account to test mode. Use a sandbox key for new preview deployments under **Convex → Project Settings → Default environment variables**. Set it separately on any previews already created.
+
+### Catalog
+
+Connect Stripe to Autumn for hosted checkout. The shared [catalog](../disposabl-kit/payments.ts) uses the metered feature `disposabl_credits` and these product IDs.
+
+| Store ID and checkout `productId` | USD | Credits |
+| --- | ---: | ---: |
+| `disposabl_lite` | $5/month | 500 per month |
+| `disposabl_factory` | $99/month | 10,000 per month |
+| `credits_500_topup` | $5 | 500 |
+| `disposabl_topup_10` | $10 | 1,000 |
+| `disposabl_topup_25` | $25 | 2,500 |
+| `disposabl_topup_50` | $50 | 5,000 |
+| `disposabl_topup_100` | $100 | 10,000 |
+
+The store product IDs are stable across environments. Autumn's original `disposabl_monthly` plan has different allowances in live and sandbox. Keep these mappings in [the server](../disposabl-kit/server/payments/autumn.ts).
+
+| Subscription | Live Autumn plan | Sandbox Autumn plan |
+| --- | --- | --- |
+| Lite, 500 per month | `disposabl_lite` | `disposabl_monthly` |
+| Factory, 10,000 per month | `disposabl_factory` | `disposabl_factory` |
+| Existing subscribers, 750 per month | `disposabl_monthly` | `disposabl_legacy_monthly` |
+
+Use monthly resets and keep automatic enrollment off. All five top-ups use one prepaid Autumn add-on, `disposabl_topup`, with a one-off reset and zero included credits. Live pricing is $5 per 500 credits. Sandbox pricing is $0.01 per credit. The server sets the quantity, requires an active subscription and checks the price and credit allowance before checkout or a new grant. The authenticated Convex user ID is the Autumn customer ID.
+
+### Existing subscribers
+
+Keep `credits_500_monthly` ($5 for 750 per month) available for existing renewals. Play uses the base plan `monthly`. Never change the live `disposabl_monthly` allowance to 500. Exclude the legacy offer from new sales and portal plan changes. The app accepts it only through the store verification path. Reuse the existing `credits_500_topup` consumable.
+
+On the original store account, sign in to Disposabl and select **Settings → Plans & credits → Restore purchases**. The first restore verifies the active purchase with Apple or Google. Apple also requires the signed StoreKit transaction. Convex binds the original Apple transaction ID or hashed Play token to one user so future notifications can renew the same entitlement. New purchases instead use a server-generated account UUID.
+
+Before switching the published clients over, reconcile any balances held under older customer IDs separately. Restoring a subscription verifies the current paid period. It cannot recover a consumed top-up or import previous usage from a different account. Keep just one fulfillment path active per transaction during cutover.
+
+### Browser checkout
+
+On web and macOS, open **Account → Plans & credits**. The web app redirects to checkout and the desktop app opens the system browser. API clients can POST `{"productId":"disposabl_lite"}` to `/api/payments/checkout` or call the `payments_checkout` MCP tool with the same argument. Open the returned `url` in a browser. The URL alone grants no credits. Use `POST /api/payments/balance` with `{}` or `payments_balance` for the current plan and credit balance. Grant these scopes to existing clients if needed.
+
+### Test mobile purchases without developer accounts
+
+Enable `payments` and use a development or preview deployment with the Autumn sandbox catalog above. Set `AUTUMN_SECRET_KEY` to the sandbox secret and `STORE_TEST_MODE` to `simulate` on that deployment. Keep store credentials unset for the platforms you want to simulate. Build the app with `VITE_CONVEX_URL` pointing at that deployment. The simulator uses One’s native confirmation sheet and requires no Apple or Google account.
+
+1. Sign in, open **Settings → Plans & credits** and check for **Test Store**. Cancel a purchase or select **Simulate decline**. Neither grants credits.
+2. Confirm Lite and check for 500 credits. Tap **Restore purchases** twice. The app reads the signed-in customer’s balance from Autumn without issuing another grant.
+3. Buy a $10 top-up and check for 1,500 credits, including on web with the same account.
+4. Select **End test subscription**. The unused top-up credits remain, and another top-up requires an active plan. Try Factory to add 10,000 monthly credits.
+
+The test subscription lasts 30 days and does not auto-renew. Convex binds each pending order to the signed-in user for 15 minutes. Retrying confirmation uses the same Autumn ID. All signed-in users of this deployment can grant themselves sandbox credits. Keep simulation off on production deployments. Turning it off prevents new orders. End any test subscription before trying a store subscription with the same account.
+
+The test sheet exercises the app, Convex and Autumn. It cannot test Apple or Google purchase signatures, store notifications or automatic renewals. Use the store sandboxes below for those. A live Autumn key always disables simulation. Adding even one Apple credential disables iOS simulation, and setting `GOOGLE_PLAY_SERVICE_ACCOUNT` disables Android simulation. Incomplete credentials, failed store requests and empty product lists never trigger a simulated purchase.
+
+### Native stores
+
+The published iOS bundle uses `dev.disposabl.mobile`. Android builds, Play verification and notifications use `androidId` (`com.yastai.disposabl`). macOS keeps `dev.disposabl.one`. The server rejects receipts for other apps. In both stores, configure the two new subscriptions and four additional consumables from the table. Keep the published $5 consumable. Local prices come from the store. Only subscribers see top-ups. Mobile never falls back to web checkout.
+
+iOS uses [One.Purchases](../disposabl-kit/client/payments/Store.tsx). The [Android adapter](../disposabl-kit/client/payments/Store.android.tsx) calls Google Play Billing through a [Kotlin module](../../apps/app/native/PlayBilling.kt). Both use the same [store interface](../disposabl-kit/client/payments/types.ts). Once One supports Play Billing in standalone Android builds, replace the Android adapter and remove the Kotlin module and its `androidModules` entry in [the build configuration](../disposabl-kit/one.ts). Keep the server-side Play verification and acknowledgment steps.
+
+- In App Store Connect, put the two new subscriptions in the same group as the existing subscription. Verify all five consumables. Set `APP_STORE_ISSUER_ID`, `APP_STORE_KEY_ID` and `APP_STORE_PRIVATE_KEY` (In-App Purchase key in .p8 PEM format) on Convex.
+- In Play Console, create two subscriptions with auto-renewing monthly base plans named `monthly` and verify all five single-quantity consumables. Enable the Android Publisher API and give a service account purchase read, acknowledgment and consumption access for the app. Store its JSON in `GOOGLE_PLAY_SERVICE_ACCOUNT` on Convex.
+- Set a long random `STORE_WEBHOOK_SECRET`. Configure [App Store Server Notifications V2](https://developer.apple.com/documentation/appstoreservernotifications/enabling-app-store-server-notifications) and a [Play RTDN](https://developer.android.com/google/play/billing/getting-ready#configure-rtdn) Pub/Sub push subscription with wrapped delivery to `https://<deployment>.convex.site/payments/store?key=<URL-encoded secret>`. Keep this URL private. Choose the matching Apple sandbox or production destination. Enable one-time purchase and voided purchase events as well as subscriptions. Route test and live notifications to the correct deployments.
+
+Convex uses the notification as a lookup hint. It fetches the purchase from the store, matches the store account token to the signed-in customer and mirrors the verified period or consumable to Autumn with billing disabled. Renewals have distinct order IDs. Replays reuse the same ID. Expiry or refund removes the matching grant. Store subscriptions remain managed in their original store. After adding Play Billing to an existing app, bump the OTA runtime version and ship a fresh binary.
+
+### Test without live sales
+
+Build signed test apps against a stable preview by setting `VITE_CONVEX_URL` to that deployment’s `.convex.cloud` URL. The usual pull request job builds only the website. Keep the same preview for the duration of the test so it can resolve the account tokens.
+
+- [Apple sandbox and TestFlight](https://developer.apple.com/documentation/storekit/testing-in-app-purchases-with-sandbox) support free purchases with products configured in App Store Connect. With no product records, [StoreKit Testing in Xcode](https://developer.apple.com/documentation/xcode/setting-up-storekit-testing-in-xcode) can simulate the sheet locally. Those local transactions cannot grant backend credits.
+- [Google Play license testers](https://developer.android.com/google/play/billing/test/setup) can use an internal test build or a sideloaded build with the registered package name. Use an active test catalog, a license tester account and a test payment method. **A test track by itself can charge real money.** Play Billing Lab can accelerate renewals. A Convex preview cannot change the payment method selected by Play.
+
+Run `bun test packages/disposabl-kit/tests` from the repository root for the offline checks. In a store sandbox, buy Lite, restore twice and check that the balance stays at 500. Add a $10 top-up and check for 1,500. Refund the top-up and check for 500, then test renewal, cancellation and expiry. Verify the balance from the same account on web.

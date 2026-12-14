@@ -3,10 +3,11 @@ import googleMark from './google.png'
 import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/username-password'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { useMutation, useQuery } from 'convex/react'
-import { useReducedMotion } from 'one'
+import { One, useReducedMotion } from 'one'
 import { Button, Field, Form, Input, Spinner } from 'one/ui'
 import { useId, useState, type ReactNode } from 'react'
-import { project } from '../../features'
+import { paymentsEnabled, project } from '../../features'
+import { Payments } from '../payments/Payments'
 import type { AuthApi, Mode, Social } from './client'
 
 type Props = {
@@ -369,6 +370,7 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
         </Form.Root>
       ) : (
         <>
+          {paymentsEnabled && (desktop || One.platform === 'web') && <Payments />}
           {!desktop && account?.username && (
             <Button
               className="auth-social"

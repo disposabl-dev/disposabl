@@ -1,21 +1,10 @@
-# Create a Disposabl app
+# Disposabl
 
-Create a [Disposabl](https://github.com/disposabl-dev/disposabl) project with a One app and a Convex backend. Run any one of these commands.
-
-```sh
-bunx create-disposabl-app@latest my-app
-bun create disposabl-app my-app
-npx create-disposabl-app@latest my-app
-npm create disposabl-app@latest my-app
-```
-
-The CLI copies the starter into a new or empty directory. Omit the directory to use `my-app`, or pass `.` to use the current directory. Each release includes the committed repository except the CLI and its publishing workflow.
-
-Choose platforms and features at the prompts or pass them directly. For example, `bun create disposabl-app my-app --platforms ios,android --features authentication,billing` includes web and both mobile apps. Web is always included. Use `--features none` to start without accounts or billing. Unattended installs default to all supported platforms with authentication.
+This repository contains the Disposabl app and Convex backend. Payments are enabled here in [disposabl.json](disposabl.json). The separate [starter](https://github.com/disposabl-dev/create-disposabl-app) provides authentication without the Disposabl catalog.
 
 ## Run the web app
 
-Install [Bun](https://bun.com) and [One 3.5.0](https://github.com/onejs/one/releases/tag/v3.5.0), then run these commands from your new project.
+Install [Bun](https://bun.com) and [One 3.5.0](https://github.com/onejs/one/releases/tag/v3.5.0), then run these commands from the repository root.
 
 ```sh
 bun install
@@ -24,11 +13,17 @@ bun run dev:web
 
 Open the local URL printed by One. Edit [Home.tsx](apps/app/components/Home.tsx) and save to see your changes. The starter page works without Convex or an environment file.
 
-## Mobile starter
+## Mobile app
 
 On iOS and Android, Continue opens the sign-in sheet when accounts are configured. Tap the app name to explore as a guest. Without a backend or with authentication disabled, the app opens directly to Home. Replace [Home.tsx](apps/app/components/Home.tsx) with your content. Home is the only starter screen after onboarding. The [welcome screen and Settings sheet](packages/disposabl-kit/client/welcome) live in the kit.
 
-The optional `billing` feature enables subscription management and purchase restoration on iOS through StoreKit. Configure products in App Store Connect before release. Android hides these controls because One 3.5 has no Android purchases implementation.
+## Payments
+
+Set `AUTUMN_SECRET_KEY` on Convex. Open **Account → Plans & credits** on web and desktop, or **Settings → Plans & credits** on mobile. Desktop, API and MCP use browser checkout. Mobile purchases use StoreKit or Google Play and sync to the same Autumn customer.
+
+To test mobile purchases without developer accounts, set an Autumn sandbox key and `STORE_TEST_MODE=simulate` on a development or preview deployment. **Test Store** confirms purchases in a native sheet and updates the real sandbox balance. No money changes hands. Adding the store credentials switches each platform to its own billing system.
+
+Existing mobile subscribers keep 750 credits for $5/month. They can choose **Restore purchases** on the original store account. For new subscribers, Lite includes 500 credits for $5/month. Factory includes 10,000 for $99/month. Subscribers can add $5, $10, $25, $50 or $100 at 100 credits per dollar. See [payments setup and sandbox testing](packages/backend/README.md#payments) for the product IDs, store credentials, notifications and preview builds.
 
 ## Connect Convex (optional)
 
@@ -42,7 +37,7 @@ For new static pages, list their clean URLs in [the HTTP router](packages/backen
 
 Set `name` in [disposabl.json](disposabl.json) to change the name shown in the app, on the login and consent pages, and in MCP clients. Replace [app-icon.png](apps/app/public/app-icon.png) to change the logo.
 
-Include `"authentication"` in `features` for accounts, desktop browser sign-in and authenticated API access. Omit it to run the app without sign-in. See [authentication setup](packages/backend/README.md#authentication) for provider settings and how to change this later.
+Include `"authentication"` in `features` for accounts, desktop browser sign-in and authenticated API access. Remove both `authentication` and `payments` to run the app without sign-in. See [authentication setup](packages/backend/README.md#authentication) for provider settings and how to change this later.
 
 See the [backend guide](packages/backend/README.md) to expose internal functions through the HTTP API and MCP, create API keys, and configure browser consent.
 

@@ -3,7 +3,9 @@ import { useQuery } from 'convex/react'
 import { One, SchemeProvider, Slot, useUserScheme, getUserScheme, setUserScheme } from 'one'
 import { Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
 import { useEffect, useState, type ComponentType } from 'react'
-import { billingEnabled } from '../../features'
+import { paymentsEnabled } from '../../features'
+import { StorePanel, StoreSession } from '../payments/Payments'
+import { store } from '../payments/Store'
 import type { AuthApi } from '../auth/client'
 import { Welcome } from './Welcome'
 
@@ -38,8 +40,6 @@ const paths = {
     'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 12a4 10 0 1 1-8 0 4 10 0 1 1 8 0M2 12h20M5 5h14M5 19h14',
   haptics: 'M2 11v2m4-6v10m4-14v18m4-14v10m4-12v14m4-8v2',
   logout: 'M11 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6m-1-9h11m-5-5 5 5-5 5',
-  star: 'm12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z',
-  restore: 'M12 2l4 4-4 4m4-4h-5a8 8 0 1 0 9 9',
 }
 function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) {
   return (
@@ -191,65 +191,6 @@ function SignOut({ es, close }: { es: boolean; close: () => void }) {
   )
 }
 
-function Purchases({ es }: { es: boolean }) {
-  const [plan, setPlan] = useState<string>()
-  const [notice, setNotice] = useState<string>()
-  const [pending, setPending] = useState(false)
-  async function read(restore = false) {
-    setPending(true)
-    setNotice(undefined)
-    try {
-      if (restore) await One.Purchases.sync()
-      const owned = await One.Purchases.getCurrentEntitlements()
-      setPlan(owned.find((item) => item.productType === 'autoRenewable')?.productId)
-      if (restore)
-        setNotice(
-          owned.length
-            ? es
-              ? 'Compras restauradas'
-              : 'Purchases restored'
-            : es
-              ? 'No hay compras'
-              : 'No purchases to restore',
-        )
-    } catch {
-      if (restore) setNotice(es ? 'No se pudo restaurar' : 'Couldn’t restore purchases')
-    } finally {
-      setPending(false)
-    }
-  }
-  useEffect(() => {
-    void read()
-  }, [])
-  return (
-    <div className="settings-group">
-      <Button
-        className="settings-row"
-        disabled={pending}
-        onClick={() =>
-          void One.Purchases.showManageSubscriptions().then(
-            () => read(),
-            () => setNotice(es ? 'No disponible' : 'Subscriptions unavailable'),
-          )
-        }
-      >
-        <Icon name="star" />
-        <span className="settings-label">{es ? 'Suscripción' : 'Subscription'}</span>
-        <span>{plan ?? (es ? 'Gratis' : 'Free')} ›</span>
-      </Button>
-      <Button className="settings-row" disabled={pending} onClick={() => void read(true)}>
-        <Icon name="restore" />
-        <span>{es ? 'Restaurar compras' : 'Restore purchases'}</span>
-      </Button>
-      {notice && (
-        <span role="status" className="settings-row">
-          {notice}
-        </span>
-      )}
-    </div>
-  )
-}
-
 const colors = { Coral: '#ff4549', Blue: '#358aff', Violet: '#aa73ff' }
 const languages = ['System', 'English', 'Español']
 
@@ -294,7 +235,7 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
         haptics={haptics}
       />
     )
-  return (
+  const screen = (
     <SafeArea.View
       aria-hidden={paused}
       className={'mobile-shell mobile-' + scheme}
@@ -354,7 +295,7 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
                 <div className="settings-content">
                   {error}
                   {api && onLogin && <Profile api={api} signedIn={signedIn} es={es} open={login} />}
-                  {billingEnabled && settings && One.platform === 'ios' && <Purchases es={es} />}
+                  <StorePanel />
                   <div className="settings-group">
                     <Picker
                       icon="moon"
@@ -402,6 +343,13 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
         </Sheet.Viewport>
       </Sheet.Root>
     </SafeArea.View>
+  )
+  return paymentsEnabled && signedIn ? (
+    <StoreSession store={store} es={es} visible={settings}>
+      {screen}
+    </StoreSession>
+  ) : (
+    screen
   )
 }
 

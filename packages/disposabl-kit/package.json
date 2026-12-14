@@ -6,6 +6,8 @@
   },
   "exports": {
     "./one": "./one.ts",
+    "./payments": "./payments.ts",
+    "./server/payments/*": "./server/payments/*.ts",
     "./features": "./features.ts",
     "./macos": "./macos/AppMenu/Menu.swift",
     "./client/logo": "./client/AppLogo.tsx",
@@ -27,9 +29,11 @@
     "./routes": "./routes.ts"
   },
   "dependencies": {
+    "@apple/app-store-server-library": "3.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/static-hosting": "0.2.2",
-    "aws4fetch": "^1.0.20"
+    "aws4fetch": "^1.0.20",
+    "jose": "6.3.1"
   },
   "devDependencies": {
     "@convex-dev/eslint-plugin": "^6.0.1",
