@@ -469,7 +469,7 @@ test("browser device login encrypts and decrypts the session using RSA-OAEP", as
         const { stdout, stderr } = await runBin(binPath, ["login", "--no-browser"], {
           env: { XDG_CONFIG_HOME: configHome, DISPOSABL_API_ORIGIN: origin },
         });
-        assert.match(stderr, /\/device\?request=req_123/);
+        assert.match(stderr, /\/device\?request=req_123&client=cli/);
         assert.match(stderr, /ABCD-1234/);
         assert.deepEqual(JSON.parse(stdout), { origin, userId: "user_desktop" });
       },

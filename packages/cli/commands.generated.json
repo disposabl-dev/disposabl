@@ -2,7 +2,8 @@
   "name": "Disposabl",
   "bin": "disposabl",
   "scheme": "disposabl",
-  "defaultOrigin": "https://patient-giraffe-483.convex.site",
+  "defaultOrigin": "https://www.disposabl.dev",
+  "defaultCloudOrigin": "https://patient-giraffe-483.convex.cloud",
   "operations": [
     {
       "path": "agent/getMessages",

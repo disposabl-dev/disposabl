@@ -10,7 +10,8 @@
     "disposabl": "./index.mjs"
   },
   "disposabl": {
-    "origin": "https://patient-giraffe-483.convex.site"
+    "origin": "https://www.disposabl.dev",
+    "cloudOrigin": "https://patient-giraffe-483.convex.cloud"
   },
   "files": [
     "index.mjs",

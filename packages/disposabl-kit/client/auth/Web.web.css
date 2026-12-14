@@ -195,3 +195,37 @@ body:has(.auth-overlay[data-open]) {
 .auth-secret input::-ms-reveal {
   display: none;
 }
+.auth-code-boxes {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+.auth-code-dash {
+  flex: 0 0 auto;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--auth-muted);
+  user-select: none;
+}
+.auth-dialog .auth-body .auth-code-box {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  text-align: center;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 18px;
+  font-weight: 700;
+  text-transform: uppercase;
+  border: 1px solid var(--auth-line);
+  border-radius: 10px;
+  background-color: var(--app-background);
+  color: var(--app-foreground);
+  box-sizing: border-box;
+  caret-color: var(--app-foreground);
+}
+.auth-dialog .auth-body .auth-code-box:focus {
+  border-color: #5583d6;
+}
