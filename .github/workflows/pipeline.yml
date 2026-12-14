@@ -31,6 +31,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages and One CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.local/bin/one
+          key: web-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            web-${{ runner.os }}-one-3.5.0-
       - &install-one
         name: Install One
         shell: bash
@@ -38,9 +47,10 @@ jobs:
           ONE_VERSION: '3.5.0'
           ONE_NO_MODIFY_PATH: '1'
         run: |
-          curl -fsSL https://onestack.dev/install.sh | sh
+          if [[ ! -x "$HOME/.local/bin/one" ]] || ! "$HOME/.local/bin/one" version 2>/dev/null | grep -q "v$ONE_VERSION"; then
+            curl -fsSL https://onestack.dev/install.sh | sh
+          fi
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
       - run: bun install --frozen-lockfile
       - uses: actions/setup-node@v6
         if: github.repository == 'disposabl-dev/disposabl'
@@ -160,22 +170,45 @@ jobs:
       fail-fast: false
       matrix:
         platform: ${{ fromJSON(needs.web.outputs.native || '[]') }}
-    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || 'xcode-27' }}
+    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
     timeout-minutes: 30
     steps:
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache One runtime, dex cache, and Bun packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.one/native
+            ~/.one/cache
+            ~/.bun/install/cache
+            ~/.local/bin/one
+          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            native-${{ runner.os }}-${{ matrix.platform }}-one-3.5.0-
       - *install-one
       - run: bun install --frozen-lockfile
       - name: Install Android build tools
         if: matrix.platform == 'android'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" \
-            "cmdline-tools;22.0" "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+          missing=()
+          [[ -d "$ANDROID_HOME/platforms/android-37.0" ]] || missing+=("platforms;android-37.0")
+          [[ -d "$ANDROID_HOME/build-tools/37.0.0" ]] || missing+=("build-tools;37.0.0")
+          ndk="${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/27.1.12297006}"
+          [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
+          if (( ${#missing[@]} )); then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
+          fi
       - &select-xcode
         name: Select Xcode 27.2
         if: runner.os == 'macOS'
-        run: echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+        run: |
+          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
+          elif [[ -d /Applications/Xcode_27.2.0.app/Contents/Developer ]]; then
+            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.0.app/Contents/Developer" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version
       - name: Check native app
         working-directory: apps/app
         run: one check --target "${{ matrix.platform }}"
@@ -193,29 +226,56 @@ jobs:
           ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
           ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
-          signed=false
+          export PEACH_MODULE_STORE="$HOME/.one/cache"
           if [[ "$PLATFORM" == macos ]]; then
             node ../../packages/disposabl-kit/macos/build.mjs
             unset OTA_SIGNING_KEY_PEM
             if [[ -f .one/native/macos/updates/appcast.xml ]]; then
               echo "sparkle=true" >> "$GITHUB_OUTPUT"
             fi
-          elif [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
-            if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
-              echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
-              exit 1
-            fi
-            store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX")
-            trap 'rm -f "$store"' EXIT
-            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
-            unset ANDROID_KEYSTORE_BASE64
-            one build --target android --signing-key "$store" --build-number "$GITHUB_RUN_NUMBER"
-            unset ONE_ANDROID_KEYSTORE_PASSWORD
-            signed=true
-          else
-            if [[ "$PLATFORM" == android ]]; then
+          elif [[ "$PLATFORM" == android ]]; then
+            # Build APK without --signing-key so One skips bundletool + jarsigner (.aab),
+            # then re-sign the aligned APK directly with apksigner when a release keystore is configured.
+            if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+              if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
+                echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
+                exit 1
+              fi
+              one build --target android --build-number "$GITHUB_RUN_NUMBER"
+              store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX")
+              trap 'rm -f "$store"' EXIT
+              printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
+              unset ANDROID_KEYSTORE_BASE64
+              alias="${ONE_ANDROID_KEY_ALIAS:-}"
+              if [[ -z "$alias" ]]; then
+                alias=$(keytool -J-Duser.language=en -list -v -keystore "$store" -storepass:env ONE_ANDROID_KEYSTORE_PASSWORD \
+                  | awk '/^Alias name: /{a=substr($0,13)} /^Entry type: PrivateKeyEntry$/{print a}')
+                [[ $(printf '%s\n' "$alias" | grep -c .) -eq 1 ]] || {
+                  echo "::error::Set ONE_ANDROID_KEY_ALIAS to choose a key from the keystore."
+                  exit 1
+                }
+              fi
+              zip -q -d .one/native/android/app.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' 2>/dev/null || true
+              "$ANDROID_HOME/build-tools/37.0.0/zipalign" -f -P 16 4 \
+                .one/native/android/app.apk .one/native/android/app-aligned.apk
+              "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
+                --v4-signing-enabled false \
+                --ks "$store" \
+                --ks-key-alias "$alias" \
+                --ks-pass env:ONE_ANDROID_KEYSTORE_PASSWORD \
+                --key-pass env:ONE_ANDROID_KEYSTORE_PASSWORD \
+                --out .one/native/android/app-release.apk \
+                .one/native/android/app-aligned.apk
+              unset ONE_ANDROID_KEYSTORE_PASSWORD
+              "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 .one/native/android/app-release.apk
+              "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify .one/native/android/app-release.apk
+              rm -f .one/native/android/app-aligned.apk
+              mv .one/native/android/app-release.apk .one/native/android/app.apk
+            else
               echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA."
+              one build --target android --build-number "$GITHUB_RUN_NUMBER"
             fi
+          else
             one build --target "$PLATFORM"
           fi
           mkdir artifacts
@@ -227,12 +287,7 @@ jobs:
               zip -qry "$artifact.ipa" Payload
               ;;
             macos) mv .one/native/macos/release.dmg "$artifact.dmg" ;;
-            android)
-              mv .one/native/android/app.apk "$artifact.apk"
-              if [[ "$signed" == true ]]; then
-                mv .one/native/android/app.aab "$artifact.aab"
-              fi
-              ;;
+            android) mv .one/native/android/app.apk "$artifact.apk" ;;
           esac
       - name: Upload native builds to Backblaze
         run: bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"
@@ -257,13 +312,22 @@ jobs:
     name: ota (${{ needs.web.outputs.mobile }})
     needs: [web, native]
     if: needs.web.outputs.deployed == 'true' && needs.web.outputs.public_key != ''
-    runs-on: xcode-27
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache One compiler and Bun packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.one/native
+            ~/.bun/install/cache
+            ~/.local/bin/one
+          key: ota-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ota-${{ runner.os }}-one-3.5.0-
       - *install-one
-      - *select-xcode
       - run: bun install --frozen-lockfile
       - name: Sign mobile updates
         working-directory: apps/app

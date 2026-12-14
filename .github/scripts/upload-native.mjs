@@ -25,7 +25,7 @@ const client = new ConvexHttpClient(cloudUrl, { auth: value });
 const artifact = (extension) => Bun.file(`apps/app/artifacts/app.${extension}`);
 const uploads = await client.mutation(disposabl.deployments.index.generateUploadUrls, {
   platform,
-  includeBundle: platform === "android" && (await artifact("aab").exists()),
+  includeBundle: false,
 });
 
 for (const { extension, contentType, disposition, url } of uploads) {
