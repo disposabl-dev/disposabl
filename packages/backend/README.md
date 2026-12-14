@@ -88,19 +88,25 @@ Keep the error message and link private. Each link is single-use and expires aft
 or when a new link for that provider is issued. After the plain-text
 confirmation, retry the same request.
 
-### GitHub organization connections
+### GitHub connections
 
 In the `disposabl-dev` GitHub App settings, enable **Request user authorization
 (OAuth) during installation** and set the first **Callback URL** to
 `$CONVEX_SITE_URL/webhooks/connections/github` using the deployment's HTTPS origin.
-Grant read access to organization members. Set `GITHUB_CLIENT_ID` and
-`GITHUB_CLIENT_SECRET` on Convex.
+Grant repository administration write access. Organizations also need
+read access to members. Set `GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` on Convex. The signing
+key is the GitHub App RSA private key encoded as base64 PKCS#8 DER.
 
-Existing installations must accept the members permission. Use the
-**Already installed?** link to authorize an existing installation, or
-select a specific organization on the installation page. The callback
-checks organization ownership and saves `connections.github`. The GitHub
-user token is discarded.
+Install the app on your own GitHub account or an organization you own.
+The **Already installed?** link uses your personal installation if present,
+otherwise it uses your only organization installation. Select an organization
+explicitly on GitHub to override this choice.
+
+For personal accounts the callback verifies the signed-in user's ID against
+the installation owner. Organizations require active owner membership.
+Both flows discard the user token. Personal installations never request
+organization member permissions.
 
 ### Convex team connections
 
@@ -110,8 +116,27 @@ Set `CONVEX_OAUTH_CLIENT_ID`, `CONVEX_OAUTH_CLIENT_SECRET` and
 `CONNECTIONS_ENCRYPTION_KEY` on the deployment. The encryption key must be
 32 random bytes encoded as base64. Keep the same key to read saved tokens.
 
-After connecting GitHub, select a Convex team. The callback verifies team access and saves the
-team ID, team slug and encrypted token in `connections.convex`.
+Choose your own Convex team or a shared team. A team of one works.
+The callback verifies access and saves the team ID, team slug and
+encrypted token in `connections.convex`.
+
+App creation checks the saved installation and team token in parallel.
+Revoked access returns a fresh link. Temporary errors leave the saved
+connections unchanged and prompt a retry.
+
+### Provisioning an app
+
+Personal accounts and organization owners can create a private repository and a Convex project
+with a production deployment. The backend skips slugs already used by apps
+and tries the next suffix when GitHub reports a name collision. The private
+repository name becomes the Convex project name. If another account
+claims the same app slug during provisioning, the final transaction adds
+a suffix to the local app slug and preserves both provider names.
+
+Disposabl saves the app after both providers succeed. If a request fails
+after creating a resource, check the GitHub account and Convex team
+before retrying. Disposabl never adopts or deletes an existing repository.
+A retry that encounters an existing repository uses a new slug.
 
 ### Desktop sign-in
 

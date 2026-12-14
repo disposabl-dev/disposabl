@@ -6,16 +6,25 @@ import { provider } from "../schema";
 
 const lifetime = 10 * 60_000;
 
+export function githubIdentity(connection: Doc<"connections">["github"]) {
+  if (!connection) return;
+  const { installationId, owner, member } = connection;
+  return `${installationId}:${owner}:${member.id}:${member.login}`;
+}
+
 export async function hashState(state: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(state));
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
 export const start = internalMutation({
-  args: { userId: v.id("users"), provider, stateHash: v.string() },
+  args: { userId: v.id("users"), provider, stateHash: v.string(), expected: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { userId, provider, stateHash }) => {
+  handler: async (ctx, { userId, provider, stateHash, expected }) => {
     if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
+    const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+    const current = provider === "github" ? githubIdentity(saved?.github) : saved?.convex?.sealedAccessToken;
+    if (current !== expected) throw new ConvexError("Connections changed. Retry app creation.");
     const previous = await ctx.db
       .query("connectionFlows")
       .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId).eq("provider", provider))
