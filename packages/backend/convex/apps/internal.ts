@@ -7,6 +7,14 @@ export const create = internalMutation({
   returns: v.id("apps"),
   handler: async (ctx, args) => {
     if (!(await ctx.db.get("users", args.userId))) throw new ConvexError("Account unavailable");
+
+    const connections = await ctx.db
+      .query("connections")
+      .withIndex("by_userId", (q) => q.eq("userId", args.userId))
+      .unique();
+    if (!connections?.github) throw new ConvexError("Connect your GitHub organization to create an app.");
+    if (!connections.convex) throw new ConvexError("Connect your Convex team to create an app.");
+
     const base = args.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "app";
     for (let n = 1; n <= 99; n++) {
       const suffix = n === 1 ? "" : `-${n}`;
