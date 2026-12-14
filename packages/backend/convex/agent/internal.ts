@@ -102,7 +102,7 @@ export const sendMessage = platformMutation({
       }
       return { userMessageId: saved.messageId, steered: true };
     }
-    const turn = { threadId, userId, promptMessageId: saved.messageId, order: saved.message.order };
+    const turn = { userId, promptMessageId: saved.messageId, order: saved.message.order };
     const wf = internal.agent.workflow;
     const workflowId = await start(ctx, wf.processMessage, turn, {
       startAsync: true,
@@ -238,18 +238,14 @@ export const getUsage = platformQuery({
 });
 
 export const getThreadState = internalQuery({
-  args: { threadId: v.string() },
+  args: userArgs,
   returns: v.union(schema.doc("agentThreads"), v.null()),
-  handler: (ctx, { threadId }) =>
-    ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique(),
+  handler: (ctx, { userId }) => getUserThread(ctx, userId),
 });
 
 export const recordUsage = internalMutation({
   args: {
-    threadId: v.string(),
+    ...userArgs,
     inputTokens: v.optional(v.number()),
     cachedInputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
@@ -257,11 +253,8 @@ export const recordUsage = internalMutation({
     isCompaction: v.optional(v.boolean()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, inputTokens, cachedInputTokens, outputTokens, costUsd, isCompaction }) => {
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
+  handler: async (ctx, { userId, inputTokens, cachedInputTokens, outputTokens, costUsd, isCompaction }) => {
+    const row = await getUserThread(ctx, userId);
     if (!row) return null;
     await ctx.db.patch("agentThreads", row._id, {
       ...(!isCompaction && inputTokens !== undefined && { lastInputTokens: inputTokens }),
@@ -284,18 +277,15 @@ export const recordUsage = internalMutation({
 
 export const saveCompaction = internalMutation({
   args: {
-    threadId: v.string(),
+    ...userArgs,
     summary: v.string(),
     compactedThroughOrder: v.number(),
     upToOrder: v.number(),
     fromIdle: v.optional(v.boolean()),
   },
   returns: v.boolean(),
-  handler: async (ctx, { threadId, summary, compactedThroughOrder, upToOrder, fromIdle }) => {
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
+  handler: async (ctx, { userId, summary, compactedThroughOrder, upToOrder, fromIdle }) => {
+    const row = await getUserThread(ctx, userId);
     if (!row) return false;
     if (fromIdle && row.activeWorkflowId !== undefined) return false;
     if (row.compactedThroughOrder !== undefined && compactedThroughOrder <= row.compactedThroughOrder) {
@@ -316,13 +306,10 @@ export const saveCompaction = internalMutation({
 });
 
 export const clearIdleCompaction = internalMutation({
-  args: { threadId: v.string(), expectedOrder: v.number() },
+  args: { ...userArgs, expectedOrder: v.number() },
   returns: v.null(),
-  handler: async (ctx, { threadId, expectedOrder }) => {
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
+  handler: async (ctx, { userId, expectedOrder }) => {
+    const row = await getUserThread(ctx, userId);
     if (!row || row.idleCompactJobId === undefined) return null;
     if (row.activeWorkflowId === undefined && (row.compactedAtOrder ?? -1) <= expectedOrder) {
       await ctx.db.patch("agentThreads", row._id, { idleCompactJobId: undefined });
@@ -332,13 +319,10 @@ export const clearIdleCompaction = internalMutation({
 });
 
 export const advanceActiveOrder = internalMutation({
-  args: { threadId: v.string(), activeOrder: v.number() },
+  args: { ...userArgs, activeOrder: v.number() },
   returns: v.null(),
-  handler: async (ctx, { threadId, activeOrder }) => {
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
+  handler: async (ctx, { userId, activeOrder }) => {
+    const row = await getUserThread(ctx, userId);
     if (!row) return null;
     if (row.activeOrder === undefined || activeOrder > row.activeOrder) {
       await ctx.db.patch("agentThreads", row._id, { activeOrder });

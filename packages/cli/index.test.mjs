@@ -154,7 +154,6 @@ function createIsolatedCli(manifestOverrides, pkgOverrides = {}) {
         inputSchema: {
           type: "object",
           properties: {
-            threadId: { type: "string" },
             message: { type: "string" },
           },
           additionalProperties: false,
@@ -257,11 +256,11 @@ test("dynamic commands map GET, POST, DELETE, aliases, JSON input and destructiv
           (
             await runBin(binPath, ["agent", "sendMessage", "--input", "-"], {
               env,
-              input: JSON.stringify({ threadId: "t1", message: "from stdin" }),
+              input: JSON.stringify({ message: "from stdin" }),
             })
           ).stdout,
         );
-        assert.deepEqual(sentCamel.body, { threadId: "t1", message: "from stdin" });
+        assert.deepEqual(sentCamel.body, { message: "from stdin" });
 
         // Destructive operations require --yes
         await assert.rejects(

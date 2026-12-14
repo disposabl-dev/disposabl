@@ -14,6 +14,7 @@ import {
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
 import {
@@ -27,7 +28,7 @@ import {
 
 const { agent: agentComp, boat: boatComp, files, workflow } = components;
 const boat = new Boat(boatComp);
-const turn = { userId: v.id("users"), threadId: v.string(), promptMessageId: v.string(), order: v.number() };
+const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() };
 type StepOutcome =
   | { kind: "done" }
   | { kind: "failed" }
@@ -236,7 +237,7 @@ function gatewayCostUsd(providerMetadata: unknown): number | undefined {
 async function compactEpoch(
   ctx: ActionCtx,
   args: {
-    userId: string;
+    userId: Id<"users">;
     threadId: string;
     compactedThroughOrder: number | undefined;
     upToMessageId: string;
@@ -314,7 +315,7 @@ async function compactEpoch(
   const compactCostUsd = gatewayCostUsd(compactResult.providerMetadata);
   if (compactInputTokens !== undefined || compactOutputTokens !== undefined || compactCostUsd !== undefined) {
     await ctx.runMutation(internal.agent.internal.recordUsage, {
-      threadId: args.threadId,
+      userId: args.userId,
       inputTokens: compactInputTokens,
       cachedInputTokens: compactCachedTokens,
       outputTokens: compactOutputTokens,
@@ -327,7 +328,7 @@ async function compactEpoch(
   if (!summary) return false;
 
   return ctx.runMutation(internal.agent.internal.saveCompaction, {
-    threadId: args.threadId,
+    userId: args.userId,
     summary,
     compactedThroughOrder: cutoffOrder,
     upToOrder,
@@ -336,13 +337,14 @@ async function compactEpoch(
 }
 
 export const idleCompact = internalAction({
-  args: { threadId: v.string(), userId: v.id("users"), expectedOrder: v.number() },
+  args: { userId: v.id("users"), expectedOrder: v.number() },
   returns: v.null(),
-  handler: async (ctx, { threadId, userId, expectedOrder }) => {
-    const state = await ctx.runQuery(internal.agent.internal.getThreadState, { threadId });
+  handler: async (ctx, { userId, expectedOrder }) => {
+    const state = await ctx.runQuery(internal.agent.internal.getThreadState, { userId });
     if (!state || state.activeWorkflowId !== undefined || state.idleCompactJobId === undefined) return null;
+    const { threadId } = state;
     if (state.compactedAtOrder !== undefined && state.compactedAtOrder >= expectedOrder) {
-      await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { threadId, expectedOrder });
+      await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { userId, expectedOrder });
       return null;
     }
 
@@ -371,10 +373,10 @@ export const idleCompact = internalAction({
       const detail = APICallError.isInstance(e)
         ? { statusCode: e.statusCode, message: e.message, responseBody: e.responseBody }
         : e;
-      console.warn("Idle compaction failed", threadId, detail);
+      console.warn("Idle compaction failed", userId, detail);
     } finally {
       if (!saved) {
-        await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { threadId, expectedOrder });
+        await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { userId, expectedOrder });
       }
     }
     return null;
@@ -391,7 +393,6 @@ export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.
       if (outcome.kind === "failed") throw new Error(fail);
       if (outcome.kind === "done") break;
       current = {
-        threadId: args.threadId,
         userId: args.userId,
         promptMessageId: outcome.promptMessageId,
         order: outcome.order,
@@ -406,43 +407,49 @@ export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.
 export const streamStep = internalAction({
   args: { ...turn, after: v.string(), index: v.number() },
   returns: stepOutcome,
-  handler: async (ctx, { threadId, userId, promptMessageId, order, after, index }): Promise<StepOutcome> => {
+  handler: async (ctx, { userId, promptMessageId, order, after, index }): Promise<StepOutcome> => {
     const ref = userRef(userId);
     const isLast = index === maxSteps - 1;
-    const readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { threadId });
-    const halted = async () => {
-      const [state, latest] = await Promise.all([readState(), latestAt(ctx, threadId, promptMessageId)]);
-      return (
-        (state?.stoppedThroughOrder !== undefined && state.stoppedThroughOrder >= order) ||
-        isStopMsg(latest, order)
-      );
-    };
-    const nextSteered = async (stoppedThroughOrder?: number): Promise<StepOutcome | undefined> => {
-      const steered = await findSteeredUserMessage(ctx, threadId, order, stoppedThroughOrder);
-      if (!steered) return undefined;
-      await ctx.runMutation(internal.agent.internal.advanceActiveOrder, {
-        threadId,
-        activeOrder: steered.order,
-      });
-      return {
-        kind: "continue",
-        promptMessageId: steered._id,
-        order: steered.order,
-        after: steered._id,
-        nextIndex: 0,
-      };
-    };
+    const readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { userId });
 
     let outcome: StepOutcome = { kind: "done" };
     let streamError: unknown;
     let warmPrefix: ModelMessage[] = [];
+    let halted = async () => false;
 
     try {
-      const [initialState, last] = await Promise.all([readState(), latestAt(ctx, threadId, promptMessageId)]);
+      const initialState = await readState();
+      if (!initialState) return outcome;
+      const { threadId } = initialState;
+
+      halted = async () => {
+        const [state, latest] = await Promise.all([readState(), latestAt(ctx, threadId, promptMessageId)]);
+        return (
+          (state?.stoppedThroughOrder !== undefined && state.stoppedThroughOrder >= order) ||
+          isStopMsg(latest, order)
+        );
+      };
+      const nextSteered = async (stoppedThroughOrder?: number): Promise<StepOutcome | undefined> => {
+        const steered = await findSteeredUserMessage(ctx, threadId, order, stoppedThroughOrder);
+        if (!steered) return undefined;
+        await ctx.runMutation(internal.agent.internal.advanceActiveOrder, {
+          userId,
+          activeOrder: steered.order,
+        });
+        return {
+          kind: "continue",
+          promptMessageId: steered._id,
+          order: steered.order,
+          after: steered._id,
+          nextIndex: 0,
+        };
+      };
+
+      const last = await latestAt(ctx, threadId, promptMessageId);
       if (!last || (await halted())) return outcome;
 
       if (last._id !== after && last.status === "success") {
-        const steered = await nextSteered(initialState?.stoppedThroughOrder);
+        const steered = await nextSteered(initialState.stoppedThroughOrder);
         if (steered) {
           outcome = steered;
           return outcome;
@@ -510,7 +517,7 @@ export const streamStep = internalAction({
       const costUsd = gatewayCostUsd(providerMetadata);
       if (inputTokens !== undefined || outputTokens !== undefined || costUsd !== undefined) {
         await ctx.runMutation(internal.agent.internal.recordUsage, {
-          threadId,
+          userId,
           inputTokens,
           cachedInputTokens,
           outputTokens,
@@ -535,7 +542,7 @@ export const streamStep = internalAction({
           const detail = APICallError.isInstance(e)
             ? { statusCode: e.statusCode, message: e.message, responseBody: e.responseBody }
             : e;
-          console.warn("Context compaction failed", threadId, detail);
+          console.warn("Context compaction failed", userId, detail);
         });
       }
 
@@ -577,30 +584,33 @@ export const streamStep = internalAction({
 export const finished = internalMutation({
   args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turn) },
   returns: v.null(),
-  handler: async (ctx, { workflowId, result, context: { threadId, userId, order, promptMessageId } }) => {
+  handler: async (ctx, { workflowId, result, context: { userId, order, promptMessageId } }) => {
     await ctx.scheduler.runAfter(86_400_000, workflow.workflow.cleanup, { workflowId });
     const row = await ctx.db
       .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
     const activeOrder = row?.activeOrder ?? order;
 
     if (result.kind !== "success") {
-      await abortStream(ctx, agentComp, { threadId, order: activeOrder, reason: fail });
-      const latest =
-        activeOrder === order
-          ? await latestAt(ctx, threadId, promptMessageId)
-          : await latestInThread(ctx, threadId);
-      const message = { role: "assistant" as const, content: fail };
-      const metadata = { status: "failed" as const, error: fail };
-      if (latest && latest.order === activeOrder && (latest.message?.role === "user" || latest.message?.role === "tool")) {
-        await saveMessage(ctx, agentComp, { threadId, order: activeOrder, message, metadata });
-      }
-      if (row?.activeWorkflowId === workflowId) {
-        await ctx.db.patch("agentThreads", row._id, {
-          activeWorkflowId: undefined,
-          activeOrder: undefined,
-        });
+      if (row) {
+        const { threadId } = row;
+        await abortStream(ctx, agentComp, { threadId, order: activeOrder, reason: fail });
+        const latest =
+          activeOrder === order
+            ? await latestAt(ctx, threadId, promptMessageId)
+            : await latestInThread(ctx, threadId);
+        const message = { role: "assistant" as const, content: fail };
+        const metadata = { status: "failed" as const, error: fail };
+        if (latest && latest.order === activeOrder && (latest.message?.role === "user" || latest.message?.role === "tool")) {
+          await saveMessage(ctx, agentComp, { threadId, order: activeOrder, message, metadata });
+        }
+        if (row.activeWorkflowId === workflowId) {
+          await ctx.db.patch("agentThreads", row._id, {
+            activeWorkflowId: undefined,
+            activeOrder: undefined,
+          });
+        }
       }
       const ref = userRef(userId);
       if (ready.has((await boat.get(ctx, ref))?.state ?? "")) {
@@ -611,9 +621,10 @@ export const finished = internalMutation({
 
     // Drain any steered user message that arrived in the race window between streamStep and finished.
     if (row && row.activeWorkflowId === workflowId) {
+      const { threadId } = row;
       const steered = await findSteeredUserMessage(ctx, threadId, activeOrder, row.stoppedThroughOrder);
       if (steered) {
-        const nextTurn = { threadId, userId, promptMessageId: steered._id, order: steered.order };
+        const nextTurn = { userId, promptMessageId: steered._id, order: steered.order };
         const wf = internal.agent.workflow;
         const nextWorkflowId = await start(ctx, wf.processMessage, nextTurn, {
           startAsync: true,
@@ -638,7 +649,7 @@ export const finished = internalMutation({
         ? await ctx.scheduler.runAfter(
             resolveIdleCompactDelayMs(row.idleCompactDelayMs),
             internal.agent.workflow.idleCompact,
-            { threadId, userId, expectedOrder: activeOrder },
+            { userId, expectedOrder: activeOrder },
           )
         : undefined;
       await ctx.db.patch("agentThreads", row._id, {

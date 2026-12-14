@@ -116,9 +116,7 @@ export default defineSchema({
     lastCompactionInputTokens: v.optional(v.number()),
     lastCompactionCachedInputTokens: v.optional(v.number()),
     compactionCount: v.optional(v.number()),
-  })
-    .index("by_userId", ["userId"])
-    .index("by_threadId", ["threadId"]),
+  }).index("by_userId", ["userId"]),
 
   apps: defineTable({
     userId: v.id("users"),

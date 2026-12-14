@@ -175,15 +175,6 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
     if (override) fileOverrides.set(file.fileId, override);
     return { fileId: file.fileId, storageId };
   }
-  async function threadIdOf(uid = userId) {
-    return await t.run(async ({ db }) => {
-      const row = await db
-        .query("agentThreads")
-        .withIndex("by_userId", (q) => q.eq("userId", uid))
-        .unique();
-      return row?.threadId;
-    });
-  }
   async function finish() {
     for (let i = 0; i < 80; i++) {
       jest.advanceTimersByTime(250);
@@ -196,7 +187,7 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
     }
     throw new Error("Workflow did not finish");
   }
-  return { t, userId, boatApi, boatCalls, workflowApi, requests, downloads, upload, threadIdOf, finish };
+  return { t, userId, boatApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
 test("one persistent thread per user runs bash tool calls and continuations in durable steps with append-only prefix", async () => {
@@ -836,14 +827,12 @@ test("a temporary outage retries the continuation without replaying the tool", a
 });
 
 test("a restarted action resumes from a saved tool result before the workflow journal catches up", async () => {
-  const { t, userId, requests, threadIdOf, finish } = await setup((n) =>
+  const { t, userId, requests, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Finished" }),
   );
   const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
-  const threadId = await threadIdOf();
   // Commit the first result without advancing the scheduler, then replay the same step.
   const step = {
-    threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
@@ -860,13 +849,11 @@ test("a restarted action resumes from a saved tool result before the workflow jo
 });
 
 test("stopping between tool execution and continuation prevents the next workflow step and stops the sandbox", async () => {
-  const { t, userId, requests, boatApi, boatCalls, threadIdOf, finish } = await setup((n) =>
+  const { t, userId, requests, boatApi, boatCalls, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Should not run" }),
   );
   const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
-  const threadId = await threadIdOf();
   const saved = await t.action(internal.agent.workflow.streamStep, {
-    threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
