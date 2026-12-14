@@ -15,8 +15,13 @@ const platform = v.union(
   v.literal("codex-plugin"),
 );
 
-export const deploymentStatuses = ["building", "success", "error", "failed"] as const;
-export const deploymentTypes = ["ota", "native"] as const;
+export const deploymentStatuses = v.object({
+  status: v.union(v.literal("building"), v.literal("success"), v.literal("error"), v.literal("failed")),
+});
+
+export const deploymentTypes = v.object({
+  type: v.union(v.literal("ota"), v.literal("native")),
+});
 
 export const provider = v.union(
   v.literal("github"),
@@ -106,8 +111,8 @@ export default defineSchema({
     environment: v.union(v.literal("preview"), v.literal("production")),
     platform,
     commitSha: v.string(),
-    status: v.union(...deploymentStatuses.map((value) => v.literal(value))),
-    type: v.optional(v.union(...deploymentTypes.map((value) => v.literal(value)))),
+    ...deploymentStatuses.fields,
+    ...deploymentTypes.fields,
     url: v.optional(v.string()),
     updatedAt: v.number(),
   })
