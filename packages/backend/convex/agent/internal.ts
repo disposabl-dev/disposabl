@@ -177,12 +177,21 @@ export const getUsage = platformQuery({
     lastCachedInputTokens: v.optional(v.number()),
     lastOutputTokens: v.optional(v.number()),
     lastCostUsd: v.optional(v.number()),
+    totalInputTokens: v.number(),
+    totalCachedInputTokens: v.number(),
+    totalOutputTokens: v.number(),
+    totalCostUsd: v.number(),
+    cacheHitRate: v.number(),
+    lastCompactionInputTokens: v.optional(v.number()),
+    lastCompactionCachedInputTokens: v.optional(v.number()),
     compactionCount: v.number(),
     hasSummary: v.boolean(),
     compactedThroughOrder: v.optional(v.number()),
   }),
   handler: async (ctx, { userId }) => {
     const row = await getUserThread(ctx, userId);
+    const totalInputTokens = row?.totalInputTokens ?? 0;
+    const totalCachedInputTokens = row?.totalCachedInputTokens ?? 0;
     return {
       model: MODEL_ID,
       contextWindow: MODEL_CONTEXT_WINDOW,
@@ -191,6 +200,13 @@ export const getUsage = platformQuery({
       lastCachedInputTokens: row?.lastCachedInputTokens,
       lastOutputTokens: row?.lastOutputTokens,
       lastCostUsd: row?.lastCostUsd,
+      totalInputTokens,
+      totalCachedInputTokens,
+      totalOutputTokens: row?.totalOutputTokens ?? 0,
+      totalCostUsd: row?.totalCostUsd ?? 0,
+      cacheHitRate: totalInputTokens > 0 ? totalCachedInputTokens / totalInputTokens : 0,
+      lastCompactionInputTokens: row?.lastCompactionInputTokens,
+      lastCompactionCachedInputTokens: row?.lastCompactionCachedInputTokens,
       compactionCount: row?.compactionCount ?? 0,
       hasSummary: row?.summary !== undefined,
       compactedThroughOrder: row?.compactedThroughOrder,
@@ -215,19 +231,29 @@ export const recordUsage = internalMutation({
     cachedInputTokens: v.optional(v.number()),
     outputTokens: v.optional(v.number()),
     costUsd: v.optional(v.number()),
+    isCompaction: v.optional(v.boolean()),
   },
   returns: v.null(),
-  handler: async (ctx, { threadId, inputTokens, cachedInputTokens, outputTokens, costUsd }) => {
+  handler: async (ctx, { threadId, inputTokens, cachedInputTokens, outputTokens, costUsd, isCompaction }) => {
     const row = await ctx.db
       .query("agentThreads")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
     if (!row) return null;
     await ctx.db.patch("agentThreads", row._id, {
-      ...(inputTokens !== undefined && { lastInputTokens: inputTokens }),
-      ...(cachedInputTokens !== undefined && { lastCachedInputTokens: cachedInputTokens }),
-      ...(outputTokens !== undefined && { lastOutputTokens: outputTokens }),
-      ...(costUsd !== undefined && { lastCostUsd: costUsd }),
+      ...(!isCompaction && inputTokens !== undefined && { lastInputTokens: inputTokens }),
+      ...(!isCompaction && cachedInputTokens !== undefined && { lastCachedInputTokens: cachedInputTokens }),
+      ...(!isCompaction && outputTokens !== undefined && { lastOutputTokens: outputTokens }),
+      ...(!isCompaction && costUsd !== undefined && { lastCostUsd: costUsd }),
+      ...(isCompaction && inputTokens !== undefined && { lastCompactionInputTokens: inputTokens }),
+      ...(isCompaction &&
+        cachedInputTokens !== undefined && { lastCompactionCachedInputTokens: cachedInputTokens }),
+      ...(inputTokens !== undefined && { totalInputTokens: (row.totalInputTokens ?? 0) + inputTokens }),
+      ...(cachedInputTokens !== undefined && {
+        totalCachedInputTokens: (row.totalCachedInputTokens ?? 0) + cachedInputTokens,
+      }),
+      ...(outputTokens !== undefined && { totalOutputTokens: (row.totalOutputTokens ?? 0) + outputTokens }),
+      ...(costUsd !== undefined && { totalCostUsd: (row.totalCostUsd ?? 0) + costUsd }),
     });
     return null;
   },

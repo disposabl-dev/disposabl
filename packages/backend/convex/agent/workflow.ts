@@ -56,10 +56,19 @@ const COMPACT_PREFIX = "[Compacted conversation summary]\n";
 const COMPACT_PROMPT = [
   "Summarize the conversation so far so you can seamlessly continue in a fresh context window.",
   "Include: user goals and preferences, key decisions, apps/files/paths created or modified, verified command outputs or errors, and any pending work.",
-  "Be concise, factual, and structured in plain markdown.",
+  "Do not call any tools. Respond with concise, factual, structured plain markdown only.",
 ].join(" ");
 
 const languageModel = convexGateway(MODEL_ID);
+// Pin all turns and compaction calls to the same KV cache shard and enable explicit/automatic gateway caching.
+const cacheProviderOptions = (threadId: string, userId: string) => ({
+  convexGateway: {
+    session_id: threadId,
+    prompt_cache_key: threadId,
+    cache_control: { type: "ephemeral" as const },
+    user: userId,
+  },
+});
 // Byte-identical tool schema used with toolChoice: "none" during compaction to hit the warm prompt cache.
 const compactionTools = {
   bash: tool({
@@ -220,6 +229,7 @@ function gatewayCostUsd(providerMetadata: unknown): number | undefined {
 async function compactEpoch(
   ctx: ActionCtx,
   args: {
+    userId: string;
     threadId: string;
     compactedThroughOrder: number | undefined;
     upToMessageId: string;
@@ -283,10 +293,26 @@ async function compactEpoch(
     model: languageModel,
     system: INSTRUCTIONS,
     tools: compactionTools,
-    toolChoice: "none",
+    toolChoice: "auto",
     maxRetries: 0,
     messages: compactMessages,
+    providerOptions: cacheProviderOptions(args.threadId, args.userId),
   });
+
+  const compactInputTokens = compactResult.usage.inputTokens;
+  const compactCachedTokens = compactResult.usage.inputTokenDetails.cacheReadTokens;
+  const compactOutputTokens = compactResult.usage.outputTokens;
+  const compactCostUsd = gatewayCostUsd(compactResult.providerMetadata);
+  if (compactInputTokens !== undefined || compactOutputTokens !== undefined || compactCostUsd !== undefined) {
+    await ctx.runMutation(internal.agent.internal.recordUsage, {
+      threadId: args.threadId,
+      inputTokens: compactInputTokens,
+      cachedInputTokens: compactCachedTokens,
+      outputTokens: compactOutputTokens,
+      costUsd: compactCostUsd,
+      isCompaction: true,
+    });
+  }
 
   const summary = compactResult.text.trim();
   if (!summary) return;
@@ -390,6 +416,7 @@ export const streamStep = internalAction({
           promptMessageId,
           replyKey: `${order}:${index}`,
           toolChoice: isLast ? "none" : "auto",
+          providerOptions: cacheProviderOptions(threadId, userId),
           onError: ({ error }) => {
             streamError = error;
           },
@@ -440,13 +467,19 @@ export const streamStep = internalAction({
         const upToMessageId = savedMessages.at(-1)?._id ?? promptMessageId;
         const newStepMessages = docsToModelMessages(savedMessages);
         await compactEpoch(ctx, {
+          userId,
           threadId,
           compactedThroughOrder: state?.compactedThroughOrder,
           upToMessageId,
           warmPrefix,
           newStepMessages,
           turnFinished: reason !== "tool-calls",
-        }).catch((e) => console.warn("Context compaction failed", threadId, e));
+        }).catch((e) => {
+          const detail = APICallError.isInstance(e)
+            ? { statusCode: e.statusCode, message: e.message, responseBody: e.responseBody }
+            : e;
+          console.warn("Context compaction failed", threadId, detail);
+        });
       }
 
       const latestState = await readState();

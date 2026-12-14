@@ -100,11 +100,17 @@ export default defineSchema({
     summary: v.optional(v.string()),
     compactedThroughOrder: v.optional(v.number()),
     compactTokenLimit: v.optional(v.number()),
-    // Latest provider-reported usage and cache hit metrics.
+    // Latest and cumulative provider-reported usage and prompt cache metrics.
     lastInputTokens: v.optional(v.number()),
     lastCachedInputTokens: v.optional(v.number()),
     lastOutputTokens: v.optional(v.number()),
     lastCostUsd: v.optional(v.number()),
+    totalInputTokens: v.optional(v.number()),
+    totalCachedInputTokens: v.optional(v.number()),
+    totalOutputTokens: v.optional(v.number()),
+    totalCostUsd: v.optional(v.number()),
+    lastCompactionInputTokens: v.optional(v.number()),
+    lastCompactionCachedInputTokens: v.optional(v.number()),
     compactionCount: v.optional(v.number()),
   })
     .index("by_userId", ["userId"])

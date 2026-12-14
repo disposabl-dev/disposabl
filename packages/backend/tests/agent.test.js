@@ -215,7 +215,13 @@ test("one persistent thread per user runs bash tool calls and continuations in d
     url: "https://ai-gateway.convex.dev/v1/chat/completions",
     model,
     stream: true,
+    user: userId,
+    cache_control: { type: "ephemeral" },
   });
+  expect(typeof requests[0].session_id).toBe("string");
+  expect(requests[0].prompt_cache_key).toBe(requests[0].session_id);
+  expect(requests[1].session_id).toBe(requests[0].session_id);
+  expect(requests[1].prompt_cache_key).toBe(requests[0].prompt_cache_key);
   expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
   // Request 1 must be a strict append-only extension of request 0 for prompt caching.
   expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
@@ -482,10 +488,14 @@ test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, an
   await t.mutation(sendMessage, { userId, message: "Turn 3: add CSV export" });
   await finish();
   expect(requests).toHaveLength(4);
-  // Request 4 is the compaction call: exact same system, tools, and warm prefix as request 3!
+  // Request 4 is the compaction call: exact same system, tools, tool_choice, cache keys, and warm prefix as request 3!
   expect(requests[3].stream).toBeUndefined();
   expect(requests[3].tools).toEqual(requests[2].tools);
-  expect(requests[3].tool_choice).toBe("none");
+  expect(requests[3].tool_choice).toBe("auto");
+  expect(requests[3].session_id).toBe(requests[2].session_id);
+  expect(requests[3].prompt_cache_key).toBe(requests[2].prompt_cache_key);
+  expect(requests[3].cache_control).toEqual({ type: "ephemeral" });
+  expect(requests[3].user).toBe(userId);
   expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages);
   expect(requests[3].messages.at(-1).content).toContain("Summarize the conversation so far");
 
@@ -493,10 +503,15 @@ test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, an
   expect(usageAfterCompact).toMatchObject({
     lastInputTokens: 1050,
     lastCachedInputTokens: 680,
+    lastCompactionInputTokens: 1020,
+    lastCompactionCachedInputTokens: 950,
+    totalInputTokens: 400 + 700 + 1050 + 1020,
+    totalCachedInputTokens: 0 + 380 + 680 + 950,
     compactionCount: 1,
     hasSummary: true,
     compactedThroughOrder: 0,
   });
+  expect(usageAfterCompact.cacheHitRate).toBeCloseTo((380 + 680 + 950) / (400 + 700 + 1050 + 1020), 5);
 
   // Turn 4 starts epoch 2 with the compacted summary + last 4 exchanges (Turns 2 & 3) + Turn 4.
   await t.mutation(sendMessage, { userId, message: "Turn 4: deploy web" });
