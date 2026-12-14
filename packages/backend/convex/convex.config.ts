@@ -5,13 +5,16 @@ import google from "@convex-dev/auth/components/google/convex.config.js";
 import apple from "@convex-dev/auth/components/apple/convex.config.js";
 
 import { defineApp } from "convex/server";
+import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
-const app = defineApp({ env: { ...fileEnv, ...authEnv } });
+const app = defineApp({
+  env: { ...fileEnv, ...authEnv, DISPOSABL_GITHUB_APP_SLUG: v.optional(v.string()) },
+});
 installAuth(app, { auth, password, username, google, apple });
 app.use(mcp);
 app.use(staticHosting);

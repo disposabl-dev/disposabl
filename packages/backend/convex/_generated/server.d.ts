@@ -40,6 +40,7 @@ type Env = {
   readonly B2_BUCKET: string | undefined;
   readonly B2_ENDPOINT: string | undefined;
   readonly B2_SECRET_ACCESS_KEY: string | undefined;
+  readonly DISPOSABL_GITHUB_APP_SLUG: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;

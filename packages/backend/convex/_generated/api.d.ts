@@ -14,6 +14,7 @@ import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
+import type * as lib_github from "../lib/github.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as users from "../users.js";
 
@@ -30,6 +31,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   files: typeof files;
   http: typeof http;
+  "lib/github": typeof lib_github;
   platformKeys: typeof platformKeys;
   users: typeof users;
 }>;
