@@ -42,6 +42,13 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - run: bun install --frozen-lockfile
+      - uses: actions/setup-node@v6
+        if: github.repository == 'disposabl-dev/disposabl'
+        with:
+          node-version: 24
+      - name: Test app creation and releases offline
+        if: github.repository == 'disposabl-dev/disposabl'
+        run: bun run test:offline
       - run: bun run check
       - run: bun run lint
       - name: Check formatting
@@ -78,7 +85,18 @@ jobs:
             echo "::notice::Set CONVEX_DEPLOY_KEY to enable production web deployment."
             exit 0
           fi
-          [[ "$CONVEX_DEPLOY_KEY" == prod:patient-giraffe-483"|"* ]] || { echo "::error::Expected a disposabl-one production key"; exit 1; }
+          if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
+            echo "::error::Expected a Convex production key"
+            exit 1
+          fi
+          # Copies deploy their own projects. Only Disposabl may deploy the controller.
+          deployment=${BASH_REMATCH[1]}
+          if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+            [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
+          elif [[ "$deployment" == patient-giraffe-483 ]]; then
+            echo "::error::Use this app's own production key"
+            exit 1
+          fi
           bun run deploy
           urls=$(bunx convex run --component staticHosting lib:getUrls '{}')
           cloud=$(jq -er .cloudUrl <<< "$urls")

@@ -22,6 +22,50 @@ without creating an account, run the auth query. It should return `false`.
 bunx convex run auth:isAuthenticated '{}'
 ```
 
+## Offline tests
+
+From the repository root, use Bun 1.4.5, Node 24.8+ or 26, Bash and `jq`.
+Install the locked dependencies once. The test command then works without
+internet access. The OTA test uses an ephemeral IPv4 loopback port.
+
+```sh
+bun install --frozen-lockfile
+bun run test:offline
+```
+
+The Disposabl repository runs this command before deploying a preview or production.
+The command uses disposable keys, local data and simulated identities. It requires
+no provider credentials. E2E telemetry, replay caching and retries are off.
+
+| Coverage | What runs locally |
+| --- | --- |
+| [Connections](tests/connections.test.js) | Real callbacks and token encryption with controlled provider replies. Tests cover cancellation, expiry, replay, owner checks, revoked access and outages. |
+| [Provisioning](tests/provisioning.e2e.ts) | The public create action, OAuth redirects, repository creation, project creation, name collisions and recovery after a partial failure. A branch, PR, follow-up commit, merge and direct push supply commit IDs for signed workflow deliveries. |
+| [Deployments](tests/deployments.test.js) | Webhook signature checks, out-of-order jobs, retries, force-pushes, preview ownership, production isolation, upload eligibility and private download links. |
+| [Pipeline](tests/pipeline.test.js) | Shell steps from the actual workflow with stubbed deploy commands, preview names, production key checks, platform selection and public key derivation. |
+| [OTA](tests/ota.test.js) | The publisher runs against the Convex static hosting component with signed fixture bundles. It verifies release identity, asset integrity, interrupted publishing, retry and retention of older runtimes. |
+
+The [E2E service](tests/providers.ts) resets its in-memory state before every
+case. Emulate handles GitHub OAuth, app JWT verification, installation tokens,
+repositories and PRs. The adapter supplies missing user installation and
+membership routes, maps verified organization grants to an actor, normalizes
+name conflicts and updates the PR head after a commit. It also implements the
+Convex team OAuth and project management endpoints. Provider requests use
+runner IPC with no network fallback. `convex-test` runs the backend handlers.
+
+For a repeatability check or an isolated failure, run these from the repository root.
+
+```sh
+bun run --cwd packages/backend test:e2e --repeat-each 5
+bun test --randomize --seed 1412 packages/backend/tests
+bun test packages/backend/tests/deployments.test.js
+```
+
+The suite uses simulated consent, GitHub's REST model of commits, signed event
+fixtures and test OIDC identities. A live smoke test is still needed to verify
+provider configuration and quotas, Git transport, hosted runners, actual B2
+transfers and activation on an installed Android release.
+
 ## Authentication
 
 The app and Convex read the same [disposabl.json](../../disposabl.json).
@@ -174,7 +218,9 @@ once for the Disposabl backend that owns the app records.
    a signed request and a 204 response. After an outage, redeliver the affected
    run and job events from GitHub. Duplicate deliveries are safe.
 
-Users connect GitHub once. Tracking uses the saved installation and repository ID.
+Each app records its GitHub installation and repository ID. Switching accounts
+for new apps keeps existing apps bound to their original installation. Older
+apps and reinstalls can bind through a verified connection to the same owner.
 The repository must run the [pipeline](../../.github/workflows/pipeline.yml).
 Creating an empty repository does not provision that workflow or its deploy keys.
 Tracking requires no additional repository secrets or reporting steps.
@@ -184,6 +230,10 @@ Same-repository pull requests reuse a web preview per app and slug (for example
 previews can build the same commit independently. Pushes to `main` record
 production deployments. Retrying a job updates the same deployment for that
 commit, platform, type and preview or production environment.
+The latest run is ordered by creation time and run ID. A late job for an older
+commit cannot replace a newer preview. A new run for an earlier SHA reopens
+its record. A preview is published when its latest web deployment succeeds.
+Archived previews stay archived.
 
 - Waiting for dependencies or a runner counts as `pending`. Each job becomes
   `building` when it starts. GitHub keeps the full timing and attempt history.

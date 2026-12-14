@@ -20,3 +20,6 @@ TODOs.md
 /.claude/skills/convex*/
 /skills-lock.json
 /convex/_generated/ai/
+
+# Local E2E reports and run state
+/.e2e/

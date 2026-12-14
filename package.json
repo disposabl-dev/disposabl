@@ -4,6 +4,7 @@
   "packageManager": "bun@1.4.5",
   "workspaces": ["apps/*", "packages/*", "!packages/create-disposabl-app"],
   "scripts": {
+    "test:offline": "bun run --cwd packages/backend test:offline",
     "check": "turbo run check",
     "lint": "turbo run lint",
     "format": "turbo run format",
