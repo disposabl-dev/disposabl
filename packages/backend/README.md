@@ -79,6 +79,40 @@ state. Before distributing an app, set a unique `scheme` and `id` in
 `<scheme>://auth/callback`. The Android application ID and Apple bundle ID
 come from `id`. Rebuild and redeploy after changing either setting.
 
+### Connecting an account during app creation
+
+Call `api.apps.index.create`, `POST /api/apps/actions/create` or the
+`apps_actions_create` MCP tool. Only open links from your own requests. Anyone who
+completes a link connects their account to the Disposabl user who requested it.
+Keep the error message and link private. Each link is single-use and expires after ten minutes
+or when a new link for that provider is issued. After the plain-text
+confirmation, retry the same request.
+
+### GitHub organization connections
+
+In the `disposabl-dev` GitHub App settings, enable **Request user authorization
+(OAuth) during installation** and set the first **Callback URL** to
+`$CONVEX_SITE_URL/webhooks/connections/github` using the deployment's HTTPS origin.
+Grant read access to organization members. Set `GITHUB_CLIENT_ID` and
+`GITHUB_CLIENT_SECRET` on Convex.
+
+Existing installations must accept the members permission. Use the
+**Already installed?** link to authorize an existing installation, or
+select a specific organization on the installation page. The callback
+checks organization ownership and saves `connections.github`. The GitHub
+user token is discarded.
+
+### Convex team connections
+
+Register `$CONVEX_SITE_URL/webhooks/connections/convex` as a redirect URI for
+the [Convex OAuth application](https://docs.convex.dev/platform-apis/oauth-applications).
+Set `CONVEX_OAUTH_CLIENT_ID`, `CONVEX_OAUTH_CLIENT_SECRET` and
+`CONNECTIONS_ENCRYPTION_KEY` on the deployment. The encryption key must be
+32 random bytes encoded as base64. Keep the same key to read saved tokens.
+
+After connecting GitHub, select a Convex team. The callback verifies team access and saves the
+team ID, team slug and encrypted token in `connections.convex`.
+
 ### Desktop sign-in
 
 Choose **Continue in browser** or copy the sign-in link to a trusted browser
