@@ -1,0 +1,497 @@
+{
+  "name": "Disposabl",
+  "bin": "disposabl",
+  "scheme": "disposabl",
+  "defaultOrigin": "https://patient-giraffe-483.convex.site",
+  "operations": [
+    {
+      "path": "agent/getMessages",
+      "name": "agent_getMessages",
+      "command": [
+        "agent",
+        "get-messages"
+      ],
+      "aliases": [
+        "",
+        "getMessages"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Read a page of messages and sync streams in your thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "paginationOpts": {
+            "type": "object",
+            "properties": {
+              "numItems": {
+                "type": "number"
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endCursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "number"
+              },
+              "maximumRowsRead": {
+                "type": "number"
+              },
+              "maximumBytesRead": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "numItems",
+              "cursor"
+            ],
+            "additionalProperties": false
+          },
+          "streamArgs": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "list"
+                  },
+                  "startOrder": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "deltas"
+                  },
+                  "cursors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "streamId": {
+                          "type": "string"
+                        },
+                        "cursor": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "streamId",
+                        "cursor"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cursors"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "paginationOpts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "agent/sendMessage",
+      "name": "agent_sendMessage",
+      "command": [
+        "agent",
+        "send-message"
+      ],
+      "aliases": [
+        "",
+        "sendMessage"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Send text or uploaded files in your thread. Omit threadId to start a new thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileId": {
+                  "type": "string"
+                },
+                "storageId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fileId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "agent/stopMessage",
+      "name": "agent_stopMessage",
+      "command": [
+        "agent",
+        "stop-message"
+      ],
+      "aliases": [
+        "",
+        "stopMessage"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Stop the latest pending assistant reply in your thread.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/actions/create",
+      "name": "apps_actions_create",
+      "command": [
+        "apps",
+        "actions",
+        "create"
+      ],
+      "aliases": [
+        "",
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Create new apps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "const": "authentication"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/get",
+      "name": "apps_get",
+      "command": [
+        "apps",
+        "get"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "View your apps and downloads.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/list",
+      "name": "apps_list",
+      "command": [
+        "apps",
+        "list"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "See your list of apps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/list",
+      "name": "connections_list",
+      "command": [
+        "connections",
+        "list"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "See connected accounts.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "feedback/createUploadUrlForAgent",
+      "name": "feedback_createUploadUrlForAgent",
+      "command": [
+        "feedback",
+        "create-upload-url-for-agent"
+      ],
+      "aliases": [
+        "",
+        "createUploadUrlForAgent"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Get a one-time upload URL for attaching a file to a bug or feedback report.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "feedback/report",
+      "name": "feedback_report",
+      "command": [
+        "feedback",
+        "report"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Submit a bug report or feedback with optional attachments.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "bug",
+              "feedback"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "storageId",
+                "filename"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/get",
+      "name": "previews_get",
+      "command": [
+        "previews",
+        "get"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "View app previews.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"previews\""
+          }
+        },
+        "required": [
+          "previewId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/list",
+      "name": "previews_list",
+      "command": [
+        "previews",
+        "list"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "See app previews.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "users/me",
+      "name": "users_me",
+      "command": [
+        "users",
+        "me"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "View your profile.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    }
+  ]
+}

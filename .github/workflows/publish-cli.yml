@@ -1,0 +1,93 @@
+name: Publish cli
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: publish-cli-${{ github.ref }}
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: packages/cli
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      digest: ${{ steps.pack.outputs.digest }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Install workspace dependencies
+        working-directory: .
+        run: bun install --frozen-lockfile
+      - name: Verify generated CLI manifest is up to date
+        working-directory: .
+        run: |
+          bun run --cwd packages/backend generate:platforms
+          git diff --exit-code -- packages/cli/commands.generated.json packages/backend/platforms.generated.ts packages/disposabl-kit/cli.generated.ts
+      - name: Run CLI tests
+        run: |
+          bun test
+          node --test
+      - name: Bump the version from changes since the last npm release
+        id: release
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl'
+        run: |
+          published=$(npm view @disposabl/cli@latest --prefer-online --json 2>/dev/null || true)
+          version=$(printf '%s' "$published" | node version.mjs)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Pack the CLI
+        id: pack
+        run: |
+          npm pack --pack-destination "$RUNNER_TEMP"
+          digest=$(sha256sum "$RUNNER_TEMP"/disposabl-cli-*.tgz)
+          echo "digest=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Smoke-test the packed CLI tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/cli-smoke"
+          tar -xzf "$RUNNER_TEMP"/disposabl-cli-*.tgz -C "$RUNNER_TEMP/cli-smoke"
+          node "$RUNNER_TEMP/cli-smoke/package/index.mjs" --version
+          node "$RUNNER_TEMP/cli-smoke/package/index.mjs" --help
+
+  publish:
+    needs: package
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl' && needs.package.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: packages/cli
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Reproduce the tested CLI before publishing
+        env:
+          VERSION: ${{ needs.package.outputs.version }}
+          DIGEST: ${{ needs.package.outputs.digest }}
+        run: |
+          npm pkg set "version=${VERSION#v}" "gitHead=$GITHUB_SHA"
+          npm pack
+          echo "$DIGEST  disposabl-cli-${VERSION#v}.tgz" | sha256sum -c -
+      - run: npm publish ./disposabl-cli-*.tgz --provenance --access public

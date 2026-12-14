@@ -57,6 +57,13 @@
         "typescript": "npm:@typescript/typescript6@^6.0.2",
       },
     },
+    "packages/cli": {
+      "name": "@disposabl/cli",
+      "version": "6.0.0",
+      "bin": {
+        "disposabl": "./index.mjs",
+      },
+    },
     "packages/disposabl-kit": {
       "name": "@disposabl/kit",
       "dependencies": {
@@ -127,6 +134,8 @@
     "@convex-dev/workflow": ["@convex-dev/workflow@0.5.1", "", { "dependencies": { "async-channel": "^0.2.0" }, "peerDependencies": { "@convex-dev/workpool": "^0.4.16 || ^0.5.0", "convex": "^1.46.0", "convex-helpers": "^0.1.127" } }, "sha512-kya2M5xsuXqwphnqQ//MlAvTr19fZ011+bVGnlRRfyp+aKLOfYaU5Z5voSsE4ku3VJ0Eoyq8Jx8Y84Lkuwg6oA=="],
 
     "@convex-dev/workpool": ["@convex-dev/workpool@0.5.1", "", { "dependencies": { "@convex-dev/batch-worker": "^0.3.6" }, "peerDependencies": { "convex": "^1.47.0", "convex-helpers": "^0.1.94" } }, "sha512-qpvLpBnbJBvxHWgcTrf39KLeaPgC5RiPO9JeNOpuTWjvxS2uZ0JFOtbZ7+75KqPYGkk0rLiVi15z1kA2ZPqi9g=="],
+
+    "@disposabl/cli": ["@disposabl/cli@workspace:packages/cli"],
 
     "@disposabl/kit": ["@disposabl/kit@workspace:packages/disposabl-kit"],
 

@@ -1,0 +1,36 @@
+{
+  "name": "@disposabl/cli",
+  "version": "6.0.0",
+  "description": "Command-line client for Disposabl",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "bin": {
+    "disposabl": "./index.mjs"
+  },
+  "disposabl": {
+    "origin": "https://patient-giraffe-483.convex.site"
+  },
+  "files": [
+    "index.mjs",
+    "auth.mjs",
+    "commands.mjs",
+    "update.mjs",
+    "commands.generated.json"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/disposabl-dev/disposabl.git",
+    "directory": "packages/cli"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "dev": "bun run dev.mjs",
+    "check": "bun test",
+    "lint": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs",
+    "test": "bun test"
+  }
+}

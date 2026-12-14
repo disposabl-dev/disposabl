@@ -25,6 +25,8 @@
     "./client/auth/web": "./client/auth/Web.web.tsx",
     "./client/auth/native": "./client/auth/Native.tsx",
     "./server/lib/http": "./server/lib/http.ts",
+    "./server/lib/install": "./server/lib/install.ts",
+    "./cli": "./cli.generated.ts",
     "./server/lib/files": "./server/lib/files.ts",
     "./client/web": "./client/Web.web.tsx",
     "./routes": "./routes.ts"
