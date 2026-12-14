@@ -1,4 +1,3 @@
-import { env } from "../_generated/server";
+import { GITHUB_APP_SLUG } from "../constants";
 
-const slug = env.DISPOSABL_GITHUB_APP_SLUG?.trim() || "disposabl-dev";
-export const githubConnectionUrl = `https://github.com/apps/${encodeURIComponent(slug)}/installations/new`;
+export const githubConnectionUrl = `https://github.com/apps/${GITHUB_APP_SLUG}/installations/new`;
