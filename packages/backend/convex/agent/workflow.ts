@@ -1,19 +1,45 @@
-import { abortStream, Agent, createTool, saveMessage } from "@convex-dev/agent";
+import { abortStream, Agent, createTool, docsToModelMessages, saveMessage } from "@convex-dev/agent";
 import { convexGateway } from "@convex-dev/ai-sdk-provider";
 import { Boat, boatError, type SandboxRef } from "@boatdev/convex";
-import { defineWorkflow, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
-import { APICallError, stepCountIs, type ModelMessage } from "ai";
+import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
+import {
+  APICallError,
+  createSummaryMessage,
+  generateText,
+  splitMessages,
+  stepCountIs,
+  tool,
+  type ModelMessage,
+} from "ai";
 import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "../_generated/api";
 import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
-import { checkBudget, stopped } from "./internal";
+import { checkBudget, MODEL_ID, resolveCompactTokenLimit, stopped } from "./internal";
 
 const { agent: agentComp, boat: boatComp, files, workflow } = components;
 const boat = new Boat(boatComp);
 const turn = { userId: v.id("users"), threadId: v.string(), promptMessageId: v.string(), order: v.number() };
+type StepOutcome =
+  | { kind: "done" }
+  | { kind: "failed" }
+  | { kind: "continue"; promptMessageId: string; order: number; after: string; nextIndex: number };
+
+const stepOutcome = v.union(
+  v.object({ kind: v.literal("done") }),
+  v.object({ kind: v.literal("failed") }),
+  v.object({
+    kind: v.literal("continue"),
+    promptMessageId: v.string(),
+    order: v.number(),
+    after: v.string(),
+    nextIndex: v.number(),
+  }),
+);
 const maxSteps = 8;
+const maxSteeredTurns = 8;
+const keepRecentExchanges = 4;
 const fail = "Generation failed";
 const options = { noEnv: true, ttlSeconds: 1800 };
 const ready = new Set(["ready", "idle", "running"]);
@@ -22,17 +48,36 @@ const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: userId 
 const trim = (s: string) =>
   s.length <= 8_000 ? s : `${s.slice(0, 6_000)}\n…[truncated]…\n${s.slice(-2_000)}`;
 
+const INSTRUCTIONS =
+  "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). Report what you verified.";
+const BASH_DESCRIPTION = "Run one command in the user's persistent Ubuntu sandbox.";
+const bashInputSchema = z.object({ command: z.string().min(1).max(4_000) });
+const COMPACT_PREFIX = "[Compacted conversation summary]\n";
+const COMPACT_PROMPT = [
+  "Summarize the conversation so far so you can seamlessly continue in a fresh context window.",
+  "Include: user goals and preferences, key decisions, apps/files/paths created or modified, verified command outputs or errors, and any pending work.",
+  "Be concise, factual, and structured in plain markdown.",
+].join(" ");
+
+const languageModel = convexGateway(MODEL_ID);
+// Byte-identical tool schema used with toolChoice: "none" during compaction to hit the warm prompt cache.
+const compactionTools = {
+  bash: tool({
+    description: BASH_DESCRIPTION,
+    inputSchema: bashInputSchema,
+  }),
+};
+
 const agent = new Agent(agentComp, {
   name: "Disposabl",
-  languageModel: convexGateway("meta/muse-ember-1.1:free"),
-  instructions:
-    "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). Report what you verified.",
+  languageModel,
+  instructions: INSTRUCTIONS,
   stopWhen: stepCountIs(1),
   callSettings: { maxRetries: 0 },
   tools: {
     bash: createTool({
-      description: "Run one command in the user's persistent Ubuntu sandbox.",
-      inputSchema: z.object({ command: z.string().min(1).max(4_000) }),
+      description: BASH_DESCRIPTION,
+      inputSchema: bashInputSchema,
       execute: async (ctx, { command }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
         const r = await boat.exec(ctx, { ...userRef(ctx.userId!), command, timeoutSeconds: 60 });
@@ -48,6 +93,26 @@ async function latestAt(ctx: ActionCtx | MutationCtx, threadId: string, upToAndI
   return (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, args)).page[0];
 }
 
+async function latestInThread(ctx: ActionCtx | MutationCtx, threadId: string) {
+  const paginationOpts = { cursor: null, numItems: 1 };
+  const args = { threadId, order: "desc" as const, paginationOpts };
+  return (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, args)).page[0];
+}
+
+async function findSteeredUserMessage(
+  ctx: ActionCtx | MutationCtx,
+  threadId: string,
+  currentOrder: number,
+  stoppedThroughOrder: number | undefined,
+) {
+  const latest = await latestInThread(ctx, threadId);
+  if (!latest) return undefined;
+  if (latest.order <= currentOrder) return undefined;
+  if (stoppedThroughOrder !== undefined && latest.order <= stoppedThroughOrder) return undefined;
+  if (latest.status !== "success" || latest.message?.role !== "user") return undefined;
+  return latest;
+}
+
 const isStopMsg = (m: Awaited<ReturnType<typeof latestAt>>, order: number) =>
   m?.order === order && m.status === "failed" && m.error === stopped;
 
@@ -55,6 +120,42 @@ function isPermanent(error: unknown) {
   const b = boatError(error);
   if (b) return b.status >= 400 && b.status < 500 && ![408, 409, 429].includes(b.status);
   return error instanceof ConvexError || (APICallError.isInstance(error) && !error.isRetryable);
+}
+
+async function loadEpochDocs(
+  ctx: ActionCtx,
+  threadId: string,
+  compactedThroughOrder: number | undefined,
+  upToAndIncludingMessageId: string,
+) {
+  const cutoff = compactedThroughOrder ?? -1;
+  const fetchPage = (cursor: string | null) =>
+    ctx.runQuery(agentComp.messages.listMessagesByThreadId, {
+      threadId,
+      excludeToolMessages: false,
+      order: "desc" as const,
+      statuses: ["success" as const],
+      upToAndIncludingMessageId,
+      paginationOpts: { cursor, numItems: 100 },
+    });
+  type EpochDoc = Awaited<ReturnType<typeof fetchPage>>["page"][number];
+  const docs: EpochDoc[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page = await fetchPage(cursor);
+    let reachedCutoff = false;
+    for (const doc of page.page) {
+      if (doc.order <= cutoff) {
+        reachedCutoff = true;
+        break;
+      }
+      docs.push(doc);
+    }
+    if (reachedCutoff || page.isDone || !page.continueCursor) break;
+    cursor = page.continueCursor;
+  }
+  docs.sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
+  return docs.filter((m) => !!m.message && m.message.content.length > 0);
 }
 
 async function withFileUrls(ctx: ActionCtx, userId: string, messages: ModelMessage[], checkLatest: boolean) {
@@ -110,14 +211,110 @@ async function ensureSandbox(
   return true;
 }
 
+function gatewayCostUsd(providerMetadata: unknown): number | undefined {
+  if (!providerMetadata || typeof providerMetadata !== "object") return undefined;
+  const gateway = (providerMetadata as { convexGateway?: { cost?: unknown } }).convexGateway;
+  return typeof gateway?.cost === "number" ? gateway.cost : undefined;
+}
+
+async function compactEpoch(
+  ctx: ActionCtx,
+  args: {
+    threadId: string;
+    compactedThroughOrder: number | undefined;
+    upToMessageId: string;
+    warmPrefix: ModelMessage[];
+    newStepMessages: ModelMessage[];
+    turnFinished: boolean;
+  },
+) {
+  const docs = await loadEpochDocs(ctx, args.threadId, args.compactedThroughOrder, args.upToMessageId);
+  if (docs.length === 0) return;
+
+  const epochMessages = docsToModelMessages(docs);
+  let { older } = splitMessages({
+    messages: epochMessages,
+    keepRecentExchanges,
+    keepCurrentTurn: true,
+  });
+
+  // If fewer than `keepRecentExchanges` exchanges already crossed 85%, keep at most 1 recent turn.
+  if (older.length === 0 && args.turnFinished) {
+    ({ older } = splitMessages({
+      messages: epochMessages,
+      keepRecentExchanges: 2,
+      keepCurrentTurn: false,
+    }));
+  }
+
+  let cutoffOrder: number | undefined;
+  if (older.length > 0) {
+    let lastOlderIdx = older.length - 1;
+    let candidate = docs[lastOlderIdx]?.order;
+    // Align strictly on an order boundary so we never split a turn in half.
+    while (
+      candidate !== undefined &&
+      docs[lastOlderIdx + 1]?.order === candidate &&
+      lastOlderIdx > 0
+    ) {
+      lastOlderIdx--;
+      candidate = docs[lastOlderIdx]?.order;
+    }
+    if (candidate !== undefined && docs[lastOlderIdx + 1]?.order !== candidate) {
+      cutoffOrder = candidate;
+    }
+  }
+  if (cutoffOrder === undefined && args.turnFinished) {
+    // A single completed turn exceeded 85%: compact the entire completed turn so the next turn fits.
+    cutoffOrder = docs.at(-1)?.order;
+  }
+
+  if (cutoffOrder === undefined) return;
+  if (args.compactedThroughOrder !== undefined && cutoffOrder <= args.compactedThroughOrder) return;
+
+  // Reuse the exact warm cached prefix + this step's output so compaction itself hits the prompt cache.
+  const compactMessages: ModelMessage[] = [
+    ...args.warmPrefix,
+    ...args.newStepMessages,
+    { role: "user", content: COMPACT_PROMPT },
+  ];
+
+  const compactResult = await generateText({
+    model: languageModel,
+    system: INSTRUCTIONS,
+    tools: compactionTools,
+    toolChoice: "none",
+    maxRetries: 0,
+    messages: compactMessages,
+  });
+
+  const summary = compactResult.text.trim();
+  if (!summary) return;
+
+  await ctx.runMutation(internal.agent.internal.saveCompaction, {
+    threadId: args.threadId,
+    summary,
+    compactedThroughOrder: cutoffOrder,
+  });
+}
+
 export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.null() }).handler(
   async (step, args) => {
-    let after = args.promptMessageId;
+    let current = { ...args, after: args.promptMessageId, index: 0 };
     const retry = { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } };
-    for (let index = 0; index < maxSteps; index++) {
-      after = await step.runAction(internal.agent.workflow.streamStep, { ...args, after, index }, retry);
-      if (after === "failed") throw new Error(fail);
-      if (after === "done") break;
+    const limit = maxSteps * maxSteeredTurns;
+    for (let stepCount = 0; stepCount < limit; stepCount++) {
+      const outcome = await step.runAction(internal.agent.workflow.streamStep, current, retry);
+      if (outcome.kind === "failed") throw new Error(fail);
+      if (outcome.kind === "done") break;
+      current = {
+        threadId: args.threadId,
+        userId: args.userId,
+        promptMessageId: outcome.promptMessageId,
+        order: outcome.order,
+        after: outcome.after,
+        index: outcome.nextIndex,
+      };
     }
     return null;
   },
@@ -125,29 +322,73 @@ export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.
 
 export const streamStep = internalAction({
   args: { ...turn, after: v.string(), index: v.number() },
-  returns: v.string(),
-  handler: async (ctx, { threadId, userId, promptMessageId, order, after, index }) => {
+  returns: stepOutcome,
+  handler: async (ctx, { threadId, userId, promptMessageId, order, after, index }): Promise<StepOutcome> => {
     const ref = userRef(userId);
     const isLast = index === maxSteps - 1;
-    const halted = async () => isStopMsg(await latestAt(ctx, threadId, promptMessageId), order);
-    let outcome = "done";
+    const readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { threadId });
+    const halted = async () => {
+      const [state, latest] = await Promise.all([readState(), latestAt(ctx, threadId, promptMessageId)]);
+      return (
+        (state?.stoppedThroughOrder !== undefined && state.stoppedThroughOrder >= order) ||
+        isStopMsg(latest, order)
+      );
+    };
+    const nextSteered = async (stoppedThroughOrder?: number): Promise<StepOutcome | undefined> => {
+      const steered = await findSteeredUserMessage(ctx, threadId, order, stoppedThroughOrder);
+      if (!steered) return undefined;
+      await ctx.runMutation(internal.agent.internal.advanceActiveOrder, {
+        threadId,
+        activeOrder: steered.order,
+      });
+      return {
+        kind: "continue",
+        promptMessageId: steered._id,
+        order: steered.order,
+        after: steered._id,
+        nextIndex: 0,
+      };
+    };
+
+    let outcome: StepOutcome = { kind: "done" };
     let streamError: unknown;
+    let warmPrefix: ModelMessage[] = [];
+
     try {
-      const last = await latestAt(ctx, threadId, promptMessageId);
-      if (!last || isStopMsg(last, order)) return outcome;
+      const [initialState, last] = await Promise.all([readState(), latestAt(ctx, threadId, promptMessageId)]);
+      if (!last || (await halted())) return outcome;
+
       if (last._id !== after && last.status === "success") {
-        if (last.message?.role === "tool" && !isLast) outcome = last._id;
+        const steered = await nextSteered(initialState?.stoppedThroughOrder);
+        if (steered) {
+          outcome = steered;
+          return outcome;
+        }
+        if (last.message?.role === "tool" && !isLast) {
+          outcome = { kind: "continue", promptMessageId, order, after: last._id, nextIndex: index + 1 };
+        }
         return outcome;
       }
-      if (last.status === "failed" && !last.text)
+
+      if (last.status === "failed" && !last.text) {
         await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [last._id] });
+      }
       if (!(await ensureSandbox(ctx, ref, index === 0, halted))) return outcome;
+
+      const state = await readState();
+      if (index === 0) {
+        const steeredBeforeCall = await nextSteered(state?.stoppedThroughOrder);
+        if (steeredBeforeCall) {
+          outcome = steeredBeforeCall;
+          return outcome;
+        }
+      }
       const result = await agent.streamText(
         ctx,
         { threadId, userId },
         {
           promptMessageId,
-          replyKey: String(index),
+          replyKey: `${order}:${index}`,
           toolChoice: isLast ? "none" : "auto",
           onError: ({ error }) => {
             streamError = error;
@@ -155,28 +396,90 @@ export const streamStep = internalAction({
         },
         {
           saveStreamDeltas: true,
-          contextHandler: async (_, { allMessages }) => {
+          // Disable the component's 100-message sliding window so prefixes remain append-only until 85% compaction.
+          contextOptions: { recentMessages: 0 },
+          contextHandler: async () => {
             ensure(!(await halted()), stopped);
-            return withFileUrls(ctx, userId, allMessages, index === 0);
+            const docs = await loadEpochDocs(ctx, threadId, state?.compactedThroughOrder, promptMessageId);
+            const epochMessages = docsToModelMessages(docs);
+            const messages: ModelMessage[] = state?.summary
+              ? [createSummaryMessage(`${COMPACT_PREFIX}${state.summary}`), ...epochMessages]
+              : epochMessages;
+            const resolved = await withFileUrls(ctx, userId, messages, index === 0);
+            warmPrefix = resolved;
+            return resolved;
           },
         },
       );
+
       const reason = await result.finishReason;
-      if (await halted()) return "done";
+      if (await halted()) return outcome;
       if (reason === "error") throw streamError instanceof Error ? streamError : new Error(fail);
-      const saved = reason === "tool-calls" && !isLast ? result.savedMessages?.at(-1) : undefined;
-      if (saved?.message?.role === "tool") outcome = saved._id;
+
+      const [usage, providerMetadata] = await Promise.all([
+        Promise.resolve(result.usage).catch(() => undefined),
+        Promise.resolve(result.providerMetadata).catch(() => undefined),
+      ]);
+      const inputTokens = usage?.inputTokens;
+      const cachedInputTokens = usage?.inputTokenDetails?.cacheReadTokens;
+      const outputTokens = usage?.outputTokens;
+      const costUsd = gatewayCostUsd(providerMetadata);
+      if (inputTokens !== undefined || outputTokens !== undefined || costUsd !== undefined) {
+        await ctx.runMutation(internal.agent.internal.recordUsage, {
+          threadId,
+          inputTokens,
+          cachedInputTokens,
+          outputTokens,
+          costUsd,
+        });
+      }
+
+      const compactLimit = resolveCompactTokenLimit(state?.compactTokenLimit);
+      const savedMessages = result.savedMessages ?? [];
+      if (inputTokens !== undefined && inputTokens >= compactLimit) {
+        const upToMessageId = savedMessages.at(-1)?._id ?? promptMessageId;
+        const newStepMessages = docsToModelMessages(savedMessages);
+        await compactEpoch(ctx, {
+          threadId,
+          compactedThroughOrder: state?.compactedThroughOrder,
+          upToMessageId,
+          warmPrefix,
+          newStepMessages,
+          turnFinished: reason !== "tool-calls",
+        }).catch((e) => console.warn("Context compaction failed", threadId, e));
+      }
+
+      const latestState = await readState();
+      if (latestState?.stoppedThroughOrder !== undefined && latestState.stoppedThroughOrder >= order) {
+        return outcome;
+      }
+
+      // Check for mid-run steering messages after every step (tool call or final reply).
+      const steered = await nextSteered(latestState?.stoppedThroughOrder);
+      if (steered) {
+        outcome = steered;
+        return outcome;
+      }
+
+      const saved = reason === "tool-calls" && !isLast ? savedMessages.at(-1) : undefined;
+      if (saved?.message?.role === "tool") {
+        outcome = { kind: "continue", promptMessageId, order, after: saved._id, nextIndex: index + 1 };
+      }
       return outcome;
     } catch (error) {
-      if (await halted()) return "done";
-      if (isPermanent(streamError ?? error)) return "failed";
+      if (await halted()) return outcome;
+      if (isPermanent(streamError ?? error)) {
+        outcome = { kind: "failed" };
+        return outcome;
+      }
       throw error;
     } finally {
       if (
-        (outcome === "done" || outcome === "failed") &&
+        (outcome.kind === "done" || outcome.kind === "failed") &&
         ready.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? "")
-      )
+      ) {
         await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e));
+      }
     }
   },
 });
@@ -186,16 +489,63 @@ export const finished = internalMutation({
   returns: v.null(),
   handler: async (ctx, { workflowId, result, context: { threadId, userId, order, promptMessageId } }) => {
     await ctx.scheduler.runAfter(86_400_000, workflow.workflow.cleanup, { workflowId });
-    if (result.kind === "success") return null;
-    await abortStream(ctx, agentComp, { threadId, order, reason: fail });
-    const last = await latestAt(ctx, threadId, promptMessageId);
-    const message = { role: "assistant" as const, content: fail };
-    const metadata = { status: "failed" as const, error: fail };
-    if (last && (last._id === promptMessageId || last.message?.role === "tool"))
-      await saveMessage(ctx, agentComp, { threadId, promptMessageId, message, metadata });
+    const row = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .unique();
+    const activeOrder = row?.activeOrder ?? order;
+
+    if (result.kind !== "success") {
+      await abortStream(ctx, agentComp, { threadId, order: activeOrder, reason: fail });
+      const latest =
+        activeOrder === order
+          ? await latestAt(ctx, threadId, promptMessageId)
+          : await latestInThread(ctx, threadId);
+      const message = { role: "assistant" as const, content: fail };
+      const metadata = { status: "failed" as const, error: fail };
+      if (latest && latest.order === activeOrder && (latest.message?.role === "user" || latest.message?.role === "tool")) {
+        await saveMessage(ctx, agentComp, { threadId, order: activeOrder, message, metadata });
+      }
+      if (row?.activeWorkflowId === workflowId) {
+        await ctx.db.patch("agentThreads", row._id, {
+          activeWorkflowId: undefined,
+          activeOrder: undefined,
+        });
+      }
+      const ref = userRef(userId);
+      if (ready.has((await boat.get(ctx, ref))?.state ?? "")) {
+        await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+      }
+      return null;
+    }
+
+    // Drain any steered user message that arrived in the race window between streamStep and finished.
+    if (row && row.activeWorkflowId === workflowId) {
+      const steered = await findSteeredUserMessage(ctx, threadId, activeOrder, row.stoppedThroughOrder);
+      if (steered) {
+        const nextTurn = { threadId, userId, promptMessageId: steered._id, order: steered.order };
+        const wf = internal.agent.workflow;
+        const nextWorkflowId = await start(ctx, wf.processMessage, nextTurn, {
+          startAsync: true,
+          onComplete: wf.finished,
+          context: nextTurn,
+        });
+        await ctx.db.patch("agentThreads", row._id, {
+          activeWorkflowId: nextWorkflowId,
+          activeOrder: steered.order,
+        });
+        return null;
+      }
+      await ctx.db.patch("agentThreads", row._id, {
+        activeWorkflowId: undefined,
+        activeOrder: undefined,
+      });
+    }
+
     const ref = userRef(userId);
-    if (ready.has((await boat.get(ctx, ref))?.state ?? ""))
+    if (ready.has((await boat.get(ctx, ref))?.state ?? "")) {
       await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+    }
     return null;
   },
 });

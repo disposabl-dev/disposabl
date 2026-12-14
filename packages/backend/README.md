@@ -352,25 +352,25 @@ curl "$CONVEX_SITE_URL/api/items/save" -H "Authorization: Bearer $API_KEY" \
 
 ## Agent messages
 
-The agent uses `meta/muse-ember-1.1:free` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup)
+Each user has a single persistent chat thread (`agentThreads`) backed by `@convex-dev/agent`, so callers across web, mobile, MCP, and CLI never manage or pass a `threadId`. The agent uses `meta/muse-ember-1.1:free` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup)
 and runs its `bash` tool inside a persistent per-user [Boat](https://boat.dev) sandbox via `@boatdev/convex`
 (`ownerId` and `key` are both `userId`). Set `BOAT_API_KEY` on the Convex deployment and use a deployment with
 Gateway access. The workflow starts or resumes the sandbox before `streamText` and stops it when the turn ends.
-The corresponding MCP tools and key scopes are `agent_sendMessage`, `agent_getMessages` and `agent_stopMessage`.
+The corresponding MCP tools and key scopes are `agent_sendMessage`, `agent_getMessages`, `agent_stopMessage` and `agent_getUsage`.
 
-To exercise a tool call, send a message and read the thread again as it streams.
+To exercise a tool call, send a message and read your persistent chat as it streams.
 
 ```sh
-thread=$(curl -fsS "$CONVEX_SITE_URL/api/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
-  --json '{"message":"Run uname -a with bash and report the result."}' | jq -r .threadId)
+curl -fsS "$CONVEX_SITE_URL/api/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
+  --json '{"message":"Run uname -a with bash and report the result."}'
 curl -fsSG "$CONVEX_SITE_URL/api/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
-  --data-urlencode "args=$(jq -cn --arg id "$thread" '{threadId:$id,paginationOpts:{cursor:null,numItems:20},streamArgs:{kind:"list"}}')"
+  --data-urlencode 'args={"paginationOpts":{"cursor":null,"numItems":20},"streamArgs":{"kind":"list"}}'
+curl -fsSG "$CONVEX_SITE_URL/api/agent/getUsage" -H "Authorization: Bearer $API_KEY"
 ```
 
-`sendMessage` returns `threadId` and `userMessageId`. Supply `threadId` on later
-sends to continue the thread. Each model call, including the continuation after
-a tool result, runs in a separate Workflow action. A turn can use up to eight
-model calls. The last call has tools disabled.
+`sendMessage` returns `{ userMessageId, steered }`. If a turn is already running when another message arrives, the message is saved into the thread (`steered: true`) and picked up at the next workflow step boundary without restarting the sandbox or launching a competing workflow. Each model call, including continuations after a tool result, runs in a separate Workflow action. A turn can use up to eight model calls, with tools disabled on the last call.
+
+Prompt prefixes stay strictly append-only across turns (disabling `@convex-dev/agent`'s default sliding window) so prompt caching hits continuously until provider-reported `inputTokens` reach 85% of the model's context window (`891,289` tokens for `meta/muse-ember-1.1:free`). At that threshold, the workflow runs a cache-hot summarization call on the same prefix and advances `compactedThroughOrder` while keeping the full unbroken history in `getMessages`. `getUsage` reports the latest input, cached-input, and output token counts, gateway cost, and compaction state.
 
 To send files, use `api.files.generateUploadUrl` with the file's content type,
 then upload using the returned method and exact `contentType` header. Pass
@@ -384,9 +384,9 @@ file and 500 MB combined per message.
 Pass `continueCursor` as the next page's `paginationOpts.cursor`. For live
 updates, pass `streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] }`
 using an ID from `streams.messages`. Advance the cursor to the last delta's
-`end`. POST `{ threadId }` to `/api/agent/stopMessage` to cancel the latest
-pending reply. Without a thread, reads return an empty page and stop returns
-`false`.
+`end`. POST `{}` to `/api/agent/stopMessage` to cancel the active reply and any
+queued steered messages. Before a user's first message, reads return an empty
+page and stop returns `false`.
 
 ## Web hosting
 
