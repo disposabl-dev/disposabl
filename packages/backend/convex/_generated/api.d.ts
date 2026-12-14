@@ -12,6 +12,7 @@ import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
+import type * as connections_internal from "../connections/internal.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as platformKeys from "../platformKeys.js";
@@ -28,6 +29,7 @@ declare const fullApi: ApiFromModules<{
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
   auth: typeof auth;
+  "connections/internal": typeof connections_internal;
   files: typeof files;
   http: typeof http;
   platformKeys: typeof platformKeys;
