@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const run = (command, ...args) => execFileSync(command, args, { encoding: "utf8" }).trim();
 const raw = readFileSync(0, "utf8").trim();
@@ -17,6 +17,23 @@ const cliPaths = [
 function isAncestor(commit) {
   if (!commit) return false;
   return spawnSync("git", ["merge-base", "--is-ancestor", commit, "HEAD"], { stdio: "ignore" }).status === 0;
+}
+
+function bumpSemver(current, type) {
+  const match = /^(\d+)\.(\d+)\.(\d+)/.exec(String(current || "").trim());
+  if (!match) throw new Error(`Invalid semantic version: ${current}`);
+  let [major, minor, patch] = match.slice(1, 4).map(Number);
+  if (type === "major") {
+    major += 1;
+    minor = 0;
+    patch = 0;
+  } else if (type === "minor") {
+    minor += 1;
+    patch = 0;
+  } else if (type === "patch") {
+    patch += 1;
+  }
+  return `${major}.${minor}.${patch}`;
 }
 
 function releaseType() {
@@ -39,12 +56,10 @@ function releaseType() {
 const bump = releaseType();
 if (bump) {
   const head = run("git", "rev-parse", "HEAD");
-  if (bump === "initial") {
-    run("npm", "pkg", "set", `gitHead=${head}`);
-    const current = run("npm", "pkg", "get", "version").replace(/^"|"$/g, "");
-    console.log(`v${current}`);
-  } else {
-    run("npm", "pkg", "set", `version=${version}`, `gitHead=${head}`);
-    console.log(run("npm", "version", bump, "--no-git-tag-version"));
-  }
+  const pkg = JSON.parse(readFileSync("package.json", "utf8"));
+  const nextVersion = bump === "initial" ? pkg.version : bumpSemver(version, bump);
+  pkg.version = nextVersion;
+  pkg.gitHead = head;
+  writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+  console.log(`v${nextVersion}`);
 }

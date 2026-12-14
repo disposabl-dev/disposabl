@@ -87,7 +87,13 @@ jobs:
           VERSION: ${{ needs.package.outputs.version }}
           DIGEST: ${{ needs.package.outputs.digest }}
         run: |
-          npm pkg set "version=${VERSION#v}" "gitHead=$GITHUB_SHA"
+          node -e '
+            const fs = require("node:fs");
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            pkg.version = process.env.VERSION.replace(/^v/, "");
+            pkg.gitHead = process.env.GITHUB_SHA;
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2) + "\n");
+          '
           npm pack
           echo "$DIGEST  disposabl-cli-${VERSION#v}.tgz" | sha256sum -c -
       - run: npm publish ./disposabl-cli-*.tgz --provenance --access public
