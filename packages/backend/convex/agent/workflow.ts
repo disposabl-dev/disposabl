@@ -47,12 +47,13 @@ const stepOutcome = v.union(
     nextIndex: v.number(),
   }),
 );
-const maxSteps = 8;
+const maxSteps = 16;
 const maxSteeredTurns = 8;
 const keepRecentExchanges = 4;
 const fail = "Generation failed";
 const baseOptions = { noEnv: true, ttlSeconds: 1800 } as const;
-const INSTALL_DISPOSABL_CLI = "npm install -g @disposabl/cli@latest";
+const SANDBOX_SETUP_COMMAND =
+  'npm install -g @disposabl/cli@latest; curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one"';
 const gitHubCredentialHelper =
   '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const ready = new Set(["ready", "idle", "running"]);
@@ -62,9 +63,11 @@ const trim = (s: string) =>
   s.length <= 8_000 ? s : `${s.slice(0, 6_000)}\n…[truncated]…\n${s.slice(-2_000)}`;
 
 const INSTRUCTIONS =
-  "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), and the Disposabl CLI (disposabl) are already authenticated via environment variables. Report what you verified.";
+  "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), One (one), and the Disposabl CLI (disposabl) are installed and ready. Report what you verified.";
 const BASH_DESCRIPTION = "Run one command in the user's persistent Ubuntu sandbox.";
-const bashInputSchema = z.object({ command: z.string().min(1).max(4_000) });
+const bashInputSchema = z.object({ command: z.string().min(1).max(32_000) });
+const FINAL_STEP_PROMPT =
+  "You have reached the tool step limit for this turn. Do not call any tools; concisely report what you verified and any remaining work.";
 const COMPACT_PREFIX = "[Compacted conversation summary]\n";
 const COMPACT_PROMPT = [
   "Summarize the conversation so far so you can seamlessly continue in a fresh context window.",
@@ -297,8 +300,8 @@ async function ensureSandbox(
   if (opened) {
     if (await halted()) return false;
     await boat
-      .exec(ctx, { ...ref, command: INSTALL_DISPOSABL_CLI, timeoutSeconds: 60 })
-      .catch((error) => console.warn("Sandbox @disposabl/cli install failed", userId, error));
+      .exec(ctx, { ...ref, command: SANDBOX_SETUP_COMMAND, timeoutSeconds: 90 })
+      .catch((error) => console.warn("Sandbox CLI/One setup failed", userId, error));
   }
   return true;
 }
@@ -554,7 +557,8 @@ export const streamStep = internalAction({
         {
           promptMessageId,
           replyKey: `${order}:${index}`,
-          toolChoice: isLast ? "none" : "auto",
+          // Keep toolChoice "auto" on every step (including the final step) for model compatibility and prompt-cache reuse.
+          toolChoice: "auto",
           providerOptions: cacheProviderOptions(threadId, userId),
           onError: ({ error }) => {
             streamError = error;
@@ -573,7 +577,7 @@ export const streamStep = internalAction({
               : epochMessages;
             const resolved = await withFileUrls(ctx, userId, messages, index === 0);
             warmPrefix = resolved;
-            return resolved;
+            return isLast ? [...resolved, { role: "user", content: FINAL_STEP_PROMPT }] : resolved;
           },
         },
       );
