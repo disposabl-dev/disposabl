@@ -227,7 +227,11 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
 const INSTALL_DISPOSABL_CLI_CALL = {
   method: "POST",
   path: "/sandboxes/sb_1/commands",
-  body: { command: "npm install -g @disposabl/cli@latest", timeoutSeconds: 60 },
+  body: {
+    command:
+      'npm install -g @disposabl/cli@latest; curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one"',
+    timeoutSeconds: 90,
+  },
 };
 
 test("one persistent thread per user runs bash tool calls and continuations in durable steps with append-only prefix", async () => {
@@ -1347,4 +1351,34 @@ test("revoked GitHub and Convex connections degrade gracefully while keeping Dis
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
   const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Still works" });
+});
+
+test("supports large (>4000 char) bash commands and finishes cleanly at maxSteps using toolChoice auto", async () => {
+  const largeScript = `cat <<'EOF' > /tmp/App.tsx\n${"x".repeat(6_000)}\nEOF`;
+  const { t, userId, requests, boatCalls, finish } = await setup((n) => {
+    if (n === 1) return bashCall(largeScript, "big1");
+    if (n <= 15) return bashCall(`echo step-${n}`, `sh_${n}`);
+    return stream({ content: "Reached final summary cleanly" });
+  });
+
+  await t.mutation(sendMessage, { userId, message: "Build a large component" });
+  await finish();
+
+  expect(requests).toHaveLength(16);
+  // Every step including the final step keeps tool_choice "auto" for model compatibility & cache hits.
+  expect(requests.every((r) => r.tool_choice === "auto")).toBe(true);
+  expect(requests.at(-1).messages.at(-1)).toMatchObject({
+    role: "user",
+    content: expect.stringContaining("tool step limit"),
+  });
+  expect(boatCalls.some((c) => c.body?.command === largeScript)).toBe(true);
+  const { page } = await t.query(getMessages, {
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.at(-1)).toMatchObject({
+    role: "assistant",
+    status: "success",
+    text: "Reached final summary cleanly",
+  });
 });
