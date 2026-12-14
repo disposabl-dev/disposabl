@@ -37,7 +37,6 @@ export const github = v.object({
 });
 export const convex = v.object({
   teamId: v.number(),
-  // Only team metadata provides the display name. The token's name is its own label.
   teamName: v.string(),
   sealedAccessToken: v.string(),
 });
