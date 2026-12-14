@@ -90,7 +90,7 @@ async function setup(reply = () => stream({ content: "Hello" })) {
     }),
     "test.ts": () => ({
       upload: actionGeneric({
-        handler: (ctx, { type }) => ctx.storage.store(new Blob(["sample"], { type })),
+        handler: (ctx, { type, body }) => ctx.storage.store(new Blob([body], { type })),
       }),
     }),
   });
@@ -115,7 +115,10 @@ async function setup(reply = () => stream({ content: "Hello" })) {
   };
   async function upload(contentType, override) {
     const file = await t.mutation(uploads.lib.generateUploadUrl, { userId, contentType });
-    const storageId = await t.action(uploads.test.upload, { type: file.contentType });
+    const storageId = await t.action(uploads.test.upload, {
+      type: file.contentType,
+      body: `sample:${file.fileId}`,
+    });
     if (override) fileOverrides.set(file.fileId, override);
     return { fileId: file.fileId, storageId };
   }
@@ -146,7 +149,7 @@ test("a tool call and its streamed continuation run in separate durable steps", 
   });
   expect(requests).toHaveLength(2);
   expect(requests[0]).toMatchObject({
-    url: "https://ai-gateway.convex.test/v1/chat/completions",
+    url: "https://ai-gateway.convex.dev/v1/chat/completions",
     model,
     stream: true,
   });
@@ -224,7 +227,7 @@ test("uploads are validated before saving and resolved for the UI and model", as
       { ...png, filename: "test.png" },
       { ...(await upload("application/pdf")), filename: "test.pdf" },
       await upload("audio/mpeg"),
-      await upload("video/webm"),
+      await upload("text/plain"),
     ],
   });
   const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
@@ -237,46 +240,41 @@ test("uploads are validated before saving and resolved for the UI and model", as
   await finish();
   expect(requests[0].messages[0].content).toMatchObject([
     { type: "image_url", image_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
-    {
-      type: "file",
-      file: { filename: "test.pdf", file_data: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) },
-    },
+    { type: "file", file: { filename: "test.pdf", file_data: "data:application/pdf;base64,c2FtcGxl" } },
     { type: "input_audio", input_audio: { format: "mp3", data: "c2FtcGxl" } },
-    { type: "video_url", video_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
+    { type: "text", text: "sample" },
   ]);
 });
 
-test("attachments allow up to 100 MB per file and 500 MB total, with local HTTP base64 fallback", async () => {
+test("attachments allow up to 100 MB per file and 500 MB total", async () => {
   const { t, userId, upload, finish, requests, downloads } = await setup();
   const MB = 1024 * 1024;
-  const overFileLimit = await upload("video/mp4", { size: 100 * MB + 1 });
+  const unsupportedVideo = await upload("video/mp4");
+  await expect(t.mutation(sendMessage, { userId, attachments: [unsupportedVideo] })).rejects.toThrow(
+    "Unsupported attachment type: video/mp4",
+  );
+
+  const overFileLimit = await upload("image/png", { size: 100 * MB + 1 });
   await expect(t.mutation(sendMessage, { userId, attachments: [overFileLimit] })).rejects.toThrow(
     "Each attachment must be 100 MB or smaller.",
   );
 
   const sixAt90Mb = await Promise.all(
-    Array.from({ length: 6 }, () => upload("video/mp4", { size: 90 * MB })),
+    Array.from({ length: 6 }, () => upload("image/png", { size: 90 * MB })),
   );
   await expect(t.mutation(sendMessage, { userId, attachments: sixAt90Mb })).rejects.toThrow(
     "Attachments exceed the 500 MB limit.",
   );
 
   const fiveAt100Mb = await Promise.all(
-    Array.from({ length: 5 }, () => upload("video/mp4", { size: 100 * MB })),
+    Array.from({ length: 5 }, () => upload("image/png", { size: 100 * MB })),
   );
   await t.mutation(sendMessage, { userId, attachments: fiveAt100Mb });
   await finish();
   expect(requests[0].messages[0].content).toHaveLength(5);
   expect(downloads).toEqual([]);
 
-  const localPng = await upload("image/png", { url: "http://127.0.0.1:3210/api/storage/local" });
-  await t.mutation(sendMessage, { userId, attachments: [localPng] });
-  await finish();
-  expect(requests[1].messages[0].content).toMatchObject([
-    { type: "image_url", image_url: { url: "data:image/png;base64,c2FtcGxl" } },
-  ]);
-
-  const bucketOversized = await upload("video/mp4", {
+  const bucketOversized = await upload("image/png", {
     size: undefined,
     url: `https://bucket.example.com/api/storage/big?size=${100 * MB + 1}`,
   });

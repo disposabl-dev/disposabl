@@ -1,8 +1,7 @@
 import { abortStream, Agent, listStreams } from "@convex-dev/agent";
+import { convexGateway } from "@convex-dev/ai-sdk-provider";
 import { defineWorkflow, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
-import { createOpenRouter } from "@openrouter/ai-sdk-provider";
 import { APICallError, stepCountIs, tool } from "ai";
-import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "../_generated/api";
@@ -19,6 +18,18 @@ const stepResult = v.union(
   v.literal("stopped"),
   v.literal("failed"),
 );
+
+const agent = new Agent(components.agent, {
+  name: "Disposabl",
+  languageModel: convexGateway("meta/muse-ember-1.1:free"),
+  tools: {
+    currentTime: tool({
+      description: "Get the current UTC date and time.",
+      inputSchema: z.object({}),
+      execute: async () => new Date().toISOString(),
+    }),
+  },
+});
 
 async function lastInTurn(ctx: ActionCtx | MutationCtx, threadId: string, promptMessageId: string) {
   const { page } = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
@@ -72,51 +83,17 @@ export const streamStep = internalAction({
     ctx,
     { threadId, userId, promptMessageId, after, index },
   ): Promise<Infer<typeof stepResult>> => {
-    // The worker can restart after Agent committed a tool result but before Workflow recorded it.
     const last = await lastInTurn(ctx, threadId, promptMessageId);
     const { order } = last;
     if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
+    // The worker can restart after Agent committed a tool result but before Workflow recorded it.
     if (last._id !== after && last.status === "success") {
       return last.message?.role === "tool" ? { toolMessageId: last._id } : "done";
     }
     if (last.status === "failed" && !last.text) {
-      // Don't leave an empty error bubble for an attempt we are retrying.
       await ctx.runMutation(components.agent.messages.deleteByIds, { messageIds: [last._id] });
     }
 
-    // Use OpenRouter's multimodal encoding with Convex's endpoint and deployment-scoped credentials.
-    const gateway = createOpenRouter({
-      baseURL: `${await getServiceUrl("ai-gateway")}/v1`,
-      apiKey: await getServiceToken("ai-gateway"),
-    });
-    // Allow extensionless Convex/bucket HTTPS URLs through without buffering large files in action memory.
-    const baseModel = gateway("meta/muse-ember-1.1:free");
-    const languageModel = Object.assign(Object.create(baseModel) as typeof baseModel, {
-      supportedUrls: {
-        ...baseModel.supportedUrls,
-        "image/*": [/^data:image\//, /^https:\/\/.+$/],
-        "video/*": [/^data:video\//, /^https:\/\/.+$/],
-        "application/pdf": [/^data:application\/pdf/, /^https:\/\/.+$/],
-      },
-    });
-    const agent = new Agent(components.agent, {
-      name: "Disposabl",
-      languageModel,
-      tools: {
-        currentTime: tool({
-          description: "Get the current UTC date and time.",
-          inputSchema: z.object({}),
-          execute: async () => new Date().toISOString(),
-        }),
-      },
-      contextHandler: async (_, { allMessages }) => {
-        // A cancellation may have arrived while this action was opening its stream.
-        const streams = await listStreams(ctx, components.agent, { threadId, startOrder: order });
-        const live = streams.some((s) => s.order === order && s.status === "streaming");
-        ensure(live && !(await turnStopped(ctx, threadId, promptMessageId, order)), stopped);
-        return modelMessages(ctx, userId, allMessages);
-      },
-    });
     let streamError: unknown;
     try {
       const result = await agent.streamText(
@@ -133,7 +110,15 @@ export const streamStep = internalAction({
             streamError = error;
           },
         },
-        { saveStreamDeltas: true },
+        {
+          saveStreamDeltas: true,
+          contextHandler: async (_, { allMessages }) => {
+            const streams = await listStreams(ctx, components.agent, { threadId, startOrder: order });
+            const live = streams.some((s) => s.order === order && s.status === "streaming");
+            ensure(live && !(await turnStopped(ctx, threadId, promptMessageId, order)), stopped);
+            return modelMessages(ctx, userId, allMessages);
+          },
+        },
       );
       const reason = await result.finishReason;
       if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
@@ -142,26 +127,7 @@ export const streamStep = internalAction({
       const saved = result.savedMessages?.at(-1);
       return saved?.message?.role === "tool" ? { toolMessageId: saved._id } : "done";
     } catch (error) {
-      if (await turnStopped(ctx, threadId, promptMessageId, order)) {
-        const { page } = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-          threadId,
-          upToAndIncludingMessageId: promptMessageId,
-          statuses: ["failed"],
-          order: "desc",
-          paginationOpts: { cursor: null, numItems: 2 },
-        });
-        if (
-          page.length === 2 &&
-          page[0].order === order &&
-          !page[0].text &&
-          page[1].order === order &&
-          page[1].error === stopped
-        ) {
-          await ctx.runMutation(components.agent.messages.deleteByIds, { messageIds: [page[0]._id] });
-        }
-        return "stopped";
-      }
-      // An empty stream can mask the provider's original error with NoOutputGeneratedError.
+      if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
       const cause = streamError ?? error;
       if (cause instanceof ConvexError || (APICallError.isInstance(cause) && !cause.isRetryable))
         return "failed";
@@ -182,13 +148,11 @@ export const finished = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { workflowId, result, context: { threadId, order, promptMessageId } }) => {
-    // Keep the journal for a day for debugging. The thread lives in the Agent component.
     await ctx.scheduler.runAfter(24 * 60 * 60 * 1000, components.workflow.workflow.cleanup, { workflowId });
     if (result.kind !== "success") {
       const reason = result.kind === "canceled" ? stopped : "Generation failed";
       await abortStream(ctx, components.agent, { threadId, order, reason });
       const last = await lastInTurn(ctx, threadId, promptMessageId);
-      // A queued cancellation or gateway setup failure can precede the first stream.
       if (last._id === promptMessageId || last.message?.role === "tool") {
         await ctx.runMutation(components.agent.messages.addMessages, {
           threadId,
