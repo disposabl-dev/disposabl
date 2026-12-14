@@ -3,7 +3,8 @@ import { ConvexError } from "convex/values";
 export class ConfigurationError extends ConvexError<string> {}
 export class ProviderUnavailable extends ConvexError<string> {}
 
-export const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
+export const validId = (id: unknown): id is number =>
+  typeof id === "number" && Number.isSafeInteger(id) && id > 0;
 
 async function request(url: string, options: RequestInit) {
   const response = await fetch(url, { ...options, redirect: "error" }).catch(() => null);
@@ -24,21 +25,7 @@ export async function exchangeCode(url: string, params: Record<string, string>) 
   return token;
 }
 
-type ReadOptions = { headers?: Record<string, string>; revoked?: number[] };
-
-export async function get<T>(url: string, token: string, options: ReadOptions = {}): Promise<T | null> {
-  const headers = { Authorization: `Bearer ${token}`, ...options.headers };
-  const response = await request(url, { headers });
-  if (options.revoked?.includes(response.status)) return null;
-  if (!response.ok) throw new ConvexError("Couldn’t verify access. Check your permissions.");
-  return response.json();
-}
-
-export function post(url: string, token: string, body: object, headers?: Record<string, string>) {
-  return fetch(url, {
-    method: "POST",
-    redirect: "error",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", ...headers },
-    body: JSON.stringify(body),
-  });
+export function teamRequest(url: string, token: string, body?: object) {
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  return request(url, { method: body ? "POST" : "GET", headers, body: JSON.stringify(body) });
 }

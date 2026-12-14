@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import { base64url } from "jose";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
-import { ConfigurationError, exchangeCode, get, post, validId } from "./oauth";
+import { ConfigurationError, exchangeCode, teamRequest, validId } from "./oauth";
 
 export const convexCallbackPath = "/webhooks/connections/convex";
 const api = "https://api.convex.dev";
@@ -27,8 +27,10 @@ const encoder = new TextEncoder();
 type Team = NonNullable<Doc<"connections">["convex"]>;
 
 async function teamIdFor(token: string) {
-  const url = `${api}/v1/token_details`;
-  const team = await get<{ type: string; teamId: number }>(url, token, { revoked: [401, 403] });
+  const response = await teamRequest(`${api}/v1/token_details`, token);
+  if ([401, 403].includes(response.status)) return null;
+  if (!response.ok) throw new ConvexError("Couldn’t verify Convex access. Retry later.");
+  const team = await response.json();
   return team?.type === "teamToken" && validId(team.teamId) ? team.teamId : null;
 }
 
@@ -63,15 +65,17 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
 }
 
 export async function createConvexProject(token: string, teamId: number, slug: string): Promise<number> {
-  const response = await post(`${api}/v1/teams/${teamId}/create_project`, token, {
-    projectName: slug,
-    deploymentType: "prod",
-  });
-  const id = response.ok && (await response.json()).id;
-  if (!validId(id)) {
-    throw new ConvexError(
-      `Couldn’t create the Convex project for ${slug}. The GitHub repository is saved for retry.`,
-    );
+  try {
+    const response = await teamRequest(`${api}/v1/teams/${teamId}/create_project`, token, {
+      projectName: slug,
+      deploymentType: "prod",
+    });
+    const id = response.ok && (await response.json())?.id;
+    if (validId(id)) return id;
+  } catch {
+    // The provider may have accepted the request before the connection failed.
   }
-  return id;
+  throw new ConvexError(
+    `GitHub created ${slug}. Check the repository and Convex team before retrying project creation.`,
+  );
 }

@@ -80,18 +80,6 @@ export default defineSchema({
     .index("by_stateHash", ["stateHash"])
     .index("by_userId_and_provider", ["userId", "provider"]),
 
-  appCreations: defineTable({
-    userId: v.id("users"),
-    name: v.string(),
-    slug: v.string(),
-    githubOwner: v.string(),
-    teamId: v.number(),
-    githubRepositoryId: v.optional(v.number()),
-    busyUntil: v.number(),
-  })
-    .index("by_userId_and_name", ["userId", "name"])
-    .index("by_slug", ["slug"]),
-
   apps: defineTable({
     userId: v.id("users"),
     name: v.string(),

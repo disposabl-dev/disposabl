@@ -122,15 +122,14 @@ connections unchanged and prompt a retry.
 
 Give the GitHub App repository administration write access. An active
 organization owner can create a private repository and a Convex project
-with a production deployment. The backend reserves an available slug and
-tries the next suffix only when GitHub reports a name collision. The final
+with a production deployment. The backend skips slugs already used by apps
+and tries the next suffix when GitHub reports a name collision. The private
 repository name becomes the Convex project name.
 
-If Convex rejects project creation, retry with the same app name and
-connected accounts. Disposabl checks that the previously created private
-repository still has the expected ID before continuing. If a request
-times out after reaching a provider, check the provider for an unrecorded
-resource before retrying.
+Disposabl saves the app after both providers succeed. If a request fails
+after creating a resource, check the GitHub organization and Convex team
+before retrying. Disposabl never adopts or deletes an existing repository.
+A retry that encounters an existing repository uses a new slug.
 
 ### Desktop sign-in
 
