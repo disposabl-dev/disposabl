@@ -17,7 +17,9 @@ import type * as connections_flows from "../connections/flows.js";
 import type * as connections_internal from "../connections/internal.js";
 import type * as connections_required from "../connections/required.js";
 import type * as constants from "../constants.js";
-import type * as deployments from "../deployments.js";
+import type * as deployments_github from "../deployments/github.js";
+import type * as deployments_index from "../deployments/index.js";
+import type * as deployments_internal from "../deployments/internal.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as lib_convex from "../lib/convex.js";
@@ -25,7 +27,8 @@ import type * as lib_errors from "../lib/errors.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_oauth from "../lib/oauth.js";
 import type * as platformKeys from "../platformKeys.js";
-import type * as previews from "../previews.js";
+import type * as previews_index from "../previews/index.js";
+import type * as previews_internal from "../previews/internal.js";
 import type * as users from "../users.js";
 
 import type {
@@ -44,7 +47,9 @@ declare const fullApi: ApiFromModules<{
   "connections/internal": typeof connections_internal;
   "connections/required": typeof connections_required;
   constants: typeof constants;
-  deployments: typeof deployments;
+  "deployments/github": typeof deployments_github;
+  "deployments/index": typeof deployments_index;
+  "deployments/internal": typeof deployments_internal;
   files: typeof files;
   http: typeof http;
   "lib/convex": typeof lib_convex;
@@ -52,7 +57,8 @@ declare const fullApi: ApiFromModules<{
   "lib/github": typeof lib_github;
   "lib/oauth": typeof lib_oauth;
   platformKeys: typeof platformKeys;
-  previews: typeof previews;
+  "previews/index": typeof previews_index;
+  "previews/internal": typeof previews_internal;
   users: typeof users;
 }>;
 

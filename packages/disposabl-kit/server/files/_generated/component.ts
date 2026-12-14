@@ -34,7 +34,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       generateUploadUrl: FunctionReference<
         "mutation",
         "internal",
-        { contentType?: string; userId: string },
+        { contentType?: string; disposition?: string; userId: string },
         {
           contentType: string;
           fileId: string;

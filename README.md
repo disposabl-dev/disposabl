@@ -60,7 +60,7 @@ Native builds and over-the-air updates use the same Convex deployment as the pro
 
 ## GitHub Actions
 
-The [pipeline](.github/workflows/pipeline.yml) builds the starter without secrets. Pull requests only build the web app and can deploy a web preview. Merges and direct pushes to `main` build web and the platforms selected in [disposabl.json](disposabl.json). Only these pushes can deploy production or publish mobile and macOS updates.
+The [pipeline](.github/workflows/pipeline.yml) builds the web app without secrets. Pull requests can deploy a web preview. Merges and direct pushes to `main` deploy the production backend and website when a production key is configured. Only after that deployment succeeds do the native builds selected in [disposabl.json](disposabl.json) run. Mobile OTA publishing also requires those builds to succeed.
 
 Add the secrets for the features you want under **Settings → Secrets and variables → Actions**. No repository variables are required.
 
@@ -76,7 +76,12 @@ Add the secrets for the features you want under **Settings → Secrets and varia
 
 - iOS produces an IPA for physical devices. Re-sign it with your Apple certificate and provisioning profile before installing.
 - macOS produces a ZIP with an ad hoc signed Apple silicon app. The pipeline does not perform Developer ID signing or notarization.
-- Android produces a debug APK by default. With both Android secrets, it produces a release-signed APK and a signed AAB for Google Play. For a multi-key store, select the key with `ANDROID_KEY_ALIAS`. It uses the workflow run number as the Android version code. The workflow uploads these files as artifacts.
+- Android produces a debug APK by default. With both Android secrets, it produces a release-signed APK and a signed AAB for Google Play. For a multi-key store, select the key with `ANDROID_KEY_ALIAS`. It uses the workflow run number as the Android version code.
+
+Each native job uploads its files directly to Backblaze B2. The Disposabl backend
+must have [deployment tracking and storage](packages/backend/README.md#tracking-github-actions-deployments)
+configured for the repository. The upload step uses GitHub OIDC automatically.
+GitHub Actions artifacts are disabled for these builds.
 
 Keep the same [Android signing key](https://developer.android.com/studio/publish/app-signing) for future releases. For a new app, run the following outside the project and keep a secure backup of the keystore and password.
 

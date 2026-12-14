@@ -39,13 +39,15 @@ function bucket(original?: string) {
       const owner = encodeURIComponent(userId).replaceAll(".", "%2E").replaceAll("%", "%25");
       return new URL(`${url}/files/${owner}/${fileId}`);
     };
-    async function sign(userId: string, fileId: string, contentType?: string) {
+    async function sign(userId: string, fileId: string, contentType?: string, disposition?: string) {
       const method = contentType ? "PUT" : "GET";
       const object = key(userId, fileId);
       object.searchParams.set("X-Amz-Expires", method === "PUT" ? "3600" : "300");
       const signed = await client.sign(object, {
         method,
-        headers: contentType ? { "Content-Type": contentType } : undefined,
+        headers: contentType
+          ? { "Content-Type": contentType, ...(disposition && { "Content-Disposition": disposition }) }
+          : undefined,
         aws: { signQuery: true, allHeaders: true },
       });
       return signed.url;
@@ -56,9 +58,9 @@ function bucket(original?: string) {
 }
 
 export const generateUploadUrl = mutation({
-  args: { userId: v.string(), contentType: v.optional(v.string()) },
+  args: { userId: v.string(), contentType: v.optional(v.string()), disposition: v.optional(v.string()) },
   returns: uploadResult,
-  handler: async (ctx, { userId, contentType: type }) => {
+  handler: async (ctx, { userId, contentType: type, disposition }) => {
     const contentType = type?.split(";", 1)[0].trim() || "application/octet-stream";
     if (contentType.length > 255 || !/^[\w!#$&^.+-]+\/[\w!#$&^.+-]+$/.test(contentType))
       throw new ConvexError("Invalid content type");
@@ -72,7 +74,7 @@ export const generateUploadUrl = mutation({
       cleanupAt: Date.now() + (target ? 2 : 24) * hour,
     });
     if (target) {
-      const url = await target.sign(userId, fileId, contentType);
+      const url = await target.sign(userId, fileId, contentType, disposition);
       return { fileId, url, method: "PUT" as const, contentType };
     }
     // Bind the blob returned by Convex POST to this specific upload.

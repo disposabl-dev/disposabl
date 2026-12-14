@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
+      deployed: ${{ steps.production.outputs.deployed }}
       convex_url: ${{ steps.production.outputs.convex_url }}
       site_url: ${{ steps.production.outputs.site_url }}
       native: ${{ steps.platforms.outputs.native }}
@@ -62,7 +63,7 @@ jobs:
           export CONVEX_PREVIEW_NAME="${branch:-preview}-$PR_NUMBER"
           bun run deploy
           site=$(bunx convex run --preview-name "$CONVEX_PREVIEW_NAME" --component staticHosting lib:getUrls '{}' | jq -er .siteUrl)
-          echo "[Open web preview]($site)" >> "$GITHUB_STEP_SUMMARY"
+          echo "site_url=$site" >> "$GITHUB_OUTPUT"
           echo "deployed=true" >> "$GITHUB_OUTPUT"
 
       - name: Deploy production web
@@ -84,6 +85,12 @@ jobs:
           echo "convex_url=$cloud" >> "$GITHUB_OUTPUT"
           echo "site_url=$site" >> "$GITHUB_OUTPUT"
           echo "deployed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Published web at ${{ steps.preview.outputs.site_url || steps.production.outputs.site_url }}
+        if: steps.preview.outputs.deployed == 'true' || steps.production.outputs.deployed == 'true'
+        env:
+          SITE_URL: ${{ steps.preview.outputs.site_url || steps.production.outputs.site_url }}
+        run: echo "[Open deployed site]($SITE_URL)" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Build web without deployment
         if: steps.preview.outputs.deployed != 'true' && steps.production.outputs.deployed != 'true'
@@ -123,8 +130,12 @@ jobs:
           ' >> "$GITHUB_OUTPUT"
 
   native:
+    name: native-${{ matrix.platform }}
     needs: web
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.web.outputs.native != '[]'
+    if: needs.web.outputs.deployed == 'true' && needs.web.outputs.native != '[]'
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
@@ -162,6 +173,7 @@ jobs:
           ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
           ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
+          signed=false
           if [[ "$PLATFORM" == macos ]]; then
             node ../../packages/disposabl-kit/macos/build.mjs
             unset OTA_SIGNING_KEY_PEM
@@ -179,7 +191,7 @@ jobs:
             unset ANDROID_KEYSTORE_BASE64
             one build --target android --signing-key "$store" --build-number "$GITHUB_RUN_NUMBER"
             unset ONE_ANDROID_KEYSTORE_PASSWORD
-            echo "signed=true" >> "$GITHUB_OUTPUT"
+            signed=true
           else
             if [[ "$PLATFORM" == android ]]; then
               echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA."
@@ -187,8 +199,7 @@ jobs:
             one build --target "$PLATFORM"
           fi
           mkdir artifacts
-          name=$(bun -p 'require("../../disposabl.json").name.trim().replace(/^\.+|[\\/:*?"<>|\p{Cc}]/gu, "-")')
-          artifact="artifacts/${name:-app}"
+          artifact="artifacts/app"
           case "$PLATFORM" in
             ios)
               mkdir Payload
@@ -198,22 +209,17 @@ jobs:
             macos) mv .one/native/macos/release.zip "$artifact.zip" ;;
             android)
               mv .one/native/android/app.apk "$artifact.apk"
-              if [[ -f .one/native/android/app.aab ]]; then
-                mv .one/native/android/app.aab "./${name:-app}.aab"
+              if [[ "$signed" == true ]]; then
+                mv .one/native/android/app.aab "$artifact.aab"
               fi
               ;;
           esac
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          path: apps/app/artifacts/*
-          archive: false
-          if-no-files-found: error
-      - uses: actions/upload-artifact@v7.0.2
-        if: steps.build.outputs.signed == 'true'
-        with:
-          path: apps/app/*.aab
-          archive: false
-          if-no-files-found: error
+      - name: Upload native builds to Backblaze
+        working-directory: packages/backend
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          DISPOSABL_CLOUD_URL: https://patient-giraffe-483.convex.cloud
+        run: bun scripts/upload-native.mjs
 
       - name: Publish signed macOS updates
         if: matrix.platform == 'macos' && steps.build.outputs.sparkle == 'true'
@@ -232,8 +238,9 @@ jobs:
           done
 
   ota:
+    name: ota (${{ needs.web.outputs.mobile }})
     needs: [web, native]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.web.outputs.public_key != ''
+    if: needs.web.outputs.deployed == 'true' && needs.web.outputs.public_key != ''
     runs-on: xcode-27
     timeout-minutes: 20
     steps:

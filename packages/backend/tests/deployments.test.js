@@ -1,31 +1,78 @@
-import { expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
 import { defineTestApp } from "convex-test";
-import { queryGeneric } from "convex/server";
+import { httpRouter, queryGeneric } from "convex/server";
 import * as apps from "../convex/apps/index";
-import * as deployments from "../convex/deployments";
-import * as previews from "../convex/previews";
+import * as files from "../../disposabl-kit/server/files/lib";
+import fileSchema from "../../disposabl-kit/server/files/schema";
+import * as uploads from "../convex/deployments/index";
+import * as deployments from "../convex/deployments/internal";
+import { workflowEvent } from "../convex/deployments/github";
+import * as previews from "../convex/previews/index";
+import * as previewInternal from "../convex/previews/internal";
 import schema from "../convex/schema";
 
-const { api, createTest } = defineTestApp({ schema }).defineModules({
+const router = httpRouter();
+router.route({ path: "/webhooks/github", method: "POST", handler: workflowEvent });
+const { api, internal, createTest } = defineTestApp({ schema }).defineModules({
   "apps/index": apps,
-  deployments,
-  previews,
+  "deployments/internal": deployments,
+  "deployments/index": uploads,
+  "previews/index": previews,
+  "previews/internal": previewInternal,
+  http: { default: router },
 });
-const run = {
-  issuer: "https://token.actions.githubusercontent.com",
-  repository_id: "123",
-  ref: "refs/pull/42/merge",
-  event_name: "pull_request",
-  head_ref: "feat/search",
-  sha: "a".repeat(40),
-  run_id: "789",
-  run_attempt: "1",
+const secret = crypto.randomUUID();
+const environment = {
+  CONVEX_SITE_URL: "https://local.convex.site",
+  GITHUB_WEBHOOK_SECRET: secret,
+  B2_ENDPOINT: "https://s3.us-west-004.backblazeb2.com",
+  B2_BUCKET: "test-bucket",
+  B2_ACCESS_KEY_ID: "test-id",
+  B2_SECRET_ACCESS_KEY: crypto.randomUUID(),
 };
-const preview = { githubRepoId: 123, branchId: run.ref, branchName: "feat-search-42", platform: "web" };
-const main = { ...preview, branchId: "refs/heads/main", branchName: "main" };
+const saved = { ...process.env };
+beforeEach(() => {
+  Object.assign(process.env, environment);
+});
+afterEach(() => {
+  for (const key of Object.keys(environment)) {
+    if (saved[key] === undefined) delete process.env[key];
+    else process.env[key] = saved[key];
+  }
+});
+
+const source = { installation: { id: 111 }, repository: { id: 123 } };
+const requested = "2026-12-10T12:01:00Z";
+const queued = "2026-12-10T12:02:00Z";
+const started = "2026-12-10T12:04:00Z";
+const finished = "2026-12-10T12:06:00Z";
+const main = {
+  id: 789,
+  run_attempt: 1,
+  head_sha: "a".repeat(40),
+  head_repository: source.repository,
+  name: "Pipeline",
+  path: ".github/workflows/pipeline.yml",
+  event: "push",
+  head_branch: "main",
+  created_at: requested,
+  run_started_at: queued,
+  updated_at: finished,
+};
+const pr = {
+  ...main,
+  event: "pull_request",
+  head_branch: "Feat/Search",
+  pull_requests: [{ number: 42, head: { repo: source.repository, ref: "Feat/Search" } }],
+};
 
 async function setup() {
   const t = createTest({ transactionLimits: true });
+  t.registerComponent("files", fileSchema, {
+    "_generated/server.js": () => ({}),
+    "lib.ts": () => files,
+  });
   // In these tests the session subject is the user ID.
   t.registerComponent("auth", null, {
     "_generated/server.js": () => ({}),
@@ -34,155 +81,359 @@ async function setup() {
     }),
   });
   const userId = await t.run(({ db }) => db.insert("users", {}));
-  const appId = await t.run(({ db }) =>
-    db.insert("apps", {
+  const appId = await t.run(async ({ db }) => {
+    await db.insert("connections", {
+      userId,
+      github: {
+        owner: "test",
+        installationId: "111",
+        member: { login: "test", id: 11 },
+      },
+    });
+    return db.insert("apps", {
       userId,
       name: "Search",
       slug: "search",
-      platforms: ["web", "ios"],
+      platforms: ["web", "ios", "android", "macos"],
       githubOwner: "test",
       githubRepoName: "search",
       githubRepositoryId: 123,
       convexProjectId: 1,
-    }),
-  );
-  return { t, appId, owner: t.withIdentity({ subject: userId }), github: t.withIdentity(run) };
+    });
+  });
+  const owner = t.withIdentity({ subject: userId });
+  const history = async () => (await owner.query(api.apps.index.get, { appId })).deployments;
+  async function deliver(event, payload, key = secret) {
+    const body = JSON.stringify({ ...source, ...payload });
+    const signature = "sha256=" + createHmac("sha256", key).update(body).digest("hex");
+    const response = await t.fetch("/webhooks/github", {
+      method: "POST",
+      body,
+      headers: { "X-GitHub-Event": event, "X-Hub-Signature-256": signature },
+    });
+    return response.status;
+  }
+  const run = (workflow_run, action = "requested") => deliver("workflow_run", { action, workflow_run });
+  const job = (id, name, status, extra = {}) =>
+    deliver("workflow_job", {
+      action: status,
+      workflow_job: {
+        id,
+        name,
+        status,
+        workflow_name: main.name,
+        run_id: main.id,
+        run_attempt: 1,
+        head_sha: main.head_sha,
+        created_at: queued,
+        started_at: started,
+        steps: [],
+        ...(status === "completed" && { conclusion: "success", completed_at: finished }),
+        ...extra,
+      },
+    });
+  return { t, userId, appId, owner, history, deliver, run, job };
 }
 
-test("each build gets its own pending deployment on one preview, across platforms and commits", async () => {
-  const { t, appId, owner, github } = await setup();
-  const first = await github.mutation(api.deployments.create, preview);
-  const nextRun = t.withIdentity({ ...run, sha: "b".repeat(40), run_id: "790" });
-  const second = await nextRun.mutation(api.deployments.create, { ...preview, platform: "ios" });
-  const { previewId } = await t.run(({ db }) => db.get("deployments", first));
-  const result = await owner.query(api.previews.get, { previewId });
-  expect(result.preview).toMatchObject({
-    appId,
-    branchId: run.ref,
-    previewSlug: preview.branchName,
-    status: "pending",
+test("signed PR events reuse one preview and do not expose preview history to other users", async () => {
+  const { t, appId, owner, history, run, job } = await setup();
+  expect(await run(pr)).toBe(204);
+  await run(pr, "in_progress");
+  await job(1, "web", "completed", {
+    steps: [{ name: "Published web at https://preview.example.org", conclusion: "success" }],
   });
-  expect(result.deployments.map((d) => d._id)).toEqual([second, first]);
-  expect(result.deployments[1]).toMatchObject({
+
+  const preview = await t.run(({ db }) => db.query("previews").unique());
+  expect(preview).toMatchObject({
     appId,
-    previewId,
-    platform: "web",
+    branchId: "refs/pull/42/merge",
+    previewSlug: "feat-search-42",
+  });
+  const args = { previewId: preview._id };
+  const result = await owner.query(api.previews.index.get, args);
+  expect(result.deployments).toHaveLength(1);
+  expect(result.deployments[0]).toMatchObject({
+    githubJobId: 1,
+    url: "https://preview.example.org",
+    status: "success",
+  });
+  await run({ ...pr, id: 790, head_sha: "b".repeat(40) });
+  const next = await owner.query(api.previews.index.get, args);
+  expect(next.deployments).toHaveLength(1);
+  expect(next.deployments[0]).toMatchObject({
+    status: "pending",
     environment: "preview",
     type: "native",
-    status: "pending",
-    commitSha: run.sha,
+    commitSha: "b".repeat(40),
   });
-  expect(result.nextCursor).toBeNull();
-});
-
-test("identical preview slugs in different repositories stay separate", async () => {
-  const { t, github, appId } = await setup();
-  const otherId = await t.run(async ({ db }) => {
-    const { _id, _creationTime, ...app } = await db.get("apps", appId);
-    return db.insert("apps", { ...app, slug: "other", githubRepositoryId: 456 });
-  });
-  const first = await github.mutation(api.deployments.create, preview);
-  const other = t.withIdentity({ ...run, repository_id: "456" });
-  const next = await other.mutation(api.deployments.create, { ...preview, githubRepoId: 456 });
-  const one = await t.run(({ db }) => db.get("deployments", first));
-  const two = await t.run(({ db }) => db.get("deployments", next));
-  expect(two.appId).toBe(otherId);
-  expect(two.previewId).not.toBe(one.previewId);
-});
-
-test("only main builds appear in the app history, and only the owner can read either history", async () => {
-  const { t, appId, owner, github } = await setup();
-  const id = await github.mutation(api.deployments.create, preview);
-  const { previewId } = await t.run(({ db }) => db.get("deployments", id));
-  const push = t.withIdentity({ ...run, event_name: "push", ref: main.branchId, run_id: "791" });
-  const production = await push.mutation(api.deployments.create, main);
-  const result = await owner.query(api.apps.index.get, { appId });
-  expect(result.app._id).toBe(appId);
-  expect(result.deployments).toHaveLength(1);
-  expect(result.deployments[0]).toMatchObject({ _id: production, environment: "production" });
-  expect(result.deployments[0].previewId).toBeUndefined();
-  expect((await owner.query(api.previews.get, { previewId })).deployments).toHaveLength(1);
+  expect(await t.run(({ db }) => db.query("previews").unique())).toEqual(preview);
+  expect(await history()).toEqual([]);
   const stranger = t.withIdentity({ subject: await t.run(({ db }) => db.insert("users", {})) });
-  expect(await t.query(api.apps.index.get, { appId })).toBeNull();
-  expect(await t.query(api.previews.get, { previewId })).toBeNull();
-  expect(await stranger.query(api.apps.index.get, { appId })).toBeNull();
-  expect(await stranger.query(api.previews.get, { previewId })).toBeNull();
-});
-
-test("updates preserve type and clear previous failures on success", async () => {
-  const { t, github } = await setup();
-  const deploymentId = await github.mutation(api.deployments.create, preview);
-  const read = () => t.run(({ db }) => db.get("deployments", deploymentId));
-  await expect(
-    github.mutation(api.deployments.update, { deploymentId, status: "success", url: "https://" }),
-  ).rejects.toThrow("HTTPS");
-  await github.mutation(api.deployments.update, { deploymentId, status: "error" });
-  expect((await read()).errorMessage).toBeUndefined();
-  await github.mutation(api.deployments.update, {
-    deploymentId,
-    status: "error",
-    errorMessage: "Build failed",
-    type: "ota",
-  });
-  expect(await read()).toMatchObject({ status: "error", errorMessage: "Build failed", type: "ota" });
-  await github.mutation(api.deployments.update, {
-    deploymentId,
-    status: "success",
-    url: "https://example.com",
-  });
-  const done = await read();
-  expect(done).toMatchObject({ status: "success", type: "ota", url: "https://example.com" });
-  expect(done.errorMessage).toBeUndefined();
-});
-
-test("reports cannot impersonate a repository, PR, main push or another run attempt", async () => {
-  const { t, github } = await setup();
-  const create = api.deployments.create;
-  await expect(t.mutation(create, preview)).rejects.toThrow("GitHub Actions");
-  await expect(
-    t.withIdentity({ ...run, issuer: "https://example.com" }).mutation(create, preview),
-  ).rejects.toThrow("GitHub Actions");
-  await expect(github.mutation(create, { ...preview, githubRepoId: 456 })).rejects.toThrow("Repository");
-  await expect(github.mutation(create, main)).rejects.toThrow("ref");
-  const prTarget = t.withIdentity({ ...run, ref: main.branchId, event_name: "pull_request_target" });
-  await expect(prTarget.mutation(create, main)).rejects.toThrow("push to main");
-  await expect(github.mutation(create, { ...preview, branchName: "feat-search-3" })).rejects.toThrow();
-  await expect(github.mutation(create, { ...preview, branchName: "other-42" })).rejects.toThrow();
-  const unknown = t.withIdentity({ ...run, repository_id: "456" });
-  await expect(unknown.mutation(create, { ...preview, githubRepoId: 456 })).rejects.toThrow("No app");
-  const deploymentId = await github.mutation(create, preview);
-  const update = { deploymentId, status: "success" };
-  for (const claims of [{ repository_id: "456" }, { run_id: "1000" }, { run_attempt: "2" }]) {
-    await expect(
-      t.withIdentity({ ...run, ...claims }).mutation(api.deployments.update, update),
-    ).rejects.toThrow();
+  for (const visitor of [stranger, t]) {
+    expect(await visitor.query(api.previews.index.get, args)).toBeNull();
+    expect(await visitor.query(api.apps.index.get, { appId })).toBeNull();
   }
 });
 
-test("writes stay bounded and the owner can page through every build", async () => {
-  const { t, owner, github } = await setup();
-  const ids = [];
-  for (let i = 0; i < 51; i++) {
-    const id = await github.run((ctx) =>
-      ctx.runMutation(api.deployments.create, preview, {
-        transactionLimits: { documentsRead: 2, documentsWritten: 2 },
-      }),
-    );
-    ids.push(id);
-  }
-  await github.run((ctx) =>
-    ctx.runMutation(
-      api.deployments.update,
-      { deploymentId: ids[0], status: "success" },
-      {
-        transactionLimits: { documentsRead: 2, documentsWritten: 1 },
-      },
-    ),
+test("the same preview slug is independent for each app", async () => {
+  const { t, userId, appId, run } = await setup();
+  await run(pr);
+  const otherId = await t.run(({ db }) =>
+    db.insert("apps", {
+      userId,
+      name: "Maps",
+      slug: "maps",
+      platforms: ["web"],
+      githubOwner: "test",
+      githubRepoName: "maps",
+      githubRepositoryId: 456,
+      convexProjectId: 2,
+    }),
   );
-  const { previewId } = await t.run(({ db }) => db.get("deployments", ids[0]));
-  const first = await owner.query(api.previews.get, { previewId });
-  expect(first.deployments).toHaveLength(50);
-  const last = await owner.query(api.previews.get, { previewId, cursor: first.nextCursor });
-  expect(last.nextCursor).toBeNull();
-  expect([...first.deployments, ...last.deployments].map((d) => d._id)).toEqual(ids.reverse());
+  const { create, get } = internal.previews.internal;
+  const previewSlug = "feat-search-42";
+  const previewId = await t.mutation(create, { appId, previewSlug });
+  const other = await t.mutation(create, { appId: otherId, previewSlug });
+  expect(other).not.toBe(previewId);
+  expect((await t.query(get, { userId, previewId })).deployments).toHaveLength(1);
+  expect((await t.query(get, { userId, previewId: other })).deployments).toEqual([]);
+});
+
+test("web gates native jobs, queue time includes provisioning and job events never regress", async () => {
+  const { history, run, job } = await setup();
+  await run(main);
+  expect((await history()).map((d) => d.status)).toEqual(Array(4).fill("pending"));
+  await job(1, "web", "completed", {
+    steps: [{ name: "Deploy production web", conclusion: "success" }],
+  });
+  await job(2, "native-ios", "waiting");
+  await job(2, "native-ios", "queued");
+  const ios = async () => (await history()).find((d) => d.platform === "ios");
+  expect(await ios()).toMatchObject({
+    status: "pending",
+    requestedAt: Date.parse(requested),
+    queuedAt: Date.parse(queued),
+  });
+  expect((await ios()).startedAt).toBeUndefined();
+  await job(2, "native-ios", "in_progress");
+  await job(2, "native-ios", "queued");
+  expect(await ios()).toMatchObject({ status: "building", startedAt: Date.parse(started) });
+  await job(2, "native-ios", "completed");
+  await job(2, "native-ios", "completed");
+  await job(2, "native-ios", "in_progress");
+  expect(await ios()).toMatchObject({
+    status: "success",
+    completedAt: Date.parse(finished),
+    githubJobId: 2,
+  });
+  expect(await history()).toHaveLength(4);
+});
+
+test("web errors and build-only jobs leave blocked native targets skipped", async () => {
+  for (const [conclusion, step, expected] of [
+    ["failure", "Deploy production web", "error"],
+    ["success", "Build web without deployment", "skipped"],
+    ["cancelled", "Build", "skipped"],
+  ]) {
+    const { run, job, history } = await setup();
+    await run(main);
+    await job(1, "web", "completed", { conclusion, steps: [{ name: step, conclusion }] });
+    expect((await history()).every((row) => row.status !== "pending")).toBe(true);
+    await run(main, "completed");
+    await run(main);
+    const results = await history();
+    const web = results.find((d) => d.platform === "web");
+    expect(web.status).toBe(expected);
+    if (expected === "error") expect(web.errorMessage).toContain(step);
+    const blocked = results.filter((d) => d.platform !== "web");
+    expect(blocked.map((d) => d.status)).toEqual(["skipped", "skipped", "skipped"]);
+    expect(blocked.every((d) => !d.startedAt)).toBe(true);
+  }
+});
+
+test("an atomic OTA release updates only its listed targets and leaves native history intact", async () => {
+  const { t, run, job, history } = await setup();
+  await run(main);
+  const runner = t.withIdentity(claims);
+  for (const [id, platform] of [
+    [2, "android"],
+    [3, "ios"],
+  ]) {
+    await job(id, "native-" + platform, "in_progress");
+    await runner.mutation(prepare, { platform, includeBundle: false });
+    await job(id, "native-" + platform, "completed");
+  }
+  const native = await history();
+  await job(4, "ota (ios android)", "in_progress");
+  await run(main, "completed");
+  expect((await history()).filter((d) => d.status === "building")).toHaveLength(2);
+  await job(4, "ota (ios android)", "completed");
+  const rows = await history();
+  expect(
+    rows
+      .filter((d) => d.type === "ota")
+      .map((d) => d.platform)
+      .sort(),
+  ).toEqual(["android", "ios"]);
+  expect(rows.filter((d) => d.githubJobId === 4 && d.status === "success")).toHaveLength(2);
+  for (const row of rows.filter((d) => d.type === "ota")) {
+    expect(row.url).toBeDefined();
+    expect(row.url).toBe(native.find((build) => build.platform === row.platform).url);
+  }
+  await run({ ...main, run_attempt: 2 }, "in_progress");
+  await job(5, "ota (ios)", "completed", { run_attempt: 2 });
+  expect(await history()).toHaveLength(4);
+  expect((await history()).find((d) => d.platform === "ios" && d.type === "ota")).toMatchObject({
+    githubJobId: 5,
+    url: native.find((build) => build.platform === "ios").url,
+  });
+});
+
+test("invalid signatures, unrelated runs, forks and another installation cannot write", async () => {
+  const { t, deliver, run, history } = await setup();
+  const payload = { action: "requested", workflow_run: main };
+  expect(await deliver("workflow_run", payload, "wrong")).toBe(401);
+  await deliver("workflow_run", { ...payload, installation: { id: 555 } });
+  await deliver("workflow_run", { ...payload, repository: { id: 456 } });
+  await run({ ...pr, head_repository: { id: 456 } });
+  await run({ ...main, path: ".github/workflows/other.yml" });
+  await run({ ...main, head_branch: "dev" });
+  expect(await history()).toEqual([]);
+  expect(await t.run(({ db }) => db.query("previews").first())).toBeNull();
+  delete process.env.GITHUB_WEBHOOK_SECRET;
+  expect(await deliver("workflow_run", payload)).toBe(503);
+});
+
+test("a late older run cannot replace the latest deployment for any platform", async () => {
+  const { run, history } = await setup();
+  await run(main);
+  await run({ ...main, id: 788, created_at: "2026-12-09T12:01:00Z" });
+  const rows = await history();
+  expect(rows).toHaveLength(4);
+  expect(rows.every((row) => row.githubRunKey === "123:789:1")).toBe(true);
+});
+
+const claims = {
+  issuer: "https://token.actions.githubusercontent.com",
+  repository: "test/search",
+  repository_id: String(source.repository.id),
+  workflow_ref: "test/search/.github/workflows/pipeline.yml@refs/heads/main",
+  ref: "refs/heads/main",
+  event_name: "push",
+  sha: main.head_sha,
+  run_id: String(main.id),
+  run_attempt: "1",
+};
+const prepare = api.deployments.index.generateUploadUrls;
+
+test("native uploads use the owner's B2 bucket and appear only after the job succeeds", async () => {
+  const { t, run, job, history, userId } = await setup();
+  await run(main);
+  const runner = t.withIdentity(claims);
+  for (const [id, platform, extensions] of [
+    [2, "android", ["apk", "aab"]],
+    [3, "ios", ["ipa"]],
+    [4, "macos", ["zip"]],
+  ]) {
+    await job(id, "native-" + platform, "in_progress");
+    const args = { platform, includeBundle: platform === "android" };
+    const uploads = await runner.mutation(prepare, args);
+    expect(uploads.map((u) => u.extension)).toEqual(extensions);
+    for (const upload of uploads) {
+      const url = new URL(upload.url);
+      expect(url.origin).toBe(environment.B2_ENDPOINT);
+      expect(url.pathname).toStartWith(`/test-bucket/files/${userId}/`);
+      expect(url.searchParams.get("X-Amz-SignedHeaders")).toContain("content-type");
+      expect(url.searchParams.get("X-Amz-SignedHeaders")).toContain("content-disposition");
+      expect(upload.disposition).toBe(`attachment; filename="search.${upload.extension}"`);
+    }
+    const build = async () => (await history()).find((row) => row.platform === platform);
+    expect((await build()).artifacts).toBeUndefined();
+    await expect(runner.mutation(prepare, args)).rejects.toThrow(/already issued/);
+    await job(id, "native-" + platform, "completed");
+    const { artifacts, url } = await build();
+    expect(url).toBe(artifacts[0].url);
+    for (const artifact of artifacts) {
+      expect(artifact.url).toBe(`${environment.CONVEX_SITE_URL}/download?file=${artifact.fileId}`);
+    }
+    expect(artifacts.map((a) => a.name)).toEqual(extensions.map((ext) => "search." + ext));
+    expect(artifacts.map((a) => a.fileId)).toEqual(
+      uploads.map((u) => new URL(u.url).pathname.split("/").pop()),
+    );
+    expect(JSON.stringify(artifacts)).not.toContain("Signature");
+  }
+});
+
+test("upload authorization rejects unrelated identities, inactive builds and non-B2 storage", async () => {
+  const { t, owner, run, job, history } = await setup();
+  await run(main);
+  const args = { platform: "android", includeBundle: false };
+  const runner = t.withIdentity(claims);
+  await expect(runner.mutation(prepare, args)).rejects.toThrow(/active native job/);
+  await job(2, "native-android", "in_progress");
+  for (const client of [
+    t,
+    owner,
+    ...[
+      { issuer: "https://example.org" },
+      { ref: "refs/heads/other" },
+      { event_name: "pull_request" },
+      { workflow_ref: "test/search/.github/workflows/test.yml@refs/heads/main" },
+      { repository_id: "456" },
+      { run_attempt: "2" },
+      { sha: "b".repeat(40) },
+    ].map((overrides) => t.withIdentity({ ...claims, ...overrides })),
+  ]) {
+    await expect(client.mutation(prepare, args)).rejects.toThrow();
+  }
+  delete process.env.B2_BUCKET;
+  await expect(runner.mutation(prepare, args)).rejects.toThrow(/Backblaze/);
+  process.env.B2_BUCKET = environment.B2_BUCKET;
+  expect(await runner.mutation(prepare, args)).toHaveLength(1);
+  await job(2, "native-android", "completed", { conclusion: "failure" });
+  const build = (await history()).find((row) => row.platform === "android");
+  expect(build.status).toBe("error");
+  expect(build.artifacts).toBeUndefined();
+  await expect(runner.mutation(prepare, args)).rejects.toThrow(/active native job/);
+});
+
+test("mobile fallback stays in the exact preview and ignores failed or newer unrelated builds", async () => {
+  const { t, owner, appId, history } = await setup();
+  const first = await t.mutation(internal.previews.internal.create, { appId, previewSlug: "first-1" });
+  const other = await t.mutation(internal.previews.internal.create, { appId, previewSlug: "other-2" });
+  await t.run(async ({ db }) => {
+    const insert = (previewId, platform, requestedAt, type, status, url) =>
+      db.insert("deployments", {
+        appId,
+        previewId,
+        environment: previewId ? "preview" : "production",
+        platform,
+        commitSha: main.head_sha,
+        requestedAt,
+        type,
+        status,
+        url,
+        updatedAt: requestedAt,
+      });
+    await insert(first, "ios", 1, "native", "success", "first-old.ipa");
+    await insert(first, "ios", 2, "native", "success", "first.ipa");
+    await insert(first, "ios", 3, "native", "error");
+    await insert(first, "ios", 4, "ota", "success");
+    await insert(first, "android", 4, "ota", "success");
+    await insert(other, "ios", 5, "native", "success", "other.ipa");
+    await insert(other, "android", 5, "native", "success", "other.apk");
+    await insert(undefined, "ios", 6, "native", "success", "main.ipa");
+    await insert(undefined, "ios", 7, "ota", "success");
+    await insert(undefined, "macos", 7, "native", "success", "main.zip");
+  });
+  const preview = await owner.query(api.previews.index.get, { previewId: first });
+  expect(preview.deployments).toHaveLength(2);
+  expect(preview.deployments.find((d) => d.platform === "ios")).toMatchObject({
+    type: "ota",
+    url: "first.ipa",
+  });
+  expect(preview.deployments.find((d) => d.platform === "android").url).toBeUndefined();
+  const rows = await history();
+  expect(rows.find((d) => d.platform === "ios")).toMatchObject({ type: "ota", url: "main.ipa" });
+  expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.zip" });
 });

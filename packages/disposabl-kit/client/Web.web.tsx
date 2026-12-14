@@ -1,6 +1,7 @@
-import { useQuery } from 'convex/react'
+import { useAction, useConvexAuth, useQuery } from 'convex/react'
+import type { FunctionReference } from 'convex/server'
 import { Head, Slot, usePathname, useRouter } from 'one'
-import { useEffect, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
 import {
   WebAuthMenu,
@@ -10,11 +11,13 @@ import {
   usePageParams,
 } from './auth/Web.web'
 import type { AuthApi } from './auth/client'
+import { AccountDialog } from './auth/Dialog.web'
 import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
 import { ConsentPage, McpConsent, type ConsentProps } from './McpConsent.web'
 
 const pageTitles: Record<string, string> = {
   '/connect': 'Connect an agent',
+  '/download': 'Download build',
   '/legal/privacy': 'Privacy Policy',
   '/legal/terms-of-use': 'Terms of Use',
 }
@@ -43,6 +46,46 @@ function Account({ api }: { api: AuthApi }) {
       Signed in as <strong>{account.label}</strong>
     </p>
   ) : null
+}
+
+type GetFile = FunctionReference<'action', 'public', { fileId: string }, string>
+
+function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
+  const resolve = useAction(getFile)
+  const { isAuthenticated, isLoading } = useConvexAuth()
+  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  useEffect(() => {
+    if (!isAuthenticated) return
+    let active = true
+    resolve({ fileId }).then(
+      (url) => {
+        if (!active) return
+        setState('ready')
+        window.location.replace(url)
+      },
+      () => {
+        if (active) setState('failed')
+      },
+    )
+    return () => {
+      active = false
+    }
+  }, [fileId, isAuthenticated, resolve])
+  if (!isLoading && !isAuthenticated) return <WebAuthOverlay appName={project.name} />
+  return (
+    <AccountDialog label="Download build">
+      <p role="status">
+        {state === 'failed' && 'Build unavailable. Check that you signed in as the app owner.'}
+        {state === 'loading' && 'Preparing your download…'}
+        {state === 'ready' && (
+          <>
+            Your download should start automatically.{' '}
+            <a href={`/download?file=${encodeURIComponent(fileId)}`}>Try again</a>
+          </>
+        )}
+      </p>
+    </AccountDialog>
+  )
 }
 
 function Login({ requestId }: { requestId: string }) {
@@ -103,12 +146,16 @@ const earlyChoice = `
 export function WebPage({
   home: Home,
   mcp,
+  getFile,
 }: {
   home: ComponentType<{ actions?: ReactNode }>
   mcp: ConsentProps['api']
+  getFile: GetFile
 }) {
   const path = usePathname()
-  const redirect = usePageParams()?.get('redirectTo')
+  const params = usePageParams()
+  const redirect = params?.get('redirectTo')
+  const connection = useWebAuth()
   useEffect(() => {
     document.dispatchEvent(new Event('starter-ready'))
   }, [])
@@ -116,6 +163,12 @@ export function WebPage({
   if (path === '/legal/privacy') return <PrivacyPolicy />
   if (path === '/legal/terms-of-use') return <TermsOfUse />
   if (!authenticationEnabled) return <Home />
+  if (path === '/download') {
+    const fileId = params?.get('file')
+    if (!params) return null
+    if (!connection || !fileId) return <p role="status">Download unavailable.</p>
+    return <Download key={fileId} getFile={getFile} fileId={fileId} />
+  }
 
   // Only return to a local consent request with an opaque, URL-safe MCP request ID.
   const returnTo =

@@ -21,6 +21,7 @@ export const deploymentStatuses = v.object({
     v.literal("building"),
     v.literal("success"),
     v.literal("error"),
+    v.literal("skipped"),
     v.literal("failed"),
   ),
 });
@@ -110,6 +111,15 @@ export default defineSchema({
     proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
   }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
 
+  workflowRuns: defineTable({
+    githubRunKey: v.string(),
+    appId: v.id("apps"),
+    previewId: v.optional(v.id("previews")),
+    commitSha: v.string(),
+    requestedAt: v.number(),
+    completedAt: v.optional(v.number()),
+  }).index("by_githubRunKey", ["githubRunKey"]),
+
   deployments: defineTable({
     appId: v.id("apps"),
     previewId: v.optional(v.id("previews")),
@@ -117,10 +127,29 @@ export default defineSchema({
     platform,
     commitSha: v.string(),
     githubRunKey: v.optional(v.string()),
+    githubJobId: v.optional(v.number()),
+    requestedAt: v.optional(v.number()),
+    queuedAt: v.optional(v.number()),
+    startedAt: v.optional(v.number()),
+    completedAt: v.optional(v.number()),
     ...deploymentStatuses.fields,
     ...deploymentTypes.fields,
+    artifacts: v.optional(
+      v.array(v.object({ fileId: v.string(), name: v.string(), url: v.optional(v.string()) })),
+    ),
     errorMessage: v.optional(v.string()),
     url: v.optional(v.string()),
     updatedAt: v.number(),
-  }).index("by_appId_and_environment_and_previewId", ["appId", "environment", "previewId"]),
+  })
+    .index("by_githubRunKey_and_platform_and_type", ["githubRunKey", "platform", "type"])
+    .index("by_target_and_requestedAt", ["appId", "environment", "previewId", "platform", "requestedAt"])
+    .index("by_target_and_type_and_status", [
+      "appId",
+      "environment",
+      "previewId",
+      "platform",
+      "type",
+      "status",
+      "requestedAt",
+    ]),
 });
