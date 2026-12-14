@@ -43,9 +43,13 @@ type Env = {
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;
+  readonly DISPOSABL_FEEDBACK_KEY: string | undefined;
+  readonly DISPOSABL_FEEDBACK_URL: string | undefined;
+  readonly FEEDBACK_GITHUB_REPO: string | undefined;
   readonly GITHUB_APP_PRIVATE_KEY: string | undefined;
   readonly GITHUB_CLIENT_ID: string | undefined;
   readonly GITHUB_CLIENT_SECRET: string | undefined;
+  readonly GITHUB_TOKEN: string | undefined;
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;

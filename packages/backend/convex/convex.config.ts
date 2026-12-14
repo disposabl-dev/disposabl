@@ -11,6 +11,7 @@ import mcp from "@convex-dev/mcp/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
 import workflow from "@convex-dev/workflow/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
+import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
@@ -18,6 +19,7 @@ const app = defineApp({
   env: {
     ...fileEnv,
     ...authEnv,
+    ...feedbackEnv,
     GITHUB_CLIENT_ID: v.optional(v.string()),
     GITHUB_CLIENT_SECRET: v.optional(v.string()),
     GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),

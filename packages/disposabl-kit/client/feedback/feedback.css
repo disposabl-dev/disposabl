@@ -1,0 +1,18 @@
+.feedback-form { display: flex; flex-direction: column; gap: 12px; width: 100%; box-sizing: border-box; color: var(--app-foreground); font-family: var(--app-font, system-ui); }
+.feedback-form h2 { margin: 0; font-size: 20px; font-weight: 700; letter-spacing: -0.4px; }
+.feedback-row, .feedback-segment, .feedback-chip { display: flex; flex-direction: row; align-items: center; gap: 8px; }
+.feedback-wrap { flex-wrap: wrap; }
+.feedback-end { justify-content: flex-end; }
+.feedback-segment { gap: 4px; padding: 3px; border-radius: 10px; border: 1px solid light-dark(#d6d7dd, #3a3b42); background-color: light-dark(#f2f2f5, #1b1d24); }
+.feedback-segment button { flex: 1; min-height: 34px; padding: 6px 10px; border-radius: 7px; border: 1px solid transparent; background-color: transparent; color: light-dark(#54565d, #b4b7c0); font-size: 14px; font-weight: 600; }
+.feedback-segment .feedback-active { background-color: var(--app-background); color: var(--app-foreground); border-color: light-dark(#d6d7dd, #3a3b42); }
+.feedback-input, .feedback-btn { box-sizing: border-box; border-radius: 10px; border: 1px solid light-dark(#d6d7dd, #4c4d55); background-color: var(--app-background); color: var(--app-foreground); font-family: var(--app-font, system-ui); }
+.feedback-input { width: 100%; min-height: 112px; padding: 10px 12px; font-size: 15px; line-height: 21px; }
+.feedback-btn { min-height: 40px; padding: 8px 14px; font-size: 14px; font-weight: 600; }
+.feedback-primary { border: 0; background-color: var(--app-foreground); color: var(--app-background); }
+.feedback-btn:disabled { opacity: 0.55; }
+.feedback-chip { gap: 6px; padding: 4px 8px 4px 10px; border-radius: 9px; border: 1px solid light-dark(#d6d7dd, #3a3b42); background-color: light-dark(#f2f2f5, #1b1d24); font-size: 13px; }
+.feedback-chip button { min-width: 24px; min-height: 24px; padding: 0; border: 0; background-color: transparent; color: inherit; }
+.feedback-note { margin: 0; font-size: 12px; line-height: 17px; color: light-dark(#54565d, #b4b7c0); }
+.feedback-error { margin: 0; font-size: 13px; color: light-dark(#b42318, #ffb4ac); }
+.feedback-trigger { min-height: 44px; padding: 0 15px; border: 0; border-radius: var(--app-radius, 12px); background-color: transparent; color: inherit; font-family: var(--app-font, system-ui); font-size: 15px; font-weight: 550; }

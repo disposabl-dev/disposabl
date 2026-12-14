@@ -35,7 +35,7 @@ export async function checkConvex(userId: Id<"users">, { teamId, sealedAccessTok
   const token = await unsealSecret(userId, `convex:${teamId}`, sealedAccessToken);
   if (!token) return null;
   if ((await teamIdFor(token)) !== teamId) return null;
-  return (slug: string) => createConvexProject(token, teamId, slug);
+  return (slug: string, feedbackKey?: string) => createConvexProject(token, teamId, slug, feedbackKey);
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {
@@ -54,7 +54,12 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
 
 const deploymentNamePattern = /^[a-z0-9-]+$/;
 
-async function createConvexProject(token: string, teamId: number, projectName: string) {
+async function createConvexProject(
+  token: string,
+  teamId: number,
+  projectName: string,
+  feedbackKey?: string,
+) {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const response = await convexJson(`/v1/teams/${teamId}/create_project`, {
     method: "POST",
@@ -101,5 +106,24 @@ async function createConvexProject(token: string, teamId: number, projectName: s
     /^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(preview.previewDeployKey)
       ? preview.previewDeployKey
       : undefined;
+  if (feedbackKey) {
+    const change = { name: "DISPOSABL_FEEDBACK_KEY", value: feedbackKey };
+    await Promise.all([
+      fetch(`https://${deploymentName}.convex.cloud/api/v1/update_environment_variables`, {
+        method: "POST",
+        headers: { Authorization: `Convex ${deployKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ changes: [change] }),
+        redirect: "error",
+      }).catch(() => null),
+      fetch(`${api}/v1/projects/${projectId}/update_default_environment_variables`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          changes: [{ ...change, deploymentType: "preview", applyToExistingDeployments: true }],
+        }),
+        redirect: "error",
+      }).catch(() => null),
+    ]);
+  }
   return { projectId, deployKey, previewDeployKey };
 }

@@ -166,6 +166,14 @@ function convex() {
       url.searchParams.set("state", searchParams.get("state")!);
       return Response.redirect(url);
     }
+    const deployEnvMatch = /^https:\/\/(qa-\d+)\.convex\.cloud$/.exec(origin);
+    if (deployEnvMatch && request.method === "POST" && pathname === "/api/v1/update_environment_variables") {
+      assert.equal(
+        request.headers.get("authorization"),
+        `Convex prod:${deployEnvMatch[1]}|offline-prod-key`,
+      );
+      return Response.json({});
+    }
     assert.equal(origin, "https://api.convex.dev");
     if (request.method === "POST" && pathname === "/oauth/token") {
       const form = new URLSearchParams(await request.text());
@@ -189,6 +197,12 @@ function convex() {
       const proj = projects.find((p) => p.id === Number(previewKeyMatch[1]));
       assert(proj);
       return Response.json({ previewDeployKey: `preview:disposabl-qa:${proj.name}|offline-preview-key` });
+    }
+    const previewEnvMatch = /^\/v1\/projects\/(\d+)\/update_default_environment_variables$/.exec(pathname);
+    if (request.method === "POST" && previewEnvMatch) {
+      const proj = projects.find((p) => p.id === Number(previewEnvMatch[1]));
+      assert(proj);
+      return Response.json({});
     }
     assert.equal(request.method, "POST");
     assert.equal(pathname, "/v1/teams/" + teamId + "/create_project");
