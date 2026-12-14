@@ -1,7 +1,7 @@
 import { internalQuery } from "@disposabl/kit/server/lib/functions";
 import { v } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import type { QueryCtx } from "../_generated/server";
+import { internalMutation, type QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
 import schema, { provider } from "../schema";
 
@@ -29,9 +29,27 @@ export const get = internalQuery({
   handler: (ctx, { userId }) => getConnections(ctx, userId),
 });
 
+export const updateGithubTokens = internalMutation({
+  args: {
+    userId: v.id("users"),
+    installationId: v.string(),
+    sealedUserToken: v.string(),
+    sealedRefreshToken: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { userId, installationId, sealedUserToken, sealedRefreshToken }) => {
+    const saved = await getConnections(ctx, userId);
+    if (!saved?.github || saved.github.installationId !== installationId) return null;
+    await ctx.db.patch("connections", saved._id, {
+      github: { ...saved.github, sealedUserToken, sealedRefreshToken },
+    });
+    return null;
+  },
+});
+
 export const list = internalQuery({
   platforms: true,
-  description: "List the providers connected to your account.",
+  description: "See connected accounts.",
   args,
   returns: v.array(provider),
   handler: async (ctx, { userId }) => {

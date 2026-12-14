@@ -37,7 +37,7 @@ export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectTyp
 
 export const get = internalQuery({
   platforms: true,
-  description: "Get a preview and its latest deployments for an app you own.",
+  description: "View app previews.",
   args,
   returns: getResult,
   handler: getPreview,
@@ -45,7 +45,7 @@ export const get = internalQuery({
 
 export const list = internalQuery({
   platforms: true,
-  description: "List previews and their latest deployments for an app you own.",
+  description: "See app previews.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {

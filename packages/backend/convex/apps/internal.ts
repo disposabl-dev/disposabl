@@ -25,7 +25,7 @@ export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, 
 
 export const get = internalQuery({
   platforms: true,
-  description: "Get an app you own along with its latest production deployments and download links.",
+  description: "View your apps and downloads.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: getAppResult,
   handler: (ctx, { userId, appId }) => getAppWithDeployments(ctx, userId, appId),
@@ -33,7 +33,7 @@ export const get = internalQuery({
 
 export const list = internalQuery({
   platforms: true,
-  description: "List the apps you own.",
+  description: "See your list of apps.",
   args: { userId: v.id("users") },
   returns: v.array(schema.doc("apps")),
   handler: (ctx, { userId }) =>

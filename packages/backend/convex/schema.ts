@@ -41,6 +41,8 @@ export const github = v.object({
   owner: v.string(),
   installationId: v.string(),
   member: v.object({ id: v.number(), login: v.string() }),
+  sealedUserToken: v.optional(v.string()),
+  sealedRefreshToken: v.optional(v.string()),
 });
 export const convex = v.object({
   teamId: v.number(),

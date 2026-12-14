@@ -5,7 +5,7 @@ import { components } from "./_generated/api";
 
 export const me = internalQuery({
   platforms: true,
-  description: "Read your user ID, account label and username if set.",
+  description: "View your profile.",
   args: { userId: v.id("users") },
   returns: v.object({ userId: v.id("users"), label: v.string(), username: v.union(v.string(), v.null()) }),
   handler: async (ctx, { userId }) => {

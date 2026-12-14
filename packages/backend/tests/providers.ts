@@ -101,14 +101,27 @@ function github(privateKey: string, actionsKey: { publicKey: Uint8Array; private
       secrets.set(key, existing);
       return new Response(null, { status: 201 });
     }
-    if (request.method === "POST" && (path === "/user/repos" || path === "/orgs/" + org + "/repos")) {
+    if (request.method === "POST" && path === "/user/repos") {
+      const token = request.headers.get("authorization")?.split(" ")[1];
+      // GitHub rejects installation tokens on POST /user/repos; require the user OAuth token.
+      const entry = token && tokenMap.get(token);
+      assert(entry && !entry.installation && entry.login === login);
+      const response = await app.fetch(request);
+      if (
+        response.status === 422 &&
+        (await response.clone().json()).message === "Repository already exists"
+      ) {
+        return Response.json({ errors: [{ field: "name", code: "already_exists" }] }, { status: 422 });
+      }
+      return response;
+    }
+    if (request.method === "POST" && path === "/orgs/" + org + "/repos") {
       const token = request.headers.get("authorization")?.split(" ")[1];
       const grant = token && tokenMap.get(token)?.installation;
       assert(grant && grant.permissions.administration === "write");
-      assert.equal(grant.installationId, path === "/user/repos" ? 102 : 101);
+      assert.equal(grant.installationId, 101);
       // Emulate's org creator requires a user actor even with a valid install token.
-      if (grant.accountType === "Organization")
-        request.headers.set("authorization", "Bearer offline-developer");
+      request.headers.set("authorization", "Bearer offline-developer");
       const response = await app.fetch(request);
       if (
         response.status === 422 &&

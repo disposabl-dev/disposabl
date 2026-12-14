@@ -14,7 +14,7 @@ const args = { userId: v.id("users"), ...createFields };
 
 export const create = internalAction({
   platforms: true,
-  description: "Create an app with a private GitHub repository and a Convex project, and return its ID.",
+  description: "Create new apps.",
   args,
   returns: v.id("apps"),
   handler: createApp,
