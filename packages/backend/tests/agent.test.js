@@ -224,6 +224,12 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
   return { t, userId, boatApi, mcpApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
+const INSTALL_DISPOSABL_CLI_CALL = {
+  method: "POST",
+  path: "/sandboxes/sb_1/commands",
+  body: { command: "npm install -g @disposabl/cli@latest", timeoutSeconds: 60 },
+};
+
 test("one persistent thread per user runs bash tool calls and continuations in durable steps with append-only prefix", async () => {
   const { t, userId, requests, boatApi, mcpApi, boatCalls, finish, workflowApi } = await setup((n) =>
     n === 1 ? bashCall("ls -la") : stream({ content: "Done" }),
@@ -264,6 +270,7 @@ test("one persistent thread per user runs bash tool calls and continuations in d
         },
       },
     },
+    INSTALL_DISPOSABL_CLI_CALL,
     { method: "POST", path: "/sandboxes/sb_1/commands", body: { command: "ls -la", timeoutSeconds: 60 } },
     { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
   ]);
@@ -294,8 +301,8 @@ test("one persistent thread per user runs bash tool calls and continuations in d
   // Request 2 must preserve the exact prefix of request 1 + assistant reply + new user turn.
   expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
   expect(requests[2].messages.at(-1)).toEqual({ role: "user", content: "Again" });
-  const resumedKey = boatCalls[3].body.env.DISPOSABL_API_KEY;
-  expect(boatCalls.slice(3)).toEqual([
+  const resumedKey = boatCalls[4].body.env.DISPOSABL_API_KEY;
+  expect(boatCalls.slice(4)).toEqual([
     {
       method: "POST",
       path: "/sandboxes/sb_1/resume",
@@ -308,6 +315,7 @@ test("one persistent thread per user runs bash tool calls and continuations in d
         },
       },
     },
+    INSTALL_DISPOSABL_CLI_CALL,
     { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
   ]);
   expect(resumedKey).not.toBe(createdKey);
@@ -377,9 +385,9 @@ test("steering while bash is executing pivots the active workflow without restar
   });
   const { t, userId, requests, mcpApi, boatCalls, workflowApi, finish } = await setup(
     (n) => (n === 1 ? bashCall("ls -la") : stream({ content: "Pivoted to git status" })),
-    async ({ method, path }) => {
-      // Pause the sandbox command so the test can send a steering message while bash is executing.
-      if (method === "POST" && path.endsWith("/commands")) {
+    async ({ method, path, body }) => {
+      // Pause the sandbox command so the test can send steering messages while bash is executing.
+      if (method === "POST" && path.endsWith("/commands") && body?.command === "ls -la") {
         commandStarted();
         await waitForSteer;
       }
@@ -420,9 +428,11 @@ test("steering while bash is executing pivots the active workflow without restar
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "POST /sandboxes",
     "POST /sandboxes/sb_1/commands",
+    "POST /sandboxes/sb_1/commands",
     "GET /sandboxes/sb_1",
     "POST /sandboxes/sb_1/stop",
   ]);
+  expect(boatCalls[1]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
   expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(liveKey), now: Date.now() })).toBeNull();
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
 
@@ -462,6 +472,67 @@ test("steering multiple rapid messages before generation coalesces them into one
     { role: "user", content: "Hey" },
     { role: "user", content: "Build a notes app" },
   ]);
+});
+
+test("multiple messages sent while the agent is processing are all added as steer in order", async () => {
+  let commandStarted;
+  let releaseCommand;
+  const commandInFlight = new Promise((resolve) => {
+    commandStarted = resolve;
+  });
+  const waitForSteers = new Promise((resolve) => {
+    releaseCommand = resolve;
+  });
+  const { t, userId, requests, boatCalls, workflowApi, finish } = await setup(
+    (n) => (n === 1 ? bashCall("disposabl apps list") : stream({ content: "Handled all steers" })),
+    async ({ method, path, body }) => {
+      if (method === "POST" && path.endsWith("/commands") && body?.command === "disposabl apps list") {
+        commandStarted();
+        await waitForSteers;
+      }
+    },
+  );
+
+  const first = await t.mutation(sendMessage, { userId, message: "List my apps" });
+  expect(first.steered).toBe(false);
+
+  let started = false;
+  commandInFlight.then(() => {
+    started = true;
+  });
+  for (let i = 0; i < 40 && !started; i++) {
+    jest.advanceTimersByTime(250);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  expect(started).toBe(true);
+
+  const steer1 = await t.mutation(sendMessage, { userId, message: "Delete app A" });
+  const steer2 = await t.mutation(sendMessage, { userId, message: "Also delete app B" });
+  const steer3 = await t.mutation(sendMessage, { userId, message: "Keep Disposabl untouched" });
+  expect([steer1.steered, steer2.steered, steer3.steered]).toEqual([true, true, true]);
+
+  releaseCommand();
+  await finish();
+
+  const runs = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(runs.page).toHaveLength(1);
+  // Sandbox was created once, CLI installed once, refreshed without reinstalling, and stopped once.
+  expect(boatCalls.filter((c) => c.body?.command === INSTALL_DISPOSABL_CLI_CALL.body.command)).toHaveLength(1);
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.slice(-4)).toMatchObject([
+    { role: "tool", tool_call_id: "sh1" },
+    { role: "user", content: "Delete app A" },
+    { role: "user", content: "Also delete app B" },
+    { role: "user", content: "Keep Disposabl untouched" },
+  ]);
+  const { page } = await t.query(getMessages, {
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.at(-1)).toMatchObject({ role: "assistant", status: "success", text: "Handled all steers" });
 });
 
 test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, and keeps full UI history", async () => {
@@ -968,8 +1039,10 @@ test("transient Boat 503 retries and self-heals sandboxes in error state", async
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "POST /sandboxes",
     "POST /sandboxes",
+    "POST /sandboxes/sb_1/commands",
     "POST /sandboxes/sb_1/stop",
   ]);
+  expect(boatCalls[2]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
   const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Recovered" });
 });
@@ -991,8 +1064,10 @@ test("stale ready sandbox refreshes and resumes after TTL auto-stop", async () =
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "GET /sandboxes/sb_1",
     "POST /sandboxes/sb_1/resume",
+    "POST /sandboxes/sb_1/commands",
     "POST /sandboxes/sb_1/stop",
   ]);
+  expect(boatCalls[2]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
   const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Ok" });
 });
@@ -1015,8 +1090,10 @@ test("a sandbox left in error state is destroyed and recreated on the next turn"
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "DELETE /sandboxes/sb_bad",
     "POST /sandboxes",
+    "POST /sandboxes/sb_1/commands",
     "POST /sandboxes/sb_1/stop",
   ]);
+  expect(boatCalls[2]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
   const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Fresh" });
 });
@@ -1143,8 +1220,10 @@ test("sandbox create and resume inject personal GitHub, Convex, and Disposabl CL
 
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "POST /sandboxes/sb_1/resume",
+    "POST /sandboxes/sb_1/commands",
     "POST /sandboxes/sb_1/stop",
   ]);
+  expect(boatCalls[1]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
   const resumedApiKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
   expect(resumedApiKey).toMatch(/^mcp_sk_/);
   expect(resumedApiKey).not.toBe(createdApiKey);

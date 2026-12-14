@@ -52,6 +52,7 @@ const maxSteeredTurns = 8;
 const keepRecentExchanges = 4;
 const fail = "Generation failed";
 const baseOptions = { noEnv: true, ttlSeconds: 1800 } as const;
+const INSTALL_DISPOSABL_CLI = "npm install -g @disposabl/cli@latest";
 const gitHubCredentialHelper =
   '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const ready = new Set(["ready", "idle", "running"]);
@@ -180,16 +181,21 @@ async function loadEpochDocs(
 }
 
 async function withFileUrls(ctx: ActionCtx, userId: string, messages: ModelMessage[], checkLatest: boolean) {
-  const latest = checkLatest ? messages.findLast((m) => m.role === "user") : undefined;
-  for (const m of messages) {
+  let batchStart = messages.length;
+  if (checkLatest) {
+    while (batchStart > 0 && messages[batchStart - 1].role === "user") batchStart--;
+  }
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
     if (m.role !== "user" || !Array.isArray(m.content)) continue;
+    const shouldCheck = checkLatest && i >= batchStart;
     let total = 0;
     for (const p of m.content) {
       if (p.type !== "file") continue;
       if (typeof p.data !== "object" || !("type" in p.data) || p.data.type !== "reference") continue;
       const fileId = p.data.reference.disposabl;
       const { url, size } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
-      if (m === latest && size === undefined) {
+      if (shouldCheck && size === undefined) {
         const res = await fetch(url, { headers: { Range: "bytes=0-0" }, redirect: "error" });
         await res.body?.cancel();
         const retryable = res.status >= 500 || res.status === 429;
@@ -262,14 +268,17 @@ async function ensureSandbox(
   const getOpenOptions = async () =>
     (openOptions ??= { ...baseOptions, env: await sandboxEnv(ctx, userId) });
 
+  let opened = false;
   if (!row?.sandboxId) {
     row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
+    opened = true;
   } else if (check && ready.has(row.state)) {
     row = await boat.refresh(ctx, ref);
   }
   if (broken.has(row.state)) {
     await boat.destroy(ctx, ref);
     row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
+    opened = true;
   }
   for (const deadline = Date.now() + 180_000; !ready.has(row.state);) {
     if (await halted()) return false;
@@ -277,12 +286,19 @@ async function ensureSandbox(
       throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (row.state === "archived") {
       row = await boat.resume(ctx, { ...ref, options: await getOpenOptions() });
+      opened = true;
     } else if (Date.now() > deadline) {
       throw new Error(`Boat sandbox timed out (${row.state})`);
     } else {
       await new Promise((r) => setTimeout(r, 2_000));
       row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!;
     }
+  }
+  if (opened) {
+    if (await halted()) return false;
+    await boat
+      .exec(ctx, { ...ref, command: INSTALL_DISPOSABL_CLI, timeoutSeconds: 60 })
+      .catch((error) => console.warn("Sandbox @disposabl/cli install failed", userId, error));
   }
   return true;
 }
