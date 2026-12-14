@@ -15,6 +15,7 @@ import type * as auth from "../auth.js";
 import type * as connections_callback from "../connections/callback.js";
 import type * as connections_flows from "../connections/flows.js";
 import type * as connections_internal from "../connections/internal.js";
+import type * as connections_required from "../connections/required.js";
 import type * as constants from "../constants.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
@@ -38,6 +39,7 @@ declare const fullApi: ApiFromModules<{
   "connections/callback": typeof connections_callback;
   "connections/flows": typeof connections_flows;
   "connections/internal": typeof connections_internal;
+  "connections/required": typeof connections_required;
   constants: typeof constants;
   files: typeof files;
   http: typeof http;

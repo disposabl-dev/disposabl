@@ -27,9 +27,11 @@ export const save = internalMutation({
   },
   returns: v.null(),
   handler: async (ctx, { flowId, connection }) => {
-    const userId = await consume(ctx, flowId, "github" in connection ? "github" : "convex");
+    const provider = "github" in connection ? "github" : "convex";
+    const userId = await consume(ctx, flowId, provider);
     if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
     const existing = await getConnections(ctx, { userId });
+    if (existing?.[provider]) throw new ConvexError("Already connected. Retry app creation.");
     if (existing) await ctx.db.patch("connections", existing._id, connection);
     else await ctx.db.insert("connections", { userId, ...connection });
   },

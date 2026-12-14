@@ -101,7 +101,7 @@ function apiHandler(server: McpServer, op: Operation) {
       return Response.json(convexToJson(result), { headers: { "Cache-Control": "no-store" } });
     } catch (error) {
       if (error instanceof ConvexError && typeof error.data === "string") {
-        return Response.json({ error: error.data }, { status: 400 });
+        return Response.json({ error: error.data }, { status: 400, headers: { "Cache-Control": "no-store" } });
       }
       throw error;
     }

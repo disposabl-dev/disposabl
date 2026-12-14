@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
-import { exchangeCode, get } from "./oauth";
+import { ConfigurationError, exchangeCode, get } from "./oauth";
 
 export const convexCallbackPath = "/webhooks/connections/convex";
 const api = "https://api.convex.dev";
@@ -12,13 +12,12 @@ function config() {
     CONVEX_OAUTH_CLIENT_SECRET: client_secret,
     CONNECTIONS_ENCRYPTION_KEY: key,
   } = env;
-  if (!client_id || !client_secret || !key) throw new ConvexError("Convex connections are not configured.");
-  return {
-    client_id,
-    client_secret,
-    key,
-    redirect_uri: new URL(convexCallbackPath, env.CONVEX_SITE_URL).href,
-  };
+  if (!client_id || !client_secret || !key)
+    throw new ConfigurationError("Convex connections are not configured.");
+  const redirect_uri = new URL(convexCallbackPath, env.CONVEX_SITE_URL).href;
+  if (!/^[a-zA-Z0-9+/]{43}=?$/.test(key)) throw new ConfigurationError("Invalid connection encryption key.");
+  const bytes = Uint8Array.from(atob(key), (c) => c.charCodeAt(0));
+  return { client_id, client_secret, redirect_uri, key: bytes };
 }
 
 export function convexConnectionUrl(state: string) {
@@ -27,9 +26,7 @@ export function convexConnectionUrl(state: string) {
   return `https://dashboard.convex.dev/oauth/authorize/team?${params}`;
 }
 
-async function seal(token: string, secret: string, userId: Id<"users">, teamId: number) {
-  const bytes = Uint8Array.from(atob(secret), (c) => c.charCodeAt(0));
-  if (bytes.length !== 32) throw new ConvexError("Invalid connection encryption key.");
+async function seal(token: string, bytes: Uint8Array<ArrayBuffer>, userId: Id<"users">, teamId: number) {
   const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt"]);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encoder = new TextEncoder();
@@ -54,7 +51,7 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
     grant_type: "authorization_code",
     code,
   });
-  const teamSlug = /^team:([a-zA-Z0-9-]+)\|[^|\s]+$/.exec(token)?.[1];
+  const teamSlug = /^team:([a-zA-Z0-9_-]+)\|[^|\s]+$/.exec(token)?.[1];
   if (!teamSlug) throw new ConvexError("Convex did not return a valid team token.");
 
   const { type, teamId } = await get<{ type: string; teamId: number }>(`${api}/v1/token_details`, token);
