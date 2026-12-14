@@ -4,8 +4,14 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { requireConnections } from "../connections/required";
+import { hashState } from "../connections/flows";
 import { ensure } from "../lib/errors";
 import schema from "../schema";
+
+function newFeedbackKey() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return "dsp_feedback_" + Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const { name, platforms, features } = schema.doc("apps").fields;
 export const createFields = { name, platforms: v.optional(platforms), features };
@@ -43,7 +49,9 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
 
   const { slug, attempt } = repo;
   const created = `Created GitHub repository ${github.owner}/${slug}`;
-  const convexProject = await createConvexProject(slug).catch(() => {
+  const feedbackKey = newFeedbackKey();
+  const feedbackKeyHash = await hashState(feedbackKey);
+  const convexProject = await createConvexProject(slug, feedbackKey).catch(() => {
     throw new ConvexError(`${created}. Check Convex for project ${slug} before retrying.`);
   });
   const { projectId: convexProjectId, deployKey, previewDeployKey } = convexProject;
@@ -74,6 +82,7 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
       githubRepoName: slug,
       githubRepositoryId,
       convexProjectId,
+      feedbackKeyHash,
       platforms: [...new Set(["web" as const, ...platforms])],
       features: features && [...new Set(features)],
     });

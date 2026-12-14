@@ -12,6 +12,7 @@ import {
 } from './auth/Web.web'
 import type { AuthApi } from './auth/client'
 import { AccountDialog } from './auth/Dialog.web'
+import { FeedbackButton, type FeedbackApi } from './feedback/Feedback'
 import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
 import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
 
@@ -150,10 +151,12 @@ export function WebPage({
   home: Home,
   mcp,
   getFile,
+  feedback,
 }: {
   home: ComponentType<{ actions?: ReactNode }>
   mcp: ConsentProps['api']
   getFile: GetFile
+  feedback?: FeedbackApi
 }) {
   const path = usePathname()
   const params = usePageParams()
@@ -165,7 +168,19 @@ export function WebPage({
 
   if (path === '/legal/privacy') return <PrivacyPolicy />
   if (path === '/legal/terms-of-use') return <TermsOfUse />
-  if (!authenticationEnabled) return <Home />
+  if (!authenticationEnabled) {
+    return (
+      <Home
+        actions={
+          feedback ? (
+            <div className="auth-menu">
+              <FeedbackButton api={feedback} />
+            </div>
+          ) : undefined
+        }
+      />
+    )
+  }
   if (path === '/download') {
     const fileId = params?.get('file')
     if (!params) return null
@@ -179,7 +194,14 @@ export function WebPage({
   return (
     <>
       {path !== '/' && path !== '/connect' && <script>{earlyChoice}</script>}
-      <Home actions={<WebAuthMenu />} />
+      <Home
+        actions={
+          <div className="auth-menu">
+            <WebAuthMenu />
+            {feedback ? <FeedbackButton api={feedback} /> : null}
+          </div>
+        }
+      />
       {path === '/connect' ? (
         <Connect api={mcp} />
       ) : path !== '/' ? (

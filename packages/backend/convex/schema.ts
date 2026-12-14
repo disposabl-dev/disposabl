@@ -101,10 +101,12 @@ export default defineSchema({
     githubRepoName: v.string(),
     githubRepositoryId: v.number(),
     convexProjectId: v.number(),
+    feedbackKeyHash: v.optional(v.string()),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
-    .index("by_githubRepositoryId", ["githubRepositoryId"]),
+    .index("by_githubRepositoryId", ["githubRepositoryId"])
+    .index("by_feedbackKeyHash", ["feedbackKeyHash"]),
 
   previews: defineTable({
     appId: v.id("apps"),

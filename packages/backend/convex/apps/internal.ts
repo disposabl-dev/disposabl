@@ -76,7 +76,7 @@ export const create = internalMutation({
     target: v.object(target),
     ...schema
       .doc("apps")
-      .pick("githubRepoName", "githubRepositoryId", "convexProjectId", "platforms", "features").fields,
+      .pick("githubRepoName", "githubRepositoryId", "convexProjectId", "feedbackKeyHash", "platforms", "features").fields,
   },
   returns: v.id("apps"),
   handler: async (ctx, { target, ...app }) => {
