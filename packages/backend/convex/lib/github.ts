@@ -140,7 +140,7 @@ async function refreshUserToken(refreshToken: string) {
   return { token: data.access_token, refreshToken: data.refresh_token };
 }
 
-async function verifyPersonalToken(
+async function resolvePersonalToken(
   userId: Id<"users">,
   connection: Connection,
   saveTokens?: (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>,
@@ -153,22 +153,20 @@ async function verifyPersonalToken(
     const client = new GitHub({ auth: candidate });
     try {
       const { data } = await client.rest.users.getAuthenticated();
-      return data?.id === connection.member.id && data.login === connection.owner ? client : null;
+      return data?.id === connection.member.id && data.login === connection.owner;
     } catch (error) {
-      if (error instanceof RequestError && (error.status === 401 || error.status === 403)) return null;
+      if (error instanceof RequestError && (error.status === 401 || error.status === 403)) return false;
       return githubError(error);
     }
   };
-  const verified = await check(token);
-  if (verified) return verified;
+  if (await check(token)) return token;
   if (!connection.sealedRefreshToken) return null;
   const refresh = await unsealSecret(userId, scope, connection.sealedRefreshToken);
   if (!refresh) return null;
   const rotated = await refreshUserToken(refresh);
   if (!rotated) return null;
   token = rotated.token;
-  const refreshedClient = await check(token);
-  if (!refreshedClient) return null;
+  if (!(await check(token))) return null;
   if (saveTokens) {
     const sealedUserToken = await sealSecret(userId, scope, rotated.token);
     const sealedRefreshToken = rotated.refreshToken
@@ -176,7 +174,16 @@ async function verifyPersonalToken(
       : undefined;
     await saveTokens({ sealedUserToken, sealedRefreshToken });
   }
-  return refreshedClient;
+  return token;
+}
+
+async function verifyPersonalToken(
+  userId: Id<"users">,
+  connection: Connection,
+  saveTokens?: (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>,
+) {
+  const token = await resolvePersonalToken(userId, connection, saveTokens);
+  return token ? new GitHub({ auth: token }) : null;
 }
 
 const repoPermissions = {
@@ -184,11 +191,7 @@ const repoPermissions = {
   Organization: { administration: "write", members: "read", secrets: "write" },
 } as const;
 
-export async function checkGithub(
-  userId: Id<"users">,
-  connection: Connection,
-  saveTokens?: (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>,
-) {
+async function verifiedInstallation(connection: Connection) {
   const { installationId, owner, member } = connection;
   const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
   ensure(appId && key, "GitHub App credentials are missing.", 503);
@@ -204,6 +207,38 @@ export async function checkGithub(
   const { account } = current;
   const personal = account.type === "User";
   if (personal && (account.id !== member.id || owner !== member.login)) return null;
+  return { apps, installation_id, account, personal };
+}
+
+export async function resolveGithubToken(
+  userId: Id<"users">,
+  connection: Connection,
+  saveTokens?: (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>,
+) {
+  if (connection.sealedUserToken) return resolvePersonalToken(userId, connection, saveTokens);
+  const verified = await verifiedInstallation(connection);
+  if (!verified) return null;
+  const { apps, installation_id, personal } = verified;
+  const access = await apps.createInstallationAccessToken({ installation_id }).catch(missingAccess);
+  const token = access?.data?.token;
+  if (!token) return null;
+  if (personal) return token;
+  const client = new GitHub({ auth: token });
+  const admin = await client.rest.orgs
+    .getMembershipForUser({ org: connection.owner, username: connection.member.login })
+    .catch(missingAccess);
+  return membership.safeParse(admin?.data).data?.user.id === connection.member.id ? token : null;
+}
+
+export async function checkGithub(
+  userId: Id<"users">,
+  connection: Connection,
+  saveTokens?: (tokens: { sealedUserToken: string; sealedRefreshToken?: string }) => Promise<void>,
+) {
+  const { owner, member } = connection;
+  const verified = await verifiedInstallation(connection);
+  if (!verified) return null;
+  const { apps, installation_id, account, personal } = verified;
 
   const permissions = repoPermissions[account.type];
   const approval = personal
