@@ -80,9 +80,7 @@ export default defineSchema({
     platforms: v.array(platform),
     features: v.array(v.literal("authentication")),
 
-    // Keep the original GitHub owner and Convex team if the user reconnects.
     githubOwner: v.string(),
-    convexTeamId: v.number(),
     githubRepoName: v.optional(v.string()),
     githubRepositoryId: v.optional(v.number()),
     convexProjectId: v.optional(v.number()),
@@ -91,14 +89,26 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"]),
 
-  // PR previews are keyed by number. Production builds omit prNumber.
+  // A branch can have a preview before a pull request is opened.
+  previews: defineTable({
+    appId: v.id("apps"),
+    previewSlug: v.string(),
+    prNumber: v.optional(v.number()),
+    status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
+  })
+    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
+    .index("by_appId_and_prNumber", ["appId", "prNumber"]),
+
   deployments: defineTable({
     appId: v.id("apps"),
-    prNumber: v.optional(v.number()),
+    previewId: v.optional(v.id("previews")),
+    environment: v.union(v.literal("preview"), v.literal("production")),
     platform,
     commitSha: v.string(),
     status: v.union(v.literal("building"), v.literal("success"), v.literal("failed")),
     url: v.optional(v.string()),
     updatedAt: v.number(),
-  }).index("by_appId_and_prNumber_and_platform", ["appId", "prNumber", "platform"]),
+  })
+    .index("by_appId_and_environment_and_platform", ["appId", "environment", "platform"])
+    .index("by_previewId_and_platform", ["previewId", "platform"]),
 });
