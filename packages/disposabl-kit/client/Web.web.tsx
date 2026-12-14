@@ -3,6 +3,7 @@ import type { FunctionReference } from 'convex/server'
 import { Head, Slot, usePathname, useRouter } from 'one'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
+import generatedChangelog from '../changelog.generated'
 import {
   WebAuthMenu,
   WebAuthOverlay,
@@ -12,23 +13,52 @@ import {
 } from './auth/Web.web'
 import type { AuthApi } from './auth/client'
 import { AccountDialog } from './auth/Dialog.web'
+import { ChangelogPage } from './changelog/Changelog.web'
 import { FeedbackButton, type FeedbackApi } from './feedback/Feedback'
 import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
 import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
 
 const pageTitles: Record<string, string> = {
+  '/changelog': 'Changelog',
   '/connect': 'Connect an agent',
   '/download': 'Download build',
   '/legal/privacy': 'Privacy Policy',
   '/legal/terms-of-use': 'Terms of Use',
 }
 
+function changelogDateFromPath(pathname: string): string | undefined {
+  if (!pathname.startsWith('/changelog/')) return undefined
+  const rest = pathname.slice('/changelog/'.length).replace(/\/+$/, '')
+  return /^\d{4}-\d{2}-\d{2}$/.test(rest) ? rest : undefined
+}
+
 export function WebLayout({ auth }: { auth: AuthApi }) {
-  const title = pageTitles[usePathname()]
+  const pathname = usePathname()
+  const changelogDate = changelogDateFromPath(pathname)
+  const changelogDay = changelogDate
+    ? generatedChangelog.days.find((day) => day.date === changelogDate)
+    : undefined
+  const isChangelog = pathname === '/changelog' || pathname === '/changelog/' || Boolean(changelogDate)
+  const title = changelogDay
+    ? `${changelogDay.label} · Changelog`
+    : pageTitles[pathname] ?? (isChangelog ? 'Changelog' : undefined)
+  const description = changelogDay
+    ? `${changelogDay.label} updates for ${project.name}.`
+    : isChangelog
+      ? `Daily product updates and release notes for ${project.name}.`
+      : undefined
+  const markdownHref = changelogDay ? `/changelog/${changelogDay.date}.md` : '/changelog.md'
   return (
     <>
       <Head>
         <title>{title ? title + ' · ' + project.name : project.name}</title>
+        {description ? <meta name="description" content={description} /> : null}
+        {isChangelog ? (
+          <>
+            <link rel="alternate" type="text/markdown" href={markdownHref} />
+            <link rel="alternate" type="application/json" href="/changelog.json" />
+          </>
+        ) : null}
         <link rel="icon" href="/app-icon.png" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="referrer" content="no-referrer" />
@@ -166,6 +196,9 @@ export function WebPage({
     document.dispatchEvent(new Event('starter-ready'))
   }, [])
 
+  if (path === '/changelog' || path === '/changelog/') return <ChangelogPage />
+  const changelogDate = changelogDateFromPath(path)
+  if (changelogDate) return <ChangelogPage date={changelogDate} />
   if (path === '/legal/privacy') return <PrivacyPolicy />
   if (path === '/legal/terms-of-use') return <TermsOfUse />
   if (!authenticationEnabled) {

@@ -4,7 +4,7 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "test:offline": "bun test ./tests && bun run test:e2e",
+    "test:offline": "bun ../disposabl-kit/scripts/changelog.ts && bun test ./tests && bun run test:e2e",
     "test:e2e": "E2E_TELEMETRY_DISABLED=1 CONVEX_SITE_URL=https://some.convex.site e2e run",
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
     "logs": "convex logs",

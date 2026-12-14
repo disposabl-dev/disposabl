@@ -48,6 +48,10 @@ See the [backend guide](packages/backend/README.md) to expose internal functions
 
 Web and mobile sign-in link to `/legal/privacy` and `/legal/terms-of-use`. Before launch, adapt the [starter policies](packages/disposabl-kit/client/legal/Legal.web.tsx) to your app’s operator, contact information, data practices and terms.
 
+## Changelog
+
+The website serves an automated, daily platform-grouped changelog at `/changelog`, `/changelog/<YYYY-MM-DD>`, `/changelog.md`, and `/changelog.json`. Add one small markdown fragment per change in `.changelog/<YYYY-MM-DD>-<slug>.md` with YAML frontmatter (`date`, `platforms`, optional `title`) or `### <platform>` sections. The kit automatically coalesces fragments by date and platform on `dev`, `check`, `build`, and `deploy` with no database tables and conflict-free PR merges.
+
 ## Platforms
 
 Edit [disposabl.json](disposabl.json) to set the app name, ID, URL scheme, and platforms.

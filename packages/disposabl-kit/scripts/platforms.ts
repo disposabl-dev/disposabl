@@ -1,7 +1,9 @@
 import { existsSync, readFileSync, renameSync, watch, writeFileSync } from "node:fs";
-import { basename, dirname, extname, join, sep } from "node:path";
+import { basename, dirname, extname, join, resolve, sep } from "node:path";
+import { syncChangelog, watchChangelog } from "./changelog";
 
 const backend = process.cwd();
+const root = resolve(backend, "../..");
 const convex = join(backend, "convex");
 const output = join(backend, "platforms.generated.ts");
 const files = new Bun.Glob("**/*.{ts,tsx,mts,cts}");
@@ -67,8 +69,10 @@ function generate() {
 }
 
 generate();
+syncChangelog(root);
 
 if (process.argv[2] === "--dev") {
+  const stopChangelogWatch = watchChangelog(root);
   const watcher = watch(convex, { recursive: true }, (_, path) => {
     if (path && modulePath(path).startsWith("_generated/")) return;
     try {
@@ -86,4 +90,5 @@ if (process.argv[2] === "--dev") {
   for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal));
   process.exitCode = await child.exited;
   watcher.close();
+  stopChangelogWatch();
 }

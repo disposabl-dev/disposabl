@@ -1,8 +1,10 @@
 import { registerStaticRoutes } from "@convex-dev/static-hosting";
 import { httpActionGeneric, httpRouter, type HttpRouter } from "convex/server";
+import changelog from "../../changelog.generated";
 import { authenticationEnabled } from "../../features";
-import { webPaths } from "../../routes";
+import { changelogPaths, webPaths } from "../../routes";
 import { mobileReturn } from "../auth/providers";
+import { resolveChangelogResponse } from "./changelog";
 
 export function createHttpRouter(
   hosting: Parameters<typeof registerStaticRoutes>[1],
@@ -15,16 +17,24 @@ export function createHttpRouter(
     http.route({ path: "/auth/mobile", method: "GET", handler: mobileReturn });
   }
 
+  const fetchStaticHtml = async (
+    ctx: { runQuery: Parameters<Parameters<typeof httpActionGeneric>[0]>[0]["runQuery"] },
+    assetPath: string,
+  ): Promise<Response | null> => {
+    const page = await ctx.runQuery(hosting.lib.resolveAssetForHttp, {
+      path: assetPath,
+      spaFallback: false,
+    });
+    if (!page?.storageUrl) return null;
+    const html = await fetch(page.storageUrl);
+    return html.ok ? html : null;
+  };
+
   // Serve One's extensionless routes and their HTML files with the same headers.
   const webPage = httpActionGeneric(async (ctx, request) => {
     const path = new URL(request.url).pathname;
-    const page = await ctx.runQuery(hosting.lib.resolveAssetForHttp, {
-      path: path.endsWith(".html") ? path : `${path}.html`,
-      spaFallback: false,
-    });
-    if (!page?.storageUrl) return new Response("Page unavailable", { status: 503 });
-    const html = await fetch(page.storageUrl);
-    if (!html.ok) return new Response("Page unavailable", { status: 502 });
+    const html = await fetchStaticHtml(ctx, path.endsWith(".html") ? path : `${path}.html`);
+    if (!html) return new Response("Page unavailable", { status: 503 });
     return new Response(html.body, {
       headers: {
         "Content-Type": "text/html; charset=utf-8",
@@ -36,7 +46,24 @@ export function createHttpRouter(
     });
   });
 
+  const changelogRoute = httpActionGeneric(async (ctx, request) =>
+    resolveChangelogResponse(
+      new URL(request.url).pathname,
+      request.headers.get("Accept"),
+      changelog,
+      (assetPath) => fetchStaticHtml(ctx, assetPath),
+    ),
+  );
+
+  http.route({ path: "/changelog", method: "GET", handler: changelogRoute });
+  http.route({ path: "/changelog.html", method: "GET", handler: changelogRoute });
+  http.route({ path: "/changelog.md", method: "GET", handler: changelogRoute });
+  http.route({ path: "/changelog.json", method: "GET", handler: changelogRoute });
+  http.route({ pathPrefix: "/changelog/", method: "GET", handler: changelogRoute });
+
+  const changelogPathSet = new Set(changelogPaths);
   for (const path of [...webPaths, ...pages]) {
+    if (changelogPathSet.has(path)) continue;
     http.route({ path, method: "GET", handler: webPage });
     http.route({ path: path + ".html", method: "GET", handler: webPage });
   }
