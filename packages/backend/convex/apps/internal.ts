@@ -1,26 +1,19 @@
 import { ConvexError, v, type ObjectType } from "convex/values";
 import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
-import { githubIdentity } from "../connections/flows";
-import { getConnections } from "../connections/internal";
+import { getConnections, connectionKey } from "../connections/internal";
+import { ensure } from "../lib/errors";
 import schema, { github } from "../schema";
 
 const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
 
-async function availableSlug(
-  ctx: QueryCtx,
-  { userId, name, github, teamId, from }: ObjectType<typeof target>,
-) {
-  if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
-  const saved = await getConnections(ctx, { userId });
-  if (githubIdentity(saved?.github) !== githubIdentity(github) || saved?.convex?.teamId !== teamId) {
-    throw new ConvexError("Connections changed during app creation.");
-  }
+async function availableSlug(ctx: QueryCtx, input: ObjectType<typeof target>) {
+  const { userId, name, github, teamId, from } = input;
+  const saved = await getConnections(ctx, userId);
+  const sameOwner = connectionKey(saved?.github) === connectionKey(github);
+  ensure(sameOwner && saved?.convex?.teamId === teamId, "Connections changed during app creation.");
 
-  const base =
-    name
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "") || "app";
+  const words = name.toLowerCase().match(/[a-z0-9]+/g);
+  const base = words?.join("-") ?? "app";
   for (let n = from; n <= 99; n++) {
     const suffix = n === 1 ? "" : `-${n}`;
     const slug = base.slice(0, 64 - suffix.length).replace(/-$/, "") + suffix;

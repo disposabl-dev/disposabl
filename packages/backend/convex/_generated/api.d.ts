@@ -21,6 +21,7 @@ import type * as deployments from "../deployments.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
 import type * as lib_convex from "../lib/convex.js";
+import type * as lib_errors from "../lib/errors.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_oauth from "../lib/oauth.js";
 import type * as platformKeys from "../platformKeys.js";
@@ -47,6 +48,7 @@ declare const fullApi: ApiFromModules<{
   files: typeof files;
   http: typeof http;
   "lib/convex": typeof lib_convex;
+  "lib/errors": typeof lib_errors;
   "lib/github": typeof lib_github;
   "lib/oauth": typeof lib_oauth;
   platformKeys: typeof platformKeys;

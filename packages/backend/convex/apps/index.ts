@@ -1,18 +1,16 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
-import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, query, type QueryCtx } from "../_generated/server";
 import { deploymentHistory, historyFields } from "../deployments";
 import schema from "../schema";
-import { createFields } from "./actions";
+import { createApp, createFields } from "./actions";
 
 export const create = action({
   args: createFields,
   returns: v.id("apps"),
-  handler: async (ctx, args): Promise<Id<"apps">> =>
-    ctx.runAction(internal.apps.actions.create, { ...args, userId: await requireUserId(ctx) }),
+  handler: async (ctx, args) => createApp(ctx, { ...args, userId: await requireUserId(ctx) }),
 });
 
 export async function getOwnedApp(ctx: QueryCtx, appId: Id<"apps">) {
