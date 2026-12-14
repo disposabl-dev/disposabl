@@ -2,13 +2,14 @@
   "name": "@disposabl/kit",
   "private": true,
   "scripts": {
-    "lint": "tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
+    "lint": "bun scripts/changelog.ts && tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
   },
   "exports": {
     "./one": "./one.ts",
     "./features": "./features.ts",
     "./macos": "./macos/AppMenu/Menu.swift",
     "./client/logo": "./client/AppLogo.tsx",
+    "./client/changelog": "./client/changelog/Changelog.web.tsx",
     "./client/feedback": "./client/feedback/Feedback.tsx",
     "./server/auth/*": "./server/auth/*.ts",
     "./server/feedback": "./server/feedback.ts",

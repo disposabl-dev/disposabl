@@ -12,3 +12,6 @@ node_modules/
 
 # One native bindings
 .one-native-source.*
+
+# Generated daily changelog
+packages/disposabl-kit/changelog.generated.ts

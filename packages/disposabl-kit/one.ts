@@ -1,4 +1,5 @@
 import { resolveSync, type BunPlugin } from "bun";
+import { syncChangelog } from "./scripts/changelog";
 
 // One follows Convex's source maps on native. Resolve its .js specifiers
 // against the original TypeScript files just as Bun does on the web.
@@ -29,6 +30,7 @@ export function resolveApp({
   platforms = [],
   updates,
 }: Project) {
+  syncChangelog();
   if (!Array.isArray(platforms)) {
     throw new Error("disposabl.json: platforms must be an array");
   }
