@@ -17,20 +17,15 @@ export async function connect(
     provider === "github"
       ? `Connect your GitHub organization at ${githubConnectionUrl(state)}\nAlready installed? ${githubAuthorizationUrl(state)}`
       : `Connect your Convex team at ${convexConnectionUrl(state)}`;
-  await ctx.runMutation(internal.connections.flows.start, {
-    userId,
-    provider,
-    stateHash: await hashState(state),
-    expected,
-  });
+  const stateHash = await hashState(state);
+  await ctx.runMutation(internal.connections.flows.start, { userId, provider, stateHash, expected });
   throw new ConvexError(`Only open your own private connection link. Do not share it.\n${link}`);
 }
 
 export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
-  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
-  if (!saved?.github) return connect(ctx, userId, "github");
-  if (!saved.convex) return connect(ctx, userId, "convex");
-  const { github, convex } = saved;
+  const { github, convex } = (await ctx.runQuery(internal.connections.internal.get, { userId })) ?? {};
+  if (!github) return connect(ctx, userId, "github");
+  if (!convex) return connect(ctx, userId, "convex");
   const [githubToken, convexToken] = await Promise.all([checkGithub(github), checkConvex(userId, convex)]);
   if (!githubToken) return connect(ctx, userId, "github", github.installationId);
   if (!convexToken) return connect(ctx, userId, "convex", convex.sealedAccessToken);

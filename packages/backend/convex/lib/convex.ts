@@ -1,76 +1,65 @@
 import { ConvexError } from "convex/values";
+import { base64url } from "jose";
 import type { Doc, Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
-import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, post, readAccess } from "./oauth";
+import { ConfigurationError, exchangeCode, get, post, validId } from "./oauth";
 
 export const convexCallbackPath = "/webhooks/connections/convex";
 const api = "https://api.convex.dev";
 
 function config() {
-  const {
-    CONVEX_OAUTH_CLIENT_ID: client_id,
-    CONVEX_OAUTH_CLIENT_SECRET: client_secret,
-    CONNECTIONS_ENCRYPTION_KEY: key,
-  } = env;
+  const { CONVEX_OAUTH_CLIENT_ID: client_id, CONVEX_OAUTH_CLIENT_SECRET: client_secret } = env;
+  const key = env.CONNECTIONS_ENCRYPTION_KEY;
   if (!client_id || !client_secret || !key)
     throw new ConfigurationError("Convex connections are not configured.");
   const redirect_uri = new URL(convexCallbackPath, env.CONVEX_SITE_URL).href;
   if (!/^[a-zA-Z0-9+/]{43}=?$/.test(key)) throw new ConfigurationError("Invalid connection encryption key.");
-  return { client_id, client_secret, redirect_uri, key: decodeBase64(key) };
+  return { oauth: { client_id, client_secret, redirect_uri }, key };
 }
 
 export function convexConnectionUrl(state: string) {
-  const { client_id, redirect_uri } = config();
+  const { client_id, redirect_uri } = config().oauth;
   const params = new URLSearchParams({ client_id, redirect_uri, response_type: "code", state });
   return `https://dashboard.convex.dev/oauth/authorize/team?${params}`;
 }
 
 const encoder = new TextEncoder();
-const detailsUrl = `${api}/v1/token_details`;
-type Details = { type: string; teamId: number };
+type Team = NonNullable<Doc<"connections">["convex"]>;
 
-async function tokenCipher(userId: Id<"users">, teamId: number, iv: Uint8Array<ArrayBuffer>) {
-  const key = await crypto.subtle.importKey("raw", config().key, "AES-GCM", false, ["encrypt", "decrypt"]);
+async function teamIdFor(token: string) {
+  const url = `${api}/v1/token_details`;
+  const team = await get<{ type: string; teamId: number }>(url, token, { revoked: [401, 403] });
+  return team?.type === "teamToken" && validId(team.teamId) ? team.teamId : null;
+}
+
+async function cipher(userId: Id<"users">, teamId: number, iv: Uint8Array<ArrayBuffer>) {
+  const bytes = base64url.decode(config().key).slice();
+  const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
   const additionalData = encoder.encode(`${userId}:convex:${teamId}`);
   return { key, params: { name: "AES-GCM", iv, additionalData } };
 }
 
-async function seal(token: string, userId: Id<"users">, teamId: number) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const { key, params } = await tokenCipher(userId, teamId, iv);
-  const data = await crypto.subtle.encrypt(params, key, encoder.encode(token));
-  return base64url(new Uint8Array([...iv, ...new Uint8Array(data)]));
-}
-
-export async function checkConvex(
-  userId: Id<"users">,
-  { teamId, sealedAccessToken }: NonNullable<Doc<"connections">["convex"]>,
-) {
-  const bytes = decodeBase64(sealedAccessToken);
-  const { key, params } = await tokenCipher(userId, teamId, bytes.subarray(0, 12));
-  const decrypted = await crypto.subtle.decrypt(params, key, bytes.subarray(12));
-  const token = new TextDecoder().decode(decrypted);
-  const details = await readAccess<Details>(detailsUrl, token, [401, 403]);
-  return details?.type === "teamToken" && details.teamId === teamId ? token : null;
+export async function checkConvex(userId: Id<"users">, { teamId, sealedAccessToken }: Team) {
+  const bytes = base64url.decode(sealedAccessToken);
+  const { key, params } = await cipher(userId, teamId, bytes.slice(0, 12));
+  const raw = await crypto.subtle.decrypt(params, key, bytes.slice(12));
+  const token = new TextDecoder().decode(raw);
+  return (await teamIdFor(token)) === teamId ? token : null;
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {
-  const { client_id, client_secret, redirect_uri } = config();
-  const token = await exchangeCode(`${api}/oauth/token`, {
-    client_id,
-    client_secret,
-    redirect_uri,
-    grant_type: "authorization_code",
-    code,
-  });
+  const grant = { ...config().oauth, grant_type: "authorization_code", code };
+  const token = await exchangeCode(`${api}/oauth/token`, grant);
   const teamSlug = /^team:([a-zA-Z0-9_-]+)\|[^|\s]+$/.exec(token)?.[1];
   if (!teamSlug) throw new ConvexError("Convex did not return a valid team token.");
+  const teamId = await teamIdFor(token);
+  if (!teamId) throw new ConvexError("Authorize access to a Convex team.");
 
-  const { type, teamId } = await get<Details>(detailsUrl, token);
-  if (type !== "teamToken" || !Number.isSafeInteger(teamId) || teamId < 1) {
-    throw new ConvexError("Authorize access to a Convex team.");
-  }
-  return { teamId, teamSlug, sealedAccessToken: await seal(token, userId, teamId) };
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const { key, params } = await cipher(userId, teamId, iv);
+  const data = await crypto.subtle.encrypt(params, key, encoder.encode(token));
+  const sealedAccessToken = base64url.encode(new Uint8Array([...iv, ...new Uint8Array(data)]));
+  return { teamId, teamSlug, sealedAccessToken };
 }
 
 export async function createConvexProject(token: string, teamId: number, slug: string): Promise<number> {
@@ -79,7 +68,7 @@ export async function createConvexProject(token: string, teamId: number, slug: s
     deploymentType: "prod",
   });
   const id = response.ok && (await response.json()).id;
-  if (!Number.isSafeInteger(id) || id < 1) {
+  if (!validId(id)) {
     throw new ConvexError(
       `Couldn’t create the Convex project for ${slug}. The GitHub repository is saved for retry.`,
     );
