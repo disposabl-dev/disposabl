@@ -5,8 +5,8 @@ import { GITHUB_APP_NAME } from "../constants";
 export const githubConnectionUrl = `https://github.com/apps/${GITHUB_APP_NAME}/installations/new`;
 
 function config() {
-  const clientId = env.DISPOSABL_GITHUB_CLIENT_ID;
-  const clientSecret = env.DISPOSABL_GITHUB_CLIENT_SECRET;
+  const clientId = env.GITHUB_CLIENT_ID;
+  const clientSecret = env.GITHUB_CLIENT_SECRET;
   if (!clientId || !clientSecret) throw new ConvexError("GitHub connections are not configured.");
   return { clientId, clientSecret, redirectUri: new URL("/connections/github", env.CONVEX_SITE_URL).href };
 }

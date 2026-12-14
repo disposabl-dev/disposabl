@@ -16,8 +16,8 @@ const app = defineApp({
   env: {
     ...fileEnv,
     ...authEnv,
-    DISPOSABL_GITHUB_CLIENT_ID: v.optional(v.string()),
-    DISPOSABL_GITHUB_CLIENT_SECRET: v.optional(v.string()),
+    GITHUB_CLIENT_ID: v.optional(v.string()),
+    GITHUB_CLIENT_SECRET: v.optional(v.string()),
   },
 });
 installAuth(app, { auth, password, username, google, apple });

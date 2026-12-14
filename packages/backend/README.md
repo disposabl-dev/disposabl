@@ -86,7 +86,7 @@ In the `disposabl-dev` GitHub App settings, set both **Setup URL** and
 deployment's HTTPS origin. Enable **Redirect on update** for reconnections
 and leave **Request user authorization (OAuth) during installation** off.
 The app needs read access to organization members. Set
-`DISPOSABL_GITHUB_CLIENT_ID` and `DISPOSABL_GITHUB_CLIENT_SECRET` on Convex.
+`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on Convex.
 
 After [installation](https://github.com/apps/disposabl-dev/installations/new),
 GitHub sends the browser to the setup URL. Sign in to Disposabl and continue

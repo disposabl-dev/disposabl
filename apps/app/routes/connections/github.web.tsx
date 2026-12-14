@@ -63,7 +63,8 @@ function Installation() {
   if (owner) {
     return (
       <p role="status">
-        <strong>{owner}</strong> is connected to Disposabl. You can close this tab.
+        <strong>{owner}</strong> is connected to Disposabl. You can close this window and return to
+        where you started.
       </p>
     )
   }
