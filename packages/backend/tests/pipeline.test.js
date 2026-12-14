@@ -125,6 +125,8 @@ test("workflow job names and release gates match signed delivery fixtures", () =
   expect(native.permissions["id-token"]).toBe("write");
   const upload = native.steps.find((s) => s.name === "Upload native builds to Backblaze");
   expect(upload.run).toBe('bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"');
+  expect(upload.if).toBe(starter ? undefined : "github.repository != 'disposabl-dev/disposabl'");
+  expect(upload["continue-on-error"]).toBeUndefined();
   expect(upload["working-directory"]).toBeUndefined();
   expect(upload.env).toBeUndefined();
   expect(ota.name).toBe("ota (${{ needs.web.outputs.mobile }})");
