@@ -226,7 +226,7 @@ jobs:
               mv .one/native/ios/*.app Payload/
               zip -qry "$artifact.ipa" Payload
               ;;
-            macos) mv .one/native/macos/release.zip "$artifact.zip" ;;
+            macos) mv .one/native/macos/release.dmg "$artifact.dmg" ;;
             android)
               mv .one/native/android/app.apk "$artifact.apk"
               if [[ "$signed" == true ]]; then

@@ -470,7 +470,7 @@ test("native uploads use the owner's B2 bucket and appear only after the job suc
   for (const [id, platform, extensions] of [
     [2, "android", ["apk", "aab"]],
     [3, "ios", ["ipa"]],
-    [4, "macos", ["zip"]],
+    [4, "macos", ["dmg"]],
   ]) {
     await job(id, "native-" + platform, "in_progress");
     const args = { platform, includeBundle: platform === "android" };
@@ -561,7 +561,7 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
     await insert(other, "android", 5, "native", "success", "other.apk");
     await insert(undefined, "ios", 6, "native", "success", "main.ipa");
     await insert(undefined, "ios", 7, "ota", "success");
-    await insert(undefined, "macos", 7, "native", "success", "main.zip");
+    await insert(undefined, "macos", 7, "native", "success", "main.dmg");
   });
   const preview = await owner.query(api.previews.index.get, { previewId: first });
   expect(preview.deployments).toHaveLength(2);
@@ -572,7 +572,7 @@ test("mobile fallback stays in the exact preview and ignores failed or newer unr
   expect(preview.deployments.find((d) => d.platform === "android").url).toBeUndefined();
   const rows = await history();
   expect(rows.find((d) => d.platform === "ios")).toMatchObject({ type: "ota", url: "main.ipa" });
-  expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.zip" });
+  expect(rows.find((d) => d.platform === "macos")).toMatchObject({ type: "native", url: "main.dmg" });
 });
 
 test("a superseded run finishing late cannot publish over the next PR commit", async () => {
