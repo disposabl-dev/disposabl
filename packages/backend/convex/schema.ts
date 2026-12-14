@@ -81,7 +81,7 @@ export default defineSchema({
     name: v.string(),
     slug: v.string(),
     platforms: v.array(platform),
-    features: v.array(v.literal("authentication")),
+    features: v.optional(v.array(v.literal("authentication"))),
 
     githubOwner: v.string(),
     githubRepoName: v.optional(v.string()),
