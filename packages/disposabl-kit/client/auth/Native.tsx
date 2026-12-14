@@ -15,6 +15,7 @@ import {
 } from 'react'
 import { authenticationEnabled, mobileCallback } from '../../features'
 import { AppLogo } from '../AppLogo'
+import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
 import { Account, AuthForm } from './Form'
 import { deviceKeys, openSession } from './transfer'
 import {
@@ -241,9 +242,38 @@ export type PanelProps = {
   dismiss: () => void
   children: ReactNode
 }
-type HomeOptions = { home: ComponentType<{ actions?: ReactNode }> }
+type HomeOptions = { home: ComponentType<{ actions?: ReactNode }>; feedback?: FeedbackApi }
 
-function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
+function DesktopFeedback({ api }: { api: FeedbackApi }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <Dialog.Root open={open} onOpenChange={setOpen} presentation="adaptive">
+      <Dialog.Trigger
+        style={{
+          minHeight: 44,
+          padding: '10px 18px',
+          border: '1px solid var(--app-control)',
+          fontWeight: 600,
+          borderRadius: 12,
+          backgroundColor: 'transparent',
+          color: 'var(--app-foreground)',
+        }}
+      >
+        Feedback
+      </Dialog.Trigger>
+      <Panel open={open} dismiss={() => setOpen(false)}>
+        <SafeArea.View
+          edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
+          style={{ paddingTop: 16, paddingLeft: 20, paddingRight: 20, paddingBottom: 24 }}
+        >
+          {open ? <FeedbackForm api={api} onClose={() => setOpen(false)} /> : null}
+        </SafeArea.View>
+      </Panel>
+    </Dialog.Root>
+  )
+}
+
+function ConnectedHome({ home: Home, api, feedback }: HomeOptions & { api: AuthApi }) {
   const { isAuthenticated: signedIn, isLoading: loading } = useConvexAuth()
   const methods = useQuery(api.providers)
   const site = methods?.site
@@ -271,7 +301,7 @@ function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
         <AppLogo size={72} />
       </div>
     )
-  if (methods?.enabled === false) return <OfflineHome home={Home} />
+  if (methods?.enabled === false) return <OfflineHome home={Home} feedback={feedback} />
   return (
     <Dialog.Root
       open={open}
@@ -282,6 +312,7 @@ function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
         <mobile.Screen
           api={api}
           home={Home}
+          feedback={feedback}
           signedIn={signedIn}
           paused={open}
           site={site}
@@ -290,19 +321,22 @@ function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
       ) : (
         <Home
           actions={
-            <Dialog.Trigger
-              style={{
-                minHeight: 44,
-                padding: '10px 24px',
-                border: 0,
-                fontWeight: 600,
-                borderRadius: 12,
-                backgroundColor: 'var(--app-foreground)',
-                color: 'var(--app-background)',
-              }}
-            >
-              {signedIn ? 'Account' : 'Sign in'}
-            </Dialog.Trigger>
+            <div style={{ display: 'flex', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+              <Dialog.Trigger
+                style={{
+                  minHeight: 44,
+                  padding: '10px 24px',
+                  border: 0,
+                  fontWeight: 600,
+                  borderRadius: 12,
+                  backgroundColor: 'var(--app-foreground)',
+                  color: 'var(--app-background)',
+                }}
+              >
+                {signedIn ? 'Account' : 'Sign in'}
+              </Dialog.Trigger>
+              {feedback ? <DesktopFeedback api={feedback} /> : null}
+            </div>
           }
         />
       )}
@@ -345,8 +379,12 @@ function ConnectedHome({ home: Home, api }: HomeOptions & { api: AuthApi }) {
   )
 }
 
-function OfflineHome({ home: Home }: HomeOptions) {
-  return mobile ? <mobile.Screen home={Home} /> : <Home />
+function OfflineHome({ home: Home, feedback }: HomeOptions) {
+  return mobile ? (
+    <mobile.Screen home={Home} feedback={feedback} />
+  ) : (
+    <Home actions={feedback ? <DesktopFeedback api={feedback} /> : undefined} />
+  )
 }
 
 const AccountApi = createContext<AuthApi | null>(null)

@@ -5,11 +5,13 @@ import { Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
 import { useEffect, useState, type ComponentType } from 'react'
 import { billingEnabled } from '../../features'
 import type { AuthApi } from '../auth/client'
+import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
 import { Welcome } from './Welcome'
 
 type Props = {
   home: ComponentType
   api?: AuthApi
+  feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
   paused?: boolean
@@ -40,6 +42,7 @@ const paths = {
   logout: 'M11 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6m-1-9h11m-5-5 5 5-5 5',
   star: 'm12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z',
   restore: 'M12 2l4 4-4 4m4-4h-5a8 8 0 1 0 9 9',
+  bug: 'M8 9h8m-8 4h8m-4-9a3 3 0 0 1 3 3v1h2a2 2 0 0 1 2 2v5a5 5 0 0 1-10 0v-5a2 2 0 0 1 2-2h2V7a3 3 0 0 1 3-3',
 }
 function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) {
   return (
@@ -253,7 +256,7 @@ function Purchases({ es }: { es: boolean }) {
 const colors = { Coral: '#ff4549', Blue: '#358aff', Violet: '#aa73ff' }
 const languages = ['System', 'English', 'Español']
 
-function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Props) {
+function MobileScreen({ home: Home, api, feedback: feedbackApi, site, signedIn, paused, onLogin }: Props) {
   const { setting, set, value: scheme } = useUserScheme()
   const { legal, error } = useLegal()
   const locale = Intl.DateTimeFormat().resolvedOptions().locale
@@ -262,6 +265,7 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
   const [feedback, setFeedback] = usePreference('haptics', 'on')
   const [guest, setGuest] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [reporting, setReporting] = useState(false)
   const es = language === 'Español' || (language === 'System' && locale.startsWith('es'))
   const haptics = feedback === 'on'
   const accent =
@@ -314,7 +318,14 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
         </Button>
       </header>
       <Home />
-      <Sheet.Root open={settings} onOpenChange={setSettings} snapPoints={[0.93]}>
+      <Sheet.Root
+        open={settings}
+        onOpenChange={(next) => {
+          setSettings(next)
+          if (!next) setReporting(false)
+        }}
+        snapPoints={[0.93]}
+      >
         <Sheet.Viewport>
           <Sheet.Backdrop />
           <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={{ '--accent': accent }}>
@@ -352,49 +363,70 @@ function MobileScreen({ home: Home, api, site, signedIn, paused, onLogin }: Prop
               </header>
               <Scroll style={{ flex: 1 }}>
                 <div className="settings-content">
-                  {error}
-                  {api && onLogin && <Profile api={api} signedIn={signedIn} es={es} open={login} />}
-                  {billingEnabled && settings && One.platform === 'ios' && <Purchases es={es} />}
-                  <div className="settings-group">
-                    <Picker
-                      icon="moon"
-                      label={es ? 'Apariencia' : 'Appearance'}
-                      items={['System', 'Light', 'Dark']}
-                      value={setting[0]!.toUpperCase() + setting.slice(1)}
-                      select={(value) =>
-                        set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
-                      }
-                    />
-                    <Picker
-                      label={es ? 'Color de acento' : 'Accent color'}
-                      items={Object.keys(colors)}
-                      value={color}
-                      select={setColor}
-                    />
-                    <Picker
-                      icon="globe"
-                      label={es ? 'Idioma' : 'App language'}
-                      items={languages}
-                      value={language}
-                      select={setLanguage}
-                    />
-                    <div className="settings-row">
-                      <Icon name="haptics" />
-                      <span className="settings-label">{es ? 'Vibración' : 'Haptic feedback'}</span>
-                      <Switch.Root
-                        style={{ accentColor: accent }}
-                        aria-label={es ? 'Vibración' : 'Haptic feedback'}
-                        checked={haptics}
-                        onCheckedChange={(next) => {
-                          setFeedback(next ? 'on' : 'off')
-                          if (next) One.Haptics.selection()
-                        }}
-                      >
-                        <Switch.Thumb />
-                      </Switch.Root>
-                    </div>
-                  </div>
-                  {signedIn && <SignOut es={es} close={() => setSettings(false)} />}
+                  {reporting && feedbackApi ? (
+                    <FeedbackForm api={feedbackApi} onClose={() => setReporting(false)} />
+                  ) : (
+                    <>
+                      {error}
+                      {api && onLogin && (
+                        <Profile api={api} signedIn={signedIn} es={es} open={login} />
+                      )}
+                      {billingEnabled && settings && One.platform === 'ios' && (
+                        <Purchases es={es} />
+                      )}
+                      <div className="settings-group">
+                        <Picker
+                          icon="moon"
+                          label={es ? 'Apariencia' : 'Appearance'}
+                          items={['System', 'Light', 'Dark']}
+                          value={setting[0]!.toUpperCase() + setting.slice(1)}
+                          select={(value) =>
+                            set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
+                          }
+                        />
+                        <Picker
+                          label={es ? 'Color de acento' : 'Accent color'}
+                          items={Object.keys(colors)}
+                          value={color}
+                          select={setColor}
+                        />
+                        <Picker
+                          icon="globe"
+                          label={es ? 'Idioma' : 'App language'}
+                          items={languages}
+                          value={language}
+                          select={setLanguage}
+                        />
+                        <div className="settings-row">
+                          <Icon name="haptics" />
+                          <span className="settings-label">
+                            {es ? 'Vibración' : 'Haptic feedback'}
+                          </span>
+                          <Switch.Root
+                            style={{ accentColor: accent }}
+                            aria-label={es ? 'Vibración' : 'Haptic feedback'}
+                            checked={haptics}
+                            onCheckedChange={(next) => {
+                              setFeedback(next ? 'on' : 'off')
+                              if (next) One.Haptics.selection()
+                            }}
+                          >
+                            <Switch.Thumb />
+                          </Switch.Root>
+                        </div>
+                        {feedbackApi ? (
+                          <Button className="settings-row" onClick={() => setReporting(true)}>
+                            <Icon name="bug" />
+                            <span className="settings-label">
+                              {es ? 'Reportar error o comentario' : 'Report bug or feedback'}
+                            </span>
+                            <span aria-hidden="true">›</span>
+                          </Button>
+                        ) : null}
+                      </div>
+                      {signedIn && <SignOut es={es} close={() => setSettings(false)} />}
+                    </>
+                  )}
                 </div>
               </Scroll>
             </SafeArea.View>
