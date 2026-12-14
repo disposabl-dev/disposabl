@@ -95,6 +95,7 @@ export default defineSchema({
     features: v.optional(v.array(v.literal("authentication"))),
 
     githubOwner: v.string(),
+    githubInstallationId: v.optional(v.string()),
     githubRepoName: v.string(),
     githubRepositoryId: v.number(),
     convexProjectId: v.number(),
@@ -117,6 +118,9 @@ export default defineSchema({
     environment: v.union(v.literal("preview"), v.literal("production")),
     platform,
     commitSha: v.string(),
+    // Order different runs independently of late job completions.
+    runCreatedAt: v.optional(v.number()),
+    runId: v.optional(v.number()),
     ...deploymentStatuses.fields,
     ...deploymentTypes.fields,
     artifacts: v.optional(
@@ -127,7 +131,15 @@ export default defineSchema({
     updatedAt: v.number(),
   })
     .index("by_commit", ["appId", "previewId", "commitSha", "platform", "type"])
-    .index("by_target", ["appId", "environment", "previewId", "platform", "updatedAt"])
+    .index("by_target", [
+      "appId",
+      "environment",
+      "previewId",
+      "platform",
+      "runCreatedAt",
+      "runId",
+      "updatedAt",
+    ])
     .index("by_target_and_type_and_status", [
       "appId",
       "environment",
@@ -135,6 +147,8 @@ export default defineSchema({
       "platform",
       "type",
       "status",
+      "runCreatedAt",
+      "runId",
       "updatedAt",
     ]),
 });

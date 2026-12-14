@@ -10,6 +10,7 @@ const runDelivery = z.object({
   ...source,
   action: z.enum(["requested", "in_progress", "completed"]),
   workflow_run: z.object({
+    id: positiveId,
     path: z.literal(".github/workflows/pipeline.yml"),
     event: z.enum(["push", "pull_request"]),
     head_repository: reference,
@@ -31,6 +32,7 @@ const jobDelivery = z.object({
   ...source,
   action: z.enum(["waiting", "queued", "in_progress", "completed"]),
   workflow_job: z.object({
+    run_id: positiveId,
     head_branch: z.string(),
     workflow_name: z.literal("Pipeline"),
     head_sha: z.string().check(z.minLength(1)),
@@ -98,8 +100,7 @@ function outcome(job: Job, web: boolean) {
   if (job.status === "waiting" || job.status === "queued") return { status: "pending" } as const;
   if (job.status === "in_progress") return { status: "building" } as const;
   if (job.status !== "completed" || !job.conclusion) return;
-  if (["skipped", "cancelled", "neutral"].includes(job.conclusion))
-    return { status: "skipped" } as const;
+  if (["skipped", "cancelled", "neutral"].includes(job.conclusion)) return { status: "skipped" } as const;
   if (job.conclusion !== "success") {
     const failure = job.steps?.find((step) => step.conclusion === "failure");
     const errorMessage = failure ? `Failed step: ${failure.name.slice(0, 256)}` : job.conclusion;
@@ -114,9 +115,7 @@ function outcome(job: Job, web: boolean) {
     const url = summary?.name.slice("Published web at ".length);
     if (url && url.length <= 2048 && /^https:\/\/[^\s]+$/.test(url))
       return { status: "success", url } as const;
-    if (
-      !successful.some((step) => ["Deploy web preview", "Deploy production web"].includes(step.name))
-    ) {
+    if (!successful.some((step) => ["Deploy web preview", "Deploy production web"].includes(step.name))) {
       return { status: "skipped" } as const;
     }
   }
@@ -146,14 +145,17 @@ export const workflowEvent = httpAction(async (ctx, request) => {
     const { workflow_run: run, action, repository, installation } = payload;
     const target = runTarget(run, repository.id);
     const finished = action === "completed";
-    const updatedAt = timestamp(finished ? run.updated_at : run.created_at);
-    if (!target || !updatedAt) return ignored;
+    const runCreatedAt = timestamp(run.created_at);
+    const updatedAt = finished ? timestamp(run.updated_at) : runCreatedAt;
+    if (!target || !runCreatedAt || !updatedAt) return ignored;
     await ctx.runMutation(internal.deployments.internal.report, {
       event: {
         ...target,
         repositoryId: repository.id,
         installationId: String(installation.id),
         commitSha: run.head_sha,
+        runCreatedAt,
+        runId: run.id,
         updatedAt,
         finished,
       },
@@ -179,6 +181,7 @@ export const workflowEvent = httpAction(async (ctx, request) => {
         repositoryId: repository.id,
         installationId: String(installation.id),
         commitSha: job.head_sha,
+        runId: job.run_id,
         updatedAt,
         preview: "preview" in target ? target.preview : undefined,
         finished: web && (result.status === "error" || result.status === "skipped"),

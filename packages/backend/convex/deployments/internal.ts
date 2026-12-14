@@ -3,7 +3,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type QueryCtx } from "../_generated/server";
 import { getConnections } from "../connections/internal";
-import { findPreview } from "../previews/internal";
+import { findPreview, previewStatus } from "../previews/internal";
 import schema from "../schema";
 
 type Scope = Pick<Doc<"deployments">, "appId" | "previewId" | "commitSha">;
@@ -19,9 +19,7 @@ export function findApp(ctx: QueryCtx, repositoryId: number) {
 function builds(ctx: QueryCtx, { appId, previewId, commitSha }: Scope) {
   return ctx.db
     .query("deployments")
-    .withIndex("by_commit", (q) =>
-      q.eq("appId", appId).eq("previewId", previewId).eq("commitSha", commitSha),
-    )
+    .withIndex("by_commit", (q) => q.eq("appId", appId).eq("previewId", previewId).eq("commitSha", commitSha))
     .take(6); // Web, three native platforms and two mobile updates.
 }
 
@@ -29,6 +27,8 @@ const event = v.object({
   repositoryId: v.number(),
   installationId: v.string(),
   commitSha: v.string(),
+  runCreatedAt: v.optional(v.number()),
+  runId: v.optional(v.number()),
   preview: v.optional(schema.doc("previews").pick("branchId", "previewSlug")),
   updatedAt: v.number(),
   finished: v.boolean(),
@@ -47,8 +47,13 @@ export const report = internalMutation({
   handler: async (ctx, { event, retry = 0 }) => {
     const { repositoryId, installationId, commitSha, preview, job, updatedAt } = event;
     const app = await findApp(ctx, repositoryId);
-    if (!app || (await getConnections(ctx, app.userId))?.github?.installationId !== installationId)
-      return null;
+    if (!app) return null;
+    if (app.githubInstallationId !== installationId) {
+      // Older apps and reinstalls can bind only to the verified owner of this repository.
+      const current = (await getConnections(ctx, app.userId))?.github;
+      if (current?.owner !== app.githubOwner || current.installationId !== installationId) return null;
+      await ctx.db.patch("apps", app._id, { githubInstallationId: installationId });
+    }
 
     const appId = app._id;
     let previewId: Id<"previews"> | undefined;
@@ -60,7 +65,13 @@ export const report = internalMutation({
     const scope = { appId, previewId, commitSha };
     const environment = preview ? "preview" : "production";
     const rows = preview && !previewId ? [] : await builds(ctx, scope);
-    if (!rows.length) {
+    // The web row identifies the verified run. A force-push can return to a
+    // previous SHA, while a job retry stays on the same run.
+    const web = rows.find((row) => row.platform === "web");
+    const previousId = web?.runId;
+    if (previousId !== undefined && event.runId !== undefined && event.runId < previousId) return null;
+    const differentRun = previousId !== undefined && event.runId !== undefined && event.runId !== previousId;
+    if (!web || differentRun) {
       if (job) {
         // Only a verified workflow_run can open a deployment. Delivery order is not guaranteed.
         const delay = [1000, 5000, 30000][retry];
@@ -73,28 +84,40 @@ export const report = internalMutation({
       }
       for (const platform of platforms) {
         if (platform !== "web" && (preview || !app.platforms.includes(platform))) continue;
-        await ctx.db.insert("deployments", {
+        const row = rows.find((d) => d.platform === platform && d.type === "native");
+        const build = {
           ...scope,
+          runCreatedAt: event.runCreatedAt,
+          runId: event.runId,
           environment,
           platform,
           type: "native",
           status: event.finished ? "skipped" : "pending",
           updatedAt,
-        });
+        } as const;
+        if (row) await ctx.db.replace("deployments", row._id, build);
+        else await ctx.db.insert("deployments", build);
       }
-      return null;
-    }
-
-    if (job) {
+    } else if (job) {
       const { platforms: targets, createdAt, ...result } = job;
       for (const platform of targets) {
         const row = rows.find((d) => d.platform === platform && d.type === job.type);
         if (!row) {
-          await ctx.db.insert("deployments", { ...scope, environment, platform, ...result, updatedAt });
+          // OTA rows are created by job events, after the run opened its native rows.
+          const { runCreatedAt, runId } = web;
+          await ctx.db.insert("deployments", {
+            ...scope,
+            runCreatedAt,
+            runId,
+            environment,
+            platform,
+            ...result,
+            updatedAt,
+          });
           continue;
         }
         // A new job for the same commit can reopen a finished deployment.
-        const newJob = createdAt > row.updatedAt;
+        const newJob = row.runId !== web.runId || createdAt > row.updatedAt;
         const terminal = job.status !== "pending" && job.status !== "building";
         // A real result can arrive after workflow completion inferred a skip.
         const lateResult = row.status === "skipped" && terminal && job.status !== "skipped";
@@ -104,6 +127,8 @@ export const report = internalMutation({
         }
         const artifacts = newJob || (terminal && job.status !== "success") ? undefined : row.artifacts;
         await ctx.db.patch("deployments", row._id, {
+          runId: web.runId,
+          runCreatedAt: web.runCreatedAt,
           status: job.status,
           updatedAt,
           errorMessage: job.errorMessage,
@@ -114,7 +139,7 @@ export const report = internalMutation({
     }
 
     // GitHub can skip an entire matrix without sending a job event for each blocked platform.
-    if (event.finished) {
+    if (event.finished && !differentRun) {
       for (const row of rows) {
         if (
           row.status === "pending" &&
@@ -125,25 +150,41 @@ export const report = internalMutation({
         }
       }
     }
+    if (previewId) {
+      // A delayed delivery can update an older commit. Use the same ordering as the preview query.
+      const current = await ctx.db.get("previews", previewId);
+      if (current) {
+        const status = previewStatus(current, await latestTarget(ctx, appId, previewId, "web"));
+        if (current.status !== status) await ctx.db.patch("previews", previewId, { status });
+      }
+    }
     return null;
   },
 });
 
+function latestTarget(
+  ctx: QueryCtx,
+  appId: Id<"apps">,
+  previewId: Id<"previews"> | undefined,
+  platform: (typeof platforms)[number],
+) {
+  return ctx.db
+    .query("deployments")
+    .withIndex("by_target", (q) =>
+      q
+        .eq("appId", appId)
+        .eq("environment", previewId ? "preview" : "production")
+        .eq("previewId", previewId)
+        .eq("platform", platform),
+    )
+    .order("desc")
+    .first();
+}
+
 export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previewId?: Id<"previews">) {
-  const environment = previewId ? "preview" : "production";
   const rows = await Promise.all(
     platforms.map(async (platform) => {
-      const latest = await ctx.db
-        .query("deployments")
-        .withIndex("by_target", (q) =>
-          q
-            .eq("appId", appId)
-            .eq("environment", environment)
-            .eq("previewId", previewId)
-            .eq("platform", platform),
-        )
-        .order("desc")
-        .first();
+      const latest = await latestTarget(ctx, appId, previewId, platform);
       if (!latest) return null;
 
       // OTA bundles need an installed app. Resolve the installable build at read time
@@ -154,7 +195,7 @@ export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previe
           .withIndex("by_target_and_type_and_status", (q) =>
             q
               .eq("appId", appId)
-              .eq("environment", environment)
+              .eq("environment", latest.environment)
               .eq("previewId", previewId)
               .eq("platform", platform)
               .eq("type", "native")

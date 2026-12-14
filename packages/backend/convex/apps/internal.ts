@@ -50,6 +50,13 @@ export const create = internalMutation({
     // Another account may have claimed the same app slug while the providers were working.
     const { slug } = await availableSlug(ctx, target);
     const { userId, name, github } = target;
-    return ctx.db.insert("apps", { ...app, userId, name, slug, githubOwner: github.owner });
+    return ctx.db.insert("apps", {
+      ...app,
+      userId,
+      name,
+      slug,
+      githubOwner: github.owner,
+      githubInstallationId: github.installationId,
+    });
   },
 });
