@@ -177,7 +177,7 @@ test("delete app purges B2 artifact versions, preview proofs, batched deployment
       });
       const uploadsList = await runner.mutation(api.deployments.index.generateUploadUrls, {
         platform: "android",
-        includeBundle: true,
+        includeBundle: false,
       });
       await deliver(repositoryId, "workflow_job", {
         action: "completed",
@@ -199,8 +199,8 @@ test("delete app purges B2 artifact versions, preview proofs, batched deployment
 
     const targetFileIds = await uploadNativeArtifacts(123, "target-app", "a".repeat(40), 701);
     const keptFileIds = await uploadNativeArtifacts(124, "kept-app", "b".repeat(40), 702);
-    expect(targetFileIds).toHaveLength(2);
-    expect(keptFileIds).toHaveLength(2);
+    expect(targetFileIds).toHaveLength(1);
+    expect(keptFileIds).toHaveLength(1);
 
     // Add 30 extra historical deployments + 2 previews with _storage proofs to verify batching and proof cleanup.
     const proofStorageId = await t.run(async ({ db, storage }) => {
@@ -302,7 +302,7 @@ test("delete app purges B2 artifact versions, preview proofs, batched deployment
       deletedConvexProject: true,
       deletedPreviews: 2,
       deletedDeployments: 34, // 4 from workflow_run (web/ios/android/macos) + 30 historical
-      deletedFiles: 3, // 2 B2 artifacts + 1 preview _storage proof
+      deletedFiles: 2, // 1 B2 APK artifact + 1 preview _storage proof
     });
 
     // Run scheduled B2 reconcile actions.

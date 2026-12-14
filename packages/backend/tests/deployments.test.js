@@ -468,12 +468,12 @@ test("native uploads use the owner's B2 bucket and appear only after the job suc
   await run(main);
   const runner = t.withIdentity(claims);
   for (const [id, platform, extensions] of [
-    [2, "android", ["apk", "aab"]],
+    [2, "android", ["apk"]],
     [3, "ios", ["ipa"]],
     [4, "macos", ["dmg"]],
   ]) {
     await job(id, "native-" + platform, "in_progress");
-    const args = { platform, includeBundle: platform === "android" };
+    const args = { platform, includeBundle: false };
     const uploads = await runner.mutation(prepare, args);
     expect(uploads.map((u) => u.extension)).toEqual(extensions);
     for (const upload of uploads) {

@@ -1,0 +1,30 @@
+name: Retry unacquired Apple runners
+
+on:
+  workflow_run:
+    workflows: [Pipeline]
+    types: [completed]
+
+permissions:
+  actions: write
+
+jobs:
+  retry:
+    if: github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Re-run unacquired Xcode jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          dropped=$(gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select((.name == "native-ios" or .name == "native-macos") and .conclusion == "cancelled" and ((.steps // []) | length) == 0)] | length')
+          if [[ "$dropped" -gt 0 ]]; then
+            echo "Re-running $dropped unacquired Apple job(s) in Pipeline run $RUN_ID (attempt $ATTEMPT)..."
+            sleep 30
+            gh run rerun "$RUN_ID" -R "$REPO" --failed
+          fi

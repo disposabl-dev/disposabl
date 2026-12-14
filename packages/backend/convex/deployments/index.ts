@@ -20,7 +20,6 @@ const githubJob = z.object({
 const primary = { ios: "ipa", android: "apk", macos: "dmg" } as const;
 const contentTypes = {
   apk: "application/vnd.android.package-archive",
-  aab: "application/octet-stream",
   ipa: "application/octet-stream",
   dmg: "application/x-apple-diskimage",
 };
@@ -28,7 +27,7 @@ const contentTypes = {
 export const generateUploadUrls = mutation({
   args: {
     platform: v.union(v.literal("ios"), v.literal("android"), v.literal("macos")),
-    includeBundle: v.boolean(),
+    includeBundle: v.optional(v.boolean()),
   },
   returns: v.array(
     v.object({
@@ -69,7 +68,6 @@ export const generateUploadUrls = mutation({
     ensure(!build.artifacts, "Upload URLs already issued for this build.");
 
     const extensions: (keyof typeof contentTypes)[] = [primary[platform]];
-    if (includeBundle) extensions.push("aab");
     const artifacts = [];
     const uploads = [];
     for (const extension of extensions) {
