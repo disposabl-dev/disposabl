@@ -47,8 +47,6 @@ const stepOutcome = v.union(
     nextIndex: v.number(),
   }),
 );
-const maxSteps = 16;
-const maxSteeredTurns = 8;
 const keepRecentExchanges = 4;
 const fail = "Generation failed";
 const baseOptions = { noEnv: true, ttlSeconds: 1800 } as const;
@@ -66,8 +64,6 @@ const INSTRUCTIONS =
   "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), One (one), and the Disposabl CLI (disposabl) are installed and ready. Report what you verified.";
 const BASH_DESCRIPTION = "Run one command in the user's persistent Ubuntu sandbox.";
 const bashInputSchema = z.object({ command: z.string().min(1).max(32_000) });
-const FINAL_STEP_PROMPT =
-  "You have reached the tool step limit for this turn. Do not call any tools; concisely report what you verified and any remaining work.";
 const COMPACT_PREFIX = "[Compacted conversation summary]\n";
 const COMPACT_PROMPT = [
   "Summarize the conversation so far so you can seamlessly continue in a fresh context window.",
@@ -76,13 +72,14 @@ const COMPACT_PROMPT = [
 ].join(" ");
 
 const languageModel = convexGateway(MODEL_ID);
-// Pin all turns and compaction calls to the same KV cache shard and enable explicit/automatic gateway caching.
+// Pin all turns and compaction calls to the same KV cache shard and enable explicit/automatic gateway caching + max reasoning.
 const cacheProviderOptions = (threadId: string, userId: string) => ({
   convexGateway: {
     session_id: threadId,
     prompt_cache_key: threadId,
     cache_control: { type: "ephemeral" as const },
     user: userId,
+    reasoningEffort: "max" as const,
   },
 });
 // Byte-identical tool schema used with toolChoice: "none" during compaction to hit the warm prompt cache.
@@ -465,8 +462,7 @@ export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.
   async (step, args) => {
     let current = { ...args, after: args.promptMessageId, index: 0 };
     const retry = { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } };
-    const limit = maxSteps * maxSteeredTurns;
-    for (let stepCount = 0; stepCount < limit; stepCount++) {
+    for (;;) {
       const outcome = await step.runAction(internal.agent.workflow.streamStep, current, retry);
       if (outcome.kind === "failed") throw new Error(fail);
       if (outcome.kind === "done") break;
@@ -487,7 +483,6 @@ export const streamStep = internalAction({
   returns: stepOutcome,
   handler: async (ctx, { userId, promptMessageId, order, after, index }): Promise<StepOutcome> => {
     const ref = userRef(userId);
-    const isLast = index === maxSteps - 1;
     const readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { userId });
 
     let outcome: StepOutcome = { kind: "done" };
@@ -532,7 +527,7 @@ export const streamStep = internalAction({
           outcome = steered;
           return outcome;
         }
-        if (last.message?.role === "tool" && !isLast) {
+        if (last.message?.role === "tool") {
           outcome = { kind: "continue", promptMessageId, order, after: last._id, nextIndex: index + 1 };
         }
         return outcome;
@@ -577,7 +572,7 @@ export const streamStep = internalAction({
               : epochMessages;
             const resolved = await withFileUrls(ctx, userId, messages, index === 0);
             warmPrefix = resolved;
-            return isLast ? [...resolved, { role: "user", content: FINAL_STEP_PROMPT }] : resolved;
+            return resolved;
           },
         },
       );
@@ -637,7 +632,7 @@ export const streamStep = internalAction({
         return outcome;
       }
 
-      const saved = reason === "tool-calls" && !isLast ? savedMessages.at(-1) : undefined;
+      const saved = reason === "tool-calls" ? savedMessages.at(-1) : undefined;
       if (saved?.message?.role === "tool") {
         outcome = { kind: "continue", promptMessageId, order, after: saved._id, nextIndex: index + 1 };
       }

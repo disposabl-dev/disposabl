@@ -1353,24 +1353,19 @@ test("revoked GitHub and Convex connections degrade gracefully while keeping Dis
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Still works" });
 });
 
-test("supports large (>4000 char) bash commands and finishes cleanly at maxSteps using toolChoice auto", async () => {
+test("supports large (>4000 char) bash commands, unlimited steps, and max reasoning effort", async () => {
   const largeScript = `cat <<'EOF' > /tmp/App.tsx\n${"x".repeat(6_000)}\nEOF`;
   const { t, userId, requests, boatCalls, finish } = await setup((n) => {
     if (n === 1) return bashCall(largeScript, "big1");
-    if (n <= 15) return bashCall(`echo step-${n}`, `sh_${n}`);
-    return stream({ content: "Reached final summary cleanly" });
+    if (n <= 20) return bashCall(`echo step-${n}`, `sh_${n}`);
+    return stream({ content: "Completed 20 tool steps cleanly" });
   });
 
-  await t.mutation(sendMessage, { userId, message: "Build a large component" });
+  await t.mutation(sendMessage, { userId, message: "Build a large multi-step app" });
   await finish();
 
-  expect(requests).toHaveLength(16);
-  // Every step including the final step keeps tool_choice "auto" for model compatibility & cache hits.
-  expect(requests.every((r) => r.tool_choice === "auto")).toBe(true);
-  expect(requests.at(-1).messages.at(-1)).toMatchObject({
-    role: "user",
-    content: expect.stringContaining("tool step limit"),
-  });
+  expect(requests).toHaveLength(21);
+  expect(requests.every((r) => r.tool_choice === "auto" && r.reasoning_effort === "max")).toBe(true);
   expect(boatCalls.some((c) => c.body?.command === largeScript)).toBe(true);
   const { page } = await t.query(getMessages, {
     userId,
@@ -1379,6 +1374,6 @@ test("supports large (>4000 char) bash commands and finishes cleanly at maxSteps
   expect(page.at(-1)).toMatchObject({
     role: "assistant",
     status: "success",
-    text: "Reached final summary cleanly",
+    text: "Completed 20 tool steps cleanly",
   });
 });
