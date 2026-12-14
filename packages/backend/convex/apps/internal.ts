@@ -48,7 +48,7 @@ export const create = internalMutation({
   },
   returns: v.id("apps"),
   handler: async (ctx, { target, ...app }) => {
-    // Another organization may have claimed the same app slug while the providers were working.
+    // Another account may have claimed the same app slug while the providers were working.
     const { slug } = await availableSlug(ctx, target);
     const { userId, name, github } = target;
     return ctx.db.insert("apps", { ...app, userId, name, slug, githubOwner: github.owner });

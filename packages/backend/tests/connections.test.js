@@ -20,6 +20,7 @@ const installations = [111, 123].map((id) => ({
   suspended_at: null,
   account: { type: "Organization", login: "org" + id },
 }));
+const personal = { ...installations[1], account: { type: "User", login: "alice", id: 42 } };
 const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const config = {
   CONVEX_SITE_URL: site,
@@ -104,10 +105,18 @@ test("GitHub signs an installation read and distinguishes removal from downtime"
   expect(await checkGithub({ ...connection, owner: "other" })).toBeNull();
   globalThis.fetch = async () => new Response(null, { status: 403, headers: { "Retry-After": "60" } });
   await expect(checkGithub(connection)).rejects.toThrow("rate limit");
+  globalThis.fetch = async () =>
+    Response.json({ message: "You have exceeded a secondary rate limit." }, { status: 403 });
+  await expect(checkGithub(connection)).rejects.toThrow("rate limit");
+  globalThis.fetch = async () =>
+    new Response(null, { status: 401, headers: { "X-RateLimit-Remaining": "0" } });
+  await expect(checkGithub(connection)).rejects.toThrow("denied");
   globalThis.fetch = async () => new Response(null, { status: 404 });
   expect(await checkGithub(connection)).toBeNull();
   globalThis.fetch = async () => new Response(null, { status: 503 });
   await expect(checkGithub(connection)).rejects.toThrow("Retry");
+  process.env.GITHUB_APP_PRIVATE_KEY = "invalid";
+  await expect(checkGithub(connection)).rejects.toThrow("private key");
 });
 
 test("Convex credentials are bound to the user and team and checked for revocation", async () => {
@@ -136,20 +145,31 @@ test("Convex credentials are bound to the user and team and checked for revocati
   expect(await checkConvex("user", connection)).toBeNull();
 });
 
-async function provision({ conflict, projectStatus = 200, tokenStatus = 201, beforeSave = () => {} } = {}) {
+async function provision({
+  connection,
+  conflict,
+  projectStatus = 200,
+  tokenStatus = 201,
+  beforeSave = () => {},
+} = {}) {
   const calls = [];
-  const github = { owner: "org123", installationId: "123", member: { login: "owner", id: 42 } };
+  const github = connection ?? { owner: "org123", installationId: "123", member: { login: "owner", id: 42 } };
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname;
     if (path === "/oauth/token") return Response.json({ access_token: "team:my-team|mock" });
     if (path === "/v1/token_details") return Response.json({ type: "teamToken", teamId: 7 });
-    if (path === "/app/installations/123") return Response.json(installations[1]);
-    if (path.endsWith("/access_tokens"))
+    if (path === "/app/installations/123") return Response.json(connection ? personal : installations[1]);
+    if (path.endsWith("/access_tokens")) {
+      expect(JSON.parse(init.body).permissions).toEqual(
+        connection ? { administration: "write" } : { administration: "write", members: "read" },
+      );
       return Response.json({ token: "installation" }, { status: tokenStatus });
-    if (path.endsWith("/memberships/owner"))
+    }
+    if (!connection && path.endsWith("/memberships/owner"))
       return Response.json({ role: "admin", state: "active", user: github.member });
     const body = JSON.parse(init.body);
-    if (path === "/orgs/org123/repos") {
+    if (path === (connection ? "/user/repos" : "/orgs/org123/repos")) {
+      expect(init.headers.authorization).toBe("token installation");
       calls.push(["github", body.name]);
       expect(body.private).toBe(true);
       if (conflict instanceof Error) throw conflict;
@@ -178,7 +198,7 @@ async function provision({ conflict, projectStatus = 200, tokenStatus = 201, bef
     }),
     insert: async (table, data) => {
       expect(table).toBe("apps");
-      expect(data).toMatchObject({ githubRepositoryId: 10, convexProjectId: 20, githubOwner: "org123" });
+      expect(data).toMatchObject({ githubRepositoryId: 10, convexProjectId: 20, githubOwner: github.owner });
       stored.push(data);
       calls.push(["save", data.slug]);
       return "app";
@@ -191,6 +211,10 @@ async function provision({ conflict, projectStatus = 200, tokenStatus = 201, bef
       return nextSlug._handler({ db }, args);
     },
     runMutation: async (fn, data) => {
+      if (getFunctionName(fn) === "connections/flows:start") {
+        expect(data.provider).toBe("github");
+        return null;
+      }
       expect(getFunctionName(fn)).toBe("apps/internal:create");
       beforeSave(stored, convex, github);
       return saveApp._handler({ db }, data);
@@ -262,4 +286,53 @@ test("an unapproved GitHub App permission stops provisioning and names the requi
   const { run, calls } = await provision({ tokenStatus: 422 });
   await expect(run()).rejects.toThrow(/owner of org123.*repository administration.*write.*members.*read/);
   expect(calls).toHaveLength(0);
+});
+
+test("personal installations use the signed-in user and create a private repo without organization access", async () => {
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/login/oauth/access_token") return Response.json({ access_token: "user", scope: "" });
+    if (path === "/user/installations") {
+      const response = Response.json({ installations: [installations[0], personal], total_count: 2 });
+      return Object.defineProperty(response, "url", { value: url });
+    }
+    expect(path).toBe("/user");
+    return Response.json({ login: "alice", id: 42 });
+  };
+  expect((await github(`code=personal&state=${state}`)).status).toBe(200);
+  const connection = save.mock.calls[0][1].connection.github;
+  expect(connection).toEqual({ owner: "alice", installationId: "123", member: { login: "alice", id: 42 } });
+  const { run, stored } = await provision({ connection });
+  expect(await run()).toBe("app");
+  expect(stored[0]).toMatchObject({ githubOwner: "alice", githubRepoName: "demo", convexProjectId: 20 });
+});
+
+test("a personal installation must belong to the authorizing user", async () => {
+  globalThis.fetch = async (url) => {
+    const path = new URL(url).pathname;
+    if (path === "/login/oauth/access_token") return Response.json({ access_token: "user", scope: "" });
+    if (path === "/user/installations") {
+      const response = Response.json({ installations: [personal], total_count: 1 });
+      return Object.defineProperty(response, "url", { value: url });
+    }
+    return Response.json({ login: "alice", id: 99 });
+  };
+  expect((await github(`code=mismatch&state=${state}&installation_id=123`)).status).toBe(403);
+  expect(save).not.toHaveBeenCalled();
+  globalThis.fetch = async () => Response.json(personal);
+  expect(
+    await checkGithub({ owner: "alice", installationId: "123", member: { login: "alice", id: 99 } }),
+  ).toBeNull();
+});
+
+test("an installation removed before token issuance returns a new connection link", async () => {
+  const { run, calls } = await provision({ tokenStatus: 404 });
+  await expect(run()).rejects.toThrow("github.com/apps");
+  expect(calls).toHaveLength(0);
+});
+
+test("an aborted repository request names the resource to check before a retry", async () => {
+  const { run, calls } = await provision({ conflict: new DOMException("Aborted", "AbortError") });
+  await expect(run()).rejects.toThrow("org123/demo");
+  expect(calls).toHaveLength(1);
 });
