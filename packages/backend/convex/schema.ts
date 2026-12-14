@@ -89,15 +89,12 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"]),
 
-  // A branch can have a preview before a pull request is opened.
   previews: defineTable({
     appId: v.id("apps"),
+    // Store the branch name as-is, including any slashes.
     previewSlug: v.string(),
-    prNumber: v.optional(v.number()),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
-  })
-    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
-    .index("by_appId_and_prNumber", ["appId", "prNumber"]),
+  }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
 
   deployments: defineTable({
     appId: v.id("apps"),
