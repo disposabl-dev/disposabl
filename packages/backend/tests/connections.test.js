@@ -121,12 +121,22 @@ test("Convex credentials are bound to the user and team and checked for revocati
   expect(await checkConvex("user", connection)).toBe(token);
   globalThis.fetch = async () => Response.json({ type: "teamToken", teamId: 99 });
   expect(await checkConvex("user", connection)).toBeNull();
-  await expect(checkConvex("other", connection)).rejects.toThrow();
+  const offline = mock(async () => {
+    throw new Error("Unexpected API request");
+  });
+  globalThis.fetch = offline;
+  expect(await checkConvex("other", connection)).toBeNull();
+  expect(await checkConvex("user", { ...connection, sealedAccessToken: "invalid!" })).toBeNull();
+  process.env.CONNECTIONS_ENCRYPTION_KEY = Buffer.alloc(32, 1).toString("base64");
+  expect(await checkConvex("user", connection)).toBeNull();
+  expect(offline).not.toHaveBeenCalled();
+  process.env.CONNECTIONS_ENCRYPTION_KEY = config.CONNECTIONS_ENCRYPTION_KEY;
+  await expect(checkConvex("user", connection)).rejects.toThrow("Retry");
   globalThis.fetch = async () => new Response(null, { status: 401 });
   expect(await checkConvex("user", connection)).toBeNull();
 });
 
-async function provision(conflict, projectStatus = 200, beforeSave = () => {}) {
+async function provision({ conflict, projectStatus = 200, tokenStatus = 201, beforeSave = () => {} } = {}) {
   const calls = [];
   const github = { owner: "org123", installationId: "123", member: { login: "owner", id: 42 } };
   globalThis.fetch = async (url, init) => {
@@ -134,7 +144,8 @@ async function provision(conflict, projectStatus = 200, beforeSave = () => {}) {
     if (path === "/oauth/token") return Response.json({ access_token: "team:my-team|mock" });
     if (path === "/v1/token_details") return Response.json({ type: "teamToken", teamId: 7 });
     if (path === "/app/installations/123") return Response.json(installations[1]);
-    if (path.endsWith("/access_tokens")) return Response.json({ token: "installation" });
+    if (path.endsWith("/access_tokens"))
+      return Response.json({ token: "installation" }, { status: tokenStatus });
     if (path.endsWith("/memberships/owner"))
       return Response.json({ role: "admin", state: "active", user: github.member });
     const body = JSON.parse(init.body);
@@ -189,11 +200,8 @@ async function provision(conflict, projectStatus = 200, beforeSave = () => {}) {
 }
 
 test("a GitHub collision advances the slug before provisioning Convex and saving the app", async () => {
-  const { run, calls } = await provision({
-    field: "name",
-    code: "custom",
-    message: "name already exists on this account",
-  });
+  const conflict = { field: "name", code: "custom", message: "name already exists on this account" };
+  const { run, calls } = await provision({ conflict });
   expect(await run()).toBe("app");
   expect(calls).toEqual([
     ["github", "demo"],
@@ -204,19 +212,19 @@ test("a GitHub collision advances the slug before provisioning Convex and saving
 });
 
 test("other GitHub validation errors stop before Convex", async () => {
-  const { run, calls } = await provision({ field: "name", code: "invalid" });
+  const { run, calls } = await provision({ conflict: { field: "name", code: "invalid" } });
   await expect(run()).rejects.toThrow("GitHub");
   expect(calls).toEqual([["github", "demo"]]);
 });
 
 test("an ambiguous GitHub write is never retried automatically", async () => {
-  const { run, calls } = await provision(new Error("Timeout"));
+  const { run, calls } = await provision({ conflict: new Error("Timeout") });
   await expect(run()).rejects.toThrow("org123/demo");
   expect(calls).toEqual([["github", "demo"]]);
 });
 
 test("a Convex failure leaves no incomplete app", async () => {
-  const { run, calls } = await provision(null, 503);
+  const { run, calls } = await provision({ projectStatus: 503 });
   await expect(run()).rejects.toThrow("org123/demo");
   expect(calls).toEqual([
     ["github", "demo"],
@@ -225,23 +233,33 @@ test("a Convex failure leaves no incomplete app", async () => {
 });
 
 test("a racing app gets a new local slug without renaming the repository", async () => {
-  const { run, stored } = await provision(null, 200, (apps) => apps.push({ slug: "demo" }));
+  const { run, stored } = await provision({ beforeSave: (apps) => apps.push({ slug: "demo" }) });
   await run();
   expect(stored[1]).toMatchObject({ slug: "demo-2", githubRepoName: "demo" });
 });
 
 test("a changed team blocks the final insert", async () => {
-  const { run, stored } = await provision(null, 200, (_, convex) => {
-    convex.teamId = 8;
+  const { run, stored } = await provision({
+    beforeSave: (_, convex) => {
+      convex.teamId = 8;
+    },
   });
-  await expect(run()).rejects.toThrow("Connections changed");
+  await expect(run()).rejects.toThrow(/Connections changed.*org123\/demo.*Convex project demo .*ID 20/);
   expect(stored).toHaveLength(0);
 });
 
 test("a different owner on the same installation blocks the final insert", async () => {
-  const { run, stored } = await provision(null, 200, (_, __, github) => {
-    github.member.id++;
+  const { run, stored } = await provision({
+    beforeSave: (_, __, github) => {
+      github.member.id++;
+    },
   });
-  await expect(run()).rejects.toThrow("Connections changed");
+  await expect(run()).rejects.toThrow(/Connections changed.*org123\/demo.*Convex project demo .*ID 20/);
   expect(stored).toHaveLength(0);
+});
+
+test("an unapproved GitHub App permission stops provisioning and names the required access", async () => {
+  const { run, calls } = await provision({ tokenStatus: 422 });
+  await expect(run()).rejects.toThrow(/owner of org123.*repository administration.*write.*members.*read/);
+  expect(calls).toHaveLength(0);
 });

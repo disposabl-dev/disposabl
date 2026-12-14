@@ -13,7 +13,7 @@ async function availableSlug(
   if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
   const saved = await getConnections(ctx, { userId });
   if (githubIdentity(saved?.github) !== githubIdentity(github) || saved?.convex?.teamId !== teamId) {
-    throw new ConvexError("Connections changed during app creation. Check both accounts before retrying.");
+    throw new ConvexError("Connections changed during app creation.");
   }
 
   const base =

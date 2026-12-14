@@ -42,9 +42,15 @@ async function cipher(userId: Id<"users">, teamId: number, iv: Uint8Array<ArrayB
 }
 
 export async function checkConvex(userId: Id<"users">, { teamId, sealedAccessToken }: Team) {
-  const bytes = base64url.decode(sealedAccessToken);
+  let bytes;
+  try {
+    bytes = base64url.decode(sealedAccessToken);
+  } catch {
+    return null;
+  }
   const { key, params } = await cipher(userId, teamId, bytes.slice(0, 12));
-  const raw = await crypto.subtle.decrypt(params, key, bytes.slice(12));
+  const raw = await crypto.subtle.decrypt(params, key, bytes.slice(12)).catch(() => null);
+  if (!raw) return null;
   const token = new TextDecoder().decode(raw);
   return (await teamIdFor(token)) === teamId ? token : null;
 }

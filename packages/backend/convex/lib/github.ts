@@ -119,7 +119,14 @@ export async function repositoryCreator(app: Octokit, { owner: org, installation
       installation_id: Number(installationId),
       permissions: { administration: "write", members: "read" },
     })
-    .catch(githubError);
+    .catch((error) => {
+      if (error instanceof RequestError && error.status === 422) {
+        throw new ConvexError(
+          `Ask an owner of ${org} to approve the GitHub App’s updated permissions for repository administration (write) and organization members (read).`,
+        );
+      }
+      return githubError(error);
+    });
   if (!data.token) throw new ConvexError("GitHub did not grant repository access.");
   const client = new GitHub({ auth: data.token });
   const owner = await organizationOwner(client, org, member.login).catch(missingAccess);
