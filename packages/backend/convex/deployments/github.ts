@@ -54,18 +54,22 @@ function timestamp(value?: string | null) {
   return typeof time === "number" && Number.isFinite(time) ? time : undefined;
 }
 
-function previewTarget(branch: string, number: number) {
+function previewTarget(branch: string, number?: number) {
   const slug =
     branch
       .match(/[a-zA-Z0-9]+/g)
       ?.join("-")
       .toLowerCase() ?? "preview";
-  return { branchId: `refs/pull/${number}/merge`, previewSlug: `${slug}-${number}` };
+  return number === undefined
+    ? { branchId: `refs/heads/${branch}`, previewSlug: slug }
+    : { branchId: `refs/pull/${number}/merge`, previewSlug: `${slug}-${number}` };
 }
 
 function runTarget(run: Run, repositoryId: number) {
   if (run.head_repository.id !== repositoryId) return;
-  if (run.event === "push" && run.head_branch === "main") return {};
+  if (run.event === "push") {
+    return run.head_branch === "main" ? {} : { preview: previewTarget(run.head_branch) };
+  }
   if (run.event !== "pull_request") return;
   const prs = run.pull_requests?.filter(
     (pr) => pr.head.repo.id === repositoryId && pr.head.ref === run.head_branch,
@@ -82,7 +86,15 @@ function targets({ name, head_branch }: Job) {
       platforms: ["web"],
       preview: previewTarget(head_branch, Number(pr[1])),
     } as const;
-  if (head_branch !== "main") return;
+  if (head_branch !== "main") {
+    if (name === "web")
+      return {
+        type: "native",
+        platforms: ["web"],
+        preview: previewTarget(head_branch),
+      } as const;
+    return;
+  }
   if (name === "web") return { type: "native", platforms: ["web"] } as const;
   for (const platform of ["ios", "android", "macos"] as const) {
     if (name === `native-${platform}` || name === `native (${platform})`) {

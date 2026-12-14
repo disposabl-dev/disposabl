@@ -101,8 +101,8 @@ export async function verifyInstallation(code: string, id?: string): Promise<Con
 }
 
 const repoPermissions = {
-  User: { administration: "write" },
-  Organization: { administration: "write", members: "read" },
+  User: { administration: "write", secrets: "write" },
+  Organization: { administration: "write", members: "read", secrets: "write" },
 } as const;
 
 export async function checkGithub({ installationId, owner, member }: Connection) {
@@ -123,8 +123,8 @@ export async function checkGithub({ installationId, owner, member }: Connection)
 
   const permissions = repoPermissions[account.type];
   const approval = personal
-    ? "Approve repository administration (write) in the GitHub App."
-    : `Ask an owner of ${owner} to approve repository administration (write) and organization members (read).`;
+    ? "Approve repository administration (write) and secrets (write) in the GitHub App."
+    : `Ask an owner of ${owner} to approve repository administration (write), secrets (write) and organization members (read).`;
   const access = await apps.createInstallationAccessToken({ installation_id, permissions }).catch((error) => {
     ensure(!(error instanceof RequestError) || error.status !== 422, approval);
     return missingAccess(error);
@@ -132,12 +132,17 @@ export async function checkGithub({ installationId, owner, member }: Connection)
   if (!access) return null;
   ensure(access.data?.token, "GitHub did not grant repository access.");
   const client = new GitHub({ auth: access.data.token });
-  const create = (slug: string) => createRepo(client, owner, personal, slug);
-  if (personal) return create;
+  const actions = {
+    createRepo: (slug: string) => createRepo(client, owner, personal, slug),
+    getRepoPublicKey: (repo: string) => getRepoPublicKey(client, owner, repo),
+    putRepoSecret: (repo: string, name: string, encryptedValue: string, keyId: string) =>
+      putRepoSecret(client, owner, repo, name, encryptedValue, keyId),
+  };
+  if (personal) return actions;
   const admin = await client.rest.orgs
     .getMembershipForUser({ org: owner, username: member.login })
     .catch(missingAccess);
-  return membership.safeParse(admin?.data).data?.user.id === member.id ? create : null;
+  return membership.safeParse(admin?.data).data?.user.id === member.id ? actions : null;
 }
 
 const nameConflict = z.union([
@@ -162,4 +167,40 @@ async function createRepo(client: Octokit, owner: string, personal: boolean, nam
   const id = positiveId.safeParse(repo.id).data;
   ensure(id && repo.owner?.login === owner, warning, 502);
   return id;
+}
+
+const publicKeySchema = z.object({
+  key_id: z.string().check(z.minLength(1)),
+  key: z.string().check(z.minLength(1)),
+});
+
+async function getRepoPublicKey(client: Octokit, owner: string, repo: string) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      const { data } = await client.rest.actions.getRepoPublicKey({ owner, repo });
+      const parsed = publicKeySchema.safeParse(data).data;
+      ensure(parsed, "GitHub did not return a repository Actions public key.", 502);
+      return parsed;
+    } catch (error) {
+      if (attempt < 2 && error instanceof RequestError && error.status === 404) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * (attempt + 1)));
+        continue;
+      }
+      return githubError(error, "Could not fetch GitHub Actions public key.");
+    }
+  }
+  throw new ConvexError("Could not fetch GitHub Actions public key.");
+}
+
+async function putRepoSecret(
+  client: Octokit,
+  owner: string,
+  repo: string,
+  secret_name: string,
+  encrypted_value: string,
+  key_id: string,
+) {
+  await client.rest.actions
+    .createOrUpdateRepoSecret({ owner, repo, secret_name, encrypted_value, key_id })
+    .catch((error) => githubError(error, `Could not save GitHub Actions secret ${secret_name}.`));
 }

@@ -77,11 +77,54 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
   return { teamId, teamSlug, sealedAccessToken };
 }
 
+const deploymentNamePattern = /^[a-z0-9-]+$/;
+
 async function createConvexProject(token: string, teamId: number, projectName: string) {
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const response = await convexJson(`/v1/teams/${teamId}/create_project`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    headers,
     body: JSON.stringify({ projectName, deploymentType: "prod" }),
   });
-  return positiveId.parse(response?.id);
+  const projectId = positiveId.parse(response?.id ?? response?.projectId);
+  let deploymentName =
+    typeof response?.deploymentName === "string" && deploymentNamePattern.test(response.deploymentName)
+      ? response.deploymentName
+      : undefined;
+  if (!deploymentName) {
+    const deployment = await convexJson(`/v1/projects/${projectId}/deployment?defaultProd=true`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    ensure(
+      typeof deployment?.name === "string" && deploymentNamePattern.test(deployment.name),
+      "Convex did not return a production deployment name.",
+      502,
+    );
+    deploymentName = deployment.name;
+  }
+
+  const [prod, preview] = await Promise.all([
+    convexJson(`/v1/deployments/${deploymentName}/create_deploy_key`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "github-actions-production" }),
+    }),
+    convexJson(`/v1/projects/${projectId}/create_preview_deploy_key`, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ name: "github-actions-preview" }),
+    }),
+  ]);
+  const deployKey = prod?.deployKey;
+  ensure(
+    typeof deployKey === "string" && deployKey.startsWith(`prod:${deploymentName}|`),
+    "Convex did not issue a production deploy key.",
+    502,
+  );
+  const previewDeployKey =
+    typeof preview?.previewDeployKey === "string" &&
+    /^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(preview.previewDeployKey)
+      ? preview.previewDeployKey
+      : undefined;
+  return { projectId, deployKey, previewDeployKey };
 }

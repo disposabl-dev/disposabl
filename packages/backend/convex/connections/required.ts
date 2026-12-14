@@ -29,11 +29,11 @@ export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
 
   const github = saved?.github ?? (await connect("github"));
   const convex = saved?.convex ?? (await connect("convex"));
-  const [createGithubRepo, createConvexProject] = await Promise.all([
+  const [githubActions, createConvexProject] = await Promise.all([
     checkGithub(github),
     checkConvex(userId, convex),
   ]);
-  if (!createGithubRepo) return connect("github");
+  if (!githubActions) return connect("github");
   if (!createConvexProject) return connect("convex");
-  return { github, teamId: convex.teamId, createGithubRepo, createConvexProject };
+  return { github, teamId: convex.teamId, ...githubActions, createConvexProject };
 }

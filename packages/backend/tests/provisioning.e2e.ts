@@ -11,6 +11,7 @@ import * as appInternal from "../convex/apps/internal";
 import * as connections from "../convex/connections/internal";
 import * as flows from "../convex/connections/flows";
 import * as deployments from "../convex/deployments/internal";
+import * as secretsNode from "../convex/lib/secretsNode";
 import * as previews from "../convex/previews/index";
 import * as previewInternal from "../convex/previews/internal";
 import http from "../convex/http";
@@ -23,6 +24,7 @@ const { api, createTest } = defineTestApp({ schema }).defineModules({
   "connections/internal": connections,
   "connections/flows": flows,
   "deployments/internal": deployments,
+  "lib/secretsNode": secretsNode,
   "previews/index": previews,
   "previews/internal": previewInternal,
   http: { default: http },
@@ -145,6 +147,16 @@ for (const org of [false, true]) {
       expect(repo.private).toBe(true);
       expect(result?.app.githubRepositoryId).toBe(Number(repo.id));
       expect(await services.providers.projects()).toEqual([{ id: 1000, name: "offline-demo" }]);
+      const repoSecrets = await services.providers.secrets(
+        `${org ? "qa-studio" : "qa-owner"}/offline-demo`,
+      );
+      expect(repoSecrets.CONVEX_DEPLOY_KEY).toBe("prod:qa-1000|offline-prod-key");
+      expect(repoSecrets.CONVEX_DEPLOY_KEY_PREVIEW).toBe(
+        "preview:disposabl-qa:offline-demo|offline-preview-key",
+      );
+      expect(repoSecrets.OTA_SIGNING_KEY_PEM).toContain("BEGIN PRIVATE KEY");
+      expect(repoSecrets.ANDROID_KEYSTORE_BASE64.length).toBeGreaterThan(100);
+      expect(repoSecrets.ANDROID_KEYSTORE_PASSWORD.length).toBeGreaterThan(16);
     },
   );
 }

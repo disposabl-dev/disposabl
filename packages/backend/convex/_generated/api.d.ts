@@ -26,6 +26,7 @@ import type * as lib_convex from "../lib/convex.js";
 import type * as lib_errors from "../lib/errors.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_oauth from "../lib/oauth.js";
+import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as previews_index from "../previews/index.js";
 import type * as previews_internal from "../previews/internal.js";
@@ -56,6 +57,7 @@ declare const fullApi: ApiFromModules<{
   "lib/errors": typeof lib_errors;
   "lib/github": typeof lib_github;
   "lib/oauth": typeof lib_oauth;
+  "lib/secretsNode": typeof lib_secretsNode;
   platformKeys: typeof platformKeys;
   "previews/index": typeof previews_index;
   "previews/internal": typeof previews_internal;

@@ -3,6 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { createServer } from "@emulators/core";
 import { createAppKeyResolver, getGitHubStore, githubPlugin, seedFromConfig } from "@emulators/github";
 import { defineService } from "e2e";
+import sodium from "libsodium-wrappers";
 
 const login = "qa-owner";
 const org = "qa-studio";
@@ -15,8 +16,9 @@ const teamId = 42;
 
 // Emulate 0.15 verifies GitHub App JWTs, issues installation tokens, and owns
 // the Git/PR state. Supply the two missing user-scoped installation routes.
-function github(privateKey: string) {
+function github(privateKey: string, actionsKey: { publicKey: Uint8Array; privateKey: Uint8Array }) {
   const baseUrl = "https://api.github.com";
+  const secrets = new Map<string, Record<string, string>>();
   const server = createServer(githubPlugin, {
     baseUrl,
     appKeyResolver: (id) => createAppKeyResolver(server.store)(id),
@@ -39,7 +41,7 @@ function github(privateKey: string) {
         slug: "disposabl-dev",
         app_id: appId,
         private_key: privateKey,
-        permissions: { administration: "write", members: "read" },
+        permissions: { administration: "write", members: "read", secrets: "write" },
         installations: [
           { installation_id: 101, account: org },
           { installation_id: 102, account: login },
@@ -66,8 +68,39 @@ function github(privateKey: string) {
     return app.request("/orgs/" + org + "/memberships/" + login, { headers: c.req.header() });
   });
 
-  return async (request: Request) => {
+  const handle = async (request: Request) => {
     const path = new URL(request.url).pathname;
+    const publicKeyMatch = /^\/repos\/([^/]+)\/([^/]+)\/actions\/secrets\/public-key$/.exec(path);
+    if (request.method === "GET" && publicKeyMatch) {
+      const token = request.headers.get("authorization")?.split(" ")[1];
+      const grant = token && tokenMap.get(token)?.installation;
+      assert(grant && grant.permissions.secrets === "write");
+      return Response.json({
+        key_id: "offline-key-1",
+        key: sodium.to_base64(actionsKey.publicKey, sodium.base64_variants.ORIGINAL),
+      });
+    }
+    const secretMatch = /^\/repos\/([^/]+)\/([^/]+)\/actions\/secrets\/([^/]+)$/.exec(path);
+    if (request.method === "PUT" && secretMatch) {
+      const token = request.headers.get("authorization")?.split(" ")[1];
+      const grant = token && tokenMap.get(token)?.installation;
+      assert(grant && grant.permissions.secrets === "write");
+      const [, repoOwner, repoName, secretName] = secretMatch;
+      const body = await request.json();
+      assert.equal(body.key_id, "offline-key-1");
+      const decrypted = Buffer.from(
+        sodium.crypto_box_seal_open(
+          sodium.from_base64(body.encrypted_value, sodium.base64_variants.ORIGINAL),
+          actionsKey.publicKey,
+          actionsKey.privateKey,
+        ),
+      ).toString("utf8");
+      const key = `${repoOwner}/${repoName}`;
+      const existing = secrets.get(key) ?? {};
+      existing[secretName] = decrypted;
+      secrets.set(key, existing);
+      return new Response(null, { status: 201 });
+    }
     if (request.method === "POST" && (path === "/user/repos" || path === "/orgs/" + org + "/repos")) {
       const token = request.headers.get("authorization")?.split(" ")[1];
       const grant = token && tokenMap.get(token)?.installation;
@@ -100,6 +133,7 @@ function github(privateKey: string) {
     }
     return response;
   };
+  return { handle, secrets };
 }
 
 function convex() {
@@ -132,6 +166,16 @@ function convex() {
     assert.equal(request.headers.get("authorization"), "Bearer " + teamToken);
     if (request.method === "GET" && pathname === "/v1/token_details") {
       return Response.json({ id: 1, type: "teamToken", teamId, name: "QA", createTime: 1 });
+    }
+    const deployKeyMatch = /^\/v1\/deployments\/(qa-\d+)\/create_deploy_key$/.exec(pathname);
+    if (request.method === "POST" && deployKeyMatch) {
+      return Response.json({ deployKey: `prod:${deployKeyMatch[1]}|offline-prod-key` });
+    }
+    const previewKeyMatch = /^\/v1\/projects\/(\d+)\/create_preview_deploy_key$/.exec(pathname);
+    if (request.method === "POST" && previewKeyMatch) {
+      const proj = projects.find((p) => p.id === Number(previewKeyMatch[1]));
+      assert(proj);
+      return Response.json({ previewDeployKey: `preview:disposabl-qa:${proj.name}|offline-preview-key` });
     }
     assert.equal(request.method, "POST");
     assert.equal(pathname, "/v1/teams/" + teamId + "/create_project");
@@ -167,12 +211,14 @@ function convex() {
 // forwards an unrecognized request to the network.
 export const providers = defineService({
   async *start() {
+    await sodium.ready;
     const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+    const actionsKey = sodium.crypto_box_keypair();
     let git: ReturnType<typeof github>;
     let team: ReturnType<typeof convex>;
     yield {
       reset() {
-        git = github(privateKey.export({ format: "pem", type: "pkcs8" }).toString());
+        git = github(privateKey.export({ format: "pem", type: "pkcs8" }).toString(), actionsKey);
         team = convex();
         return {
           CONVEX_SITE_URL: site,
@@ -186,6 +232,7 @@ export const providers = defineService({
         };
       },
       projects: () => team.projects,
+      secrets: (repo: string) => git.secrets.get(repo) ?? {},
       failNextProject: () => team.failNextProject(),
       async dispatch(url: string, method: string, headers: Record<string, string>, body?: string) {
         const request = new Request(url, { method, headers, body });
@@ -197,7 +244,7 @@ export const providers = defineService({
             pathname.startsWith("/login/oauth/") ? "https://github.com" : "https://api.github.com",
           );
         }
-        const response = await (isGithub ? git(request) : team.handle(request));
+        const response = await (isGithub ? git.handle(request) : team.handle(request));
         return {
           status: response.status,
           headers: Object.fromEntries(response.headers),
