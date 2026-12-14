@@ -93,6 +93,19 @@ new link is issued. Only open links you requested yourself. The callback
 verifies the GitHub installation and organization owner, saves
 `connections.github` and returns plain text. It never stores the GitHub token.
 
+### Convex team connections
+
+Register `$CONVEX_SITE_URL/webhooks/connections/convex` as a redirect URI for
+the [Convex OAuth application](https://docs.convex.dev/platform-apis/oauth-applications).
+Set `CONVEX_OAUTH_CLIENT_ID`, `CONVEX_OAUTH_CLIENT_SECRET` and
+`CONNECTIONS_ENCRYPTION_KEY` on the deployment. The encryption key must be
+32 random bytes encoded as base64. Keep the same key to read saved tokens.
+
+Once GitHub is connected, `apps.create` provides a private, single-use link
+to select a Convex team. The callback verifies team access and saves the
+team ID, team slug and encrypted token in `connections.convex`. After the
+confirmation, close the window and retry `apps.create`.
+
 ### Desktop sign-in
 
 Choose **Continue in browser** or copy the sign-in link to a trusted browser

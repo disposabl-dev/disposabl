@@ -1,7 +1,7 @@
 import { internalQuery } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v, type ObjectType } from "convex/values";
 import { internalMutation, type QueryCtx } from "../_generated/server";
-import schema, { github, provider } from "../schema";
+import schema, { convex, github, provider } from "../schema";
 import { consume } from "./flows";
 
 const args = { userId: v.id("users") };
@@ -20,15 +20,18 @@ export const get = internalQuery({
   handler: getConnections,
 });
 
-export const saveGithub = internalMutation({
-  args: { flowId: v.id("connectionFlows"), github },
+export const save = internalMutation({
+  args: {
+    flowId: v.id("connectionFlows"),
+    connection: v.union(v.object({ github }), v.object({ convex })),
+  },
   returns: v.null(),
-  handler: async (ctx, { flowId, github }) => {
-    const userId = await consume(ctx, flowId, "github");
+  handler: async (ctx, { flowId, connection }) => {
+    const userId = await consume(ctx, flowId, "github" in connection ? "github" : "convex");
     if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
     const existing = await getConnections(ctx, { userId });
-    if (existing) await ctx.db.patch("connections", existing._id, { github });
-    else await ctx.db.insert("connections", { userId, github });
+    if (existing) await ctx.db.patch("connections", existing._id, connection);
+    else await ctx.db.insert("connections", { userId, ...connection });
   },
 });
 

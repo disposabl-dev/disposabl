@@ -47,13 +47,14 @@ function validate(flow: Doc<"connectionFlows"> | null, expected: Infer<typeof pr
 
 export const find = internalQuery({
   args: { stateHash: v.string(), provider, now: v.number() },
-  returns: v.id("connectionFlows"),
+  returns: v.object({ flowId: v.id("connectionFlows"), userId: v.id("users") }),
   handler: async (ctx, { stateHash, provider, now }) => {
     const flow = await ctx.db
       .query("connectionFlows")
       .withIndex("by_stateHash", (q) => q.eq("stateHash", stateHash))
       .unique();
-    return validate(flow, provider, now)._id;
+    const { _id: flowId, userId } = validate(flow, provider, now);
+    return { flowId, userId };
   },
 });
 

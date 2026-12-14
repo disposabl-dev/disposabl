@@ -37,7 +37,7 @@ export const github = v.object({
 });
 export const convex = v.object({
   teamId: v.number(),
-  teamName: v.string(),
+  teamSlug: v.string(),
   sealedAccessToken: v.string(),
 });
 export const apple = v.object({
