@@ -29,11 +29,23 @@ export const MODEL_ID = "meta/muse-ember-1.1:free";
 export const MODEL_CONTEXT_WINDOW = 1_048_576;
 export const AUTO_COMPACT_RATIO = 0.85;
 export const DEFAULT_COMPACT_TOKEN_LIMIT = Math.floor(MODEL_CONTEXT_WINDOW * AUTO_COMPACT_RATIO);
+export const DEFAULT_IDLE_COMPACT_TOKENS = 100_000;
+export const DEFAULT_IDLE_COMPACT_DELAY_MS = 4 * 60 * 1000;
 export const stopped = "Stopped by user";
 
 export function resolveCompactTokenLimit(override?: number) {
   if (override !== undefined && Number.isFinite(override) && override > 0) return Math.floor(override);
   return DEFAULT_COMPACT_TOKEN_LIMIT;
+}
+
+export function resolveIdleCompactTokenLimit(override?: number) {
+  if (override !== undefined && Number.isFinite(override) && override > 0) return Math.floor(override);
+  return DEFAULT_IDLE_COMPACT_TOKENS;
+}
+
+export function resolveIdleCompactDelayMs(override?: number) {
+  if (override !== undefined && Number.isFinite(override) && override >= 0) return Math.floor(override);
+  return DEFAULT_IDLE_COMPACT_DELAY_MS;
 }
 
 export function checkBudget(size: number, total: number) {
@@ -78,10 +90,16 @@ export const sendMessage = platformMutation({
     }
     const row = await getOrCreateUserThread(ctx, userId);
     const { threadId } = row;
+    if (row.idleCompactJobId !== undefined) {
+      await ctx.scheduler.cancel(row.idleCompactJobId).catch(() => {});
+    }
     const content = message?.trim() ? [{ type: "text" as const, text: message }, ...parts] : parts;
     const msg = { role: "user" as const, content };
     const saved = await convexAgent.saveMessage(ctx, agent, { threadId, userId, message: msg });
     if (row.activeWorkflowId !== undefined) {
+      if (row.idleCompactJobId !== undefined) {
+        await ctx.db.patch("agentThreads", row._id, { idleCompactJobId: undefined });
+      }
       return { userMessageId: saved.messageId, steered: true };
     }
     const turn = { threadId, userId, promptMessageId: saved.messageId, order: saved.message.order };
@@ -94,6 +112,7 @@ export const sendMessage = platformMutation({
     await ctx.db.patch("agentThreads", row._id, {
       activeWorkflowId: workflowId,
       activeOrder: saved.message.order,
+      idleCompactJobId: undefined,
     });
     return { userMessageId: saved.messageId, steered: false };
   },
@@ -173,6 +192,8 @@ export const getUsage = platformQuery({
     model: v.string(),
     contextWindow: v.number(),
     compactTokenLimit: v.number(),
+    idleCompactTokenLimit: v.number(),
+    idleCompactScheduled: v.boolean(),
     lastInputTokens: v.optional(v.number()),
     lastCachedInputTokens: v.optional(v.number()),
     lastOutputTokens: v.optional(v.number()),
@@ -196,6 +217,8 @@ export const getUsage = platformQuery({
       model: MODEL_ID,
       contextWindow: MODEL_CONTEXT_WINDOW,
       compactTokenLimit: resolveCompactTokenLimit(row?.compactTokenLimit),
+      idleCompactTokenLimit: resolveIdleCompactTokenLimit(row?.idleCompactTokenLimit),
+      idleCompactScheduled: row?.idleCompactJobId !== undefined,
       lastInputTokens: row?.lastInputTokens,
       lastCachedInputTokens: row?.lastCachedInputTokens,
       lastOutputTokens: row?.lastOutputTokens,
@@ -264,22 +287,46 @@ export const saveCompaction = internalMutation({
     threadId: v.string(),
     summary: v.string(),
     compactedThroughOrder: v.number(),
+    upToOrder: v.number(),
+    fromIdle: v.optional(v.boolean()),
   },
-  returns: v.null(),
-  handler: async (ctx, { threadId, summary, compactedThroughOrder }) => {
+  returns: v.boolean(),
+  handler: async (ctx, { threadId, summary, compactedThroughOrder, upToOrder, fromIdle }) => {
     const row = await ctx.db
       .query("agentThreads")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
-    if (!row) return null;
+    if (!row) return false;
+    if (fromIdle && row.activeWorkflowId !== undefined) return false;
     if (row.compactedThroughOrder !== undefined && compactedThroughOrder <= row.compactedThroughOrder) {
-      return null;
+      if (fromIdle && row.idleCompactJobId !== undefined) {
+        await ctx.db.patch("agentThreads", row._id, { idleCompactJobId: undefined });
+      }
+      return false;
     }
     await ctx.db.patch("agentThreads", row._id, {
       summary,
       compactedThroughOrder,
+      compactedAtOrder: upToOrder,
       compactionCount: (row.compactionCount ?? 0) + 1,
+      ...(fromIdle && { idleCompactJobId: undefined }),
     });
+    return true;
+  },
+});
+
+export const clearIdleCompaction = internalMutation({
+  args: { threadId: v.string(), expectedOrder: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, expectedOrder }) => {
+    const row = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .unique();
+    if (!row || row.idleCompactJobId === undefined) return null;
+    if (row.activeWorkflowId === undefined && (row.compactedAtOrder ?? -1) <= expectedOrder) {
+      await ctx.db.patch("agentThreads", row._id, { idleCompactJobId: undefined });
+    }
     return null;
   },
 });
@@ -301,11 +348,20 @@ export const advanceActiveOrder = internalMutation({
 });
 
 export const setCompactTokenLimit = internalMutation({
-  args: { userId: v.id("users"), compactTokenLimit: v.optional(v.number()) },
+  args: {
+    userId: v.id("users"),
+    compactTokenLimit: v.optional(v.number()),
+    idleCompactTokenLimit: v.optional(v.number()),
+    idleCompactDelayMs: v.optional(v.number()),
+  },
   returns: v.null(),
-  handler: async (ctx, { userId, compactTokenLimit }) => {
+  handler: async (ctx, { userId, compactTokenLimit, idleCompactTokenLimit, idleCompactDelayMs }) => {
     const row = await getOrCreateUserThread(ctx, userId);
-    await ctx.db.patch("agentThreads", row._id, { compactTokenLimit });
+    await ctx.db.patch("agentThreads", row._id, {
+      compactTokenLimit,
+      idleCompactTokenLimit,
+      idleCompactDelayMs,
+    });
     return null;
   },
 });

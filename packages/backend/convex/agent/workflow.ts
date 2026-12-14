@@ -16,7 +16,14 @@ import { z } from "zod";
 import { components, internal } from "../_generated/api";
 import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
-import { checkBudget, MODEL_ID, resolveCompactTokenLimit, stopped } from "./internal";
+import {
+  checkBudget,
+  MODEL_ID,
+  resolveCompactTokenLimit,
+  resolveIdleCompactDelayMs,
+  resolveIdleCompactTokenLimit,
+  stopped,
+} from "./internal";
 
 const { agent: agentComp, boat: boatComp, files, workflow } = components;
 const boat = new Boat(boatComp);
@@ -236,19 +243,21 @@ async function compactEpoch(
     warmPrefix: ModelMessage[];
     newStepMessages: ModelMessage[];
     turnFinished: boolean;
+    fromIdle?: boolean;
   },
 ) {
   const docs = await loadEpochDocs(ctx, args.threadId, args.compactedThroughOrder, args.upToMessageId);
-  if (docs.length === 0) return;
+  if (docs.length === 0) return false;
 
+  const upToOrder = docs.at(-1)!.order;
   const epochMessages = docsToModelMessages(docs);
   let { older } = splitMessages({
     messages: epochMessages,
-    keepRecentExchanges,
-    keepCurrentTurn: true,
+    keepRecentExchanges: args.fromIdle ? 2 : keepRecentExchanges,
+    keepCurrentTurn: !args.fromIdle,
   });
 
-  // If fewer than `keepRecentExchanges` exchanges already crossed 85%, keep at most 1 recent turn.
+  // If fewer than `keepRecentExchanges` exchanges already crossed the threshold, keep at most 1 recent turn.
   if (older.length === 0 && args.turnFinished) {
     ({ older } = splitMessages({
       messages: epochMessages,
@@ -275,12 +284,12 @@ async function compactEpoch(
     }
   }
   if (cutoffOrder === undefined && args.turnFinished) {
-    // A single completed turn exceeded 85%: compact the entire completed turn so the next turn fits.
-    cutoffOrder = docs.at(-1)?.order;
+    // A single completed turn exceeded the threshold: compact the entire completed turn so the next turn fits.
+    cutoffOrder = upToOrder;
   }
 
-  if (cutoffOrder === undefined) return;
-  if (args.compactedThroughOrder !== undefined && cutoffOrder <= args.compactedThroughOrder) return;
+  if (cutoffOrder === undefined) return false;
+  if (args.compactedThroughOrder !== undefined && cutoffOrder <= args.compactedThroughOrder) return false;
 
   // Reuse the exact warm cached prefix + this step's output so compaction itself hits the prompt cache.
   const compactMessages: ModelMessage[] = [
@@ -315,14 +324,62 @@ async function compactEpoch(
   }
 
   const summary = compactResult.text.trim();
-  if (!summary) return;
+  if (!summary) return false;
 
-  await ctx.runMutation(internal.agent.internal.saveCompaction, {
+  return ctx.runMutation(internal.agent.internal.saveCompaction, {
     threadId: args.threadId,
     summary,
     compactedThroughOrder: cutoffOrder,
+    upToOrder,
+    fromIdle: args.fromIdle,
   });
 }
+
+export const idleCompact = internalAction({
+  args: { threadId: v.string(), userId: v.id("users"), expectedOrder: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, userId, expectedOrder }) => {
+    const state = await ctx.runQuery(internal.agent.internal.getThreadState, { threadId });
+    if (!state || state.activeWorkflowId !== undefined || state.idleCompactJobId === undefined) return null;
+    if (state.compactedAtOrder !== undefined && state.compactedAtOrder >= expectedOrder) {
+      await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { threadId, expectedOrder });
+      return null;
+    }
+
+    let saved = false;
+    try {
+      const latest = await latestInThread(ctx, threadId);
+      if (!latest || latest.order !== expectedOrder) return null;
+      const docs = await loadEpochDocs(ctx, threadId, state.compactedThroughOrder, latest._id);
+      if (docs.length === 0) return null;
+      const epochMessages = docsToModelMessages(docs);
+      const messages: ModelMessage[] = state.summary
+        ? [createSummaryMessage(`${COMPACT_PREFIX}${state.summary}`), ...epochMessages]
+        : epochMessages;
+      const warmPrefix = await withFileUrls(ctx, userId, messages, false);
+      saved = await compactEpoch(ctx, {
+        userId,
+        threadId,
+        compactedThroughOrder: state.compactedThroughOrder,
+        upToMessageId: latest._id,
+        warmPrefix,
+        newStepMessages: [],
+        turnFinished: true,
+        fromIdle: true,
+      });
+    } catch (e) {
+      const detail = APICallError.isInstance(e)
+        ? { statusCode: e.statusCode, message: e.message, responseBody: e.responseBody }
+        : e;
+      console.warn("Idle compaction failed", threadId, detail);
+    } finally {
+      if (!saved) {
+        await ctx.runMutation(internal.agent.internal.clearIdleCompaction, { threadId, expectedOrder });
+      }
+    }
+    return null;
+  },
+});
 
 export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.null() }).handler(
   async (step, args) => {
@@ -569,9 +626,25 @@ export const finished = internalMutation({
         });
         return null;
       }
+      if (row.idleCompactJobId !== undefined) {
+        await ctx.scheduler.cancel(row.idleCompactJobId).catch(() => {});
+      }
+      const idleLimit = resolveIdleCompactTokenLimit(row.idleCompactTokenLimit);
+      const shouldScheduleIdle =
+        row.lastInputTokens !== undefined &&
+        row.lastInputTokens >= idleLimit &&
+        row.compactedAtOrder !== activeOrder;
+      const idleCompactJobId = shouldScheduleIdle
+        ? await ctx.scheduler.runAfter(
+            resolveIdleCompactDelayMs(row.idleCompactDelayMs),
+            internal.agent.workflow.idleCompact,
+            { threadId, userId, expectedOrder: activeOrder },
+          )
+        : undefined;
       await ctx.db.patch("agentThreads", row._id, {
         activeWorkflowId: undefined,
         activeOrder: undefined,
+        idleCompactJobId,
       });
     }
 

@@ -557,6 +557,104 @@ test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, an
   ]);
 });
 
+test("idle compaction cancels on timely reply and fires cache-hot after the idle delay", async () => {
+  const { t, userId, requests, finish } = await setup((n, body) => {
+    if (!body.stream) {
+      return completionJson("Idle summary: user built an invoice app and configured Stripe.", {
+        prompt_tokens: 680,
+        completion_tokens: 35,
+        total_tokens: 715,
+        prompt_tokens_details: { cached_tokens: 640 },
+      });
+    }
+    if (n === 1) {
+      return stream({ content: "Started invoice app" }, "stop", {
+        prompt_tokens: 350,
+        completion_tokens: 20,
+        total_tokens: 370,
+        prompt_tokens_details: { cached_tokens: 0 },
+        cost: 0,
+      });
+    }
+    if (n === 2) {
+      return stream({ content: "Configured Stripe" }, "stop", {
+        prompt_tokens: 620,
+        completion_tokens: 25,
+        total_tokens: 645,
+        prompt_tokens_details: { cached_tokens: 320 },
+        cost: 0,
+      });
+    }
+    return stream({ content: "Welcome back" }, "stop", {
+      prompt_tokens: 210,
+      completion_tokens: 15,
+      total_tokens: 225,
+      prompt_tokens_details: { cached_tokens: 0 },
+      cost: 0,
+    });
+  });
+
+  // High 85% limit, low idle threshold (300 tokens), 4-minute idle delay.
+  await t.mutation(setCompactTokenLimit, {
+    userId,
+    compactTokenLimit: 100_000,
+    idleCompactTokenLimit: 300,
+    idleCompactDelayMs: 240_000,
+  });
+
+  // Turn 1 exceeds idle threshold (350 >= 300) -> schedules idle compaction in 4 minutes.
+  await t.mutation(sendMessage, { userId, message: "Build an invoice app" });
+  await finish();
+  expect(requests).toHaveLength(1);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactTokenLimit: 300,
+    idleCompactScheduled: true,
+    compactionCount: 0,
+  });
+
+  // Replying before the 4-minute idle timer fires cancels the scheduled idle compaction.
+  jest.advanceTimersByTime(60_000);
+  await t.mutation(sendMessage, { userId, message: "Configure Stripe webhooks" });
+  await finish();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactScheduled: true,
+    compactionCount: 0,
+  });
+
+  // Going idle past 4 minutes fires idle compaction while the cache is still hot!
+  jest.advanceTimersByTime(245_000);
+  await t.finishInProgressScheduledFunctions();
+  expect(requests).toHaveLength(3);
+  expect(requests[2].stream).toBeUndefined();
+  expect(requests[2].tool_choice).toBe("auto");
+  expect(requests[2].session_id).toBe(requests[1].session_id);
+  expect(requests[2].prompt_cache_key).toBe(requests[1].prompt_cache_key);
+  expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
+  expect(requests[2].messages.at(-1).content).toContain("Summarize the conversation so far");
+
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactScheduled: false,
+    compactionCount: 1,
+    hasSummary: true,
+    compactedThroughOrder: 0,
+    lastCompactionInputTokens: 680,
+    lastCompactionCachedInputTokens: 640,
+  });
+
+  // Returning later starts cleanly from the compacted summary + last completed turn.
+  await t.mutation(sendMessage, { userId, message: "Back after 2 days" });
+  await finish();
+  expect(requests).toHaveLength(4);
+  expect(requests[3].messages[1]).toEqual({
+    role: "user",
+    content: "[Compacted conversation summary]\nIdle summary: user built an invoice app and configured Stripe.",
+  });
+  expect(JSON.stringify(requests[3].messages)).not.toContain("Build an invoice app");
+  expect(JSON.stringify(requests[3].messages)).toContain("Configure Stripe webhooks");
+});
+
 test("uploads are validated before saving and resolved for the UI and model", async () => {
   const { t, userId, upload, finish, requests, workflowApi } = await setup();
   await expect(t.mutation(sendMessage, { userId, message: " ", attachments: [] })).rejects.toThrow(

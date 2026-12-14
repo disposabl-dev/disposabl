@@ -96,10 +96,14 @@ export default defineSchema({
     activeWorkflowId: v.optional(v.string()),
     activeOrder: v.optional(v.number()),
     stoppedThroughOrder: v.optional(v.number()),
-    // Codex-style 85% append-only epoch compaction state.
+    // Codex-style 85% append-only epoch compaction + Claude-style idle compaction state.
     summary: v.optional(v.string()),
     compactedThroughOrder: v.optional(v.number()),
+    compactedAtOrder: v.optional(v.number()),
     compactTokenLimit: v.optional(v.number()),
+    idleCompactTokenLimit: v.optional(v.number()),
+    idleCompactDelayMs: v.optional(v.number()),
+    idleCompactJobId: v.optional(v.id("_scheduled_functions")),
     // Latest and cumulative provider-reported usage and prompt cache metrics.
     lastInputTokens: v.optional(v.number()),
     lastCachedInputTokens: v.optional(v.number()),
