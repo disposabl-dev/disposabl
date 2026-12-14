@@ -85,10 +85,13 @@ Add the secrets for the features you want under **Settings → Secrets and varia
 - macOS produces a ZIP with an ad hoc signed Apple silicon app. The pipeline does not perform Developer ID signing or notarization.
 - Android produces a debug APK by default. With both Android secrets, it produces a release-signed APK and a signed AAB for Google Play. For a multi-key store, select the key with `ANDROID_KEY_ALIAS`. It uses the workflow run number as the Android version code.
 
-Each native job uploads its files directly to Backblaze B2. The Disposabl backend
-must have [deployment tracking and storage](packages/backend/README.md#tracking-github-actions-deployments)
-configured for the repository. The upload step uses GitHub OIDC automatically.
-GitHub Actions artifacts are disabled for these builds.
+For managed apps, each native job uses GitHub OIDC to upload its files to private
+Backblaze B2 storage. This requires [deployment tracking and storage](packages/backend/README.md#tracking-github-actions-deployments)
+on Disposabl. A failed upload blocks OTA.
+
+The `disposabl-dev/disposabl` repository runs the service itself. It has no managed
+app owner for private downloads. It builds and signs each target and publishes
+updates without retaining standalone binaries in B2 or GitHub Actions.
 
 Keep the same [Android signing key](https://developer.android.com/studio/publish/app-signing) for future releases. For a new app, run the following outside the project and keep a secure backup of the keystore and password.
 

@@ -234,6 +234,8 @@ jobs:
               ;;
           esac
       - name: Upload native builds to Backblaze
+        # Disposabl itself has no managed app record or owner for private downloads.
+        if: github.repository != 'disposabl-dev/disposabl'
         run: bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"
 
       - name: Publish signed macOS updates
