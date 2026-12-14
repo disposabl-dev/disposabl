@@ -89,9 +89,19 @@ export const streamStep = internalAction({
       baseURL: `${await getServiceUrl("ai-gateway")}/v1`,
       apiKey: await getServiceToken("ai-gateway"),
     });
+    // Allow extensionless Convex/bucket HTTPS URLs through without buffering large files in action memory.
+    const baseModel = gateway("meta/muse-ember-1.1:free");
+    const languageModel = Object.assign(Object.create(baseModel) as typeof baseModel, {
+      supportedUrls: {
+        ...baseModel.supportedUrls,
+        "image/*": [/^data:image\//, /^https:\/\/.+$/],
+        "video/*": [/^data:video\//, /^https:\/\/.+$/],
+        "application/pdf": [/^data:application\/pdf/, /^https:\/\/.+$/],
+      },
+    });
     const agent = new Agent(components.agent, {
       name: "Disposabl",
-      languageModel: gateway("meta/muse-ember-1.1:free"),
+      languageModel,
       tools: {
         currentTime: tool({
           description: "Get the current UTC date and time.",

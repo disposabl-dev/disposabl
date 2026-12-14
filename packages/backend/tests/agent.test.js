@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, jest, test } from "bun:test";
 import { dirname, join } from "node:path";
 import { defineTestApp } from "convex-test";
-import { actionGeneric } from "convex/server";
+import { actionGeneric, queryGeneric } from "convex/server";
 import * as agent from "../convex/agent/internal";
 import * as workflow from "../convex/agent/workflow";
 import schema from "../convex/schema";
@@ -76,9 +76,18 @@ async function setup(reply = () => stream({ content: "Hello" })) {
   batch.register(t, "workflow/workpool/batchWorker");
   workpool.register(t, "workflow/workpool");
   const workflowApi = workflows.register(t);
+  const fileOverrides = new Map();
   const uploads = t.registerComponent("files", fileSchema, {
     "_generated/server.js": () => ({}),
-    "lib.ts": () => files,
+    "lib.ts": () => ({
+      ...files,
+      fileInfo: queryGeneric({
+        handler: async (ctx, args) => {
+          const info = await files.fileInfo._handler(ctx, args);
+          return { ...info, ...fileOverrides.get(args.fileId) };
+        },
+      }),
+    }),
     "test.ts": () => ({
       upload: actionGeneric({
         handler: (ctx, { type }) => ctx.storage.store(new Blob(["sample"], { type })),
@@ -87,14 +96,27 @@ async function setup(reply = () => stream({ content: "Hello" })) {
   });
   const userId = await t.run(({ db }) => db.insert("users", {}));
   const requests = [];
+  const downloads = [];
   globalThis.fetch = async (url, init) => {
-    if (String(url).includes("/api/storage/")) return new Response("sample");
-    requests.push({ url: String(url), ...JSON.parse(init.body) });
+    const href = String(url);
+    if (href.includes("/api/storage/")) {
+      downloads.push({ url: href, range: init?.headers?.Range });
+      if (init?.headers?.Range === "bytes=0-0") {
+        const size = Number(new URL(href).searchParams.get("size") ?? 6);
+        return new Response("s", {
+          status: 206,
+          headers: { "Content-Range": `bytes 0-0/${size}` },
+        });
+      }
+      return new Response("sample");
+    }
+    requests.push({ url: href, ...JSON.parse(init.body) });
     return reply(requests.length);
   };
-  async function upload(contentType) {
+  async function upload(contentType, override) {
     const file = await t.mutation(uploads.lib.generateUploadUrl, { userId, contentType });
     const storageId = await t.action(uploads.test.upload, { type: file.contentType });
+    if (override) fileOverrides.set(file.fileId, override);
     return { fileId: file.fileId, storageId };
   }
   async function finish() {
@@ -109,7 +131,7 @@ async function setup(reply = () => stream({ content: "Hello" })) {
     }
     throw new Error("Workflow did not finish");
   }
-  return { t, userId, workflowApi, requests, upload, finish };
+  return { t, userId, workflowApi, requests, downloads, upload, finish };
 }
 
 test("a tool call and its streamed continuation run in separate durable steps", async () => {
@@ -214,11 +236,55 @@ test("uploads are validated before saving and resolved for the UI and model", as
   });
   await finish();
   expect(requests[0].messages[0].content).toMatchObject([
-    { type: "image_url", image_url: { url: "data:image/png;base64,c2FtcGxl" } },
-    { type: "file", file: { filename: "test.pdf", file_data: "data:application/pdf;base64,c2FtcGxl" } },
+    { type: "image_url", image_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
+    {
+      type: "file",
+      file: { filename: "test.pdf", file_data: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) },
+    },
     { type: "input_audio", input_audio: { format: "mp3", data: "c2FtcGxl" } },
-    { type: "video_url", video_url: { url: "data:video/webm;base64,c2FtcGxl" } },
+    { type: "video_url", video_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
   ]);
+});
+
+test("attachments allow up to 100 MB per file and 500 MB total, with local HTTP base64 fallback", async () => {
+  const { t, userId, upload, finish, requests, downloads } = await setup();
+  const MB = 1024 * 1024;
+  const overFileLimit = await upload("video/mp4", { size: 100 * MB + 1 });
+  await expect(t.mutation(sendMessage, { userId, attachments: [overFileLimit] })).rejects.toThrow(
+    "Each attachment must be 100 MB or smaller.",
+  );
+
+  const sixAt90Mb = await Promise.all(
+    Array.from({ length: 6 }, () => upload("video/mp4", { size: 90 * MB })),
+  );
+  await expect(t.mutation(sendMessage, { userId, attachments: sixAt90Mb })).rejects.toThrow(
+    "Attachments exceed the 500 MB limit.",
+  );
+
+  const fiveAt100Mb = await Promise.all(
+    Array.from({ length: 5 }, () => upload("video/mp4", { size: 100 * MB })),
+  );
+  await t.mutation(sendMessage, { userId, attachments: fiveAt100Mb });
+  await finish();
+  expect(requests[0].messages[0].content).toHaveLength(5);
+  expect(downloads).toEqual([]);
+
+  const localPng = await upload("image/png", { url: "http://127.0.0.1:3210/api/storage/local" });
+  await t.mutation(sendMessage, { userId, attachments: [localPng] });
+  await finish();
+  expect(requests[1].messages[0].content).toMatchObject([
+    { type: "image_url", image_url: { url: "data:image/png;base64,c2FtcGxl" } },
+  ]);
+
+  const bucketOversized = await upload("video/mp4", {
+    size: undefined,
+    url: `https://bucket.example.com/api/storage/big?size=${100 * MB + 1}`,
+  });
+  const { threadId } = await t.mutation(sendMessage, { userId, attachments: [bucketOversized] });
+  await finish();
+  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  expect(page[1]).toMatchObject({ role: "assistant", status: "failed" });
+  expect(downloads.at(-1)).toMatchObject({ range: "bytes=0-0" });
 });
 
 test("other users cannot read, extend or stop a thread", async () => {

@@ -376,8 +376,8 @@ then upload using the returned method and exact `contentType` header. Pass
 `attachments: [{ fileId, storageId, filename }]` with or without `message`.
 Include the POST response's `storageId` on first use. Omit it for PUT uploads.
 The filename is optional. The [attachment validator](convex/agent/attachments.ts)
-checks the uploaded media type for images, PDFs, audio and video. The combined
-file budget per model request is 11 MiB before base64 encoding.
+checks the uploaded media type for images, PDFs, audio and video. Attachments
+can be up to 100 MB per file and 500 MB combined.
 
 Pass `continueCursor` as the next page's `paginationOpts.cursor`. For live
 updates, pass `streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] }`
