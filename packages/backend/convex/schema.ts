@@ -15,6 +15,9 @@ const platform = v.union(
   v.literal("codex-plugin"),
 );
 
+export const deploymentStatuses = ["building", "success", "error", "failed"] as const;
+export const deploymentTypes = ["ota", "native"] as const;
+
 export const provider = v.union(
   v.literal("github"),
   v.literal("convex"),
@@ -94,6 +97,7 @@ export default defineSchema({
     // Store the branch name as-is, including any slashes.
     previewSlug: v.string(),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
+    proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
   }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
 
   deployments: defineTable({
@@ -102,7 +106,8 @@ export default defineSchema({
     environment: v.union(v.literal("preview"), v.literal("production")),
     platform,
     commitSha: v.string(),
-    status: v.union(v.literal("building"), v.literal("success"), v.literal("failed")),
+    status: v.union(...deploymentStatuses.map((value) => v.literal(value))),
+    type: v.optional(v.union(...deploymentTypes.map((value) => v.literal(value)))),
     url: v.optional(v.string()),
     updatedAt: v.number(),
   })
