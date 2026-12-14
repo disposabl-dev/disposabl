@@ -18,13 +18,10 @@
       "method": "GET",
       "kind": "query",
       "destructive": false,
-      "description": "Read a page of messages and sync streams in your thread.",
+      "description": "Read a page of messages and sync streams in your persistent chat.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "threadId": {
-            "type": "string"
-          },
           "paginationOpts": {
             "type": "object",
             "properties": {
@@ -126,6 +123,27 @@
       }
     },
     {
+      "path": "agent/getUsage",
+      "name": "agent_getUsage",
+      "command": [
+        "agent",
+        "get-usage"
+      ],
+      "aliases": [
+        "",
+        "getUsage"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Inspect token usage, prompt cache hits, and compaction status for your chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "agent/sendMessage",
       "name": "agent_sendMessage",
       "command": [
@@ -139,13 +157,10 @@
       "method": "POST",
       "kind": "mutation",
       "destructive": false,
-      "description": "Send text or uploaded files in your thread. Omit threadId to start a new thread.",
+      "description": "Send text or uploaded files in your persistent chat. Messages sent while the agent is replying steer the active run.",
       "inputSchema": {
         "type": "object",
         "properties": {
-          "threadId": {
-            "type": "string"
-          },
           "message": {
             "type": "string"
           },
@@ -188,14 +203,10 @@
       "method": "POST",
       "kind": "mutation",
       "destructive": false,
-      "description": "Stop the latest pending assistant reply in your thread.",
+      "description": "Stop the active assistant reply and any pending steered messages in your chat.",
       "inputSchema": {
         "type": "object",
-        "properties": {
-          "threadId": {
-            "type": "string"
-          }
-        },
+        "properties": {},
         "additionalProperties": false
       }
     },

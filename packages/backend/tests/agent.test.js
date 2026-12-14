@@ -50,7 +50,7 @@ const { internal, createTest } = defineTestApp({ schema }).defineModules({
   "connections/internal": connections,
   platformKeys,
 });
-const { sendMessage, stopMessage, getMessages } = internal.agent.internal;
+const { sendMessage, stopMessage, getMessages, getUsage, setCompactTokenLimit } = internal.agent.internal;
 const paginationOpts = { cursor: null, numItems: 2 };
 const streamArgs = { kind: "list" };
 const model = "meta/muse-ember-1.1:free";
@@ -70,18 +70,18 @@ afterEach(() => {
   jest.useRealTimers();
 });
 
-function stream(delta, finish_reason = "stop") {
+function stream(delta, finish_reason = "stop", usage) {
   const events = [
-    { delta: { role: "assistant", ...delta }, finish_reason: null },
-    { delta: {}, finish_reason },
+    { choices: [{ index: 0, delta: { role: "assistant", ...delta }, finish_reason: null }] },
+    { choices: [{ index: 0, delta: {}, finish_reason }], ...(usage ? { usage } : {}) },
   ];
-  const chunks = events.map((choice) =>
+  const chunks = events.map((event) =>
     JSON.stringify({
       id: "test",
       model,
       object: "chat.completion.chunk",
       created: 1,
-      choices: [{ index: 0, ...choice }],
+      ...event,
     }),
   );
   return new Response([...chunks, "[DONE]"].map((chunk) => `data: ${chunk}\n\n`).join(""), {
@@ -89,19 +89,31 @@ function stream(delta, finish_reason = "stop") {
   });
 }
 
-function bashCall(command = "echo ok") {
+function completionJson(content, usage) {
+  return Response.json({
+    id: "compact-1",
+    model,
+    object: "chat.completion",
+    created: 1,
+    choices: [{ index: 0, message: { role: "assistant", content }, finish_reason: "stop" }],
+    ...(usage ? { usage } : {}),
+  });
+}
+
+function bashCall(command = "echo ok", id = "sh1", usage) {
   return stream(
     {
       tool_calls: [
         {
           index: 0,
-          id: "sh1",
+          id,
           type: "function",
           function: { name: "bash", arguments: JSON.stringify({ command }) },
         },
       ],
     },
     "tool_calls",
+    usage,
   );
 }
 
@@ -144,7 +156,7 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
       const method = request.method;
       const body = init?.body ? JSON.parse(init.body) : undefined;
       boatCalls.push({ method, path, body });
-      const custom = boatHandler?.({ method, path, body, count: boatCalls.length });
+      const custom = await boatHandler?.({ method, path, body, count: boatCalls.length });
       if (custom) return custom;
       if (method === "POST" && path === "/sandboxes") {
         sandboxState = "ready";
@@ -184,8 +196,9 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
       }
       return new Response("sample");
     }
-    requests.push({ url: href, ...JSON.parse(init.body) });
-    return reply(requests.length);
+    const parsed = JSON.parse(init.body);
+    requests.push({ url: href, ...parsed });
+    return reply(requests.length, parsed);
   };
   async function upload(contentType, override) {
     const file = await t.mutation(uploads.lib.generateUploadUrl, { userId, contentType });
@@ -211,11 +224,12 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
   return { t, userId, boatApi, mcpApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
-test("a bash tool call and its streamed continuation run in separate durable steps with one sandbox per user", async () => {
+test("one persistent thread per user runs bash tool calls and continuations in durable steps with append-only prefix", async () => {
   const { t, userId, requests, boatApi, mcpApi, boatCalls, finish, workflowApi } = await setup((n) =>
     n === 1 ? bashCall("ls -la") : stream({ content: "Done" }),
   );
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "List files" });
+  const first = await t.mutation(sendMessage, { userId, message: "List files" });
+  expect(first.steered).toBe(false);
   await finish();
   const { page: runs } = await t.query(workflowApi.workflow.list, {
     order: "desc",
@@ -226,8 +240,16 @@ test("a bash tool call and its streamed continuation run in separate durable ste
     url: "https://ai-gateway.convex.dev/v1/chat/completions",
     model,
     stream: true,
+    user: userId,
+    cache_control: { type: "ephemeral" },
   });
+  expect(typeof requests[0].session_id).toBe("string");
+  expect(requests[0].prompt_cache_key).toBe(requests[0].session_id);
+  expect(requests[1].session_id).toBe(requests[0].session_id);
+  expect(requests[1].prompt_cache_key).toBe(requests[0].prompt_cache_key);
   expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
+  // Request 1 must be a strict append-only extension of request 0 for prompt caching.
+  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
   const createdKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
   expect(boatCalls).toEqual([
     {
@@ -259,15 +281,19 @@ test("a bash tool call and its streamed continuation run in separate durable ste
   });
   expect(steps.page).toHaveLength(2);
   const { page } = await t.query(getMessages, {
-    threadId,
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
   expect(page.at(-1)).toMatchObject({ status: "success", text: "Done" });
 
-  // A follow-up turn resumes the same per-user sandbox with a fresh CLI key and revokes it on stop.
-  await t.mutation(sendMessage, { userId, threadId, message: "Again" });
+  // A follow-up turn without threadId continues the exact same persistent thread, resumes the sandbox with a fresh CLI key, and revokes it on stop.
+  const followUp = await t.mutation(sendMessage, { userId, message: "Again" });
+  expect(followUp.steered).toBe(false);
   await finish();
+  expect(requests).toHaveLength(3);
+  // Request 2 must preserve the exact prefix of request 1 + assistant reply + new user turn.
+  expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
+  expect(requests[2].messages.at(-1)).toEqual({ role: "user", content: "Again" });
   const resumedKey = boatCalls[3].body.env.DISPOSABL_API_KEY;
   expect(boatCalls.slice(3)).toEqual([
     {
@@ -289,8 +315,8 @@ test("a bash tool call and its streamed continuation run in separate durable ste
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
 });
 
-test("optional threads, pagination and stopping only the newest queued reply", async () => {
-  const { t, userId, finish, requests } = await setup();
+test("empty initial state, pagination, steering before generation, and stopping queued steered replies", async () => {
+  const { t, userId, finish, requests, workflowApi } = await setup();
   expect(await t.query(getMessages, { userId, paginationOpts, streamArgs })).toEqual({
     page: [],
     isDone: true,
@@ -298,29 +324,402 @@ test("optional threads, pagination and stopping only the newest queued reply", a
     streams: { kind: "list", messages: [] },
   });
   expect(await t.mutation(stopMessage, { userId })).toBe(false);
+
+  // Sending two messages back-to-back steers into the single active workflow instead of spawning two.
   const first = await t.mutation(sendMessage, { userId, message: "First" });
-  const thread = { userId, threadId: first.threadId };
-  const second = await t.mutation(sendMessage, { ...thread, message: "Second" });
-  expect(second.threadId).toBe(first.threadId);
-  expect(await t.mutation(stopMessage, thread)).toBe(true);
+  const second = await t.mutation(sendMessage, { userId, message: "Second" });
+  expect(first.steered).toBe(false);
+  expect(second.steered).toBe(true);
+  const runsBeforeStop = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(runsBeforeStop.page).toHaveLength(1);
+
+  // Stopping cancels both the active turn and any queued steered messages.
+  expect(await t.mutation(stopMessage, { userId })).toBe(true);
   await finish();
-  expect(requests).toHaveLength(1);
-  const latest = await t.query(getMessages, { ...thread, paginationOpts, streamArgs });
-  expect(latest.isDone).toBe(false);
+  expect(requests).toHaveLength(0);
+  const latest = await t.query(getMessages, { userId, paginationOpts: { cursor: null, numItems: 10 }, streamArgs });
   expect(latest.streams.messages).toEqual([]);
   expect(latest.page).toMatchObject([
+    { id: first.userMessageId, text: "First" },
     { id: second.userMessageId, text: "Second" },
     { role: "assistant", status: "failed", text: "Stopped by user" },
   ]);
-  const older = await t.query(getMessages, {
-    ...thread,
-    paginationOpts: { ...paginationOpts, cursor: latest.continueCursor },
-  });
-  expect(older.page).toMatchObject([
-    { id: first.userMessageId, text: "First" },
+  expect(await t.mutation(stopMessage, { userId })).toBe(false);
+
+  // Subsequent messages after stopping work normally and paginate cleanly.
+  const third = await t.mutation(sendMessage, { userId, message: "Third" });
+  expect(third.steered).toBe(false);
+  await finish();
+  const page1 = await t.query(getMessages, { userId, paginationOpts, streamArgs });
+  expect(page1.isDone).toBe(false);
+  expect(page1.page).toMatchObject([
+    { id: third.userMessageId, text: "Third" },
     { role: "assistant", status: "success", text: "Hello" },
   ]);
-  expect(await t.mutation(stopMessage, thread)).toBe(false);
+  const page2 = await t.query(getMessages, {
+    userId,
+    paginationOpts: { ...paginationOpts, cursor: page1.continueCursor },
+  });
+  expect(page2.page.length).toBeGreaterThan(0);
+});
+
+test("steering while bash is executing pivots the active workflow without restarting the sandbox", async () => {
+  let commandStarted;
+  let releaseCommand;
+  const commandInFlight = new Promise((resolve) => {
+    commandStarted = resolve;
+  });
+  const waitForSteer = new Promise((resolve) => {
+    releaseCommand = resolve;
+  });
+  const { t, userId, requests, mcpApi, boatCalls, workflowApi, finish } = await setup(
+    (n) => (n === 1 ? bashCall("ls -la") : stream({ content: "Pivoted to git status" })),
+    async ({ method, path }) => {
+      // Pause the sandbox command so the test can send a steering message while bash is executing.
+      if (method === "POST" && path.endsWith("/commands")) {
+        commandStarted();
+        await waitForSteer;
+      }
+    },
+  );
+
+  await t.mutation(sendMessage, { userId, message: "List files and run tests" });
+  // Advance scheduler until the bash command fetch is in-flight.
+  const tick = async () => {
+    jest.advanceTimersByTime(250);
+    await new Promise((resolve) => setImmediate(resolve));
+  };
+  let started = false;
+  commandInFlight.then(() => {
+    started = true;
+  });
+  for (let i = 0; i < 40 && !started; i++) await tick();
+  expect(started).toBe(true);
+
+  const liveKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
+  expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(liveKey), now: Date.now() })).toMatchObject({
+    userId,
+    kind: "apiKey",
+  });
+
+  const steered = await t.mutation(sendMessage, { userId, message: "Actually just check git status" });
+  expect(steered.steered).toBe(true);
+  const steeredMsgId = steered.userMessageId;
+  releaseCommand();
+  await finish();
+
+  // Only one workflow ran, the sandbox was refreshed (not recreated/resumed) for the steered turn, and stopped once at the end.
+  const runs = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(runs.page).toHaveLength(1);
+  expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "POST /sandboxes",
+    "POST /sandboxes/sb_1/commands",
+    "GET /sandboxes/sb_1",
+    "POST /sandboxes/sb_1/stop",
+  ]);
+  expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(liveKey), now: Date.now() })).toBeNull();
+  expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
+
+  // Step 1 kept the exact append-only prefix from Step 0 + tool call + tool result + steered user message.
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
+  expect(requests[1].messages.slice(-2)).toMatchObject([
+    { role: "tool", tool_call_id: "sh1" },
+    { role: "user", content: "Actually just check git status" },
+  ]);
+
+  const { page } = await t.query(getMessages, {
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.some((m) => m.id === steeredMsgId)).toBe(true);
+  expect(page.at(-1)).toMatchObject({ role: "assistant", status: "success", text: "Pivoted to git status" });
+});
+
+test("steering multiple rapid messages before generation coalesces them into one turn", async () => {
+  const { t, userId, requests, workflowApi, finish } = await setup(() =>
+    stream({ content: "Got both messages" }),
+  );
+  const first = await t.mutation(sendMessage, { userId, message: "Hey" });
+  const second = await t.mutation(sendMessage, { userId, message: "Build a notes app" });
+  expect(first.steered).toBe(false);
+  expect(second.steered).toBe(true);
+  await finish();
+
+  const runs = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(runs.page).toHaveLength(1);
+  expect(requests).toHaveLength(1);
+  expect(requests[0].messages.slice(-2)).toEqual([
+    { role: "user", content: "Hey" },
+    { role: "user", content: "Build a notes app" },
+  ]);
+});
+
+test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, and keeps full UI history", async () => {
+  const { t, userId, requests, finish } = await setup((n, body) => {
+    // Non-streaming call is the cache-hot compaction summarization request.
+    if (!body.stream) {
+      return completionJson("User built a budget tracker and requested dark mode.", {
+        prompt_tokens: 1020,
+        completion_tokens: 40,
+        total_tokens: 1060,
+        prompt_tokens_details: { cached_tokens: 950 },
+      });
+    }
+    if (n === 1) {
+      return stream({ content: "Reply 1" }, "stop", {
+        prompt_tokens: 400,
+        completion_tokens: 20,
+        total_tokens: 420,
+        prompt_tokens_details: { cached_tokens: 0 },
+        cost: 0,
+      });
+    }
+    if (n === 2) {
+      return stream({ content: "Reply 2" }, "stop", {
+        prompt_tokens: 700,
+        completion_tokens: 25,
+        total_tokens: 725,
+        prompt_tokens_details: { cached_tokens: 380 },
+        cost: 0,
+      });
+    }
+    if (n === 3) {
+      // Crosses compactTokenLimit (1000) -> triggers immediate cache-hot compaction.
+      return stream({ content: "Reply 3" }, "stop", {
+        prompt_tokens: 1050,
+        completion_tokens: 30,
+        total_tokens: 1080,
+        prompt_tokens_details: { cached_tokens: 680 },
+        cost: 0,
+      });
+    }
+    if (n === 5) {
+      // First turn in epoch 2 after compaction.
+      return stream({ content: "Reply 4" }, "stop", {
+        prompt_tokens: 220,
+        completion_tokens: 20,
+        total_tokens: 240,
+        prompt_tokens_details: { cached_tokens: 0 },
+        cost: 0,
+      });
+    }
+    return stream({ content: "Reply 5" }, "stop", {
+      prompt_tokens: 260,
+      completion_tokens: 20,
+      total_tokens: 280,
+      prompt_tokens_details: { cached_tokens: 210 },
+      cost: 0,
+    });
+  });
+
+  // Default threshold is 85% of Meta Muse Ember 1.1's 1,048,576-token context window.
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    model,
+    contextWindow: 1_048_576,
+    compactTokenLimit: Math.floor(1_048_576 * 0.85),
+    compactionCount: 0,
+    hasSummary: false,
+  });
+
+  // Override threshold to 1000 tokens so we can exercise compaction deterministically.
+  await t.mutation(setCompactTokenLimit, { userId, compactTokenLimit: 1000 });
+
+  await t.mutation(sendMessage, { userId, message: "Turn 1: start budget tracker" });
+  await finish();
+  await t.mutation(sendMessage, { userId, message: "Turn 2: add dark mode" });
+  await finish();
+
+  // Below threshold: no compaction, strict append-only prefix, cached tokens recorded.
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    lastInputTokens: 700,
+    lastCachedInputTokens: 380,
+    lastOutputTokens: 25,
+    lastCostUsd: 0,
+    compactionCount: 0,
+    hasSummary: false,
+  });
+
+  // Turn 3 crosses 1000 tokens -> triggers compaction immediately (request 4) on the warm prefix.
+  await t.mutation(sendMessage, { userId, message: "Turn 3: add CSV export" });
+  await finish();
+  expect(requests).toHaveLength(4);
+  // Request 4 is the compaction call: exact same system, tools, tool_choice, cache keys, and warm prefix as request 3!
+  expect(requests[3].stream).toBeUndefined();
+  expect(requests[3].tools).toEqual(requests[2].tools);
+  expect(requests[3].tool_choice).toBe("auto");
+  expect(requests[3].session_id).toBe(requests[2].session_id);
+  expect(requests[3].prompt_cache_key).toBe(requests[2].prompt_cache_key);
+  expect(requests[3].cache_control).toEqual({ type: "ephemeral" });
+  expect(requests[3].user).toBe(userId);
+  expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages);
+  expect(requests[3].messages.at(-1).content).toContain("Summarize the conversation so far");
+
+  const usageAfterCompact = await t.query(getUsage, { userId });
+  expect(usageAfterCompact).toMatchObject({
+    lastInputTokens: 1050,
+    lastCachedInputTokens: 680,
+    lastCompactionInputTokens: 1020,
+    lastCompactionCachedInputTokens: 950,
+    totalInputTokens: 400 + 700 + 1050 + 1020,
+    totalCachedInputTokens: 0 + 380 + 680 + 950,
+    compactionCount: 1,
+    hasSummary: true,
+    compactedThroughOrder: 0,
+  });
+  expect(usageAfterCompact.cacheHitRate).toBeCloseTo((380 + 680 + 950) / (400 + 700 + 1050 + 1020), 5);
+
+  // Turn 4 starts epoch 2 with the compacted summary + last 4 exchanges (Turns 2 & 3) + Turn 4.
+  await t.mutation(sendMessage, { userId, message: "Turn 4: deploy web" });
+  await finish();
+  expect(requests).toHaveLength(5);
+  expect(requests[4].messages[1]).toEqual({
+    role: "user",
+    content: "[Compacted conversation summary]\nUser built a budget tracker and requested dark mode.",
+  });
+  // Turn 1 was compacted out of the LLM prompt, while Turns 2, 3, and 4 remain verbatim.
+  expect(JSON.stringify(requests[4].messages)).not.toContain("Turn 1: start budget tracker");
+  expect(JSON.stringify(requests[4].messages)).toContain("Turn 2: add dark mode");
+  expect(JSON.stringify(requests[4].messages)).toContain("Turn 3: add CSV export");
+  expect(requests[4].messages.at(-1)).toEqual({ role: "user", content: "Turn 4: deploy web" });
+
+  // Turn 5 in epoch 2 is strictly append-only over Turn 4's prefix (cache hit!).
+  await t.mutation(sendMessage, { userId, message: "Turn 5: share preview link" });
+  await finish();
+  expect(requests).toHaveLength(6);
+  expect(requests[5].messages.slice(0, requests[4].messages.length)).toEqual(requests[4].messages);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    lastInputTokens: 260,
+    lastCachedInputTokens: 210,
+    compactionCount: 1,
+  });
+
+  // The user's UI history still retains all 5 turns verbatim without leaking internal compaction prompts.
+  const { page } = await t.query(getMessages, {
+    userId,
+    paginationOpts: { cursor: null, numItems: 20 },
+  });
+  expect(page.map((m) => m.text)).toEqual([
+    "Turn 1: start budget tracker",
+    "Reply 1",
+    "Turn 2: add dark mode",
+    "Reply 2",
+    "Turn 3: add CSV export",
+    "Reply 3",
+    "Turn 4: deploy web",
+    "Reply 4",
+    "Turn 5: share preview link",
+    "Reply 5",
+  ]);
+});
+
+test("idle compaction cancels on timely reply and fires cache-hot after the idle delay", async () => {
+  const { t, userId, requests, finish } = await setup((n, body) => {
+    if (!body.stream) {
+      return completionJson("Idle summary: user built an invoice app and configured Stripe.", {
+        prompt_tokens: 680,
+        completion_tokens: 35,
+        total_tokens: 715,
+        prompt_tokens_details: { cached_tokens: 640 },
+      });
+    }
+    if (n === 1) {
+      return stream({ content: "Started invoice app" }, "stop", {
+        prompt_tokens: 350,
+        completion_tokens: 20,
+        total_tokens: 370,
+        prompt_tokens_details: { cached_tokens: 0 },
+        cost: 0,
+      });
+    }
+    if (n === 2) {
+      return stream({ content: "Configured Stripe" }, "stop", {
+        prompt_tokens: 620,
+        completion_tokens: 25,
+        total_tokens: 645,
+        prompt_tokens_details: { cached_tokens: 320 },
+        cost: 0,
+      });
+    }
+    return stream({ content: "Welcome back" }, "stop", {
+      prompt_tokens: 210,
+      completion_tokens: 15,
+      total_tokens: 225,
+      prompt_tokens_details: { cached_tokens: 0 },
+      cost: 0,
+    });
+  });
+
+  // High 85% limit, low idle threshold (300 tokens), 4-minute idle delay.
+  await t.mutation(setCompactTokenLimit, {
+    userId,
+    compactTokenLimit: 100_000,
+    idleCompactTokenLimit: 300,
+    idleCompactDelayMs: 240_000,
+  });
+
+  // Turn 1 exceeds idle threshold (350 >= 300) -> schedules idle compaction in 4 minutes.
+  await t.mutation(sendMessage, { userId, message: "Build an invoice app" });
+  await finish();
+  expect(requests).toHaveLength(1);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactTokenLimit: 300,
+    idleCompactScheduled: true,
+    compactionCount: 0,
+  });
+
+  // Replying before the 4-minute idle timer fires cancels the scheduled idle compaction.
+  jest.advanceTimersByTime(60_000);
+  await t.mutation(sendMessage, { userId, message: "Configure Stripe webhooks" });
+  await finish();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactScheduled: true,
+    compactionCount: 0,
+  });
+
+  // Going idle past 4 minutes fires idle compaction while the cache is still hot!
+  jest.advanceTimersByTime(245_000);
+  await t.finishInProgressScheduledFunctions();
+  expect(requests).toHaveLength(3);
+  expect(requests[2].stream).toBeUndefined();
+  expect(requests[2].tool_choice).toBe("auto");
+  expect(requests[2].session_id).toBe(requests[1].session_id);
+  expect(requests[2].prompt_cache_key).toBe(requests[1].prompt_cache_key);
+  expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
+  expect(requests[2].messages.at(-1).content).toContain("Summarize the conversation so far");
+
+  expect(await t.query(getUsage, { userId })).toMatchObject({
+    idleCompactScheduled: false,
+    compactionCount: 1,
+    hasSummary: true,
+    compactedThroughOrder: 0,
+    lastCompactionInputTokens: 680,
+    lastCompactionCachedInputTokens: 640,
+  });
+
+  // Returning later starts cleanly from the compacted summary + last completed turn.
+  await t.mutation(sendMessage, { userId, message: "Back after 2 days" });
+  await finish();
+  expect(requests).toHaveLength(4);
+  expect(requests[3].messages[1]).toEqual({
+    role: "user",
+    content: "[Compacted conversation summary]\nIdle summary: user built an invoice app and configured Stripe.",
+  });
+  expect(JSON.stringify(requests[3].messages)).not.toContain("Build an invoice app");
+  expect(JSON.stringify(requests[3].messages)).toContain("Configure Stripe webhooks");
 });
 
 test("uploads are validated before saving and resolved for the UI and model", async () => {
@@ -342,7 +741,7 @@ test("uploads are validated before saving and resolved for the UI and model", as
     paginationOpts: { cursor: null, numItems: 1 },
   });
   expect(runs).toEqual([]);
-  const { threadId } = await t.mutation(sendMessage, {
+  await t.mutation(sendMessage, {
     userId,
     attachments: [
       { ...png, filename: "test.png" },
@@ -351,7 +750,7 @@ test("uploads are validated before saving and resolved for the UI and model", as
       await upload("text/plain"),
     ],
   });
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[0].parts[0]).toMatchObject({
     type: "file",
     mediaType: "image/png",
@@ -400,22 +799,28 @@ test("attachments allow up to 100 MB per file and 500 MB total", async () => {
     size: undefined,
     url: `https://bucket.example.com/api/storage/big?size=${100 * MB + 1}`,
   });
-  const { threadId } = await t.mutation(sendMessage, { userId, attachments: [bucketOversized] });
+  await t.mutation(sendMessage, { userId, attachments: [bucketOversized] });
   await finish();
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
-  expect(page[1]).toMatchObject({ role: "assistant", status: "failed" });
+  const { page } = await t.query(getMessages, {
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.at(-1)).toMatchObject({ role: "assistant", status: "failed" });
   expect(downloads.at(-1)).toMatchObject({ range: "bytes=0-0" });
 });
 
-test("other users cannot read, extend or stop a thread", async () => {
-  const { t, userId } = await setup();
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Private" });
-  const other = { threadId, userId: await t.run(({ db }) => db.insert("users", {})) };
-  await expect(t.query(getMessages, { ...other, paginationOpts, streamArgs })).rejects.toThrow(
-    "Thread not found",
-  );
-  await expect(t.mutation(sendMessage, { ...other, message: "Hi" })).rejects.toThrow("Thread not found");
-  await expect(t.mutation(stopMessage, other)).rejects.toThrow("Thread not found");
+test("each user gets an isolated persistent thread", async () => {
+  const { t, userId, finish } = await setup();
+  await t.mutation(sendMessage, { userId, message: "Private" });
+  await finish();
+  const otherUserId = await t.run(({ db }) => db.insert("users", {}));
+  expect(await t.query(getMessages, { userId: otherUserId, paginationOpts, streamArgs })).toEqual({
+    page: [],
+    isDone: true,
+    continueCursor: "",
+    streams: { kind: "list", messages: [] },
+  });
+  expect(await t.mutation(stopMessage, { userId: otherUserId })).toBe(false);
 });
 
 test("the live stream supports cursors and stopping keeps partial text", async () => {
@@ -431,9 +836,8 @@ test("the live stream supports cursors and stopping keeps partial text", async (
         { headers: { "Content-Type": "text/event-stream" } },
       ),
   );
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Hello" });
-  const thread = { userId, threadId };
-  const list = () => t.query(getMessages, { ...thread, paginationOpts, streamArgs });
+  await t.mutation(sendMessage, { userId, message: "Hello" });
+  const list = () => t.query(getMessages, { userId, paginationOpts, streamArgs });
   const tick = async () => {
     jest.advanceTimersByTime(300);
     await new Promise((resolve) => setImmediate(resolve));
@@ -446,7 +850,7 @@ test("the live stream supports cursors and stopping keeps partial text", async (
   await tick();
   const sync = (cursor) =>
     t.query(getMessages, {
-      ...thread,
+      userId,
       paginationOpts: { cursor: null, numItems: 0 },
       streamArgs: { kind: "deltas", cursors: [{ streamId, cursor }] },
     });
@@ -456,7 +860,7 @@ test("the live stream supports cursors and stopping keeps partial text", async (
   );
   expect((await sync(deltas.at(-1).end)).streams.deltas).toEqual([]);
 
-  expect(await t.mutation(stopMessage, thread)).toBe(true);
+  expect(await t.mutation(stopMessage, { userId })).toBe(true);
   await tick();
   controller.close();
   await t.finishInProgressScheduledFunctions();
@@ -464,17 +868,17 @@ test("the live stream supports cursors and stopping keeps partial text", async (
   const stopped = await list();
   expect(stopped.streams.messages).toEqual([]);
   expect(stopped.page[1]).toMatchObject({ status: "failed", text: "Partial." });
-  expect(await t.mutation(stopMessage, thread)).toBe(false);
+  expect(await t.mutation(stopMessage, { userId })).toBe(false);
 });
 
 test("permanent gateway errors end the workflow without retrying", async () => {
   const { t, userId, finish, requests } = await setup(() =>
     Response.json({ error: { message: "Invalid input", code: 400 } }, { status: 400 }),
   );
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Bad request" });
+  await t.mutation(sendMessage, { userId, message: "Bad request" });
   await finish();
   expect(requests).toHaveLength(1);
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "failed" });
 });
 
@@ -484,12 +888,11 @@ test("a temporary outage retries the continuation without replaying the tool", a
     if (n === 2) return Response.json({ error: { message: "Busy", code: 503 } }, { status: 503 });
     return stream({ content: "Recovered" });
   });
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
+  await t.mutation(sendMessage, { userId, message: "Check pwd" });
   await finish();
   expect(requests).toHaveLength(3);
   expect(requests[2].messages.at(-1)).toEqual(requests[1].messages.at(-1));
   const { page } = await t.query(getMessages, {
-    threadId,
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
@@ -503,10 +906,9 @@ test("a restarted action resumes from a saved tool result before the workflow jo
   const { t, userId, requests, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Finished" }),
   );
-  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
+  const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
   // Commit the first result without advancing the scheduler, then replay the same step.
   const step = {
-    threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
@@ -514,9 +916,8 @@ test("a restarted action resumes from a saved tool result before the workflow jo
     index: 0,
   };
   const saved = await t.action(internal.agent.workflow.streamStep, step);
-  expect(saved).not.toBe("done");
-  expect(saved).not.toBe("failed");
-  expect(await t.action(internal.agent.workflow.streamStep, step)).toBe(saved);
+  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
+  expect(await t.action(internal.agent.workflow.streamStep, step)).toEqual(saved);
   expect(requests).toHaveLength(1);
   await finish();
   expect(requests).toHaveLength(2);
@@ -527,19 +928,17 @@ test("stopping between tool execution and continuation prevents the next workflo
   const { t, userId, requests, boatApi, mcpApi, boatCalls, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Should not run" }),
   );
-  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
+  const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
   const saved = await t.action(internal.agent.workflow.streamStep, {
-    threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
     order: 0,
     index: 0,
   });
-  expect(saved).not.toBe("done");
-  expect(saved).not.toBe("failed");
-  expect(await t.mutation(stopMessage, { userId, threadId })).toBe(true);
-  expect(await t.mutation(stopMessage, { userId, threadId })).toBe(false);
+  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
+  expect(await t.mutation(stopMessage, { userId })).toBe(true);
+  expect(await t.mutation(stopMessage, { userId })).toBe(false);
   await finish();
   expect(requests).toHaveLength(1);
   expect(boatCalls.at(-1)).toEqual({ method: "POST", path: "/sandboxes/sb_1/stop", body: {} });
@@ -548,7 +947,6 @@ test("stopping between tool execution and continuation prevents the next workflo
   });
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
   const { page } = await t.query(getMessages, {
-    threadId,
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
@@ -564,7 +962,7 @@ test("transient Boat 503 retries and self-heals sandboxes in error state", async
         return Response.json({ error: { code: "no_ready_machine", message: "Busy" } }, { status: 503 });
     },
   );
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Hi" });
+  await t.mutation(sendMessage, { userId, message: "Hi" });
   await finish();
   expect(creates).toBe(2);
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
@@ -572,7 +970,7 @@ test("transient Boat 503 retries and self-heals sandboxes in error state", async
     "POST /sandboxes",
     "POST /sandboxes/sb_1/stop",
   ]);
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Recovered" });
 });
 
@@ -585,18 +983,17 @@ test("stale ready sandbox refreshes and resumes after TTL auto-stop", async () =
         return Response.json({ sandbox: { id: "sb_1", name: "test", state: "archived" } });
     },
   );
-  // Provision once without stopping (simulates a cached ready row that later auto-stopped remotely).
   await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
   remoteArchived = true;
   boatCalls.length = 0;
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Resume please" });
+  await t.mutation(sendMessage, { userId, message: "Resume please" });
   await finish();
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "GET /sandboxes/sb_1",
     "POST /sandboxes/sb_1/resume",
     "POST /sandboxes/sb_1/stop",
   ]);
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Ok" });
 });
 
@@ -613,14 +1010,14 @@ test("a sandbox left in error state is destroyed and recreated on the next turn"
   );
   await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
   boatCalls.length = 0;
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Try again" });
+  await t.mutation(sendMessage, { userId, message: "Try again" });
   await finish();
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
     "DELETE /sandboxes/sb_bad",
     "POST /sandboxes",
     "POST /sandboxes/sb_1/stop",
   ]);
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Fresh" });
 });
 
@@ -629,12 +1026,11 @@ test("500 MB attachment limit applies per message rather than across thread hist
   const MB = 1024 * 1024;
   const first = await Promise.all(Array.from({ length: 3 }, () => upload("image/png", { size: 100 * MB })));
   const second = await Promise.all(Array.from({ length: 3 }, () => upload("image/png", { size: 100 * MB })));
-  const { threadId } = await t.mutation(sendMessage, { userId, attachments: first });
+  await t.mutation(sendMessage, { userId, attachments: first });
   await finish();
-  await t.mutation(sendMessage, { userId, threadId, attachments: second });
+  await t.mutation(sendMessage, { userId, attachments: second });
   await finish();
   const { page } = await t.query(getMessages, {
-    threadId,
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
@@ -692,17 +1088,15 @@ test("sandbox create and resume inject personal GitHub, Convex, and Disposabl CL
   );
 
   // Step 0 opens the sandbox and leaves it running after a tool call so we can verify the key is live mid-turn.
-  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check auth" });
+  const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check auth" });
   const saved = await t.action(internal.agent.workflow.streamStep, {
-    threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
     order: 0,
     index: 0,
   });
-  expect(saved).not.toBe("done");
-  expect(saved).not.toBe("failed");
+  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
 
   const createEnv = { ...boatCalls[0].body.env };
   const createdApiKey = createEnv.DISPOSABL_API_KEY;
@@ -744,7 +1138,7 @@ test("sandbox create and resume inject personal GitHub, Convex, and Disposabl CL
   // On the next turn, expire the initial GitHub token and verify resume receives the refreshed token and a new CLI key.
   validGithubToken = "ghu_expired_now";
   boatCalls.length = 0;
-  await t.mutation(sendMessage, { userId, threadId, message: "Push changes" });
+  await t.mutation(sendMessage, { userId, message: "Push changes" });
   await finish();
 
   expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
@@ -803,7 +1197,7 @@ test("sandbox create and resume mint an organization GitHub installation token w
     }),
   );
 
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Clone org repo" });
+  await t.mutation(sendMessage, { userId, message: "Clone org repo" });
   await finish();
   expect(boatCalls[0].body.env).toMatchObject({
     GH_TOKEN: "ghs_org_token_1",
@@ -817,7 +1211,7 @@ test("sandbox create and resume mint an organization GitHub installation token w
   expect(tokenRequestBodies[0]).toBe("");
 
   boatCalls.length = 0;
-  await t.mutation(sendMessage, { userId, threadId, message: "Resume org repo" });
+  await t.mutation(sendMessage, { userId, message: "Resume org repo" });
   await finish();
   expect(boatCalls[0]).toMatchObject({
     method: "POST",
@@ -865,13 +1259,13 @@ test("revoked GitHub and Convex connections degrade gracefully while keeping Dis
     }),
   );
 
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Hello" });
+  await t.mutation(sendMessage, { userId, message: "Hello" });
   await finish();
   expect(boatCalls[0].body.env).toEqual({
     DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
     DISPOSABL_API_ORIGIN: TEST_SITE_URL,
   });
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
-  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Still works" });
 });
