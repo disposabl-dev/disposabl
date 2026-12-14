@@ -35,7 +35,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "query",
         "internal",
         { fileId: string; userId: string },
-        { contentType: string; url: string },
+        { contentType: string; size?: number; url: string },
         Name
       >;
       generateUploadUrl: FunctionReference<

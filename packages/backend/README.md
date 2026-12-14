@@ -39,6 +39,7 @@ no provider credentials. E2E telemetry, replay caching and retries are off.
 
 | Coverage | What runs locally |
 | --- | --- |
+| [Agent](tests/agent.test.js) | Convex Agent and Workflow process simulated Gateway streams, attachments, tool calls, retries and cancellation. |
 | [Connections](tests/connections.test.js) | Real callbacks and token encryption with controlled provider replies. Tests cover cancellation, expiry, replay, owner checks, revoked access and outages. |
 | [Provisioning](tests/provisioning.e2e.ts) | The public create action, OAuth redirects, repository creation, project creation, name collisions and recovery after a partial failure. A branch, PR, follow-up commit, merge and direct push supply commit IDs for signed workflow deliveries. |
 | [Deployments](tests/deployments.test.js) | Webhook signature checks, out-of-order jobs, retries, force-pushes, preview ownership, production isolation, upload eligibility and private download links. |
@@ -348,6 +349,42 @@ curl "$CONVEX_SITE_URL/api/users/me" -H "Authorization: Bearer $API_KEY"
 curl "$CONVEX_SITE_URL/api/items/save" -H "Authorization: Bearer $API_KEY" \
   --json '{"title":"Draft","tags":["work"]}'
 ```
+
+## Agent messages
+
+The agent uses `meta/muse-ember-1.1:free` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup).
+Use a deployment with Gateway access. The action authenticates with a Convex
+service token. The corresponding MCP tools and key scopes are
+`agent_sendMessage`, `agent_getMessages` and `agent_stopMessage`.
+
+To exercise a tool call, send a message and read the thread again as it streams.
+
+```sh
+thread=$(curl -fsS "$CONVEX_SITE_URL/api/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
+  --json '{"message":"Use currentTime once and report the UTC timestamp."}' | jq -r .threadId)
+curl -fsSG "$CONVEX_SITE_URL/api/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
+  --data-urlencode "args=$(jq -cn --arg id "$thread" '{threadId:$id,paginationOpts:{cursor:null,numItems:20},streamArgs:{kind:"list"}}')"
+```
+
+`sendMessage` returns `threadId` and `userMessageId`. Supply `threadId` on later
+sends to continue the thread. Each model call, including the continuation after
+a tool result, runs in a separate Workflow action. A turn can use up to eight
+model calls. The last call has tools disabled.
+
+To send files, use `api.files.generateUploadUrl` with the file's content type,
+then upload using the returned method and exact `contentType` header. Pass
+`attachments: [{ fileId, storageId, filename }]` with or without `message`.
+Include the POST response's `storageId` on first use. Omit it for PUT uploads.
+The filename is optional. The [attachment validator](convex/agent/attachments.ts)
+checks the uploaded media type for images, PDFs, audio and video. The combined
+file budget per model request is 11 MiB before base64 encoding.
+
+Pass `continueCursor` as the next page's `paginationOpts.cursor`. For live
+updates, pass `streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] }`
+using an ID from `streams.messages`. Advance the cursor to the last delta's
+`end`. POST `{ threadId }` to `/api/agent/stopMessage` to cancel the latest
+pending reply. Without a thread, reads return an empty page and stop returns
+`false`.
 
 ## Web hosting
 

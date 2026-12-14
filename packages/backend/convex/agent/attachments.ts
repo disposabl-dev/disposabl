@@ -2,7 +2,7 @@ import type { UIMessage } from "@convex-dev/agent";
 import type { ModelMessage } from "ai";
 import { v, type Infer } from "convex/values";
 import { components } from "../_generated/api";
-import type { MutationCtx, QueryCtx, ActionCtx } from "../_generated/server";
+import type { ActionCtx, MutationCtx, QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
 
 export const attachment = v.object({
@@ -44,22 +44,30 @@ const supportedTypes = new Set([
 
 const { lib } = components.files;
 
-export async function filePart(
-  ctx: MutationCtx,
-  userId: string,
-  { fileId, storageId, filename }: Infer<typeof attachment>,
-) {
-  if (storageId !== undefined) await ctx.runMutation(lib.getFile, { userId, fileId, storageId });
-  const { contentType } = await ctx.runQuery(lib.fileInfo, { userId, fileId });
-  const mediaType = contentType === "video/quicktime" ? "video/mov" : contentType;
-  ensure(supportedTypes.has(mediaType), `Unsupported attachment type: ${contentType}.`);
-  // Keep only the owned file ID in the thread. Bucket download URLs expire in five minutes.
-  return {
-    type: "file",
-    mediaType,
-    filename,
-    data: { type: "reference", reference: { disposabl: fileId } },
-  } as const;
+// Base64 expands the files by a third. Leave room for text in the Gateway's 16 MiB request.
+const fileBudget = 11 * 1024 * 1024;
+const tooLarge = "Attachments exceed the 11 MiB limit.";
+
+export async function fileParts(ctx: MutationCtx, userId: string, uploads: Infer<typeof attachment>[]) {
+  const parts = [];
+  let remaining = fileBudget;
+  for (const { fileId, storageId, filename } of uploads) {
+    if (storageId !== undefined) await ctx.runMutation(lib.getFile, { userId, fileId, storageId });
+    const { contentType, size } = await ctx.runQuery(lib.fileInfo, { userId, fileId });
+    const mediaType = contentType === "video/quicktime" ? "video/mov" : contentType;
+    ensure(supportedTypes.has(mediaType), `Unsupported attachment type: ${contentType}.`);
+    // Bucket sizes are only available at download time.
+    remaining -= size ?? 0;
+    ensure(remaining >= 0, tooLarge);
+    // Keep only the owned file ID in the thread. Bucket download URLs expire in five minutes.
+    parts.push({
+      type: "file",
+      mediaType,
+      filename,
+      data: { type: "reference", reference: { disposabl: fileId } },
+    } as const);
+  }
+  return parts;
 }
 
 export async function resolveFiles(ctx: QueryCtx, userId: string, page: UIMessage[]) {
@@ -73,8 +81,7 @@ export async function resolveFiles(ctx: QueryCtx, userId: string, page: UIMessag
 }
 
 export async function modelMessages(ctx: ActionCtx, userId: string, messages: ModelMessage[]) {
-  // Base64 expands the files by a third. Leave room for text in the Gateway's 16 MiB request.
-  let remaining = 11 * 1024 * 1024;
+  let remaining = fileBudget;
   for (const message of messages) {
     if (message.role !== "user" || typeof message.content === "string") continue;
     for (const part of message.content) {
@@ -90,10 +97,10 @@ export async function modelMessages(ctx: ActionCtx, userId: string, messages: Mo
       const response = await fetch(url, { redirect: "error" });
       ensure(response.ok, "Attachment download failed.");
       const size = Number(response.headers.get("content-length"));
-      ensure(size <= remaining, "Attachments exceed the Gateway request limit.");
+      ensure(size <= remaining, tooLarge);
       const bytes = await response.arrayBuffer();
       remaining -= bytes.byteLength;
-      ensure(remaining >= 0, "Attachments exceed the Gateway request limit.");
+      ensure(remaining >= 0, tooLarge);
       part.data = new Uint8Array(bytes);
     }
   }

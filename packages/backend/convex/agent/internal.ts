@@ -1,7 +1,7 @@
 import {
   createThread,
-  saveMessage,
   listUIMessages,
+  saveMessage,
   syncStreams,
   vStreamArgs,
   vStreamUIMessagesReturnValue,
@@ -13,7 +13,7 @@ import { v, type Infer, type ObjectType } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
-import { attachment, filePart, resolveFiles } from "./attachments";
+import { attachment, fileParts, resolveFiles } from "./attachments";
 
 const { agent } = components;
 const threadArgs = { userId: v.id("users"), threadId: v.optional(v.string()) };
@@ -34,7 +34,7 @@ export const sendMessage = internalMutation({
     const { userId, message, attachments = [] } = args;
     ensure(message?.trim() || attachments.length, "Message cannot be empty.");
     const existing = await ownedThread(ctx, args);
-    const files = await Promise.all(attachments.map((file) => filePart(ctx, userId, file)));
+    const files = await fileParts(ctx, userId, attachments);
     const threadId = existing ?? (await createThread(ctx, agent, { userId }));
     const content = message?.trim() ? [{ type: "text" as const, text: message }, ...files] : files;
     const { messageId: promptMessageId, message: prompt } = await saveMessage(ctx, agent, {

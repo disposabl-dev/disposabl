@@ -2,7 +2,15 @@ import { AwsClient } from "aws4fetch";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import { env, internalAction, internalMutation, mutation, query, type MutationCtx, type QueryCtx } from "./_generated/server";
+import {
+  env,
+  internalAction,
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
 import { uploadResult } from "./schema";
 
 const hour = 60 * 60 * 1000;
@@ -140,14 +148,14 @@ export const getFile = mutation({
 
 export const fileInfo = query({
   args: { fileId: v.string(), userId: v.string() },
-  returns: v.object({ url: v.string(), contentType: v.string() }),
+  returns: v.object({ url: v.string(), contentType: v.string(), size: v.optional(v.number()) }),
   handler: async (ctx, { fileId, userId }) => {
     const file = await ownedFile(ctx, userId, fileId);
-    const contentType = file.storageId
-      ? (await ctx.db.system.get("_storage", file.storageId))?.contentType
-      : file.contentType;
+    const blob = file.storageId && (await ctx.db.system.get("_storage", file.storageId));
+    const contentType = blob?.contentType ?? file.contentType;
     return {
       url: await downloadUrl(ctx, file),
+      size: blob?.size,
       contentType: contentType?.split(";", 1)[0].trim().toLowerCase() || "application/octet-stream",
     };
   },

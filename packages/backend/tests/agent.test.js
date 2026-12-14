@@ -59,6 +59,17 @@ function stream(delta, finish_reason = "stop") {
   });
 }
 
+function clockCall() {
+  return stream(
+    {
+      tool_calls: [
+        { index: 0, id: "time", type: "function", function: { name: "currentTime", arguments: "{}" } },
+      ],
+    },
+    "tool_calls",
+  );
+}
+
 async function setup(reply = () => stream({ content: "Hello" })) {
   const t = createTest({ transactionLimits: true });
   agents.register(t);
@@ -99,16 +110,7 @@ async function setup(reply = () => stream({ content: "Hello" })) {
 
 test("a tool call and its streamed continuation run in separate durable steps", async () => {
   const { t, userId, requests, finish, workflowApi } = await setup((n) =>
-    n === 1
-      ? stream(
-          {
-            tool_calls: [
-              { index: 0, id: "time", type: "function", function: { name: "currentTime", arguments: "{}" } },
-            ],
-          },
-          "tool_calls",
-        )
-      : stream({ content: "Time checked" }),
+    n === 1 ? clockCall() : stream({ content: "Time checked" }),
   );
   const { threadId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
   const { workflowId } = await t.run(({ db }) => db.query("agentRuns").unique());
@@ -181,7 +183,12 @@ test("uploads are validated before saving and resolved for the UI and model", as
   expect(await t.run(({ db }) => db.query("agentRuns").first())).toBeNull();
   const { threadId } = await t.mutation(sendMessage, {
     userId,
-    attachments: [{ ...png, filename: "test.png" }],
+    attachments: [
+      { ...png, filename: "test.png" },
+      { ...(await upload("application/pdf")), filename: "test.pdf" },
+      await upload("audio/mpeg"),
+      await upload("video/webm"),
+    ],
   });
   const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
   expect(page[0].parts[0]).toMatchObject({
@@ -191,11 +198,14 @@ test("uploads are validated before saving and resolved for the UI and model", as
     url: expect.stringContaining("/api/storage/"),
   });
   await finish();
-  expect(requests[0].messages[0].content[0]).toEqual({
-    type: "image_url",
-    image_url: { url: "data:image/png;base64,c2FtcGxl" },
-  });
+  expect(requests[0].messages[0].content).toMatchObject([
+    { type: "image_url", image_url: { url: "data:image/png;base64,c2FtcGxl" } },
+    { type: "file", file: { filename: "test.pdf", file_data: "data:application/pdf;base64,c2FtcGxl" } },
+    { type: "input_audio", input_audio: { format: "mp3", data: "c2FtcGxl" } },
+    { type: "video_url", video_url: { url: "data:video/webm;base64,c2FtcGxl" } },
+  ]);
 });
+
 test("other users cannot read, extend or stop a thread", async () => {
   const { t, userId } = await setup();
   const { threadId } = await t.mutation(sendMessage, { userId, message: "Private" });
@@ -265,4 +275,49 @@ test("permanent gateway errors end the workflow without retrying", async () => {
   expect(requests).toHaveLength(1);
   const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
   expect(page[1]).toMatchObject({ role: "assistant", status: "failed" });
+});
+
+test("a temporary outage retries the continuation without replaying the tool", async () => {
+  const { t, userId, finish, requests } = await setup((n) => {
+    if (n === 1) return clockCall();
+    if (n === 2) return Response.json({ error: { message: "Busy", code: 503 } }, { status: 503 });
+    return stream({ content: "Recovered" });
+  });
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Check the time" });
+  await finish();
+  expect(requests).toHaveLength(3);
+  expect(requests[2].messages.at(-1)).toEqual(requests[1].messages.at(-1));
+  const { page } = await t.query(getMessages, {
+    threadId,
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.map(({ role, status, text }) => [role, status, text])).toEqual([
+    ["user", "success", "Check the time"],
+    ["assistant", "success", "Recovered"],
+  ]);
+});
+
+test("a restarted action resumes from a saved tool result before the workflow journal catches up", async () => {
+  const { t, userId, requests, finish } = await setup((n) =>
+    n === 1 ? clockCall() : stream({ content: "Finished" }),
+  );
+  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
+  const { workflowId } = await t.run(({ db }) => db.query("agentRuns").unique());
+  // Commit the first result without advancing the scheduler, then replay the same step.
+  const step = {
+    threadId,
+    userId,
+    workflowId,
+    after: userMessageId,
+    promptMessageId: userMessageId,
+    index: 0,
+  };
+  const saved = await t.action(internal.agent.workflow.streamStep, step);
+  expect(saved.toolMessageId).toBeString();
+  expect(await t.action(internal.agent.workflow.streamStep, step)).toEqual(saved);
+  expect(requests).toHaveLength(1);
+  await finish();
+  expect(requests).toHaveLength(2);
+  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "time" });
 });
