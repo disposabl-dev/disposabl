@@ -19,6 +19,7 @@ const teamId = 42;
 function github(privateKey: string, actionsKey: { publicKey: Uint8Array; privateKey: Uint8Array }) {
   const baseUrl = "https://api.github.com";
   const secrets = new Map<string, Record<string, string>>();
+  let failNextDelete = false;
   const server = createServer(githubPlugin, {
     baseUrl,
     appKeyResolver: (id) => createAppKeyResolver(server.store)(id),
@@ -101,6 +102,30 @@ function github(privateKey: string, actionsKey: { publicKey: Uint8Array; private
       secrets.set(key, existing);
       return new Response(null, { status: 201 });
     }
+    const repoByIdMatch = /^\/repositories\/(\d+)$/.exec(path);
+    if (request.method === "GET" && repoByIdMatch) {
+      const token = request.headers.get("authorization")?.split(" ")[1];
+      const grant = token && tokenMap.get(token)?.installation;
+      assert(grant && grant.permissions.administration === "write");
+      request.headers.set("authorization", "Bearer offline-developer");
+      return app.fetch(request);
+    }
+    const deleteRepoMatch = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
+    if (request.method === "DELETE" && deleteRepoMatch) {
+      const token = request.headers.get("authorization")?.split(" ")[1];
+      const grant = token && tokenMap.get(token)?.installation;
+      const [, repoOwner, repoName] = deleteRepoMatch;
+      assert(grant && grant.permissions.administration === "write");
+      assert.equal(grant.installationId, repoOwner === org ? 101 : 102);
+      if (failNextDelete) {
+        failNextDelete = false;
+        return Response.json({}, { status: 503 });
+      }
+      request.headers.set("authorization", "Bearer offline-developer");
+      const response = await app.fetch(request);
+      if (response.status === 204) secrets.delete(`${repoOwner}/${repoName}`);
+      return response;
+    }
     if (request.method === "POST" && path === "/user/repos") {
       const token = request.headers.get("authorization")?.split(" ")[1];
       // GitHub rejects installation tokens on POST /user/repos; require the user OAuth token.
@@ -146,13 +171,20 @@ function github(privateKey: string, actionsKey: { publicKey: Uint8Array; private
     }
     return response;
   };
-  return { handle, secrets };
+  return {
+    handle,
+    secrets,
+    failNextDelete: () => {
+      failNextDelete = true;
+    },
+  };
 }
 
 function convex() {
   const projects: { id: number; name: string }[] = [];
   const codes = new Set<string>();
   let failNext = false;
+  let nextProjectId = 1000;
   async function handle(request: Request) {
     const { origin, pathname, searchParams } = new URL(request.url);
     if (origin === "https://dashboard.convex.dev" && pathname === "/oauth/authorize/team") {
@@ -204,6 +236,13 @@ function convex() {
       assert(proj);
       return Response.json({});
     }
+    const deleteProjectMatch = /^\/v1\/projects\/(\d+)\/delete$/.exec(pathname);
+    if (request.method === "POST" && deleteProjectMatch) {
+      const index = projects.findIndex((p) => p.id === Number(deleteProjectMatch[1]));
+      if (index === -1) return new Response(null, { status: 404 });
+      projects.splice(index, 1);
+      return new Response(null, { status: 200 });
+    }
     assert.equal(request.method, "POST");
     assert.equal(pathname, "/v1/teams/" + teamId + "/create_project");
     const body = await request.json();
@@ -214,7 +253,7 @@ function convex() {
       failNext = false;
       return Response.json({}, { status: 503 });
     }
-    const project = { id: 1000 + projects.length, name: projectName };
+    const project = { id: nextProjectId++, name: projectName };
     projects.push(project);
     const deploymentName = "qa-" + project.id;
     return Response.json({
@@ -261,6 +300,7 @@ export const providers = defineService({
       projects: () => team.projects,
       secrets: (repo: string) => git.secrets.get(repo) ?? {},
       failNextProject: () => team.failNextProject(),
+      failNextRepoDelete: () => git.failNextDelete(),
       async dispatch(url: string, method: string, headers: Record<string, string>, body?: string) {
         const request = new Request(url, { method, headers, body });
         const { origin, pathname } = new URL(url);

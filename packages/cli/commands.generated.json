@@ -264,6 +264,35 @@
       }
     },
     {
+      "path": "apps/delete",
+      "name": "apps_delete",
+      "command": [
+        "apps",
+        "delete"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "DELETE",
+      "kind": "action",
+      "destructive": true,
+      "description": "Delete an app along with its GitHub repository, Convex project, previews, deployments, and storage files.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "apps/get",
       "name": "apps_get",
       "command": [

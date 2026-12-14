@@ -256,6 +256,7 @@ export async function checkGithub(
     if (!userClient) return null;
     return {
       createRepo: (slug: string) => createRepo(userClient, owner, true, slug),
+      deleteRepo: (repo: string, repositoryId: number) => deleteRepo(client, owner, repo, repositoryId),
       getRepoPublicKey: (repo: string) => getRepoPublicKey(client, owner, repo),
       putRepoSecret: (repo: string, name: string, encryptedValue: string, keyId: string) =>
         putRepoSecret(client, owner, repo, name, encryptedValue, keyId),
@@ -267,6 +268,7 @@ export async function checkGithub(
   return membership.safeParse(admin?.data).data?.user.id === member.id
     ? {
         createRepo: (slug: string) => createRepo(client, owner, false, slug),
+        deleteRepo: (repo: string, repositoryId: number) => deleteRepo(client, owner, repo, repositoryId),
         getRepoPublicKey: (repo: string) => getRepoPublicKey(client, owner, repo),
         putRepoSecret: (repo: string, name: string, encryptedValue: string, keyId: string) =>
           putRepoSecret(client, owner, repo, name, encryptedValue, keyId),
@@ -296,6 +298,35 @@ async function createRepo(client: Octokit, owner: string, personal: boolean, nam
   const id = positiveId.safeParse(repo.id).data;
   ensure(id && repo.owner?.login === owner, warning, 502);
   return id;
+}
+
+const repoDetails = z.object({
+  id: positiveId,
+  name: login,
+  owner: z.object({ login }),
+});
+
+async function deleteRepo(client: Octokit, owner: string, repo: string, repositoryId: number) {
+  const lookup = await client
+    .request("GET /repositories/{repository_id}", { repository_id: repositoryId })
+    .catch((error) => {
+      if (error instanceof RequestError && error.status === 404) return null;
+      return githubError(error, `Could not look up GitHub repository ${owner}/${repo}.`);
+    });
+  if (!lookup) return false;
+  const parsed = repoDetails.safeParse(lookup.data).data;
+  ensure(parsed && parsed.id === repositoryId, `Could not verify GitHub repository ${owner}/${repo}.`, 502);
+  ensure(
+    parsed.owner.login.toLowerCase() === owner.toLowerCase(),
+    `GitHub repository ${owner}/${repo} is now owned by ${parsed.owner.login} and cannot be deleted.`,
+  );
+  return client.rest.repos
+    .delete({ owner: parsed.owner.login, repo: parsed.name })
+    .then(() => true)
+    .catch((error) => {
+      if (error instanceof RequestError && error.status === 404) return false;
+      return githubError(error, `Could not delete GitHub repository ${parsed.owner.login}/${parsed.name}.`);
+    });
 }
 
 const publicKeySchema = z.object({

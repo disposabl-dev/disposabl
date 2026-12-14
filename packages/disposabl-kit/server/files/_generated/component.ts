@@ -24,6 +24,13 @@ import type { FunctionReference } from "convex/server";
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     lib: {
+      deleteFiles: FunctionReference<
+        "mutation",
+        "internal",
+        { fileIds: Array<string>; userId: string },
+        number,
+        Name
+      >;
       deleteUserFiles: FunctionReference<
         "mutation",
         "internal",

@@ -15,6 +15,15 @@ function newFeedbackKey() {
 
 const { name, platforms, features } = schema.doc("apps").fields;
 export const createFields = { name, platforms: v.optional(platforms), features };
+export const deleteFields = { appId: v.id("apps") };
+export const deleteResult = v.object({
+  appId: v.id("apps"),
+  deletedGithubRepo: v.boolean(),
+  deletedConvexProject: v.boolean(),
+  deletedPreviews: v.number(),
+  deletedDeployments: v.number(),
+  deletedFiles: v.number(),
+});
 
 const args = { userId: v.id("users"), ...createFields };
 
@@ -92,4 +101,41 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
       `${reason} ${created} and Convex project ${slug} (ID ${convexProjectId}). Check both before retrying.`,
     );
   }
+}
+
+export async function deleteApp(
+  ctx: ActionCtx,
+  { userId, appId }: { userId: Id<"users">; appId: Id<"apps"> },
+): Promise<ObjectType<typeof deleteResult.fields>> {
+  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
+  ensure(app, "App not found.");
+
+  const { github, deleteRepo, deleteConvexProject } = await requireConnections(ctx, userId);
+  ensure(
+    github.owner.toLowerCase() === app.githubOwner.toLowerCase(),
+    `Connect GitHub account ${app.githubOwner} to delete this app.`,
+  );
+
+  const deletedConvexProject = await deleteConvexProject(app.convexProjectId);
+  const deletedGithubRepo = await deleteRepo(app.githubRepoName, app.githubRepositoryId);
+
+  let deletedDeployments = 0;
+  let deletedPreviews = 0;
+  let deletedFiles = 0;
+  for (;;) {
+    const batch = await ctx.runMutation(internal.apps.internal.purgeRecords, { userId, appId });
+    deletedDeployments += batch.deletedDeployments;
+    deletedPreviews += batch.deletedPreviews;
+    deletedFiles += batch.deletedFiles;
+    if (batch.done) break;
+  }
+
+  return {
+    appId,
+    deletedGithubRepo,
+    deletedConvexProject,
+    deletedPreviews,
+    deletedDeployments,
+    deletedFiles,
+  };
 }
