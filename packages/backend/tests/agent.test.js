@@ -101,7 +101,11 @@ async function setup(reply = () => stream({ content: "Hello" })) {
     for (let i = 0; i < 80; i++) {
       jest.advanceTimersByTime(250);
       await t.finishInProgressScheduledFunctions();
-      if (!(await t.run(({ db }) => db.query("agentRuns").first()))) return;
+      const { page } = await t.query(workflowApi.workflow.list, {
+        order: "desc",
+        paginationOpts: { cursor: null, numItems: 20 },
+      });
+      if (page.every((run) => run.runResult !== undefined)) return;
     }
     throw new Error("Workflow did not finish");
   }
@@ -113,8 +117,11 @@ test("a tool call and its streamed continuation run in separate durable steps", 
     n === 1 ? clockCall() : stream({ content: "Time checked" }),
   );
   const { threadId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
-  const { workflowId } = await t.run(({ db }) => db.query("agentRuns").unique());
   await finish();
+  const { page: runs } = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 1 },
+  });
   expect(requests).toHaveLength(2);
   expect(requests[0]).toMatchObject({
     url: "https://ai-gateway.convex.test/v1/chat/completions",
@@ -122,7 +129,11 @@ test("a tool call and its streamed continuation run in separate durable steps", 
     stream: true,
   });
   expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "time" });
-  const steps = await t.query(workflowApi.workflow.listSteps, { workflowId, order: "asc", paginationOpts });
+  const steps = await t.query(workflowApi.workflow.listSteps, {
+    workflowId: runs[0].workflowId,
+    order: "asc",
+    paginationOpts,
+  });
   expect(steps.page).toHaveLength(2);
   const { page } = await t.query(getMessages, {
     threadId,
@@ -167,7 +178,7 @@ test("optional threads, pagination and stopping only the newest queued reply", a
 });
 
 test("uploads are validated before saving and resolved for the UI and model", async () => {
-  const { t, userId, upload, finish, requests } = await setup();
+  const { t, userId, upload, finish, requests, workflowApi } = await setup();
   await expect(t.mutation(sendMessage, { userId, message: " ", attachments: [] })).rejects.toThrow(
     "Message cannot be empty",
   );
@@ -180,7 +191,11 @@ test("uploads are validated before saving and resolved for the UI and model", as
   await expect(t.mutation(sendMessage, { userId: other, attachments: [png] })).rejects.toThrow(
     "File not found",
   );
-  expect(await t.run(({ db }) => db.query("agentRuns").first())).toBeNull();
+  const { page: runs } = await t.query(workflowApi.workflow.list, {
+    order: "desc",
+    paginationOpts: { cursor: null, numItems: 1 },
+  });
+  expect(runs).toEqual([]);
   const { threadId } = await t.mutation(sendMessage, {
     userId,
     attachments: [
@@ -303,12 +318,10 @@ test("a restarted action resumes from a saved tool result before the workflow jo
     n === 1 ? clockCall() : stream({ content: "Finished" }),
   );
   const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
-  const { workflowId } = await t.run(({ db }) => db.query("agentRuns").unique());
   // Commit the first result without advancing the scheduler, then replay the same step.
   const step = {
     threadId,
     userId,
-    workflowId,
     after: userMessageId,
     promptMessageId: userMessageId,
     index: 0,
@@ -320,4 +333,29 @@ test("a restarted action resumes from a saved tool result before the workflow jo
   await finish();
   expect(requests).toHaveLength(2);
   expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "time" });
+});
+
+test("stopping between tool execution and continuation prevents the next workflow step", async () => {
+  const { t, userId, requests, finish } = await setup((n) =>
+    n === 1 ? clockCall() : stream({ content: "Should not run" }),
+  );
+  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
+  const saved = await t.action(internal.agent.workflow.streamStep, {
+    threadId,
+    userId,
+    after: userMessageId,
+    promptMessageId: userMessageId,
+    index: 0,
+  });
+  expect(saved.toolMessageId).toBeString();
+  expect(await t.mutation(stopMessage, { userId, threadId })).toBe(true);
+  expect(await t.mutation(stopMessage, { userId, threadId })).toBe(false);
+  await finish();
+  expect(requests).toHaveLength(1);
+  const { page } = await t.query(getMessages, {
+    threadId,
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.at(-1)).toMatchObject({ role: "assistant", status: "failed", text: "Stopped by user" });
 });

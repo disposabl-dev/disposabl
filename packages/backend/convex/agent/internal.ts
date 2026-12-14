@@ -1,12 +1,15 @@
 import {
+  abortStream,
   createThread,
+  listMessages,
+  listStreams,
   listUIMessages,
   saveMessage,
   syncStreams,
   vStreamArgs,
   vStreamUIMessagesReturnValue,
 } from "@convex-dev/agent";
-import { cancel, start } from "@convex-dev/workflow";
+import { start } from "@convex-dev/workflow";
 import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { paginationOptsValidator } from "convex/server";
 import { v, type Infer, type ObjectType } from "convex/values";
@@ -14,6 +17,7 @@ import { components, internal } from "../_generated/api";
 import type { QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
 import { attachment, fileParts, resolveFiles } from "./attachments";
+import { stopped } from "./workflow";
 
 const { agent } = components;
 const threadArgs = { userId: v.id("users"), threadId: v.optional(v.string()) };
@@ -42,7 +46,7 @@ export const sendMessage = internalMutation({
       userId,
       message: { role: "user", content },
     });
-    const workflowId = await start(
+    await start(
       ctx,
       internal.agent.workflow.processMessage,
       {
@@ -56,7 +60,6 @@ export const sendMessage = internalMutation({
         context: { threadId, order: prompt.order, promptMessageId },
       },
     );
-    await ctx.db.insert("agentRuns", { threadId, order: prompt.order, workflowId });
     return { threadId, userMessageId: promptMessageId };
   },
 });
@@ -69,14 +72,37 @@ export const stopMessage = internalMutation({
   handler: async (ctx, args) => {
     const threadId = await ownedThread(ctx, args);
     if (!threadId) return false;
-    const run = await ctx.db
-      .query("agentRuns")
-      .withIndex("by_threadId_and_order", (q) => q.eq("threadId", threadId))
-      .order("desc")
-      .first();
-    if (!run) return false;
-    await cancel(ctx, components.workflow, run.workflowId);
-    return true;
+    const { page } = await listMessages(ctx, agent, {
+      threadId,
+      paginationOpts: { cursor: null, numItems: 1 },
+    });
+    const [latest] = page;
+    if (!latest) return false;
+    if (await abortStream(ctx, agent, { threadId, order: latest.order, reason: stopped })) {
+      return true;
+    }
+    const streams = await listStreams(ctx, agent, { threadId });
+    if (latest.status === "pending") {
+      if (streams.some((s) => s.order === latest.order && s.status === "aborted")) return false;
+      await ctx.runMutation(agent.messages.finalizeMessage, {
+        messageId: latest._id,
+        result: { status: "failed", error: stopped },
+      });
+      return true;
+    }
+    if (latest.message?.role === "user" || latest.message?.role === "tool") {
+      await ctx.runMutation(agent.messages.addMessages, {
+        threadId,
+        order: latest.order,
+        messages: [{ message: { role: "assistant", content: stopped }, status: "failed", error: stopped }],
+      });
+      return true;
+    }
+    const active = streams.find((s) => s.status === "streaming");
+    if (active) {
+      return await abortStream(ctx, agent, { streamId: active.streamId, reason: stopped });
+    }
+    return false;
   },
 });
 
