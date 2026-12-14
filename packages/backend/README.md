@@ -159,6 +159,43 @@ password-only deployments can start. It also sets the shared minimum for new
 passwords to 8 characters. Existing passwords still work for sign-in.
 Check both settings when updating the dependency.
 
+## Reporting deployments from GitHub Actions
+
+Use the Convex cloud URL of the Disposabl backend that owns the app record.
+The app's `githubRepositoryId` must match the reporting repository. Give the
+reporting job `id-token: write` and request a [GitHub Actions OIDC token](https://docs.github.com/en/actions/reference/security/oidc)
+with that URL as its audience. Supply the token to `ConvexHttpClient.setAuth`.
+Convex verifies the token. The mutation checks the repository and ref and
+reads the commit SHA from the token.
+
+For a pull request, use the [pipeline's](../../.github/workflows/pipeline.yml)
+`CONVEX_PREVIEW_NAME` as `branchName` (for example `feat-search-42`). For a
+push to `main`, use `main` to record a production build without a preview.
+
+```js
+const deploymentId = await client.mutation(api.deployments.create, {
+  githubRepoId: Number(process.env.GITHUB_REPOSITORY_ID),
+  branchId: process.env.GITHUB_REF,
+  branchName: process.env.CONVEX_PREVIEW_NAME ?? "main",
+  platform: "web",
+});
+```
+
+Each call creates a new pending deployment, defaulting to `native`. Save the
+ID and call `api.deployments.update` from the same workflow run and attempt.
+Request a fresh token if the build outlasts the original one. Pass
+`{ deploymentId, status: "success", url }` or
+`{ deploymentId, status: "error", errorMessage }`. The HTTPS URL and error
+message are optional. Keep secrets out of the message. Only the first 4,096
+characters are stored, and success clears the previous error. Either mutation
+accepts `type` (`native` or `ota`).
+
+The signed-in owner can call `client.query(api.previews.get, { previewId })`
+or `client.query(api.apps.index.get, { appId })`. Each result contains
+the `preview` or `app` and up to 50 `deployments`, newest first. App history
+contains production deployments only. Pass `nextCursor` as `cursor` to read
+another page until `nextCursor` is null.
+
 ## Exposing an internal function
 
 Use the kit builders in a TypeScript module under `convex/`. For example,
