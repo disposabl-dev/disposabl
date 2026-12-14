@@ -19,6 +19,7 @@ const app = defineApp({
     GITHUB_CLIENT_ID: v.optional(v.string()),
     GITHUB_CLIENT_SECRET: v.optional(v.string()),
     GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
+    GITHUB_WEBHOOK_SECRET: v.optional(v.string()),
     CONVEX_OAUTH_CLIENT_ID: v.optional(v.string()),
     CONVEX_OAUTH_CLIENT_SECRET: v.optional(v.string()),
     CONNECTIONS_ENCRYPTION_KEY: v.optional(v.string()),

@@ -1,8 +1,14 @@
 import { ConvexError, v, type ObjectType } from "convex/values";
+import type { Id } from "../_generated/dataModel";
 import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
 import { getConnections, connectionKey } from "../connections/internal";
 import { ensure } from "../lib/errors";
 import schema, { github } from "../schema";
+
+export async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
+  const app = await ctx.db.get("apps", appId);
+  return app?.userId === userId ? app : null;
+}
 
 const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
 

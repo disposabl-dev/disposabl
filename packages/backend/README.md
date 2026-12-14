@@ -159,6 +159,76 @@ password-only deployments can start. It also sets the shared minimum for new
 passwords to 8 characters. Existing passwords still work for sign-in.
 Check both settings when updating the dependency.
 
+## Tracking GitHub Actions deployments
+
+Configure the [GitHub App registration](https://docs.github.com/en/apps/maintaining-github-apps/modifying-a-github-app-registration)
+once for the Disposabl backend that owns the app records.
+
+1. Give the app at least **Actions** read permission. Keep its existing permissions and events.
+2. Set a strong random `GITHUB_WEBHOOK_SECRET` on that Convex deployment and enter the
+   same value as the GitHub App webhook secret. Use the HTTPS URL
+   `$CONVEX_SITE_URL/webhooks/github` and JSON payloads. Keep the OAuth callback above.
+   If another handler already receives events, have it forward the original request
+   body, `X-Hub-Signature-256` and `X-GitHub-Event` for the two workflow events.
+3. Subscribe to **Workflow run** and **Workflow job**. Check recent deliveries for
+   a signed request and a 204 response. After an outage, redeliver the affected
+   run and job events from GitHub. Duplicate deliveries are safe.
+
+Users connect GitHub once. Tracking uses the saved installation and repository ID.
+The repository must run the [pipeline](../../.github/workflows/pipeline.yml).
+Creating an empty repository does not provision that workflow or its deploy keys.
+Tracking requires no additional repository secrets or reporting steps.
+
+Same-repository pull requests reuse a web preview per app and slug (for example
+`feat-search-42`). The web job includes the PR number in its name so two
+previews can build the same commit independently. Pushes to `main` record
+production deployments. Retrying a job updates the same deployment for that
+commit, platform, type and preview or production environment.
+
+- Waiting for dependencies or a runner counts as `pending`. Each job becomes
+  `building` when it starts. GitHub keeps the full timing and attempt history.
+- Web and `native-<platform>` use type `native`. A shared `ota (ios android)`
+  job creates one `ota` record per listed platform. Keep these job names in
+  sync with [the event handler](convex/deployments/github.ts).
+- A successful publish records `success`. Failures record `error` with the failed
+  step name when available. Build-only web jobs, cancellations and blocked jobs
+  are `skipped`. Native jobs require a production web deployment. OTA also
+  requires successful native builds.
+
+The signed-in owner can call `client.query(api.previews.index.get, { previewId })`
+or `client.query(api.apps.index.get, { appId })`. Each result contains
+the `preview` or `app` and one latest deployment per platform. App results
+contain production deployments only.
+
+Mobile OTA jobs publish signed bundles for installed apps. When the latest
+iOS or Android record is an OTA without a download, its returned `url` and
+`artifacts` come from the latest successful native build for the same app,
+platform and preview or production environment. Without a matching build,
+there is no download link. The OTA keeps its own status, commit and update time.
+The current PR pipeline builds web only. macOS uses a native ZIP and Sparkle.
+
+### Native build uploads
+
+Set `B2_BUCKET`, `B2_ENDPOINT`, `B2_ACCESS_KEY_ID` and `B2_SECRET_ACCESS_KEY`
+on the same Disposabl backend. Use a private bucket and its regional HTTPS
+S3 endpoint. The [pipeline](../../.github/workflows/pipeline.yml) supplies
+`DISPOSABL_CLOUD_URL` for the backend that owns the app and deployment records.
+Keep this URL pointed at Disposabl when generating workflows for other apps.
+
+Only the native job has `id-token: write`. GitHub supplies the
+[OIDC request credentials](https://docs.github.com/en/actions/reference/security/oidc#methods-for-requesting-the-oidc-token).
+Convex verifies the token and matches the production pipeline, repository
+and commit to an active native build. The files component issues
+[presigned B2 uploads](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api#pre-signed-urls)
+owned by the app's user. Missing tracking or B2 configuration fails the job.
+
+The runner sends the IPA, ZIP, APK and optional signed AAB directly to B2.
+Only a successful job exposes `artifacts`. Each entry has a `name`, a `fileId`
+and a stable download link. The deployment's `url` opens the primary build
+(APK on Android). Opening the link signs the owner in if needed and calls
+`api.files.getFile` for a fresh, private B2 URL. Existing links keep pointing
+to the original build.
+
 ## Exposing an internal function
 
 Use the kit builders in a TypeScript module under `convex/`. For example,

@@ -16,7 +16,14 @@ const platform = v.union(
 );
 
 export const deploymentStatuses = v.object({
-  status: v.union(v.literal("building"), v.literal("success"), v.literal("error"), v.literal("failed")),
+  status: v.union(
+    v.literal("pending"),
+    v.literal("building"),
+    v.literal("success"),
+    v.literal("error"),
+    v.literal("skipped"),
+    v.literal("failed"),
+  ),
 });
 
 export const deploymentTypes = v.object({
@@ -98,6 +105,7 @@ export default defineSchema({
 
   previews: defineTable({
     appId: v.id("apps"),
+    branchId: v.optional(v.string()),
     previewSlug: v.string(),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
     proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
@@ -111,9 +119,22 @@ export default defineSchema({
     commitSha: v.string(),
     ...deploymentStatuses.fields,
     ...deploymentTypes.fields,
+    artifacts: v.optional(
+      v.array(v.object({ fileId: v.string(), name: v.string(), url: v.optional(v.string()) })),
+    ),
+    errorMessage: v.optional(v.string()),
     url: v.optional(v.string()),
     updatedAt: v.number(),
   })
-    .index("by_appId_and_environment_and_platform", ["appId", "environment", "platform"])
-    .index("by_previewId_and_platform", ["previewId", "platform"]),
+    .index("by_commit", ["appId", "previewId", "commitSha", "platform", "type"])
+    .index("by_target", ["appId", "environment", "previewId", "platform", "updatedAt"])
+    .index("by_target_and_type_and_status", [
+      "appId",
+      "environment",
+      "previewId",
+      "platform",
+      "type",
+      "status",
+      "updatedAt",
+    ]),
 });
