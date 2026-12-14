@@ -8,6 +8,9 @@
  * @module
  */
 
+import type * as apps_actions from "../apps/actions.js";
+import type * as apps_index from "../apps/index.js";
+import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
 import type * as files from "../files.js";
 import type * as http from "../http.js";
@@ -21,6 +24,9 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "apps/actions": typeof apps_actions;
+  "apps/index": typeof apps_index;
+  "apps/internal": typeof apps_internal;
   auth: typeof auth;
   files: typeof files;
   http: typeof http;
