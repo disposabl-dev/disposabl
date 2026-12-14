@@ -15,6 +15,7 @@ if (siteUrl.replace(/\/$/, "") !== process.env.CONVEX_SITE_URL?.replace(/\/$/, "
 
 const dist = process.argv[2];
 const files = [...new Bun.Glob("**/*").scanSync({ cwd: dist, dot: true })];
+const project = await Bun.file(new URL("../../../disposabl.json", import.meta.url)).json();
 const key = await crypto.subtle.importKey(
   "raw", Buffer.from(process.env.ONE_UPDATES_PUBLIC_KEY!, "base64"), "Ed25519", false, ["verify"],
 );
@@ -31,6 +32,11 @@ for (const file of files) {
   if (!verified || manifest.runtimeVersion !== match[2] || manifest.format !== `one-${match[1]}-source-v1`) {
     throw new Error(`Invalid OTA release for ${scope}`);
   }
+  const appId = match[1] === "android" ? manifest.applicationId : manifest.bundleIdentifier;
+  if (!appId || appId !== project.id) throw new Error(`Wrong OTA app for ${scope}`);
+  if (process.env.GITHUB_SHA && manifest.metadata?.gitCommit !== process.env.GITHUB_SHA) {
+    throw new Error(`Wrong OTA commit for ${scope}`);
+  }
   for (const asset of [manifest.launchAsset, ...(manifest.assets ?? [])]) {
     const path = `${scope}/${asset.url}`;
     if (!files.includes(path) || hash(await Bun.file(join(dist, path)).bytes()) !== asset.hash) {
@@ -40,7 +46,6 @@ for (const file of files) {
   replace.add(scope);
 }
 if (!replace.size || !files.includes("index.html")) throw new Error("Incomplete OTA release");
-const project = await Bun.file(new URL("../../../disposabl.json", import.meta.url)).json();
 for (const scope of project.updates?.retire ?? []) {
   if (!/^(ios|android)\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(scope) || replace.has(scope)) {
     throw new Error(`Invalid or active OTA retirement: ${scope}`);
