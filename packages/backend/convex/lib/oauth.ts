@@ -10,7 +10,7 @@ export async function exchangeCode(url: string, params: Record<string, string>) 
     body: new URLSearchParams(params),
   });
   if (response.status >= 500 || response.status === 429) throw new Error("Authorization unavailable");
-  const token = response.ok && (await response.json()).access_token;
+  const token = response.ok && (await response.json())?.access_token;
   if (typeof token !== "string" || !token) throw new ConvexError("Authorization failed. Please try again.");
   return token;
 }

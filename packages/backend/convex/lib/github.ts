@@ -31,7 +31,11 @@ type Installations = {
 };
 type Membership = { state: string; role: string; user: { id: number; login: string } };
 
-const headers = { "User-Agent": GITHUB_APP_NAME, "X-GitHub-Api-Version": "2026-03-10" };
+const headers = {
+  Accept: "application/vnd.github+json",
+  "User-Agent": GITHUB_APP_NAME,
+  "X-GitHub-Api-Version": "2026-03-10",
+};
 const api = "https://api.github.com";
 
 async function findInstallation(token: string, id?: string) {
@@ -40,7 +44,7 @@ async function findInstallation(token: string, id?: string) {
     const url = `${api}/user/installations?per_page=100&page=${page}`;
     const { installations, total_count } = await get<Installations>(url, token, headers);
     for (const item of installations) {
-      if (item.app_slug !== GITHUB_APP_NAME || item.suspended_at !== null) continue;
+      if (item.app_slug !== GITHUB_APP_NAME || item.suspended_at != null) continue;
       if (id && String(item.id) === id) return item;
       if (id || item.account?.type !== "Organization") continue;
       if (candidate) throw new ConvexError("Select the organization from the GitHub installation link.");
@@ -63,7 +67,13 @@ export async function verifyInstallation(code: string, id?: string) {
   const owner = app.account.login;
   const url = `${api}/user/memberships/orgs/${encodeURIComponent(owner)}`;
   const { state, role, user } = await get<Membership>(url, token, headers);
-  if (state !== "active" || role !== "admin" || !user?.login || !Number.isSafeInteger(user.id)) {
+  if (
+    state !== "active" ||
+    role !== "admin" ||
+    !user?.login ||
+    !Number.isSafeInteger(user.id) ||
+    user.id < 1
+  ) {
     throw new ConvexError("Connect GitHub with an organization owner account.");
   }
   return { owner, installationId: String(app.id), member: { id: user.id, login: user.login } };

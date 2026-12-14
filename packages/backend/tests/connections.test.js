@@ -5,8 +5,7 @@ const site = "https://disposabl.test";
 const state = crypto.randomUUID();
 const save = mock(async () => null);
 const ctx = {
-  runQuery: async () => ({ flowId: "flow", userId: "user" }),
-  runMutation: save,
+  runMutation: (fn, args) => (args.stateHash ? { flowId: "flow", userId: "user" } : save(fn, args)),
 };
 const original = { ...process.env };
 const originalFetch = globalThis.fetch;

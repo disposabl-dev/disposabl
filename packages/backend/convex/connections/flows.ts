@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, internalQuery, type MutationCtx } from "../_generated/server";
+import { internalMutation, type MutationCtx } from "../_generated/server";
 import { provider } from "../schema";
 
 const lifetime = 10 * 60_000;
@@ -12,21 +12,19 @@ export async function hashState(state: string) {
 }
 
 export const start = internalMutation({
-  args: { userId: v.id("users"), provider },
-  returns: v.string(),
-  handler: async (ctx, { userId, provider }) => {
+  args: { userId: v.id("users"), provider, stateHash: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { userId, provider, stateHash }) => {
+    if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
     const previous = await ctx.db
       .query("connectionFlows")
       .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId).eq("provider", provider))
       .unique();
     if (previous) await ctx.db.delete("connectionFlows", previous._id);
 
-    const state = crypto.randomUUID();
     const expiresAt = Date.now() + lifetime;
-    const stateHash = await hashState(state);
     const id = await ctx.db.insert("connectionFlows", { userId, provider, stateHash, expiresAt });
     await ctx.scheduler.runAt(expiresAt, internal.connections.flows.expire, { id });
-    return state;
   },
 });
 
@@ -38,28 +36,30 @@ export const expire = internalMutation({
   },
 });
 
-function validate(flow: Doc<"connectionFlows"> | null, expected: Infer<typeof provider>, now: number) {
-  if (!flow || flow.provider !== expected || flow.expiresAt <= now) {
+function validate(flow: Doc<"connectionFlows"> | null, expected: Infer<typeof provider>) {
+  if (!flow || flow.provider !== expected || flow.expiresAt <= Date.now()) {
     throw new ConvexError("Invalid or expired connection link. Request a new link from Disposabl.");
   }
   return flow;
 }
 
-export const find = internalQuery({
-  args: { stateHash: v.string(), provider, now: v.number() },
+export const claim = internalMutation({
+  args: { stateHash: v.string(), provider },
   returns: v.object({ flowId: v.id("connectionFlows"), userId: v.id("users") }),
-  handler: async (ctx, { stateHash, provider, now }) => {
+  handler: async (ctx, { stateHash, provider }) => {
     const flow = await ctx.db
       .query("connectionFlows")
       .withIndex("by_stateHash", (q) => q.eq("stateHash", stateHash))
       .unique();
-    const { _id: flowId, userId } = validate(flow, provider, now);
+    const { _id: flowId, userId } = validate(flow, provider);
+    // Invalidate the link before OAuth, retaining the row so a newer request can cancel this one.
+    await ctx.db.patch("connectionFlows", flowId, { stateHash: "" });
     return { flowId, userId };
   },
 });
 
 export async function consume(ctx: MutationCtx, id: Id<"connectionFlows">, expected: Infer<typeof provider>) {
-  const flow = validate(await ctx.db.get("connectionFlows", id), expected, Date.now());
+  const flow = validate(await ctx.db.get("connectionFlows", id), expected);
   await ctx.db.delete("connectionFlows", id);
   return flow.userId;
 }
