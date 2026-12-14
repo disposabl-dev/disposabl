@@ -78,7 +78,7 @@ export default defineSchema({
     name: v.string(),
     slug: v.string(),
     platforms: v.array(platform),
-    features: v.array(v.union(v.literal("authentication"), v.literal("billing"))),
+    features: v.array(v.literal("authentication")),
 
     // Keep the original GitHub owner and Convex team if the user reconnects.
     githubOwner: v.string(),
