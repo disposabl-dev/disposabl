@@ -4,9 +4,15 @@ import { v } from "convex/values";
 
 const platform = v.union(
   v.literal("web"),
-  v.literal("ios"),
   v.literal("android"),
+  v.literal("ios"),
   v.literal("macos"),
+  v.literal("api"),
+  v.literal("mcp"),
+  v.literal("cli"),
+  v.literal("sdk"),
+  v.literal("claude-plugin"),
+  v.literal("codex-plugin"),
 );
 
 export const provider = v.union(
@@ -21,7 +27,12 @@ export const github = v.object({
   installationId: v.string(),
   member: v.object({ id: v.number(), login: v.string() }),
 });
-export const convex = v.object({ teamId: v.number(), sealedAccessToken: v.string() });
+export const convex = v.object({
+  teamId: v.number(),
+  // Only team metadata provides the display name. The token's name is its own label.
+  teamName: v.optional(v.string()),
+  sealedAccessToken: v.string(),
+});
 export const apple = v.object({
   issuerId: v.string(),
   sealedCredentials: v.string(),
