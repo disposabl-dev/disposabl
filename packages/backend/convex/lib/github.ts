@@ -44,10 +44,21 @@ function organization(app: Installation, id?: string) {
 
 function githubError(error: unknown): never {
   if (error instanceof ConvexError) throw error;
-  if (error instanceof RequestError && [400, 401, 403, 404, 422].includes(error.status)) {
-    throw new ConvexError("GitHub denied the request. Check your permissions.");
+  if (error instanceof RequestError) {
+    const headers = error.response?.headers;
+    if (headers?.["retry-after"] || headers?.["x-ratelimit-remaining"] === "0") {
+      throw new ProviderUnavailable("GitHub rate limit reached. Retry later.");
+    }
+    if ([400, 401, 403, 404, 422].includes(error.status)) {
+      throw new ConvexError("GitHub denied the request. Check your permissions.");
+    }
   }
   throw new ProviderUnavailable("GitHub unavailable. Retry later.");
+}
+
+function missingAccess(error: unknown) {
+  if (error instanceof RequestError && error.status === 404) return null;
+  return githubError(error);
 }
 
 async function organizationOwner(client: Octokit, org: string, username?: string) {
@@ -61,11 +72,16 @@ async function organizationOwner(client: Octokit, org: string, username?: string
 }
 
 export async function verifyInstallation(code: string, id?: string) {
-  const client = new GitHub({
-    authStrategy: createOAuthUserAuth,
-    auth: { ...config(), clientType: "github-app", code },
+  const authorize = createOAuthUserAuth({
+    ...config(),
+    clientType: "github-app",
+    code,
+    request: new GitHub().request,
   });
   try {
+    const { token } = await authorize();
+    if (!token) throw new ConvexError("GitHub authorization failed. Please try again.");
+    const client = new GitHub({ auth: token });
     const list = client.rest.apps.listInstallationsForAuthenticatedUser;
     let selected;
     for await (const page of client.paginate.iterator(list, { per_page: 100 })) {
@@ -91,13 +107,10 @@ export async function checkGithub({ installationId, owner }: Connection) {
   if (!appId || !key) throw new ConfigurationError("GitHub App credentials are missing.");
   const privateKey = `-----BEGIN PRIVATE KEY-----\n${key}\n-----END PRIVATE KEY-----`;
   const app = new GitHub({ authStrategy: createAppAuth, auth: { appId, privateKey } });
-  try {
-    const { data } = await app.rest.apps.getInstallation({ installation_id: Number(installationId) });
-    return organization(data, installationId)?.owner === owner ? app : null;
-  } catch (error) {
-    if (error instanceof RequestError && error.status === 404) return null;
-    return githubError(error);
-  }
+  const result = await app.rest.apps
+    .getInstallation({ installation_id: Number(installationId) })
+    .catch(missingAccess);
+  return result && organization(result.data, installationId)?.owner === owner ? app : null;
 }
 
 export async function repositoryCreator(app: Octokit, { owner: org, installationId, member }: Connection) {
@@ -107,11 +120,9 @@ export async function repositoryCreator(app: Octokit, { owner: org, installation
       permissions: { administration: "write", members: "read" },
     })
     .catch(githubError);
+  if (!data.token) throw new ConvexError("GitHub did not grant repository access.");
   const client = new GitHub({ auth: data.token });
-  const owner = await organizationOwner(client, org, member.login).catch((error) => {
-    if (error instanceof RequestError && error.status === 404) return null;
-    return githubError(error);
-  });
+  const owner = await organizationOwner(client, org, member.login).catch(missingAccess);
   if (owner?.id !== member.id) return null;
 
   return async function createGithubRepo(slug: string) {
@@ -128,25 +139,24 @@ export async function repositoryCreator(app: Octokit, { owner: org, installation
       }
       return repo.id;
     } catch (error) {
-      if (error instanceof RequestError && error.status === 422) {
-        const data = error.response?.data;
-        if (
-          data &&
-          typeof data === "object" &&
-          "errors" in data &&
-          Array.isArray(data.errors) &&
-          data.errors.some(isNameConflict)
-        )
-          return null;
+      if (isNameConflict(error)) return null;
+      if (error instanceof RequestError && error.status >= 500) {
+        throw new ProviderUnavailable(
+          `Check GitHub for ${org}/${slug} before retrying. Repository creation could not be confirmed.`,
+        );
       }
       return githubError(error);
     }
   };
 }
 
-function isNameConflict(error: { field?: string; code?: string; message?: string }) {
-  return (
-    error.field === "name" &&
-    (error.code === "already_exists" || /name already exists/i.test(error.message ?? ""))
+function isNameConflict(error: unknown) {
+  if (!(error instanceof RequestError) || error.status !== 422) return false;
+  const data = error.response?.data;
+  if (!data || typeof data !== "object" || !("errors" in data) || !Array.isArray(data.errors)) return false;
+  return data.errors.some(
+    (item) =>
+      item?.field === "name" &&
+      (item.code === "already_exists" || /name already exists/i.test(item.message ?? "")),
   );
 }

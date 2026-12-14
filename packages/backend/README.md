@@ -124,7 +124,9 @@ Give the GitHub App repository administration write access. An active
 organization owner can create a private repository and a Convex project
 with a production deployment. The backend skips slugs already used by apps
 and tries the next suffix when GitHub reports a name collision. The private
-repository name becomes the Convex project name.
+repository name becomes the Convex project name. If another organization
+claims the same app slug during provisioning, the final transaction adds
+a suffix to the local app slug and preserves both provider names.
 
 Disposabl saves the app after both providers succeed. If a request fails
 after creating a resource, check the GitHub organization and Convex team

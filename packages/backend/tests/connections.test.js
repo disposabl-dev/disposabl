@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { generateKeyPairSync } from "node:crypto";
 import { getFunctionName } from "convex/server";
-import { create } from "../convex/apps/actions";
 import { jwtVerify } from "jose";
+import { create } from "../convex/apps/actions";
+import { create as saveApp, nextSlug } from "../convex/apps/internal";
 import { callback } from "../convex/connections/callback";
 import { checkConvex, verifyTeam } from "../convex/lib/convex";
 import { checkGithub } from "../convex/lib/github";
@@ -66,9 +67,13 @@ test("GitHub update resumes authorization and preserves the selected organizatio
   const location = new URL(redirect.headers.get("Location"));
   expect(location.origin + location.pathname).toBe("https://github.com/login/oauth/authorize");
   expect(location.searchParams.has("client_secret")).toBe(false);
-  globalThis.fetch = async (url) => {
-    const path = new URL(String(url)).pathname;
-    if (path === "/login/oauth/access_token") return Response.json({ access_token: "token", scope: "" });
+  const exchanges = [];
+  globalThis.fetch = async (url, init) => {
+    const path = new URL(url).pathname;
+    if (path === "/login/oauth/access_token") {
+      exchanges.push(JSON.parse(init.body).code);
+      return Response.json({ access_token: "token", scope: "" });
+    }
     if (path === "/user/installations") {
       const next = url + "&page=2";
       const page = new URL(url).searchParams.has("page") ? 1 : 0;
@@ -80,9 +85,10 @@ test("GitHub update resumes authorization and preserves the selected organizatio
     return Response.json({ state: "active", role: "admin", user: { id: 12, login: "owner" } });
   };
   expect((await github(`code=abc&state=${state}`)).status).toBe(403);
-  const result = await github(`code=abc&state=${location.searchParams.get("state")}`);
+  const result = await github(`code=def&state=${location.searchParams.get("state")}`);
   expect(result.status).toBe(200);
   expect(save).toHaveBeenCalledTimes(1);
+  expect(exchanges).toEqual(["abc", "def"]);
 });
 
 test("GitHub signs an installation read and distinguishes removal from downtime", async () => {
@@ -96,6 +102,8 @@ test("GitHub signs an installation read and distinguishes removal from downtime"
   expect(await checkGithub(connection)).toBeTruthy();
   await jwtVerify(token, publicKey, { issuer: "client", algorithms: ["RS256"] });
   expect(await checkGithub({ ...connection, owner: "other" })).toBeNull();
+  globalThis.fetch = async () => new Response(null, { status: 403, headers: { "Retry-After": "60" } });
+  await expect(checkGithub(connection)).rejects.toThrow("rate limit");
   globalThis.fetch = async () => new Response(null, { status: 404 });
   expect(await checkGithub(connection)).toBeNull();
   globalThis.fetch = async () => new Response(null, { status: 503 });
@@ -118,7 +126,7 @@ test("Convex credentials are bound to the user and team and checked for revocati
   expect(await checkConvex("user", connection)).toBeNull();
 });
 
-async function provision(conflict, projectStatus = 200) {
+async function provision(conflict, projectStatus = 200, beforeSave = () => {}) {
   const calls = [];
   const github = { owner: "org123", installationId: "123", member: { login: "owner", id: 42 } };
   globalThis.fetch = async (url, init) => {
@@ -133,6 +141,7 @@ async function provision(conflict, projectStatus = 200) {
     if (path === "/orgs/org123/repos") {
       calls.push(["github", body.name]);
       expect(body.private).toBe(true);
+      if (conflict instanceof Error) throw conflict;
       if (conflict && body.name === "demo") return Response.json({ errors: [conflict] }, { status: 422 });
       return Response.json(
         { name: body.name, private: true, id: 10, owner: { login: github.owner } },
@@ -144,20 +153,39 @@ async function provision(conflict, projectStatus = 200) {
     return Response.json({ id: 20 }, { status: projectStatus });
   };
   const convex = await verifyTeam("code", "user");
-  const ctx = {
-    runQuery: async (fn, { from }) => {
-      if (getFunctionName(fn) === "connections/internal:get") return { github, convex };
-      expect(getFunctionName(fn)).toBe("apps/internal:nextSlug");
-      return { slug: from === 1 ? "demo" : "demo-2", next: from + 1 };
-    },
-    runMutation: async (fn, data) => {
-      expect(getFunctionName(fn)).toBe("apps/internal:create");
+  const stored = [];
+  const db = {
+    get: async () => ({ _id: "user" }),
+    query: () => ({
+      withIndex: (_, match) => {
+        const slug = match({ eq: (_, value) => value });
+        return {
+          unique: () => ({ github, convex }),
+          first: () => stored.find((app) => app.slug === slug),
+        };
+      },
+    }),
+    insert: async (table, data) => {
+      expect(table).toBe("apps");
       expect(data).toMatchObject({ githubRepositoryId: 10, convexProjectId: 20, githubOwner: "org123" });
+      stored.push(data);
       calls.push(["save", data.slug]);
       return "app";
     },
   };
-  return { run: () => create._handler(ctx, { userId: "user", name: "Demo" }), calls };
+  const ctx = {
+    runQuery: async (fn, args) => {
+      if (getFunctionName(fn) === "connections/internal:get") return structuredClone({ github, convex });
+      expect(getFunctionName(fn)).toBe("apps/internal:nextSlug");
+      return nextSlug._handler({ db }, args);
+    },
+    runMutation: async (fn, data) => {
+      expect(getFunctionName(fn)).toBe("apps/internal:create");
+      beforeSave(stored, convex, github);
+      return saveApp._handler({ db }, data);
+    },
+  };
+  return { run: () => create._handler(ctx, { userId: "user", name: "Demo" }), calls, stored };
 }
 
 test("a GitHub collision advances the slug before provisioning Convex and saving the app", async () => {
@@ -181,11 +209,39 @@ test("other GitHub validation errors stop before Convex", async () => {
   expect(calls).toEqual([["github", "demo"]]);
 });
 
+test("an ambiguous GitHub write is never retried automatically", async () => {
+  const { run, calls } = await provision(new Error("Timeout"));
+  await expect(run()).rejects.toThrow("org123/demo");
+  expect(calls).toEqual([["github", "demo"]]);
+});
+
 test("a Convex failure leaves no incomplete app", async () => {
   const { run, calls } = await provision(null, 503);
-  await expect(run()).rejects.toThrow("demo");
+  await expect(run()).rejects.toThrow("org123/demo");
   expect(calls).toEqual([
     ["github", "demo"],
     ["convex", "demo"],
   ]);
+});
+
+test("a racing app gets a new local slug without renaming the repository", async () => {
+  const { run, stored } = await provision(null, 200, (apps) => apps.push({ slug: "demo" }));
+  await run();
+  expect(stored[1]).toMatchObject({ slug: "demo-2", githubRepoName: "demo" });
+});
+
+test("a changed team blocks the final insert", async () => {
+  const { run, stored } = await provision(null, 200, (_, convex) => {
+    convex.teamId = 8;
+  });
+  await expect(run()).rejects.toThrow("Connections changed");
+  expect(stored).toHaveLength(0);
+});
+
+test("a different owner on the same installation blocks the final insert", async () => {
+  const { run, stored } = await provision(null, 200, (_, __, github) => {
+    github.member.id++;
+  });
+  await expect(run()).rejects.toThrow("Connections changed");
+  expect(stored).toHaveLength(0);
 });

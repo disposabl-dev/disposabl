@@ -1,9 +1,9 @@
 import { internalAction } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v } from "convex/values";
-import type { Id } from "../_generated/dataModel";
 import { internal } from "../_generated/api";
-import { createConvexProject } from "../lib/convex";
+import type { Id } from "../_generated/dataModel";
 import { requireConnections } from "../connections/required";
+import { createConvexProject } from "../lib/convex";
 import schema from "../schema";
 
 const { name, platforms, features } = schema.doc("apps").fields;
@@ -21,22 +21,25 @@ export const create = internalAction({
       throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
     }
     const { userId, platforms = [], features } = args;
-    const { githubOwner, createGithubRepo, convexToken, teamId } = await requireConnections(ctx, userId);
-    const { nextSlug, create } = internal.apps.internal;
+    const { github, createGithubRepo, convexToken, teamId } = await requireConnections(ctx, userId);
+    const { nextSlug, create: saveApp } = internal.apps.internal;
+    const target = { userId, name, github, teamId };
     let from = 1;
     for (;;) {
-      const { slug, next } = await ctx.runQuery(nextSlug, { userId, name, from });
+      const { slug, attempt } = await ctx.runQuery(nextSlug, { ...target, from });
       const githubRepositoryId = await createGithubRepo(slug);
       if (!githubRepositoryId) {
-        from = next;
+        from = attempt + 1;
         continue;
       }
-      const convexProjectId = await createConvexProject(convexToken, teamId, slug);
-      return ctx.runMutation(create, {
-        userId,
-        name,
-        slug,
-        githubOwner,
+      const convexProjectId = await createConvexProject(convexToken, teamId, slug).catch(() => {
+        throw new ConvexError(
+          `Created GitHub repository ${github.owner}/${slug}. Check Convex for project ${slug} before retrying.`,
+        );
+      });
+      return ctx.runMutation(saveApp, {
+        target: { ...target, from: attempt },
+        githubRepoName: slug,
         githubRepositoryId,
         convexProjectId,
         platforms: [...new Set(["web" as const, ...platforms])],

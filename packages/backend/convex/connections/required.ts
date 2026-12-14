@@ -4,7 +4,7 @@ import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { checkConvex, convexConnectionUrl } from "../lib/convex";
 import { checkGithub, githubAuthorizationUrl, githubConnectionUrl, repositoryCreator } from "../lib/github";
-import { hashState } from "./flows";
+import { githubIdentity, hashState } from "./flows";
 
 async function connect(
   ctx: ActionCtx,
@@ -27,9 +27,9 @@ export async function requireConnections(ctx: ActionCtx, userId: Id<"users">) {
   if (!github) return connect(ctx, userId, "github");
   if (!convex) return connect(ctx, userId, "convex");
   const [app, convexToken] = await Promise.all([checkGithub(github), checkConvex(userId, convex)]);
-  if (!app) return connect(ctx, userId, "github", github.installationId);
+  if (!app) return connect(ctx, userId, "github", githubIdentity(github));
   if (!convexToken) return connect(ctx, userId, "convex", convex.sealedAccessToken);
   const createGithubRepo = await repositoryCreator(app, github);
-  if (!createGithubRepo) return connect(ctx, userId, "github", github.installationId);
-  return { githubOwner: github.owner, createGithubRepo, convexToken, teamId: convex.teamId };
+  if (!createGithubRepo) return connect(ctx, userId, "github", githubIdentity(github));
+  return { github, createGithubRepo, convexToken, teamId: convex.teamId };
 }

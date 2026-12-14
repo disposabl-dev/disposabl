@@ -65,17 +65,11 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
 }
 
 export async function createConvexProject(token: string, teamId: number, slug: string): Promise<number> {
-  try {
-    const response = await teamRequest(`${api}/v1/teams/${teamId}/create_project`, token, {
-      projectName: slug,
-      deploymentType: "prod",
-    });
-    const id = response.ok && (await response.json())?.id;
-    if (validId(id)) return id;
-  } catch {
-    // The provider may have accepted the request before the connection failed.
-  }
-  throw new ConvexError(
-    `GitHub created ${slug}. Check the repository and Convex team before retrying project creation.`,
-  );
+  const response = await teamRequest(`${api}/v1/teams/${teamId}/create_project`, token, {
+    projectName: slug,
+    deploymentType: "prod",
+  });
+  const id = response.ok && (await response.json())?.id;
+  if (!validId(id)) throw new ConvexError("Couldn’t confirm Convex project creation.");
+  return id;
 }
