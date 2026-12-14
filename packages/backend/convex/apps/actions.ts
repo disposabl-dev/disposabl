@@ -2,7 +2,6 @@ import { internalAction } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { githubConnectionUrl } from "../lib/github";
 import schema from "../schema";
 
 const { name, platforms, features } = schema.doc("apps").fields;
@@ -22,7 +21,8 @@ export const create = internalAction({
     const { userId, platforms = [], features } = args;
     const connections = await ctx.runQuery(internal.connections.internal.get, { userId });
     if (!connections?.github) {
-      throw new ConvexError(`To create an app, connect your GitHub organization at ${githubConnectionUrl}`);
+      const url = await ctx.runMutation(internal.connections.github.start, { userId });
+      throw new ConvexError(`To create an app, connect your GitHub organization at ${url}`);
     }
     if (!connections.convex) throw new ConvexError("Connect your Convex team to create an app.");
 

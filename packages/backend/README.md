@@ -81,18 +81,17 @@ come from `id`. Rebuild and redeploy after changing either setting.
 
 ### GitHub organization connections
 
-In the `disposabl-dev` GitHub App settings, set both **Setup URL** and
-**Callback URL** to `$CONVEX_SITE_URL/connections/github` using the hosted
-deployment's HTTPS origin. Enable **Redirect on update** for reconnections
-and leave **Request user authorization (OAuth) during installation** off.
-The app needs read access to organization members. Set
-`GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` on Convex.
+In the `disposabl-dev` GitHub App settings, enable **Request user authorization
+(OAuth) during installation** and set the first **Callback URL** to
+`$CONVEX_SITE_URL/connections/github` using the deployment's HTTPS origin.
+Grant read access to organization members. Set `GITHUB_CLIENT_ID` and
+`GITHUB_CLIENT_SECRET` on Convex.
 
-After [installation](https://github.com/apps/disposabl-dev/installations/new),
-GitHub sends the browser to the setup URL. Sign in to Disposabl and continue
-with GitHub in the same tab. The OAuth callback checks the installation and
-active organization ownership before saving `connections.github`. A request
-expires after ten minutes. The GitHub user token is never stored.
+Open the private installation link from `apps.create`. Each link identifies
+the requesting Disposabl account and expires after ten minutes or when a
+new link is issued. Only open links you requested yourself. The callback
+verifies the GitHub installation and organization owner, saves
+`connections.github` and returns plain text. It never stores the GitHub token.
 
 ### Desktop sign-in
 
