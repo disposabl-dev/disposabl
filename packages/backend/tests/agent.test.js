@@ -9,8 +9,8 @@ import * as files from "../../disposabl-kit/server/files/lib";
 import fileSchema from "../../disposabl-kit/server/files/schema";
 
 // These components' test helpers use Vite's import.meta.glob. Load the same modules with Bun.
-async function component(name, parent = import.meta.dir) {
-  const directory = dirname(Bun.resolveSync(`@convex-dev/${name}/convex.config.js`, parent));
+async function component(pkg, name = pkg.split("/").at(-1), parent = import.meta.dir) {
+  const directory = dirname(Bun.resolveSync(`${pkg}/convex.config.js`, parent));
   const modules = Object.fromEntries(
     [...new Bun.Glob("**/*.js").scanSync(directory)].map((file) => [
       file,
@@ -20,10 +20,11 @@ async function component(name, parent = import.meta.dir) {
   const { default: schema } = await modules["schema.js"]();
   return { directory, register: (t, path = name) => t.registerComponent(path, schema, modules) };
 }
-const agents = await component("agent");
-const workflows = await component("workflow");
-const workpool = await component("workpool", workflows.directory);
-const batch = await component("batch-worker", workpool.directory);
+const agents = await component("@convex-dev/agent", "agent");
+const boats = await component("@boatdev/convex", "boat");
+const workflows = await component("@convex-dev/workflow", "workflow");
+const workpool = await component("@convex-dev/workpool", "workpool", workflows.directory);
+const batch = await component("@convex-dev/batch-worker", "batch-worker", workpool.directory);
 const { internal, createTest } = defineTestApp({ schema }).defineModules({
   "agent/internal": agent,
   "agent/workflow": workflow,
@@ -33,10 +34,16 @@ const paginationOpts = { cursor: null, numItems: 2 };
 const streamArgs = { kind: "list" };
 const model = "meta/muse-ember-1.1:free";
 const originalFetch = globalThis.fetch;
+const originalBoatKey = process.env.BOAT_API_KEY;
 
-beforeEach(() => jest.useFakeTimers());
+beforeEach(() => {
+  process.env.BOAT_API_KEY = "test-boat-key";
+  jest.useFakeTimers();
+});
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  if (originalBoatKey === undefined) delete process.env.BOAT_API_KEY;
+  else process.env.BOAT_API_KEY = originalBoatKey;
   jest.useRealTimers();
 });
 
@@ -59,20 +66,26 @@ function stream(delta, finish_reason = "stop") {
   });
 }
 
-function clockCall() {
+function bashCall(command = "echo ok") {
   return stream(
     {
       tool_calls: [
-        { index: 0, id: "time", type: "function", function: { name: "currentTime", arguments: "{}" } },
+        {
+          index: 0,
+          id: "sh1",
+          type: "function",
+          function: { name: "bash", arguments: JSON.stringify({ command }) },
+        },
       ],
     },
     "tool_calls",
   );
 }
 
-async function setup(reply = () => stream({ content: "Hello" })) {
+async function setup(reply = () => stream({ content: "Hello" }), boatHandler) {
   const t = createTest({ transactionLimits: true });
   agents.register(t);
+  const boatApi = boats.register(t);
   batch.register(t, "workflow/workpool/batchWorker");
   workpool.register(t, "workflow/workpool");
   const workflowApi = workflows.register(t);
@@ -97,8 +110,35 @@ async function setup(reply = () => stream({ content: "Hello" })) {
   const userId = await t.run(({ db }) => db.insert("users", {}));
   const requests = [];
   const downloads = [];
+  const boatCalls = [];
+  let sandboxState = "ready";
   globalThis.fetch = async (url, init) => {
     const href = String(url);
+    if (href.startsWith("https://boat.dev/api/v1/")) {
+      const path = href.slice("https://boat.dev/api/v1".length);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(init.body) : undefined;
+      boatCalls.push({ method, path, body });
+      const custom = boatHandler?.({ method, path, body, count: boatCalls.length });
+      if (custom) return custom;
+      if (method === "POST" && path === "/sandboxes") {
+        sandboxState = "ready";
+        return Response.json({ sandbox: { id: "sb_1", name: "test", state: sandboxState } });
+      }
+      if (method === "POST" && path.endsWith("/resume")) {
+        sandboxState = "ready";
+        return Response.json({ sandbox: { id: "sb_1", name: "test", state: sandboxState } });
+      }
+      if (method === "POST" && path.endsWith("/stop")) {
+        sandboxState = "archived";
+        return Response.json({ sandbox: { id: "sb_1", name: "test", state: sandboxState } });
+      }
+      if (method === "POST" && path.endsWith("/commands")) {
+        return Response.json({ exitCode: 0, stdout: `ran:${body.command}\n`, stderr: "", timedOut: false });
+      }
+      if (method === "DELETE") return Response.json({ ok: true });
+      return Response.json({ sandbox: { id: "sb_1", name: "test", state: sandboxState } });
+    }
     if (href.includes("/api/storage/")) {
       downloads.push({ url: href, range: init?.headers?.Range });
       if (init?.headers?.Range === "bytes=0-0") {
@@ -134,14 +174,14 @@ async function setup(reply = () => stream({ content: "Hello" })) {
     }
     throw new Error("Workflow did not finish");
   }
-  return { t, userId, workflowApi, requests, downloads, upload, finish };
+  return { t, userId, boatApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
-test("a tool call and its streamed continuation run in separate durable steps", async () => {
-  const { t, userId, requests, finish, workflowApi } = await setup((n) =>
-    n === 1 ? clockCall() : stream({ content: "Time checked" }),
+test("a bash tool call and its streamed continuation run in separate durable steps with one sandbox per user", async () => {
+  const { t, userId, requests, boatApi, boatCalls, finish, workflowApi } = await setup((n) =>
+    n === 1 ? bashCall("ls -la") : stream({ content: "Done" }),
   );
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "List files" });
   await finish();
   const { page: runs } = await t.query(workflowApi.workflow.list, {
     order: "desc",
@@ -153,7 +193,17 @@ test("a tool call and its streamed continuation run in separate durable steps", 
     model,
     stream: true,
   });
-  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "time" });
+  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
+  expect(boatCalls).toEqual([
+    { method: "POST", path: "/sandboxes", body: { noEnv: true, ttlSeconds: 1800 } },
+    { method: "POST", path: "/sandboxes/sb_1/commands", body: { command: "ls -la", timeoutSeconds: 60 } },
+    { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
+  ]);
+  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
+    ownerId: userId,
+    key: userId,
+    state: "archived",
+  });
   const steps = await t.query(workflowApi.workflow.listSteps, {
     workflowId: runs[0].workflowId,
     order: "asc",
@@ -165,7 +215,15 @@ test("a tool call and its streamed continuation run in separate durable steps", 
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
-  expect(page.at(-1)).toMatchObject({ status: "success", text: "Time checked" });
+  expect(page.at(-1)).toMatchObject({ status: "success", text: "Done" });
+
+  // A follow-up turn resumes the same per-user sandbox and stops it again in finally.
+  await t.mutation(sendMessage, { userId, threadId, message: "Again" });
+  await finish();
+  expect(boatCalls.slice(3)).toEqual([
+    { method: "POST", path: "/sandboxes/sb_1/resume", body: { noEnv: true, ttlSeconds: 1800 } },
+    { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
+  ]);
 });
 
 test("optional threads, pagination and stopping only the newest queued reply", async () => {
@@ -238,7 +296,8 @@ test("uploads are validated before saving and resolved for the UI and model", as
     url: expect.stringContaining("/api/storage/"),
   });
   await finish();
-  expect(requests[0].messages[0].content).toMatchObject([
+  const userMessage = requests[0].messages.find((m) => m.role === "user");
+  expect(userMessage.content).toMatchObject([
     { type: "image_url", image_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
     { type: "file", file: { filename: "test.pdf", file_data: "data:application/pdf;base64,c2FtcGxl" } },
     { type: "input_audio", input_audio: { format: "mp3", data: "c2FtcGxl" } },
@@ -271,7 +330,7 @@ test("attachments allow up to 100 MB per file and 500 MB total", async () => {
   );
   await t.mutation(sendMessage, { userId, attachments: fiveAt100Mb });
   await finish();
-  expect(requests[0].messages[0].content).toHaveLength(5);
+  expect(requests[0].messages.find((m) => m.role === "user").content).toHaveLength(5);
   expect(downloads).toEqual([]);
 
   const bucketOversized = await upload("image/png", {
@@ -358,11 +417,11 @@ test("permanent gateway errors end the workflow without retrying", async () => {
 
 test("a temporary outage retries the continuation without replaying the tool", async () => {
   const { t, userId, finish, requests } = await setup((n) => {
-    if (n === 1) return clockCall();
+    if (n === 1) return bashCall("pwd");
     if (n === 2) return Response.json({ error: { message: "Busy", code: 503 } }, { status: 503 });
     return stream({ content: "Recovered" });
   });
-  const { threadId } = await t.mutation(sendMessage, { userId, message: "Check the time" });
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
   await finish();
   expect(requests).toHaveLength(3);
   expect(requests[2].messages.at(-1)).toEqual(requests[1].messages.at(-1));
@@ -372,54 +431,148 @@ test("a temporary outage retries the continuation without replaying the tool", a
     paginationOpts: { cursor: null, numItems: 10 },
   });
   expect(page.map(({ role, status, text }) => [role, status, text])).toEqual([
-    ["user", "success", "Check the time"],
+    ["user", "success", "Check pwd"],
     ["assistant", "success", "Recovered"],
   ]);
 });
 
 test("a restarted action resumes from a saved tool result before the workflow journal catches up", async () => {
   const { t, userId, requests, finish } = await setup((n) =>
-    n === 1 ? clockCall() : stream({ content: "Finished" }),
+    n === 1 ? bashCall("pwd") : stream({ content: "Finished" }),
   );
-  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
+  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
   // Commit the first result without advancing the scheduler, then replay the same step.
   const step = {
     threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
+    order: 0,
     index: 0,
   };
   const saved = await t.action(internal.agent.workflow.streamStep, step);
-  expect(saved.toolMessageId).toBeString();
-  expect(await t.action(internal.agent.workflow.streamStep, step)).toEqual(saved);
+  expect(saved).not.toBe("done");
+  expect(saved).not.toBe("failed");
+  expect(await t.action(internal.agent.workflow.streamStep, step)).toBe(saved);
   expect(requests).toHaveLength(1);
   await finish();
   expect(requests).toHaveLength(2);
-  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "time" });
+  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
 });
 
-test("stopping between tool execution and continuation prevents the next workflow step", async () => {
-  const { t, userId, requests, finish } = await setup((n) =>
-    n === 1 ? clockCall() : stream({ content: "Should not run" }),
+test("stopping between tool execution and continuation prevents the next workflow step and stops the sandbox", async () => {
+  const { t, userId, requests, boatApi, boatCalls, finish } = await setup((n) =>
+    n === 1 ? bashCall("pwd") : stream({ content: "Should not run" }),
   );
-  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "What time is it?" });
+  const { threadId, userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
   const saved = await t.action(internal.agent.workflow.streamStep, {
     threadId,
     userId,
     after: userMessageId,
     promptMessageId: userMessageId,
+    order: 0,
     index: 0,
   });
-  expect(saved.toolMessageId).toBeString();
+  expect(saved).not.toBe("done");
+  expect(saved).not.toBe("failed");
   expect(await t.mutation(stopMessage, { userId, threadId })).toBe(true);
   expect(await t.mutation(stopMessage, { userId, threadId })).toBe(false);
   await finish();
   expect(requests).toHaveLength(1);
+  expect(boatCalls.at(-1)).toEqual({ method: "POST", path: "/sandboxes/sb_1/stop", body: {} });
+  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
+    state: "archived",
+  });
   const { page } = await t.query(getMessages, {
     threadId,
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
   });
   expect(page.at(-1)).toMatchObject({ role: "assistant", status: "failed", text: "Stopped by user" });
+});
+
+test("transient Boat 503 retries and self-heals sandboxes in error state", async () => {
+  let creates = 0;
+  const { t, userId, boatCalls, finish } = await setup(
+    () => stream({ content: "Recovered" }),
+    ({ method, path }) => {
+      if (method === "POST" && path === "/sandboxes" && creates++ === 0)
+        return Response.json({ error: { code: "no_ready_machine", message: "Busy" } }, { status: 503 });
+    },
+  );
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Hi" });
+  await finish();
+  expect(creates).toBe(2);
+  expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "POST /sandboxes",
+    "POST /sandboxes",
+    "POST /sandboxes/sb_1/stop",
+  ]);
+  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Recovered" });
+});
+
+test("stale ready sandbox refreshes and resumes after TTL auto-stop", async () => {
+  let remoteArchived = false;
+  const { t, userId, boatApi, boatCalls, finish } = await setup(
+    () => stream({ content: "Ok" }),
+    ({ method, path }) => {
+      if (method === "GET" && path === "/sandboxes/sb_1" && remoteArchived)
+        return Response.json({ sandbox: { id: "sb_1", name: "test", state: "archived" } });
+    },
+  );
+  // Provision once without stopping (simulates a cached ready row that later auto-stopped remotely).
+  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
+  remoteArchived = true;
+  boatCalls.length = 0;
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Resume please" });
+  await finish();
+  expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "GET /sandboxes/sb_1",
+    "POST /sandboxes/sb_1/resume",
+    "POST /sandboxes/sb_1/stop",
+  ]);
+  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Ok" });
+});
+
+test("a sandbox left in error state is destroyed and recreated on the next turn", async () => {
+  let broken = true;
+  const { t, userId, boatApi, boatCalls, finish } = await setup(
+    () => stream({ content: "Fresh" }),
+    ({ method, path }) => {
+      if (method === "POST" && path === "/sandboxes" && broken) {
+        broken = false;
+        return Response.json({ sandbox: { id: "sb_bad", name: "test", state: "error" } });
+      }
+    },
+  );
+  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
+  boatCalls.length = 0;
+  const { threadId } = await t.mutation(sendMessage, { userId, message: "Try again" });
+  await finish();
+  expect(boatCalls.map((c) => `${c.method} ${c.path}`)).toEqual([
+    "DELETE /sandboxes/sb_bad",
+    "POST /sandboxes",
+    "POST /sandboxes/sb_1/stop",
+  ]);
+  const { page } = await t.query(getMessages, { threadId, userId, paginationOpts });
+  expect(page[1]).toMatchObject({ role: "assistant", status: "success", text: "Fresh" });
+});
+
+test("500 MB attachment limit applies per message rather than across thread history", async () => {
+  const { t, userId, upload, finish } = await setup();
+  const MB = 1024 * 1024;
+  const first = await Promise.all(Array.from({ length: 3 }, () => upload("image/png", { size: 100 * MB })));
+  const second = await Promise.all(Array.from({ length: 3 }, () => upload("image/png", { size: 100 * MB })));
+  const { threadId } = await t.mutation(sendMessage, { userId, attachments: first });
+  await finish();
+  await t.mutation(sendMessage, { userId, threadId, attachments: second });
+  await finish();
+  const { page } = await t.query(getMessages, {
+    threadId,
+    userId,
+    paginationOpts: { cursor: null, numItems: 10 },
+  });
+  expect(page.filter((m) => m.role === "assistant").every((m) => m.status === "success")).toBe(true);
 });

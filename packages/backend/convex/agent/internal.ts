@@ -1,66 +1,65 @@
-import {
-  abortStream,
-  createThread,
-  listMessages,
-  listStreams,
-  listUIMessages,
-  saveMessage,
-  syncStreams,
-  vStreamArgs,
-  vStreamUIMessagesReturnValue,
-} from "@convex-dev/agent";
+import * as convexAgent from "@convex-dev/agent";
 import { start } from "@convex-dev/workflow";
 import { internalMutation, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { paginationOptsValidator } from "convex/server";
-import { v, type Infer, type ObjectType } from "convex/values";
+import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { QueryCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
-import { attachment, fileParts, resolveFiles } from "./attachments";
-import { stopped } from "./workflow";
 
-const { agent } = components;
+const { agent, files } = components;
 const threadArgs = { userId: v.id("users"), threadId: v.optional(v.string()) };
+const fileArg = v.object({
+  fileId: v.string(),
+  storageId: v.optional(v.string()),
+  filename: v.optional(v.string()),
+});
+const supportedType = /^(image\/(png|jpeg|webp|gif)|application\/pdf|audio\/(mpeg|mp3|wav)|text\/.+)$/;
+const empty = {
+  list: { kind: "list" as const, messages: [] },
+  deltas: { kind: "deltas" as const, deltas: [] },
+};
+export const stopped = "Stopped by user";
 
-async function ownedThread(ctx: QueryCtx, { userId, threadId }: ObjectType<typeof threadArgs>) {
+export function checkBudget(size: number, total: number) {
+  ensure(size <= 100 * 1024 * 1024, "Each attachment must be 100 MB or smaller.");
+  ensure(total + size <= 500 * 1024 * 1024, "Attachments exceed the 500 MB limit.");
+  return total + size;
+}
+
+async function ownedThread(ctx: QueryCtx, { userId, threadId }: { userId: string; threadId?: string }) {
   if (threadId === undefined) return;
-  const thread = await ctx.runQuery(agent.threads.getThread, { threadId });
-  ensure(thread?.userId === userId, "Thread not found.");
+  ensure((await ctx.runQuery(agent.threads.getThread, { threadId }))?.userId === userId, "Thread not found.");
   return threadId;
 }
 
 export const sendMessage = internalMutation({
   platforms: true,
   description: "Send text or uploaded files in your thread. Omit threadId to start a new thread.",
-  args: { ...threadArgs, message: v.optional(v.string()), attachments: v.optional(v.array(attachment)) },
+  args: { ...threadArgs, message: v.optional(v.string()), attachments: v.optional(v.array(fileArg)) },
   returns: v.object({ threadId: v.string(), userMessageId: v.string() }),
-  handler: async (ctx, args): Promise<{ threadId: string; userMessageId: string }> => {
+  handler: async (ctx, args) => {
     const { userId, message, attachments = [] } = args;
     ensure(message?.trim() || attachments.length, "Message cannot be empty.");
     const existing = await ownedThread(ctx, args);
-    const files = await fileParts(ctx, userId, attachments);
-    const threadId = existing ?? (await createThread(ctx, agent, { userId }));
-    const content = message?.trim() ? [{ type: "text" as const, text: message }, ...files] : files;
-    const { messageId: promptMessageId, message: prompt } = await saveMessage(ctx, agent, {
-      threadId,
-      userId,
-      message: { role: "user", content },
-    });
-    await start(
-      ctx,
-      internal.agent.workflow.processMessage,
-      {
-        threadId,
-        userId,
-        promptMessageId,
-      },
-      {
-        startAsync: true,
-        onComplete: internal.agent.workflow.finished,
-        context: { threadId, order: prompt.order, promptMessageId },
-      },
-    );
-    return { threadId, userMessageId: promptMessageId };
+    const parts = [];
+    let total = 0;
+    for (const { fileId, storageId, filename } of attachments) {
+      if (storageId !== undefined) await ctx.runMutation(files.lib.getFile, { userId, fileId, storageId });
+      const { contentType, size } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
+      ensure(supportedType.test(contentType), `Unsupported attachment type: ${contentType}.`);
+      if (size !== undefined) total = checkBudget(size, total);
+      const data = { type: "reference" as const, reference: { disposabl: fileId } };
+      parts.push({ type: "file" as const, mediaType: contentType, filename, data });
+    }
+    const threadId = existing ?? (await convexAgent.createThread(ctx, agent, { userId }));
+    const content = message?.trim() ? [{ type: "text" as const, text: message }, ...parts] : parts;
+    const msg = { role: "user" as const, content };
+    const saved = await convexAgent.saveMessage(ctx, agent, { threadId, userId, message: msg });
+    const turn = { threadId, userId, promptMessageId: saved.messageId, order: saved.message.order };
+    const wf = internal.agent.workflow;
+    await start(ctx, wf.processMessage, turn, { startAsync: true, onComplete: wf.finished, context: turn });
+    return { threadId, userMessageId: saved.messageId };
   },
 });
 
@@ -72,57 +71,37 @@ export const stopMessage = internalMutation({
   handler: async (ctx, args) => {
     const threadId = await ownedThread(ctx, args);
     if (!threadId) return false;
-    const { page } = await listMessages(ctx, agent, {
-      threadId,
-      paginationOpts: { cursor: null, numItems: 1 },
-    });
-    const [latest] = page;
+    const paginationOpts = { cursor: null, numItems: 1 };
+    const [latest] = (await convexAgent.listMessages(ctx, agent, { threadId, paginationOpts })).page;
     if (!latest) return false;
-    if (await abortStream(ctx, agent, { threadId, order: latest.order, reason: stopped })) {
-      return true;
-    }
-    const streams = await listStreams(ctx, agent, { threadId });
-    if (latest.status === "pending") {
-      if (streams.some((s) => s.order === latest.order && s.status === "aborted")) return false;
-      await ctx.runMutation(agent.messages.finalizeMessage, {
-        messageId: latest._id,
-        result: { status: "failed", error: stopped },
-      });
-      return true;
-    }
-    if (latest.message?.role === "user" || latest.message?.role === "tool") {
-      await ctx.runMutation(agent.messages.addMessages, {
-        threadId,
-        order: latest.order,
-        messages: [{ message: { role: "assistant", content: stopped }, status: "failed", error: stopped }],
-      });
-      return true;
-    }
-    const active = streams.find((s) => s.status === "streaming");
-    if (active) {
-      return await abortStream(ctx, agent, { streamId: active.streamId, reason: stopped });
-    }
-    return false;
+    const { order } = latest;
+    if (await convexAgent.abortStream(ctx, agent, { threadId, order, reason: stopped })) return true;
+    if (latest.status === "pending" || latest.message?.role === "assistant") return false;
+    const message = { role: "assistant" as const, content: stopped };
+    const metadata = { status: "failed" as const, error: stopped };
+    await convexAgent.saveMessage(ctx, agent, { threadId, order, message, metadata });
+    return true;
   },
 });
 
 export const getMessages = internalQuery({
   platforms: true,
   description: "Read a page of messages and sync streams in your thread.",
-  args: { ...threadArgs, paginationOpts: paginationOptsValidator, streamArgs: vStreamArgs },
-  returns: vStreamUIMessagesReturnValue,
-  handler: async (ctx, args): Promise<Infer<typeof vStreamUIMessagesReturnValue>> => {
+  args: { ...threadArgs, paginationOpts: paginationOptsValidator, streamArgs: convexAgent.vStreamArgs },
+  returns: convexAgent.vStreamUIMessagesReturnValue,
+  handler: async (ctx, args) => {
     const threadId = await ownedThread(ctx, args);
     const { paginationOpts, streamArgs } = args;
     if (!threadId) {
-      const empty = { page: [], isDone: true, continueCursor: "" };
-      if (streamArgs?.kind === "list") return { ...empty, streams: { kind: "list", messages: [] } };
-      if (streamArgs?.kind === "deltas") return { ...empty, streams: { kind: "deltas", deltas: [] } };
-      return empty;
+      const streams = streamArgs && empty[streamArgs.kind];
+      return { page: [], isDone: true, continueCursor: "", ...(streams && { streams }) };
     }
-    const messages = await listUIMessages(ctx, agent, { threadId, paginationOpts });
-    await resolveFiles(ctx, args.userId, messages.page);
-    const streams = await syncStreams(ctx, agent, { threadId, streamArgs });
-    return { ...messages, streams };
+    const messages = await convexAgent.listUIMessages(ctx, agent, { threadId, paginationOpts });
+    for (const p of messages.page.flatMap((m) => m.parts)) {
+      if (p.type !== "file" || !p.providerReference?.disposabl) continue;
+      const fileId = p.providerReference.disposabl;
+      p.url = (await ctx.runQuery(files.lib.fileInfo, { userId: args.userId, fileId })).url;
+    }
+    return { ...messages, streams: await convexAgent.syncStreams(ctx, agent, { threadId, streamArgs }) };
   },
 });

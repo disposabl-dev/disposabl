@@ -40,6 +40,7 @@ type Env = {
   readonly B2_BUCKET: string | undefined;
   readonly B2_ENDPOINT: string | undefined;
   readonly B2_SECRET_ACCESS_KEY: string | undefined;
+  readonly BOAT_API_KEY: string;
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;

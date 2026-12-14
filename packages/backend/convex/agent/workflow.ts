@@ -1,111 +1,154 @@
-import { abortStream, Agent, listStreams } from "@convex-dev/agent";
+import { abortStream, Agent, createTool, saveMessage } from "@convex-dev/agent";
 import { convexGateway } from "@convex-dev/ai-sdk-provider";
+import { Boat, boatError, type SandboxRef } from "@boatdev/convex";
 import { defineWorkflow, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
-import { APICallError, stepCountIs, tool } from "ai";
-import { ConvexError, v, type Infer } from "convex/values";
+import { APICallError, stepCountIs, type ModelMessage } from "ai";
+import { ConvexError, v } from "convex/values";
 import { z } from "zod";
 import { components, internal } from "../_generated/api";
 import { internalAction, internalMutation, type ActionCtx, type MutationCtx } from "../_generated/server";
 import { ensure } from "../lib/errors";
-import { modelMessages } from "./attachments";
+import { checkBudget, stopped } from "./internal";
 
-const turn = { userId: v.id("users"), threadId: v.string(), promptMessageId: v.string() };
+const { agent: agentComp, boat: boatComp, files, workflow } = components;
+const boat = new Boat(boatComp);
+const turn = { userId: v.id("users"), threadId: v.string(), promptMessageId: v.string(), order: v.number() };
 const maxSteps = 8;
-export const stopped = "Stopped by user";
-const stepResult = v.union(
-  v.object({ toolMessageId: v.string() }),
-  v.literal("done"),
-  v.literal("stopped"),
-  v.literal("failed"),
-);
+const fail = "Generation failed";
+const options = { noEnv: true, ttlSeconds: 1800 };
+const ready = new Set(["ready", "idle", "running"]);
+const broken = new Set(["error", "cancelled", "deleted"]);
+const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: userId });
+const trim = (s: string) =>
+  s.length <= 8_000 ? s : `${s.slice(0, 6_000)}\n…[truncated]…\n${s.slice(-2_000)}`;
 
-const agent = new Agent(components.agent, {
+const agent = new Agent(agentComp, {
   name: "Disposabl",
   languageModel: convexGateway("meta/muse-ember-1.1:free"),
+  instructions:
+    "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). Report what you verified.",
+  stopWhen: stepCountIs(1),
+  callSettings: { maxRetries: 0 },
   tools: {
-    currentTime: tool({
-      description: "Get the current UTC date and time.",
-      inputSchema: z.object({}),
-      execute: async () => new Date().toISOString(),
+    bash: createTool({
+      description: "Run one command in the user's persistent Ubuntu sandbox.",
+      inputSchema: z.object({ command: z.string().min(1).max(4_000) }),
+      execute: async (ctx, { command }, { abortSignal }) => {
+        abortSignal?.throwIfAborted();
+        const r = await boat.exec(ctx, { ...userRef(ctx.userId!), command, timeoutSeconds: 60 });
+        return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(r.stdout), stderr: trim(r.stderr) };
+      },
     }),
   },
 });
 
-async function lastInTurn(ctx: ActionCtx | MutationCtx, threadId: string, promptMessageId: string) {
-  const { page } = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-    threadId,
-    upToAndIncludingMessageId: promptMessageId,
-    order: "desc",
-    paginationOpts: { cursor: null, numItems: 1 },
-  });
-  return page[0];
+async function latestAt(ctx: ActionCtx | MutationCtx, threadId: string, upToAndIncludingMessageId: string) {
+  const paginationOpts = { cursor: null, numItems: 1 };
+  const args = { threadId, upToAndIncludingMessageId, order: "desc" as const, paginationOpts };
+  return (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, args)).page[0];
 }
 
-async function turnStopped(ctx: ActionCtx, threadId: string, promptMessageId: string, order: number) {
-  const [{ page }, streams] = await Promise.all([
-    ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-      threadId,
-      upToAndIncludingMessageId: promptMessageId,
-      statuses: ["failed"],
-      order: "desc",
-      paginationOpts: { cursor: null, numItems: 1 },
-    }),
-    listStreams(ctx, components.agent, { threadId, startOrder: order, includeStatuses: ["aborted"] }),
-  ]);
-  return (
-    (page[0]?.order === order && page[0].error === stopped) ||
-    streams.some((s) => s.order === order && s.status === "aborted" && s.abortReason === stopped)
-  );
+const isStopMsg = (m: Awaited<ReturnType<typeof latestAt>>, order: number) =>
+  m?.order === order && m.status === "failed" && m.error === stopped;
+
+function isPermanent(error: unknown) {
+  const b = boatError(error);
+  if (b) return b.status >= 400 && b.status < 500 && ![408, 409, 429].includes(b.status);
+  return error instanceof ConvexError || (APICallError.isInstance(error) && !error.isRetryable);
 }
 
-export const processMessage = defineWorkflow(components.workflow, {
-  args: turn,
-  returns: v.null(),
-}).handler(async (step, args): Promise<null> => {
-  let after = args.promptMessageId;
-  for (let index = 0; index < maxSteps; index++) {
-    const result: Infer<typeof stepResult> = await step.runAction(
-      internal.agent.workflow.streamStep,
-      { ...args, after, index },
-      { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } },
-    );
-    if (result === "failed") throw new Error("Generation failed");
-    if (result === "done" || result === "stopped") break;
-    after = result.toolMessageId;
+async function withFileUrls(ctx: ActionCtx, userId: string, messages: ModelMessage[], checkLatest: boolean) {
+  const latest = checkLatest ? messages.findLast((m) => m.role === "user") : undefined;
+  for (const m of messages) {
+    if (m.role !== "user" || !Array.isArray(m.content)) continue;
+    let total = 0;
+    for (const p of m.content) {
+      if (p.type !== "file") continue;
+      if (typeof p.data !== "object" || !("type" in p.data) || p.data.type !== "reference") continue;
+      const fileId = p.data.reference.disposabl;
+      const { url, size } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
+      if (m === latest && size === undefined) {
+        const res = await fetch(url, { headers: { Range: "bytes=0-0" }, redirect: "error" });
+        await res.body?.cancel();
+        const retryable = res.status >= 500 || res.status === 429;
+        if (res.status !== 416 && !res.ok)
+          throw retryable ? new Error(`HTTP ${res.status}`) : new ConvexError("Attachment download failed.");
+        const range = /\/(\d+)$/.exec(res.headers.get("content-range") ?? "")?.[1];
+        const bytes = Number(range ?? res.headers.get("content-length") ?? NaN);
+        ensure(Number.isFinite(bytes), "Attachment size could not be determined.");
+        total = checkBudget(bytes, total);
+      }
+      p.data = new URL(url);
+    }
   }
-  return null;
-});
+  return messages;
+}
+
+async function ensureSandbox(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  check: boolean,
+  halted: () => Promise<boolean>,
+) {
+  let row = await ctx.runQuery(boatComp.sandboxes.get, ref);
+  if (!row?.sandboxId || (check && ready.has(row.state))) row = await boat.create(ctx, { ...ref, options });
+  if (broken.has(row.state)) {
+    await boat.destroy(ctx, ref);
+    row = await boat.create(ctx, { ...ref, options });
+  }
+  for (const deadline = Date.now() + 180_000; !ready.has(row.state);) {
+    if (await halted()) return false;
+    if (broken.has(row.state))
+      throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
+    if (row.state === "archived") row = await boat.resume(ctx, { ...ref, options });
+    else if (Date.now() > deadline) throw new Error(`Boat sandbox timed out (${row.state})`);
+    else {
+      await new Promise((r) => setTimeout(r, 2_000));
+      row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!;
+    }
+  }
+  return true;
+}
+
+export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.null() }).handler(
+  async (step, args) => {
+    let after = args.promptMessageId;
+    const retry = { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } };
+    for (let index = 0; index < maxSteps; index++) {
+      after = await step.runAction(internal.agent.workflow.streamStep, { ...args, after, index }, retry);
+      if (after === "failed") throw new Error(fail);
+      if (after === "done") break;
+    }
+    return null;
+  },
+);
 
 export const streamStep = internalAction({
   args: { ...turn, after: v.string(), index: v.number() },
-  returns: stepResult,
-  handler: async (
-    ctx,
-    { threadId, userId, promptMessageId, after, index },
-  ): Promise<Infer<typeof stepResult>> => {
-    const last = await lastInTurn(ctx, threadId, promptMessageId);
-    const { order } = last;
-    if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
-    // The worker can restart after Agent committed a tool result but before Workflow recorded it.
-    if (last._id !== after && last.status === "success") {
-      return last.message?.role === "tool" ? { toolMessageId: last._id } : "done";
-    }
-    if (last.status === "failed" && !last.text) {
-      await ctx.runMutation(components.agent.messages.deleteByIds, { messageIds: [last._id] });
-    }
-
+  returns: v.string(),
+  handler: async (ctx, { threadId, userId, promptMessageId, order, after, index }) => {
+    const ref = userRef(userId);
+    const isLast = index === maxSteps - 1;
+    const halted = async () => isStopMsg(await latestAt(ctx, threadId, promptMessageId), order);
+    let outcome = "done";
     let streamError: unknown;
     try {
+      const last = await latestAt(ctx, threadId, promptMessageId);
+      if (!last || isStopMsg(last, order)) return outcome;
+      if (last._id !== after && last.status === "success") {
+        if (last.message?.role === "tool" && !isLast) outcome = last._id;
+        return outcome;
+      }
+      if (last.status === "failed" && !last.text)
+        await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [last._id] });
+      if (!(await ensureSandbox(ctx, ref, index === 0, halted))) return outcome;
       const result = await agent.streamText(
         ctx,
         { threadId, userId },
         {
           promptMessageId,
-          // Retries reuse the saved reply. The next workflow step sees its tool results.
           replyKey: String(index),
-          stopWhen: stepCountIs(1),
-          toolChoice: index === maxSteps - 1 ? "none" : "auto",
-          maxRetries: 0,
+          toolChoice: isLast ? "none" : "auto",
           onError: ({ error }) => {
             streamError = error;
           },
@@ -113,54 +156,46 @@ export const streamStep = internalAction({
         {
           saveStreamDeltas: true,
           contextHandler: async (_, { allMessages }) => {
-            const streams = await listStreams(ctx, components.agent, { threadId, startOrder: order });
-            const live = streams.some((s) => s.order === order && s.status === "streaming");
-            ensure(live && !(await turnStopped(ctx, threadId, promptMessageId, order)), stopped);
-            return modelMessages(ctx, userId, allMessages);
+            ensure(!(await halted()), stopped);
+            return withFileUrls(ctx, userId, allMessages, index === 0);
           },
         },
       );
       const reason = await result.finishReason;
-      if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
-      if (reason === "error") throw new Error("Generation failed");
-      if (reason !== "tool-calls") return "done";
-      const saved = result.savedMessages?.at(-1);
-      return saved?.message?.role === "tool" ? { toolMessageId: saved._id } : "done";
+      if (await halted()) return "done";
+      if (reason === "error") throw streamError instanceof Error ? streamError : new Error(fail);
+      const saved = reason === "tool-calls" && !isLast ? result.savedMessages?.at(-1) : undefined;
+      if (saved?.message?.role === "tool") outcome = saved._id;
+      return outcome;
     } catch (error) {
-      if (await turnStopped(ctx, threadId, promptMessageId, order)) return "stopped";
-      const cause = streamError ?? error;
-      if (cause instanceof ConvexError || (APICallError.isInstance(cause) && !cause.isRetryable))
-        return "failed";
-      const failed = await lastInTurn(ctx, threadId, promptMessageId);
-      if (failed.status === "failed" && !failed.text) {
-        await ctx.runMutation(components.agent.messages.deleteByIds, { messageIds: [failed._id] });
-      }
+      if (await halted()) return "done";
+      if (isPermanent(streamError ?? error)) return "failed";
       throw error;
+    } finally {
+      if (
+        (outcome === "done" || outcome === "failed") &&
+        ready.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? "")
+      )
+        await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e));
     }
   },
 });
 
 export const finished = internalMutation({
-  args: {
-    workflowId: vWorkflowId,
-    result: vResultValidator,
-    context: v.object({ threadId: v.string(), order: v.number(), promptMessageId: v.string() }),
-  },
+  args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turn) },
   returns: v.null(),
-  handler: async (ctx, { workflowId, result, context: { threadId, order, promptMessageId } }) => {
-    await ctx.scheduler.runAfter(24 * 60 * 60 * 1000, components.workflow.workflow.cleanup, { workflowId });
-    if (result.kind !== "success") {
-      const reason = result.kind === "canceled" ? stopped : "Generation failed";
-      await abortStream(ctx, components.agent, { threadId, order, reason });
-      const last = await lastInTurn(ctx, threadId, promptMessageId);
-      if (last._id === promptMessageId || last.message?.role === "tool") {
-        await ctx.runMutation(components.agent.messages.addMessages, {
-          threadId,
-          promptMessageId,
-          messages: [{ message: { role: "assistant", content: reason }, status: "failed", error: reason }],
-        });
-      }
-    }
+  handler: async (ctx, { workflowId, result, context: { threadId, userId, order, promptMessageId } }) => {
+    await ctx.scheduler.runAfter(86_400_000, workflow.workflow.cleanup, { workflowId });
+    if (result.kind === "success") return null;
+    await abortStream(ctx, agentComp, { threadId, order, reason: fail });
+    const last = await latestAt(ctx, threadId, promptMessageId);
+    const message = { role: "assistant" as const, content: fail };
+    const metadata = { status: "failed" as const, error: fail };
+    if (last && (last._id === promptMessageId || last.message?.role === "tool"))
+      await saveMessage(ctx, agentComp, { threadId, promptMessageId, message, metadata });
+    const ref = userRef(userId);
+    if (ready.has((await boat.get(ctx, ref))?.state ?? ""))
+      await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
     return null;
   },
 });

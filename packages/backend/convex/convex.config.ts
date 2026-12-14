@@ -1,4 +1,5 @@
 import agent from "@convex-dev/agent/convex.config.js";
+import boat from "@boatdev/convex/convex.config.js";
 import auth from "@convex-dev/auth/convex.config.js";
 import password from "@convex-dev/auth/components/password/convex.config.js";
 import username from "@convex-dev/auth/components/username/convex.config.js";
@@ -18,6 +19,7 @@ const app = defineApp({
   env: {
     ...fileEnv,
     ...authEnv,
+    BOAT_API_KEY: v.string(),
     GITHUB_CLIENT_ID: v.optional(v.string()),
     GITHUB_CLIENT_SECRET: v.optional(v.string()),
     GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
@@ -29,6 +31,7 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, username, google, apple });
 app.use(agent);
+app.use(boat, { env: { BOAT_API_KEY: app.env.BOAT_API_KEY } });
 app.use(workflow);
 app.use(mcp);
 app.use(staticHosting);
