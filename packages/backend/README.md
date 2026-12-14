@@ -93,8 +93,9 @@ confirmation, retry the same request.
 In the `disposabl-dev` GitHub App settings, enable **Request user authorization
 (OAuth) during installation** and set the first **Callback URL** to
 `$CONVEX_SITE_URL/webhooks/connections/github` using the deployment's HTTPS origin.
-Grant read access to organization members. Set `GITHUB_CLIENT_ID` and
-`GITHUB_CLIENT_SECRET` on Convex.
+Grant read access to organization members. Set `GITHUB_CLIENT_ID`,
+`GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` on Convex. The signing
+key is the GitHub App RSA private key encoded as base64 PKCS#8 DER.
 
 Existing installations must accept the members permission. Use the
 **Already installed?** link to authorize an existing installation, or
@@ -112,6 +113,10 @@ Set `CONVEX_OAUTH_CLIENT_ID`, `CONVEX_OAUTH_CLIENT_SECRET` and
 
 After connecting GitHub, select a Convex team. The callback verifies team access and saves the
 team ID, team slug and encrypted token in `connections.convex`.
+
+App creation checks the saved installation and team token in parallel.
+Revoked access returns a fresh link. Temporary errors leave the saved
+connections unchanged and prompt a retry.
 
 ### Desktop sign-in
 

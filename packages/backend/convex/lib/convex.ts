@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { env } from "../_generated/server";
-import { ConfigurationError, exchangeCode, get } from "./oauth";
+import { base64url, ConfigurationError, decodeBase64, exchangeCode, get, readAccess } from "./oauth";
 
 export const convexCallbackPath = "/webhooks/connections/convex";
 const api = "https://api.convex.dev";
@@ -16,8 +16,7 @@ function config() {
     throw new ConfigurationError("Convex connections are not configured.");
   const redirect_uri = new URL(convexCallbackPath, env.CONVEX_SITE_URL).href;
   if (!/^[a-zA-Z0-9+/]{43}=?$/.test(key)) throw new ConfigurationError("Invalid connection encryption key.");
-  const bytes = Uint8Array.from(atob(key), (c) => c.charCodeAt(0));
-  return { client_id, client_secret, redirect_uri, key: bytes };
+  return { client_id, client_secret, redirect_uri, key: decodeBase64(key) };
 }
 
 export function convexConnectionUrl(state: string) {
@@ -26,24 +25,37 @@ export function convexConnectionUrl(state: string) {
   return `https://dashboard.convex.dev/oauth/authorize/team?${params}`;
 }
 
-async function seal(token: string, bytes: Uint8Array<ArrayBuffer>, userId: Id<"users">, teamId: number) {
-  const key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt"]);
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const encoder = new TextEncoder();
+const encoder = new TextEncoder();
+const detailsUrl = `${api}/v1/token_details`;
+type Details = { type: string; teamId: number };
+
+async function tokenCipher(userId: Id<"users">, teamId: number, iv: Uint8Array<ArrayBuffer>) {
+  const key = await crypto.subtle.importKey("raw", config().key, "AES-GCM", false, ["encrypt", "decrypt"]);
   const additionalData = encoder.encode(`${userId}:convex:${teamId}`);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv, additionalData },
-    key,
-    encoder.encode(token),
-  );
-  return btoa(String.fromCharCode(...iv, ...new Uint8Array(ciphertext)))
-    .replaceAll("+", "-")
-    .replaceAll("/", "_")
-    .replace(/=+$/, "");
+  return { key, params: { name: "AES-GCM", iv, additionalData } };
+}
+
+async function seal(token: string, userId: Id<"users">, teamId: number) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const { key, params } = await tokenCipher(userId, teamId, iv);
+  const data = await crypto.subtle.encrypt(params, key, encoder.encode(token));
+  return base64url(new Uint8Array([...iv, ...new Uint8Array(data)]));
+}
+
+export async function checkConvex(
+  userId: Id<"users">,
+  { teamId, sealedAccessToken }: NonNullable<Doc<"connections">["convex"]>,
+) {
+  const bytes = decodeBase64(sealedAccessToken);
+  const { key, params } = await tokenCipher(userId, teamId, bytes.subarray(0, 12));
+  const decrypted = await crypto.subtle.decrypt(params, key, bytes.subarray(12));
+  const token = new TextDecoder().decode(decrypted);
+  const details = await readAccess<Details>(detailsUrl, token, [401, 403]);
+  return details?.type === "teamToken" && details.teamId === teamId ? token : null;
 }
 
 export async function verifyTeam(code: string, userId: Id<"users">) {
-  const { client_id, client_secret, redirect_uri, key } = config();
+  const { client_id, client_secret, redirect_uri } = config();
   const token = await exchangeCode(`${api}/oauth/token`, {
     client_id,
     client_secret,
@@ -54,9 +66,9 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
   const teamSlug = /^team:([a-zA-Z0-9_-]+)\|[^|\s]+$/.exec(token)?.[1];
   if (!teamSlug) throw new ConvexError("Convex did not return a valid team token.");
 
-  const { type, teamId } = await get<{ type: string; teamId: number }>(`${api}/v1/token_details`, token);
+  const { type, teamId } = await get<Details>(detailsUrl, token);
   if (type !== "teamToken" || !Number.isSafeInteger(teamId) || teamId < 1) {
     throw new ConvexError("Authorize access to a Convex team.");
   }
-  return { teamId, teamSlug, sealedAccessToken: await seal(token, key, userId, teamId) };
+  return { teamId, teamSlug, sealedAccessToken: await seal(token, userId, teamId) };
 }

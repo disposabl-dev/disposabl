@@ -12,10 +12,13 @@ export async function hashState(state: string) {
 }
 
 export const start = internalMutation({
-  args: { userId: v.id("users"), provider, stateHash: v.string() },
+  args: { userId: v.id("users"), provider, stateHash: v.string(), expected: v.optional(v.string()) },
   returns: v.null(),
-  handler: async (ctx, { userId, provider, stateHash }) => {
+  handler: async (ctx, { userId, provider, stateHash, expected }) => {
     if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
+    const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+    const current = provider === "github" ? saved?.github?.installationId : saved?.convex?.sealedAccessToken;
+    if (current !== expected) throw new ConvexError("Connections changed. Retry app creation.");
     const previous = await ctx.db
       .query("connectionFlows")
       .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId).eq("provider", provider))

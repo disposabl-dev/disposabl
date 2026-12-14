@@ -43,6 +43,7 @@ type Env = {
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;
+  readonly GITHUB_APP_PRIVATE_KEY: string | undefined;
   readonly GITHUB_CLIENT_ID: string | undefined;
   readonly GITHUB_CLIENT_SECRET: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
