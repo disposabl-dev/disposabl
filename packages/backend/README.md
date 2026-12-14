@@ -83,7 +83,7 @@ come from `id`. Rebuild and redeploy after changing either setting.
 
 In the `disposabl-dev` GitHub App settings, enable **Request user authorization
 (OAuth) during installation** and set the first **Callback URL** to
-`$CONVEX_SITE_URL/connections/github` using the deployment's HTTPS origin.
+`$CONVEX_SITE_URL/webhooks/connections/github` using the deployment's HTTPS origin.
 Grant read access to organization members. Set `GITHUB_CLIENT_ID` and
 `GITHUB_CLIENT_SECRET` on Convex.
 

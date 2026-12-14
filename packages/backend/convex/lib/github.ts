@@ -2,7 +2,7 @@ import { ConvexError } from "convex/values";
 import { env } from "../_generated/server";
 import { GITHUB_APP_NAME } from "../constants";
 
-export const githubCallbackPath = "/connections/github";
+export const githubCallbackPath = "/webhooks/connections/github";
 
 export function githubConnectionUrl(state: string) {
   return `https://github.com/apps/${GITHUB_APP_NAME}/installations/new?state=${state}`;
