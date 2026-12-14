@@ -1,16 +1,12 @@
-import { ConvexError, v, type Infer } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
-import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type MutationCtx } from "../_generated/server";
-import { provider } from "../schema";
+import type { Doc } from "../_generated/dataModel";
+import { internalMutation } from "../_generated/server";
+import { ensure } from "../lib/oauth";
+import { convex, github, provider } from "../schema";
+import { getConnections, githubIdentity } from "./internal";
 
 const lifetime = 10 * 60_000;
-
-export function githubIdentity(connection: Doc<"connections">["github"]) {
-  if (!connection) return;
-  const { installationId, owner, member } = connection;
-  return `${installationId}:${owner}:${member.id}:${member.login}`;
-}
 
 export async function hashState(state: string) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(state));
@@ -21,10 +17,9 @@ export const start = internalMutation({
   args: { userId: v.id("users"), provider, stateHash: v.string(), expected: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, { userId, provider, stateHash, expected }) => {
-    if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
-    const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+    const saved = await getConnections(ctx, userId);
     const current = provider === "github" ? githubIdentity(saved?.github) : saved?.convex?.sealedAccessToken;
-    if (current !== expected) throw new ConvexError("Connections changed. Retry app creation.");
+    ensure(current === expected, "Connections changed. Retry app creation.");
     const previous = await ctx.db
       .query("connectionFlows")
       .withIndex("by_userId_and_provider", (q) => q.eq("userId", userId).eq("provider", provider))
@@ -46,9 +41,10 @@ export const expire = internalMutation({
 });
 
 function validate(flow: Doc<"connectionFlows"> | null, expected: Infer<typeof provider>) {
-  if (!flow || flow.provider !== expected || flow.expiresAt <= Date.now()) {
-    throw new ConvexError("Invalid or expired connection link. Request a new link from Disposabl.");
-  }
+  ensure(
+    flow?.provider === expected && flow.expiresAt > Date.now(),
+    "Invalid or expired connection link. Request a new link from Disposabl.",
+  );
   return flow;
 }
 
@@ -67,8 +63,15 @@ export const claim = internalMutation({
   },
 });
 
-export async function consume(ctx: MutationCtx, id: Id<"connectionFlows">, expected: Infer<typeof provider>) {
-  const flow = validate(await ctx.db.get("connectionFlows", id), expected);
-  await ctx.db.delete("connectionFlows", id);
-  return flow.userId;
-}
+export const save = internalMutation({
+  args: { flowId: v.id("connectionFlows"), connection: v.union(v.object({ github }), v.object({ convex })) },
+  returns: v.null(),
+  handler: async (ctx, { flowId, connection }) => {
+    const provider = "github" in connection ? "github" : "convex";
+    const { userId } = validate(await ctx.db.get("connectionFlows", flowId), provider);
+    const existing = await getConnections(ctx, userId);
+    if (existing) await ctx.db.patch("connections", existing._id, connection);
+    else await ctx.db.insert("connections", { userId, ...connection });
+    await ctx.db.delete("connectionFlows", flowId);
+  },
+});

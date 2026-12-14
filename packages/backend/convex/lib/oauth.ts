@@ -1,31 +1,30 @@
 import { ConvexError } from "convex/values";
+import { z } from "zod";
+import { env } from "../_generated/server";
 
-export class ConfigurationError extends ConvexError<string> {}
-export class ProviderUnavailable extends ConvexError<string> {}
+export const positiveId = z.int().positive();
+export const providers = { github: "GitHub", convex: "Convex" } as const;
+export type Provider = keyof typeof providers;
+export const callbackPath = (provider: Provider) => `/webhooks/connections/${provider}`;
 
-export const validId = (id: unknown): id is number =>
-  typeof id === "number" && Number.isSafeInteger(id) && id > 0;
-
-async function request(url: string, options: RequestInit) {
-  const response = await fetch(url, { ...options, redirect: "error" }).catch(() => null);
-  if (!response || response.status >= 500 || response.status === 429) {
-    throw new ProviderUnavailable("Provider unavailable. Retry later.");
+export class ConnectionError extends ConvexError<string> {
+  constructor(
+    message: string,
+    readonly status = 403,
+  ) {
+    super(message);
   }
-  return response;
 }
 
-export async function exchangeCode(url: string, params: Record<string, string>) {
-  const response = await request(url, {
-    method: "POST",
-    headers: { Accept: "application/json" },
-    body: new URLSearchParams(params),
-  });
-  const token = response.ok && (await response.json())?.access_token;
-  if (typeof token !== "string" || !token) throw new ConvexError("Authorization failed. Please try again.");
-  return token;
+export function ensure(value: unknown, message: string, status?: number): asserts value {
+  if (!value) throw new ConnectionError(message, status);
 }
 
-export function teamRequest(url: string, token: string, body?: object) {
-  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
-  return request(url, { method: body ? "POST" : "GET", headers, body: JSON.stringify(body) });
+export function credentials(provider: Provider) {
+  const [clientId, clientSecret] =
+    provider === "github"
+      ? [env.GITHUB_CLIENT_ID, env.GITHUB_CLIENT_SECRET]
+      : [env.CONVEX_OAUTH_CLIENT_ID, env.CONVEX_OAUTH_CLIENT_SECRET];
+  ensure(clientId && clientSecret, `${providers[provider]} connections are not configured.`, 503);
+  return { clientId, clientSecret, redirectUrl: new URL(callbackPath(provider), env.CONVEX_SITE_URL).href };
 }

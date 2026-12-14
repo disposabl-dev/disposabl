@@ -1,7 +1,6 @@
 import { ConvexError, v, type ObjectType } from "convex/values";
 import { internalMutation, internalQuery, type QueryCtx } from "../_generated/server";
-import { githubIdentity } from "../connections/flows";
-import { getConnections } from "../connections/internal";
+import { getConnections, githubIdentity } from "../connections/internal";
 import schema, { github } from "../schema";
 
 const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
@@ -10,8 +9,7 @@ async function availableSlug(
   ctx: QueryCtx,
   { userId, name, github, teamId, from }: ObjectType<typeof target>,
 ) {
-  if (!(await ctx.db.get("users", userId))) throw new ConvexError("Account unavailable.");
-  const saved = await getConnections(ctx, { userId });
+  const saved = await getConnections(ctx, userId);
   if (githubIdentity(saved?.github) !== githubIdentity(github) || saved?.convex?.teamId !== teamId) {
     throw new ConvexError("Connections changed during app creation.");
   }
