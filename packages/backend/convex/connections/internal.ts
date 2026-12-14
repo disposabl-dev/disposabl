@@ -6,7 +6,7 @@ import schema, { provider } from "../schema";
 const args = { userId: v.id("users") };
 const providers = provider.members.map(({ value }) => value);
 
-function getConnections(ctx: QueryCtx, { userId }: ObjectType<typeof args>) {
+export function getConnections(ctx: QueryCtx, { userId }: ObjectType<typeof args>) {
   return ctx.db
     .query("connections")
     .withIndex("by_userId", (q) => q.eq("userId", userId))

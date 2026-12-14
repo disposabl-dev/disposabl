@@ -12,6 +12,7 @@ import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
+import type * as connections_github from "../connections/github.js";
 import type * as connections_internal from "../connections/internal.js";
 import type * as constants from "../constants.js";
 import type * as files from "../files.js";
@@ -31,6 +32,7 @@ declare const fullApi: ApiFromModules<{
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
   auth: typeof auth;
+  "connections/github": typeof connections_github;
   "connections/internal": typeof connections_internal;
   constants: typeof constants;
   files: typeof files;

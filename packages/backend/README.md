@@ -79,6 +79,21 @@ state. Before distributing an app, set a unique `scheme` and `id` in
 `<scheme>://auth/callback`. The Android application ID and Apple bundle ID
 come from `id`. Rebuild and redeploy after changing either setting.
 
+### GitHub organization connections
+
+In the `disposabl-dev` GitHub App settings, set both **Setup URL** and
+**Callback URL** to `$CONVEX_SITE_URL/connections/github` using the hosted
+deployment's HTTPS origin. Enable **Redirect on update** for reconnections
+and leave **Request user authorization (OAuth) during installation** off.
+The app needs read access to organization members. Set
+`DISPOSABL_GITHUB_CLIENT_ID` and `DISPOSABL_GITHUB_CLIENT_SECRET` on Convex.
+
+After [installation](https://github.com/apps/disposabl-dev/installations/new),
+GitHub sends the browser to the setup URL. Sign in to Disposabl and continue
+with GitHub in the same tab. The OAuth callback checks the installation and
+active organization ownership before saving `connections.github`. A request
+expires after ten minutes. The GitHub user token is never stored.
+
 ### Desktop sign-in
 
 Choose **Continue in browser** or copy the sign-in link to a trusted browser
