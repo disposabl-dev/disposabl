@@ -98,7 +98,6 @@ export default defineSchema({
 
   previews: defineTable({
     appId: v.id("apps"),
-    // Store the branch name as-is, including any slashes.
     previewSlug: v.string(),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
     proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
