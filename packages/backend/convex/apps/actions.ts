@@ -19,6 +19,10 @@ export const create = internalAction({
       throw new ConvexError("Use a name of 3–100 characters containing a letter or number.");
     }
     const { userId, platforms = [], features } = args;
+    const connections = await ctx.runQuery(internal.connections.internal.get, { userId });
+    if (!connections?.github) throw new ConvexError("Connect your GitHub organization to create an app.");
+    if (!connections.convex) throw new ConvexError("Connect your Convex team to create an app.");
+
     return ctx.runMutation(internal.apps.internal.create, {
       userId,
       name,
