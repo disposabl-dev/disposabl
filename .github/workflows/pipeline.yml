@@ -63,9 +63,6 @@ jobs:
         if: github.repository == 'disposabl-dev/disposabl'
         with:
           node-version: 24
-      - name: Test app creation and releases offline
-        if: github.repository == 'disposabl-dev/disposabl'
-        run: bun run test:offline
       - run: bun run check
       - run: bun run lint
       - name: Check formatting

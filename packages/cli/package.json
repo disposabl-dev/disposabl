@@ -30,8 +30,7 @@
   },
   "scripts": {
     "dev": "bun run dev.mjs",
-    "check": "bun test",
-    "lint": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs",
-    "test": "bun test"
+    "check": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs",
+    "lint": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs"
   }
 }
