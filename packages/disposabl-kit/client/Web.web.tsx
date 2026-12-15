@@ -1,6 +1,6 @@
 import { useAction, useConvexAuth, useQuery } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
-import { Head, Slot, usePathname, useRouter } from 'one'
+import { Head, MetaTheme, SchemeProvider, Slot, usePathname, useRouter } from 'one'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
 import generatedChangelog from '../changelog.generated'
@@ -62,10 +62,13 @@ export function WebLayout({ auth }: { auth: AuthApi }) {
         <link rel="icon" href="/app-icon.png" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="referrer" content="no-referrer" />
+        <MetaTheme lightColor="#f8f7f5" darkColor="#000000" />
       </Head>
-      <WebAuthProvider api={auth}>
-        <Slot />
-      </WebAuthProvider>
+      <SchemeProvider>
+        <WebAuthProvider api={auth}>
+          <Slot />
+        </WebAuthProvider>
+      </SchemeProvider>
     </>
   )
 }

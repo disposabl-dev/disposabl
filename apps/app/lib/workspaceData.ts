@@ -1,0 +1,725 @@
+import { useAction, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import { useCallback, useMemo, useState } from 'react'
+import { api } from '../../../packages/backend/convex/_generated/api'
+import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
+import { isEmbeddedFrame } from './urlSync'
+import type {
+  AppItem,
+  AppPreviewItem,
+  ChatAttachmentItem,
+  ChatMessageItem,
+  ConnectionsState,
+  PlatformKey,
+} from './types'
+
+const NOW = 1_765_800_000_000
+
+export const SAMPLE_APPS: AppItem[] = [
+  {
+    _id: 'sample_pocket_chef',
+    name: 'Pocket Chef',
+    slug: 'pocket-chef',
+    platforms: ['web', 'ios', 'android', 'macos', 'mcp', 'api'],
+    features: ['authentication'],
+    githubOwner: 'disposabl',
+    githubRepoName: 'pocket-chef',
+    _creationTime: NOW - 86_400_000 * 4,
+    activePreviewCount: 2,
+    lastActivityAt: NOW - 120_000,
+    deployments: [
+      {
+        _id: 'dep_pc_web',
+        platform: 'web',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: '8f4c12a',
+        url: 'https://pocket-chef.disposabl.dev',
+        updatedAt: NOW - 120_000,
+      },
+      {
+        _id: 'dep_pc_ios',
+        platform: 'ios',
+        environment: 'production',
+        status: 'success',
+        type: 'ota',
+        commitSha: '8f4c12a',
+        url: 'https://pocket-chef.disposabl.dev/download?file=ios-latest',
+        updatedAt: NOW - 180_000,
+      },
+      {
+        _id: 'dep_pc_and',
+        platform: 'android',
+        environment: 'production',
+        status: 'building',
+        type: 'ota',
+        commitSha: '8f4c12a',
+        url: 'https://pocket-chef.disposabl.dev/download?file=android-latest',
+        updatedAt: NOW - 90_000,
+      },
+      {
+        _id: 'dep_pc_mac',
+        platform: 'macos',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: '7e2109b',
+        url: 'https://pocket-chef.disposabl.dev/download?file=macos-latest',
+        updatedAt: NOW - 3_600_000,
+      },
+    ],
+  },
+  {
+    _id: 'sample_neon_drift',
+    name: 'Neon Drift',
+    slug: 'neon-drift',
+    platforms: ['web', 'ios', 'android'],
+    features: [],
+    githubOwner: 'disposabl',
+    githubRepoName: 'neon-drift',
+    _creationTime: NOW - 86_400_000 * 9,
+    activePreviewCount: 1,
+    lastActivityAt: NOW - 3_900_000,
+    deployments: [
+      {
+        _id: 'dep_nd_web',
+        platform: 'web',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: 'a12e44c',
+        url: 'https://neon-drift.disposabl.dev',
+        updatedAt: NOW - 3_900_000,
+      },
+      {
+        _id: 'dep_nd_ios',
+        platform: 'ios',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: 'a12e44c',
+        url: 'https://neon-drift.disposabl.dev/download?file=ios-nd',
+        updatedAt: NOW - 4_200_000,
+      },
+    ],
+  },
+  {
+    _id: 'sample_inbox_zero',
+    name: 'Inbox Zero',
+    slug: 'inbox-zero',
+    platforms: ['web', 'macos', 'cli', 'mcp', 'claude-plugin'],
+    features: ['authentication'],
+    githubOwner: 'disposabl',
+    githubRepoName: 'inbox-zero',
+    _creationTime: NOW - 86_400_000 * 14,
+    activePreviewCount: 0,
+    lastActivityAt: NOW - 86_400_000,
+    deployments: [
+      {
+        _id: 'dep_iz_web',
+        platform: 'web',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: '4d91a0e',
+        url: 'https://inbox-zero.disposabl.dev',
+        updatedAt: NOW - 86_400_000,
+      },
+      {
+        _id: 'dep_iz_mac',
+        platform: 'macos',
+        environment: 'production',
+        status: 'success',
+        type: 'native',
+        commitSha: '4d91a0e',
+        url: 'https://inbox-zero.disposabl.dev/download?file=mac-iz',
+        updatedAt: NOW - 86_400_000,
+      },
+    ],
+  },
+]
+
+export const SAMPLE_PREVIEWS: Record<string, AppPreviewItem[]> = {
+  sample_pocket_chef: [
+    {
+      _id: 'prev_pc_1',
+      previewSlug: 'pr-42-oled-dark-cards',
+      branchId: 'feat/oled-dark-cards',
+      status: 'published',
+      _creationTime: NOW - 600_000,
+      proofUrls: [],
+      deployments: [
+        {
+          _id: 'dep_p1_web',
+          platform: 'web',
+          environment: 'preview',
+          status: 'success',
+          type: 'native',
+          commitSha: '8f4c12a',
+          url: 'https://pr-42.pocket-chef.disposabl.dev',
+          updatedAt: NOW - 540_000,
+        },
+        {
+          _id: 'dep_p1_ios',
+          platform: 'ios',
+          environment: 'preview',
+          status: 'success',
+          type: 'ota',
+          commitSha: '8f4c12a',
+          url: 'https://pr-42.pocket-chef.disposabl.dev/ios',
+          updatedAt: NOW - 540_000,
+        },
+      ],
+    },
+    {
+      _id: 'prev_pc_2',
+      previewSlug: 'pr-39-grocery-export',
+      branchId: 'feat/grocery-export',
+      status: 'pending',
+      _creationTime: NOW - 7_200_000,
+      proofUrls: [],
+      deployments: [
+        {
+          _id: 'dep_p2_web',
+          platform: 'web',
+          environment: 'preview',
+          status: 'building',
+          type: 'native',
+          commitSha: '3b109de',
+          updatedAt: NOW - 6_900_000,
+        },
+      ],
+    },
+  ],
+  sample_neon_drift: [
+    {
+      _id: 'prev_nd_1',
+      previewSlug: 'pr-14-haptic-drift',
+      status: 'published',
+      _creationTime: NOW - 14_400_000,
+      proofUrls: [],
+      deployments: [
+        {
+          _id: 'dep_nd_p1',
+          platform: 'web',
+          environment: 'preview',
+          status: 'success',
+          type: 'native',
+          commitSha: 'a12e44c',
+          url: 'https://pr-14.neon-drift.disposabl.dev',
+          updatedAt: NOW - 14_000_000,
+        },
+      ],
+    },
+  ],
+}
+
+export const SAMPLE_MESSAGES: ChatMessageItem[] = [
+  {
+    id: 'demo-1',
+    key: 'demo-1',
+    order: 1,
+    role: 'user',
+    status: 'success',
+    text: 'Create Pocket Chef — a calm weekly dinner planner that turns my menu into one grocery list.',
+    createdAt: NOW - 7_200_000,
+    working: false,
+    attachments: [],
+    toolSteps: [],
+  },
+  {
+    id: 'demo-2',
+    key: 'demo-2',
+    order: 2,
+    role: 'assistant',
+    status: 'success',
+    text: 'Built **Pocket Chef** for Web, iOS, Android, and macOS with a 5-day dinner grid and automatic aisle-grouped grocery list.',
+    createdAt: NOW - 7_140_000,
+    working: false,
+    attachments: [],
+    toolSteps: [
+      {
+        name: 'bash',
+        command: 'disposabl apps create "Pocket Chef"',
+        state: 'output-available',
+        exitCode: 0,
+      },
+      { name: 'bash', command: 'one verify', state: 'output-available', exitCode: 0 },
+    ],
+  },
+  {
+    id: 'demo-3',
+    key: 'demo-3',
+    order: 3,
+    role: 'user',
+    status: 'success',
+    text: 'Add one-tap ingredient checkoffs with haptic feedback on mobile.',
+    createdAt: NOW - 3_600_000,
+    working: false,
+    attachments: [],
+    toolSteps: [],
+  },
+  {
+    id: 'demo-4',
+    key: 'demo-4',
+    order: 4,
+    role: 'assistant',
+    status: 'success',
+    text: 'Added tactile checkoffs with native haptics and pushed an instant OTA update to your iPhone and Android builds.',
+    createdAt: NOW - 3_540_000,
+    working: false,
+    attachments: [],
+    toolSteps: [
+      { name: 'bash', command: 'one check && git push', state: 'output-available', exitCode: 0 },
+    ],
+  },
+  {
+    id: 'demo-5',
+    key: 'demo-5',
+    order: 5,
+    role: 'user',
+    status: 'success',
+    text: 'Give it pure black OLED dark mode and a shareable meal card.',
+    createdAt: NOW - 600_000,
+    working: false,
+    attachments: [],
+    toolSteps: [],
+  },
+  {
+    id: 'demo-6',
+    key: 'demo-6',
+    order: 6,
+    role: 'assistant',
+    status: 'success',
+    text: 'Updated **Pocket Chef** with true `#000000` OLED dark mode, high-contrast recipe cards, and native share sheets. Preview **pr-42** is live now.',
+    createdAt: NOW - 540_000,
+    working: false,
+    attachments: [],
+    toolSteps: [
+      { name: 'bash', command: 'one verify --theme dark', state: 'output-available', exitCode: 0 },
+      {
+        name: 'bash',
+        command: 'one updates publish --ota',
+        state: 'output-available',
+        exitCode: 0,
+      },
+    ],
+  },
+  {
+    id: 'demo-7',
+    key: 'demo-7',
+    order: 7,
+    role: 'user',
+    status: 'success',
+    text: 'Also show quick prep time badges on each recipe card.',
+    createdAt: NOW - 180_000,
+    working: false,
+    attachments: [],
+    toolSteps: [],
+  },
+  {
+    id: 'demo-8',
+    key: 'demo-8',
+    order: 8,
+    role: 'assistant',
+    status: 'success',
+    text: 'Added compact prep-time badges (`15m`, `25m`, `40m`) across every recipe tile and queued the Android OTA update.',
+    createdAt: NOW - 120_000,
+    working: false,
+    attachments: [],
+    toolSteps: [
+      { name: 'bash', command: 'one check && one test', state: 'output-available', exitCode: 0 },
+    ],
+  },
+]
+
+export type SendAttachmentInput = {
+  fileId: string
+  storageId?: string
+  filename?: string
+  previewUrl?: string
+  kind?: 'image' | 'video' | 'file'
+}
+
+export type WorkspaceBackendData = {
+  isAuthenticated: boolean
+  isDemo: boolean
+  apps: AppItem[]
+  appsLoading: boolean
+  createApp: (input: {
+    name: string
+    platforms: PlatformKey[]
+    features: Array<'authentication'>
+  }) => Promise<string>
+  deleteApp: (appId: string) => Promise<void>
+  activeAppPreviews: AppPreviewItem[]
+  connections: ConnectionsState
+  connectProvider: (
+    provider: 'github' | 'convex',
+  ) => Promise<{ url: string; fallbackUrl?: string } | null>
+  messages: ChatMessageItem[]
+  hasMoreMessages: boolean
+  remainingEarlierCount: number
+  loadingEarlier: boolean
+  loadEarlierMessages: () => void
+  chatActive: boolean
+  chatLoading: boolean
+  sendChatMessage: (
+    text: string,
+    attachments?: SendAttachmentInput[],
+  ) => Promise<{ steered: boolean }>
+  stopChatMessage: () => Promise<void>
+  generateUploadUrl: (contentType?: string) => Promise<{
+    fileId: string
+    url: string
+    method: 'PUT' | 'POST'
+    contentType: string
+  } | null>
+}
+
+export function canUseLiveConvex(): boolean {
+  if (!process.env.VITE_CONVEX_URL) return false
+  if (isEmbeddedFrame()) return false
+  return true
+}
+
+/**
+ * Offline / Guest Demo backend hook (calls ZERO convex/react hooks — 100% safe without ConvexProvider).
+ */
+export function useOfflineWorkspaceData(selectedAppSlug: string | null): WorkspaceBackendData {
+  const [localApps, setLocalApps] = useState<AppItem[]>(SAMPLE_APPS)
+  const [visibleLimit, setVisibleLimit] = useState(5)
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const [localMessages, setLocalMessages] = useState<ChatMessageItem[]>(SAMPLE_MESSAGES)
+  const [localActive, setLocalActive] = useState(false)
+
+  const activeAppId = useMemo(() => {
+    const found = selectedAppSlug ? localApps.find((a) => a.slug === selectedAppSlug) : null
+    return (found ?? localApps[0])?._id ?? null
+  }, [localApps, selectedAppSlug])
+
+  const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
+    if (!activeAppId) return []
+    return SAMPLE_PREVIEWS[activeAppId] ?? []
+  }, [activeAppId])
+
+  const createApp = useCallback(
+    async (input: {
+      name: string
+      platforms: PlatformKey[]
+      features: Array<'authentication'>
+    }) => {
+      const slug =
+        input.name
+          .toLowerCase()
+          .match(/[a-z0-9]+/g)
+          ?.join('-') || 'new-app'
+      const now = Date.now()
+      const next: AppItem = {
+        _id: `local_${now}`,
+        name: input.name.trim(),
+        slug,
+        platforms: input.platforms,
+        features: input.features,
+        githubOwner: 'disposabl',
+        githubRepoName: slug,
+        _creationTime: now,
+        activePreviewCount: 0,
+        lastActivityAt: now,
+        deployments: [
+          {
+            _id: `dep_${now}`,
+            platform: 'web',
+            environment: 'production',
+            status: 'building',
+            type: 'native',
+            commitSha: 'initial',
+            updatedAt: now,
+          },
+        ],
+      }
+      setLocalApps((prev) => [next, ...prev])
+      return next._id
+    },
+    [],
+  )
+
+  const deleteApp = useCallback(async (appId: string) => {
+    setLocalApps((prev) => prev.filter((a) => a._id !== appId))
+  }, [])
+
+  const connections = useMemo<ConnectionsState>(
+    () => ({
+      github: { owner: 'disposabl', login: 'creator' },
+      convex: { teamSlug: 'disposabl' },
+      apple: false,
+      play: false,
+    }),
+    [],
+  )
+
+  const connectProvider = useCallback(async () => null, [])
+
+  const messages = useMemo(() => localMessages.slice(-visibleLimit), [localMessages, visibleLimit])
+  const hasMoreMessages = localMessages.length > visibleLimit
+  const remainingEarlierCount = Math.min(5, Math.max(0, localMessages.length - visibleLimit))
+
+  const loadEarlierMessages = useCallback(() => {
+    if (!hasMoreMessages || loadingEarlier) return
+    setLoadingEarlier(true)
+    setVisibleLimit((prev) => prev + 5)
+    setTimeout(() => setLoadingEarlier(false), 200)
+  }, [hasMoreMessages, loadingEarlier])
+
+  const sendChatMessage = useCallback(
+    async (text: string, attachments: SendAttachmentInput[] = []) => {
+      const trimmed = text.trim()
+      if (!trimmed && attachments.length === 0) return { steered: false }
+      const now = Date.now()
+      const nextOrder = (localMessages[localMessages.length - 1]?.order ?? 0) + 1
+      const userAttachments: ChatAttachmentItem[] = attachments.map((a) => ({
+        kind: a.kind ?? 'file',
+        url: a.previewUrl ?? '',
+        filename: a.filename ?? 'Attachment',
+      }))
+      const steered = localActive
+      const userMsg: ChatMessageItem = {
+        id: `local-u-${now}`,
+        key: `local-u-${now}`,
+        order: nextOrder,
+        role: 'user',
+        status: 'success',
+        text: trimmed,
+        createdAt: now,
+        working: false,
+        steered,
+        attachments: userAttachments,
+        toolSteps: [],
+      }
+      setLocalMessages((prev) => [...prev, userMsg])
+      setLocalActive(true)
+      setTimeout(() => {
+        setLocalMessages((prev) => [
+          ...prev,
+          {
+            id: `local-a-${now + 1}`,
+            key: `local-a-${now + 1}`,
+            order: nextOrder + 1,
+            role: 'assistant',
+            status: 'success',
+            text: `Got it — queued **"${trimmed.slice(0, 64)}"**. Sign in to run live cloud builds & instant OTA updates across Web, iOS, Android, and macOS.`,
+            createdAt: Date.now(),
+            working: false,
+            attachments: [],
+            toolSteps: [
+              {
+                name: 'bash',
+                command: 'one check && one verify',
+                state: 'output-available',
+                exitCode: 0,
+              },
+            ],
+          },
+        ])
+        setLocalActive(false)
+      }, 750)
+      return { steered }
+    },
+    [localActive, localMessages],
+  )
+
+  const stopChatMessage = useCallback(async () => {
+    setLocalActive(false)
+  }, [])
+
+  const generateUploadUrl = useCallback(async () => null, [])
+
+  return {
+    isAuthenticated: false,
+    isDemo: true,
+    apps: localApps,
+    appsLoading: false,
+    createApp,
+    deleteApp,
+    activeAppPreviews,
+    connections,
+    connectProvider,
+    messages,
+    hasMoreMessages,
+    remainingEarlierCount,
+    loadingEarlier,
+    loadEarlierMessages,
+    chatActive: localActive,
+    chatLoading: false,
+    sendChatMessage,
+    stopChatMessage,
+    generateUploadUrl,
+  }
+}
+
+/**
+ * Live Convex backend hook (ONLY mount inside a confirmed ConvexProvider!).
+ * Seamlessly falls back to demo state when the user is signed out.
+ */
+export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceBackendData {
+  const { isAuthenticated } = useConvexAuth()
+  const offline = useOfflineWorkspaceData(selectedAppSlug)
+
+  const [visibleLimit, setVisibleLimit] = useState(5)
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
+
+  const liveApps = useQuery(api.apps.index.list, isAuthenticated ? {} : 'skip')
+  const createAction = useAction(api.apps.index.create)
+  const deleteAction = useAction(api.apps.index.delete)
+  const liveConnections = useQuery(api.connections.index.status, isAuthenticated ? {} : 'skip')
+  const startFlow = useAction(api.connections.index.startFlow)
+  const liveChat = useQuery(
+    api.agent.index.listRecent,
+    isAuthenticated ? { limit: visibleLimit } : 'skip',
+  )
+  const sendMutation = useMutation(api.agent.index.sendMessage)
+  const stopMutation = useMutation(api.agent.index.stopMessage)
+  const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
+
+  const apps: AppItem[] = useMemo(() => {
+    if (!isAuthenticated) return offline.apps
+    if (!liveApps) return []
+    return liveApps.map((entry) => ({
+      ...entry.app,
+      _id: String(entry.app._id),
+      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
+      activePreviewCount: entry.activePreviewCount,
+      lastActivityAt: entry.lastActivityAt,
+    }))
+  }, [isAuthenticated, liveApps, offline.apps])
+
+  const activeLiveAppId = useMemo(() => {
+    if (!isAuthenticated) return null
+    const found = selectedAppSlug ? apps.find((a) => a.slug === selectedAppSlug) : null
+    const id = (found ?? apps[0])?._id ?? null
+    if (!id || id.startsWith('sample_') || id.startsWith('local_')) return null
+    return id as Id<'apps'>
+  }, [apps, isAuthenticated, selectedAppSlug])
+
+  const livePreviews = useQuery(
+    api.previews.index.list,
+    activeLiveAppId ? { appId: activeLiveAppId } : 'skip',
+  )
+
+  const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
+    if (!isAuthenticated) return offline.activeAppPreviews
+    if (!livePreviews) return []
+    return livePreviews.map((entry) => ({
+      _id: String(entry.preview._id),
+      previewSlug: entry.preview.previewSlug,
+      branchId: entry.preview.branchId,
+      status: entry.preview.status,
+      _creationTime: entry.preview._creationTime,
+      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
+      proofUrls: entry.proofUrls.map((p) => ({ storageId: String(p.storageId), url: p.url })),
+    }))
+  }, [isAuthenticated, livePreviews, offline.activeAppPreviews])
+
+  const createApp = useCallback(
+    async (input: {
+      name: string
+      platforms: PlatformKey[]
+      features: Array<'authentication'>
+    }) => {
+      if (!isAuthenticated) return offline.createApp(input)
+      const id = await createAction(input)
+      return String(id)
+    },
+    [createAction, isAuthenticated, offline],
+  )
+
+  const deleteApp = useCallback(
+    async (appId: string) => {
+      if (!isAuthenticated) return offline.deleteApp(appId)
+      await deleteAction({ appId: appId as Id<'apps'> })
+    },
+    [deleteAction, isAuthenticated, offline],
+  )
+
+  const connections = useMemo<ConnectionsState>(() => {
+    if (!isAuthenticated) return offline.connections
+    return liveConnections ?? { github: null, convex: null, apple: false, play: false }
+  }, [isAuthenticated, liveConnections, offline.connections])
+
+  const connectProvider = useCallback(
+    async (provider: 'github' | 'convex') => {
+      if (!isAuthenticated) return null
+      return startFlow({ provider })
+    },
+    [isAuthenticated, startFlow],
+  )
+
+  const loadEarlierMessages = useCallback(() => {
+    if (!isAuthenticated) {
+      offline.loadEarlierMessages()
+      return
+    }
+    if (!liveChat?.hasMore || loadingEarlier) return
+    setLoadingEarlier(true)
+    setVisibleLimit((prev) => prev + 5)
+    setTimeout(() => setLoadingEarlier(false), 260)
+  }, [isAuthenticated, liveChat?.hasMore, loadingEarlier, offline])
+
+  const sendChatMessage = useCallback(
+    async (text: string, attachments: SendAttachmentInput[] = []) => {
+      if (!isAuthenticated) return offline.sendChatMessage(text, attachments)
+      const trimmed = text.trim()
+      if (!trimmed && attachments.length === 0) return { steered: false }
+      return sendMutation({
+        message: trimmed || undefined,
+        attachments:
+          attachments.length > 0
+            ? attachments.map(({ fileId, storageId, filename }) => ({
+                fileId,
+                ...(storageId ? { storageId } : {}),
+                ...(filename ? { filename } : {}),
+              }))
+            : undefined,
+      })
+    },
+    [isAuthenticated, offline, sendMutation],
+  )
+
+  const stopChatMessage = useCallback(async () => {
+    if (!isAuthenticated) {
+      await offline.stopChatMessage()
+      return
+    }
+    await stopMutation({})
+  }, [isAuthenticated, offline, stopMutation])
+
+  const generateUploadUrl = useCallback(
+    async (contentType?: string) => {
+      if (!isAuthenticated) return null
+      return uploadUrlMutation(contentType ? { contentType } : {})
+    },
+    [isAuthenticated, uploadUrlMutation],
+  )
+
+  return {
+    isAuthenticated,
+    isDemo: !isAuthenticated,
+    apps,
+    appsLoading: isAuthenticated && liveApps === undefined,
+    createApp,
+    deleteApp,
+    activeAppPreviews,
+    connections,
+    connectProvider,
+    messages: isAuthenticated ? (liveChat?.messages ?? []) : offline.messages,
+    hasMoreMessages: isAuthenticated ? Boolean(liveChat?.hasMore) : offline.hasMoreMessages,
+    remainingEarlierCount: isAuthenticated ? 5 : offline.remainingEarlierCount,
+    loadingEarlier: isAuthenticated ? loadingEarlier : offline.loadingEarlier,
+    loadEarlierMessages,
+    chatActive: isAuthenticated ? Boolean(liveChat?.isActive) : offline.chatActive,
+    chatLoading: isAuthenticated && liveChat === undefined,
+    sendChatMessage,
+    stopChatMessage,
+    generateUploadUrl,
+  }
+}

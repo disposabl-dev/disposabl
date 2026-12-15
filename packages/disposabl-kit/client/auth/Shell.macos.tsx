@@ -1,9 +1,20 @@
 import { project } from '../../features'
+import { SchemeProvider, Slot, getUserScheme, setUserScheme } from 'one'
 import { macOS } from 'one/macos'
 import { Dialog } from 'one/ui'
+import { useEffect } from 'react'
 import type { PanelProps } from './Native'
 
-export { Slot as Layout } from 'one'
+export function Layout() {
+  useEffect(() => {
+    setUserScheme(getUserScheme().setting)
+  }, [])
+  return (
+    <SchemeProvider>
+      <Slot />
+    </SchemeProvider>
+  )
+}
 
 if (project.platforms?.includes('macos')) {
   void import('@disposabl/kit/macos').then(({ AppMenu }) => AppMenu.install())

@@ -1,0 +1,128 @@
+export type TabId = 'home' | 'chat' | 'apps' | 'guides'
+
+export type PlatformKey =
+  | 'web'
+  | 'android'
+  | 'ios'
+  | 'macos'
+  | 'api'
+  | 'mcp'
+  | 'cli'
+  | 'sdk'
+  | 'claude-plugin'
+  | 'codex-plugin'
+
+export type DeploymentStatus = 'pending' | 'building' | 'success' | 'error' | 'skipped' | 'failed'
+export type DeploymentType = 'ota' | 'native'
+
+export type AppDeployment = {
+  _id: string
+  platform: PlatformKey
+  environment: 'preview' | 'production'
+  status: DeploymentStatus
+  type: DeploymentType
+  commitSha: string
+  url?: string
+  errorMessage?: string
+  updatedAt: number
+  artifacts?: Array<{ fileId: string; name: string; url?: string }>
+}
+
+export type AppItem = {
+  _id: string
+  name: string
+  slug: string
+  platforms: PlatformKey[]
+  features?: Array<'authentication'>
+  githubOwner: string
+  githubRepoName: string
+  _creationTime: number
+  deployments: AppDeployment[]
+  activePreviewCount: number
+  lastActivityAt: number
+}
+
+export type AppPreviewItem = {
+  _id: string
+  previewSlug: string
+  branchId?: string
+  status: 'pending' | 'published' | 'archived'
+  _creationTime: number
+  deployments: AppDeployment[]
+  proofUrls: Array<{ storageId: string; url: string }>
+}
+
+export type ChatAttachmentItem = {
+  kind: 'image' | 'video' | 'file'
+  url: string
+  filename: string
+  mediaType?: string
+}
+
+export type ChatToolStep = {
+  name: string
+  command: string
+  state: string
+  exitCode?: number
+}
+
+export type ChatMessageItem = {
+  id: string
+  key: string
+  order: number
+  role: 'user' | 'assistant'
+  status: string
+  text: string
+  createdAt: number
+  working: boolean
+  steered?: boolean
+  attachments: ChatAttachmentItem[]
+  toolSteps: ChatToolStep[]
+}
+
+export type ConnectionsState = {
+  github: { owner: string; login: string } | null
+  convex: { teamSlug: string } | null
+  apple: boolean
+  play: boolean
+}
+
+export function formatRelativeTime(timestamp: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - timestamp) / 1000))
+  if (diffSec < 60) return 'now'
+  const mins = Math.floor(diffSec / 60)
+  if (mins < 60) return `${mins}m`
+  const hrs = Math.floor(mins / 60)
+  if (hrs < 24) return `${hrs}h`
+  const days = Math.floor(hrs / 24)
+  if (days < 30) return `${days}d`
+  return new Date(timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
+export function formatDuration(seconds: number): string {
+  const s = Math.max(0, Math.floor(seconds))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  const rem = s % 60
+  if (m < 60) return `${m}m${rem < 10 ? '0' : ''}${rem}s`
+  const h = Math.floor(m / 60)
+  const remM = m % 60
+  return `${h}h${remM < 10 ? '0' : ''}${remM}m`
+}
+
+export function appHealth(deployments: AppDeployment[]): 'live' | 'building' | 'error' | 'pending' {
+  if (deployments.some((d) => d.status === 'error' || d.status === 'failed')) return 'error'
+  if (deployments.some((d) => d.status === 'building' || d.status === 'pending')) return 'building'
+  if (deployments.some((d) => d.status === 'success')) return 'live'
+  return 'pending'
+}
+
+export function humanizePreviewSlug(slug: string): string {
+  return (
+    slug
+      .replace(/^pr-?\d+-?/i, '')
+      .replace(/[-_]+/g, ' ')
+      .replace(/\b\w/g, (ch) => ch.toUpperCase())
+      .trim() || slug
+  )
+}

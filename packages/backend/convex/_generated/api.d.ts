@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
 import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
@@ -16,6 +17,7 @@ import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
 import type * as connections_callback from "../connections/callback.js";
 import type * as connections_flows from "../connections/flows.js";
+import type * as connections_index from "../connections/index.js";
 import type * as connections_internal from "../connections/internal.js";
 import type * as connections_required from "../connections/required.js";
 import type * as constants from "../constants.js";
@@ -44,6 +46,7 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
   "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
@@ -52,6 +55,7 @@ declare const fullApi: ApiFromModules<{
   auth: typeof auth;
   "connections/callback": typeof connections_callback;
   "connections/flows": typeof connections_flows;
+  "connections/index": typeof connections_index;
   "connections/internal": typeof connections_internal;
   "connections/required": typeof connections_required;
   constants: typeof constants;
