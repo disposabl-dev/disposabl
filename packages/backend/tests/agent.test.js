@@ -224,12 +224,19 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
   return { t, userId, boatApi, mcpApi, boatCalls, workflowApi, requests, downloads, upload, finish };
 }
 
+const SANDBOX_SNAPSHOT = "android-dual-emu";
+const sandboxKey = (userId) => `${userId}:${SANDBOX_SNAPSHOT}`;
+const ANDROID_ENV = {
+  ANDROID_HOME: "/opt/android-sdk",
+  ANDROID_SDK_ROOT: "/opt/android-sdk",
+  JAVA_HOME: "/usr/lib/jvm/java-21-openjdk-amd64",
+};
 const INSTALL_DISPOSABL_CLI_CALL = {
   method: "POST",
   path: "/sandboxes/sb_1/commands",
   body: {
     command:
-      'npm install -g @disposabl/cli@latest; curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one"',
+      'npm install -g @disposabl/cli@latest; command -v one >/dev/null 2>&1 || (curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one")',
     timeoutSeconds: 90,
   },
 };
@@ -266,23 +273,26 @@ test("one persistent thread per user runs bash tool calls and continuations in d
       method: "POST",
       path: "/sandboxes",
       body: {
+        from: SANDBOX_SNAPSHOT,
+        type: "large",
         noEnv: true,
         ttlSeconds: 1800,
         env: {
           DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
           DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+          ...ANDROID_ENV,
         },
       },
     },
     INSTALL_DISPOSABL_CLI_CALL,
-    { method: "POST", path: "/sandboxes/sb_1/commands", body: { command: "ls -la", timeoutSeconds: 60 } },
+    { method: "POST", path: "/sandboxes/sb_1/commands", body: { command: "ls -la", timeoutSeconds: 300 } },
     { method: "POST", path: "/sandboxes/sb_1/stop", body: {} },
   ]);
   expect(await t.query(mcpApi.tokens.verify, { hash: sha256Hex(createdKey), now: Date.now() })).toBeNull();
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
-  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
+  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: sandboxKey(userId) })).toMatchObject({
     ownerId: userId,
-    key: userId,
+    key: sandboxKey(userId),
     state: "archived",
   });
   const steps = await t.query(workflowApi.workflow.listSteps, {
@@ -311,11 +321,13 @@ test("one persistent thread per user runs bash tool calls and continuations in d
       method: "POST",
       path: "/sandboxes/sb_1/resume",
       body: {
+        type: "large",
         noEnv: true,
         ttlSeconds: 1800,
         env: {
           DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
           DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+          ...ANDROID_ENV,
         },
       },
     },
@@ -1017,7 +1029,7 @@ test("stopping between tool execution and continuation prevents the next workflo
   await finish();
   expect(requests).toHaveLength(1);
   expect(boatCalls.at(-1)).toEqual({ method: "POST", path: "/sandboxes/sb_1/stop", body: {} });
-  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: userId })).toMatchObject({
+  expect(await t.query(boatApi.sandboxes.get, { ownerId: userId, key: sandboxKey(userId) })).toMatchObject({
     state: "archived",
   });
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
@@ -1060,7 +1072,7 @@ test("stale ready sandbox refreshes and resumes after TTL auto-stop", async () =
         return Response.json({ sandbox: { id: "sb_1", name: "test", state: "archived" } });
     },
   );
-  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
+  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: sandboxKey(userId) });
   remoteArchived = true;
   boatCalls.length = 0;
   await t.mutation(sendMessage, { userId, message: "Resume please" });
@@ -1087,7 +1099,7 @@ test("a sandbox left in error state is destroyed and recreated on the next turn"
       }
     },
   );
-  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: userId });
+  await t.action(boatApi.lifecycle.create, { ownerId: userId, key: sandboxKey(userId) });
   boatCalls.length = 0;
   await t.mutation(sendMessage, { userId, message: "Try again" });
   await finish();
@@ -1300,6 +1312,7 @@ test("sandbox create and resume mint an organization GitHub installation token w
     method: "POST",
     path: "/sandboxes/sb_1/resume",
     body: {
+      type: "large",
       noEnv: true,
       ttlSeconds: 1800,
       env: expect.objectContaining({
@@ -1347,6 +1360,7 @@ test("revoked GitHub and Convex connections degrade gracefully while keeping Dis
   expect(boatCalls[0].body.env).toEqual({
     DISPOSABL_API_KEY: expect.stringMatching(/^mcp_sk_/),
     DISPOSABL_API_ORIGIN: TEST_SITE_URL,
+    ...ANDROID_ENV,
   });
   expect(await t.query(mcpApi.grants.list, { userId })).toEqual([]);
   const { page } = await t.query(getMessages, { userId, paginationOpts });

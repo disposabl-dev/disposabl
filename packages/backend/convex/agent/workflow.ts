@@ -49,19 +49,22 @@ const stepOutcome = v.union(
 );
 const keepRecentExchanges = 4;
 const fail = "Generation failed";
-const baseOptions = { noEnv: true, ttlSeconds: 1800 } as const;
+const SANDBOX_SNAPSHOT = "android-dual-emu";
+const SANDBOX_TYPE = "large" as const;
+const createBaseOptions = { from: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 1800 } as const;
+const resumeBaseOptions = { type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 1800 } as const;
 const SANDBOX_SETUP_COMMAND =
-  'npm install -g @disposabl/cli@latest; curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one"';
+  'npm install -g @disposabl/cli@latest; command -v one >/dev/null 2>&1 || (curl -fsSL https://onestack.dev/install.sh | ONE_NO_MODIFY_PATH=1 sh && ln -sf "$HOME/.local/bin/one" "$(dirname "$(command -v node)")/one")';
 const gitHubCredentialHelper =
   '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const ready = new Set(["ready", "idle", "running"]);
 const broken = new Set(["error", "cancelled", "deleted"]);
-const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: userId });
+const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` });
 const trim = (s: string) =>
   s.length <= 8_000 ? s : `${s.slice(0, 6_000)}\n…[truncated]…\n${s.slice(-2_000)}`;
 
 const INSTRUCTIONS =
-  "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), One (one), and the Disposabl CLI (disposabl) are installed and ready. Report what you verified.";
+  "You are Disposabl. Use bash in your persistent Ubuntu sandbox (working directory resets per command; use absolute paths or chain commands). When connected, GitHub (gh/git), Convex (convex), One (one), the Disposabl CLI (disposabl), OpenJDK 21, and the Android SDK/NDK (ANDROID_HOME=/opt/android-sdk) are installed and ready. Two headless Android 17 emulators (emulator-5554, emulator-5556) auto-start in the background on sandbox boot/resume; run `wait-for-emulators` before using `adb` to install, launch, or screenshot Android apps. Report what you verified.";
 const BASH_DESCRIPTION = "Run one command in the user's persistent Ubuntu sandbox.";
 const bashInputSchema = z.object({ command: z.string().min(1).max(32_000) });
 const COMPACT_PREFIX = "[Compacted conversation summary]\n";
@@ -102,7 +105,7 @@ const agent = new Agent(agentComp, {
       inputSchema: bashInputSchema,
       execute: async (ctx, { command }, { abortSignal }) => {
         abortSignal?.throwIfAborted();
-        const r = await boat.exec(ctx, { ...userRef(ctx.userId!), command, timeoutSeconds: 60 });
+        const r = await boat.exec(ctx, { ...userRef(ctx.userId!), command, timeoutSeconds: 300 });
         return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(r.stdout), stderr: trim(r.stderr) };
       },
     }),
@@ -239,6 +242,9 @@ async function sandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<Record<s
   const envVars: Record<string, string> = {
     DISPOSABL_API_KEY: disposablKey.apiKey,
     DISPOSABL_API_ORIGIN: disposablKey.origin,
+    ANDROID_HOME: "/opt/android-sdk",
+    ANDROID_SDK_ROOT: "/opt/android-sdk",
+    JAVA_HOME: "/usr/lib/jvm/java-21-openjdk-amd64",
   };
   if (githubToken) {
     envVars.GH_TOKEN = githubToken;
@@ -264,20 +270,21 @@ async function ensureSandbox(
   halted: () => Promise<boolean>,
 ) {
   let row = await ctx.runQuery(boatComp.sandboxes.get, ref);
-  let openOptions: { noEnv: true; ttlSeconds: number; env: Record<string, string> } | undefined;
-  const getOpenOptions = async () =>
-    (openOptions ??= { ...baseOptions, env: await sandboxEnv(ctx, userId) });
+  let resolvedEnv: Record<string, string> | undefined;
+  const getEnv = async () => (resolvedEnv ??= await sandboxEnv(ctx, userId));
+  const getCreateOptions = async () => ({ ...createBaseOptions, env: await getEnv() });
+  const getResumeOptions = async () => ({ ...resumeBaseOptions, env: await getEnv() });
 
   let opened = false;
   if (!row?.sandboxId) {
-    row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
+    row = await boat.create(ctx, { ...ref, options: await getCreateOptions() });
     opened = true;
   } else if (check && ready.has(row.state)) {
     row = await boat.refresh(ctx, ref);
   }
   if (broken.has(row.state)) {
     await boat.destroy(ctx, ref);
-    row = await boat.create(ctx, { ...ref, options: await getOpenOptions() });
+    row = await boat.create(ctx, { ...ref, options: await getCreateOptions() });
     opened = true;
   }
   for (const deadline = Date.now() + 180_000; !ready.has(row.state);) {
@@ -285,7 +292,7 @@ async function ensureSandbox(
     if (broken.has(row.state))
       throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (row.state === "archived") {
-      row = await boat.resume(ctx, { ...ref, options: await getOpenOptions() });
+      row = await boat.resume(ctx, { ...ref, options: await getResumeOptions() });
       opened = true;
     } else if (Date.now() > deadline) {
       throw new Error(`Boat sandbox timed out (${row.state})`);
