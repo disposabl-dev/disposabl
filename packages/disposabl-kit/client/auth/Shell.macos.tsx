@@ -9,15 +9,29 @@ if (project.platforms?.includes('macos')) {
   void import('@disposabl/kit/macos').then(({ AppMenu }) => AppMenu.install())
 }
 
-export function Panel({ title, description, error, children }: PanelProps) {
+// Leave the mobile screens and their assets out of the desktop bundle.
+export const mobile = undefined
+
+export function CloseButton({ onClose }: { onClose: () => void; scheme?: string }) {
   return (
-    <macOS.Form>
-      <macOS.FormSection header={title} footer={description}>
-        {children}
-      </macOS.FormSection>
-      {error && <macOS.FormSection footer={error} />}
-    </macOS.Form>
+    <macOS.Button
+      title=""
+      accessibilityLabel="Close"
+      systemImage="xmark"
+      bordered={false}
+      onPress={onClose}
+      style={{ position: 'absolute', width: 48, height: 48, top: 0, right: 0 }}
+    />
   )
 }
 
-export const Close = Dialog.Close
+export function Panel({ children }: PanelProps) {
+  return (
+    <Dialog.Viewport style={{ backgroundColor: 'var(--app-background)' }}>
+      <Dialog.Backdrop />
+      <Dialog.Popup style={{ overflowY: 'auto', backgroundColor: 'var(--app-background)' }}>
+        {children}
+      </Dialog.Popup>
+    </Dialog.Viewport>
+  )
+}
