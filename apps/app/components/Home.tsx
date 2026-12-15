@@ -7,6 +7,7 @@ import { AppsListScreen } from './apps/AppsListScreen'
 import { ChatScreen } from './chat/ChatScreen'
 import { Glyph } from './design/Icons'
 import { DuoContainer } from './duo/DuoContainer'
+import { DuoRootProvider } from './duo/DuoRootProvider'
 import { WorkspaceRightPanel } from './duo/WorkspaceRightPanel'
 import { useDuoLayout } from './duo/useDuoLayout'
 import { GUIDE_STORIES } from './guides/catalog'
@@ -199,14 +200,7 @@ export default function Home({
   scheme?: string
 }) {
   return (
-    <UI.ReservedRegions.Provider
-      style={{
-        flex: 1,
-        display: 'flex',
-        flexDirection: 'column',
-        minHeight: '100vh',
-      }}
-    >
+    <DuoRootProvider>
       <WorkspaceProvider
         actions={actions}
         onOpenSettings={onOpenSettings}
@@ -214,6 +208,6 @@ export default function Home({
       >
         <WorkspaceShell />
       </WorkspaceProvider>
-    </UI.ReservedRegions.Provider>
+    </DuoRootProvider>
   )
 }

@@ -1,6 +1,7 @@
-import { One, useUserScheme } from 'one'
+import { One } from 'one'
 import * as UI from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
+import { useAppScheme } from '../../lib/useScheme'
 
 /**
  * Exact dual-polarity Disposabl Mark from disposabl-exact's
@@ -13,7 +14,7 @@ export function DisposablMark({
   size?: number
   dark?: boolean
 }) {
-  const { value } = useUserScheme()
+  const { value } = useAppScheme()
   const dark = darkOverride ?? value === 'dark'
   const ink = dark ? '#F8F5EF' : '#101A32'
   const windowBg = dark ? '#101A32' : '#F8F5EF'

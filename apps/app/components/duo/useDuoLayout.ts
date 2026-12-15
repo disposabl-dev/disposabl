@@ -1,4 +1,4 @@
-import { useHinge, useReservedRegions, useSpanning, useWindowSegments, useWindowSize } from 'one'
+import { useReservedRegions, useSpanning, useWindowSegments, useWindowSize } from 'one'
 import { useCallback, useMemo, useState } from 'react'
 
 export type DuoPosture = 'single' | 'wide-split' | 'duo-book' | 'duo-tabletop'
@@ -22,7 +22,6 @@ export function useDuoLayout(): DuoLayoutState {
   const spanning = useSpanning()
   const segments = useWindowSegments()
   const regions = useReservedRegions({ includeInactive: true })
-  const hinge = useHinge()
 
   const [manualSplit, setManualSplit] = useState(false)
 
@@ -32,7 +31,6 @@ export function useDuoLayout(): DuoLayoutState {
 
   return useMemo<DuoLayoutState>(() => {
     const canToggleSplit = win.width >= 960
-    const hingeStatus = hinge?.status
 
     // Detect physical dual-screen / foldable iPhone Duo posture
     if (spanning && segments.length >= 2) {
@@ -59,7 +57,7 @@ export function useDuoLayout(): DuoLayoutState {
       }
 
       const stacked = Math.abs(first.x - second.x) < 12 && second.y > first.y
-      if (stacked && (hingeStatus === 'partiallyOpen' || hingeStatus === 'fullyOpen' || division)) {
+      if (stacked) {
         const gap = Math.max(0, division?.frame.height ?? second.y - (first.y + first.height))
         return {
           posture: 'duo-tabletop',
@@ -106,15 +104,5 @@ export function useDuoLayout(): DuoLayoutState {
       topHeightPx: null,
       duoBookDockBounds: null,
     }
-  }, [
-    closeSplit,
-    hinge?.status,
-    manualSplit,
-    openSplit,
-    regions,
-    segments,
-    spanning,
-    toggleSplit,
-    win.width,
-  ])
+  }, [closeSplit, manualSplit, openSplit, regions, segments, spanning, toggleSplit, win.width])
 }

@@ -1,6 +1,7 @@
-import { One, useUserScheme } from 'one'
+import { One } from 'one'
 import { useState } from 'react'
 import type { TabId } from '../../lib/types'
+import { useAppScheme } from '../../lib/useScheme'
 import { DisposablInlineLoader, DisposablMark, DsGlass } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
 import { useWorkspace } from './WorkspaceContext'
@@ -24,7 +25,7 @@ export function DesktopRail({
   unreadGuidesCount: number
 }) {
   const { activeTab, setActiveTab, apps, chatActive, onOpenSettings } = useWorkspace()
-  const { value: scheme, set: setScheme } = useUserScheme()
+  const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const [expanded, setExpanded] = useState(false)
 
   return (
@@ -183,18 +184,20 @@ export function DesktopRail({
           </button>
         ) : null}
 
-        <button
-          type="button"
-          className="ds-btn ds-rail-tab"
-          aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-          onClick={() => {
-            One.Haptics.selection()
-            setScheme(scheme === 'dark' ? 'light' : 'dark')
-          }}
-        >
-          <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={19} />
-          {expanded ? <span>{scheme === 'dark' ? 'Light mode' : 'Dark mode'}</span> : null}
-        </button>
+        {canToggleScheme ? (
+          <button
+            type="button"
+            className="ds-btn ds-rail-tab"
+            aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={() => {
+              One.Haptics.selection()
+              setScheme(scheme === 'dark' ? 'light' : 'dark')
+            }}
+          >
+            <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={19} />
+            {expanded ? <span>{scheme === 'dark' ? 'Light mode' : 'Dark mode'}</span> : null}
+          </button>
+        ) : null}
 
         {!expanded ? (
           <button
@@ -339,7 +342,7 @@ export function TopChromeBar({
 }) {
   const { activeTab, setActiveTab, chatActive, setPreviewSheetOpen, actions, onOpenSettings } =
     useWorkspace()
-  const { value: scheme, set: setScheme } = useUserScheme()
+  const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
 
   return (
     <header className="ds-topbar">
@@ -399,7 +402,7 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {showRailControls && !onOpenSettings ? (
+        {showRailControls && canToggleScheme && !onOpenSettings ? (
           <button
             type="button"
             className="ds-btn ds-icon-circle-sm"
