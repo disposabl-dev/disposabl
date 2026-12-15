@@ -5,48 +5,18 @@ import { getOwnedApp } from "../apps/internal";
 import schema from "../schema";
 import { getArgs, getPreview, getResult, resolvePreview } from "./internal";
 
-const previewWithProofs = v.object({
-  preview: schema.doc("previews"),
-  deployments: v.array(schema.doc("deployments")),
-  proofUrls: v.array(v.object({ storageId: v.id("_storage"), url: v.string() })),
-});
-
-export const get = query({
-  args: getArgs,
-  returns: getResult,
-  handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx);
-    return userId ? getPreview(ctx, { ...args, userId }) : null;
-  },
-});
-
+export const get = query({ args: getArgs, returns: getResult, handler: async (ctx, args) => { const userId = await getAuthUserId(ctx); return userId ? getPreview(ctx, { ...args, userId }) : null; } });
 export const list = query({
   args: { appId: v.id("apps") },
-  returns: v.array(previewWithProofs),
+  returns: v.array(v.object({ preview: schema.doc("previews"), deployments: v.array(schema.doc("deployments")), proofUrls: v.array(v.object({ storageId: v.id("_storage"), url: v.string() })) })),
   handler: async (ctx, { appId }) => {
-    const userId = await getAuthUserId(ctx);
-    const app = userId ? await getOwnedApp(ctx, userId, appId) : null;
+    const userId = await getAuthUserId(ctx), app = userId ? await getOwnedApp(ctx, userId, appId) : null;
     if (!app) return [];
-    const previews = await ctx.db
-      .query("previews")
-      .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId))
-      .collect();
-    const resolved = await Promise.all(
-      previews.map(async (preview) => {
-        const [entry, rawProofs] = await Promise.all([
-          resolvePreview(ctx, preview, app),
-          Promise.all(
-            (preview.proofs ?? []).map(async (proof) => {
-              const url = await ctx.storage.getUrl(proof.storageId);
-              return url ? { storageId: proof.storageId, url } : null;
-            }),
-          ),
-        ]);
-        const proofUrls = rawProofs.filter((item) => item !== null);
-        return { ...entry, proofUrls };
-      }),
-    );
-    resolved.sort((a, b) => b.preview._creationTime - a.preview._creationTime);
-    return resolved;
+    const previews = await ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId)).collect();
+    const rows = await Promise.all(previews.map(async (preview) => {
+      const [entry, proofs] = await Promise.all([resolvePreview(ctx, preview, app), Promise.all((preview.proofs ?? []).map(async (p) => { const url = await ctx.storage.getUrl(p.storageId); return url ? { storageId: p.storageId, url } : null; }))]);
+      return { ...entry, proofUrls: proofs.filter((x) => x !== null) };
+    }));
+    return rows.sort((a, b) => b.preview._creationTime - a.preview._creationTime);
   },
 });

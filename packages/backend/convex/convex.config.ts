@@ -5,7 +5,6 @@ import password from "@convex-dev/auth/components/password/convex.config.js";
 import username from "@convex-dev/auth/components/username/convex.config.js";
 import google from "@convex-dev/auth/components/google/convex.config.js";
 import apple from "@convex-dev/auth/components/apple/convex.config.js";
-
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
@@ -16,19 +15,12 @@ import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
+const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv,
-    ...authEnv,
-    ...feedbackEnv,
-    BOAT_API_KEY: v.string(),
-    GITHUB_CLIENT_ID: v.optional(v.string()),
-    GITHUB_CLIENT_SECRET: v.optional(v.string()),
-    GITHUB_APP_PRIVATE_KEY: v.optional(v.string()),
-    GITHUB_WEBHOOK_SECRET: v.optional(v.string()),
-    CONVEX_OAUTH_CLIENT_ID: v.optional(v.string()),
-    CONVEX_OAUTH_CLIENT_SECRET: v.optional(v.string()),
-    CONNECTIONS_ENCRYPTION_KEY: v.optional(v.string()),
+    ...fileEnv, ...authEnv, ...feedbackEnv, BOAT_API_KEY: v.string(),
+    GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
+    CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt,
   },
 });
 installAuth(app, { auth, password, username, google, apple });
@@ -39,8 +31,6 @@ app.use(mcp);
 app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
-
-const keys = Object.keys(fileEnv) as (keyof typeof fileEnv)[];
-app.use(files, { env: Object.fromEntries(keys.map((key) => [key, app.env[key]])) });
+app.use(files, { env: Object.fromEntries((Object.keys(fileEnv) as (keyof typeof fileEnv)[]).map((k) => [k, app.env[k]])) });
 
 export default app;
