@@ -136,7 +136,13 @@ async function createConvexProject(
       }).catch(() => null),
     ]);
   }
-  return { projectId, deployKey, previewDeployKey };
+  return {
+    projectId,
+    deploymentName,
+    convexSiteUrl: `https://${deploymentName}.convex.site`,
+    deployKey,
+    previewDeployKey,
+  };
 }
 
 async function deleteConvexProject(token: string, projectId: number) {

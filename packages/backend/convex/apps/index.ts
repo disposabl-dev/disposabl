@@ -1,18 +1,32 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
-import { action, query } from "../_generated/server";
+import type { Doc } from "../_generated/dataModel";
+import { action, query, type QueryCtx } from "../_generated/server";
 import { latestDeployments } from "../deployments/internal";
 import schema from "../schema";
 import { createApp, createFields, deleteApp, deleteFields, deleteResult } from "./actions";
-import { getAppResult, getAppWithDeployments } from "./internal";
+import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedApp } from "./internal";
 
 const appSummary = v.object({
-  app: schema.doc("apps"),
+  app: presentedApp,
   deployments: v.array(schema.doc("deployments")),
   activePreviewCount: v.number(),
   lastActivityAt: v.number(),
 });
+
+async function presentAppSummary(ctx: QueryCtx, app: Doc<"apps">) {
+  const [deployments, previews] = await Promise.all([
+    latestDeployments(ctx, app._id),
+    ctx.db
+      .query("previews")
+      .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id))
+      .collect(),
+  ]);
+  const activePreviewCount = previews.filter((p) => p.status !== "archived").length;
+  const lastActivityAt = Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt));
+  return { ...presentAppDeployments(app, deployments), activePreviewCount, lastActivityAt };
+}
 
 export const create = action({
   args: createFields,
@@ -47,23 +61,7 @@ export const list = query({
       .query("apps")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .collect();
-    const enriched = await Promise.all(
-      apps.map(async (app) => {
-        const [deployments, previews] = await Promise.all([
-          latestDeployments(ctx, app._id),
-          ctx.db
-            .query("previews")
-            .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id))
-            .collect(),
-        ]);
-        const activePreviewCount = previews.filter((p) => p.status !== "archived").length;
-        const lastActivityAt = Math.max(
-          app._creationTime,
-          ...deployments.map((d) => d.updatedAt),
-        );
-        return { app, deployments, activePreviewCount, lastActivityAt };
-      }),
-    );
+    const enriched = await Promise.all(apps.map((app) => presentAppSummary(ctx, app)));
     enriched.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
     return enriched;
   },
@@ -80,15 +78,6 @@ export const getBySlug = query({
       .withIndex("by_slug", (q) => q.eq("slug", slug))
       .first();
     if (!app || app.userId !== userId) return null;
-    const [deployments, previews] = await Promise.all([
-      latestDeployments(ctx, app._id),
-      ctx.db
-        .query("previews")
-        .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id))
-        .collect(),
-    ]);
-    const activePreviewCount = previews.filter((p) => p.status !== "archived").length;
-    const lastActivityAt = Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt));
-    return { app, deployments, activePreviewCount, lastActivityAt };
+    return presentAppSummary(ctx, app);
   },
 });

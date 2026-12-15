@@ -4,6 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type QueryCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
 import { latestDeployments } from "../deployments/internal";
+import { brandDeployment, previewHostname, previewOriginFor } from "../lib/domains";
 import schema from "../schema";
 
 export const getArgs = { previewId: v.id("previews") };
@@ -19,20 +20,25 @@ export function previewStatus(preview: Doc<"previews">, web?: Doc<"deployments">
   return web.status === "success" ? "published" : "pending";
 }
 
-async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">) {
+export async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, app: Doc<"apps">) {
   const deployments = await latestDeployments(ctx, preview.appId, preview._id);
+  const origin = previewOriginFor(app.slug, preview);
   // Existing previews may predate status tracking.
   const status = previewStatus(
     preview,
     deployments.find((d) => d.platform === "web"),
   );
-  return { preview: { ...preview, status }, deployments };
+  return {
+    preview: { ...preview, status },
+    deployments: deployments.map((d) => brandDeployment(d, origin)),
+  };
 }
 
 export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectType<typeof args>) {
   const preview = await ctx.db.get("previews", previewId);
-  if (!preview || !(await getOwnedApp(ctx, userId, preview.appId))) return null;
-  return resolvePreview(ctx, preview);
+  const app = preview ? await getOwnedApp(ctx, userId, preview.appId) : null;
+  if (!preview || !app) return null;
+  return resolvePreview(ctx, preview, app);
 }
 
 export const get = internalQuery({
@@ -49,12 +55,13 @@ export const list = internalQuery({
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {
-    if (!(await getOwnedApp(ctx, userId, appId))) return [];
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (!app) return [];
     const previews = await ctx.db
       .query("previews")
       .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId))
       .collect();
-    return Promise.all(previews.map((preview) => resolvePreview(ctx, preview)));
+    return Promise.all(previews.map((preview) => resolvePreview(ctx, preview, app)));
   },
 });
 
@@ -69,8 +76,19 @@ export const create = internalMutation({
   args: schema.doc("previews").pick("appId", "branchId", "previewSlug").fields,
   returns: v.id("previews"),
   handler: async (ctx, input) => {
-    const preview = await findPreview(ctx, input.appId, input.previewSlug);
-    if (preview) return preview._id;
-    return ctx.db.insert("previews", { ...input, status: "pending" });
+    const [preview, app] = await Promise.all([
+      findPreview(ctx, input.appId, input.previewSlug),
+      ctx.db.get("apps", input.appId),
+    ]);
+    const hostname = app ? previewHostname(app.slug, input.previewSlug) : undefined;
+    if (preview) {
+      if (!preview.hostname && hostname) await ctx.db.patch("previews", preview._id, { hostname });
+      return preview._id;
+    }
+    return ctx.db.insert("previews", {
+      ...input,
+      ...(hostname ? { hostname } : {}),
+      status: "pending",
+    });
   },
 });
