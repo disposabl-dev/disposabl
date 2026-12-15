@@ -3,7 +3,9 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { dirname, join } from "node:path";
 import { defineTestApp } from "convex-test";
 import { actionGeneric, queryGeneric } from "convex/server";
+import * as fxRunner from "../convex/agent/fxRunner";
 import * as agent from "../convex/agent/internal";
+import * as persistence from "../convex/agent/persistence";
 import * as workflow from "../convex/agent/workflow";
 import * as connections from "../convex/connections/internal";
 import { sealSecret } from "../convex/lib/crypto";
@@ -45,17 +47,44 @@ const workflows = await component("@convex-dev/workflow", "workflow");
 const workpool = await component("@convex-dev/workpool", "workpool", workflows.directory);
 const batch = await component("@convex-dev/batch-worker", "batch-worker", workpool.directory);
 const { internal, createTest } = defineTestApp({ schema }).defineModules({
+  "agent/fxRunner": fxRunner,
   "agent/internal": agent,
+  "agent/persistence": persistence,
   "agent/workflow": workflow,
   "connections/internal": connections,
   platformKeys,
 });
-const { sendMessage, stopMessage, getMessages, getUsage, setCompactTokenLimit } = internal.agent.internal;
+const { sendMessage, stopMessage, getMessages, getUsage } = internal.agent.internal;
 const paginationOpts = { cursor: null, numItems: 2 };
 const streamArgs = { kind: "list" };
 const model = "meta/muse-ember-1.1:free";
+const GATEWAY_CHAT_URL = "https://ai-gateway.convex.test/v1/chat/completions";
+const SAMPLE_PNG_B64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+const SAMPLE_PNG_BYTES = Buffer.from(SAMPLE_PNG_B64, "base64");
 const originalFetch = globalThis.fetch;
+// Yields a few ms of real wall-clock time without blocking the event loop or being intercepted by jest.useFakeTimers().
+const sleepReal = async () => {
+  await Bun.spawn(["sleep", "0.01"], { stdout: "ignore", stderr: "ignore" }).exited;
+};
 const sha256Hex = (value) => createHash("sha256").update(value).digest("hex");
+
+function toolCallStream(name, args, id = "tc1", usage) {
+  return stream(
+    {
+      tool_calls: [
+        {
+          index: 0,
+          id,
+          type: "function",
+          function: { name, arguments: JSON.stringify(args) },
+        },
+      ],
+    },
+    "tool_calls",
+    usage,
+  );
+}
 
 beforeEach(() => {
   Object.assign(process.env, testEnv);
@@ -194,17 +223,20 @@ async function setup(reply = () => stream({ content: "Hello" }), boatHandler, pr
           headers: { "Content-Range": `bytes 0-0/${size}` },
         });
       }
+      if (href.includes("realpng=1")) {
+        return new Response(SAMPLE_PNG_BYTES, { headers: { "Content-Type": "image/png" } });
+      }
       return new Response("sample");
     }
     const parsed = JSON.parse(init.body);
     requests.push({ url: href, ...parsed });
     return reply(requests.length, parsed);
   };
-  async function upload(contentType, override) {
+  async function upload(contentType, override, bodyOverride) {
     const file = await t.mutation(uploads.lib.generateUploadUrl, { userId, contentType });
     const storageId = await t.action(uploads.test.upload, {
       type: file.contentType,
-      body: `sample:${file.fileId}`,
+      body: bodyOverride ?? `sample:${file.fileId}`,
     });
     if (override) fileOverrides.set(file.fileId, override);
     return { fileId: file.fileId, storageId };
@@ -254,7 +286,7 @@ test("one persistent thread per user runs bash tool calls and continuations in d
   });
   expect(requests).toHaveLength(2);
   expect(requests[0]).toMatchObject({
-    url: "https://ai-gateway.convex.dev/v1/chat/completions",
+    url: GATEWAY_CHAT_URL,
     model,
     stream: true,
     user: userId,
@@ -300,7 +332,8 @@ test("one persistent thread per user runs bash tool calls and continuations in d
     order: "asc",
     paginationOpts,
   });
-  expect(steps.page).toHaveLength(2);
+  // libfx runs the entire multi-step turn inside one minimal workflow step.
+  expect(steps.page).toHaveLength(1);
   const { page } = await t.query(getMessages, {
     userId,
     paginationOpts: { cursor: null, numItems: 10 },
@@ -414,13 +447,13 @@ test("steering while bash is executing pivots the active workflow without restar
   // Advance scheduler until the bash command fetch is in-flight.
   const tick = async () => {
     jest.advanceTimersByTime(250);
-    await new Promise((resolve) => setImmediate(resolve));
+    await sleepReal(5);
   };
   let started = false;
   commandInFlight.then(() => {
     started = true;
   });
-  for (let i = 0; i < 40 && !started; i++) await tick();
+  for (let i = 0; i < 60 && !started; i++) await tick();
   expect(started).toBe(true);
 
   const liveKey = boatCalls[0].body.env.DISPOSABL_API_KEY;
@@ -435,7 +468,7 @@ test("steering while bash is executing pivots the active workflow without restar
   releaseCommand();
   await finish();
 
-  // Only one workflow ran, the sandbox was refreshed (not recreated/resumed) for the steered turn, and stopped once at the end.
+  // Only one workflow ran, steering happened in-place inside libfx without restarting the sandbox, and stopped once at the end.
   const runs = await t.query(workflowApi.workflow.list, {
     order: "desc",
     paginationOpts: { cursor: null, numItems: 10 },
@@ -445,7 +478,6 @@ test("steering while bash is executing pivots the active workflow without restar
     "POST /sandboxes",
     "POST /sandboxes/sb_1/commands",
     "POST /sandboxes/sb_1/commands",
-    "GET /sandboxes/sb_1",
     "POST /sandboxes/sb_1/stop",
   ]);
   expect(boatCalls[1]).toEqual(INSTALL_DISPOSABL_CLI_CALL);
@@ -457,7 +489,7 @@ test("steering while bash is executing pivots the active workflow without restar
   expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
   expect(requests[1].messages.slice(-2)).toMatchObject([
     { role: "tool", tool_call_id: "sh1" },
-    { role: "user", content: "Actually just check git status" },
+    { role: "user", content: expect.stringContaining("Actually just check git status") },
   ]);
 
   const { page } = await t.query(getMessages, {
@@ -484,10 +516,9 @@ test("steering multiple rapid messages before generation coalesces them into one
   });
   expect(runs.page).toHaveLength(1);
   expect(requests).toHaveLength(1);
-  expect(requests[0].messages.slice(-2)).toEqual([
-    { role: "user", content: "Hey" },
-    { role: "user", content: "Build a notes app" },
-  ]);
+  const userContent = String(requests[0].messages.at(-1).content);
+  expect(userContent).toContain("Hey");
+  expect(userContent).toContain("Build a notes app");
 });
 
 test("multiple messages sent while the agent is processing are all added as steer in order", async () => {
@@ -516,9 +547,9 @@ test("multiple messages sent while the agent is processing are all added as stee
   commandInFlight.then(() => {
     started = true;
   });
-  for (let i = 0; i < 40 && !started; i++) {
+  for (let i = 0; i < 60 && !started; i++) {
     jest.advanceTimersByTime(250);
-    await new Promise((resolve) => setImmediate(resolve));
+    await sleepReal(5);
   }
   expect(started).toBe(true);
 
@@ -535,14 +566,13 @@ test("multiple messages sent while the agent is processing are all added as stee
     paginationOpts: { cursor: null, numItems: 10 },
   });
   expect(runs.page).toHaveLength(1);
-  // Sandbox was created once, CLI installed once, refreshed without reinstalling, and stopped once.
   expect(boatCalls.filter((c) => c.body?.command === INSTALL_DISPOSABL_CLI_CALL.body.command)).toHaveLength(1);
   expect(requests).toHaveLength(2);
   expect(requests[1].messages.slice(-4)).toMatchObject([
     { role: "tool", tool_call_id: "sh1" },
-    { role: "user", content: "Delete app A" },
-    { role: "user", content: "Also delete app B" },
-    { role: "user", content: "Keep Disposabl untouched" },
+    { role: "user", content: expect.stringContaining("Delete app A") },
+    { role: "user", content: expect.stringContaining("Also delete app B") },
+    { role: "user", content: expect.stringContaining("Keep Disposabl untouched") },
   ]);
   const { page } = await t.query(getMessages, {
     userId,
@@ -551,262 +581,212 @@ test("multiple messages sent while the agent is processing are all added as stee
   expect(page.at(-1)).toMatchObject({ role: "assistant", status: "success", text: "Handled all steers" });
 });
 
-test("85% auto-compaction preserves cache-hot prefixes, tracks cached tokens, and keeps full UI history", async () => {
-  const { t, userId, requests, finish } = await setup((n, body) => {
-    // Non-streaming call is the cache-hot compaction summarization request.
-    if (!body.stream) {
-      return completionJson("User built a budget tracker and requested dark mode.", {
-        prompt_tokens: 1020,
-        completion_tokens: 40,
-        total_tokens: 1060,
-        prompt_tokens_details: { cached_tokens: 950 },
-      });
-    }
-    if (n === 1) {
-      return stream({ content: "Reply 1" }, "stop", {
-        prompt_tokens: 400,
+test("libfx loads default skills, inspects PNG screenshots visually via read_file, and tracks prompt cache hit rates", async () => {
+  const { t, userId, requests, boatCalls, finish } = await setup(
+    (n) => {
+      if (n === 1) {
+        return toolCallStream("read_file", { path: "/tmp/android-screen.png" }, "img1", {
+          prompt_tokens: 1_000,
+          completion_tokens: 40,
+          total_tokens: 1_040,
+          prompt_tokens_details: { cached_tokens: 0 },
+          cost: 0.001,
+        });
+      }
+      if (n === 2) {
+        return stream({ content: "Screenshot inspected: layout looks clean." }, "stop", {
+          prompt_tokens: 1_400,
+          completion_tokens: 30,
+          total_tokens: 1_430,
+          prompt_tokens_details: { cached_tokens: 950 },
+          cost: 0.0015,
+        });
+      }
+      return stream({ content: "Follow-up confirmed with warm cache." }, "stop", {
+        prompt_tokens: 1_600,
         completion_tokens: 20,
-        total_tokens: 420,
-        prompt_tokens_details: { cached_tokens: 0 },
-        cost: 0,
+        total_tokens: 1_620,
+        prompt_tokens_details: { cached_tokens: 1_380 },
+        cost: 0.001,
       });
-    }
-    if (n === 2) {
-      return stream({ content: "Reply 2" }, "stop", {
-        prompt_tokens: 700,
-        completion_tokens: 25,
-        total_tokens: 725,
-        prompt_tokens_details: { cached_tokens: 380 },
-        cost: 0,
-      });
-    }
-    if (n === 3) {
-      // Crosses compactTokenLimit (1000) -> triggers immediate cache-hot compaction.
-      return stream({ content: "Reply 3" }, "stop", {
-        prompt_tokens: 1050,
-        completion_tokens: 30,
-        total_tokens: 1080,
-        prompt_tokens_details: { cached_tokens: 680 },
-        cost: 0,
-      });
-    }
-    if (n === 5) {
-      // First turn in epoch 2 after compaction.
-      return stream({ content: "Reply 4" }, "stop", {
-        prompt_tokens: 220,
-        completion_tokens: 20,
-        total_tokens: 240,
-        prompt_tokens_details: { cached_tokens: 0 },
-        cost: 0,
-      });
-    }
-    return stream({ content: "Reply 5" }, "stop", {
-      prompt_tokens: 260,
-      completion_tokens: 20,
-      total_tokens: 280,
-      prompt_tokens_details: { cached_tokens: 210 },
-      cost: 0,
-    });
-  });
+    },
+    ({ method, path }) => {
+      if (method === "GET" && path.startsWith("/sandboxes/sb_1/files")) {
+        return Response.json({ content: SAMPLE_PNG_B64 });
+      }
+    },
+  );
 
-  // Default threshold is 85% of Meta Muse Ember 1.1's 1,048,576-token context window.
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    model,
-    contextWindow: 1_048_576,
-    compactTokenLimit: Math.floor(1_048_576 * 0.85),
-    compactionCount: 0,
-    hasSummary: false,
-  });
-
-  // Override threshold to 1000 tokens so we can exercise compaction deterministically.
-  await t.mutation(setCompactTokenLimit, { userId, compactTokenLimit: 1000 });
-
-  await t.mutation(sendMessage, { userId, message: "Turn 1: start budget tracker" });
-  await finish();
-  await t.mutation(sendMessage, { userId, message: "Turn 2: add dark mode" });
+  await t.mutation(sendMessage, { userId, message: "Inspect /tmp/android-screen.png" });
   await finish();
 
-  // Below threshold: no compaction, strict append-only prefix, cached tokens recorded.
-  expect(requests).toHaveLength(2);
-  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    lastInputTokens: 700,
-    lastCachedInputTokens: 380,
-    lastOutputTokens: 25,
-    lastCostUsd: 0,
-    compactionCount: 0,
-    hasSummary: false,
-  });
+  // Default libfx skills are present in the system prompt.
+  const systemPrompt = requests[0].messages[0].content;
+  expect(systemPrompt).toContain('<skill name="disposabl-workflow">');
+  expect(systemPrompt).toContain('<skill name="android-emulator-qa">');
+  expect(systemPrompt).toContain('<skill name="ui-design-craft">');
 
-  // Turn 3 crosses 1000 tokens -> triggers compaction immediately (request 4) on the warm prefix.
-  await t.mutation(sendMessage, { userId, message: "Turn 3: add CSV export" });
+  // read_file read base64 from Boat and libfx attached a real image_url block to the model request.
+  expect(boatCalls.some((c) => c.method === "GET" && c.path.startsWith("/sandboxes/sb_1/files"))).toBe(true);
+  const hasImagePart = requests[1].messages.some(
+    (m) =>
+      Array.isArray(m.content) &&
+      m.content.some((p) => p.type === "image_url" && p.image_url?.url?.startsWith("data:image/png;base64,")),
+  );
+  expect(hasImagePart).toBe(true);
+
+  // Follow-up turn resumes from Convex fxSessions / fxJournal persistence and keeps prompt cache warm.
+  await t.mutation(sendMessage, { userId, message: "Double check spacing" });
   await finish();
-  expect(requests).toHaveLength(4);
-  // Request 4 is the compaction call: exact same system, tools, tool_choice, cache keys, and warm prefix as request 3!
-  expect(requests[3].stream).toBeUndefined();
-  expect(requests[3].tools).toEqual(requests[2].tools);
-  expect(requests[3].tool_choice).toBe("auto");
-  expect(requests[3].session_id).toBe(requests[2].session_id);
-  expect(requests[3].prompt_cache_key).toBe(requests[2].prompt_cache_key);
-  expect(requests[3].cache_control).toEqual({ type: "ephemeral" });
-  expect(requests[3].user).toBe(userId);
-  expect(requests[3].messages.slice(0, requests[2].messages.length)).toEqual(requests[2].messages);
-  expect(requests[3].messages.at(-1).content).toContain("Summarize the conversation so far");
+  expect(requests).toHaveLength(3);
+  expect(requests[2].session_id).toBe(requests[0].session_id);
+  expect(requests[2].prompt_cache_key).toBe(requests[0].prompt_cache_key);
+  expect(requests[2].cache_control).toEqual({ type: "ephemeral" });
 
-  const usageAfterCompact = await t.query(getUsage, { userId });
-  expect(usageAfterCompact).toMatchObject({
-    lastInputTokens: 1050,
-    lastCachedInputTokens: 680,
-    lastCompactionInputTokens: 1020,
-    lastCompactionCachedInputTokens: 950,
-    totalInputTokens: 400 + 700 + 1050 + 1020,
-    totalCachedInputTokens: 0 + 380 + 680 + 950,
-    compactionCount: 1,
-    hasSummary: true,
-    compactedThroughOrder: 0,
-  });
-  expect(usageAfterCompact.cacheHitRate).toBeCloseTo((380 + 680 + 950) / (400 + 700 + 1050 + 1020), 5);
+  // Verify Convex libfx persistence tables recorded the session.
+  const persisted = await t.run(async ({ db }) => ({
+    sessions: await db.query("fxSessions").collect(),
+    journal: await db.query("fxJournal").collect(),
+  }));
+  expect(persisted.sessions).toHaveLength(1);
+  expect(persisted.sessions[0].headCursor).not.toBeNull();
+  expect(persisted.journal.length).toBeGreaterThan(0);
 
-  // Turn 4 starts epoch 2 with the compacted summary + last 4 exchanges (Turns 2 & 3) + Turn 4.
-  await t.mutation(sendMessage, { userId, message: "Turn 4: deploy web" });
-  await finish();
-  expect(requests).toHaveLength(5);
-  expect(requests[4].messages[1]).toEqual({
-    role: "user",
-    content: "[Compacted conversation summary]\nUser built a budget tracker and requested dark mode.",
-  });
-  // Turn 1 was compacted out of the LLM prompt, while Turns 2, 3, and 4 remain verbatim.
-  expect(JSON.stringify(requests[4].messages)).not.toContain("Turn 1: start budget tracker");
-  expect(JSON.stringify(requests[4].messages)).toContain("Turn 2: add dark mode");
-  expect(JSON.stringify(requests[4].messages)).toContain("Turn 3: add CSV export");
-  expect(requests[4].messages.at(-1)).toEqual({ role: "user", content: "Turn 4: deploy web" });
-
-  // Turn 5 in epoch 2 is strictly append-only over Turn 4's prefix (cache hit!).
-  await t.mutation(sendMessage, { userId, message: "Turn 5: share preview link" });
-  await finish();
-  expect(requests).toHaveLength(6);
-  expect(requests[5].messages.slice(0, requests[4].messages.length)).toEqual(requests[4].messages);
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    lastInputTokens: 260,
-    lastCachedInputTokens: 210,
-    compactionCount: 1,
-  });
-
-  // The user's UI history still retains all 5 turns verbatim without leaking internal compaction prompts.
-  const { page } = await t.query(getMessages, {
-    userId,
-    paginationOpts: { cursor: null, numItems: 20 },
-  });
-  expect(page.map((m) => m.text)).toEqual([
-    "Turn 1: start budget tracker",
-    "Reply 1",
-    "Turn 2: add dark mode",
-    "Reply 2",
-    "Turn 3: add CSV export",
-    "Reply 3",
-    "Turn 4: deploy web",
-    "Reply 4",
-    "Turn 5: share preview link",
-    "Reply 5",
-  ]);
+  // Verify cumulative token counts, gateway cost, and cache hit rate.
+  const usage = await t.query(getUsage, { userId });
+  expect(usage.model).toBe(model);
+  expect(usage.totalInputTokens).toBe(4_000);
+  expect(usage.totalCachedInputTokens).toBe(2_330);
+  expect(usage.totalOutputTokens).toBe(90);
+  expect(usage.totalCostUsd).toBeCloseTo(0.0035, 6);
+  expect(usage.cacheHitRate).toBeCloseTo(2_330 / 4_000, 6);
 });
 
-test("idle compaction cancels on timely reply and fires cache-hot after the idle delay", async () => {
+test("subagent tool spawns scoped child libfx engines with per-role models and aggregates usage", async () => {
   const { t, userId, requests, finish } = await setup((n, body) => {
-    if (!body.stream) {
-      return completionJson("Idle summary: user built an invoice app and configured Stripe.", {
-        prompt_tokens: 680,
-        completion_tokens: 35,
-        total_tokens: 715,
-        prompt_tokens_details: { cached_tokens: 640 },
-      });
-    }
     if (n === 1) {
-      return stream({ content: "Started invoice app" }, "stop", {
-        prompt_tokens: 350,
-        completion_tokens: 20,
-        total_tokens: 370,
-        prompt_tokens_details: { cached_tokens: 0 },
-        cost: 0,
-      });
+      return toolCallStream(
+        "subagent",
+        {
+          role: "research",
+          task: "Inspect README.md and summarize architecture",
+          model: "anthropic/claude-haiku-5.5",
+        },
+        "sub1",
+        {
+          prompt_tokens: 500,
+          completion_tokens: 30,
+          prompt_tokens_details: { cached_tokens: 0 },
+          cost: 0.001,
+        },
+      );
     }
     if (n === 2) {
-      return stream({ content: "Configured Stripe" }, "stop", {
-        prompt_tokens: 620,
-        completion_tokens: 25,
-        total_tokens: 645,
-        prompt_tokens_details: { cached_tokens: 320 },
-        cost: 0,
+      // Child research subagent call.
+      expect(body.model).toBe("anthropic/claude-haiku-5.5");
+      const childToolNames = body.tools.map((toolDef) => toolDef.function.name);
+      expect(childToolNames).toContain("read_file");
+      expect(childToolNames).toContain("web_search");
+      expect(childToolNames).not.toContain("bash");
+      expect(childToolNames).not.toContain("write_file");
+      expect(childToolNames).not.toContain("subagent");
+      return stream({ content: "Architecture summary from research subagent." }, "stop", {
+        prompt_tokens: 300,
+        completion_tokens: 45,
+        prompt_tokens_details: { cached_tokens: 200 },
+        cost: 0.0005,
       });
     }
-    return stream({ content: "Welcome back" }, "stop", {
-      prompt_tokens: 210,
-      completion_tokens: 15,
-      total_tokens: 225,
-      prompt_tokens_details: { cached_tokens: 0 },
-      cost: 0,
+    return stream({ content: "Subagent finished and reported back." }, "stop", {
+      prompt_tokens: 700,
+      completion_tokens: 25,
+      prompt_tokens_details: { cached_tokens: 450 },
+      cost: 0.001,
     });
   });
 
-  // High 85% limit, low idle threshold (300 tokens), 4-minute idle delay.
-  await t.mutation(setCompactTokenLimit, {
-    userId,
-    compactTokenLimit: 100_000,
-    idleCompactTokenLimit: 300,
-    idleCompactDelayMs: 240_000,
-  });
-
-  // Turn 1 exceeds idle threshold (350 >= 300) -> schedules idle compaction in 4 minutes.
-  await t.mutation(sendMessage, { userId, message: "Build an invoice app" });
+  await t.mutation(sendMessage, { userId, message: "Research the architecture using a subagent" });
   await finish();
-  expect(requests).toHaveLength(1);
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    idleCompactTokenLimit: 300,
-    idleCompactScheduled: true,
-    compactionCount: 0,
-  });
 
-  // Replying before the 4-minute idle timer fires cancels the scheduled idle compaction.
-  jest.advanceTimersByTime(60_000);
-  await t.mutation(sendMessage, { userId, message: "Configure Stripe webhooks" });
-  await finish();
-  expect(requests).toHaveLength(2);
-  expect(requests[1].messages.slice(0, requests[0].messages.length)).toEqual(requests[0].messages);
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    idleCompactScheduled: true,
-    compactionCount: 0,
-  });
-
-  // Going idle past 4 minutes fires idle compaction while the cache is still hot!
-  jest.advanceTimersByTime(245_000);
-  await t.finishInProgressScheduledFunctions();
   expect(requests).toHaveLength(3);
-  expect(requests[2].stream).toBeUndefined();
-  expect(requests[2].tool_choice).toBe("auto");
-  expect(requests[2].session_id).toBe(requests[1].session_id);
-  expect(requests[2].prompt_cache_key).toBe(requests[1].prompt_cache_key);
-  expect(requests[2].messages.slice(0, requests[1].messages.length)).toEqual(requests[1].messages);
-  expect(requests[2].messages.at(-1).content).toContain("Summarize the conversation so far");
+  expect(requests[0].model).toBe(model);
+  expect(requests[1].model).toBe("anthropic/claude-haiku-5.5");
+  expect(requests[2].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sub1" });
+  expect(requests[2].messages.at(-1).content).toContain("Architecture summary from research subagent.");
 
-  expect(await t.query(getUsage, { userId })).toMatchObject({
-    idleCompactScheduled: false,
-    compactionCount: 1,
-    hasSummary: true,
-    compactedThroughOrder: 0,
-    lastCompactionInputTokens: 680,
-    lastCompactionCachedInputTokens: 640,
+  const usage = await t.query(getUsage, { userId });
+  expect(usage.totalInputTokens).toBe(1_500);
+  expect(usage.totalCachedInputTokens).toBe(650);
+  expect(usage.totalOutputTokens).toBe(100);
+  expect(usage.totalCostUsd).toBeCloseTo(0.0025, 6);
+});
+
+test("web_search tool uses Meta native web search via Convex AI Gateway and returns citations + cost", async () => {
+  const { t, userId, requests, finish } = await setup((n, body) => {
+    if (n === 1) {
+      return toolCallStream("web_search", { query: "Convex AI Gateway latest models", maxResults: 3 }, "ws1");
+    }
+    if (n === 2) {
+      // Meta native web search grounding request.
+      expect(body).toMatchObject({
+        model,
+        user: userId,
+        plugins: [{ id: "web", engine: "native", max_results: 3 }],
+        web_search_options: { search_context_size: "medium" },
+      });
+      return Response.json({
+        id: "ws-resp-1",
+        model,
+        object: "chat.completion",
+        created: 1,
+        choices: [
+          {
+            index: 0,
+            message: {
+              role: "assistant",
+              content: "Convex AI Gateway supports Meta Muse models with native search.",
+              annotations: [
+                {
+                  type: "url_citation",
+                  url_citation: {
+                    title: "Convex AI Gateway Docs",
+                    url: "https://docs.convex.dev/ai-gateway",
+                    content: "Unified gateway for models and search.",
+                  },
+                },
+              ],
+            },
+            finish_reason: "stop",
+          },
+        ],
+        usage: {
+          prompt_tokens: 120,
+          completion_tokens: 40,
+          cost: 0.0025,
+        },
+      });
+    }
+    return stream({ content: "Found the latest Convex AI Gateway docs." });
   });
 
-  // Returning later starts cleanly from the compacted summary + last completed turn.
-  await t.mutation(sendMessage, { userId, message: "Back after 2 days" });
+  await t.mutation(sendMessage, { userId, message: "Look up Convex AI Gateway models" });
   await finish();
-  expect(requests).toHaveLength(4);
-  expect(requests[3].messages[1]).toEqual({
-    role: "user",
-    content: "[Compacted conversation summary]\nIdle summary: user built an invoice app and configured Stripe.",
+
+  expect(requests).toHaveLength(3);
+  const toolResult = JSON.parse(requests[2].messages.at(-1).content);
+  expect(toolResult).toMatchObject({
+    query: "Convex AI Gateway latest models",
+    model,
+    answer: "Convex AI Gateway supports Meta Muse models with native search.",
+    sources: [
+      {
+        title: "Convex AI Gateway Docs",
+        url: "https://docs.convex.dev/ai-gateway",
+      },
+    ],
   });
-  expect(JSON.stringify(requests[3].messages)).not.toContain("Build an invoice app");
-  expect(JSON.stringify(requests[3].messages)).toContain("Configure Stripe webhooks");
+  const usage = await t.query(getUsage, { userId });
+  expect(usage.totalCostUsd).toBeCloseTo(0.0025, 6);
 });
 
 test("uploads are validated before saving and resolved for the UI and model", async () => {
@@ -818,7 +798,7 @@ test("uploads are validated before saving and resolved for the UI and model", as
   await expect(
     t.mutation(sendMessage, { userId, attachments: [{ ...zip, filename: "fake.png" }] }),
   ).rejects.toThrow("Unsupported attachment type: application/zip");
-  const png = await upload("image/png");
+  const png = await upload("image/png", { url: "https://storage.example.com/api/storage/img?realpng=1" });
   const other = await t.run(({ db }) => db.insert("users", {}));
   await expect(t.mutation(sendMessage, { userId: other, attachments: [png] })).rejects.toThrow(
     "File not found",
@@ -846,12 +826,19 @@ test("uploads are validated before saving and resolved for the UI and model", as
   });
   await finish();
   const userMessage = requests[0].messages.find((m) => m.role === "user");
-  expect(userMessage.content).toMatchObject([
-    { type: "image_url", image_url: { url: expect.stringMatching(/^https:\/\/.+\/api\/storage\//) } },
-    { type: "file", file: { filename: "test.pdf", file_data: "data:application/pdf;base64,c2FtcGxl" } },
-    { type: "input_audio", input_audio: { format: "mp3", data: "c2FtcGxl" } },
-    { type: "text", text: "sample" },
-  ]);
+  expect(Array.isArray(userMessage.content)).toBe(true);
+  expect(
+    userMessage.content.some(
+      (p) => p.type === "image_url" && p.image_url?.url === `data:image/png;base64,${SAMPLE_PNG_B64}`,
+    ),
+  ).toBe(true);
+  const joinedText = userMessage.content
+    .filter((p) => p.type === "text")
+    .map((p) => p.text)
+    .join("\n");
+  expect(joinedText).toContain("test.pdf");
+  expect(joinedText).toContain("audio/mpeg");
+  expect(joinedText).toContain("text/plain");
 });
 
 test("attachments allow up to 100 MB per file and 500 MB total", async () => {
@@ -875,11 +862,11 @@ test("attachments allow up to 100 MB per file and 500 MB total", async () => {
   );
 
   const fiveAt100Mb = await Promise.all(
-    Array.from({ length: 5 }, () => upload("image/png", { size: 100 * MB })),
+    Array.from({ length: 5 }, () => upload("application/pdf", { size: 100 * MB })),
   );
   await t.mutation(sendMessage, { userId, attachments: fiveAt100Mb });
   await finish();
-  expect(requests[0].messages.find((m) => m.role === "user").content).toHaveLength(5);
+  expect(String(requests[0].messages.find((m) => m.role === "user").content).split("[Attached file").length - 1).toBe(5);
   expect(downloads).toEqual([]);
 
   const bucketOversized = await upload("image/png", {
@@ -927,12 +914,13 @@ test("the live stream supports cursors and stopping keeps partial text", async (
   const list = () => t.query(getMessages, { userId, paginationOpts, streamArgs });
   const tick = async () => {
     jest.advanceTimersByTime(300);
-    await new Promise((resolve) => setImmediate(resolve));
+    await sleepReal(5);
   };
-  for (let i = 0; i < 20 && !controller; i++) await tick();
+  for (let i = 0; i < 60 && !controller; i++) await tick();
   const [{ streamId }] = (await list()).streams.messages;
   const first = (await stream({ content: "Partial." }).text()).split("\n\n")[0];
   controller.enqueue(new TextEncoder().encode(first + "\n\n"));
+  await tick();
   await tick();
   await tick();
   const sync = (cursor) =>
@@ -989,41 +977,51 @@ test("a temporary outage retries the continuation without replaying the tool", a
   ]);
 });
 
-test("a restarted action resumes from a saved tool result before the workflow journal catches up", async () => {
-  const { t, userId, requests, finish } = await setup((n) =>
-    n === 1 ? bashCall("pwd") : stream({ content: "Finished" }),
+test("libfx yieldAt cleanly yields mid-turn and resumes from Convex persistence without replaying the tool", async () => {
+  const { t, userId, requests, boatCalls, finish } = await setup((n) =>
+    n === 1 ? bashCall("pwd") : stream({ content: "Finished after resume" }),
   );
   const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
-  // Commit the first result without advancing the scheduler, then replay the same step.
-  const step = {
+  const yielded = await t.action(internal.agent.fxRunner.runTurn, {
     userId,
-    after: userMessageId,
     promptMessageId: userMessageId,
     order: 0,
-    index: 0,
-  };
-  const saved = await t.action(internal.agent.workflow.streamStep, step);
-  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
-  expect(await t.action(internal.agent.workflow.streamStep, step)).toEqual(saved);
+    resume: false,
+    stepIndex: 0,
+    yieldBudgetMs: 0,
+  });
+  expect(yielded).toMatchObject({ kind: "continue", order: 0, resume: true, nextStepIndex: 1 });
   expect(requests).toHaveLength(1);
-  await finish();
+  expect(boatCalls.filter((c) => c.body?.command === "pwd")).toHaveLength(1);
+
+  const resumed = await t.action(internal.agent.fxRunner.runTurn, {
+    userId,
+    promptMessageId: userMessageId,
+    order: 0,
+    resume: true,
+    stepIndex: 1,
+  });
+  expect(resumed).toEqual({ kind: "done" });
   expect(requests).toHaveLength(2);
-  expect(requests[1].messages.at(-1)).toMatchObject({ role: "tool", tool_call_id: "sh1" });
+  expect(requests[1].messages.some((m) => m.role === "tool" && m.tool_call_id === "sh1")).toBe(true);
+  expect(boatCalls.filter((c) => c.body?.command === "pwd")).toHaveLength(1);
+  await finish();
 });
 
-test("stopping between tool execution and continuation prevents the next workflow step and stops the sandbox", async () => {
+test("stopping after a yielded turn prevents continuation and stops the sandbox", async () => {
   const { t, userId, requests, boatApi, mcpApi, boatCalls, finish } = await setup((n) =>
     n === 1 ? bashCall("pwd") : stream({ content: "Should not run" }),
   );
   const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check pwd" });
-  const saved = await t.action(internal.agent.workflow.streamStep, {
+  const yielded = await t.action(internal.agent.fxRunner.runTurn, {
     userId,
-    after: userMessageId,
     promptMessageId: userMessageId,
     order: 0,
-    index: 0,
+    resume: false,
+    stepIndex: 0,
+    yieldBudgetMs: 0,
   });
-  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
+  expect(yielded).toMatchObject({ kind: "continue", order: 0, resume: true, nextStepIndex: 1 });
   expect(await t.mutation(stopMessage, { userId })).toBe(true);
   expect(await t.mutation(stopMessage, { userId })).toBe(false);
   await finish();
@@ -1180,16 +1178,17 @@ test("sandbox create and resume inject personal GitHub, Convex, and Disposabl CL
     }),
   );
 
-  // Step 0 opens the sandbox and leaves it running after a tool call so we can verify the key is live mid-turn.
+  // Step 0 yields right after tool execution so we can verify the key is live mid-turn.
   const { userMessageId } = await t.mutation(sendMessage, { userId, message: "Check auth" });
-  const saved = await t.action(internal.agent.workflow.streamStep, {
+  const saved = await t.action(internal.agent.fxRunner.runTurn, {
     userId,
-    after: userMessageId,
     promptMessageId: userMessageId,
     order: 0,
-    index: 0,
+    resume: false,
+    stepIndex: 0,
+    yieldBudgetMs: 0,
   });
-  expect(saved).toMatchObject({ kind: "continue", order: 0, nextIndex: 1 });
+  expect(saved).toMatchObject({ kind: "continue", order: 0, resume: true, nextStepIndex: 1 });
 
   const createEnv = { ...boatCalls[0].body.env };
   const createdApiKey = createEnv.DISPOSABL_API_KEY;

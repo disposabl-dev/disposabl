@@ -8,8 +8,12 @@
  * @module
  */
 
+import type * as agent_fxRunner from "../agent/fxRunner.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
+import type * as agent_models from "../agent/models.js";
+import type * as agent_persistence from "../agent/persistence.js";
+import type * as agent_skills from "../agent/skills.js";
 import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
@@ -48,8 +52,12 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "agent/fxRunner": typeof agent_fxRunner;
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
+  "agent/models": typeof agent_models;
+  "agent/persistence": typeof agent_persistence;
+  "agent/skills": typeof agent_skills;
   "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;

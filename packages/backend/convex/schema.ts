@@ -96,7 +96,7 @@ export default defineSchema({
     activeWorkflowId: v.optional(v.string()),
     activeOrder: v.optional(v.number()),
     stoppedThroughOrder: v.optional(v.number()),
-    // Codex-style 85% append-only epoch compaction + Claude-style idle compaction state.
+    // Legacy optional fields kept for backward compatibility with existing rows.
     summary: v.optional(v.string()),
     compactedThroughOrder: v.optional(v.number()),
     compactedAtOrder: v.optional(v.number()),
@@ -104,6 +104,9 @@ export default defineSchema({
     idleCompactTokenLimit: v.optional(v.number()),
     idleCompactDelayMs: v.optional(v.number()),
     idleCompactJobId: v.optional(v.id("_scheduled_functions")),
+    lastCompactionInputTokens: v.optional(v.number()),
+    lastCompactionCachedInputTokens: v.optional(v.number()),
+    compactionCount: v.optional(v.number()),
     // Latest and cumulative provider-reported usage and prompt cache metrics.
     lastInputTokens: v.optional(v.number()),
     lastCachedInputTokens: v.optional(v.number()),
@@ -113,10 +116,27 @@ export default defineSchema({
     totalCachedInputTokens: v.optional(v.number()),
     totalOutputTokens: v.optional(v.number()),
     totalCostUsd: v.optional(v.number()),
-    lastCompactionInputTokens: v.optional(v.number()),
-    lastCompactionCachedInputTokens: v.optional(v.number()),
-    compactionCount: v.optional(v.number()),
   }).index("by_userId", ["userId"]),
+
+  // Durable libfx session state (checkpoint + fenced journal head) per chat thread.
+  fxSessions: defineTable({
+    userId: v.id("users"),
+    threadId: v.string(),
+    headCursor: v.union(v.string(), v.null()),
+    checkpointThrough: v.optional(v.string()),
+    checkpointStorageId: v.optional(v.id("_storage")),
+  }).index("by_threadId", ["threadId"]),
+
+  // Append-only opaque libfx journal entries for crash/yield resume and compaction.
+  fxJournal: defineTable({
+    threadId: v.string(),
+    seq: v.number(),
+    idempotencyKey: v.string(),
+    data: v.optional(v.bytes()),
+    storageId: v.optional(v.id("_storage")),
+  })
+    .index("by_threadId_and_seq", ["threadId", "seq"])
+    .index("by_threadId_and_key", ["threadId", "idempotencyKey"]),
 
   apps: defineTable({
     userId: v.id("users"),

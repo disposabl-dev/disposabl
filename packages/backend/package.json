@@ -27,6 +27,7 @@
     "ai": "7.1.5",
     "convex": "^1.51.2",
     "jose": "5.10.0",
+    "libfx": "^0.0.20",
     "libsodium-wrappers": "^0.8.4",
     "node-forge": "^1.4.5",
     "octokit": "^5.0.7",
