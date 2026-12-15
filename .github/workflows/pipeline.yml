@@ -47,21 +47,17 @@ jobs:
           path: |
             ~/.bun/install/cache
             ~/.local/bin/one
-          key: web-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          key: web-${{ runner.os }}-one-3.9.1-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            web-${{ runner.os }}-one-3.5.0-
-      - &install-one
-        name: Install One
-        shell: bash
-        env:
-          ONE_VERSION: '3.5.0'
-          ONE_NO_MODIFY_PATH: '1'
-        run: |
-          if [[ ! -x "$HOME/.local/bin/one" ]] || ! "$HOME/.local/bin/one" version 2>/dev/null | grep -q "v$ONE_VERSION"; then
-            curl -fsSL https://onestack.dev/install.sh | sh
-          fi
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+            web-${{ runner.os }}-one-3.9.1-
       - run: bun install --frozen-lockfile
+      - &install-one
+        name: Ensure One CLI
+        shell: bash
+        run: |
+          bun scripts/install-one.ts --strict
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          ./node_modules/.bin/one version
       - uses: actions/setup-node@v6
         if: github.repository == 'disposabl-dev/disposabl'
         with:
@@ -202,11 +198,11 @@ jobs:
             ~/.one/native
             ~/.bun/install/cache
             ~/.local/bin/one
-          key: ota-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          key: ota-${{ runner.os }}-one-3.9.1-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            ota-${{ runner.os }}-one-3.5.0-
-      - *install-one
+            ota-${{ runner.os }}-one-3.9.1-
       - run: bun install --frozen-lockfile
+      - *install-one
       - name: Sign mobile updates
         working-directory: apps/app
         env:
@@ -273,12 +269,12 @@ jobs:
             ~/.bun/install/cache
             ~/.local/bin/one
             /usr/local/lib/android/sdk/cmdline-tools/22.0
-          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.5.0-v2-${{ hashFiles('bun.lock') }}
+          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.9.1-v2-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            native-${{ runner.os }}-${{ matrix.platform }}-one-3.5.0-v2-
-            native-${{ runner.os }}-${{ matrix.platform }}-one-3.5.0-
-      - *install-one
+            native-${{ runner.os }}-${{ matrix.platform }}-one-3.9.1-v2-
+            native-${{ runner.os }}-${{ matrix.platform }}-one-3.9.1-
       - run: bun install --frozen-lockfile
+      - *install-one
       - name: Install Android build tools
         if: matrix.platform == 'android'
         run: |
@@ -416,8 +412,8 @@ jobs:
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
       - *ota-cache
-      - *install-one
       - run: bun install --frozen-lockfile
+      - *install-one
       - name: Sign mobile updates
         working-directory: apps/app
         env:

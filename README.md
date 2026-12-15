@@ -15,7 +15,7 @@ Choose platforms and features at the prompts or pass them directly. For example,
 
 ## Run the web app
 
-Install [Bun](https://bun.com) and [One 3.5.0](https://github.com/onejs/one/releases/tag/v3.5.0), then run these commands from your new project.
+Install [Bun](https://bun.com), then run these commands from your new project. `bun install` installs [One 3.9.1](https://github.com/onejs/one/releases/tag/v3.9.1) automatically.
 
 ```sh
 bun install
@@ -118,7 +118,7 @@ bun -e '
 
 The pipeline derives `ONE_UPDATES_PUBLIC_KEY` from that private key and sets the update URL to the production Convex site plus `/ota`. A separate `otaHosting` component serves [signed updates](https://onestack.dev/docs/guides-ota-updates) independently of website deployments. No public key variable or URL in `disposabl.json` is needed.
 
-Install the first release build to receive updates. On the first deploy of a platform, after bumping `updates.runtimeVersion`, rotating `OTA_SIGNING_KEY_PEM`, changing native-affecting files (`apps/app/native/**`, `apps/app/public/app-icon.png`, `apps/app/one.config.ts`, `packages/disposabl-kit/one.ts`, native fields in `disposabl.json`, or native build settings / One CLI version in `.github/workflows/pipeline.yml`), or running `workflow_dispatch` with `force_native`, the pipeline builds new native binaries first and then publishes the baseline OTA manifest once native builds succeed. Subsequent JS-only pushes publish signed mobile bundles directly and skip native builds; if an OTA publish fails, the pipeline automatically falls back to native builds for those platforms. The app downloads updates on launch or return to the foreground and applies them on the next cold start. The job summary logs the exact OTA vs. native decision for each platform.
+Install the first release build to receive updates. On the first deploy of a platform, after bumping `updates.runtimeVersion`, rotating `OTA_SIGNING_KEY_PEM`, changing native-affecting files (`apps/app/native/**`, `apps/app/public/app-icon.png`, `apps/app/one.config.ts`, `packages/disposabl-kit/one.ts`, native fields in `disposabl.json`, the `one` version in `package.json`, or native build settings in `.github/workflows/pipeline.yml`), or running `workflow_dispatch` with `force_native`, the pipeline builds new native binaries first and then publishes the baseline OTA manifest once native builds succeed. Subsequent JS-only pushes publish signed mobile bundles directly and skip native builds; if an OTA publish fails, the pipeline automatically falls back to native builds for those platforms. The app downloads updates on launch or return to the foreground and applies them on the next cold start. The job summary logs the exact OTA vs. native decision for each platform.
 
 Each release replaces only the platform and runtime pairs it publishes. An iOS-only release keeps the last signed Android update, and older runtimes stay available to installed apps. Omitting `updates` from `disposabl.json` disables OTA for new builds and leaves published updates in place.
 

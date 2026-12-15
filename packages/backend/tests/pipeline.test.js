@@ -153,8 +153,12 @@ async function withRepoAndOta(initialProject, fn) {
     git(["config", "user.name", "Test"]);
     git(["config", "user.email", "test@example.invalid"]);
     const baseWorkflow = readFileSync(join(root, ".github/workflows/pipeline.yml"), "utf8");
+    const basePackageJson =
+      JSON.stringify({ name: "qa-app", private: true, devDependencies: { one: "3.9.1", turbo: "2.11.14" } }, null, 2) +
+      "\n";
     const baseCommit = commitFiles(
       {
+        "package.json": basePackageJson,
         "disposabl.json": JSON.stringify(initialProject, null, 2) + "\n",
         "apps/app/components/Home.tsx": "export function Home() { return null; }\n",
         "apps/app/one.config.ts": "export default {};\n",
@@ -168,6 +172,7 @@ async function withRepoAndOta(initialProject, fn) {
       dir,
       siteUrl: server.url.href.replace(/\/$/, ""),
       baseCommit,
+      basePackageJson,
       baseWorkflow,
       commitFiles,
       publishLiveManifest,
@@ -447,7 +452,9 @@ test("OTA-first planner scopes native file changes and detects icon, config, man
   };
   const key = createEd25519Key();
 
-  await withRepoAndOta(project, async ({ dir, siteUrl, baseCommit, baseWorkflow, commitFiles, publishLiveManifest }) => {
+  await withRepoAndOta(
+    project,
+    async ({ dir, siteUrl, baseCommit, basePackageJson, baseWorkflow, commitFiles, publishLiveManifest }) => {
     publishLiveManifest({ platform: "android", runtime: "2.0", commitSha: baseCommit, privateKey: key.privateKey });
     publishLiveManifest({ platform: "ios", runtime: "2.0", commitSha: baseCommit, privateKey: key.privateKey });
 
@@ -472,17 +479,40 @@ test("OTA-first planner scopes native file changes and detects icon, config, man
     expect(iconChange.nativeRequired).toEqual(["android", "ios"]);
     expect(iconChange.otaPostNative).toEqual(["android", "ios"]);
 
-    // Advance live baseline and change ONE_VERSION in pipeline.yml -> both platforms require native.
+    // Advance live baseline and bump a non-One devDependency in package.json -> stays OTA-only.
     publishLiveManifest({ platform: "android", runtime: "2.0", commitSha: iconCommit, privateKey: key.privateKey });
     publishLiveManifest({ platform: "ios", runtime: "2.0", commitSha: iconCommit, privateKey: key.privateKey });
-    commitFiles(
-      { ".github/workflows/pipeline.yml": baseWorkflow.replace("ONE_VERSION: '3.5.0'", "ONE_VERSION: '3.6.0'") },
-      "Bump One CLI version",
+    const turboCommit = commitFiles(
+      { "package.json": basePackageJson.replace('"2.11.14"', '"2.12.0"') },
+      "Bump turbo version",
+    );
+    const turboBump = await planRelease({ cwd: dir, siteUrl, publicKey: key.rawBase64, signAndroid: true });
+    expect(turboBump.otaFirst).toEqual(["android", "ios"]);
+    expect(turboBump.nativeRequired).toEqual([]);
+
+    // Advance live baseline and bump "one" devDependency in package.json -> both platforms require native.
+    publishLiveManifest({ platform: "android", runtime: "2.0", commitSha: turboCommit, privateKey: key.privateKey });
+    publishLiveManifest({ platform: "ios", runtime: "2.0", commitSha: turboCommit, privateKey: key.privateKey });
+    const oneCommit = commitFiles(
+      { "package.json": basePackageJson.replace('"3.9.1"', '"3.10.0"') },
+      "Bump One devDependency version",
     );
     const oneBump = await planRelease({ cwd: dir, siteUrl, publicKey: key.rawBase64, signAndroid: true });
     expect(oneBump.otaFirst).toEqual([]);
     expect(oneBump.nativeRequired).toEqual(["android", "ios"]);
-    expect(oneBump.decisions[0].reason).toContain("pipeline.yml");
+    expect(oneBump.decisions[0].reason).toContain("package.json (one)");
+
+    // Advance live baseline and change native build config in pipeline.yml -> both platforms require native.
+    publishLiveManifest({ platform: "android", runtime: "2.0", commitSha: oneCommit, privateKey: key.privateKey });
+    publishLiveManifest({ platform: "ios", runtime: "2.0", commitSha: oneCommit, privateKey: key.privateKey });
+    commitFiles(
+      { ".github/workflows/pipeline.yml": baseWorkflow.replace("build-tools;37.0.0", "build-tools;38.0.0") },
+      "Bump Android build tools",
+    );
+    const workflowBump = await planRelease({ cwd: dir, siteUrl, publicKey: key.rawBase64, signAndroid: true });
+    expect(workflowBump.otaFirst).toEqual([]);
+    expect(workflowBump.nativeRequired).toEqual(["android", "ios"]);
+    expect(workflowBump.decisions[0].reason).toContain("pipeline.yml");
 
     // Unknown deployed commit SHA (e.g. rewritten history) -> conservatively requires native.
     publishLiveManifest({
@@ -493,7 +523,8 @@ test("OTA-first planner scopes native file changes and detects icon, config, man
     });
     const missingSha = await planRelease({ cwd: dir, siteUrl, publicKey: key.rawBase64, signAndroid: true });
     expect(missingSha.decisions.find((d) => d.platform === "android")?.reason).toContain("not found in git history");
-  });
+    },
+  );
 });
 
 test("detectNativeChanges distinguishes native-affecting files from JS-only and macOS-only changes", () => {

@@ -79,6 +79,19 @@ function workflowNativeFingerprint(text: string): string | null {
   }
 }
 
+function packageOneVersion(text: string): { ok: true; version: string | null } | { ok: false } {
+  try {
+    const parsed = JSON.parse(text) as {
+      devDependencies?: Record<string, unknown>;
+      dependencies?: Record<string, unknown>;
+    };
+    const spec = parsed?.devDependencies?.one ?? parsed?.dependencies?.one;
+    return { ok: true, version: typeof spec === "string" ? spec.trim() : null };
+  } catch {
+    return { ok: false };
+  }
+}
+
 function formatTriggerList(triggers: string[]): string {
   if (triggers.length <= 5) return triggers.join(", ");
   return `${triggers.slice(0, 5).join(", ")} (+${triggers.length - 5} more)`;
@@ -89,6 +102,8 @@ export function detectNativeChanges(options: {
   changedFiles: string[];
   baseManifestText?: string | null;
   headProject: ProjectConfig;
+  basePackageText?: string | null;
+  headPackageText?: string | null;
   baseWorkflowText?: string | null;
   headWorkflowText?: string | null;
 }): string[] {
@@ -97,6 +112,8 @@ export function detectNativeChanges(options: {
     changedFiles,
     baseManifestText,
     headProject,
+    basePackageText,
+    headPackageText,
     baseWorkflowText,
     headWorkflowText,
   } = options;
@@ -146,6 +163,19 @@ export function detectNativeChanges(options: {
         }
       } catch {
         add("disposabl.json");
+      }
+      continue;
+    }
+
+    if (file === "package.json") {
+      if (!basePackageText || !headPackageText) {
+        add("package.json (one)");
+        continue;
+      }
+      const baseOne = packageOneVersion(basePackageText);
+      const headOne = packageOneVersion(headPackageText);
+      if (!baseOne.ok || !headOne.ok || baseOne.version !== headOne.version) {
+        add("package.json (one)");
       }
       continue;
     }
@@ -303,6 +333,8 @@ export async function planRelease(options: PlanReleaseOptions = {}): Promise<Rel
   const otaFirst: MobilePlatform[] = [];
   const otaPostNative: MobilePlatform[] = [];
 
+  const packagePath = join(cwd, "package.json");
+  const headPackageText = existsSync(packagePath) ? readFileSync(packagePath, "utf8") : null;
   const workflowPath = join(cwd, ".github/workflows/pipeline.yml");
   const headWorkflowText = existsSync(workflowPath) ? readFileSync(workflowPath, "utf8") : null;
   const diffCache = new Map<string, { ok: boolean; files: string[] }>();
@@ -460,6 +492,10 @@ export async function planRelease(options: PlanReleaseOptions = {}): Promise<Rel
         ? getFileAtCommit(baseCommit, "disposabl.json")
         : null,
       headProject: project,
+      basePackageText: diff.files.includes("package.json")
+        ? getFileAtCommit(baseCommit, "package.json")
+        : null,
+      headPackageText,
       baseWorkflowText: diff.files.includes(".github/workflows/pipeline.yml")
         ? getFileAtCommit(baseCommit, ".github/workflows/pipeline.yml")
         : null,

@@ -62,7 +62,7 @@ bun test --randomize --seed 1412 packages/backend/tests
 bun test packages/backend/tests/deployments.test.js
 ```
 
-To check a local starter branch before publishing it, install One 3.5.0 and cache
+To check a local starter branch before publishing it, install One 3.9.1 and cache
 the starter dependencies once with Bun. Run from the Disposabl root with the
 path to the trusted starter checkout. This uses its committed `HEAD`.
 

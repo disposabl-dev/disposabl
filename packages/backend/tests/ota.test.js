@@ -84,7 +84,7 @@ async function withHosting(check) {
       await writeFile(join(dist, "index.html"), "<!doctype html><title>Updates</title>");
       const bundle = Buffer.from(`console.log("${commit}")`);
       const url = "assets/" + hash(bundle) + ".js";
-      // One 3.5.0 whole-app manifest and detached signature.
+      // One 3.9.1 whole-app manifest and detached signature.
       const bytes = Buffer.from(
         JSON.stringify({
           id: crypto.randomUUID(),
