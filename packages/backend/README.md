@@ -259,8 +259,9 @@ Archived previews stay archived.
   sync with [the event handler](convex/deployments/github.ts).
 - A successful publish records `success`. Failures record `error` with the failed
   step name when available. Build-only web jobs, cancellations and blocked jobs
-  are `skipped`. Native jobs require a production web deployment. OTA also
-  requires successful native builds.
+  are `skipped`. Native and OTA jobs require a production web deployment. On
+  OTA-only pushes, unused native jobs are skipped while the latest OTA record
+  resolves its download link from the most recent successful native build.
 
 The signed-in owner can call `client.query(api.previews.index.get, { previewId })`
 or `client.query(api.apps.index.get, { appId })`. Each result contains

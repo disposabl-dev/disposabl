@@ -1391,3 +1391,39 @@ test("supports large (>4000 char) bash commands, unlimited steps, and max reason
     text: "Completed 20 tool steps cleanly",
   });
 });
+
+test("recreates sandbox from android-dual-emu when resume returns 404 for an externally deleted sandbox", async () => {
+  let createCount = 0;
+  const { t, userId, boatCalls, finish } = await setup(
+    (n) => (n === 1 ? stream({ content: "First" }) : stream({ content: "Recovered" })),
+    ({ method, path }) => {
+      if (method === "POST" && path === "/sandboxes") {
+        createCount += 1;
+        return Response.json({ sandbox: { id: `sb_${createCount}`, name: "test", state: "ready" } });
+      }
+      if (method === "POST" && path === "/sandboxes/sb_2/stop") {
+        return Response.json({ sandbox: { id: "sb_2", name: "test", state: "archived" } });
+      }
+      if (method === "POST" && path === "/sandboxes/sb_1/resume") {
+        return new Response(JSON.stringify({ code: "sandbox_not_found", message: "Sandbox not found" }), {
+          status: 404,
+        });
+      }
+      if (method === "DELETE" && path === "/sandboxes/sb_1") {
+        return new Response(JSON.stringify({ code: "sandbox_not_found", message: "Sandbox not found" }), {
+          status: 404,
+        });
+      }
+    },
+  );
+
+  await t.mutation(sendMessage, { userId, message: "Turn 1" });
+  await finish();
+  await t.mutation(sendMessage, { userId, message: "Turn 2" });
+  await finish();
+
+  expect(createCount).toBe(2);
+  expect(boatCalls.filter((c) => c.method === "POST" && c.path === "/sandboxes")).toHaveLength(2);
+  const { page } = await t.query(getMessages, { userId, paginationOpts });
+  expect(page.at(-1)).toMatchObject({ role: "assistant", status: "success", text: "Recovered" });
+});

@@ -4,6 +4,12 @@ on:
   pull_request:
   push:
     branches: ['**']
+  workflow_dispatch:
+    inputs:
+      force_native:
+        description: 'Force native mobile builds instead of OTA-only'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -22,14 +28,18 @@ jobs:
       convex_url: ${{ steps.production.outputs.convex_url }}
       site_url: ${{ steps.production.outputs.site_url }}
       native: ${{ steps.platforms.outputs.native }}
+      native_required: ${{ steps.plan.outputs.native_required }}
+      native_fallback: ${{ steps.plan.outputs.native_fallback }}
       mobile: ${{ steps.platforms.outputs.mobile }}
+      ota_first: ${{ steps.plan.outputs.ota_first }}
+      ota_post_native: ${{ steps.plan.outputs.ota_post_native }}
       public_key: ${{ steps.signing.outputs.public_key }}
       runtime: ${{ steps.platforms.outputs.runtime }}
     steps:
-      - &checkout
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.ref == 'refs/heads/main' && 0 || 1 }}
       - uses: oven-sh/setup-bun@v2.2.0
       - name: Cache Bun packages and One CLI
         uses: actions/cache@v4
@@ -87,7 +97,7 @@ jobs:
 
       - name: Deploy production web
         id: production
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         working-directory: packages/backend
         env:
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
@@ -128,7 +138,7 @@ jobs:
 
       - name: Select native platforms
         id: platforms
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
           SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
         run: |
@@ -159,20 +169,99 @@ jobs:
             console.log("public_key=" + raw.toString("base64"));
           ' >> "$GITHUB_OUTPUT"
 
+      - name: Plan OTA and native delivery
+        id: plan
+        if: steps.production.outputs.deployed == 'true' && steps.platforms.outputs.native != '[]'
+        env:
+          CONVEX_SITE_URL: ${{ steps.production.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
+          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
+        run: bun packages/disposabl-kit/scripts/plan-release.ts
+
+  ota:
+    name: ${{ needs.web.outputs.ota_first != '' && format('ota ({0})', needs.web.outputs.ota_first) || 'ota' }}
+    needs: web
+    if: >-
+      needs.web.outputs.deployed == 'true' &&
+      needs.web.outputs.public_key != '' &&
+      needs.web.outputs.ota_first != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - &checkout
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+      - &ota-cache
+        name: Cache One compiler and Bun packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.one/native
+            ~/.bun/install/cache
+            ~/.local/bin/one
+          key: ota-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            ota-${{ runner.os }}-one-3.5.0-
+      - *install-one
+      - run: bun install --frozen-lockfile
+      - name: Sign mobile updates
+        working-directory: apps/app
+        env:
+          PLATFORMS: ${{ needs.web.outputs.ota_first }}
+          RUNTIME: ${{ needs.web.outputs.runtime }}
+          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+        shell: bash
+        run: &sign-mobile-updates |
+          key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
+          unset OTA_SIGNING_KEY_PEM
+          mkdir "$RUNNER_TEMP/ota"
+          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
+          for platform in $PLATFORMS; do
+            one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$RUNTIME" \
+              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA"
+          done
+      - &publish-ota
+        name: Publish updates to Convex
+        working-directory: packages/backend
+        env:
+          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
+
   native:
     name: native-${{ matrix.platform }}
-    needs: web
-    if: needs.web.outputs.deployed == 'true' && needs.web.outputs.native != '[]'
+    needs: [web, ota]
+    if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
+      needs.ota.result != 'cancelled' &&
+      needs.web.outputs.deployed == 'true' &&
+      ((needs.ota.result == 'failure' && needs.web.outputs.native_fallback != '' && needs.web.outputs.native_fallback != '[]') ||
+      (needs.ota.result != 'failure' && needs.web.outputs.native_required != '' && needs.web.outputs.native_required != '[]'))
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(needs.web.outputs.native || '[]') }}
+        platform: ${{ fromJSON(needs.ota.result == 'failure' && needs.web.outputs.native_fallback || needs.web.outputs.native_required || '[]') }}
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
     timeout-minutes: 30
     steps:
+      - name: Note OTA fallback
+        if: needs.ota.result == 'failure' && contains(needs.web.outputs.ota_first, matrix.platform)
+        run: |
+          echo "::warning::OTA publish failed; falling back to native ${{ matrix.platform }} build."
+          echo "Fallback native \`${{ matrix.platform }}\` build triggered because OTA publish failed." >> "$GITHUB_STEP_SUMMARY"
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
       - name: Cache One runtime, dex cache, and Bun packages
@@ -311,52 +400,33 @@ jobs:
             curl -fsSL --retry 3 "${site%/}/${path##*/}" | cmp - "$path"
           done
 
-  ota:
-    name: ota (${{ needs.web.outputs.mobile }})
+  ota_post:
+    name: ${{ needs.web.outputs.ota_post_native != '' && format('ota ({0})', needs.web.outputs.ota_post_native) || 'ota-after-native' }}
     needs: [web, native]
-    if: needs.web.outputs.deployed == 'true' && needs.web.outputs.public_key != ''
+    if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
+      needs.native.result == 'success' &&
+      needs.web.outputs.deployed == 'true' &&
+      needs.web.outputs.public_key != '' &&
+      needs.web.outputs.ota_post_native != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache One compiler and Bun packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.one/native
-            ~/.bun/install/cache
-            ~/.local/bin/one
-          key: ota-${{ runner.os }}-one-3.5.0-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            ota-${{ runner.os }}-one-3.5.0-
+      - *ota-cache
       - *install-one
       - run: bun install --frozen-lockfile
       - name: Sign mobile updates
         working-directory: apps/app
         env:
-          PLATFORMS: ${{ needs.web.outputs.mobile }}
+          PLATFORMS: ${{ needs.web.outputs.ota_post_native }}
           RUNTIME: ${{ needs.web.outputs.runtime }}
           VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
           CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         shell: bash
-        run: |
-          key=$(mktemp "$RUNNER_TEMP/ota.pem.XXXXXX")
-          trap 'rm -f "$key"' EXIT
-          printf '%s' "$OTA_SIGNING_KEY_PEM" > "$key"
-          unset OTA_SIGNING_KEY_PEM
-          mkdir "$RUNNER_TEMP/ota"
-          echo '<!doctype html><title>Updates</title>' > "$RUNNER_TEMP/ota/index.html"
-          for platform in $PLATFORMS; do
-            one updates publish --target "$platform" --out "$RUNNER_TEMP/ota/$platform/$RUNTIME" \
-              --signing-key "$key" --metadata "gitCommit=$GITHUB_SHA"
-          done
-      - name: Publish updates to Convex
-        working-directory: packages/backend
-        env:
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
-          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
-        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
+        run: *sign-mobile-updates
+      - *publish-ota

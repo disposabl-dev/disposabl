@@ -12,7 +12,7 @@ const runDelivery = z.object({
   workflow_run: z.object({
     id: positiveId,
     path: z.literal(".github/workflows/pipeline.yml"),
-    event: z.enum(["push", "pull_request"]),
+    event: z.enum(["push", "pull_request", "workflow_dispatch"]),
     head_repository: reference,
     head_sha: z.string().check(z.minLength(1)),
     head_branch: z.string().check(z.minLength(1)),
@@ -69,6 +69,9 @@ function runTarget(run: Run, repositoryId: number) {
   if (run.head_repository.id !== repositoryId) return;
   if (run.event === "push") {
     return run.head_branch === "main" ? {} : { preview: previewTarget(run.head_branch) };
+  }
+  if (run.event === "workflow_dispatch") {
+    return run.head_branch === "main" ? {} : undefined;
   }
   if (run.event !== "pull_request") return;
   const prs = run.pull_requests?.filter(

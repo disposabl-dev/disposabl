@@ -644,3 +644,90 @@ test("a job delivered before the run is retried without creating unverified prev
     jest.useRealTimers();
   }
 });
+
+test("an OTA-only main run surfaces the successful OTA deployment even after workflow completion skips unused native rows", async () => {
+  const { t, run, job, history } = await setup();
+  // First run: native builds succeed and produce downloadable artifacts.
+  await run(main);
+  const runner = t.withIdentity(claims);
+  for (const [id, platform] of [
+    [2, "android"],
+    [3, "ios"],
+  ]) {
+    await job(id, "native-" + platform, "in_progress");
+    await runner.mutation(prepare, { platform, includeBundle: false });
+    await job(id, "native-" + platform, "completed");
+  }
+  const initialNative = await history();
+
+  // Second run: OTA-only push on main (native-android & native-ios never run).
+  const otaRun = {
+    ...main,
+    id: 800,
+    head_sha: "b".repeat(40),
+    created_at: "2026-12-10T13:00:00Z",
+    updated_at: "2026-12-10T13:05:00Z",
+  };
+  await run(otaRun);
+  await job(10, "web", "completed", {
+    run_id: otaRun.id,
+    head_sha: otaRun.head_sha,
+    created_at: "2026-12-10T13:00:10Z",
+    completed_at: "2026-12-10T13:01:00Z",
+    steps: [{ name: "Published web at https://prod.example.org", conclusion: "success" }],
+  });
+  await job(11, "ota (android ios)", "completed", {
+    run_id: otaRun.id,
+    head_sha: otaRun.head_sha,
+    created_at: "2026-12-10T13:01:10Z",
+    completed_at: "2026-12-10T13:02:00Z",
+  });
+  await run(otaRun, "completed");
+
+  const latest = await history();
+  for (const platform of ["android", "ios"]) {
+    const row = latest.find((d) => d.platform === platform);
+    expect(row).toMatchObject({
+      type: "ota",
+      status: "success",
+      commitSha: otaRun.head_sha,
+      url: initialNative.find((d) => d.platform === platform).url,
+    });
+  }
+});
+
+test("workflow_dispatch on main tracks production deployments and authorizes native B2 uploads", async () => {
+  const { t, run, job, history } = await setup();
+  const dispatchRun = {
+    ...main,
+    id: 801,
+    event: "workflow_dispatch",
+    head_sha: "c".repeat(40),
+    created_at: "2026-12-10T14:00:00Z",
+  };
+  await run(dispatchRun);
+  await job(20, "native-android", "in_progress", {
+    run_id: dispatchRun.id,
+    head_sha: dispatchRun.head_sha,
+    created_at: "2026-12-10T14:00:10Z",
+    started_at: "2026-12-10T14:00:20Z",
+  });
+  const runner = t.withIdentity({
+    ...claims,
+    event_name: "workflow_dispatch",
+    sha: dispatchRun.head_sha,
+    run_id: String(dispatchRun.id),
+  });
+  const [apk] = await runner.mutation(prepare, { platform: "android", includeBundle: false });
+  expect(apk.extension).toBe("apk");
+  await job(20, "native-android", "completed", {
+    run_id: dispatchRun.id,
+    head_sha: dispatchRun.head_sha,
+    created_at: "2026-12-10T14:00:10Z",
+    started_at: "2026-12-10T14:00:20Z",
+    completed_at: "2026-12-10T14:01:00Z",
+  });
+  const build = (await history()).find((d) => d.platform === "android");
+  expect(build).toMatchObject({ type: "native", status: "success", commitSha: dispatchRun.head_sha });
+  expect(build.artifacts[0].name).toBe("search.apk");
+});

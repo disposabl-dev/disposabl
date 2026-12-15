@@ -71,7 +71,9 @@ No GitHub or Convex login, deployment key, or mobile device is needed.
 
 ## GitHub Actions
 
-The [pipeline](.github/workflows/pipeline.yml) builds the web app without secrets. Pull requests can deploy a web preview. Merges and direct pushes to `main` deploy the production backend and website when a production key is configured. Only after that deployment succeeds do the native builds selected in [disposabl.json](disposabl.json) run. Mobile OTA publishing also requires those builds to succeed.
+The [pipeline](.github/workflows/pipeline.yml) builds the web app without secrets. Pull requests can deploy a web preview. Merges and direct pushes to `main` deploy the production backend and website when a production key is configured. Only after that deployment succeeds do mobile and native releases run.
+
+For Android and iOS, the pipeline is **OTA-first**: when OTA is configured, a live signed manifest already exists for the current `updates.runtimeVersion` and signing key, and no native-affecting files changed since the last deployed commit, the pipeline publishes a fast OTA update and skips `native-android` / `native-ios` builds. If OTA cannot be used or fails, it automatically builds native binaries instead (and publishes a baseline OTA manifest after required native builds succeed). macOS always builds natively for DMG and Sparkle delivery. Trigger the workflow manually (`workflow_dispatch`) to force native builds on `main`.
 
 Add the secrets for the features you want under **Settings → Secrets and variables → Actions**. No repository variables are required.
 
@@ -92,7 +94,7 @@ Add the secrets for the features you want under **Settings → Secrets and varia
 Each native job uses GitHub OIDC to upload its files to private Backblaze B2
 storage. Disposabl itself follows the same rules as generated apps. Its repository
 needs a registered owner and [deployment tracking](packages/backend/README.md#tracking-github-actions-deployments).
-Failed uploads block OTA. The workflows never store binaries in GitHub Actions.
+When a native build is required, failed uploads block the post-native OTA publish. The workflows never store binaries in GitHub Actions.
 
 Keep the same [Android signing key](https://developer.android.com/studio/publish/app-signing) for future releases. For a new app, run the following outside the project and keep a secure backup of the keystore and password.
 
@@ -116,7 +118,7 @@ bun -e '
 
 The pipeline derives `ONE_UPDATES_PUBLIC_KEY` from that private key and sets the update URL to the production Convex site plus `/ota`. A separate `otaHosting` component serves [signed updates](https://onestack.dev/docs/guides-ota-updates) independently of website deployments. No public key variable or URL in `disposabl.json` is needed.
 
-Install the first release build to receive updates. After successful native builds, the pipeline publishes signed mobile bundles. The app downloads updates on launch or return to the foreground and applies them on the next cold start. For native code, permission, One runtime or OTA key changes, bump `updates.runtimeVersion` and ship new binaries.
+Install the first release build to receive updates. On the first deploy of a platform, after bumping `updates.runtimeVersion`, rotating `OTA_SIGNING_KEY_PEM`, changing native-affecting files (`apps/app/native/**`, `apps/app/public/app-icon.png`, `apps/app/one.config.ts`, `packages/disposabl-kit/one.ts`, native fields in `disposabl.json`, or native build settings / One CLI version in `.github/workflows/pipeline.yml`), or running `workflow_dispatch` with `force_native`, the pipeline builds new native binaries first and then publishes the baseline OTA manifest once native builds succeed. Subsequent JS-only pushes publish signed mobile bundles directly and skip native builds; if an OTA publish fails, the pipeline automatically falls back to native builds for those platforms. The app downloads updates on launch or return to the foreground and applies them on the next cold start. The job summary logs the exact OTA vs. native decision for each platform.
 
 Each release replaces only the platform and runtime pairs it publishes. An iOS-only release keeps the last signed Android update, and older runtimes stay available to installed apps. Omitting `updates` from `disposabl.json` disables OTA for new builds and leaves published updates in place.
 

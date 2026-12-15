@@ -162,13 +162,13 @@ export const report = internalMutation({
   },
 });
 
-function latestTarget(
+async function latestTarget(
   ctx: QueryCtx,
   appId: Id<"apps">,
   previewId: Id<"previews"> | undefined,
   platform: (typeof platforms)[number],
 ) {
-  return ctx.db
+  const rows = await ctx.db
     .query("deployments")
     .withIndex("by_target", (q) =>
       q
@@ -178,7 +178,19 @@ function latestTarget(
         .eq("platform", platform),
     )
     .order("desc")
-    .first();
+    .take(2);
+  const [first, second] = rows;
+  // On OTA-only runs, workflow completion marks unused native rows as skipped after OTA succeeded.
+  if (
+    first?.type === "native" &&
+    first.status === "skipped" &&
+    second?.type === "ota" &&
+    second.commitSha === first.commitSha &&
+    second.runId === first.runId
+  ) {
+    return second;
+  }
+  return first ?? null;
 }
 
 export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previewId?: Id<"previews">) {

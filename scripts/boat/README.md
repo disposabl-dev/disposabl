@@ -1,6 +1,6 @@
 # Boat Dual Android 17 Emulator Setup
 
-Fast-booting setup for running **2 headless Android 17.2 emulators** (`emulator-5554` and `emulator-5556`) on a Boat **`large`** sandbox (**8 vCPU, 16 GB RAM, 111 GB disk, Ubuntu 24.04 LTS, `/dev/kvm`**).
+Fast-booting setup for running **2 headless Android 17 emulators** (`emulator-5554` and `emulator-5556`) on a Boat **`large`** sandbox (**8 vCPU, 16 GB RAM, 111 GB disk, Ubuntu 24.04 LTS, `/dev/kvm`**).
 
 ## How it works
 
@@ -8,7 +8,7 @@ Fast-booting setup for running **2 headless Android 17.2 emulators** (`emulator-
    - `boat new` and `boat resume` never block on emulator boot.
    - Emulators run under `systemd` (`enable-ksm.service`, `adb-server.service`, `android-emulator@1.service`, `android-emulator@2.service`) in the background, so `boat exec` / SSH / bash commands execute immediately while emulators warm up.
 2. **Shared-resource architecture (`EMU_BOOT_MODE=warm-userdata` + `EMU_SHARED_AVD=1` + KSM):**
-   - Uses **Android 17.2** (`system-images;android-37.2;google_apis_ps16k;x86_64`) + `cmdline-tools` `17093898` + OpenJDK 21 in `/opt/android-sdk` (hydrated eagerly by Boat alongside system files).
+   - Uses **Android 17.0 (4 KB page size)** (`system-images;android-37.0;google_apis;x86_64`) + `cmdline-tools` `17093898` + `platforms;android-37.0` + `build-tools;37.0.0` + `ndk;27.1.12297006` + OpenJDK 21 JDK + OneStack (`one`) + `@disposabl/cli` in `/opt/android-sdk` (hydrated eagerly by Boat alongside system files). Using the 4 KB `google_apis` image ensures native libraries built with 4 KB ELF alignment (such as OneStack's `libbun.so`) run cleanly without SIGSEGV on 16 KB page-size images (`google_apis_ps16k`).
    - **Why `-no-snapshot` warm-userdata beats Quick Boot `ram.bin` on Boat:** Quick Boot saves an uncompressed `~2.4 GB` `ram.bin` per AVD (`4.8 GB` for 2 emulators), which took 46–108s to hydrate over Boat snapshot storage. Pre-warming `userdata` once (dexopt, animations off, stay-awake, keyguard dismissed, ADB auth keys) and booting with `-no-snapshot` avoids that `4.8 GB` transfer.
    - **Single shared `-read-only` AVD (`EMU_SHARED_AVD=1`, default):** Both `emulator-5554` and `emulator-5556` boot from one pre-warmed `~1.0 GB` AVD (`emu1`) using `-read-only -no-snapshot`. QEMU gives each instance an isolated ephemeral Copy-on-Write `/data` overlay in `/tmp`, halving AVD snapshot storage, eliminating dirty `qcow2` writes on `boat stop`, and keeping both instances isolated. Set `EMU_SHARED_AVD=0` if you want separate writable AVDs whose installed APKs persist across >10-min cold-resumes.
    - **Linux KSM (`enable-ksm.service`):** Enables `/sys/kernel/mm/ksm/run=1` on every boot/resume to deduplicate identical Android 17 kernel/ART/framework memory pages across both KVM instances.
@@ -43,7 +43,7 @@ Fast-booting setup for running **2 headless Android 17.2 emulators** (`emulator-
 
 ## Files
 
-- `scripts/boat/setup-android-emulators.sh` — Boat `--setup-file` script (<64 KB UTF-8). Installs OpenJDK 21 JRE, Android SDK + Android 17.2 system image, pre-warms AVD(s), and enables the systemd services.
+- `scripts/boat/setup-android-emulators.sh` — Boat `--setup-file` script (<64 KB UTF-8). Installs OpenJDK 21 JDK, Android SDK + NDK + Android 17.0 (4 KB) system image, OneStack (`one`), `@disposabl/cli`, pre-warms AVD(s), and enables the systemd services.
 - `scripts/boat/android-sandbox.sh` — Host CLI wrapper to build a reusable Boat saved snapshot (`build-template`) and create/resume/inspect named `large` sandboxes.
 
 ## Usage
@@ -95,7 +95,7 @@ Override any default via `--env KEY=VALUE` during `build-template` or `boat new 
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `ANDROID_SYSTEM_IMAGE` | `system-images;android-37.2;google_apis_ps16k;x86_64` | Latest stable Android 17.2 (`google_apis_ps16k`) |
+| `ANDROID_SYSTEM_IMAGE` | `system-images;android-37.0;google_apis;x86_64` | Android 17.0 4 KB page-size image (compatible with 4 KB ELF native libs like OneStack's `libbun.so`) |
 | `EMU_BOOT_MODE` | `warm-userdata` | `warm-userdata` (fastest on Boat, 0 GB `ram.bin`) or `snapshot` (Quick Boot `ready` snapshot) |
 | `EMU_SHARED_AVD` | `1` | `1` = single shared `~1.0 GB` `-read-only` AVD with isolated `/tmp` CoW overlays; `0` = separate writable `emu1`/`emu2` |
 | `EMU_DEVICE` | `pixel_6` | AVD hardware profile |

@@ -9,7 +9,7 @@ import { findApp } from "./internal";
 const id = z.string().check(z.regex(/^[1-9]\d*$/));
 const githubJob = z.object({
   issuer: z.literal(GITHUB_ACTIONS_ISSUER),
-  event_name: z.literal("push"),
+  event_name: z.enum(["push", "workflow_dispatch"]),
   ref: z.literal("refs/heads/main"),
   repository: z.string(),
   repository_id: id,

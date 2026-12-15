@@ -262,6 +262,11 @@ async function sandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<Record<s
   return envVars;
 }
 
+function missingSandbox(error: unknown) {
+  const b = boatError(error);
+  return b !== null && ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) || b.status === 410);
+}
+
 async function ensureSandbox(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -276,24 +281,39 @@ async function ensureSandbox(
   const getResumeOptions = async () => ({ ...resumeBaseOptions, env: await getEnv() });
 
   let opened = false;
+  const recreate = async () => {
+    await boat.destroy(ctx, ref);
+    const created = await boat.create(ctx, { ...ref, options: await getCreateOptions() });
+    opened = true;
+    return created;
+  };
+
   if (!row?.sandboxId) {
     row = await boat.create(ctx, { ...ref, options: await getCreateOptions() });
     opened = true;
   } else if (check && ready.has(row.state)) {
-    row = await boat.refresh(ctx, ref);
+    try {
+      row = await boat.refresh(ctx, ref);
+    } catch (error) {
+      if (!missingSandbox(error)) throw error;
+      row = await recreate();
+    }
   }
   if (broken.has(row.state)) {
-    await boat.destroy(ctx, ref);
-    row = await boat.create(ctx, { ...ref, options: await getCreateOptions() });
-    opened = true;
+    row = await recreate();
   }
   for (const deadline = Date.now() + 180_000; !ready.has(row.state);) {
     if (await halted()) return false;
     if (broken.has(row.state))
       throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (row.state === "archived") {
-      row = await boat.resume(ctx, { ...ref, options: await getResumeOptions() });
-      opened = true;
+      try {
+        row = await boat.resume(ctx, { ...ref, options: await getResumeOptions() });
+        opened = true;
+      } catch (error) {
+        if (!missingSandbox(error)) throw error;
+        row = await recreate();
+      }
     } else if (Date.now() > deadline) {
       throw new Error(`Boat sandbox timed out (${row.state})`);
     } else {
