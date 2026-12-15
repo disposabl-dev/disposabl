@@ -137,7 +137,7 @@
       "method": "GET",
       "kind": "query",
       "destructive": false,
-      "description": "Inspect token usage, prompt cache hits, and compaction status for your chat.",
+      "description": "Inspect token usage, prompt cache hits, and gateway cost for your chat.",
       "inputSchema": {
         "type": "object",
         "properties": {},

@@ -51,7 +51,7 @@ function inferAttachmentKind(mediaType?: string, filename?: string): "image" | "
 function summarizeCommand(input: unknown): string {
   if (!input || typeof input !== "object") return "";
   const rec = input as Record<string, unknown>;
-  const cmd = rec.command ?? rec.cmd ?? rec.script ?? rec.path ?? "";
+  const cmd = rec.command ?? rec.cmd ?? rec.script ?? rec.path ?? rec.query ?? rec.task ?? rec.name ?? "";
   return typeof cmd === "string" ? cmd.trim().slice(0, 120) : "";
 }
 

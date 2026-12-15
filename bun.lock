@@ -40,6 +40,7 @@
         "ai": "7.1.5",
         "convex": "^1.51.2",
         "jose": "5.10.0",
+        "libfx": "^0.0.20",
         "libsodium-wrappers": "^0.8.4",
         "node-forge": "^1.4.5",
         "octokit": "^5.0.7",
@@ -243,6 +244,14 @@
     "@keyv/serialize": ["@keyv/serialize@1.1.1", "", {}, "sha512-dXn3FZhPv0US+7dtJsIi2R+c7qWYiReoEh5zUntWCf4oSpMNib8FDhSoed6m3QyZdx5hK7iLFkYk3rNxwt8vTA=="],
 
     "@levischuck/tiny-cbor": ["@levischuck/tiny-cbor@0.2.13", "", {}, "sha512-cGi6gJbe8/gC11KLNeBSUlq6jyuPTO4xQWka+8xn3m3JROdW062nu/x156z/7N4TnhMMBKSNOOpNw7++prLr5Q=="],
+
+    "@libfx/libfx-darwin-arm64": ["@libfx/libfx-darwin-arm64@0.0.20", "", { "os": "darwin", "cpu": "arm64" }, "sha512-Y6Q4S633lT/4kw/3PdTVbls2s2X7ctw4432jxzVurUpzbmH2enxr9xC5UJXEkthanLMAJfdapK7WZDG+TIcDnQ=="],
+
+    "@libfx/libfx-darwin-x64": ["@libfx/libfx-darwin-x64@0.0.20", "", { "os": "darwin", "cpu": "x64" }, "sha512-aMfyQtlCgdZs9uf4ADu7BxvC04BvHSvAVYKomTdlW+TBKQ4vWjSxuynN1SSJ5zK0kRYt4qiEE+UR6rxuJZvnIQ=="],
+
+    "@libfx/libfx-linux-arm64-gnu": ["@libfx/libfx-linux-arm64-gnu@0.0.20", "", { "os": "linux", "cpu": "arm64", "libc": "glibc" }, "sha512-qMAqXlSpEhsyWh59PebbH90K5ZNGLp48uTK1Zjb3t968s0ZeCtasLiaz8ipRJ/StOW/aKbSvWP8jazq09ykaew=="],
+
+    "@libfx/libfx-linux-x64-gnu": ["@libfx/libfx-linux-x64-gnu@0.0.20", "", { "os": "linux", "cpu": "x64", "libc": "glibc" }, "sha512-fAYRv5tf2iW/Lkp1PlRc4Q9bIGdvFNI5DlyDAOIaCMCbB0N7I3FBITiq6vFFBWnX7xiTv+5zE+HmdeWVjzLpCw=="],
 
     "@modelcontextprotocol/core": ["@modelcontextprotocol/core@2.4.0", "", { "dependencies": { "zod": "^4.2.0" } }, "sha512-z8QBKqdfXLPzkLQuG4xp8hrVEMm1PZ1IgxMN2sMbJiFiAKOWXnAzogXn2W4aqIBlP1ea6U5yiqVquvUNM1Cj6Q=="],
 
@@ -685,6 +694,8 @@
     "keyv": ["keyv@5.6.0", "", { "dependencies": { "@keyv/serialize": "^1.1.1" } }, "sha512-CYDD3SOtsHtyXeEORYRx2qBtpDJFjRTGXUtmNEMGyzYOKj1TE3tycdlho7kA1Ufx9OYWZzg52QFBGALTirzDSw=="],
 
     "levn": ["levn@0.4.1", "", { "dependencies": { "prelude-ls": "^1.2.1", "type-check": "~0.4.0" } }, "sha512-+bT2uH4E5LGE7h/n3evcS/sQlJXCpIp6ym8OWJ5eV6+67Dsql/LaaT7qJBAt2rzfoa/5QBGBhxDix1dMt2kQKQ=="],
+
+    "libfx": ["libfx@0.0.20", "", { "optionalDependencies": { "@libfx/libfx-darwin-arm64": "0.0.20", "@libfx/libfx-darwin-x64": "0.0.20", "@libfx/libfx-linux-arm64-gnu": "0.0.20", "@libfx/libfx-linux-x64-gnu": "0.0.20" } }, "sha512-Rf7+IfMQBGULjZgUakK7bUGZcj20QCWadZgIH8V9iS6d8Rl4LomtaaFKOMHDPx5LkG90SVa0DBHeuDYhsWGo1Q=="],
 
     "libsodium": ["libsodium@0.8.4", "", {}, "sha512-lMcYaRi0zcs7tarATsQUYC7rstliIXZuoq0c6zXSgNtSNtdvBgkSegjWhpMJAXzKX3SUSwIp7+zEsob+j3LuRw=="],
 
