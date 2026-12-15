@@ -63,7 +63,7 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   const convexProject = await createConvexProject(slug, feedbackKey).catch(() => {
     throw new ConvexError(`${created}. Check Convex for project ${slug} before retrying.`);
   });
-  const { projectId: convexProjectId, deployKey, previewDeployKey } = convexProject;
+  const { projectId: convexProjectId, convexSiteUrl, deployKey, previewDeployKey } = convexProject;
 
   try {
     const publicKey = await getRepoPublicKey(slug);
@@ -91,6 +91,7 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
       githubRepoName: slug,
       githubRepositoryId,
       convexProjectId,
+      convexSiteUrl,
       feedbackKeyHash,
       platforms: [...new Set(["web" as const, ...platforms])],
       features: features && [...new Set(features)],

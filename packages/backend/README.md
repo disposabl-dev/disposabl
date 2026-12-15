@@ -268,6 +268,20 @@ or `client.query(api.apps.index.get, { appId })`. Each result contains
 the `preview` or `app` and one latest deployment per platform. App results
 contain production deployments only.
 
+### `.disposabl.xyz` app and preview domains
+
+Each provisioned app stores its production `convexSiteUrl` (`https://<deployment>.convex.site`)
+and exposes a branded `https://<slug>.disposabl.xyz` origin on `apps` queries and
+production `web`/`api`/`mcp` deployments. Each preview records a deterministic
+`hostname` (`<appSlug>--<previewSlug>.disposabl.xyz`, truncated with a hash when
+the combined label exceeds 63 DNS characters) and brands `.convex.site` preview
+deployment URLs to that origin.
+
+The public `gateway/index:resolve` query accepts `{ hostname }` and returns
+`{ origin: "https://<deployment>.convex.site" }` for matching apps and previews
+(or `null` for unknown or non-`.convex.site` targets) so the `*.disposabl.xyz`
+gateway can route traffic without exposing raw deployment URLs.
+
 Mobile OTA jobs publish signed bundles for installed apps. When the latest
 iOS or Android record is an OTA without a download, its returned `url` and
 `artifacts` come from the latest successful native build for the same app,

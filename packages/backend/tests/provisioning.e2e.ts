@@ -11,6 +11,7 @@ import * as appInternal from "../convex/apps/internal";
 import * as connections from "../convex/connections/internal";
 import * as flows from "../convex/connections/flows";
 import * as deployments from "../convex/deployments/internal";
+import * as gateway from "../convex/gateway/index";
 import * as secretsNode from "../convex/lib/secretsNode";
 import * as previews from "../convex/previews/index";
 import * as previewInternal from "../convex/previews/internal";
@@ -24,6 +25,7 @@ const { api, createTest } = defineTestApp({ schema }).defineModules({
   "connections/internal": connections,
   "connections/flows": flows,
   "deployments/internal": deployments,
+  "gateway/index": gateway,
   "lib/secretsNode": secretsNode,
   "previews/index": previews,
   "previews/internal": previewInternal,
@@ -129,7 +131,7 @@ for (const org of [false, true]) {
   test(
     "private repository and production project for " + (org ? "organization" : "personal account"),
     async ({ services }) => {
-      const { owner, create, connect, git } = await account();
+      const { t, owner, create, connect, git } = await account();
       await connect(org);
       const appId = await create();
       const result = await owner.query(api.apps.index.get, { appId });
@@ -138,8 +140,13 @@ for (const org of [false, true]) {
         githubRepoName: "offline-demo",
         githubInstallationId: org ? "101" : "102",
         convexProjectId: 1000,
+        convexSiteUrl: "https://qa-1000.convex.site",
+        url: "https://offline-demo.disposabl.xyz",
         platforms: ["web", "android"],
       });
+      expect(
+        await t.query(api.gateway.index.resolve, { hostname: "offline-demo.disposabl.xyz" }),
+      ).toEqual({ origin: "https://qa-1000.convex.site" });
       const { data: repo } = await git.repos.get({
         owner: org ? "qa-studio" : "qa-owner",
         repo: "offline-demo",
@@ -210,7 +217,11 @@ function pipeline(t: ReturnType<typeof createTest>, repositoryId: number, instal
     });
     expect(response.status).toBe(204);
   }
-  return async (sha: string, pr?: { branch: string; number: number }) => {
+  return async (
+    sha: string,
+    pr?: { branch: string; number: number },
+    siteOverride?: string,
+  ) => {
     const head = { head_sha: sha, head_branch: pr?.branch ?? "main" };
     const run = {
       ...head,
@@ -233,7 +244,7 @@ function pipeline(t: ReturnType<typeof createTest>, repositoryId: number, instal
         started_at: tick(),
       };
       await send("workflow_job", { action: "in_progress", workflow_job: { ...job, status: "in_progress" } });
-      const site = pr ? "https://preview.invalid" : "https://production.invalid";
+      const site = siteOverride ?? (pr ? "https://preview.invalid" : "https://production.invalid");
       await send("workflow_job", {
         action: "completed",
         workflow_job: {
@@ -444,4 +455,37 @@ test("delete app blocks when connected GitHub account does not match the app own
   await connect(false);
   await assert.rejects(owner.action(api.apps.index.delete, { appId }), /Connect GitHub account qa-studio/);
   expect(await owner.query(api.apps.index.get, { appId })).not.toBeNull();
+});
+
+test("provisioned apps and previews brand .convex.site URLs to .disposabl.xyz and clear gateway routes on deletion", async () => {
+  const { t, owner, create, connect } = await account();
+  await connect(true);
+  const appId = await create();
+  const { app } = (await owner.query(api.apps.index.get, { appId }))!;
+  const publish = pipeline(t, app.githubRepositoryId);
+
+  await publish("a".repeat(40), { branch: "feat/xyz-domain", number: 9 }, "https://qa-1000-pr-9.convex.site");
+  const preview = (await t.run(({ db }) => db.query("previews").unique()))!;
+  expect(preview.hostname).toBe("offline-demo--feat-xyz-domain-9.disposabl.xyz");
+  const previewView = await owner.query(api.previews.index.get, { previewId: preview._id });
+  expect(previewView?.deployments[0].url).toBe("https://offline-demo--feat-xyz-domain-9.disposabl.xyz");
+  expect(
+    await t.query(api.gateway.index.resolve, { hostname: "offline-demo--feat-xyz-domain-9.disposabl.xyz" }),
+  ).toEqual({ origin: "https://qa-1000-pr-9.convex.site" });
+
+  await publish("b".repeat(40), undefined, "https://qa-1000.convex.site");
+  const prodView = await owner.query(api.apps.index.get, { appId });
+  expect(prodView?.app.url).toBe("https://offline-demo.disposabl.xyz");
+  expect(prodView?.deployments.find((d) => d.platform === "web")?.url).toBe(
+    "https://offline-demo.disposabl.xyz",
+  );
+  expect(
+    await t.query(api.gateway.index.resolve, { hostname: "offline-demo.disposabl.xyz" }),
+  ).toEqual({ origin: "https://qa-1000.convex.site" });
+
+  await owner.action(api.apps.index.delete, { appId });
+  expect(await t.query(api.gateway.index.resolve, { hostname: "offline-demo.disposabl.xyz" })).toBeNull();
+  expect(
+    await t.query(api.gateway.index.resolve, { hostname: "offline-demo--feat-xyz-domain-9.disposabl.xyz" }),
+  ).toBeNull();
 });

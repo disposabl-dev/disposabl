@@ -1,10 +1,11 @@
 import { internalAction, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v, type ObjectType } from "convex/values";
 import { components } from "../_generated/api";
-import type { Id } from "../_generated/dataModel";
+import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, internalQuery as rawInternalQuery, type QueryCtx } from "../_generated/server";
 import { getConnections, connectionKey } from "../connections/internal";
-import { latestDeployments } from "../deployments/internal";
+import { latestDeployments, latestSuccessfulWebUrl } from "../deployments/internal";
+import { appOrigin, brandDeployment, convexSiteOrigin, MAX_DNS_LABEL } from "../lib/domains";
 import { ensure } from "../lib/errors";
 import schema, { github } from "../schema";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
@@ -14,15 +15,33 @@ export async function getOwnedApp(ctx: QueryCtx, userId: Id<"users">, appId: Id<
   return app?.userId === userId ? app : null;
 }
 
+export const presentedApp = schema.doc("apps").extend({
+  url: v.optional(v.string()),
+});
+
+export function presentApp(app: Doc<"apps">, fallbackConvexSiteUrl?: string): Doc<"apps"> & { url?: string } {
+  const hasOrigin = Boolean(convexSiteOrigin(app.convexSiteUrl ?? fallbackConvexSiteUrl));
+  return hasOrigin ? { ...app, url: appOrigin(app.slug) } : app;
+}
+
+export function presentAppDeployments(app: Doc<"apps">, deployments: Doc<"deployments">[]) {
+  const webUrl = deployments.find((d) => d.platform === "web" && d.status === "success")?.url;
+  const presented = presentApp(app, webUrl);
+  return {
+    app: presented,
+    deployments: deployments.map((d) => brandDeployment(d, presented.url)),
+  };
+}
+
 export const getAppResult = v.union(
-  v.object({ app: schema.doc("apps"), deployments: v.array(schema.doc("deployments")) }),
+  v.object({ app: presentedApp, deployments: v.array(schema.doc("deployments")) }),
   v.null(),
 );
 
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await getOwnedApp(ctx, userId, appId);
   if (!app) return null;
-  return { app, deployments: await latestDeployments(ctx, appId) };
+  return presentAppDeployments(app, await latestDeployments(ctx, appId));
 }
 
 export const get = internalQuery({
@@ -37,12 +56,18 @@ export const list = internalQuery({
   platforms: true,
   description: "See your list of apps.",
   args: { userId: v.id("users") },
-  returns: v.array(schema.doc("apps")),
-  handler: (ctx, { userId }) =>
-    ctx.db
+  returns: v.array(presentedApp),
+  handler: async (ctx, { userId }) => {
+    const rows = await ctx.db
       .query("apps")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .collect(),
+      .collect();
+    return Promise.all(
+      rows.map(async (row) =>
+        presentApp(row, row.convexSiteUrl ? undefined : await latestSuccessfulWebUrl(ctx, row._id)),
+      ),
+    );
+  },
 });
 
 const target = { userId: v.id("users"), name: v.string(), github, teamId: v.number(), from: v.number() };
@@ -57,7 +82,8 @@ async function availableSlug(ctx: QueryCtx, input: ObjectType<typeof target>) {
   const base = words?.join("-") ?? "app";
   for (let n = from; n <= 99; n++) {
     const suffix = n === 1 ? "" : `-${n}`;
-    const slug = base.slice(0, 64 - suffix.length).replace(/-$/, "") + suffix;
+    const prefix = base.slice(0, MAX_DNS_LABEL - suffix.length).replace(/-+$/, "") || "app";
+    const slug = prefix + suffix;
     const taken = await ctx.db
       .query("apps")
       .withIndex("by_slug", (q) => q.eq("slug", slug))
@@ -78,7 +104,15 @@ export const create = internalMutation({
     target: v.object(target),
     ...schema
       .doc("apps")
-      .pick("githubRepoName", "githubRepositoryId", "convexProjectId", "feedbackKeyHash", "platforms", "features").fields,
+      .pick(
+        "githubRepoName",
+        "githubRepositoryId",
+        "convexProjectId",
+        "convexSiteUrl",
+        "feedbackKeyHash",
+        "platforms",
+        "features",
+      ).fields,
   },
   returns: v.id("apps"),
   handler: async (ctx, { target, ...app }) => {

@@ -130,6 +130,7 @@ export default defineSchema({
     githubRepoName: v.string(),
     githubRepositoryId: v.number(),
     convexProjectId: v.number(),
+    convexSiteUrl: v.optional(v.string()),
     feedbackKeyHash: v.optional(v.string()),
   })
     .index("by_userId", ["userId"])
@@ -141,9 +142,12 @@ export default defineSchema({
     appId: v.id("apps"),
     branchId: v.optional(v.string()),
     previewSlug: v.string(),
+    hostname: v.optional(v.string()),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
     proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
-  }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]),
+  })
+    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
+    .index("by_hostname", ["hostname"]),
 
   deployments: defineTable({
     appId: v.id("apps"),

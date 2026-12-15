@@ -3,6 +3,7 @@ import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import { internalMutation, type QueryCtx } from "../_generated/server";
 import { getConnections } from "../connections/internal";
+import { convexSiteOrigin } from "../lib/domains";
 import { findPreview, previewStatus } from "../previews/internal";
 import schema from "../schema";
 
@@ -135,6 +136,10 @@ export const report = internalMutation({
           artifacts,
           url: job.status === "success" ? (artifacts?.[0]?.url ?? job.url) : undefined,
         });
+        if (!previewId && platform === "web" && job.status === "success" && !app.convexSiteUrl) {
+          const origin = convexSiteOrigin(job.url);
+          if (origin) await ctx.db.patch("apps", app._id, { convexSiteUrl: origin });
+        }
       }
     }
 
@@ -203,6 +208,27 @@ async function latestTarget(
     return second;
   }
   return first ?? null;
+}
+
+export async function latestSuccessfulWebUrl(
+  ctx: QueryCtx,
+  appId: Id<"apps">,
+  previewId?: Id<"previews">,
+) {
+  const row = await ctx.db
+    .query("deployments")
+    .withIndex("by_target_and_type_and_status", (q) =>
+      q
+        .eq("appId", appId)
+        .eq("environment", previewId ? "preview" : "production")
+        .eq("previewId", previewId)
+        .eq("platform", "web")
+        .eq("type", "native")
+        .eq("status", "success"),
+    )
+    .order("desc")
+    .first();
+  return row?.url;
 }
 
 export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previewId?: Id<"previews">) {
