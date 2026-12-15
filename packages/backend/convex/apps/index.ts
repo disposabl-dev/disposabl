@@ -8,76 +8,30 @@ import schema from "../schema";
 import { createApp, createFields, deleteApp, deleteFields, deleteResult } from "./actions";
 import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedApp } from "./internal";
 
-const appSummary = v.object({
-  app: presentedApp,
-  deployments: v.array(schema.doc("deployments")),
-  activePreviewCount: v.number(),
-  lastActivityAt: v.number(),
-});
-
-async function presentAppSummary(ctx: QueryCtx, app: Doc<"apps">) {
-  const [deployments, previews] = await Promise.all([
-    latestDeployments(ctx, app._id),
-    ctx.db
-      .query("previews")
-      .withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id))
-      .collect(),
-  ]);
-  const activePreviewCount = previews.filter((p) => p.status !== "archived").length;
-  const lastActivityAt = Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt));
-  return { ...presentAppDeployments(app, deployments), activePreviewCount, lastActivityAt };
+const appSummary = v.object({ app: presentedApp, deployments: v.array(schema.doc("deployments")), activePreviewCount: v.number(), lastActivityAt: v.number() });
+async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
+  const [deployments, previews] = await Promise.all([latestDeployments(ctx, app._id), ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect()]);
+  return { ...presentAppDeployments(app, deployments), activePreviewCount: previews.filter((p) => p.status !== "archived").length, lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)) };
 }
 
-export const create = action({
-  args: createFields,
-  returns: v.id("apps"),
-  handler: async (ctx, args) => createApp(ctx, { ...args, userId: await requireUserId(ctx) }),
-});
-
-const remove = action({
-  args: deleteFields,
-  returns: deleteResult,
-  handler: async (ctx, args) => deleteApp(ctx, { ...args, userId: await requireUserId(ctx) }),
-});
-
+export const create = action({ args: createFields, returns: v.id("apps"), handler: async (ctx, args) => createApp(ctx, { ...args, userId: await requireUserId(ctx) }) });
+const remove = action({ args: deleteFields, returns: deleteResult, handler: async (ctx, args) => deleteApp(ctx, { ...args, userId: await requireUserId(ctx) }) });
 export { remove as delete };
-
-export const get = query({
-  args: { appId: v.id("apps") },
-  returns: getAppResult,
-  handler: async (ctx, { appId }) => {
-    const userId = await getAuthUserId(ctx);
-    return userId ? getAppWithDeployments(ctx, userId, appId) : null;
-  },
-});
-
+export const get = query({ args: { appId: v.id("apps") }, returns: getAppResult, handler: async (ctx, { appId }) => { const userId = await getAuthUserId(ctx); return userId ? getAppWithDeployments(ctx, userId, appId) : null; } });
 export const list = query({
-  args: {},
-  returns: v.array(appSummary),
+  args: {}, returns: v.array(appSummary),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
-    const apps = await ctx.db
-      .query("apps")
-      .withIndex("by_userId", (q) => q.eq("userId", userId))
-      .collect();
-    const enriched = await Promise.all(apps.map((app) => presentAppSummary(ctx, app)));
-    enriched.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
-    return enriched;
+    const apps = await ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect();
+    return (await Promise.all(apps.map((app) => presentSummary(ctx, app)))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   },
 });
-
 export const getBySlug = query({
-  args: { slug: v.string() },
-  returns: v.union(appSummary, v.null()),
+  args: { slug: v.string() }, returns: v.union(appSummary, v.null()),
   handler: async (ctx, { slug }) => {
     const userId = await getAuthUserId(ctx);
-    if (!userId) return null;
-    const app = await ctx.db
-      .query("apps")
-      .withIndex("by_slug", (q) => q.eq("slug", slug))
-      .first();
-    if (!app || app.userId !== userId) return null;
-    return presentAppSummary(ctx, app);
+    const app = userId ? await ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first() : null;
+    return app?.userId === userId ? presentSummary(ctx, app) : null;
   },
 });
