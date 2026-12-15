@@ -357,9 +357,22 @@ test("an atomic OTA release updates only its listed targets and leaves native hi
     await job(id, "native-" + platform, "completed");
   }
   const native = await history();
-  const ota = { created_at: "2026-12-10T12:07:00Z", started_at: "2026-12-10T12:08:00Z" };
+  const otaRun = {
+    ...main,
+    id: 790,
+    head_sha: "b".repeat(40),
+    created_at: "2026-12-10T12:07:00Z",
+    updated_at: "2026-12-10T12:10:00Z",
+  };
+  await run(otaRun);
+  const ota = {
+    run_id: otaRun.id,
+    head_sha: otaRun.head_sha,
+    created_at: "2026-12-10T12:07:10Z",
+    started_at: "2026-12-10T12:08:00Z",
+  };
   await job(4, "ota (ios android)", "in_progress", ota);
-  await run(main, "completed");
+  await run(otaRun, "completed");
   expect((await history()).filter((d) => d.status === "building")).toHaveLength(2);
   await job(4, "ota (ios android)", "completed", { ...ota, completed_at: "2026-12-10T12:09:00Z" });
   const rows = await history();
@@ -374,8 +387,10 @@ test("an atomic OTA release updates only its listed targets and leaves native hi
     expect(row.url).toBeDefined();
     expect(row.url).toBe(native.find((build) => build.platform === row.platform).url);
   }
-  await run({ ...main, run_attempt: 2 }, "in_progress");
+  await run({ ...otaRun, run_attempt: 2 }, "in_progress");
   await job(5, "ota (ios)", "completed", {
+    run_id: otaRun.id,
+    head_sha: otaRun.head_sha,
     created_at: "2026-12-10T12:11:00Z",
     completed_at: "2026-12-10T12:12:00Z",
   });
@@ -730,4 +745,68 @@ test("workflow_dispatch on main tracks production deployments and authorizes nat
   const build = (await history()).find((d) => d.platform === "android");
   expect(build).toMatchObject({ type: "native", status: "success", commitSha: dispatchRun.head_sha });
   expect(build.artifacts[0].name).toBe("search.apk");
+});
+
+test("a post-native OTA manifest job on the same run does not override the native deployment", async () => {
+  const { t, run, job, history } = await setup();
+  const nativeRun = {
+    ...main,
+    id: 802,
+    head_sha: "d".repeat(40),
+    created_at: "2026-12-10T15:00:00Z",
+    updated_at: "2026-12-10T15:06:00Z",
+  };
+  await run(nativeRun);
+  const runner = t.withIdentity({
+    ...claims,
+    sha: nativeRun.head_sha,
+    run_id: String(nativeRun.id),
+  });
+  for (const [id, platform] of [
+    [30, "android"],
+    [31, "ios"],
+  ]) {
+    await job(id, "native-" + platform, "in_progress", {
+      run_id: nativeRun.id,
+      head_sha: nativeRun.head_sha,
+      created_at: "2026-12-10T15:00:30Z",
+      started_at: "2026-12-10T15:00:40Z",
+    });
+    await runner.mutation(prepare, { platform, includeBundle: false });
+    await job(id, "native-" + platform, "completed", {
+      run_id: nativeRun.id,
+      head_sha: nativeRun.head_sha,
+      created_at: "2026-12-10T15:00:30Z",
+      started_at: "2026-12-10T15:00:40Z",
+      completed_at: "2026-12-10T15:03:00Z",
+    });
+  }
+
+  // Post-native OTA job runs after native succeeds, both while in progress and after completion.
+  await job(32, "ota (android ios)", "in_progress", {
+    run_id: nativeRun.id,
+    head_sha: nativeRun.head_sha,
+    created_at: "2026-12-10T15:03:10Z",
+    started_at: "2026-12-10T15:03:15Z",
+  });
+  for (const platform of ["android", "ios"]) {
+    const row = (await history()).find((d) => d.platform === platform);
+    expect(row).toMatchObject({ type: "native", status: "success", commitSha: nativeRun.head_sha });
+  }
+
+  await job(32, "ota (android ios)", "completed", {
+    run_id: nativeRun.id,
+    head_sha: nativeRun.head_sha,
+    created_at: "2026-12-10T15:03:10Z",
+    started_at: "2026-12-10T15:03:15Z",
+    completed_at: "2026-12-10T15:04:00Z",
+  });
+  await run(nativeRun, "completed");
+
+  const latest = await history();
+  for (const platform of ["android", "ios"]) {
+    const row = latest.find((d) => d.platform === platform);
+    expect(row).toMatchObject({ type: "native", status: "success", commitSha: nativeRun.head_sha });
+    expect(row.artifacts?.length).toBeGreaterThan(0);
+  }
 });

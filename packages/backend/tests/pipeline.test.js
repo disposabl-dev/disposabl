@@ -249,7 +249,7 @@ test("workflow job names, OTA-first DAG, fallback and release gates match signed
   expect(web.name).toContain("web (PR {0})");
   expect(web.steps.some((s) => s.name?.startsWith("Published web at "))).toBe(true);
   const webCheckout = web.steps.find((s) => s.uses?.startsWith("actions/checkout@"));
-  expect(webCheckout.with["fetch-depth"]).toBe("${{ github.ref == 'refs/heads/main' && 0 || 1 }}");
+  expect(webCheckout.with["fetch-depth"]).toBe("${{ github.ref == 'refs/heads/main' && '0' || '1' }}");
 
   // Fast OTA-first job runs immediately after web for OTA-eligible mobile platforms.
   expect(ota.name).toContain("format('ota ({0})', needs.web.outputs.ota_first)");

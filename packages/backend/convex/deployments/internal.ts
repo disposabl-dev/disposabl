@@ -190,6 +190,18 @@ async function latestTarget(
   ) {
     return second;
   }
+  // When a run actually built a native binary, never let a post-native OTA manifest
+  // publish override the succeeded native deployment for the same run and commit.
+  if (
+    first?.type === "ota" &&
+    second?.type === "native" &&
+    second.runId !== undefined &&
+    second.runId === first.runId &&
+    second.commitSha === first.commitSha &&
+    second.status === "success"
+  ) {
+    return second;
+  }
   return first ?? null;
 }
 

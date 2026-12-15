@@ -307,7 +307,7 @@ test("branch, PR, follow-up commit, merge and direct push isolate the preview fr
   await publish(merge.sha);
   expect((await production()).deployments).toMatchObject([
     { platform: "web", commitSha: merge.sha, status: "success", url: "https://production.invalid" },
-    { platform: "android", commitSha: merge.sha, status: "success", type: "ota" },
+    { platform: "android", commitSha: merge.sha, status: "success", type: "native" },
   ]);
   const direct = await commit("direct.txt", "main", "third version");
   await publish(direct);
@@ -332,7 +332,7 @@ test("switching the GitHub connection keeps the original repository bound to its
   await pipeline(t, app.githubRepositoryId)("b".repeat(40));
   expect((await owner.query(api.apps.index.get, { appId }))?.deployments).toMatchObject([
     { platform: "web", status: "success" },
-    { platform: "android", type: "ota", status: "success" },
+    { platform: "android", type: "native", status: "success" },
   ]);
 });
 
