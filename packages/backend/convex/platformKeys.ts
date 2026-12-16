@@ -6,32 +6,21 @@ import { components } from "./_generated/api";
 import { env, internalAction, internalMutation } from "./_generated/server";
 
 const SANDBOX_KEY_NAME = "Boat sandbox (managed)";
-
-const platforms = createPlatforms(components.mcp, modules, {
-  name: project.name,
-  version: "0.1.0",
-  consentUrl: new URL("/connect", env.CONVEX_SITE_URL).href,
-});
+const platforms = createPlatforms(components.mcp, modules, { name: project.name, version: "0.1.0", consentUrl: new URL("/connect", env.CONVEX_SITE_URL).href });
 
 export const { registerRoutes } = platforms;
 export const { createApiKey, listConnections, revokeConnection, getAuthRequest, authorize } = platforms.api;
 
 export const issueSandboxApiKey = internalAction({
-  args: { userId: v.id("users") },
-  returns: v.object({ id: v.string(), apiKey: v.string(), origin: v.string() }),
+  args: { userId: v.id("users") }, returns: v.object({ id: v.string(), apiKey: v.string(), origin: v.string() }),
   handler: async (ctx, { userId }) => {
     await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME });
-    const { id, apiKey, origin } = await platforms.createUserApiKey(ctx, {
-      userId,
-      name: SANDBOX_KEY_NAME,
-    });
+    const { id, apiKey, origin } = await platforms.createUserApiKey(ctx, { userId, name: SANDBOX_KEY_NAME });
     return { id, apiKey, origin };
   },
 });
 
 export const revokeSandboxApiKeys = internalMutation({
-  args: { userId: v.id("users") },
-  returns: v.number(),
-  handler: async (ctx, { userId }) =>
-    platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME }),
+  args: { userId: v.id("users") }, returns: v.number(),
+  handler: (ctx, { userId }) => platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME }),
 });

@@ -56,6 +56,7 @@ type Env = {
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;
   readonly R2_SECRET_ACCESS_KEY: string | undefined;
+  readonly REVYL_API_KEY: string | undefined;
 };
 
 /**

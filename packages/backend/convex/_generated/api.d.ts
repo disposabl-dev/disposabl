@@ -8,22 +8,21 @@
  * @module
  */
 
+import type * as agent_config from "../agent/config.js";
 import type * as agent_fxRunner from "../agent/fxRunner.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
-import type * as agent_models from "../agent/models.js";
 import type * as agent_persistence from "../agent/persistence.js";
-import type * as agent_skills from "../agent/skills.js";
+import type * as agent_revylMcp from "../agent/revylMcp.js";
+import type * as agent_sandbox from "../agent/sandbox.js";
 import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
 import type * as auth from "../auth.js";
-import type * as connections_callback from "../connections/callback.js";
 import type * as connections_flows from "../connections/flows.js";
 import type * as connections_index from "../connections/index.js";
 import type * as connections_internal from "../connections/internal.js";
-import type * as connections_required from "../connections/required.js";
 import type * as constants from "../constants.js";
 import type * as deployments_feedback from "../deployments/feedback.js";
 import type * as deployments_github from "../deployments/github.js";
@@ -34,15 +33,13 @@ import type * as files from "../files.js";
 import type * as gateway_index from "../gateway/index.js";
 import type * as http from "../http.js";
 import type * as lib_convex from "../lib/convex.js";
-import type * as lib_crypto from "../lib/crypto.js";
-import type * as lib_domains from "../lib/domains.js";
-import type * as lib_errors from "../lib/errors.js";
+import type * as lib_core from "../lib/core.js";
 import type * as lib_github from "../lib/github.js";
-import type * as lib_oauth from "../lib/oauth.js";
 import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as previews_index from "../previews/index.js";
 import type * as previews_internal from "../previews/internal.js";
+import type * as telemetry from "../telemetry.js";
 import type * as users from "../users.js";
 
 import type {
@@ -52,22 +49,21 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
+  "agent/config": typeof agent_config;
   "agent/fxRunner": typeof agent_fxRunner;
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
-  "agent/models": typeof agent_models;
   "agent/persistence": typeof agent_persistence;
-  "agent/skills": typeof agent_skills;
+  "agent/revylMcp": typeof agent_revylMcp;
+  "agent/sandbox": typeof agent_sandbox;
   "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
   auth: typeof auth;
-  "connections/callback": typeof connections_callback;
   "connections/flows": typeof connections_flows;
   "connections/index": typeof connections_index;
   "connections/internal": typeof connections_internal;
-  "connections/required": typeof connections_required;
   constants: typeof constants;
   "deployments/feedback": typeof deployments_feedback;
   "deployments/github": typeof deployments_github;
@@ -78,15 +74,13 @@ declare const fullApi: ApiFromModules<{
   "gateway/index": typeof gateway_index;
   http: typeof http;
   "lib/convex": typeof lib_convex;
-  "lib/crypto": typeof lib_crypto;
-  "lib/domains": typeof lib_domains;
-  "lib/errors": typeof lib_errors;
+  "lib/core": typeof lib_core;
   "lib/github": typeof lib_github;
-  "lib/oauth": typeof lib_oauth;
   "lib/secretsNode": typeof lib_secretsNode;
   platformKeys: typeof platformKeys;
   "previews/index": typeof previews_index;
   "previews/internal": typeof previews_internal;
+  telemetry: typeof telemetry;
   users: typeof users;
 }>;
 

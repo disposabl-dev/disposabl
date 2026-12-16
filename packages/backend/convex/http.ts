@@ -1,9 +1,9 @@
 import { createHttpRouter } from "@disposabl/kit/server/lib/http";
 import { components } from "./_generated/api";
-import { callback } from "./connections/callback";
+import { callback } from "./connections/flows";
 import { relayFeedback } from "./deployments/feedback";
 import { workflowEvent } from "./deployments/github";
-import { callbackPath } from "./lib/oauth";
+import { callbackPath } from "./lib/core";
 import { registerRoutes } from "./platformKeys";
 
 export default createHttpRouter(components.staticHosting, (http) => {
