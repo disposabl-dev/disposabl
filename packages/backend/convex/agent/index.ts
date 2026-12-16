@@ -16,7 +16,7 @@ const messageDto = v.object({
 const inferKind = (mime = "", name = ""): "image" | "video" | "file" =>
   mime.toLowerCase().startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(name) ? "image"
     : mime.toLowerCase().startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(name) ? "video" : "file";
-const summarizeCmd = (input: unknown) => { const r = input && typeof input === "object" ? (input as Record<string, unknown>) : null; const c = r ? r.command ?? r.cmd ?? r.script ?? r.path ?? r.query ?? r.task ?? r.name ?? "" : ""; return typeof c === "string" ? c.trim().slice(0, 120) : ""; };
+const summarizeCmd = (input: unknown) => { const r = input && typeof input === "object" ? (input as Record<string, unknown>) : null; const c = r ? r.command ?? r.cmd ?? r.script ?? r.path ?? r.query ?? r.task ?? r.brief ?? r.summary ?? r.name ?? "" : ""; return typeof c === "string" ? c.trim().slice(0, 120) : ""; };
 
 export const getStatus = query({
   args: {}, returns: v.object({ threadId: v.union(v.string(), v.null()), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()) }),

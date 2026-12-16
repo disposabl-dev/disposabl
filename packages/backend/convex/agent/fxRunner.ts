@@ -5,21 +5,23 @@ import { boatError } from "@boatdev/convex";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
+import type { McpAdapter } from "libfx/mcp";
 import { createSkillsAdapter } from "libfx/skills";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import { ensure } from "../lib/core";
-import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, type SubagentRole } from "./config";
+import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, ROLE_PROMPTS, type SubagentRole } from "./config";
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
+import { createRevylMcpAdapter } from "./revylMcp";
 import { boat, buildSandboxTools, detectImageMediaType, ensureSandbox, READY_STATES, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef } from "./sandbox";
 
 const { agent: agentComp, boat: boatComp, files } = components;
-const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 7 * 60_000, HALT_POLL_MS = 1_500;
+const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
 
-export type TurnOutcome = { kind: "done" } | { kind: "failed" } | { kind: "continue"; promptMessageId: string; order: number; resume: boolean; nextStepIndex: number };
-export const turnOutcome = v.union(v.object({ kind: v.literal("done") }), v.object({ kind: v.literal("failed") }), v.object({ kind: v.literal("continue"), promptMessageId: v.string(), order: v.number(), resume: v.boolean(), nextStepIndex: v.number() }));
+export type TurnOutcome = { kind: "done" } | { kind: "failed" } | { kind: "continue"; promptMessageId: string; order: number; resume: boolean; nextStepIndex: number; nudge?: boolean };
+export const turnOutcome = v.union(v.object({ kind: v.literal("done") }), v.object({ kind: v.literal("failed") }), v.object({ kind: v.literal("continue"), promptMessageId: v.string(), order: v.number(), resume: v.boolean(), nextStepIndex: v.number(), nudge: v.optional(v.boolean()) }));
 
 type Usage = { inputTokens: number; cachedInputTokens: number; outputTokens: number; costUsd: number; hasTokens: boolean; hasCost: boolean };
 const addUsage = (t: Usage, u?: FxUsage & { cost?: number }) => {
@@ -44,61 +46,84 @@ const makeEngine = (p: { gatewayBaseUrl: string; model: FxModelOptions; sessionI
   return p.persistence ? createFxEngine({ ...base, persistence: p.persistence }) : createFxEngine(base);
 };
 
-const buildSubagentTool = (p: { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter> }): FxHostTool<{ role?: SubagentRole; task: string; model?: string }> => ({
-  name: "subagent", description: "Delegate a focused subtask to a specialized child agent (`coder`, `qa`, `research`, `design`).", idempotent: false, writes: false,
-  inputSchema: { type: "object", properties: { role: { type: "string", enum: ["coder", "research", "qa", "design"] }, task: { type: "string" }, model: { type: "string" } }, required: ["task"] },
-  async execute({ role = "coder", task, model }, toolCtx) {
+const ALL_ROLES = ["architect", "design", "frontend", "ios", "android", "qa", "cto", "reviewer"] as const;
+const REVYL_ROLES = new Set<SubagentRole>(["qa", "ios", "android", "cto", "reviewer"]);
+type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => Promise<unknown>; deadlineMs: number };
+
+async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentRole; task: string; model?: string; readOnly?: boolean; extraSystem?: string; executionId: string; signal: AbortSignal; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) {
+  const t0 = Date.now(), base = MODELS.subagents[opts.role] ?? MODELS.subagents.frontend, chosen = opts.model?.trim() ? { id: opts.model.trim(), effort: base.effort } : base;
+  const readOnly = opts.readOnly ?? (opts.role === "cto" || opts.role === "reviewer");
+  const childTimeoutMs = Math.min(240_000, Math.max(45_000, p.deadlineMs - Date.now()));
+  const childSignal = AbortSignal.any([opts.signal, AbortSignal.timeout(childTimeoutMs)]);
+  const revylTools = REVYL_ROLES.has(opts.role) ? p.revyl.tools : [];
+  const child = await makeEngine({
+    gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: opts.observe,
+    sessionId: `${p.threadId}-${opts.label}-${opts.executionId}`.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255),
+    instructions: [ROLE_PROMPTS[opts.role], opts.extraSystem, "SPEED DISCIPLINE: Batch parallel `read_file` / `write_file` calls and finish your assignment in <=12 tool calls (~60–110s). Return a crisp, verified engineering/design report with exact file paths.", p.skills.instructions, revylTools.length ? p.revyl.instructions : ""].filter(Boolean).join("\n\n"),
+    tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly }), ...revylTools, ...p.skills.tools],
+  });
+  const toolCalls: Array<{ name: string; isError: boolean }> = [];
+  let output = "";
+  try {
+    const turn = child.prompt(opts.task, { signal: childSignal });
+    for await (const ev of turn) { if (ev.type === "text_delta") output += ev.delta; else if (ev.type === "tool_end") toolCalls.push({ name: ev.name, isError: ev.isError }); }
+    const res = await turn.result;
+    addUsage(p.usage, res.usage);
+    return { label: opts.label, role: opts.role, model: chosen.id, ok: true, durationMs: Date.now() - t0, stopReason: res.stopReason, toolCalls: toolCalls.length, toolErrors: toolCalls.filter((t) => t.isError).length, output: trim(output.trim()) };
+  } catch (err) {
+    return { label: opts.label, role: opts.role, model: chosen.id, ok: false, durationMs: Date.now() - t0, stopReason: "error", toolCalls: toolCalls.length, toolErrors: toolCalls.filter((t) => t.isError).length, output: trim(`${output.trim()}\n[Error: ${err instanceof Error ? err.message : String(err)}]`.trim()) };
+  } finally { await child.close().catch(() => {}); }
+}
+
+const buildSubagentTool = (p: ChildCtx): FxHostTool<{ role?: SubagentRole; task: string; model?: string; readOnly?: boolean }> => ({
+  name: "subagent", description: "Delegate one focused task to a Principal specialist (`architect`, `design`, `frontend`, `ios`, `android`, `qa`, `cto`, `reviewer`) with real sandbox tools.", idempotent: false, writes: true,
+  inputSchema: { type: "object", properties: { role: { type: "string", enum: [...ALL_ROLES] }, task: { type: "string" }, model: { type: "string" }, readOnly: { type: "boolean" } }, required: ["task"] },
+  async execute({ role = "frontend", task, model, readOnly }, toolCtx) {
     toolCtx.signal.throwIfAborted();
-    const base = MODELS.subagents[role] ?? MODELS.subagents.coder, chosen = model?.trim() ? { id: model.trim(), effort: base.effort } : base;
-    const child = await makeEngine({ gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: toolCtx.observation?.childObserve(), sessionId: `${p.threadId}-sub-${role}-${toolCtx.executionId}`.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255), instructions: [`You are a focused Disposabl ${role} subagent. Complete the task and return a concise verified summary.`, p.skills.instructions].filter(Boolean).join("\n\n"), tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly: role === "research" || role === "design" }), ...p.skills.tools] });
-    const toolCalls: Array<{ name: string; isError: boolean }> = [];
-    let output = "";
-    try {
-      const turn = child.prompt(task, { signal: toolCtx.signal });
-      for await (const ev of turn) { if (ev.type === "text_delta") output += ev.delta; else if (ev.type === "tool_end") toolCalls.push({ name: ev.name, isError: ev.isError }); }
-      const res = await turn.result;
-      addUsage(p.usage, res.usage);
-      return { role, model: chosen.id, stopReason: res.stopReason, output: trim(output.trim()), toolCalls };
-    } finally { await child.close().catch(() => {}); }
+    const res = await runChildAgent(p, { label: `sub-${role}`, role, task, model, readOnly, executionId: toolCtx.executionId, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve() });
+    void p.log("subagent", "subagent_complete", res.durationMs, { role, ok: res.ok, toolCalls: res.toolCalls, toolErrors: res.toolErrors });
+    return res;
   },
 });
 
-const buildSubagentSwarmTool = (p: { userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => Promise<unknown> }): FxHostTool<{ brief: string; tasks: Array<{ role: string; focus: string }> }> => ({
-  name: "subagent_swarm", idempotent: false, writes: false,
-  description: "Run up to 100 specialized design/engineering/critique subagents concurrently (each making a real Ember max-effort LLM call at 50-way concurrency) and return all structured verdicts.",
-  inputSchema: { type: "object", properties: { brief: { type: "string" }, tasks: { type: "array", items: { type: "object", properties: { role: { type: "string" }, focus: { type: "string" } }, required: ["role", "focus"] } } }, required: ["brief", "tasks"] },
-  async execute({ brief, tasks }, { signal }) {
-    signal.throwIfAborted();
-    const list = tasks.slice(0, 100), pool = Math.max(1, Math.min(50, list.length)), t0 = Date.now(), token = await getServiceToken("ai-gateway");
-    const verdicts: Array<{ idx: number; role: string; ok: boolean; spec: string }> = new Array(list.length), latencies: number[] = [];
-    let cursor = 0, succeeded = 0, failed = 0, swarmIn = 0, swarmOut = 0;
-    const runOne = async (idx: number) => {
-      const { role, focus } = list[idx], ts = Date.now();
-      for (let attempt = 0; attempt < 3; attempt++) {
-        signal.throwIfAborted();
-        try {
-          const res = await fetch(`${p.gatewayBaseUrl}/chat/completions`, {
-            method: "POST", redirect: "manual", signal: AbortSignal.any([signal, AbortSignal.timeout(90_000)]),
-            headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-            body: JSON.stringify({ model: MODELS.main.id, reasoning_effort: "max", max_completion_tokens: 4096, user: p.userId, session_id: `${p.threadId}-swarm-${idx}`, messages: [{ role: "system", content: "You are a principal product craft specialist on a 100-agent studio team crafting a flagship cross-platform app (Web, iOS, Android, macOS). Output ONLY 3 ultra-specific, non-generic implementation bullets (<=320 chars total): concrete hex colors, exact spacing/typography, real domain data, or specific native interactions. Zero fluff." }, { role: "user", content: `Product Brief: ${brief}\nYour Role (#${idx + 1}/${list.length}): ${role}\nFocus: ${focus}` }] }),
-          });
-          if (!res.ok) { if ((res.status === 429 || res.status >= 500) && attempt < 2) { await new Promise((r) => setTimeout(r, 400 * (attempt + 1) + Math.random() * 400)); continue; } throw new Error(`HTTP ${res.status}`); }
-          const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }>; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number } };
-          if (json.usage) { swarmIn += json.usage.prompt_tokens ?? 0; swarmOut += json.usage.completion_tokens ?? 0; addUsage(p.usage, { inputTokens: json.usage.prompt_tokens, outputTokens: json.usage.completion_tokens, cacheReadTokens: json.usage.prompt_tokens_details?.cached_tokens, cost: json.usage.cost }); }
-          latencies.push(Date.now() - ts); succeeded++;
-          verdicts[idx] = { idx: idx + 1, role, ok: true, spec: (json.choices?.[0]?.message?.content ?? "").trim().replace(/\s+/g, " ").slice(0, 340) || "(no output)" };
-          return;
-        } catch (err) {
-          if (attempt < 2 && !signal.aborted) { await new Promise((r) => setTimeout(r, 400 * (attempt + 1))); continue; }
-          failed++; verdicts[idx] = { idx: idx + 1, role, ok: false, spec: err instanceof Error ? err.message.slice(0, 80) : "error" };
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: pool }, async () => { while (cursor < list.length) await runOne(cursor++); }));
-    latencies.sort((a, b) => a - b);
-    const durationMs = Date.now() - t0, avgMs = latencies.length ? Math.round(latencies.reduce((a, b) => a + b, 0) / latencies.length) : 0, p95Ms = latencies[Math.floor(latencies.length * 0.95)] ?? 0;
-    void p.log("subagent", "swarm_complete", durationMs, { requested: list.length, succeeded, failed, concurrency: pool, avgLatencyMs: avgMs, p95LatencyMs: p95Ms, inputTokens: swarmIn, outputTokens: swarmOut });
-    return { requested: list.length, succeeded, failed, durationMs, summary: verdicts.map((v) => `#${v.idx} [${v.role}]: ${v.spec}`).join("\n") };
+const buildTeamRunTool = (p: ChildCtx): FxHostTool<{ brief: string; members: Array<{ role: SubagentRole; task: string; filesOwned?: string[]; readOnly?: boolean }> }> => ({
+  name: "team_run", idempotent: false, writes: true,
+  description: "Run 2–6 real tool-using Principal specialists concurrently in parallel (`architect`, `design`, `frontend`, `ios`, `android`, `qa`) with disjoint file ownership.",
+  inputSchema: { type: "object", properties: { brief: { type: "string" }, members: { type: "array", items: { type: "object", properties: { role: { type: "string", enum: [...ALL_ROLES] }, task: { type: "string" }, filesOwned: { type: "array", items: { type: "string" } }, readOnly: { type: "boolean" } }, required: ["role", "task"] } } }, required: ["brief", "members"] },
+  async execute({ brief, members }, toolCtx) {
+    toolCtx.signal.throwIfAborted();
+    const list = members.slice(0, 6), t0 = Date.now();
+    const results = await Promise.all(list.map((m, i) => runChildAgent(p, {
+      label: `team-${i + 1}-${m.role}`, role: m.role, readOnly: m.readOnly ?? false, executionId: `${toolCtx.executionId}-${i + 1}`, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve(),
+      extraSystem: m.filesOwned?.length ? `FILE OWNERSHIP BOUNDARY: Only create or modify these paths: ${m.filesOwned.join(", ")}. You may read any other file for context, but NEVER edit files owned by teammates.` : undefined,
+      task: `Product Brief:\n${brief}\n\nYour Assignment (${m.role}):\n${m.task}`,
+    })));
+    const durationMs = Date.now() - t0;
+    void p.log("subagent", "team_run_complete", durationMs, { count: list.length, succeeded: results.filter((r) => r.ok).length, members: results.map((r) => ({ role: r.role, ok: r.ok, durationMs: r.durationMs, toolCalls: r.toolCalls })) });
+    return { durationMs, count: list.length, succeeded: results.filter((r) => r.ok).length, results };
+  },
+});
+
+const buildCtoReviewTool = (p: ChildCtx): FxHostTool<{ appDir: string; summary: string; routes: string[]; screenshots: string[]; verifySummary: string }> => ({
+  name: "cto_review", idempotent: true, writes: false,
+  description: "Run the fresh-context Final Release Review Gate: CTO + 3 independent Principal reviewers (Design Visual Critic, Cross-Platform Native Critic, Systems & QA Critic) concurrently with read-only sandbox + PNG screenshot vision.",
+  inputSchema: { type: "object", properties: { appDir: { type: "string" }, summary: { type: "string" }, routes: { type: "array", items: { type: "string" } }, screenshots: { type: "array", items: { type: "string" } }, verifySummary: { type: "string" } }, required: ["appDir", "summary", "routes", "screenshots", "verifySummary"] },
+  async execute({ appDir, summary, routes, screenshots, verifySummary }, toolCtx) {
+    toolCtx.signal.throwIfAborted();
+    const t0 = Date.now(), ctxBlock = `App directory: ${appDir}\nRoutes: ${routes.join(", ")}\nOne Verify summary: ${verifySummary}\nCaptured PNG screenshots (MUST inspect with read_file): ${screenshots.join(", ")}\n\nAuthor Summary:\n${summary}`;
+    const board: Array<{ label: string; role: SubagentRole; mandate: string }> = [
+      { label: "cto", role: "cto", mandate: "Batch parallel `list_files` + `read_file` on key routes, core engine/backend files, and >=2 screenshots (<=10 calls). Verify this is a complete native-feeling product (NOT a 1–2 screen mock, website landing page, or blocky placeholder). For apps: verify `<UI.Scroll>`/`<UI.VirtualList>` on every scrollable route. For 3D games: verify `PerspectiveCamera.fov` is in radians (~0.75–1.15, NEVER degrees!), real `one/game/physics` Jolt physics, zero fake 2D canvas masking `<Scene.View>`, correct landscape/portrait orientation, and full-bleed gameplay viewport. Give VERDICT: APPROVE or REVISE, P0 blockers, and concrete fixes." },
+      { label: "design-critic", role: "reviewer", mandate: "You are a fresh-context Principal Head of Design. Call `read_file` in ONE parallel batch on EVERY screenshot listed above plus `theme.css`/UI components (<=10 calls). P0 REJECT (`REVISE`) for: (1) text clutter / walls of labels / bullet-joined metadata dumps / wordy uppercase button trays instead of clean icons, numbers, and whitespace; (2) upside-down, blank, or blocky primitive-box 3D visuals; (3) webpage header/tab-bar/drawer chrome cluttering live gameplay; (4) any clipped text/numbers or mobile horizontal overflow. List exact visual reductions and file paths." },
+      { label: "platform-critic", role: "reviewer", mandate: "You are a fresh-context Principal Cross-Platform (iOS/Android/macOS/Web) Engineer (<=10 calls). P0 CHECKS: (1) For non-game scrollable routes, verify `<UI.Scroll style={{ flex: 1 }}>` or `<UI.VirtualList style={{ flex: 1 }}>` inside `flex: 1; minHeight: 0` (bare `<main>` DOES NOT SCROLL on native iOS/Android!); (2) For games, verify `native.app.orientation` in `one.config.ts` matches the genre (landscape for racing/FPS/platformers/fighters, portrait for vertical runners/puzzles/cards), `PerspectiveCamera.fov` is in radians, `<Scene.View>` is full-bleed with zero fake 2D fallback, and touch controls have >=44pt ergonomic thumb zones; (3) audit safe areas, haptics, and zero clipping." },
+      { label: "systems-critic", role: "reviewer", mandate: "You are a fresh-context Principal Software & QA Engineer (<=10 calls). Inspect persistence (`packages/backend/convex/` or `One.Storage`), core simulation/physics (`one/game/physics` Jolt bodies/raycasts/FixedUpdate vs toy `setInterval` loops for games), interactive handlers, edge cases, and `apps/app/tests/*.one.test.ts`. Catch dead buttons, fake/stubbed mechanics, and data bugs with exact file paths." },
+    ];
+    const reviews = await Promise.all(board.map((b, i) => runChildAgent(p, {
+      label: `review-${b.label}`, role: b.role, readOnly: true, executionId: `${toolCtx.executionId}-rev-${i + 1}`, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve(),
+      task: `${ctxBlock}\n\nYour Review Mandate (${b.label}):\n${b.mandate}`,
+    })));
+    const durationMs = Date.now() - t0;
+    void p.log("subagent", "cto_review_complete", durationMs, { reviewers: reviews.map((r) => ({ label: r.label, ok: r.ok, durationMs: r.durationMs, toolCalls: r.toolCalls })) });
+    return { durationMs, reviewers: reviews };
   },
 });
 
@@ -139,53 +164,76 @@ async function buildPromptBlocks(ctx: ActionCtx, userId: string, msg?: { content
 }
 
 export const runTurn = internalAction({
-  args: { userId: v.id("users"), promptMessageId: v.string(), order: v.number(), resume: v.boolean(), stepIndex: v.number(), yieldBudgetMs: v.optional(v.number()) },
+  args: { userId: v.id("users"), promptMessageId: v.string(), order: v.number(), resume: v.boolean(), stepIndex: v.number(), nudge: v.optional(v.boolean()), yieldBudgetMs: v.optional(v.number()) },
   returns: turnOutcome,
-  handler: async (ctx, { userId, promptMessageId, order, resume, stepIndex, yieldBudgetMs }): Promise<TurnOutcome> => {
+  handler: async (ctx, { userId, promptMessageId, order, resume, stepIndex, nudge, yieldBudgetMs }): Promise<TurnOutcome> => {
     const tTurn = Date.now(), ref = userRef(userId), readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { userId });
-    let outcome: TurnOutcome = { kind: "done" }, activeOrder = order, activePromptId = promptMessageId, threadId = "", halted = async () => false;
+    let finalized = false, activeOrder = order, activePromptId = promptMessageId, threadId = "", halted = async () => false;
     const log = (category: string, event: string, durationMs?: number, data?: Record<string, unknown>) => ctx.runMutation(internal.telemetry.logEvent, { ts: Date.now(), category, event, userId, threadId: threadId || undefined, durationMs, data }).catch(() => {});
     const saveFailed = (text: string) => text ? saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, message: { role: "assistant", content: text }, metadata: { status: "failed", error: stopped } }) : Promise.resolve();
 
     try {
       const initial = await readState();
-      if (!initial) return outcome;
+      if (!initial) { finalized = true; return { kind: "done" }; }
       threadId = initial.threadId;
       void log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
       halted = async () => { const [st, latest] = await Promise.all([readState(), latestAt(ctx, threadId, activePromptId)]); return (st?.stoppedThroughOrder !== undefined && st.stoppedThroughOrder >= activeOrder) || (latest?.order === activeOrder && latest.status === "failed" && latest.error === stopped); };
       const promptDoc = await latestAt(ctx, threadId, activePromptId);
-      if (!promptDoc || (await halted())) return outcome;
+      if (!promptDoc || (await halted())) { finalized = true; return { kind: "done" }; }
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
 
-      const [sandboxOk, rawGatewayUrl, pendingDocs] = await Promise.all([
+      const [sandboxOk, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([
         ensureSandbox(ctx, userId, threadId, ref, stepIndex === 0, halted, (ev, ms, d) => log("sandbox", ev, ms, d)),
         getServiceUrl("ai-gateway").catch(() => ""),
         !resume && stepIndex === 0 ? pendingUserMessages(ctx, threadId, activeOrder, initial.stoppedThroughOrder) : Promise.resolve([promptDoc]),
+        createRevylMcpAdapter(ctx, userId),
       ]);
-      if (!sandboxOk || !pendingDocs.length || (await halted())) return outcome;
+      if (revyl.tools.length) void log("agent", "revyl_mcp_ready", undefined, { toolCount: revyl.tools.length });
+      if (!sandboxOk || !pendingDocs.length || (await halted())) { await revyl.close().catch(() => {}); finalized = true; return { kind: "done" }; }
       const latestPending = pendingDocs.at(-1)!;
       if (latestPending.order > activeOrder) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: latestPending.order }); activeOrder = latestPending.order; activePromptId = latestPending._id; }
 
       const gatewayBaseUrl = `${(rawGatewayUrl || GATEWAY_HOST).replace(/\/+$/, "")}/v1`, usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0, hasTokens: false, hasCost: false };
-      let permanentErr: { status: number; message: string } | null = null;
-      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now();
-      const engine = await makeEngine({
-        gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId, persistence: createConvexPersistence(ctx, userId, threadId),
-        instructions: [BASE_INSTRUCTIONS, skills.instructions].filter(Boolean).join("\n\n"),
-        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u) }), buildSubagentTool({ ctx, userId, threadId, gatewayBaseUrl, usage, skills }), buildSubagentSwarmTool({ userId, threadId, gatewayBaseUrl, usage, log }), ...skills.tools],
-        onErr: (status, message) => { if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
+      let permanentErr: { status: number; message: string } | null = null, fallbackResume = false;
+      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS };
+      const engOpts = {
+        gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId,
+        instructions: [BASE_INSTRUCTIONS, skills.instructions, revyl.instructions].filter(Boolean).join("\n\n"),
+        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u) }), ...revyl.tools, buildSubagentTool(childCtx), buildTeamRunTool(childCtx), buildCtoReviewTool(childCtx), ...skills.tools],
+        onErr: (status: number, message: string) => { void log("agent", "gateway_error", undefined, { stepIndex, status, message: message.slice(0, 300) }); if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
+      };
+      const engine = await Promise.race([
+        makeEngine({ ...engOpts, persistence: createConvexPersistence(ctx, userId, threadId) }),
+        new Promise<never>((_, rej) => setTimeout(() => rej(new Error("engine_init_timeout")), 25_000)),
+      ]).catch(async (err) => {
+        fallbackResume = true;
+        void log("agent", "engine_init_fallback", Date.now() - tEng, { stepIndex, message: err instanceof Error ? err.message.slice(0, 200) : String(err) });
+        return makeEngine(engOpts);
       });
-      void log("agent", "engine_init", Date.now() - tEng, { model: MODELS.main.id, effort: MODELS.main.effort });
+      void log("agent", "engine_init", Date.now() - tEng, { model: MODELS.main.id, effort: MODELS.main.effort, fallbackResume });
 
       const yieldAt = Date.now() + (yieldBudgetMs ?? DEFAULT_YIELD_MS), yieldNow = yieldBudgetMs !== undefined && yieldBudgetMs <= 0, ctrl = new AbortController();
       const streamer = new DeltaStreamer(agentComp, ctx, { throttleMs: 150, compress: compressUIMessageChunks, abortSignal: ctrl.signal, onAsyncAbort: async (r) => ctrl.abort(r) }, { threadId, userId, order: activeOrder, stepOrder: stepIndex + 1, agentName: "Disposabl", model: MODELS.main.id, provider: "convexGateway", format: "UIMessageChunk" });
       let textIdx = 0, textId: string | null = null, assistantText = "", handedOff = false, firstEv = false, lastHaltCheck = Date.now();
       const tLoop = Date.now(), tools = new Map<string, { id: string; name: string; input: unknown; startedAt: number; output?: unknown; isError?: boolean }>();
+      const persistStep = async () => {
+        const parts = [...tools.values()].map((r) => ({ type: "tool-call" as const, toolCallId: r.id, toolName: r.name, input: r.input }));
+        const content = assistantText ? (parts.length ? [...parts, { type: "text" as const, text: assistantText }] : assistantText) : parts;
+        if (content.length > 0) await saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, message: { role: "assistant", content }, metadata: { status: "success", model: MODELS.main.id, provider: "convexGateway" } });
+        const results = [...tools.values()].filter((r) => r.output !== undefined);
+        if (results.length) await saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, metadata: { status: "success" }, message: { role: "tool", content: results.map((r) => ({ type: "tool-result" as const, toolCallId: r.id, toolName: r.name, output: typeof r.output === "string" ? { type: "text" as const, value: r.output } : { type: "json" as const, value: r.output as never } })) } });
+      };
 
       try {
         await streamer.getStreamId();
-        let fxTurn = resume ? engine.resume({ yieldAt, signal: ctrl.signal }) : null;
-        if (!fxTurn) { const blocks = (await Promise.all(pendingDocs.map((d) => buildPromptBlocks(ctx, userId, d.message)))).flat(); if (!blocks.length) return outcome; fxTurn = engine.prompt(blocks, { turnId: `order_${activeOrder}`, yieldAt, signal: ctrl.signal }); }
+        let fxTurn = resume && !fallbackResume ? engine.resume({ yieldAt, signal: ctrl.signal }) : null;
+        if (!fxTurn) {
+          const blocks: FxPromptBlock[] = nudge || fallbackResume
+            ? [{ type: "text", text: "Continue from where you left off in ~/workspace/app (or /tmp/app if present): finish any remaining verification/CTO review, commit and push to the provisioned GitHub repository, monitor CI until all platforms succeed, and report the live URLs." }]
+            : (await Promise.all(pendingDocs.map((d) => buildPromptBlocks(ctx, userId, d.message)))).flat();
+          if (!blocks.length) { void log("agent", "early_exit", Date.now() - tTurn, { reason: "empty_blocks", stepIndex }); finalized = true; return { kind: "done" }; }
+          fxTurn = engine.prompt(blocks, { turnId: `order_${activeOrder}_s${stepIndex}`, yieldAt, signal: ctrl.signal });
+        }
         const closeText = async () => { if (textId) { await streamer.addParts([{ type: "text-end", id: textId }]); textId = null; } };
         const steeredMissed: Array<{ _id: string; order: number }> = [];
         const checkControl = async () => {
@@ -234,30 +282,38 @@ export const runTurn = internalAction({
         if (usage.hasTokens || usage.hasCost) await ctx.runMutation(internal.agent.internal.recordUsage, { userId, ...(usage.hasTokens && { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }), ...(usage.hasCost && { costUsd: usage.costUsd }) });
         void log("agent", "turn_result", Date.now() - tTurn, { stepIndex, stopReason: result.stopReason, handedOff, toolCalls: tools.size, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd });
 
-        if (handedOff || result.stopReason === "yielded") { await streamer.finish().catch(() => {}); return (outcome = { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: true, nextStepIndex: stepIndex + 1 }); }
-        if (ctrl.signal.aborted || (await halted())) { await streamer.fail(stopped).catch(() => {}); await saveFailed(assistantText); return outcome; }
-        if (permanentErr) { await streamer.fail((permanentErr as { message: string }).message || "Gateway error").catch(() => {}); return (outcome = { kind: "failed" }); }
+        if (handedOff || result.stopReason === "yielded") { await streamer.finish().catch(() => {}); await persistStep(); return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: true, nextStepIndex: stepIndex + 1 }; }
+        if (ctrl.signal.aborted || (await halted())) { finalized = true; await streamer.fail(stopped).catch(() => {}); await saveFailed(assistantText); return { kind: "done" }; }
+        if (permanentErr) { finalized = true; await streamer.fail((permanentErr as { message: string }).message || "Gateway error").catch(() => {}); return { kind: "failed" }; }
 
         await streamer.finish().catch(() => {});
-        const parts = [...tools.values()].map((r) => ({ type: "tool-call" as const, toolCallId: r.id, toolName: r.name, input: r.input }));
-        const content = assistantText ? (parts.length ? [...parts, { type: "text" as const, text: assistantText }] : assistantText) : parts;
-        if (content.length > 0) await saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, message: { role: "assistant", content }, metadata: { status: "success", model: MODELS.main.id, provider: "convexGateway" } });
-        const results = [...tools.values()].filter((r) => r.output !== undefined);
-        if (results.length) await saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, metadata: { status: "success" }, message: { role: "tool", content: results.map((r) => ({ type: "tool-result" as const, toolCallId: r.id, toolName: r.name, output: typeof r.output === "string" ? { type: "text" as const, value: r.output } : { type: "json" as const, value: r.output as never } })) } });
+        if (resume && result.stopReason === "end_turn" && tools.size === 0 && !assistantText && stepIndex < 8) {
+          return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: false, nextStepIndex: stepIndex + 1, nudge: true };
+        }
+        await persistStep();
         const nextSteered = steeredMissed.at(-1) ?? (await pendingUserMessages(ctx, threadId, activeOrder + 1, (await readState())?.stoppedThroughOrder)).at(-1);
-        if (nextSteered) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: nextSteered.order }); return (outcome = { kind: "continue", promptMessageId: nextSteered._id, order: nextSteered.order, resume: false, nextStepIndex: stepIndex + 1 }); }
-        return outcome;
+        if (nextSteered) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: nextSteered.order }); return { kind: "continue", promptMessageId: nextSteered._id, order: nextSteered.order, resume: false, nextStepIndex: stepIndex + 1 }; }
+        finalized = true;
+        return { kind: "done" };
       } catch (err) {
-        await streamer.fail(err instanceof Error ? err.message : String(err)).catch(() => {});
-        if ((ctrl.signal.aborted || (await halted())) && assistantText) { await saveFailed(assistantText); return outcome; }
+        const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+        void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "inner", message: msg.slice(0, 400) });
+        await streamer.fail(msg).catch(() => {});
+        if ((ctrl.signal.aborted || (await halted())) && assistantText) { finalized = true; await saveFailed(assistantText); return { kind: "done" }; }
+        if (/journal append failed|crashed fx three times|Fenced/i.test(msg) && stepIndex < 8) {
+          await persistStep().catch(() => {});
+          return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: false, nextStepIndex: stepIndex + 1, nudge: true };
+        }
         throw err;
-      } finally { await engine.close().catch(() => {}); }
+      } finally { await engine.close().catch(() => {}); await revyl.close().catch(() => {}); }
     } catch (error) {
-      if (await halted()) return outcome;
-      if (isPermanent(error)) return (outcome = { kind: "failed" });
+      const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
+      void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "outer", permanent: isPermanent(error), message: msg.slice(0, 400) });
+      if (await halted()) { finalized = true; return { kind: "done" }; }
+      if (isPermanent(error)) { finalized = true; return { kind: "failed" }; }
       throw error;
     } finally {
-      if (outcome.kind === "done" || outcome.kind === "failed") {
+      if (finalized) {
         if (READY_STATES.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? "")) { const ts = Date.now(); await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e)); void log("sandbox", "sandbox_stop", Date.now() - ts); }
         await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId }).catch(() => {});
       }

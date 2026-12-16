@@ -4,18 +4,19 @@ import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-de
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { internalMutation, type MutationCtx } from "../_generated/server";
+import { SANDBOX_SNAPSHOT } from "./config";
 
 const { agent: agentComp, boat: boatComp, workflow } = components, boat = new Boat(boatComp);
 const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() }, FAIL = "Generation failed", READY = new Set(["ready", "idle", "running"]);
 const latestMsg = async (ctx: MutationCtx, threadId: string, upToAndIncludingMessageId?: string) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, ...(upToAndIncludingMessageId && { upToAndIncludingMessageId }), order: "desc", paginationOpts: { cursor: null, numItems: 1 } })).page[0];
 
 export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.null() }).handler(async (step, args) => {
-  let current = { ...args, resume: false, stepIndex: 0 };
+  let current: { userId: typeof args.userId; promptMessageId: string; order: number; resume: boolean; stepIndex: number; nudge?: boolean } = { ...args, resume: false, stepIndex: 0 };
   for (;;) {
     const out = await step.runAction(internal.agent.fxRunner.runTurn, current, { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } });
     if (out.kind === "failed") throw new Error(FAIL);
     if (out.kind === "done") break;
-    current = { userId: args.userId, promptMessageId: out.promptMessageId, order: out.order, resume: out.resume, stepIndex: out.nextStepIndex };
+    current = { userId: args.userId, promptMessageId: out.promptMessageId, order: out.order, resume: out.resume, stepIndex: out.nextStepIndex, ...(out.nudge && { nudge: true }) };
   }
   return null;
 });
@@ -43,7 +44,7 @@ export const finished = internalMutation({
       }
       await ctx.db.patch("agentThreads", row._id, { activeWorkflowId: undefined, activeOrder: undefined });
     }
-    const ref = { ownerId: userId, key: `${userId}:disposabl-lite` };
+    const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
     if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
