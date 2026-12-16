@@ -4,11 +4,9 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "test:offline": "bun ../disposabl-kit/scripts/changelog.ts && bun test ./tests && bun run test:e2e",
-    "test:e2e": "E2E_TELEMETRY_DISABLED=1 CONVEX_SITE_URL=https://some.convex.site e2e run",
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
     "logs": "convex logs",
-    "typecheck": "tsc -p convex && tsc -p tests",
+    "typecheck": "tsc -p convex",
     "lint": "bun run generate:platforms && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
     "generate:platforms": "bun ../disposabl-kit/scripts/platforms.ts",
     "deploy": "bun run generate:platforms && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""

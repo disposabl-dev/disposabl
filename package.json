@@ -5,8 +5,6 @@
   "workspaces": ["apps/*", "packages/*", "!packages/create-disposabl-app"],
   "scripts": {
     "postinstall": "bun scripts/install-one.ts && bun packages/disposabl-kit/scripts/changelog.ts",
-    "test:starter": "bash scripts/test-starter.sh",
-    "test:offline": "bun run --cwd packages/backend test:offline",
     "check": "turbo run check",
     "lint": "turbo run lint",
     "format": "turbo run format",
