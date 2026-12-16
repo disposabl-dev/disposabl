@@ -2,6 +2,8 @@ import { One } from 'one'
 import * as UI from 'one/ui'
 import { useState } from 'react'
 import { appHealth, type PlatformKey } from '../../lib/types'
+import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { DictationButton, DictationStatusBar } from '../chat/DictationControls'
 import { DisposablMark } from '../design/Brand'
 import { Glyph, PlatformIcon, type GlyphName } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -46,9 +48,11 @@ export function HomeScreen() {
   const { apps, launchPromptInChat, selectApp, setNewAppOpen } = useWorkspace()
 
   const [draft, setDraft] = useState('')
+  const voice = useDictation(setDraft)
 
   const handleSubmit = () => {
-    const clean = draft.trim()
+    const spoken = voice.flush()
+    const clean = joinSpeech(draft, spoken).trim()
     if (!clean) return
     One.Haptics.impact('medium')
     setDraft('')
@@ -131,6 +135,14 @@ export function HomeScreen() {
             }}
           />
 
+          <DictationStatusBar
+            phase={voice.phase}
+            transcript={voice.transcript}
+            error={voice.error}
+            onCancel={voice.cancel}
+            onDismiss={voice.dismiss}
+          />
+
           <div
             style={{
               display: 'flex',
@@ -155,22 +167,26 @@ export function HomeScreen() {
               ))}
             </div>
 
-            <button
-              type="button"
-              className="ds-btn"
-              aria-label="Start building in chat"
-              disabled={!draft.trim()}
-              onClick={handleSubmit}
-              style={{
-                width: 40,
-                height: 40,
-                borderRadius: 999,
-                backgroundColor: 'var(--ds-inverse)',
-                color: 'var(--ds-inverse-ink)',
-              }}
-            >
-              <Glyph name="send" size={18} />
-            </button>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <DictationButton phase={voice.phase} size={40} onPress={() => void voice.toggle()} />
+
+              <button
+                type="button"
+                className="ds-btn"
+                aria-label="Start building in chat"
+                disabled={!draft.trim() && !voice.transcript.trim()}
+                onClick={handleSubmit}
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 999,
+                  backgroundColor: 'var(--ds-inverse)',
+                  color: 'var(--ds-inverse-ink)',
+                }}
+              >
+                <Glyph name="send" size={18} />
+              </button>
+            </div>
           </div>
         </div>
 

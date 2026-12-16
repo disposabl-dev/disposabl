@@ -61,6 +61,17 @@ if (key) prepareSparkle();
 run("one", ["build", "--target", "macos"]);
 const app = resolve(output, readFileSync(resolve(output, "last-app"), "utf8").split("\n")[0]);
 const plist = resolve(app, "Contents/Info.plist");
+let speech = null;
+try {
+  const raw = execFileSync(
+    "bun",
+    ["-e", "import c from './one.config.ts'; console.log(JSON.stringify(c.native?.app?.speech ?? null))"],
+    { encoding: "utf8" },
+  ).trim();
+  speech = raw ? JSON.parse(raw) : null;
+} catch {
+  // Ignore when bun or one.config.ts is unavailable; One handles native defaults.
+}
 const info = {
   CFBundleShortVersionString: `1.${build}`,
   CFBundleVersion: build,
@@ -74,6 +85,12 @@ const info = {
 };
 for (const [name, value] of Object.entries(info)) {
   run("plutil", ["-insert", name, typeof value === "boolean" ? "-bool" : "-string", String(value), plist]);
+}
+for (const [keyName, value] of Object.entries({
+  ...(speech?.microphone && { NSMicrophoneUsageDescription: speech.microphone }),
+  ...(speech?.recognition && { NSSpeechRecognitionUsageDescription: speech.recognition }),
+})) {
+  run("plutil", ["-replace", keyName, "-string", String(value), plist]);
 }
 if (key) {
   const frameworks = resolve(app, "Contents/Frameworks");

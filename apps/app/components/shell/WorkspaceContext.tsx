@@ -75,7 +75,7 @@ export type WorkspaceContextValue = {
     contentType: string
   } | null>
   chatDraft: string
-  setChatDraft: (next: string) => void
+  setChatDraft: (next: string | ((prev: string) => string)) => void
   launchPromptInChat: (prompt: string, options?: { autoSend?: boolean }) => void
   // Guides
   watchedGuides: string[]
@@ -175,9 +175,12 @@ function WorkspaceProviderInner({
     [activeTab, setActiveTabState, setSelectedAppSlug],
   )
 
-  const setChatDraft = useCallback((next: string) => {
-    setChatDraftState(next)
-    saveDraftPrompt(next)
+  const setChatDraft = useCallback((next: string | ((prev: string) => string)) => {
+    setChatDraftState((prev) => {
+      const value = typeof next === 'function' ? next(prev) : next
+      saveDraftPrompt(value)
+      return value
+    })
   }, [])
 
   const launchPromptInChat = useCallback(
