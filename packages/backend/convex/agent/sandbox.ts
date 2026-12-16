@@ -5,14 +5,15 @@ import { getServiceToken } from "convex/server";
 import type { FxHostTool, FxToolResult } from "libfx";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx } from "../_generated/server";
+import { env, type ActionCtx } from "../_generated/server";
 import { resolveConvexToken } from "../lib/convex";
 import { resolveGithubToken } from "../lib/github";
-import { MODELS } from "./config";
+import { MODELS, SANDBOX_SNAPSHOT } from "./config";
 
 const { boat: boatComp } = components;
-export const boat = new Boat(boatComp), SANDBOX_SNAPSHOT = "disposabl-lite", SANDBOX_TYPE = "default" as const, READY_STATES = new Set(["ready", "idle", "running"]);
-const BROKEN_STATES = new Set(["error", "cancelled", "deleted"]), OPTS = { type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 1800 } as const;
+export const boat = new Boat(boatComp), SANDBOX_TYPE = "default" as const, READY_STATES = new Set(["ready", "idle", "running"]);
+export { SANDBOX_SNAPSHOT };
+const BROKEN_STATES = new Set(["error", "cancelled", "deleted"]), OPTS = { type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 3600 } as const;
 const GH_CRED_HELPER = '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const MIME_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
@@ -33,8 +34,10 @@ async function resolveSandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<R
     saved?.convex ? resolveConvexToken(userId, saved.convex).catch(() => null) : null,
     ctx.runAction(internal.platformKeys.issueSandboxApiKey, { userId }),
   ]);
+  const revylKey = env.REVYL_API_KEY?.trim();
   return {
     DISPOSABL_API_KEY: key.apiKey, DISPOSABL_API_ORIGIN: key.origin,
+    ...(revylKey && { REVYL_API_KEY: revylKey }),
     ...(gh && { GH_TOKEN: gh, GITHUB_TOKEN: gh, GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.https://github.com.helper", GIT_CONFIG_VALUE_0: "", GIT_CONFIG_KEY_1: "credential.https://github.com.helper", GIT_CONFIG_VALUE_1: GH_CRED_HELPER }),
     ...(cx && { CONVEX_OVERRIDE_ACCESS_TOKEN: cx, CONVEX_ACCESS_TOKEN: cx }),
   };
@@ -74,6 +77,12 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
   const readFile = hostTool<{ path: string; offset?: number; limit?: number }>("read_file", "Read a UTF-8 file or inspect an image from the Boat sandbox.", { path: "string", offset: "integer", limit: "integer" }, ["path"], false, async ({ path, offset, limit }, { signal }) => {
     signal.throwIfAborted();
     if (/\.(png|jpe?g|webp|gif)$/i.test(path)) {
+      const safe = path.replace(/'/g, "'\\''"), tmp = `/tmp/.img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+      const shrunk = await boat.exec(ctx, { ...ref, command: `ffmpeg -y -loglevel error -i '${safe}' -vf "scale='min(960,iw)':-2" -q:v 6 '${tmp}' && base64 -w0 '${tmp}' && rm -f '${tmp}'`, timeoutSeconds: 15 }).catch(() => null);
+      if (shrunk?.exitCode === 0 && shrunk.stdout.trim()) {
+        const b64 = shrunk.stdout.trim();
+        return { type: "libfx.tool-result", text: `Loaded ${path} (image/jpeg, ${Math.round((b64.length * 3) / 4)}B resized).`, images: [{ type: "image", mimeType: "image/jpeg", data: b64 }] } satisfies FxToolResult;
+      }
       const base64 = await boat.readFile(ctx, { ...ref, path, encoding: "base64" }), bytes = Buffer.from(base64, "base64"), mimeType = detectImageMediaType(bytes, path);
       if (mimeType) return { type: "libfx.tool-result", text: `Loaded ${path} (${mimeType}, ${bytes.byteLength}B).`, images: [{ type: "image", mimeType, data: base64 }] } satisfies FxToolResult;
     }
@@ -91,9 +100,15 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
     const msg = json.choices?.[0]?.message;
     return { query, answer: trim(msg?.content?.trim() ?? ""), sources: (msg?.annotations ?? []).filter((a) => a.type === "url_citation" && a.url_citation?.url).map((a) => ({ title: a.url_citation!.title ?? a.url_citation!.url!, url: a.url_citation!.url! })) };
   });
-  if (readOnly) return [readFile, webSearch];
+  const listFiles = hostTool<{ dir: string; maxDepth?: number }>("list_files", "List files in a directory inside the Boat sandbox (excludes node_modules, .git, dist).", { dir: "string", maxDepth: "integer" }, ["dir"], false, async ({ dir, maxDepth }, { signal }) => {
+    signal.throwIfAborted();
+    const depth = Math.max(1, Math.min(6, Math.floor(maxDepth ?? 4))), safeDir = dir.replace(/'/g, "'\\''");
+    const r = await boat.exec(ctx, { ...ref, command: `find '${safeDir}' -maxdepth ${depth} -not -path '*/node_modules/*' -not -path '*/.git/*' -not -path '*/dist/*' -not -path '*/_generated/*' | sort | head -n 300`, timeoutSeconds: 30 });
+    return trim(r.stdout || r.stderr || "(empty)");
+  });
+  if (readOnly) return [listFiles, readFile, webSearch];
   return [
-    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(r.stdout), stderr: trim(r.stderr) }; }),
+    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(r.stdout), stderr: trim(r.stderr) }; }),
     readFile,
     hostTool<{ path: string; content: string }>("write_file", "Create or overwrite a UTF-8 file in the Boat sandbox.", { path: "string", content: "string" }, ["path", "content"], true, async ({ path, content }, { signal }) => { signal.throwIfAborted(); await boat.writeFile(ctx, { ...ref, path, content, encoding: "utf8" }); return { ok: true, path, bytes: Buffer.byteLength(content, "utf8") }; }),
     hostTool<{ path: string; old_string: string; new_string: string }>("edit_file", "Replace one exact unique substring in a UTF-8 file in the Boat sandbox.", { path: "string", old_string: "string", new_string: "string" }, ["path", "old_string", "new_string"], true, async ({ path, old_string, new_string }, { signal }) => {

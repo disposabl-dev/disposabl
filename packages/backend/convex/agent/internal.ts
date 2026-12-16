@@ -97,3 +97,7 @@ export const advanceActiveOrder = internalMutation({
   args: { ...userArgs, activeOrder: v.number() }, returns: v.null(),
   handler: async (ctx, { userId, activeOrder }) => { const r = await getUserThread(ctx, userId); if (r && (r.activeOrder === undefined || activeOrder > r.activeOrder)) await ctx.db.patch("agentThreads", r._id, { activeOrder }); return null; },
 });
+export const resetThread = internalMutation({
+  args: userArgs, returns: v.boolean(),
+  handler: async (ctx, { userId }) => { const r = await getUserThread(ctx, userId); if (!r) return false; await ctx.db.delete("agentThreads", r._id); return true; },
+});

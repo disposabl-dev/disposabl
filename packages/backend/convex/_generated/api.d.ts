@@ -13,6 +13,7 @@ import type * as agent_fxRunner from "../agent/fxRunner.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
 import type * as agent_persistence from "../agent/persistence.js";
+import type * as agent_revylMcp from "../agent/revylMcp.js";
 import type * as agent_sandbox from "../agent/sandbox.js";
 import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
@@ -53,6 +54,7 @@ declare const fullApi: ApiFromModules<{
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
   "agent/persistence": typeof agent_persistence;
+  "agent/revylMcp": typeof agent_revylMcp;
   "agent/sandbox": typeof agent_sandbox;
   "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
