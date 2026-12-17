@@ -527,6 +527,137 @@
       }
     },
     {
+      "path": "previews/attachProof",
+      "name": "previews_attachProof",
+      "command": [
+        "previews",
+        "attach-proof"
+      ],
+      "aliases": [
+        "",
+        "attachProof"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Attach Before/After visual proofs and deterministic verification metrics to an app preview.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"previews\""
+          },
+          "previewSlug": {
+            "type": "string"
+          },
+          "proofs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "label": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                }
+              },
+              "required": [
+                "storageId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "verification": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "baseRef": {
+                "type": "string"
+              },
+              "commitSha": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "object",
+                "properties": {
+                  "checkErrors": {
+                    "type": "number"
+                  },
+                  "verifyPassed": {
+                    "type": "number"
+                  },
+                  "verifyFailed": {
+                    "type": "number"
+                  },
+                  "overflows": {
+                    "type": "number"
+                  },
+                  "slowFramePct": {
+                    "type": "number"
+                  },
+                  "consoleErrors": {
+                    "type": "number"
+                  },
+                  "propertyTestsPassed": {
+                    "type": "number"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "proofs"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/createProofUploadUrl",
+      "name": "previews_createProofUploadUrl",
+      "command": [
+        "previews",
+        "create-proof-upload-url"
+      ],
+      "aliases": [
+        "",
+        "createProofUploadUrl"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Get a one-time upload URL for attaching a Before/After screenshot or clip to a preview proof.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "previews/get",
       "name": "previews_get",
       "command": [

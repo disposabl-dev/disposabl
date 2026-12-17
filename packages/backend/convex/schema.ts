@@ -50,7 +50,27 @@ export default defineSchema({
   previews: defineTable({
     appId: v.id("apps"), branchId: v.optional(v.string()), previewSlug: v.string(), hostname: v.optional(v.string()),
     status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
-    proofs: v.optional(v.array(v.object({ storageId: v.id("_storage") }))),
+    proofs: v.optional(v.array(v.object({
+      storageId: v.id("_storage"),
+      label: v.optional(v.string()),
+      device: v.optional(v.string()),
+      stage: v.optional(v.union(v.literal("before"), v.literal("after"))),
+    }))),
+    verification: v.optional(v.object({
+      summary: v.optional(v.string()),
+      baseRef: v.optional(v.string()),
+      commitSha: v.optional(v.string()),
+      checks: v.optional(v.object({
+        checkErrors: v.optional(v.number()),
+        verifyPassed: v.optional(v.number()),
+        verifyFailed: v.optional(v.number()),
+        overflows: v.optional(v.number()),
+        slowFramePct: v.optional(v.number()),
+        consoleErrors: v.optional(v.number()),
+        propertyTestsPassed: v.optional(v.number()),
+      })),
+      updatedAt: v.number(),
+    })),
   }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]).index("by_hostname", ["hostname"]),
 
   deployments: defineTable({
