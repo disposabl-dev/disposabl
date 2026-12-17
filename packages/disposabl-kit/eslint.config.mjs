@@ -3,6 +3,7 @@ import globals from "globals";
 import ts from "@typescript-eslint/eslint-plugin";
 import js from "@eslint/js";
 import convexPlugin from "@convex-dev/eslint-plugin";
+import machines from "@convex-dev/state-machines/eslint";
 
 const files = ["convex/**/*.ts", "server/**/*.ts"];
 
@@ -35,4 +36,20 @@ export default defineConfig([
     },
   },
   ...convexPlugin.configs.recommended.map((config) => ({ ...config, files })),
+  {
+    files,
+    ...machines.configs.recommended,
+  },
+  {
+    files: ["convex/machines.ts"],
+    rules: {
+      "machines/no-brand-bypass": ["error", { deliverEvent: false }],
+    },
+  },
+  {
+    files: ["**/*.test.ts"],
+    rules: {
+      "machines/no-brand-bypass": "off",
+    },
+  },
 ]);

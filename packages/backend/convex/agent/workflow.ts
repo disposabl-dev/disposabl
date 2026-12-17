@@ -3,46 +3,95 @@ import { Boat } from "@boatdev/convex";
 import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
-import { internalMutation, type MutationCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
+import { internalMutation } from "../functions";
+import { agentThread } from "../machines";
 import { SANDBOX_SNAPSHOT } from "./config";
 
-const { agent: agentComp, boat: boatComp, workflow } = components, boat = new Boat(boatComp);
-const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() }, FAIL = "Generation failed", READY = new Set(["ready", "idle", "running"]);
-const latestMsg = async (ctx: MutationCtx, threadId: string, upToAndIncludingMessageId?: string) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, ...(upToAndIncludingMessageId && { upToAndIncludingMessageId }), order: "desc", paginationOpts: { cursor: null, numItems: 1 } })).page[0];
+const { agent: agentComp, boat: boatComp, workflow } = components,
+  boat = new Boat(boatComp);
+const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() },
+  FAIL = "Generation failed",
+  READY = new Set(["ready", "idle", "running"]);
+const latestMsg = async (ctx: Pick<QueryCtx, "runQuery">, threadId: string, upToAndIncludingMessageId?: string) =>
+  (
+    await ctx.runQuery(agentComp.messages.listMessagesByThreadId, {
+      threadId,
+      ...(upToAndIncludingMessageId && { upToAndIncludingMessageId }),
+      order: "desc",
+      paginationOpts: { cursor: null, numItems: 1 },
+    })
+  ).page[0];
 
 export const processMessage = defineWorkflow(workflow, { args: turn, returns: v.null() }).handler(async (step, args) => {
-  let current: { userId: typeof args.userId; promptMessageId: string; order: number; resume: boolean; stepIndex: number; nudge?: boolean } = { ...args, resume: false, stepIndex: 0 };
+  let current: { userId: typeof args.userId; promptMessageId: string; order: number; resume: boolean; stepIndex: number; nudge?: boolean } = {
+    ...args,
+    resume: false,
+    stepIndex: 0,
+  };
   for (;;) {
     const out = await step.runAction(internal.agent.fxRunner.runTurn, current, { retry: { maxAttempts: 3, initialBackoffMs: 1000, base: 2 } });
     if (out.kind === "failed") throw new Error(FAIL);
     if (out.kind === "done") break;
-    current = { userId: args.userId, promptMessageId: out.promptMessageId, order: out.order, resume: out.resume, stepIndex: out.nextStepIndex, ...(out.nudge && { nudge: true }) };
+    current = {
+      userId: args.userId,
+      promptMessageId: out.promptMessageId,
+      order: out.order,
+      resume: out.resume,
+      stepIndex: out.nextStepIndex,
+      ...(out.nudge && { nudge: true }),
+    };
   }
   return null;
 });
 
 export const finished = internalMutation({
-  args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turn) }, returns: v.null(),
+  args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turn) },
+  returns: v.null(),
   handler: async (ctx, { workflowId, result, context: { userId, order, promptMessageId } }) => {
     await ctx.scheduler.runAfter(86_400_000, workflow.workflow.cleanup, { workflowId });
-    const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(), activeOrder = row?.activeOrder ?? order;
+    const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    const activeOrder = row && row.state.kind !== "idle" ? row.state.activeOrder : order;
     if (result.kind !== "success") {
       if (row) {
         await abortStream(ctx, agentComp, { threadId: row.threadId, order: activeOrder, reason: FAIL });
         const latest = await latestMsg(ctx, row.threadId, activeOrder === order ? promptMessageId : undefined);
-        if (latest?.order === activeOrder && (latest.message?.role === "user" || latest.message?.role === "tool")) await saveMessage(ctx, agentComp, { threadId: row.threadId, order: activeOrder, message: { role: "assistant", content: FAIL }, metadata: { status: "failed", error: FAIL } });
-        if (row.activeWorkflowId === workflowId) await ctx.db.patch("agentThreads", row._id, { activeWorkflowId: undefined, activeOrder: undefined });
+        if (latest?.order === activeOrder && (latest.message?.role === "user" || latest.message?.role === "tool")) {
+          await saveMessage(ctx, agentComp, {
+            threadId: row.threadId,
+            order: activeOrder,
+            message: { role: "assistant", content: FAIL },
+            metadata: { status: "failed", error: FAIL },
+          });
+        }
+        await agentThread.trySend(ctx, row._id, { type: "FAIL_TURN", workflowId });
       }
-    } else if (row?.activeWorkflowId === workflowId) {
+    } else if (row && row.state.kind !== "idle" && row.state.workflowId === workflowId) {
       const latest = await latestMsg(ctx, row.threadId);
-      const steered = latest && latest.order > activeOrder && (row.stoppedThroughOrder === undefined || latest.order > row.stoppedThroughOrder) && latest.status === "success" && latest.message?.role === "user" ? latest : undefined;
+      const steered =
+        latest &&
+        latest.order > activeOrder &&
+        latest.order > row.state.stoppedThroughOrder &&
+        latest.status === "success" &&
+        latest.message?.role === "user"
+          ? latest
+          : undefined;
       if (steered) {
         const nextTurn = { userId, promptMessageId: steered._id, order: steered.order };
-        const nextId = await start(ctx, internal.agent.workflow.processMessage, nextTurn, { startAsync: true, onComplete: internal.agent.workflow.finished, context: nextTurn });
-        await ctx.db.patch("agentThreads", row._id, { activeWorkflowId: nextId, activeOrder: steered.order });
+        const nextId = await start(ctx, internal.agent.workflow.processMessage, nextTurn, {
+          startAsync: true,
+          onComplete: internal.agent.workflow.finished,
+          context: nextTurn,
+        });
+        await agentThread.send(ctx, row._id, {
+          type: "HANDOFF_STEERED",
+          workflowId,
+          nextWorkflowId: nextId,
+          activeOrder: steered.order,
+        });
         return null;
       }
-      await ctx.db.patch("agentThreads", row._id, { activeWorkflowId: undefined, activeOrder: undefined });
+      await agentThread.trySend(ctx, row._id, { type: "COMPLETE_TURN", workflowId });
     }
     const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
     if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);

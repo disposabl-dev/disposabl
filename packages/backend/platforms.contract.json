@@ -718,6 +718,13 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    },
                     "appId": {
                       "type": "string",
                       "description": "ID of a document in \"apps\""
@@ -801,25 +808,18 @@
                     },
                     "updatedAt": {
                       "type": "number"
-                    },
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
-                    },
-                    "_creationTime": {
-                      "type": "number"
                     }
                   },
                   "required": [
+                    "_id",
+                    "_creationTime",
                     "appId",
                     "environment",
                     "platform",
                     "commitSha",
                     "status",
                     "type",
-                    "updatedAt",
-                    "_id",
-                    "_creationTime"
+                    "updatedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -1427,6 +1427,13 @@
               "preview": {
                 "type": "object",
                 "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"previews\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  },
                   "appId": {
                     "type": "string",
                     "description": "ID of a document in \"apps\""
@@ -1522,21 +1529,14 @@
                       "updatedAt"
                     ],
                     "additionalProperties": false
-                  },
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"previews\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
                   }
                 },
                 "required": [
+                  "_id",
+                  "_creationTime",
                   "appId",
                   "previewSlug",
-                  "status",
-                  "_id",
-                  "_creationTime"
+                  "status"
                 ],
                 "additionalProperties": false
               },
@@ -1545,6 +1545,13 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    },
                     "appId": {
                       "type": "string",
                       "description": "ID of a document in \"apps\""
@@ -1628,25 +1635,18 @@
                     },
                     "updatedAt": {
                       "type": "number"
-                    },
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
-                    },
-                    "_creationTime": {
-                      "type": "number"
                     }
                   },
                   "required": [
+                    "_id",
+                    "_creationTime",
                     "appId",
                     "environment",
                     "platform",
                     "commitSha",
                     "status",
                     "type",
-                    "updatedAt",
-                    "_id",
-                    "_creationTime"
+                    "updatedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -1695,6 +1695,13 @@
             "preview": {
               "type": "object",
               "properties": {
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"previews\""
+                },
+                "_creationTime": {
+                  "type": "number"
+                },
                 "appId": {
                   "type": "string",
                   "description": "ID of a document in \"apps\""
@@ -1790,21 +1797,14 @@
                     "updatedAt"
                   ],
                   "additionalProperties": false
-                },
-                "_id": {
-                  "type": "string",
-                  "description": "ID of a document in \"previews\""
-                },
-                "_creationTime": {
-                  "type": "number"
                 }
               },
               "required": [
+                "_id",
+                "_creationTime",
                 "appId",
                 "previewSlug",
-                "status",
-                "_id",
-                "_creationTime"
+                "status"
               ],
               "additionalProperties": false
             },
@@ -1813,6 +1813,13 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"deployments\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  },
                   "appId": {
                     "type": "string",
                     "description": "ID of a document in \"apps\""
@@ -1896,25 +1903,18 @@
                   },
                   "updatedAt": {
                     "type": "number"
-                  },
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"deployments\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
                   }
                 },
                 "required": [
+                  "_id",
+                  "_creationTime",
                   "appId",
                   "environment",
                   "platform",
                   "commitSha",
                   "status",
                   "type",
-                  "updatedAt",
-                  "_id",
-                  "_creationTime"
+                  "updatedAt"
                 ],
                 "additionalProperties": false
               }

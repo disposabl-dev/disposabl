@@ -4,14 +4,21 @@ import { v } from "convex/values";
 import type { Doc } from "../_generated/dataModel";
 import { action, query, type QueryCtx } from "../_generated/server";
 import { latestDeployments } from "../deployments/internal";
-import schema from "../schema";
+import { presentedDeployment } from "../states";
 import { createApp, createFields, deleteApp, deleteFields, deleteResult } from "./actions";
 import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedApp } from "./internal";
 
-const appSummary = v.object({ app: presentedApp, deployments: v.array(schema.doc("deployments")), activePreviewCount: v.number(), lastActivityAt: v.number() });
+const appSummary = v.object({ app: presentedApp, deployments: v.array(presentedDeployment), activePreviewCount: v.number(), lastActivityAt: v.number() });
 async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
-  const [deployments, previews] = await Promise.all([latestDeployments(ctx, app._id), ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect()]);
-  return { ...presentAppDeployments(app, deployments), activePreviewCount: previews.filter((p) => p.status !== "archived").length, lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)) };
+  const [deployments, previews] = await Promise.all([
+    latestDeployments(ctx, app._id),
+    ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect(),
+  ]);
+  return {
+    ...presentAppDeployments(app, deployments),
+    activePreviewCount: previews.filter((p) => p.state.kind !== "archived").length,
+    lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
+  };
 }
 
 export const create = action({ args: createFields, returns: v.id("apps"), handler: async (ctx, args) => createApp(ctx, { ...args, userId: await requireUserId(ctx) }) });

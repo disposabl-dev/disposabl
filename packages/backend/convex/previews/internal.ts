@@ -1,22 +1,19 @@
-import { internalMutation as platformMutation, internalQuery } from "@disposabl/kit/server/lib/functions";
 import { v, type ObjectType } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
-import { internalMutation, type QueryCtx } from "../_generated/server";
+import type { QueryCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
 import { latestDeployments } from "../deployments/internal";
+import { internalMutation, platform } from "../functions";
 import { brandDeployment, ensure, previewHostname, previewOriginFor } from "../lib/core";
-import schema from "../schema";
+import { preview as previewMachine } from "../machines";
+import { presentedDeployment, presentedPreview, proofItem, proofStage, verificationChecks } from "../states";
+
+export { presentedPreview };
 
 const MAX_PROOFS = 24;
 const MAX_PROOF_BYTES = 15 * 1024 * 1024;
 
-export const proofStage = v.union(v.literal("before"), v.literal("after"));
-export const proofItem = v.object({
-  storageId: v.id("_storage"),
-  label: v.optional(v.string()),
-  device: v.optional(v.string()),
-  stage: v.optional(proofStage),
-});
+export { proofItem, proofStage, verificationChecks };
 export const proofUrlItem = v.object({
   storageId: v.id("_storage"),
   url: v.string(),
@@ -25,15 +22,6 @@ export const proofUrlItem = v.object({
   device: v.optional(v.string()),
   stage: v.optional(proofStage),
 });
-export const verificationChecks = v.object({
-  checkErrors: v.optional(v.number()),
-  verifyPassed: v.optional(v.number()),
-  verifyFailed: v.optional(v.number()),
-  overflows: v.optional(v.number()),
-  slowFramePct: v.optional(v.number()),
-  consoleErrors: v.optional(v.number()),
-  propertyTestsPassed: v.optional(v.number()),
-});
 export const verificationInput = v.object({
   summary: v.optional(v.string()),
   baseRef: v.optional(v.string()),
@@ -41,23 +29,45 @@ export const verificationInput = v.object({
   checks: v.optional(verificationChecks),
 });
 
+export function presentPreview(p: Doc<"previews">) {
+  return {
+    _id: p._id,
+    _creationTime: p._creationTime,
+    appId: p.appId,
+    ...(p.branchId !== undefined ? { branchId: p.branchId } : {}),
+    previewSlug: p.previewSlug,
+    hostname: p.hostname,
+    status: p.state.kind,
+    ...(p.proofs !== undefined ? { proofs: p.proofs } : {}),
+    ...(p.verification !== undefined ? { verification: p.verification } : {}),
+  };
+}
+
 export const getArgs = { previewId: v.id("previews") };
-const previewEntry = v.object({ preview: schema.doc("previews"), deployments: v.array(schema.doc("deployments")) });
+const previewEntry = v.object({ preview: presentedPreview, deployments: v.array(presentedDeployment) });
 export const getResult = v.union(previewEntry, v.null());
 const args = { ...getArgs, userId: v.id("users") };
 
-export const previewStatus = (p: Doc<"previews">, web?: Doc<"deployments"> | null) => !web || p.status === "archived" ? p.status : web.status === "success" ? "published" : "pending";
 export async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, app: Doc<"apps">) {
-  const deployments = await latestDeployments(ctx, preview.appId, preview._id), origin = previewOriginFor(app.slug, preview);
-  return { preview: { ...preview, status: previewStatus(preview, deployments.find((d) => d.platform === "web")) }, deployments: deployments.map((d) => brandDeployment(d, origin)) };
+  const deployments = await latestDeployments(ctx, preview.appId, preview._id),
+    origin = previewOriginFor(app.slug, preview);
+  return {
+    preview: presentPreview(preview),
+    deployments: deployments.map((d) => brandDeployment(d, origin)),
+  };
 }
 export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectType<typeof args>) {
-  const preview = await ctx.db.get("previews", previewId), app = preview ? await getOwnedApp(ctx, userId, preview.appId) : null;
+  const preview = await ctx.db.get("previews", previewId),
+    app = preview ? await getOwnedApp(ctx, userId, preview.appId) : null;
   return preview && app ? resolvePreview(ctx, preview, app) : null;
 }
-export const get = internalQuery({ platforms: true, description: "View app previews.", args, returns: getResult, handler: getPreview });
-export const list = internalQuery({
-  platforms: true, description: "See app previews.", args: { userId: v.id("users"), appId: v.id("apps") }, returns: v.array(previewEntry),
+
+export const get = platform.internalQuery({ platforms: true, description: "View app previews.", args, returns: getResult, handler: getPreview });
+export const list = platform.internalQuery({
+  platforms: true,
+  description: "See app previews.",
+  args: { userId: v.id("users"), appId: v.id("apps") },
+  returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return [];
@@ -65,18 +75,33 @@ export const list = internalQuery({
     return Promise.all(previews.map((p) => resolvePreview(ctx, p, app)));
   },
 });
-export const findPreview = (ctx: QueryCtx, appId: Id<"apps">, slug: string) => ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId).eq("previewSlug", slug)).unique();
+
+export const findPreview = (ctx: QueryCtx, appId: Id<"apps">, slug: string) =>
+  ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId).eq("previewSlug", slug)).unique();
+
 export const create = internalMutation({
-  args: schema.doc("previews").pick("appId", "branchId", "previewSlug").fields, returns: v.id("previews"),
+  args: { appId: v.id("apps"), branchId: v.optional(v.string()), previewSlug: v.string() },
+  returns: v.id("previews"),
   handler: async (ctx, input) => {
-    const [preview, app] = await Promise.all([findPreview(ctx, input.appId, input.previewSlug), ctx.db.get("apps", input.appId)]);
-    const hostname = app ? previewHostname(app.slug, input.previewSlug) : undefined;
-    if (preview) { if (!preview.hostname && hostname) await ctx.db.patch("previews", preview._id, { hostname }); return preview._id; }
-    return ctx.db.insert("previews", { ...input, ...(hostname && { hostname }), status: "pending" });
+    const [existing, app] = await Promise.all([findPreview(ctx, input.appId, input.previewSlug), ctx.db.get("apps", input.appId)]);
+    ensure(app, "App not found.");
+    if (existing) return existing._id;
+    const hostname = previewHostname(app.slug, input.previewSlug);
+    const created = await previewMachine.create(ctx, { ...input, hostname }, { type: "CREATE" });
+    return created.id;
   },
 });
 
-export const createProofUploadUrl = platformMutation({
+export const archive = internalMutation({
+  args: { previewId: v.id("previews") },
+  returns: v.boolean(),
+  handler: async (ctx, { previewId }) => {
+    const res = await previewMachine.trySend(ctx, previewId, { type: "ARCHIVE" });
+    return res.status === "done";
+  },
+});
+
+export const createProofUploadUrl = platform.internalMutation({
   platforms: true,
   description: "Get a one-time upload URL for attaching a Before/After screenshot or clip to a preview proof.",
   args: { userId: v.id("users") },
@@ -84,7 +109,7 @@ export const createProofUploadUrl = platformMutation({
   handler: async (ctx) => ({ uploadUrl: await ctx.storage.generateUploadUrl(), maxBytes: MAX_PROOF_BYTES }),
 });
 
-export const attachProof = platformMutation({
+export const attachProof = platform.internalMutation({
   platforms: true,
   description: "Attach Before/After visual proofs and deterministic verification metrics to an app preview.",
   args: {
@@ -107,17 +132,17 @@ export const attachProof = platformMutation({
     ensure(proofs.length <= MAX_PROOFS, `At most ${MAX_PROOFS} proof files can be attached per preview.`);
     ensure(previewId || previewSlug?.trim(), "Pass either previewId or previewSlug.");
 
-    let preview: Doc<"previews"> | null;
+    let previewDoc: Doc<"previews"> | null;
     if (previewId) {
-      preview = await ctx.db.get("previews", previewId);
-      ensure(preview && preview.appId === appId, "Preview not found.");
+      previewDoc = await ctx.db.get("previews", previewId);
+      ensure(previewDoc && previewDoc.appId === appId, "Preview not found.");
     } else {
       const slug = previewSlug!.trim();
-      preview = await findPreview(ctx, appId, slug);
-      if (!preview) {
+      previewDoc = await findPreview(ctx, appId, slug);
+      if (!previewDoc) {
         const hostname = previewHostname(app.slug, slug);
-        const createdId = await ctx.db.insert("previews", { appId, previewSlug: slug, hostname, status: "pending" });
-        preview = (await ctx.db.get("previews", createdId))!;
+        const created = await previewMachine.create(ctx, { appId, previewSlug: slug, hostname }, { type: "CREATE" });
+        previewDoc = (await ctx.db.get("previews", created.id))!;
       }
     }
 
@@ -134,7 +159,7 @@ export const attachProof = platformMutation({
       });
     }
 
-    const existing = preview.proofs ?? [];
+    const existing = previewDoc.proofs ?? [];
     const nextProofs = replace ? sanitized : [...existing, ...sanitized].slice(-MAX_PROOFS);
     const keepIds = new Set(nextProofs.map((p) => p.storageId));
     for (const old of existing) {
@@ -151,9 +176,9 @@ export const attachProof = platformMutation({
           ...(verification.checks ? { checks: verification.checks } : {}),
           updatedAt: Date.now(),
         }
-      : preview.verification;
+      : previewDoc.verification;
 
-    await ctx.db.patch("previews", preview._id, {
+    await ctx.db.patch("previews", previewDoc._id, {
       proofs: nextProofs,
       ...(nextVerification ? { verification: nextVerification } : {}),
     });
@@ -178,8 +203,8 @@ export const attachProof = platformMutation({
     );
 
     return {
-      previewId: preview._id,
-      previewSlug: preview.previewSlug,
+      previewId: previewDoc._id,
+      previewSlug: previewDoc.previewSlug,
       proofUrls: resolved.filter((x) => x !== null),
     };
   },
