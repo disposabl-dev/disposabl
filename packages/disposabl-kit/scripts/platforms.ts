@@ -42,7 +42,7 @@ function isModule(file: string) {
     .some(({ path }) => /^@disposabl\/kit\/server\/lib\/functions(\.js)?$/.test(path));
 }
 
-function generate() {
+function generate(exitOnFail = false) {
   const modules = [...files.scanSync({ cwd: convex, dot: true })]
     .map(modulePath)
     .filter(isModule)
@@ -68,44 +68,21 @@ function generate() {
     writeFileSync(temporary, source);
     renameSync(temporary, output);
   }
-  generateCliManifest();
+  generateCliManifest(exitOnFail);
 }
 
 const rawArgs = process.argv.slice(2);
 const isDev = rawArgs.includes("--dev");
-const allowBreaking =
-  rawArgs.includes("--allow-breaking") || rawArgs.includes("--override-breaking");
-const devArgs = rawArgs.filter(
-  (arg) => arg !== "--dev" && arg !== "--allow-breaking" && arg !== "--override-breaking",
-);
+const allowBreaking = rawArgs.includes("--allow-breaking") || rawArgs.includes("--override-breaking");
+const devArgs = rawArgs.filter((a) => a !== "--dev" && a !== "--allow-breaking" && a !== "--override-breaking");
 
-class CliManifestExitError extends Error {
-  constructor(public readonly exitCode: number) {
-    super(`Failed to generate platform manifest (exit ${exitCode}).`);
-  }
+function generateCliManifest(exitOnFail = false) {
+  const cmd = allowBreaking ? [process.execPath, cliManifestScript, "--allow-breaking"] : [process.execPath, cliManifestScript];
+  const result = Bun.spawnSync(cmd, { cwd: backend, stdout: "inherit", stderr: "inherit" });
+  if (result.exitCode !== 0 && exitOnFail) process.exit(result.exitCode || 1);
 }
 
-function generateCliManifest() {
-  const cmd = [process.execPath, cliManifestScript];
-  if (allowBreaking) cmd.push("--allow-breaking");
-  const result = Bun.spawnSync(cmd, {
-    cwd: backend,
-    stdout: "inherit",
-    stderr: "inherit",
-  });
-  if (result.exitCode !== 0) {
-    throw new CliManifestExitError(result.exitCode || 1);
-  }
-}
-
-try {
-  generate();
-} catch (error) {
-  if (error instanceof CliManifestExitError) {
-    process.exit(error.exitCode);
-  }
-  throw error;
-}
+generate(true);
 syncChangelog(root);
 
 if (isDev) {
@@ -116,9 +93,7 @@ if (isDev) {
       try {
         generate();
       } catch (error) {
-        if (!(error instanceof CliManifestExitError)) {
-          console.error(error);
-        }
+        console.error(error);
       }
     }),
   ];
@@ -129,9 +104,7 @@ if (isDev) {
           try {
             generateCliManifest();
           } catch (error) {
-            if (!(error instanceof CliManifestExitError)) {
-              console.error(error);
-            }
+            console.error(error);
           }
         }),
       );
