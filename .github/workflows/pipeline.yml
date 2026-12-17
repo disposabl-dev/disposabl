@@ -175,11 +175,11 @@ jobs:
         run: bun packages/disposabl-kit/scripts/plan-release.ts
 
   pr-proof:
-    name: pr-proof (PR ${{ github.event.number }})
+    name: ${{ github.event_name == 'pull_request' && format('pr-proof (PR {0})', github.event.number) || 'pr-proof' }}
     needs: web
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     permissions:
-      contents: read
+      contents: write
       pull-requests: write
     runs-on: ubuntu-24.04
     timeout-minutes: 15
