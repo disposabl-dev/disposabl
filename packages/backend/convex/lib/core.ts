@@ -59,10 +59,11 @@ export function previewLabel(appSlug: string, previewSlug: string) {
 }
 export const previewHostname = (a: string, p: string) => `${previewLabel(a, p)}${SUFFIX}`;
 export const previewOriginFor = (a: string, p: { previewSlug: string; hostname?: string }) => `https://${p.hostname ?? previewHostname(a, p.previewSlug)}`;
-export function brandDeployment<T extends { platform: string; url?: string }>(d: T, origin?: string): T {
-  const parsed = origin && BRANDED.has(d.platform) ? parseSite(d.url) : undefined;
-  if (!parsed || !d.url) return d;
-  const path = parsed.pathname === "/" && !d.url.endsWith("/") && !parsed.search && !parsed.hash ? "" : parsed.pathname;
+export function brandDeployment<T extends { platform: string; state: { kind: string; url?: string } }>(d: T, origin?: string): T {
+  const rawUrl = d.state.kind === "success" ? d.state.url : undefined;
+  const parsed = origin && BRANDED.has(d.platform) ? parseSite(rawUrl) : undefined;
+  if (!parsed || !rawUrl) return d;
+  const path = parsed.pathname === "/" && !rawUrl.endsWith("/") && !parsed.search && !parsed.hash ? "" : parsed.pathname;
   const url = origin + path + parsed.search + parsed.hash;
-  return url === d.url ? d : { ...d, url };
+  return url === rawUrl ? d : { ...d, state: { ...d.state, url } };
 }

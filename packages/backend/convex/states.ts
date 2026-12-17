@@ -1,0 +1,134 @@
+import { v } from "convex/values";
+
+export const platform = v.union(
+  v.literal("web"),
+  v.literal("android"),
+  v.literal("ios"),
+  v.literal("macos"),
+  v.literal("api"),
+  v.literal("mcp"),
+  v.literal("cli"),
+  v.literal("sdk"),
+  v.literal("claude-plugin"),
+  v.literal("codex-plugin"),
+);
+
+export const oauthProvider = v.union(v.literal("github"), v.literal("convex"));
+export const provider = v.union(v.literal("github"), v.literal("convex"), v.literal("apple"), v.literal("play"));
+export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
+
+export const deploymentArtifact = v.object({
+  fileId: v.string(),
+  name: v.string(),
+  url: v.string(),
+});
+
+export const proofStage = v.union(v.literal("before"), v.literal("after"));
+export const proofItem = v.object({
+  storageId: v.id("_storage"),
+  label: v.optional(v.string()),
+  device: v.optional(v.string()),
+  stage: v.optional(proofStage),
+});
+
+export const verificationChecks = v.object({
+  checkErrors: v.optional(v.number()),
+  verifyPassed: v.optional(v.number()),
+  verifyFailed: v.optional(v.number()),
+  overflows: v.optional(v.number()),
+  slowFramePct: v.optional(v.number()),
+  consoleErrors: v.optional(v.number()),
+  propertyTestsPassed: v.optional(v.number()),
+});
+
+export const previewVerification = v.object({
+  summary: v.optional(v.string()),
+  baseRef: v.optional(v.string()),
+  commitSha: v.optional(v.string()),
+  checks: v.optional(verificationChecks),
+  updatedAt: v.number(),
+});
+
+export const connectionFlowState = v.union(
+  v.object({
+    kind: v.literal("pending"),
+    stateHash: v.string(),
+    expiresAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("claimed"),
+    claimedAt: v.number(),
+    expiresAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("completed"),
+    completedAt: v.number(),
+  }),
+  v.object({ kind: v.literal("superseded") }),
+  v.object({ kind: v.literal("expired") }),
+);
+
+export const agentThreadState = v.union(
+  v.object({
+    kind: v.literal("idle"),
+    stoppedThroughOrder: v.number(),
+  }),
+  v.object({
+    kind: v.literal("running"),
+    workflowId: v.string(),
+    activeOrder: v.number(),
+    stoppedThroughOrder: v.number(),
+  }),
+  v.object({
+    kind: v.literal("stopping"),
+    workflowId: v.string(),
+    activeOrder: v.number(),
+    stoppedThroughOrder: v.number(),
+  }),
+);
+
+export const previewState = v.union(
+  v.object({ kind: v.literal("pending") }),
+  v.object({ kind: v.literal("published"), publishedAt: v.number() }),
+  v.object({ kind: v.literal("archived"), archivedAt: v.number() }),
+);
+
+const runMeta = {
+  runId: v.number(),
+  runCreatedAt: v.number(),
+  updatedAt: v.number(),
+};
+
+export const deploymentState = v.union(
+  v.object({
+    kind: v.literal("pending"),
+    ...runMeta,
+    staleAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("building"),
+    ...runMeta,
+    artifacts: v.array(deploymentArtifact),
+    staleAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("success"),
+    ...runMeta,
+    artifacts: v.array(deploymentArtifact),
+    url: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("error"),
+    ...runMeta,
+    errorMessage: v.string(),
+  }),
+  v.object({
+    kind: v.literal("failed"),
+    ...runMeta,
+    errorMessage: v.string(),
+  }),
+  v.object({
+    kind: v.literal("skipped"),
+    ...runMeta,
+  }),
+);

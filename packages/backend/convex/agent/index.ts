@@ -22,7 +22,11 @@ export const getStatus = query({
   args: {}, returns: v.object({ threadId: v.union(v.string(), v.null()), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()) }),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx), row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
-    return { threadId: row?.threadId ?? null, isActive: row?.activeWorkflowId !== undefined, activeOrder: row?.activeOrder ?? null };
+    return {
+      threadId: row?.threadId ?? null,
+      isActive: row !== null && row.state.kind !== "idle",
+      activeOrder: row && row.state.kind !== "idle" ? row.state.activeOrder : null,
+    };
   },
 });
 
@@ -31,7 +35,10 @@ export const listRecent = query({
   handler: async (ctx, args) => {
     const userId = await getAuthUserId(ctx), row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
     if (!userId || !row) return { messages: [], hasMore: false, isActive: false, activeOrder: null };
-    const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5))), { threadId } = row, isActive = row.activeWorkflowId !== undefined, activeOrder = row.activeOrder ?? null;
+    const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5))),
+      { threadId } = row,
+      isActive = row.state.kind !== "idle",
+      activeOrder = row.state.kind !== "idle" ? row.state.activeOrder : null;
     const rawDocs: Array<Parameters<typeof convexAgent.toUIMessages>[0][number]> = [];
     let cursor: string | null = null, reachedEnd = false;
     for (let round = 0; round < 6; round++) {

@@ -177,7 +177,7 @@ export const runTurn = internalAction({
       if (!initial) { finalized = true; return { kind: "done" }; }
       threadId = initial.threadId;
       void log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
-      halted = async () => { const [st, latest] = await Promise.all([readState(), latestAt(ctx, threadId, activePromptId)]); return (st?.stoppedThroughOrder !== undefined && st.stoppedThroughOrder >= activeOrder) || (latest?.order === activeOrder && latest.status === "failed" && latest.error === stopped); };
+      halted = async () => { const [st, latest] = await Promise.all([readState(), latestAt(ctx, threadId, activePromptId)]); return (st !== null && st.state.stoppedThroughOrder >= activeOrder) || (latest?.order === activeOrder && latest.status === "failed" && latest.error === stopped); };
       const promptDoc = await latestAt(ctx, threadId, activePromptId);
       if (!promptDoc || (await halted())) { finalized = true; return { kind: "done" }; }
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
@@ -185,7 +185,7 @@ export const runTurn = internalAction({
       const [sandboxOk, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([
         ensureSandbox(ctx, userId, threadId, ref, stepIndex === 0, halted, (ev, ms, d) => log("sandbox", ev, ms, d)),
         getServiceUrl("ai-gateway").catch(() => ""),
-        !resume && stepIndex === 0 ? pendingUserMessages(ctx, threadId, activeOrder, initial.stoppedThroughOrder) : Promise.resolve([promptDoc]),
+        !resume && stepIndex === 0 ? pendingUserMessages(ctx, threadId, activeOrder, initial.state.stoppedThroughOrder) : Promise.resolve([promptDoc]),
         createRevylMcpAdapter(ctx, userId),
       ]);
       if (revyl.tools.length) void log("agent", "revyl_mcp_ready", undefined, { toolCount: revyl.tools.length });
@@ -238,8 +238,8 @@ export const runTurn = internalAction({
         const steeredMissed: Array<{ _id: string; order: number }> = [];
         const checkControl = async () => {
           const st = await readState();
-          if (ctrl.signal.aborted || (st?.stoppedThroughOrder !== undefined && st.stoppedThroughOrder >= activeOrder)) { fxTurn.cancel(); ctrl.abort(stopped); return true; }
-          for (const s of await pendingUserMessages(ctx, threadId, activeOrder + 1, st?.stoppedThroughOrder)) {
+          if (ctrl.signal.aborted || (st !== null && st.state.stoppedThroughOrder >= activeOrder)) { fxTurn.cancel(); ctrl.abort(stopped); return true; }
+          for (const s of await pendingUserMessages(ctx, threadId, activeOrder + 1, st?.state.stoppedThroughOrder)) {
             const txt = extractText(s.message);
             if (!txt) continue;
             await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: s.order });
@@ -291,7 +291,7 @@ export const runTurn = internalAction({
           return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: false, nextStepIndex: stepIndex + 1, nudge: true };
         }
         await persistStep();
-        const nextSteered = steeredMissed.at(-1) ?? (await pendingUserMessages(ctx, threadId, activeOrder + 1, (await readState())?.stoppedThroughOrder)).at(-1);
+        const nextSteered = steeredMissed.at(-1) ?? (await pendingUserMessages(ctx, threadId, activeOrder + 1, (await readState())?.state.stoppedThroughOrder)).at(-1);
         if (nextSteered) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: nextSteered.order }); return { kind: "continue", promptMessageId: nextSteered._id, order: nextSteered.order, resume: false, nextStepIndex: stepIndex + 1 }; }
         finalized = true;
         return { kind: "done" };

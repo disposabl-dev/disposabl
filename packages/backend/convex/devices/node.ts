@@ -94,11 +94,11 @@ export const stopSession = internalAction({
     }
 
     if (!force) {
-      const thread: { activeWorkflowId?: string } | null = await ctx.runQuery(
+      const thread: { state: { kind: string } } | null = await ctx.runQuery(
         internal.agent.internal.getThreadState,
         { userId },
       );
-      const activeAgent = Boolean(thread?.activeWorkflowId);
+      const activeAgent = Boolean(thread && thread.state.kind !== "idle");
 
       let activeTunnels: number[] = [];
       if (READY_STATES.has(row.state)) {

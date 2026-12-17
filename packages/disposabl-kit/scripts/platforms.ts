@@ -36,10 +36,14 @@ function isModule(file: string) {
 
   // Only import modules using the kit's builders so unrelated Node actions
   // never enter the HTTP action's bundle.
+  if (file === "functions.ts") return false;
   const scanner = file.endsWith(".tsx") ? tsx : ts;
-  return scanner
-    .scanImports(source)
-    .some(({ path }) => /^@disposabl\/kit\/server\/lib\/functions(\.js)?$/.test(path));
+  return (
+    scanner
+      .scanImports(source)
+      .some(({ path }) => /^@disposabl\/kit\/server\/lib\/functions(\.js)?$/.test(path)) ||
+    /\bimport\s*\{[^}]*\bplatform\b[^}]*\}\s*from\s*["'](?:\.\.?\/)+functions(?:\.js)?["']/.test(source)
+  );
 }
 
 function generate(exitOnFail = false) {

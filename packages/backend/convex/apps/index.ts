@@ -10,8 +10,15 @@ import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedAp
 
 const appSummary = v.object({ app: presentedApp, deployments: v.array(schema.doc("deployments")), activePreviewCount: v.number(), lastActivityAt: v.number() });
 async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
-  const [deployments, previews] = await Promise.all([latestDeployments(ctx, app._id), ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect()]);
-  return { ...presentAppDeployments(app, deployments), activePreviewCount: previews.filter((p) => p.status !== "archived").length, lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)) };
+  const [deployments, previews] = await Promise.all([
+    latestDeployments(ctx, app._id),
+    ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect(),
+  ]);
+  return {
+    ...presentAppDeployments(app, deployments),
+    activePreviewCount: previews.filter((p) => p.state.kind !== "archived").length,
+    lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.state.updatedAt)),
+  };
 }
 
 export const create = action({ args: createFields, returns: v.id("apps"), handler: async (ctx, args) => createApp(ctx, { ...args, userId: await requireUserId(ctx) }) });

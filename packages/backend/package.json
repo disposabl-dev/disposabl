@@ -7,9 +7,13 @@
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
     "logs": "convex logs",
     "typecheck": "tsc -p convex",
-    "lint": "bun run generate:platforms && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
+    "diagrams": "bun ../disposabl-kit/scripts/diagrams.ts",
+    "diagrams:check": "bun ../disposabl-kit/scripts/diagrams.ts --check",
+    "test": "vitest run",
+    "check": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun run test",
+    "lint": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
     "generate:platforms": "bun ../disposabl-kit/scripts/platforms.ts",
-    "deploy": "bun run generate:platforms && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""
+    "deploy": "bun run generate:platforms && bun run diagrams:check && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && one export\""
   },
   "dependencies": {
     "@boatdev/convex": "^0.3.0",
@@ -17,6 +21,7 @@
     "@convex-dev/ai-sdk-provider": "^0.3.1",
     "@convex-dev/auth": "2.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
+    "@convex-dev/state-machines": "0.2.1",
     "@convex-dev/static-hosting": "0.2.2",
     "@convex-dev/workflow": "0.5.1",
     "@disposabl/kit": "workspace:*",
@@ -32,6 +37,7 @@
     "zod": "^4"
   },
   "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
     "@emulators/core": "0.15.0",
     "@emulators/github": "0.15.0",
     "@types/libsodium-wrappers": "^0.7.14",
@@ -41,6 +47,7 @@
     "convex-test": "^0.0.76",
     "e2e": "0.26.1",
     "eslint": "^10.16.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2"
+    "typescript": "npm:@typescript/typescript6@^6.0.2",
+    "vitest": "^4.1.10"
   }
 }

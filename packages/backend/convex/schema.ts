@@ -1,91 +1,162 @@
 import { authTables } from "@disposabl/kit/server/auth/schema";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import {
+  agentThreadState,
+  connectionFlowState,
+  deploymentState,
+  deploymentType,
+  oauthProvider,
+  platform,
+  previewState,
+  previewVerification,
+  proofItem,
+} from "./states";
 
-const platform = v.union(v.literal("web"), v.literal("android"), v.literal("ios"), v.literal("macos"), v.literal("api"), v.literal("mcp"), v.literal("cli"), v.literal("sdk"), v.literal("claude-plugin"), v.literal("codex-plugin"));
-export const deploymentStatuses = v.object({ status: v.union(v.literal("pending"), v.literal("building"), v.literal("success"), v.literal("error"), v.literal("skipped"), v.literal("failed")) });
-export const deploymentTypes = v.object({ type: v.union(v.literal("ota"), v.literal("native")) });
-export const provider = v.union(v.literal("github"), v.literal("convex"), v.literal("apple"), v.literal("play"));
-export const github = v.object({ owner: v.string(), installationId: v.string(), member: v.object({ id: v.number(), login: v.string() }), sealedUserToken: v.optional(v.string()), sealedRefreshToken: v.optional(v.string()) });
+export { provider } from "./states";
+export const github = v.object({
+  owner: v.string(),
+  installationId: v.string(),
+  member: v.object({ id: v.number(), login: v.string() }),
+  sealedUserToken: v.optional(v.string()),
+  sealedRefreshToken: v.optional(v.string()),
+});
 export const convex = v.object({ teamId: v.number(), teamSlug: v.string(), sealedAccessToken: v.string() });
-export const apple = v.object({ issuerId: v.string(), sealedCredentials: v.string(), macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })) });
+export const apple = v.object({
+  issuerId: v.string(),
+  sealedCredentials: v.string(),
+  macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })),
+});
 export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
-const flow = { userId: v.id("users"), stateHash: v.string(), expiresAt: v.number() };
 
 export default defineSchema({
   ...authTables,
-  connections: defineTable({ userId: v.id("users"), github: v.optional(github), convex: v.optional(convex), apple: v.optional(apple), play: v.optional(play) }).index("by_userId", ["userId"]),
-  connectionFlows: defineTable(v.union(
-    v.object({ ...flow, provider }),
-    v.object({ ...flow, provider: v.literal("apple"), appleStage: v.literal("credentials") }),
-    v.object({ ...flow, provider: v.literal("apple"), appleStage: v.literal("macos"), macosRequest: v.object({ csr: v.string(), sealedKey: v.string() }) }),
-  )).index("by_stateHash", ["stateHash"]).index("by_userId_and_provider", ["userId", "provider"]),
+  connections: defineTable({
+    userId: v.id("users"),
+    github: v.optional(github),
+    convex: v.optional(convex),
+    apple: v.optional(apple),
+    play: v.optional(play),
+  }).index("by_userId", ["userId"]),
+
+  connectionFlows: defineTable({
+    userId: v.id("users"),
+    provider: oauthProvider,
+    state: connectionFlowState,
+  })
+    .index("by_stateHash", ["state.stateHash"])
+    .index("by_userId_and_provider_and_state", ["userId", "provider", "state.kind"])
+    .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
 
   agentThreads: defineTable({
-    userId: v.id("users"), threadId: v.string(),
-    activeWorkflowId: v.optional(v.string()), activeOrder: v.optional(v.number()), stoppedThroughOrder: v.optional(v.number()),
-    summary: v.optional(v.string()), compactedThroughOrder: v.optional(v.number()), compactedAtOrder: v.optional(v.number()),
-    compactTokenLimit: v.optional(v.number()), idleCompactTokenLimit: v.optional(v.number()), idleCompactDelayMs: v.optional(v.number()),
-    idleCompactJobId: v.optional(v.id("_scheduled_functions")), lastCompactionInputTokens: v.optional(v.number()),
-    lastCompactionCachedInputTokens: v.optional(v.number()), compactionCount: v.optional(v.number()),
-    lastInputTokens: v.optional(v.number()), lastCachedInputTokens: v.optional(v.number()), lastOutputTokens: v.optional(v.number()), lastCostUsd: v.optional(v.number()),
-    totalInputTokens: v.optional(v.number()), totalCachedInputTokens: v.optional(v.number()), totalOutputTokens: v.optional(v.number()), totalCostUsd: v.optional(v.number()),
+    userId: v.id("users"),
+    threadId: v.string(),
+    state: agentThreadState,
+    lastInputTokens: v.number(),
+    lastCachedInputTokens: v.number(),
+    lastOutputTokens: v.number(),
+    lastCostUsd: v.number(),
+    totalInputTokens: v.number(),
+    totalCachedInputTokens: v.number(),
+    totalOutputTokens: v.number(),
+    totalCostUsd: v.number(),
   }).index("by_userId", ["userId"]),
 
   fxSessions: defineTable({
-    userId: v.id("users"), threadId: v.string(), headCursor: v.union(v.string(), v.null()),
-    checkpointThrough: v.optional(v.string()), checkpointStorageId: v.optional(v.id("_storage")),
+    userId: v.id("users"),
+    threadId: v.string(),
+    headCursor: v.union(v.string(), v.null()),
+    checkpointThrough: v.optional(v.string()),
+    checkpointStorageId: v.optional(v.id("_storage")),
   }).index("by_threadId", ["threadId"]),
 
   fxJournal: defineTable({
-    threadId: v.string(), seq: v.number(), idempotencyKey: v.string(), data: v.optional(v.bytes()), storageId: v.optional(v.id("_storage")),
-  }).index("by_threadId_and_seq", ["threadId", "seq"]).index("by_threadId_and_key", ["threadId", "idempotencyKey"]),
+    threadId: v.string(),
+    seq: v.number(),
+    idempotencyKey: v.string(),
+    data: v.optional(v.bytes()),
+    storageId: v.optional(v.id("_storage")),
+  })
+    .index("by_threadId_and_seq", ["threadId", "seq"])
+    .index("by_threadId_and_key", ["threadId", "idempotencyKey"]),
 
   apps: defineTable({
-    userId: v.id("users"), name: v.string(), slug: v.string(), platforms: v.array(platform), features: v.optional(v.array(v.literal("authentication"))),
-    githubOwner: v.string(), githubInstallationId: v.optional(v.string()), githubRepoName: v.string(), githubRepositoryId: v.number(),
-    convexProjectId: v.number(), convexSiteUrl: v.optional(v.string()), feedbackKeyHash: v.optional(v.string()),
-  }).index("by_userId", ["userId"]).index("by_slug", ["slug"]).index("by_githubRepositoryId", ["githubRepositoryId"]).index("by_feedbackKeyHash", ["feedbackKeyHash"]),
+    userId: v.id("users"),
+    name: v.string(),
+    slug: v.string(),
+    platforms: v.array(platform),
+    features: v.optional(v.array(v.literal("authentication"))),
+    githubOwner: v.string(),
+    githubInstallationId: v.optional(v.string()),
+    githubRepoName: v.string(),
+    githubRepositoryId: v.number(),
+    convexProjectId: v.number(),
+    convexSiteUrl: v.optional(v.string()),
+    feedbackKeyHash: v.optional(v.string()),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_slug", ["slug"])
+    .index("by_githubRepositoryId", ["githubRepositoryId"])
+    .index("by_feedbackKeyHash", ["feedbackKeyHash"]),
 
   previews: defineTable({
-    appId: v.id("apps"), branchId: v.optional(v.string()), previewSlug: v.string(), hostname: v.optional(v.string()),
-    status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
-    proofs: v.optional(v.array(v.object({
-      storageId: v.id("_storage"),
-      label: v.optional(v.string()),
-      device: v.optional(v.string()),
-      stage: v.optional(v.union(v.literal("before"), v.literal("after"))),
-    }))),
-    verification: v.optional(v.object({
-      summary: v.optional(v.string()),
-      baseRef: v.optional(v.string()),
-      commitSha: v.optional(v.string()),
-      checks: v.optional(v.object({
-        checkErrors: v.optional(v.number()),
-        verifyPassed: v.optional(v.number()),
-        verifyFailed: v.optional(v.number()),
-        overflows: v.optional(v.number()),
-        slowFramePct: v.optional(v.number()),
-        consoleErrors: v.optional(v.number()),
-        propertyTestsPassed: v.optional(v.number()),
-      })),
-      updatedAt: v.number(),
-    })),
-  }).index("by_appId_and_previewSlug", ["appId", "previewSlug"]).index("by_hostname", ["hostname"]),
+    appId: v.id("apps"),
+    previewSlug: v.string(),
+    hostname: v.string(),
+    state: previewState,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- branch ref metadata is optional in every preview state
+    branchId: v.optional(v.string()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- visual proof attachments may be added in any preview state
+    proofs: v.optional(v.array(proofItem)),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- verification metrics are independent of preview publish state
+    verification: v.optional(previewVerification),
+  })
+    .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
+    .index("by_hostname", ["hostname"])
+    .index("by_state", ["state.kind"]),
 
   deployments: defineTable({
-    appId: v.id("apps"), previewId: v.optional(v.id("previews")), environment: v.union(v.literal("preview"), v.literal("production")),
-    platform, commitSha: v.string(), runCreatedAt: v.optional(v.number()), runId: v.optional(v.number()),
-    ...deploymentStatuses.fields, ...deploymentTypes.fields,
-    artifacts: v.optional(v.array(v.object({ fileId: v.string(), name: v.string(), url: v.optional(v.string()) }))),
-    errorMessage: v.optional(v.string()), url: v.optional(v.string()), updatedAt: v.number(),
+    appId: v.id("apps"),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- production deployments have no preview row in any state
+    previewId: v.optional(v.id("previews")),
+    environment: v.union(v.literal("preview"), v.literal("production")),
+    platform,
+    commitSha: v.string(),
+    type: deploymentType,
+    state: deploymentState,
   })
     .index("by_commit", ["appId", "previewId", "commitSha", "platform", "type"])
-    .index("by_target", ["appId", "environment", "previewId", "platform", "runCreatedAt", "runId", "updatedAt"])
-    .index("by_target_and_type_and_status", ["appId", "environment", "previewId", "platform", "type", "status", "runCreatedAt", "runId", "updatedAt"]),
+    .index("by_target", [
+      "appId",
+      "environment",
+      "previewId",
+      "platform",
+      "state.runCreatedAt",
+      "state.runId",
+      "state.updatedAt",
+    ])
+    .index("by_target_and_type_and_status", [
+      "appId",
+      "environment",
+      "previewId",
+      "platform",
+      "type",
+      "state.kind",
+      "state.runCreatedAt",
+      "state.runId",
+      "state.updatedAt",
+    ])
+    .index("by_state_staleAt", ["state.kind", "state.staleAt"]),
 
   benchmarkEvents: defineTable({
-    ts: v.number(), category: v.string(), event: v.string(), userId: v.optional(v.string()), threadId: v.optional(v.string()),
-    appId: v.optional(v.string()), runId: v.optional(v.number()), durationMs: v.optional(v.number()), data: v.optional(v.any()),
+    ts: v.number(),
+    category: v.string(),
+    event: v.string(),
+    userId: v.optional(v.string()),
+    threadId: v.optional(v.string()),
+    appId: v.optional(v.string()),
+    runId: v.optional(v.number()),
+    durationMs: v.optional(v.number()),
+    data: v.optional(v.any()),
   }).index("by_ts", ["ts"]),
 });

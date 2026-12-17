@@ -4,6 +4,7 @@ import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { isEmbeddedFrame } from './urlSync'
 import type {
+  AppDeployment,
   AppItem,
   AppPreviewItem,
   ChatAttachmentItem,
@@ -557,6 +558,38 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
   }
 }
 
+function toAppDeployment(d: {
+  _id: unknown
+  platform: PlatformKey
+  environment: 'preview' | 'production'
+  type: 'ota' | 'native'
+  commitSha: string
+  state:
+    | { kind: 'pending'; updatedAt: number }
+    | { kind: 'building'; updatedAt: number; artifacts: Array<{ fileId: string; name: string; url: string }> }
+    | { kind: 'success'; updatedAt: number; artifacts: Array<{ fileId: string; name: string; url: string }>; url?: string }
+    | { kind: 'error'; updatedAt: number; errorMessage: string }
+    | { kind: 'failed'; updatedAt: number; errorMessage: string }
+    | { kind: 'skipped'; updatedAt: number }
+}): AppDeployment {
+  return {
+    _id: String(d._id),
+    platform: d.platform,
+    environment: d.environment,
+    status: d.state.kind,
+    type: d.type,
+    commitSha: d.commitSha,
+    updatedAt: d.state.updatedAt,
+    ...(d.state.kind === 'success' && d.state.url !== undefined ? { url: d.state.url } : {}),
+    ...(d.state.kind === 'error' || d.state.kind === 'failed'
+      ? { errorMessage: d.state.errorMessage }
+      : {}),
+    ...(d.state.kind === 'building' || d.state.kind === 'success'
+      ? { artifacts: d.state.artifacts }
+      : {}),
+  }
+}
+
 /**
  * Live Convex backend hook (ONLY mount inside a confirmed ConvexProvider!).
  * Seamlessly falls back to demo state when the user is signed out.
@@ -587,7 +620,7 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
     return liveApps.map((entry) => ({
       ...entry.app,
       _id: String(entry.app._id),
-      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
+      deployments: entry.deployments.map(toAppDeployment),
       activePreviewCount: entry.activePreviewCount,
       lastActivityAt: entry.lastActivityAt,
     }))
@@ -613,9 +646,9 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
       _id: String(entry.preview._id),
       previewSlug: entry.preview.previewSlug,
       branchId: entry.preview.branchId,
-      status: entry.preview.status,
+      status: entry.preview.state.kind,
       _creationTime: entry.preview._creationTime,
-      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
+      deployments: entry.deployments.map(toAppDeployment),
       proofUrls: entry.proofUrls.map((p) => ({
         storageId: String(p.storageId),
         url: p.url,
