@@ -365,6 +365,77 @@
       }
     },
     {
+      "path": "devices/heartbeat",
+      "name": "devices_heartbeat",
+      "command": [
+        "devices",
+        "heartbeat"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Extend the active idle TTL for your running 10-device Boat sandbox.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "devices/start",
+      "name": "devices_start",
+      "command": [
+        "devices",
+        "start"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Start or resume your 10-device Boat Peach Canvas and return its private hosted URL.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "devices/stop",
+      "name": "devices_stop",
+      "command": [
+        "devices",
+        "stop"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Stop and snapshot your 10-device Boat sandbox to pause compute billing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "feedback/createUploadUrlForAgent",
       "name": "feedback_createUploadUrlForAgent",
       "command": [

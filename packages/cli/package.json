@@ -17,6 +17,7 @@
     "index.mjs",
     "auth.mjs",
     "commands.mjs",
+    "devices.mjs",
     "update.mjs",
     "commands.generated.json"
   ],
@@ -30,7 +31,7 @@
   },
   "scripts": {
     "dev": "bun run dev.mjs",
-    "check": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs",
-    "lint": "node --check index.mjs auth.mjs commands.mjs update.mjs dev.mjs version.mjs"
+    "check": "node --check index.mjs auth.mjs commands.mjs devices.mjs update.mjs dev.mjs version.mjs",
+    "lint": "node --check index.mjs auth.mjs commands.mjs devices.mjs update.mjs dev.mjs version.mjs"
   }
 }

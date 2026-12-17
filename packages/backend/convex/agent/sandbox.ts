@@ -19,6 +19,14 @@ const MIME_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", 
 
 export const userRef = (userId: string): SandboxRef => ({ ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` });
 export const trim = (s: string) => (s.length <= 12_000 ? s : `${s.slice(0, 8_000)}\n…[truncated]…\n${s.slice(-4_000)}`);
+const redactSecrets = (s: string): string => {
+  const pk = env.PEACH_API_KEY?.trim();
+  if (!pk) return s;
+  let out = s.includes(pk) ? s.split(pk).join("[REDACTED]") : s;
+  const b64 = Buffer.from(pk, "utf8").toString("base64");
+  if (out.includes(b64)) out = out.split(b64).join("[REDACTED]");
+  return out;
+};
 export const detectImageMediaType = (b: Uint8Array, path = ""): string | null =>
   b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? "image/png"
     : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg"
@@ -38,6 +46,7 @@ async function resolveSandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<R
   return {
     DISPOSABL_API_KEY: key.apiKey, DISPOSABL_API_ORIGIN: key.origin,
     ...(revylKey && { REVYL_API_KEY: revylKey }),
+    PEACH_AGENT: "1",
     ...(gh && { GH_TOKEN: gh, GITHUB_TOKEN: gh, GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "credential.https://github.com.helper", GIT_CONFIG_VALUE_0: "", GIT_CONFIG_KEY_1: "credential.https://github.com.helper", GIT_CONFIG_VALUE_1: GH_CRED_HELPER }),
     ...(cx && { CONVEX_OVERRIDE_ACCESS_TOKEN: cx, CONVEX_ACCESS_TOKEN: cx }),
   };
@@ -65,6 +74,17 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
     else if (Date.now() > deadline) throw new Error(`Boat sandbox timed out (${row.state})`);
     else { await new Promise((r) => setTimeout(r, 200)); row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!; }
   }
+  if (actionKind !== "warm") {
+    const peachKey = env.PEACH_API_KEY?.trim();
+    if (peachKey) {
+      const keyB64 = Buffer.from(peachKey, "utf8").toString("base64");
+      await boat.exec(ctx, {
+        ...ref,
+        command: `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`,
+        timeoutSeconds: 25,
+      }).catch(() => {});
+    }
+  }
   void log("sandbox_ready", Date.now() - t0, { actionKind, snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, threadId });
   return true;
 }
@@ -86,7 +106,7 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
       const base64 = await boat.readFile(ctx, { ...ref, path, encoding: "base64" }), bytes = Buffer.from(base64, "base64"), mimeType = detectImageMediaType(bytes, path);
       if (mimeType) return { type: "libfx.tool-result", text: `Loaded ${path} (${mimeType}, ${bytes.byteLength}B).`, images: [{ type: "image", mimeType, data: base64 }] } satisfies FxToolResult;
     }
-    const content = await boat.readFile(ctx, { ...ref, path, encoding: "utf8" });
+    const content = redactSecrets(await boat.readFile(ctx, { ...ref, path, encoding: "utf8" }));
     if (offset === undefined && limit === undefined) return trim(content);
     const start = Math.max(0, (offset ?? 1) - 1), lines = content.split("\n");
     return trim(lines.slice(start, limit !== undefined ? start + Math.max(1, limit) : lines.length).join("\n"));
@@ -108,7 +128,7 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
   });
   if (readOnly) return [listFiles, readFile, webSearch];
   return [
-    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(r.stdout), stderr: trim(r.stderr) }; }),
+    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(redactSecrets(r.stdout)), stderr: trim(redactSecrets(r.stderr)) }; }),
     readFile,
     hostTool<{ path: string; content: string }>("write_file", "Create or overwrite a UTF-8 file in the Boat sandbox.", { path: "string", content: "string" }, ["path", "content"], true, async ({ path, content }, { signal }) => { signal.throwIfAborted(); await boat.writeFile(ctx, { ...ref, path, content, encoding: "utf8" }); return { ok: true, path, bytes: Buffer.byteLength(content, "utf8") }; }),
     hostTool<{ path: string; old_string: string; new_string: string }>("edit_file", "Replace one exact unique substring in a UTF-8 file in the Boat sandbox.", { path: "string", old_string: "string", new_string: "string" }, ["path", "old_string", "new_string"], true, async ({ path, old_string, new_string }, { signal }) => {
