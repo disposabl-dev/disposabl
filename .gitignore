@@ -13,5 +13,8 @@ node_modules/
 # One native bindings
 .one-native-source.*
 
+# Local verification proofs
+.verify/
+
 # Generated daily changelog
 packages/disposabl-kit/changelog.generated.ts

@@ -9,6 +9,7 @@
     "./features": "./features.ts",
     "./macos": "./macos/AppMenu/Menu.swift",
     "./client/logo": "./client/AppLogo.tsx",
+    "./client/ui": "./client/ui/index.ts",
     "./client/changelog": "./client/changelog/Changelog.web.tsx",
     "./client/feedback": "./client/feedback/Feedback.tsx",
     "./server/auth/*": "./server/auth/*.ts",

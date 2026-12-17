@@ -616,7 +616,14 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
       status: entry.preview.status,
       _creationTime: entry.preview._creationTime,
       deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
-      proofUrls: entry.proofUrls.map((p) => ({ storageId: String(p.storageId), url: p.url })),
+      proofUrls: entry.proofUrls.map((p) => ({
+        storageId: String(p.storageId),
+        url: p.url,
+        ...(p.label ? { label: p.label } : {}),
+        ...(p.device ? { device: p.device } : {}),
+        ...(p.stage ? { stage: p.stage } : {}),
+      })),
+      ...(entry.preview.verification ? { verification: entry.preview.verification } : {}),
     }))
   }, [isAuthenticated, livePreviews, offline.activeAppPreviews])
 

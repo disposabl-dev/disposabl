@@ -10,7 +10,8 @@
     "format": "turbo run format",
     "dev": "bun --env-file=.env --env-file=.env.local turbo run dev",
     "dev:web": "bun --env-file=.env --env-file=.env.local turbo run dev --filter=app",
-    "build": "bun --env-file=.env --env-file=.env.local turbo run build"
+    "build": "bun --env-file=.env --env-file=.env.local turbo run build",
+    "verify:proof": "bun scripts/verify-proof.ts"
   },
   "devDependencies": {
     "convex": "^1.51.2",
