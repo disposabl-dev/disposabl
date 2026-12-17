@@ -4,6 +4,14 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exposed } from "../server/lib/functions";
+import {
+  detectBreakingChanges,
+  extractPlatformContract,
+  formatBreakingChangesError,
+  formatBreakingChangesOverrideWarning,
+  isBreakingOverrideEnabled,
+  type PlatformContractSnapshot,
+} from "./platform-contract";
 
 type Project = {
   name?: string;
@@ -52,8 +60,46 @@ const backend = process.cwd();
 const kitDir = resolve(backend, "../disposabl-kit");
 const cliDir = resolve(backend, "../cli");
 const cliGeneratedPath = join(kitDir, "cli.generated.ts");
+const contractPath = resolve(backend, "platforms.contract.json");
+const hasCli = existsSync(cliDir);
+const allowBreaking = isBreakingOverrideEnabled(process.argv.slice(2), process.env);
 
-if (!existsSync(cliDir)) {
+const platformsPath = resolve(backend, "platforms.generated.ts");
+const imported = (await import(pathToFileURL(platformsPath).href)) as {
+  default: Record<string, Record<string, unknown>>;
+};
+const modules = imported.default ?? {};
+
+const contract = extractPlatformContract(modules, exposed);
+if (existsSync(contractPath)) {
+  let baseline: PlatformContractSnapshot;
+  try {
+    baseline = readJson<PlatformContractSnapshot>(contractPath);
+  } catch (error) {
+    if (!allowBreaking) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error(
+        `✖ Failed to parse ${contractPath}: ${message}\n` +
+          `Fix the file or regenerate it with \`bun run --cwd packages/backend generate:platforms --allow-breaking\`.`,
+      );
+      process.exit(1);
+    }
+    baseline = { version: 1, operations: [] };
+  }
+
+  const breakingChanges = detectBreakingChanges(baseline, contract, { hasCli });
+  if (breakingChanges.length > 0) {
+    if (!allowBreaking) {
+      console.error(formatBreakingChangesError(breakingChanges));
+      process.exit(1);
+    }
+    console.warn(formatBreakingChangesOverrideWarning(breakingChanges));
+  }
+}
+
+writeAtomic(contractPath, JSON.stringify(contract, null, 2) + "\n");
+
+if (!hasCli) {
   writeAtomic(
     cliGeneratedPath,
     [
@@ -95,12 +141,6 @@ writeAtomic(
     "",
   ].join("\n"),
 );
-
-const platformsPath = resolve(backend, "platforms.generated.ts");
-const imported = (await import(pathToFileURL(platformsPath).href)) as {
-  default: Record<string, Record<string, unknown>>;
-};
-const modules = imported.default ?? {};
 
 const operations: Operation[] = [];
 for (const [module, exports] of Object.entries(modules)) {

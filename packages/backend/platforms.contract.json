@@ -1,0 +1,1957 @@
+{
+  "version": 1,
+  "operations": [
+    {
+      "path": "agent/getMessages",
+      "name": "agent_getMessages",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "paginationOpts": {
+            "type": "object",
+            "properties": {
+              "numItems": {
+                "type": "number"
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endCursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "number"
+              },
+              "maximumRowsRead": {
+                "type": "number"
+              },
+              "maximumBytesRead": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "numItems",
+              "cursor"
+            ],
+            "additionalProperties": false
+          },
+          "streamArgs": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "list"
+                  },
+                  "startOrder": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "deltas"
+                  },
+                  "cursors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "streamId": {
+                          "type": "string"
+                        },
+                        "cursor": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "streamId",
+                        "cursor"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cursors"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "paginationOpts"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "role": {
+                  "enum": [
+                    "system",
+                    "user",
+                    "assistant"
+                  ]
+                },
+                "parts": {
+                  "type": "array",
+                  "items": {}
+                },
+                "metadata": {},
+                "key": {
+                  "type": "string"
+                },
+                "order": {
+                  "type": "number"
+                },
+                "stepOrder": {
+                  "type": "number"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "const": "streaming"
+                    },
+                    {
+                      "enum": [
+                        "pending",
+                        "success",
+                        "failed"
+                      ]
+                    }
+                  ]
+                },
+                "agentName": {
+                  "type": "string"
+                },
+                "userId": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                },
+                "_creationTime": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "role",
+                "parts",
+                "key",
+                "order",
+                "stepOrder",
+                "status",
+                "text",
+                "_creationTime"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "continueCursor": {
+            "type": "string"
+          },
+          "isDone": {
+            "type": "boolean"
+          },
+          "splitCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pageStatus": {
+            "anyOf": [
+              {
+                "const": "SplitRecommended"
+              },
+              {
+                "const": "SplitRequired"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "streams": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "list"
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "streamId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "enum": [
+                            "streaming",
+                            "finished",
+                            "aborted"
+                          ]
+                        },
+                        "abortReason": {
+                          "type": "string"
+                        },
+                        "saved": {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "enum": [
+                                "success",
+                                "failed"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "format": {
+                          "enum": [
+                            "UIMessageChunk",
+                            "TextStreamPart"
+                          ]
+                        },
+                        "order": {
+                          "type": "number"
+                        },
+                        "stepOrder": {
+                          "type": "number"
+                        },
+                        "userId": {
+                          "type": "string"
+                        },
+                        "agentName": {
+                          "type": "string"
+                        },
+                        "model": {
+                          "type": "string"
+                        },
+                        "provider": {
+                          "type": "string"
+                        },
+                        "providerOptions": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "type": "object",
+                            "additionalProperties": {}
+                          }
+                        }
+                      },
+                      "required": [
+                        "streamId",
+                        "status",
+                        "order",
+                        "stepOrder"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "messages"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "deltas"
+                  },
+                  "deltas": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "streamId": {
+                          "type": "string"
+                        },
+                        "start": {
+                          "type": "number"
+                        },
+                        "end": {
+                          "type": "number"
+                        },
+                        "parts": {
+                          "type": "array",
+                          "items": {}
+                        }
+                      },
+                      "required": [
+                        "streamId",
+                        "start",
+                        "end",
+                        "parts"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "deltas"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "page",
+          "continueCursor",
+          "isDone"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "agent/getUsage",
+      "name": "agent_getUsage",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string"
+          },
+          "contextWindow": {
+            "type": "number"
+          },
+          "lastInputTokens": {
+            "type": "number"
+          },
+          "lastCachedInputTokens": {
+            "type": "number"
+          },
+          "lastOutputTokens": {
+            "type": "number"
+          },
+          "lastCostUsd": {
+            "type": "number"
+          },
+          "totalInputTokens": {
+            "type": "number"
+          },
+          "totalCachedInputTokens": {
+            "type": "number"
+          },
+          "totalOutputTokens": {
+            "type": "number"
+          },
+          "totalCostUsd": {
+            "type": "number"
+          },
+          "cacheHitRate": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "model",
+          "contextWindow",
+          "totalInputTokens",
+          "totalCachedInputTokens",
+          "totalOutputTokens",
+          "totalCostUsd",
+          "cacheHitRate"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "agent/sendMessage",
+      "name": "agent_sendMessage",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileId": {
+                  "type": "string"
+                },
+                "storageId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "fileId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "userMessageId": {
+            "type": "string"
+          },
+          "steered": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "userMessageId",
+          "steered"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "agent/stopMessage",
+      "name": "agent_stopMessage",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "boolean"
+      }
+    },
+    {
+      "path": "apps/actions/create",
+      "name": "apps_actions_create",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "const": "authentication"
+            }
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "string",
+        "description": "ID of a document in \"apps\""
+      }
+    },
+    {
+      "path": "apps/delete",
+      "name": "apps_delete",
+      "kind": "action",
+      "method": "DELETE",
+      "destructive": true,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "deletedGithubRepo": {
+            "type": "boolean"
+          },
+          "deletedConvexProject": {
+            "type": "boolean"
+          },
+          "deletedPreviews": {
+            "type": "number"
+          },
+          "deletedDeployments": {
+            "type": "number"
+          },
+          "deletedFiles": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "deletedGithubRepo",
+          "deletedConvexProject",
+          "deletedPreviews",
+          "deletedDeployments",
+          "deletedFiles"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/get",
+      "name": "apps_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "object",
+                "properties": {
+                  "userId": {
+                    "type": "string",
+                    "description": "ID of a document in \"users\""
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "platforms": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    }
+                  },
+                  "features": {
+                    "type": "array",
+                    "items": {
+                      "const": "authentication"
+                    }
+                  },
+                  "githubOwner": {
+                    "type": "string"
+                  },
+                  "githubInstallationId": {
+                    "type": "string"
+                  },
+                  "githubRepoName": {
+                    "type": "string"
+                  },
+                  "githubRepositoryId": {
+                    "type": "number"
+                  },
+                  "convexProjectId": {
+                    "type": "number"
+                  },
+                  "convexSiteUrl": {
+                    "type": "string"
+                  },
+                  "feedbackKeyHash": {
+                    "type": "string"
+                  },
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "userId",
+                  "name",
+                  "slug",
+                  "platforms",
+                  "githubOwner",
+                  "githubRepoName",
+                  "githubRepositoryId",
+                  "convexProjectId",
+                  "_id",
+                  "_creationTime"
+                ],
+                "additionalProperties": false
+              },
+              "deployments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"apps\""
+                    },
+                    "previewId": {
+                      "type": "string",
+                      "description": "ID of a document in \"previews\""
+                    },
+                    "environment": {
+                      "enum": [
+                        "preview",
+                        "production"
+                      ]
+                    },
+                    "platform": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "runCreatedAt": {
+                      "type": "number"
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped",
+                        "failed"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "ota",
+                        "native"
+                      ]
+                    },
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "fileId",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "appId",
+                    "environment",
+                    "platform",
+                    "commitSha",
+                    "status",
+                    "type",
+                    "updatedAt",
+                    "_id",
+                    "_creationTime"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "app",
+              "deployments"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "apps/list",
+      "name": "apps_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "userId": {
+              "type": "string",
+              "description": "ID of a document in \"users\""
+            },
+            "name": {
+              "type": "string"
+            },
+            "slug": {
+              "type": "string"
+            },
+            "platforms": {
+              "type": "array",
+              "items": {
+                "enum": [
+                  "web",
+                  "android",
+                  "ios",
+                  "macos",
+                  "api",
+                  "mcp",
+                  "cli",
+                  "sdk",
+                  "claude-plugin",
+                  "codex-plugin"
+                ]
+              }
+            },
+            "features": {
+              "type": "array",
+              "items": {
+                "const": "authentication"
+              }
+            },
+            "githubOwner": {
+              "type": "string"
+            },
+            "githubInstallationId": {
+              "type": "string"
+            },
+            "githubRepoName": {
+              "type": "string"
+            },
+            "githubRepositoryId": {
+              "type": "number"
+            },
+            "convexProjectId": {
+              "type": "number"
+            },
+            "convexSiteUrl": {
+              "type": "string"
+            },
+            "feedbackKeyHash": {
+              "type": "string"
+            },
+            "_id": {
+              "type": "string",
+              "description": "ID of a document in \"apps\""
+            },
+            "_creationTime": {
+              "type": "number"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "userId",
+            "name",
+            "slug",
+            "platforms",
+            "githubOwner",
+            "githubRepoName",
+            "githubRepositoryId",
+            "convexProjectId",
+            "_id",
+            "_creationTime"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "path": "connections/list",
+      "name": "connections_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "enum": [
+            "github",
+            "convex",
+            "apple",
+            "play"
+          ]
+        }
+      }
+    },
+    {
+      "path": "devices/heartbeat",
+      "name": "devices_heartbeat",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok",
+          "ttlSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "devices/start",
+      "name": "devices_start",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "canvasUrl": {
+            "type": "string"
+          },
+          "sandboxId": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "canvasUrl",
+          "sandboxId",
+          "snapshot",
+          "ttlSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "devices/stop",
+      "name": "devices_stop",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "stopped": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "stopped"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "feedback/createUploadUrlForAgent",
+      "name": "feedback_createUploadUrlForAgent",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadUrl",
+          "maxBytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "feedback/report",
+      "name": "feedback_report",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "enum": [
+              "bug",
+              "feedback"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "human",
+              "agent"
+            ]
+          },
+          "platform": {
+            "type": "string"
+          },
+          "context": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "storageId",
+                "filename"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "message"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "accepted": {
+            "const": true
+          },
+          "reportId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "reportId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/attachProof",
+      "name": "previews_attachProof",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"previews\""
+          },
+          "previewSlug": {
+            "type": "string"
+          },
+          "proofs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "label": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                }
+              },
+              "required": [
+                "storageId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "verification": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "baseRef": {
+                "type": "string"
+              },
+              "commitSha": {
+                "type": "string"
+              },
+              "checks": {
+                "type": "object",
+                "properties": {
+                  "checkErrors": {
+                    "type": "number"
+                  },
+                  "verifyPassed": {
+                    "type": "number"
+                  },
+                  "verifyFailed": {
+                    "type": "number"
+                  },
+                  "overflows": {
+                    "type": "number"
+                  },
+                  "slowFramePct": {
+                    "type": "number"
+                  },
+                  "consoleErrors": {
+                    "type": "number"
+                  },
+                  "propertyTestsPassed": {
+                    "type": "number"
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          },
+          "replace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "proofs"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"previews\""
+          },
+          "previewSlug": {
+            "type": "string"
+          },
+          "proofUrls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "url": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "stage": {
+                  "enum": [
+                    "before",
+                    "after"
+                  ]
+                }
+              },
+              "required": [
+                "storageId",
+                "url"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "previewId",
+          "previewSlug",
+          "proofUrls"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/createProofUploadUrl",
+      "name": "previews_createProofUploadUrl",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadUrl",
+          "maxBytes"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "previews/get",
+      "name": "previews_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"previews\""
+          }
+        },
+        "required": [
+          "previewId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "preview": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "branchId": {
+                    "type": "string"
+                  },
+                  "previewSlug": {
+                    "type": "string"
+                  },
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "published",
+                      "archived"
+                    ]
+                  },
+                  "proofs": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "storageId": {
+                          "type": "string",
+                          "description": "ID of a document in \"_storage\""
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "device": {
+                          "type": "string"
+                        },
+                        "stage": {
+                          "enum": [
+                            "before",
+                            "after"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "storageId"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "verification": {
+                    "type": "object",
+                    "properties": {
+                      "summary": {
+                        "type": "string"
+                      },
+                      "baseRef": {
+                        "type": "string"
+                      },
+                      "commitSha": {
+                        "type": "string"
+                      },
+                      "checks": {
+                        "type": "object",
+                        "properties": {
+                          "checkErrors": {
+                            "type": "number"
+                          },
+                          "verifyPassed": {
+                            "type": "number"
+                          },
+                          "verifyFailed": {
+                            "type": "number"
+                          },
+                          "overflows": {
+                            "type": "number"
+                          },
+                          "slowFramePct": {
+                            "type": "number"
+                          },
+                          "consoleErrors": {
+                            "type": "number"
+                          },
+                          "propertyTestsPassed": {
+                            "type": "number"
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "updatedAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "updatedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"previews\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "previewSlug",
+                  "status",
+                  "_id",
+                  "_creationTime"
+                ],
+                "additionalProperties": false
+              },
+              "deployments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"apps\""
+                    },
+                    "previewId": {
+                      "type": "string",
+                      "description": "ID of a document in \"previews\""
+                    },
+                    "environment": {
+                      "enum": [
+                        "preview",
+                        "production"
+                      ]
+                    },
+                    "platform": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "runCreatedAt": {
+                      "type": "number"
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped",
+                        "failed"
+                      ]
+                    },
+                    "type": {
+                      "enum": [
+                        "ota",
+                        "native"
+                      ]
+                    },
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "fileId",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "appId",
+                    "environment",
+                    "platform",
+                    "commitSha",
+                    "status",
+                    "type",
+                    "updatedAt",
+                    "_id",
+                    "_creationTime"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "preview",
+              "deployments"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "previews/list",
+      "name": "previews_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "preview": {
+              "type": "object",
+              "properties": {
+                "appId": {
+                  "type": "string",
+                  "description": "ID of a document in \"apps\""
+                },
+                "branchId": {
+                  "type": "string"
+                },
+                "previewSlug": {
+                  "type": "string"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "published",
+                    "archived"
+                  ]
+                },
+                "proofs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "storageId": {
+                        "type": "string",
+                        "description": "ID of a document in \"_storage\""
+                      },
+                      "label": {
+                        "type": "string"
+                      },
+                      "device": {
+                        "type": "string"
+                      },
+                      "stage": {
+                        "enum": [
+                          "before",
+                          "after"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "storageId"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "verification": {
+                  "type": "object",
+                  "properties": {
+                    "summary": {
+                      "type": "string"
+                    },
+                    "baseRef": {
+                      "type": "string"
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "checks": {
+                      "type": "object",
+                      "properties": {
+                        "checkErrors": {
+                          "type": "number"
+                        },
+                        "verifyPassed": {
+                          "type": "number"
+                        },
+                        "verifyFailed": {
+                          "type": "number"
+                        },
+                        "overflows": {
+                          "type": "number"
+                        },
+                        "slowFramePct": {
+                          "type": "number"
+                        },
+                        "consoleErrors": {
+                          "type": "number"
+                        },
+                        "propertyTestsPassed": {
+                          "type": "number"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                },
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"previews\""
+                },
+                "_creationTime": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "appId",
+                "previewSlug",
+                "status",
+                "_id",
+                "_creationTime"
+              ],
+              "additionalProperties": false
+            },
+            "deployments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "previewId": {
+                    "type": "string",
+                    "description": "ID of a document in \"previews\""
+                  },
+                  "environment": {
+                    "enum": [
+                      "preview",
+                      "production"
+                    ]
+                  },
+                  "platform": {
+                    "enum": [
+                      "web",
+                      "android",
+                      "ios",
+                      "macos",
+                      "api",
+                      "mcp",
+                      "cli",
+                      "sdk",
+                      "claude-plugin",
+                      "codex-plugin"
+                    ]
+                  },
+                  "commitSha": {
+                    "type": "string"
+                  },
+                  "runCreatedAt": {
+                    "type": "number"
+                  },
+                  "runId": {
+                    "type": "number"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "building",
+                      "success",
+                      "error",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
+                  "type": {
+                    "enum": [
+                      "ota",
+                      "native"
+                    ]
+                  },
+                  "artifacts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fileId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fileId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "errorMessage": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  },
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"deployments\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "environment",
+                  "platform",
+                  "commitSha",
+                  "status",
+                  "type",
+                  "updatedAt",
+                  "_id",
+                  "_creationTime"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "preview",
+            "deployments"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "path": "users/me",
+      "name": "users_me",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "userId": {
+            "type": "string",
+            "description": "ID of a document in \"users\""
+          },
+          "label": {
+            "type": "string"
+          },
+          "username": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "userId",
+          "label",
+          "username"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ]
+}

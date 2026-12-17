@@ -71,21 +71,44 @@ function generate() {
   generateCliManifest();
 }
 
+const rawArgs = process.argv.slice(2);
+const isDev = rawArgs.includes("--dev");
+const allowBreaking =
+  rawArgs.includes("--allow-breaking") || rawArgs.includes("--override-breaking");
+const devArgs = rawArgs.filter(
+  (arg) => arg !== "--dev" && arg !== "--allow-breaking" && arg !== "--override-breaking",
+);
+
+class CliManifestExitError extends Error {
+  constructor(public readonly exitCode: number) {
+    super(`Failed to generate platform manifest (exit ${exitCode}).`);
+  }
+}
+
 function generateCliManifest() {
-  const result = Bun.spawnSync([process.execPath, cliManifestScript], {
+  const cmd = [process.execPath, cliManifestScript];
+  if (allowBreaking) cmd.push("--allow-breaking");
+  const result = Bun.spawnSync(cmd, {
     cwd: backend,
     stdout: "inherit",
     stderr: "inherit",
   });
   if (result.exitCode !== 0) {
-    throw new Error(`Failed to generate CLI manifest (exit ${result.exitCode}).`);
+    throw new CliManifestExitError(result.exitCode || 1);
   }
 }
 
-generate();
+try {
+  generate();
+} catch (error) {
+  if (error instanceof CliManifestExitError) {
+    process.exit(error.exitCode);
+  }
+  throw error;
+}
 syncChangelog(root);
 
-if (process.argv[2] === "--dev") {
+if (isDev) {
   const stopChangelogWatch = watchChangelog(root);
   const watchers = [
     watch(convex, { recursive: true }, (_, path) => {
@@ -93,7 +116,9 @@ if (process.argv[2] === "--dev") {
       try {
         generate();
       } catch (error) {
-        console.error(error);
+        if (!(error instanceof CliManifestExitError)) {
+          console.error(error);
+        }
       }
     }),
   ];
@@ -104,13 +129,15 @@ if (process.argv[2] === "--dev") {
           try {
             generateCliManifest();
           } catch (error) {
-            console.error(error);
+            if (!(error instanceof CliManifestExitError)) {
+              console.error(error);
+            }
           }
         }),
       );
     }
   }
-  const child = Bun.spawn(["bunx", "convex", "dev", ...process.argv.slice(3)], {
+  const child = Bun.spawn(["bunx", "convex", "dev", ...devArgs], {
     cwd: backend,
     stdin: "inherit",
     stdout: "inherit",

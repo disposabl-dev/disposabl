@@ -3,7 +3,7 @@
   "globalDependencies": [".changelog/**", "disposabl.json", "patches/**", "packages/disposabl-kit/*.{ts,mjs}", "packages/disposabl-kit/{client,server,scripts}/**"],
   "tasks": {
     "check": { "dependsOn": ["^check"] },
-    "lint": {},
+    "lint": { "passThroughEnv": ["ALLOW_BREAKING_CHANGES", "DISPOSABL_ALLOW_BREAKING_CHANGES"] },
     "format": { "cache": false },
     "dev": { "cache": false, "persistent": true, "env": ["VITE_CONVEX_URL", "CONVEX_DEPLOYMENT"] },
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"], "env": ["VITE_CONVEX_URL"] }
