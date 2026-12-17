@@ -259,6 +259,7 @@ function parseServeArgs(argv: string[]) {
   let appTarget: string | null = null
   let appName: string | null = null
   let canvasPort = 7670
+  let canvasHost = process.platform === 'linux' ? '0.0.0.0' : '127.0.0.1'
   let bridgePort = 7668
   let resolution: 'low' | 'medium' | 'high' = process.platform === 'linux' ? 'low' : 'medium'
   let shouldOpen = process.platform === 'darwin'
@@ -269,6 +270,7 @@ function parseServeArgs(argv: string[]) {
   for (let i = 0; i < args.length; i++) {
     const a = args[i]
     if (a === '--port' && args[i + 1]) canvasPort = Number(args[++i])
+    else if (a === '--host' && args[i + 1]) canvasHost = args[++i]
     else if (a === '--app-port' && args[i + 1]) appTarget = args[++i]
     else if (a === '--app-name' && args[i + 1]) appName = args[++i]
     else if (a === '--bridge-port' && args[i + 1]) bridgePort = Number(args[++i])
@@ -280,7 +282,7 @@ function parseServeArgs(argv: string[]) {
     else if (/^\d+$/.test(a)) appTarget = a
   }
 
-  return { appTarget, appName, canvasPort, bridgePort, resolution, shouldOpen, maxActive }
+  return { appTarget, appName, canvasPort, canvasHost, bridgePort, resolution, shouldOpen, maxActive }
 }
 
 const opts = parseServeArgs(rawArgv)
@@ -432,6 +434,7 @@ type SlotState = {
   error?: string
   lastErrors: string
   lastUsedAt: number
+  touched: boolean
   frameBase64?: string
   busy: Promise<void>
 }
@@ -451,6 +454,7 @@ for (const slot of SLOTS) {
     ptH: slot.ptH,
     lastErrors: 'no errors captured',
     lastUsedAt: 0,
+    touched: false,
     busy: Promise.resolve(),
   })
 }
@@ -482,7 +486,91 @@ function resolveSlotSelection(selector: string | string[] | undefined): SlotStat
   return chosen
 }
 
-const clients = new Set<ServerWebSocket<unknown>>()
+type WsData = { kind: 'ui' } | { kind: 'tunnel'; port: number }
+type TunnelPending = {
+  resolve: (res: Response) => void
+  reject: (err: Error) => void
+  timer: ReturnType<typeof setTimeout>
+}
+type TunnelEntry = {
+  port: number
+  ws: ServerWebSocket<WsData>
+  proxy: ReturnType<typeof Bun.serve>
+  pending: Map<string, TunnelPending>
+}
+
+const clients = new Set<ServerWebSocket<WsData>>()
+const tunnels = new Map<number, TunnelEntry>()
+
+const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'content-encoding', 'accept-encoding'])
+
+function stopTunnel(port: number, expectedWs?: ServerWebSocket<WsData>) {
+  const entry = tunnels.get(port)
+  if (!entry) return
+  if (expectedWs && entry.ws !== expectedWs) return
+  tunnels.delete(port)
+  try {
+    entry.proxy.stop(true)
+  } catch {
+    // ignore
+  }
+  for (const p of entry.pending.values()) {
+    clearTimeout(p.timer)
+    p.reject(new Error('Reverse tunnel disconnected'))
+  }
+  entry.pending.clear()
+}
+
+function startTunnel(port: number, ws: ServerWebSocket<WsData>) {
+  stopTunnel(port)
+  const pending = new Map<string, TunnelPending>()
+  const proxy = Bun.serve({
+    port,
+    hostname: '127.0.0.1',
+    idleTimeout: 60,
+    async fetch(req) {
+      const entry = tunnels.get(port)
+      if (!entry || entry.ws !== ws) {
+        return new Response('Reverse tunnel not connected', { status: 502 })
+      }
+      const reqUrl = new URL(req.url)
+      const id = crypto.randomUUID()
+      const headers: Record<string, string> = {}
+      req.headers.forEach((v, k) => {
+        if (!HOP_HEADERS.has(k.toLowerCase())) headers[k] = v
+      })
+      const bodyBase64 =
+        req.method !== 'GET' && req.method !== 'HEAD'
+          ? Buffer.from(await req.arrayBuffer()).toString('base64')
+          : ''
+      return new Promise<Response>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          pending.delete(id)
+          resolve(new Response('Reverse tunnel request timed out', { status: 504 }))
+        }, 45000)
+        pending.set(id, { resolve, reject, timer })
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'req',
+              id,
+              method: req.method,
+              path: reqUrl.pathname + reqUrl.search,
+              headers,
+              bodyBase64,
+            }),
+          )
+        } catch {
+          clearTimeout(timer)
+          pending.delete(id)
+          resolve(new Response('Reverse tunnel send failed', { status: 502 }))
+        }
+      })
+    },
+  })
+  tunnels.set(port, { port, ws, proxy, pending })
+  ws.send(JSON.stringify({ type: 'ready', port }))
+}
 let focusedSlotId: string | null = null
 let sharedBrowser: PlaywrightBrowser | null = null
 let bridgeMeta: { bridgePort: number; activeRuntime: string; spki?: string; fetchProxyPort?: number } | null = null
@@ -634,7 +722,13 @@ async function evictIfNeeded(excludeId: string): Promise<void> {
   if (opts.maxActive >= SLOTS.length) return
   const active = [...slotStates.values()]
     .filter((s) => s.context && s.slot.id !== excludeId)
-    .sort((a, b) => a.lastUsedAt - b.lastUsedAt)
+    .sort((a, b) => {
+      // Always prefer evicting blank Home Screen slots before slots running an app
+      const aHasApp = a.appTarget ? 1 : 0
+      const bHasApp = b.appTarget ? 1 : 0
+      if (aHasApp !== bHasApp) return aHasApp - bHasApp
+      return a.lastUsedAt - b.lastUsedAt
+    })
   while (active.length >= opts.maxActive) {
     const victim = active.shift()
     if (!victim) break
@@ -743,7 +837,12 @@ async function bootAllSlots() {
   await ensureSharedBrowser()
   const ordered = orderForPool([...slotStates.values()])
   const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
-  await runWithConcurrency(ordered, concurrency, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, initialTarget, opts.appName)))
+  await runWithConcurrency(ordered, concurrency, (st) =>
+    enqueueSlot(st.slot.id, async (s) => {
+      if (s.touched) return
+      await navigateSlot(s, initialTarget, opts.appName)
+    }),
+  )
   console.log(`  All ${SLOTS.length} simulators ready in 1 shared Chromium browser (maxActive=${opts.maxActive}, ${initialTarget ? `loaded ${initialTarget}` : 'blank OS Home Screen'}).`)
 }
 
@@ -773,6 +872,7 @@ async function handleShutdown() {
     await sharedBrowser.close().catch(() => {})
     sharedBrowser = null
   }
+  for (const port of [...tunnels.keys()]) stopTunnel(port)
   process.exit(0)
 }
 process.on('SIGINT', handleShutdown)
@@ -1040,7 +1140,8 @@ const html = `<!doctype html>
       return { w: Math.round(ptW * scale) + 20, h: Math.round(ptH * scale) + 20 };
     }
     function connectWs() {
-      ws = new WebSocket(\`ws://\${location.host}/ws\`);
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      ws = new WebSocket(\`\${proto}//\${location.host}/ws\`);
       ws.addEventListener('message', (ev) => {
         const msg = JSON.parse(ev.data);
         if (msg.type === 'snapshot') { for (const item of msg.items) applySlotUpdate(item); updateBootCounter(); }
@@ -1317,15 +1418,23 @@ const html = `<!doctype html>
 </body>
 </html>`
 
-const server = Bun.serve({
+const server = Bun.serve<WsData>({
   port: opts.canvasPort,
-  hostname: '127.0.0.1',
+  hostname: opts.canvasHost,
   idleTimeout: 120,
   async fetch(req, srv) {
     const url = new URL(req.url)
     if (url.pathname === '/ws') {
-      if (srv.upgrade(req)) return undefined
+      if (srv.upgrade(req, { data: { kind: 'ui' } })) return undefined
       return new Response('Upgrade failed', { status: 400 })
+    }
+    if (url.pathname === '/tunnel') {
+      const port = Number(url.searchParams.get('port') ?? 3100)
+      if (!Number.isInteger(port) || port < 3000 || port > 9999 || port === opts.canvasPort || port === opts.bridgePort) {
+        return Response.json({ error: `Invalid tunnel port ${port}` }, { status: 400 })
+      }
+      if (srv.upgrade(req, { data: { kind: 'tunnel', port } })) return undefined
+      return new Response('Tunnel upgrade failed', { status: 400 })
     }
     if (url.pathname === '/health') {
       return Response.json({
@@ -1334,6 +1443,7 @@ const server = Bun.serve({
         bridgePort: bridgeMeta?.bridgePort ?? opts.bridgePort,
         total: SLOTS.length,
         maxActive: opts.maxActive,
+        tunnels: [...tunnels.keys()],
         items: [...slotStates.values()].map((st) => serializeSlot(st, false)),
       })
     }
@@ -1342,6 +1452,7 @@ const server = Bun.serve({
       const target = body.target?.trim()
       if (!target) return Response.json({ error: 'target port or URL is required' }, { status: 400 })
       const chosen = orderForPool(resolveSlotSelection(body.slots))
+      for (const st of chosen) st.touched = true
       const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
       await runWithConcurrency(chosen, concurrency, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target, body.appName)))
       return Response.json({ ok: true, target, loaded: resolveSlotSelection(body.slots).map((s) => serializeSlot(s, false)) })
@@ -1349,6 +1460,7 @@ const server = Bun.serve({
     if (url.pathname === '/api/clear' && req.method === 'POST') {
       const body = (await req.json().catch(() => ({}))) as { slots?: string | string[] }
       const chosen = orderForPool(resolveSlotSelection(body.slots))
+      for (const st of chosen) st.touched = true
       const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
       await runWithConcurrency(chosen, concurrency, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, null, null)))
       return Response.json({ ok: true, cleared: resolveSlotSelection(body.slots).map((s) => serializeSlot(s, false)) })
@@ -1370,11 +1482,11 @@ const server = Bun.serve({
       return Response.json({ ok: true, slot: serializeSlot(st, false) })
     }
     if (url.pathname === '/api/capture' && req.method === 'POST') {
-      const body = (await req.json().catch(() => ({}))) as { dir?: string; slots?: string | string[]; fresh?: boolean }
+      const body = (await req.json().catch(() => ({}))) as { dir?: string; slots?: string | string[]; fresh?: boolean; includeData?: boolean }
       const dir = body.dir || '/tmp/peach-canvas-shots'
-      mkdirSync(dir, { recursive: true })
+      if (!body.includeData) mkdirSync(dir, { recursive: true })
       const chosen = orderForPool(resolveSlotSelection(body.slots))
-      const files: Array<{ id: string; name: string; path: string; bytes: number }> = []
+      const files: Array<{ id: string; name: string; path: string; bytes: number; dataBase64?: string }> = []
       for (const st of chosen) {
         await enqueueSlot(st.slot.id, async (s) => {
           let bytes: Buffer | null = null
@@ -1387,8 +1499,14 @@ const server = Bun.serve({
           }
           if (bytes) {
             const out = path.join(dir, `${s.slot.id}.png`)
-            writeFileSync(out, bytes)
-            files.push({ id: s.slot.id, name: s.slot.name, path: out, bytes: bytes.byteLength })
+            if (!body.includeData) writeFileSync(out, bytes)
+            files.push({
+              id: s.slot.id,
+              name: s.slot.name,
+              path: out,
+              bytes: bytes.byteLength,
+              ...(body.includeData ? { dataBase64: bytes.toString('base64') } : {}),
+            })
           }
         })
       }
@@ -1445,16 +1563,54 @@ const server = Bun.serve({
     return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })
   },
   websocket: {
+    maxPayloadLength: 64 * 1024 * 1024,
     open(ws) {
+      if (ws.data?.kind === 'tunnel') {
+        try {
+          startTunnel(ws.data.port, ws)
+        } catch (err) {
+          ws.send(JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : String(err) }))
+          ws.close(1011, 'tunnel bind failed')
+        }
+        return
+      }
       clients.add(ws)
       ws.send(JSON.stringify({ type: 'snapshot', items: [...slotStates.values()].map((st) => serializeSlot(st, true)) }))
     },
     close(ws) {
+      if (ws.data?.kind === 'tunnel') {
+        stopTunnel(ws.data.port, ws)
+        return
+      }
       clients.delete(ws)
     },
-    async message(_ws, raw) {
+    async message(ws, raw) {
       try {
         const msg = JSON.parse(String(raw)) as Record<string, unknown>
+        if (ws.data?.kind === 'tunnel') {
+          if (msg.type === 'ping') {
+            ws.send(JSON.stringify({ type: 'pong' }))
+            return
+          }
+          if (msg.type === 'res' && typeof msg.id === 'string') {
+            const entry = tunnels.get(ws.data.port)
+            const pending = entry?.pending.get(msg.id)
+            if (pending) {
+              entry!.pending.delete(msg.id)
+              clearTimeout(pending.timer)
+              const resHeaders = new Headers()
+              const rawHeaders = (msg.headers ?? {}) as Record<string, string>
+              for (const [k, v] of Object.entries(rawHeaders)) {
+                if (!HOP_HEADERS.has(k.toLowerCase()) && typeof v === 'string') {
+                  resHeaders.set(k, v)
+                }
+              }
+              const bodyBuf = typeof msg.bodyBase64 === 'string' && msg.bodyBase64 ? Buffer.from(msg.bodyBase64, 'base64') : null
+              pending.resolve(new Response(bodyBuf, { status: Number(msg.status ?? 200), headers: resHeaders }))
+            }
+          }
+          return
+        }
         if (msg.type === 'refreshAll') {
           for (const st of slotStates.values()) void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s))
           return

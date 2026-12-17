@@ -13,10 +13,11 @@ Runs **4 iOS + 4 Android + 2 foldable iPhone Duo** simulators simultaneously ins
 - **Android (4)**: `and-pixel-10` (Pixel 10), `and-pixel-8-3btn` (Pixel 8 3-button nav), `and-s24` (Galaxy S24), `and-s24-ultra` (Galaxy S24 Ultra)
 - **Foldable iPhone Duos (2)**: `ios-duo-closed` (466×678 cover), `ios-duo-book` (951×669 unfolded Book/split)
 
-## Starting locally vs in Boat
+## Starting locally vs in Boat vs local-to-Boat bridge
 
 - **Boat sandboxes (`disposabl-lite-v4`)**: already running automatically on create/resume (`http://127.0.0.1:7670`) with blank OS Home Screens. Use `peach-canvas` directly.
-- **Local MacBook**: run `bun scripts/peach-canvas.ts` (blank simulators) or `bun scripts/peach-canvas.ts 3100` (auto-loads port 3100 if listening).
+- **Local dev + Boat cloud devices (no local Xcode/Android/Peach needed)**: run `disposabl devices --port 3100` in your project to reverse-tunnel your local `one dev` server into your 10-device Boat Canvas and open the live Canvas UI in your browser. Local agents can then run `disposabl devices status|load|errors|describe|do|posture|capture --dir /tmp/qa` (downloading all 10 PNGs locally).
+- **Local MacBook (direct local Peach)**: run `bun scripts/peach-canvas.ts` (blank simulators) or `bun scripts/peach-canvas.ts 3100` (auto-loads port 3100 if listening).
 
 ## Multi-app & visual QA workflow
 
