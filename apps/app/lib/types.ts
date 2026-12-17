@@ -42,6 +42,30 @@ export type AppItem = {
   lastActivityAt: number
 }
 
+export type AppPreviewProof = {
+  storageId: string
+  url: string
+  label?: string
+  device?: string
+  stage?: 'before' | 'after'
+}
+
+export type AppPreviewVerification = {
+  summary?: string
+  baseRef?: string
+  commitSha?: string
+  checks?: {
+    checkErrors?: number
+    verifyPassed?: number
+    verifyFailed?: number
+    overflows?: number
+    slowFramePct?: number
+    consoleErrors?: number
+    propertyTestsPassed?: number
+  }
+  updatedAt: number
+}
+
 export type AppPreviewItem = {
   _id: string
   previewSlug: string
@@ -49,7 +73,8 @@ export type AppPreviewItem = {
   status: 'pending' | 'published' | 'archived'
   _creationTime: number
   deployments: AppDeployment[]
-  proofUrls: Array<{ storageId: string; url: string }>
+  proofUrls: AppPreviewProof[]
+  verification?: AppPreviewVerification
 }
 
 export type ChatAttachmentItem = {

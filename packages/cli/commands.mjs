@@ -11,6 +11,7 @@ import {
   rotateCliApiKey,
   sessionToken,
 } from "./auth.mjs";
+import { runDevicesCommand } from "./devices.mjs";
 import { runExplicitUpdate } from "./update.mjs";
 
 const output = (result) => console.log(JSON.stringify(result, null, 2));
@@ -104,6 +105,7 @@ function formatRootHelp(manifest, pkg, tree) {
     `Usage: ${bin} <command> [options]`,
     "",
     "Built-in commands:",
+    "  devices [cmd]          Stream local dev server to Disposabl's 10-device Boat Canvas",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",
     "  whoami                 Show the currently signed-in account",
@@ -367,7 +369,7 @@ async function parseOperationArgs(op, tokens) {
   return merged;
 }
 
-async function callOperation(origin, op, args, authOpts) {
+async function callOperation(origin, op, args, authOpts, timeoutMs = 60_000) {
   let { apiKey, managed } = await resolveApiKey(origin, authOpts);
 
   async function send(token) {
@@ -377,7 +379,7 @@ async function callOperation(origin, op, args, authOpts) {
       method: op.method,
       headers,
       redirect: "error",
-      signal: AbortSignal.timeout(60_000),
+      signal: AbortSignal.timeout(timeoutMs),
     };
     if (op.method === "GET") {
       if (Object.keys(args).length > 0) {
@@ -457,6 +459,20 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
   const tokens = rest[0] === "help" ? rest.slice(1) : rest;
   const showHelp = help || rest[0] === "help";
   const [first, ...tail] = tokens;
+
+  if (first === "devices") {
+    const origin = getOrigin();
+    const authOpts = getAuthOpts(origin);
+    await runDevicesCommand({
+      bin: manifest.bin,
+      tail,
+      showHelp,
+      apiOrigin: origin,
+      callDevicesApi: (path, args, timeoutMs = 180_000) =>
+        callOperation(origin, { path, method: "POST" }, args, authOpts, timeoutMs),
+    });
+    return;
+  }
 
   if (first === "login") {
     if (showHelp) {

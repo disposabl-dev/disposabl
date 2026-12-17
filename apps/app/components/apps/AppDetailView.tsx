@@ -550,33 +550,199 @@ export function AppDetailView({
                   </div>
                 </div>
 
+                {prev.verification ? (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {prev.verification.summary ? (
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: 13,
+                          lineHeight: 1.45,
+                          color: 'var(--ds-ink-secondary)',
+                        }}
+                      >
+                        {prev.verification.summary}
+                      </p>
+                    ) : null}
+                    {prev.verification.checks ? (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                        {typeof prev.verification.checks.checkErrors === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor:
+                                prev.verification.checks.checkErrors === 0
+                                  ? 'var(--ds-emerald-soft)'
+                                  : 'var(--ds-error-soft)',
+                              color:
+                                prev.verification.checks.checkErrors === 0
+                                  ? 'var(--ds-emerald)'
+                                  : 'var(--ds-error)',
+                            }}
+                          >
+                            {prev.verification.checks.checkErrors === 0
+                              ? '0 check errors'
+                              : `${prev.verification.checks.checkErrors} check errors`}
+                          </span>
+                        ) : null}
+                        {typeof prev.verification.checks.overflows === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor:
+                                prev.verification.checks.overflows === 0
+                                  ? 'var(--ds-emerald-soft)'
+                                  : 'var(--ds-amber-soft)',
+                              color:
+                                prev.verification.checks.overflows === 0
+                                  ? 'var(--ds-emerald)'
+                                  : 'var(--ds-amber)',
+                            }}
+                          >
+                            {prev.verification.checks.overflows} overflows
+                          </span>
+                        ) : null}
+                        {typeof prev.verification.checks.verifyPassed === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor:
+                                (prev.verification.checks.verifyFailed ?? 0) === 0
+                                  ? 'var(--ds-surface-2)'
+                                  : 'var(--ds-error-soft)',
+                              color:
+                                (prev.verification.checks.verifyFailed ?? 0) === 0
+                                  ? 'var(--ds-ink-secondary)'
+                                  : 'var(--ds-error)',
+                            }}
+                          >
+                            {prev.verification.checks.verifyPassed} verify pass
+                            {(prev.verification.checks.verifyFailed ?? 0) > 0
+                              ? ` · ${prev.verification.checks.verifyFailed} fail`
+                              : ''}
+                          </span>
+                        ) : null}
+                        {typeof prev.verification.checks.slowFramePct === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor: 'var(--ds-surface-2)',
+                              color: 'var(--ds-ink-secondary)',
+                            }}
+                          >
+                            {prev.verification.checks.slowFramePct}% slow frames
+                          </span>
+                        ) : null}
+                        {typeof prev.verification.checks.consoleErrors === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor:
+                                prev.verification.checks.consoleErrors === 0
+                                  ? 'var(--ds-emerald-soft)'
+                                  : 'var(--ds-error-soft)',
+                              color:
+                                prev.verification.checks.consoleErrors === 0
+                                  ? 'var(--ds-emerald)'
+                                  : 'var(--ds-error)',
+                            }}
+                          >
+                            {prev.verification.checks.consoleErrors} console errors
+                          </span>
+                        ) : null}
+                        {typeof prev.verification.checks.propertyTestsPassed === 'number' ? (
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 600,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              fontVariantNumeric: 'tabular-nums',
+                              backgroundColor: 'var(--ds-surface-2)',
+                              color: 'var(--ds-ink-secondary)',
+                            }}
+                          >
+                            {prev.verification.checks.propertyTestsPassed} tests
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+
                 {prev.proofUrls.length > 0 ? (
                   <UI.MediaViewer
                     items={prev.proofUrls.map((p) => ({
                       url: p.url,
-                      alt: `${app.name} preview proof`,
+                      alt:
+                        p.label ??
+                        `${app.name} ${p.stage ? `${p.stage} ` : ''}${p.device ?? 'preview'} proof`,
                     }))}
                   >
-                    <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                       {prev.proofUrls.map((p, i) => (
-                        <UI.MediaViewer.Thumbnail
+                        <div
                           key={p.storageId}
-                          index={i}
-                          style={{
-                            width: 72,
-                            height: 52,
-                            borderRadius: 10,
-                            overflow: 'hidden',
-                            border: '1px solid var(--ds-border)',
-                            padding: 0,
-                          }}
+                          style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 88 }}
                         >
-                          <img
-                            src={p.url}
-                            alt=""
-                            style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                          />
-                        </UI.MediaViewer.Thumbnail>
+                          <UI.MediaViewer.Thumbnail
+                            index={i}
+                            style={{
+                              width: 88,
+                              height: 62,
+                              borderRadius: 10,
+                              overflow: 'hidden',
+                              border: '1px solid var(--ds-border)',
+                              padding: 0,
+                            }}
+                          >
+                            <img
+                              src={p.url}
+                              alt=""
+                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                            />
+                          </UI.MediaViewer.Thumbnail>
+                          {p.stage || p.device || p.label ? (
+                            <span
+                              style={{
+                                fontSize: 10,
+                                fontWeight: 600,
+                                color:
+                                  p.stage === 'after'
+                                    ? 'var(--ds-emerald)'
+                                    : p.stage === 'before'
+                                      ? 'var(--ds-ink-muted)'
+                                      : 'var(--ds-ink-secondary)',
+                                overflow: 'hidden',
+                                textOverflow: 'ellipsis',
+                                whiteSpace: 'nowrap',
+                              }}
+                            >
+                              {p.label ??
+                                [p.stage?.toUpperCase(), p.device].filter(Boolean).join(' · ')}
+                            </span>
+                          ) : null}
+                        </div>
                       ))}
                     </div>
                   </UI.MediaViewer>

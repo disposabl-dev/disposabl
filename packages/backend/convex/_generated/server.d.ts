@@ -52,6 +52,7 @@ type Env = {
   readonly GITHUB_CLIENT_SECRET: string | undefined;
   readonly GITHUB_TOKEN: string | undefined;
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
+  readonly PEACH_API_KEY: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;

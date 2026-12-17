@@ -28,6 +28,8 @@ import type * as deployments_feedback from "../deployments/feedback.js";
 import type * as deployments_github from "../deployments/github.js";
 import type * as deployments_index from "../deployments/index.js";
 import type * as deployments_internal from "../deployments/internal.js";
+import type * as devices_internal from "../devices/internal.js";
+import type * as devices_node from "../devices/node.js";
 import type * as feedback from "../feedback.js";
 import type * as files from "../files.js";
 import type * as gateway_index from "../gateway/index.js";
@@ -69,6 +71,8 @@ declare const fullApi: ApiFromModules<{
   "deployments/github": typeof deployments_github;
   "deployments/index": typeof deployments_index;
   "deployments/internal": typeof deployments_internal;
+  "devices/internal": typeof devices_internal;
+  "devices/node": typeof devices_node;
   feedback: typeof feedback;
   files: typeof files;
   "gateway/index": typeof gateway_index;
