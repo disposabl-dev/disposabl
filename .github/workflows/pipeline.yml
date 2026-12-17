@@ -27,6 +27,7 @@ jobs:
       deployed: ${{ steps.production.outputs.deployed }}
       convex_url: ${{ steps.production.outputs.convex_url }}
       site_url: ${{ steps.production.outputs.site_url }}
+      preview_url: ${{ steps.preview.outputs.site_url }}
       native: ${{ steps.platforms.outputs.native }}
       native_required: ${{ steps.plan.outputs.native_required }}
       native_fallback: ${{ steps.plan.outputs.native_fallback }}
@@ -172,6 +173,63 @@ jobs:
           SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
         run: bun packages/disposabl-kit/scripts/plan-release.ts
+
+  pr-proof:
+    name: pr-proof (PR ${{ github.event.number }})
+    needs: web
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Fetch PR base ref for Before/After comparison
+        run: git fetch --depth=1 origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages and One CLI
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.local/bin/one
+          key: web-${{ runner.os }}-one-3.10.5-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            web-${{ runner.os }}-one-3.10.5-
+      - run: bun install --frozen-lockfile
+      - *install-one
+      - name: Ensure gh CLI supports --attach and ffmpeg is available
+        shell: bash
+        run: |
+          if ! gh pr comment --help 2>/dev/null | grep -q -- '--attach'; then
+            echo "Upgrading gh CLI for native --attach video support..."
+            ver=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r '.tag_name | ltrimstr("v")')
+            curl -fsSL "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_amd64.tar.gz" | tar -xz -C /tmp
+            mkdir -p "$HOME/.local/bin"
+            install -m 755 "/tmp/gh_${ver}_linux_amd64/bin/gh" "$HOME/.local/bin/gh"
+            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          fi
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+          gh --version
+          ffmpeg -version | head -n 1
+      - name: Record Before/After video and post PR comment
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.number }}
+          BASE_REF: origin/${{ github.base_ref }}
+          PREVIEW_URL: ${{ needs.web.outputs.preview_url }}
+        run: |
+          args=(scripts/verify-proof.ts --base "$BASE_REF" --no-peach --pr "$PR_NUMBER" --post-pr)
+          if [[ -n "$PREVIEW_URL" ]]; then
+            args+=(--preview-url "$PREVIEW_URL")
+          fi
+          bun "${args[@]}"
 
   ota:
     name: ${{ needs.web.outputs.ota_first != '' && format('ota ({0})', needs.web.outputs.ota_first) || 'ota' }}

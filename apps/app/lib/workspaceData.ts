@@ -619,6 +619,7 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
       proofUrls: entry.proofUrls.map((p) => ({
         storageId: String(p.storageId),
         url: p.url,
+        ...(p.contentType ? { contentType: p.contentType } : {}),
         ...(p.label ? { label: p.label } : {}),
         ...(p.device ? { device: p.device } : {}),
         ...(p.stage ? { stage: p.stage } : {}),

@@ -12,6 +12,7 @@ import { Glyph, PlatformIcon, PlatformStatusGlyph, PreviewStatusIcon } from '../
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AndroidInstallModal, IosInstallModal, QrShareModal } from './InstallModals'
 import { LivePreview } from './LivePreview'
+import { ProofVideo } from './ProofVideo'
 
 const CONSUMER_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
   { key: 'web', label: 'Web' },
@@ -690,63 +691,91 @@ export function AppDetailView({
                   </div>
                 ) : null}
 
-                {prev.proofUrls.length > 0 ? (
-                  <UI.MediaViewer
-                    items={prev.proofUrls.map((p) => ({
-                      url: p.url,
-                      alt:
-                        p.label ??
-                        `${app.name} ${p.stage ? `${p.stage} ` : ''}${p.device ?? 'preview'} proof`,
-                    }))}
-                  >
-                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-                      {prev.proofUrls.map((p, i) => (
-                        <div
-                          key={p.storageId}
-                          style={{ display: 'flex', flexDirection: 'column', gap: 4, width: 88 }}
-                        >
-                          <UI.MediaViewer.Thumbnail
-                            index={i}
-                            style={{
-                              width: 88,
-                              height: 62,
-                              borderRadius: 10,
-                              overflow: 'hidden',
-                              border: '1px solid var(--ds-border)',
-                              padding: 0,
-                            }}
-                          >
-                            <img
-                              src={p.url}
-                              alt=""
-                              style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                            />
-                          </UI.MediaViewer.Thumbnail>
-                          {p.stage || p.device || p.label ? (
-                            <span
-                              style={{
-                                fontSize: 10,
-                                fontWeight: 600,
-                                color:
-                                  p.stage === 'after'
-                                    ? 'var(--ds-emerald)'
-                                    : p.stage === 'before'
-                                      ? 'var(--ds-ink-muted)'
-                                      : 'var(--ds-ink-secondary)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                              }}
+                {prev.proofUrls.length > 0
+                  ? (() => {
+                      const videos = prev.proofUrls.filter(
+                        (p) => p.contentType?.startsWith('video/') || p.device === 'video',
+                      )
+                      const images = prev.proofUrls.filter(
+                        (p) => !p.contentType?.startsWith('video/') && p.device !== 'video',
+                      )
+                      return (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                          {videos.map((v) => (
+                            <ProofVideo key={v.storageId} url={v.url} label={v.label} />
+                          ))}
+                          {images.length > 0 ? (
+                            <UI.MediaViewer
+                              items={images.map((p) => ({
+                                url: p.url,
+                                alt:
+                                  p.label ??
+                                  `${app.name} ${p.stage ? `${p.stage} ` : ''}${p.device ?? 'preview'} proof`,
+                              }))}
                             >
-                              {p.label ??
-                                [p.stage?.toUpperCase(), p.device].filter(Boolean).join(' · ')}
-                            </span>
+                              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                                {images.map((p, i) => (
+                                  <div
+                                    key={p.storageId}
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      gap: 4,
+                                      width: 88,
+                                    }}
+                                  >
+                                    <UI.MediaViewer.Thumbnail
+                                      index={i}
+                                      style={{
+                                        width: 88,
+                                        height: 62,
+                                        borderRadius: 10,
+                                        overflow: 'hidden',
+                                        border: '1px solid var(--ds-border)',
+                                        padding: 0,
+                                      }}
+                                    >
+                                      <img
+                                        src={p.url}
+                                        alt=""
+                                        style={{
+                                          width: '100%',
+                                          height: '100%',
+                                          objectFit: 'cover',
+                                        }}
+                                      />
+                                    </UI.MediaViewer.Thumbnail>
+                                    {p.stage || p.device || p.label ? (
+                                      <span
+                                        style={{
+                                          fontSize: 10,
+                                          fontWeight: 600,
+                                          color:
+                                            p.stage === 'after'
+                                              ? 'var(--ds-emerald)'
+                                              : p.stage === 'before'
+                                                ? 'var(--ds-ink-muted)'
+                                                : 'var(--ds-ink-secondary)',
+                                          overflow: 'hidden',
+                                          textOverflow: 'ellipsis',
+                                          whiteSpace: 'nowrap',
+                                        }}
+                                      >
+                                        {p.label ??
+                                          [p.stage?.toUpperCase(), p.device]
+                                            .filter(Boolean)
+                                            .join(' · ')}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                ))}
+                              </div>
+                            </UI.MediaViewer>
                           ) : null}
                         </div>
-                      ))}
-                    </div>
-                  </UI.MediaViewer>
-                ) : null}
+                      )
+                    })()
+                  : null}
               </div>
             ))
           )}

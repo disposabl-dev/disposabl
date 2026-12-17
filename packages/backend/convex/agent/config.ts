@@ -62,7 +62,7 @@ export const DEFAULT_SKILLS: readonly SkillRecord[] = [
       "- `disposabl apps get --no-update --json '{\"appId\":\"<appId>\"}'` — returns `githubOwner`, `githubRepoName`, live `url`, and `deployments` (including `.apk`, `.ipa`, and iOS simulator `-ios-sim.zip` artifact URLs!).",
       "- `disposabl apps list --no-update` / `disposabl connections list --no-update` / `disposabl apps delete --no-update --yes --json '{\"appId\":\"<appId>\"}'` (never delete `Disposabl`).",
       "- `disposabl previews create-proof-upload-url --no-update` & `disposabl previews attach-proof --no-update --json '{\"appId\":\"<appId>\",\"previewSlug\":\"<slug>\",\"proofs\":[...],\"verification\":{...}}'` — attach Before/After visual proofs and verification metrics to any Preview.",
-      "- `bun scripts/verify-proof.ts --base main --summary \"...\" [--attach-preview <appId>:<slug>] [--post-pr]` — generate a deterministic Before/After verification proof (`one check`, `one verify --fps`, `bun test` / `fast-check`, and Peach Canvas screenshots) and publish it to the Preview and PR comment.",
+      "- `bun scripts/verify-proof.ts --base main --summary \"...\" [--video <clip.mp4>] [--attach-preview <appId>:<slug>] [--post-pr]` — record a Before/After H.264 proof video (Peach Canvas or headless Chrome CDP + ffmpeg), run `one check`, `one verify --fps`, and `bun test`, and post a pinned PR comment with a native inline GitHub video player (`gh pr comment --attach`).",
       "",
       "## Complete Product Standard (Apps, Games, Agents, Tools)",
       "- Build a **complete, genuinely playable/usable multi-screen product**—never a 1–2 screen mock or stubbed tabs.",

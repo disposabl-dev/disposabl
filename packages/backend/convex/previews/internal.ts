@@ -20,6 +20,7 @@ export const proofItem = v.object({
 export const proofUrlItem = v.object({
   storageId: v.id("_storage"),
   url: v.string(),
+  contentType: v.optional(v.string()),
   label: v.optional(v.string()),
   device: v.optional(v.string()),
   stage: v.optional(proofStage),
@@ -159,11 +160,15 @@ export const attachProof = platformMutation({
 
     const resolved = await Promise.all(
       nextProofs.map(async (p) => {
-        const url = await ctx.storage.getUrl(p.storageId);
+        const [url, meta] = await Promise.all([
+          ctx.storage.getUrl(p.storageId),
+          ctx.db.system.get("_storage", p.storageId),
+        ]);
         return url
           ? {
               storageId: p.storageId,
               url,
+              ...(meta?.contentType ? { contentType: meta.contentType } : {}),
               ...(p.label ? { label: p.label } : {}),
               ...(p.device ? { device: p.device } : {}),
               ...(p.stage ? { stage: p.stage } : {}),
