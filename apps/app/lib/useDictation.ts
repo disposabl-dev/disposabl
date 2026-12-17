@@ -73,7 +73,8 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
   }, [])
 
   const cancel = useCallback(() => {
-    const wasActive = sessionRef.current !== null || latestRef.current !== '' || phaseRef.current !== 'idle'
+    const wasActive =
+      sessionRef.current !== null || latestRef.current !== '' || phaseRef.current !== 'idle'
     clearFinishTimer()
     generationRef.current += 1
     sessionRef.current?.abort()
@@ -234,7 +235,10 @@ export function useDictation(setDraft: DraftUpdater, options?: { enabled?: boole
           return
         }
 
-        finalizeSession(event.transcript, event.type === 'error' ? (event.error ?? 'unknown') : undefined)
+        finalizeSession(
+          event.transcript,
+          event.type === 'error' ? (event.error ?? 'unknown') : undefined,
+        )
       })
 
       if (generationRef.current === id) {
