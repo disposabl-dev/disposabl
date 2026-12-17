@@ -50,7 +50,12 @@ Web and mobile sign-in link to `/legal/privacy` and `/legal/terms-of-use`. Befor
 
 ## Changelog
 
-The website serves an automated, daily platform-grouped changelog at `/changelog`, `/changelog/<YYYY-MM-DD>`, `/changelog.md`, and `/changelog.json`. Add one small markdown fragment per change in `.changelog/<YYYY-MM-DD>-<slug>.md` with YAML frontmatter (`date`, `platforms`, optional `title`) or `### <platform>` sections. The kit automatically coalesces fragments by date and platform on `dev`, `check`, `build`, and `deploy` with no database tables and conflict-free PR merges.
+The website serves a unified, static changelog automatically with no database tables and no CI API keys:
+
+- **`/changelog`** (`/changelog.md`, `/changelog.json`) — Clean, non-technical **What’s new** updates built from root [CHANGELOG.md](CHANGELOG.md) (see `.agents/skills/disposabl-changelog/SKILL.md`), with a **Developer** switch next to search to reveal developer updates (`API`, `MCP`, `CLI`, `SDK`, plugins) and the full commit log.
+- **`/changelog-full`** (`/changelog-full.md`, `/changelog-full.json`, `/changelog-full/<YYYY-MM-DD>.md`) — Opens with the **Developer** switch enabled and serves the full deterministic git commit log (`git log`) directly for agents and developers.
+
+Both are regenerated automatically on `bun install`, `dev`, `lint`, `build`, and `deploy`.
 
 ## Platforms
 

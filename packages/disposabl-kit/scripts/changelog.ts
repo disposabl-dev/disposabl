@@ -11,6 +11,7 @@ export function syncChangelog(rootDir = repoRoot) {
 
 export function watchChangelog(rootDir = repoRoot): () => void {
   const dir = join(rootDir, ".changelog");
+  const gitHead = join(rootDir, ".git", "HEAD");
   const watchers: FSWatcher[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -25,14 +26,16 @@ export function watchChangelog(rootDir = repoRoot): () => void {
     }, 50);
   };
 
+  let changelogDirWatched = false;
   const attachDir = () => {
-    if (watchers.length > 1 || !existsSync(dir)) return;
+    if (changelogDirWatched || !existsSync(dir)) return;
     try {
       watchers.push(
         watch(dir, (_, name) => {
           if (!name || name.endsWith(".md")) schedule();
         }),
       );
+      changelogDirWatched = true;
     } catch {
       // Directory may be created or removed mid-edit.
     }
@@ -44,13 +47,21 @@ export function watchChangelog(rootDir = repoRoot): () => void {
         if (name === ".changelog") {
           attachDir();
           schedule();
-        } else if (name === "disposabl.json") {
+        } else if (name === "CHANGELOG.md" || name === "disposabl.json") {
           schedule();
         }
       }),
     );
   } catch {
     // Ignore watcher errors on read-only environments.
+  }
+
+  if (existsSync(gitHead)) {
+    try {
+      watchers.push(watch(gitHead, () => schedule()));
+    } catch {
+      // Ignore git HEAD watch failures.
+    }
   }
 
   attachDir();

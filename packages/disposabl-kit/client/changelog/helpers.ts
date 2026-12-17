@@ -1,159 +1,123 @@
 import type {
   ChangelogDay,
-  ChangelogItem,
+  ChangelogEntry,
   ChangelogPlatform,
-  ChangelogPlatformGroup,
+  FullChangelogCommit,
+  FullChangelogDay,
 } from './types'
 
-export const DEFAULT_DAY_PREVIEW_LIMIT = 4
-
-export function itemMatches(item: ChangelogItem, query: string): boolean {
-  if (!query) return true
-  if (item.title.toLowerCase().includes(query)) return true
-  return item.bullets.some((bullet) => bullet.toLowerCase().includes(query))
+const LABELS: Record<ChangelogPlatform, string> = {
+  web: 'Web',
+  ios: 'iOS',
+  android: 'Android',
+  macos: 'Mac',
+  linux: 'Linux',
+  windows: 'Windows',
+  api: 'API',
+  mcp: 'MCP',
+  cli: 'CLI',
+  'typescript-sdk': 'SDK',
+  'claude-plugin': 'Claude Plugin',
+  'codex-plugin': 'Codex Plugin',
+  general: 'All platforms',
 }
 
-export function filterGroup(
-  group: ChangelogPlatformGroup,
-  selectedPlatform: string,
-  query: string,
-): ChangelogPlatformGroup | null {
-  if (selectedPlatform && group.platform !== selectedPlatform) return null
-  if (!query) return group
-  const platformMatches =
-    group.label.toLowerCase().includes(query) || group.platform.toLowerCase().includes(query)
-  if (platformMatches) return group
-  const items = group.items
-    .map((item) => {
-      if (item.title.toLowerCase().includes(query)) return item
-      const bullets = item.bullets.filter((bullet) => bullet.toLowerCase().includes(query))
-      return bullets.length ? { ...item, bullets } : null
-    })
-    .filter((item): item is ChangelogItem => item !== null)
-  if (!items.length) return null
-  const changeCount = items.reduce((sum, item) => sum + item.bullets.length, 0)
-  return { ...group, items, changeCount }
+export function platformLabel(platform: ChangelogPlatform): string {
+  return LABELS[platform] ?? platform
 }
 
 export interface FilteredChangelogDay {
   day: ChangelogDay
-  groups: ChangelogPlatformGroup[]
-  changeCount: number
+  entries: ChangelogEntry[]
 }
 
 export function filterChangelogDays(
   days: readonly ChangelogDay[],
   selectedPlatform: string,
   rawQuery: string,
-  filterDate = '',
+  includeTechnical = false,
 ): FilteredChangelogDay[] {
   const query = rawQuery.trim().toLowerCase()
   const result: FilteredChangelogDay[] = []
+
   for (const day of days) {
-    if (filterDate && day.date !== filterDate) continue
-    const groups = day.platforms
-      .map((group) => filterGroup(group, selectedPlatform, query))
-      .filter((group): group is ChangelogPlatformGroup => group !== null)
-    if (!groups.length) continue
-    const changeCount = groups.reduce((sum, group) => sum + group.changeCount, 0)
-    result.push({ day, groups, changeCount })
+    const entries = day.entries.filter((entry) => {
+      if (!includeTechnical && entry.technical) return false
+      if (selectedPlatform) {
+        const appliesToSelected =
+          entry.platforms.includes(selectedPlatform as ChangelogPlatform) ||
+          entry.platforms.includes('general')
+        if (!appliesToSelected) return false
+      }
+      if (!query) return true
+      if (entry.title.toLowerCase().includes(query)) return true
+      if (entry.summary?.toLowerCase().includes(query)) return true
+      if (entry.bullets.some((bullet) => bullet.toLowerCase().includes(query))) return true
+      return entry.platforms.some(
+        (platform) =>
+          platform.toLowerCase().includes(query) ||
+          platformLabel(platform).toLowerCase().includes(query),
+      )
+    })
+    if (entries.length) result.push({ day, entries })
   }
+
   return result
 }
 
-export interface DayPreviewSlice {
-  visibleGroups: ChangelogPlatformGroup[]
-  totalBullets: number
-  shownBullets: number
-  hiddenBullets: number
-  hiddenPlatforms: { platform: ChangelogPlatform; label: string }[]
+export interface FilteredFullDay {
+  day: FullChangelogDay
+  commits: FullChangelogCommit[]
+  entries: ChangelogEntry[]
 }
 
-export function sliceDayPreview(
-  groups: readonly ChangelogPlatformGroup[],
-  limit: number,
-  expanded: boolean,
-): DayPreviewSlice {
-  const totalBullets = groups.reduce((sum, group) => sum + group.changeCount, 0)
-  if (expanded || limit <= 0 || totalBullets <= limit) {
-    return {
-      visibleGroups: [...groups],
-      totalBullets,
-      shownBullets: totalBullets,
-      hiddenBullets: 0,
-      hiddenPlatforms: [],
-    }
+export function filterFullChangelogDays(
+  days: readonly FullChangelogDay[],
+  selectedPlatform: string,
+  selectedType: string,
+  rawQuery: string,
+): FilteredFullDay[] {
+  const query = rawQuery.trim().toLowerCase()
+  const result: FilteredFullDay[] = []
+
+  for (const day of days) {
+    const commits = selectedPlatform
+      ? []
+      : day.commits.filter((commit) => {
+          if (selectedType && commit.type !== selectedType) return false
+          if (!query) return true
+          return (
+            commit.hash.toLowerCase().includes(query) ||
+            commit.subject.toLowerCase().includes(query) ||
+            (commit.scope?.toLowerCase().includes(query) ?? false) ||
+            (commit.body?.some((line) => line.toLowerCase().includes(query)) ?? false)
+          )
+        })
+    const entries = selectedType
+      ? []
+      : day.entries.filter((entry) => {
+          if (selectedPlatform) {
+            const appliesToSelected =
+              entry.platforms.includes(selectedPlatform as ChangelogPlatform) ||
+              entry.platforms.includes('general')
+            if (!appliesToSelected) return false
+          }
+          if (!query) return true
+          return (
+            entry.title.toLowerCase().includes(query) ||
+            (entry.summary?.toLowerCase().includes(query) ?? false) ||
+            entry.bullets.some((bullet) => bullet.toLowerCase().includes(query)) ||
+            entry.platforms.some(
+              (platform) =>
+                platform.toLowerCase().includes(query) ||
+                platformLabel(platform).toLowerCase().includes(query),
+            )
+          )
+        })
+    if (commits.length || entries.length) result.push({ day, commits, entries })
   }
 
-  let remaining = limit
-  const visibleGroups: ChangelogPlatformGroup[] = []
-  const hiddenPlatforms: { platform: ChangelogPlatform; label: string }[] = []
-
-  for (const group of groups) {
-    if (remaining <= 0) {
-      hiddenPlatforms.push({ platform: group.platform, label: group.label })
-      continue
-    }
-
-    const items: ChangelogItem[] = []
-    let groupShown = 0
-    for (const item of group.items) {
-      if (remaining <= 0) break
-      const taken = item.bullets.slice(0, remaining)
-      if (taken.length) {
-        items.push({ title: item.title, bullets: taken })
-        remaining -= taken.length
-        groupShown += taken.length
-      }
-    }
-
-    if (items.length) {
-      visibleGroups.push({
-        platform: group.platform,
-        label: group.label,
-        items,
-        changeCount: groupShown,
-      })
-    }
-
-    if (groupShown < group.changeCount && groupShown === 0) {
-      hiddenPlatforms.push({ platform: group.platform, label: group.label })
-    }
-  }
-
-  const shownBullets = limit - remaining
-  return {
-    visibleGroups,
-    totalBullets,
-    shownBullets,
-    hiddenBullets: totalBullets - shownBullets,
-    hiddenPlatforms,
-  }
-}
-
-export function buildFilteredMarkdown(
-  appName: string,
-  filtered: readonly FilteredChangelogDay[],
-  singleDay?: ChangelogDay,
-): string {
-  if (!filtered.length) return ''
-  const lines: string[] = singleDay
-    ? [`# ${appName} Changelog — ${singleDay.label}`, '']
-    : [`# ${appName} Changelog`, '']
-
-  for (const { day, groups } of filtered) {
-    if (!singleDay) lines.push(`## ${day.label}`, '')
-    const prefix = singleDay ? '##' : '###'
-    for (const group of groups) {
-      lines.push(`${prefix} ${group.label} (\`/changelog/${day.date}#${group.platform}\`)`, '')
-      for (const item of group.items) {
-        if (item.title) lines.push(`**${item.title}**`, '')
-        for (const bullet of item.bullets) lines.push(`- ${bullet}`)
-        lines.push('')
-      }
-    }
-  }
-  return lines.join('\n').trimEnd() + '\n'
+  return result
 }
 
 export type InlineToken =

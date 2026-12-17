@@ -13,36 +13,60 @@ export type ChangelogPlatform =
   | 'codex-plugin'
   | 'general'
 
-export interface ChangelogItem {
+export interface ChangelogEntry {
   title: string
+  summary?: string
   bullets: string[]
-}
-
-export interface ChangelogPlatformGroup {
-  platform: ChangelogPlatform
-  label: string
-  items: ChangelogItem[]
-  changeCount: number
+  platforms: ChangelogPlatform[]
+  technical: boolean
 }
 
 export interface ChangelogDay {
   date: string
   label: string
-  platforms: ChangelogPlatformGroup[]
-  changeCount: number
+  entries: ChangelogEntry[]
+  platforms: ChangelogPlatform[]
   markdown: string
 }
 
-export interface ChangelogPlatformSummary {
+export interface ChangelogPlatformOption {
   platform: ChangelogPlatform
   label: string
-  count: number
+  technical: boolean
 }
 
 export interface ChangelogDocument {
   appName: string
-  platforms: ChangelogPlatformSummary[]
+  platforms: ChangelogPlatformOption[]
   days: ChangelogDay[]
-  totalChanges: number
+  totalEntries: number
+  markdown: string
+}
+
+export interface FullChangelogCommit {
+  hash: string
+  date: string
+  subject: string
+  type: string
+  scope?: string
+  pr?: number
+  body?: string[]
+}
+
+export interface FullChangelogDay {
+  date: string
+  label: string
+  commits: FullChangelogCommit[]
+  entries: ChangelogEntry[]
+  markdown: string
+}
+
+export interface FullChangelogDocument {
+  appName: string
+  latestHash?: string
+  latestDate?: string
+  totalCommits: number
+  types: string[]
+  days: FullChangelogDay[]
   markdown: string
 }

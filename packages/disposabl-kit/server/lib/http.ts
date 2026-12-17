@@ -1,11 +1,11 @@
 import { registerStaticRoutes } from "@convex-dev/static-hosting";
 import { httpActionGeneric, httpRouter, type HttpRouter } from "convex/server";
-import changelog from "../../changelog.generated";
+import changelog, { fullChangelog } from "../../changelog.generated";
 import { cliConfig } from "../../cli.generated";
 import { authenticationEnabled } from "../../features";
 import { changelogPaths, webPaths } from "../../routes";
 import { mobileReturn } from "../auth/providers";
-import { resolveChangelogResponse } from "./changelog";
+import { resolveChangelogResponse, resolveFullChangelogResponse } from "./changelog";
 import { createInstallHandler } from "./install";
 
 export function createHttpRouter(
@@ -60,11 +60,26 @@ export function createHttpRouter(
     ),
   );
 
+  const fullChangelogRoute = httpActionGeneric(async (ctx, request) =>
+    resolveFullChangelogResponse(
+      new URL(request.url).pathname,
+      request.headers.get("Accept"),
+      fullChangelog,
+      (assetPath) => fetchStaticHtml(ctx, assetPath),
+    ),
+  );
+
   http.route({ path: "/changelog", method: "GET", handler: changelogRoute });
   http.route({ path: "/changelog.html", method: "GET", handler: changelogRoute });
   http.route({ path: "/changelog.md", method: "GET", handler: changelogRoute });
   http.route({ path: "/changelog.json", method: "GET", handler: changelogRoute });
   http.route({ pathPrefix: "/changelog/", method: "GET", handler: changelogRoute });
+
+  http.route({ path: "/changelog-full", method: "GET", handler: fullChangelogRoute });
+  http.route({ path: "/changelog-full.html", method: "GET", handler: fullChangelogRoute });
+  http.route({ path: "/changelog-full.md", method: "GET", handler: fullChangelogRoute });
+  http.route({ path: "/changelog-full.json", method: "GET", handler: fullChangelogRoute });
+  http.route({ pathPrefix: "/changelog-full/", method: "GET", handler: fullChangelogRoute });
 
   const changelogPathSet = new Set(changelogPaths);
   for (const path of [...webPaths, ...pages]) {

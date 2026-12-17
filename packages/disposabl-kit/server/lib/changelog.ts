@@ -1,4 +1,9 @@
-import type { ChangelogDay, ChangelogDocument } from "../../client/changelog/types";
+import type {
+  ChangelogDay,
+  ChangelogDocument,
+  FullChangelogDay,
+  FullChangelogDocument,
+} from "../../client/changelog/types";
 
 const CONTENT_HEADERS = {
   "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
@@ -33,22 +38,27 @@ function textResponse(body: string, contentType: string, vary = false): Response
   });
 }
 
-export async function resolveChangelogResponse(
+async function resolveDocRoutes<
+  Doc extends { markdown: string; days: readonly Day[] },
+  Day extends { date: string; markdown: string },
+>(
+  base: string,
   pathname: string,
   accept: string | null,
-  doc: ChangelogDocument,
+  doc: Doc,
   readPageHtml: (assetPath: string) => Promise<Response | null>,
+  options: { hasPerDayHtml: boolean },
 ): Promise<Response> {
-  if (pathname === "/changelog.md") {
+  if (pathname === `${base}.md`) {
     return textResponse(doc.markdown, "text/markdown; charset=utf-8");
   }
-  if (pathname === "/changelog.json") {
+  if (pathname === `${base}.json`) {
     return textResponse(JSON.stringify(doc, null, 2) + "\n", "application/json; charset=utf-8");
   }
 
   const respondDoc = async (
     assetPath: string,
-    jsonPayload: ChangelogDocument | ChangelogDay,
+    jsonPayload: Doc | Day,
     markdown: string,
   ): Promise<Response> => {
     const format = selectChangelogFormat(accept);
@@ -61,12 +71,13 @@ export async function resolveChangelogResponse(
     return new Response(page.body, { status: 200, headers: HTML_HEADERS });
   };
 
-  if (pathname === "/changelog" || pathname === "/changelog/" || pathname === "/changelog.html") {
-    return respondDoc("/changelog.html", doc, doc.markdown);
+  if (pathname === base || pathname === `${base}/` || pathname === `${base}.html`) {
+    return respondDoc(`${base}.html`, doc, doc.markdown);
   }
 
-  if (pathname.startsWith("/changelog/")) {
-    const rest = pathname.slice("/changelog/".length).replace(/\/+$/, "");
+  const prefix = `${base}/`;
+  if (pathname.startsWith(prefix)) {
+    const rest = pathname.slice(prefix.length).replace(/\/+$/, "");
     const mdMatch = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(rest);
     if (mdMatch) {
       const day = doc.days.find((d) => d.date === mdMatch[1]);
@@ -82,9 +93,39 @@ export async function resolveChangelogResponse(
     const htmlMatch = /^(\d{4}-\d{2}-\d{2})(?:\.html)?$/.exec(rest);
     if (htmlMatch) {
       const day = doc.days.find((d) => d.date === htmlMatch[1]);
-      if (day) return respondDoc(`/changelog/${day.date}.html`, day, day.markdown);
+      if (day) {
+        const assetPath = options.hasPerDayHtml ? `${base}/${day.date}.html` : `${base}.html`;
+        return respondDoc(assetPath, day, day.markdown);
+      }
     }
   }
 
   return new Response("Not Found", { status: 404 });
+}
+
+export async function resolveChangelogResponse(
+  pathname: string,
+  accept: string | null,
+  doc: ChangelogDocument,
+  readPageHtml: (assetPath: string) => Promise<Response | null>,
+): Promise<Response> {
+  return resolveDocRoutes<ChangelogDocument, ChangelogDay>("/changelog", pathname, accept, doc, readPageHtml, {
+    hasPerDayHtml: false,
+  });
+}
+
+export async function resolveFullChangelogResponse(
+  pathname: string,
+  accept: string | null,
+  doc: FullChangelogDocument,
+  readPageHtml: (assetPath: string) => Promise<Response | null>,
+): Promise<Response> {
+  return resolveDocRoutes<FullChangelogDocument, FullChangelogDay>(
+    "/changelog-full",
+    pathname,
+    accept,
+    doc,
+    readPageHtml,
+    { hasPerDayHtml: false },
+  );
 }

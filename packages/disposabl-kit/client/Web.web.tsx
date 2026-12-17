@@ -3,7 +3,6 @@ import type { FunctionReference } from 'convex/server'
 import { Head, MetaTheme, SchemeProvider, Slot, usePathname, useRouter } from 'one'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
-import generatedChangelog from '../changelog.generated'
 import {
   WebAuthMenu,
   WebAuthOverlay,
@@ -19,44 +18,40 @@ import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
 import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
 
 const pageTitles: Record<string, string> = {
-  '/changelog': 'Changelog',
+  '/changelog': 'What’s new',
+  '/changelog-full': 'Full changelog',
   '/connect': 'Connect an agent',
   '/download': 'Download build',
   '/legal/privacy': 'Privacy Policy',
   '/legal/terms-of-use': 'Terms of Use',
 }
 
-function changelogDateFromPath(pathname: string): string | undefined {
-  if (!pathname.startsWith('/changelog/')) return undefined
-  const rest = pathname.slice('/changelog/'.length).replace(/\/+$/, '')
-  return /^\d{4}-\d{2}-\d{2}$/.test(rest) ? rest : undefined
-}
-
 export function WebLayout({ auth }: { auth: AuthApi }) {
   const pathname = usePathname()
-  const changelogDate = changelogDateFromPath(pathname)
-  const changelogDay = changelogDate
-    ? generatedChangelog.days.find((day) => day.date === changelogDate)
-    : undefined
-  const isChangelog = pathname === '/changelog' || pathname === '/changelog/' || Boolean(changelogDate)
-  const title = changelogDay
-    ? `${changelogDay.label} · Changelog`
-    : pageTitles[pathname] ?? (isChangelog ? 'Changelog' : undefined)
-  const description = changelogDay
-    ? `${changelogDay.label} updates for ${project.name}.`
-    : isChangelog
-      ? `Daily product updates and release notes for ${project.name}.`
+  const isChangelog = pathname === '/changelog' || pathname === '/changelog/' || pathname.startsWith('/changelog/')
+  const isFullChangelog =
+    pathname === '/changelog-full' || pathname === '/changelog-full/' || pathname.startsWith('/changelog-full/')
+  const title =
+    pageTitles[pathname] ?? (isChangelog ? 'What’s new' : isFullChangelog ? 'Full changelog' : undefined)
+  const description = isChangelog
+    ? `Latest updates and improvements to ${project.name}.`
+    : isFullChangelog
+      ? `Full deterministic repository changelog for ${project.name}.`
       : undefined
-  const markdownHref = changelogDay ? `/changelog/${changelogDay.date}.md` : '/changelog.md'
+  const markdownHref = isFullChangelog ? '/changelog-full.md' : '/changelog.md'
+  const jsonHref = isFullChangelog ? '/changelog-full.json' : '/changelog.json'
   return (
     <>
       <Head>
         <title>{title ? title + ' · ' + project.name : project.name}</title>
         {description ? <meta name="description" content={description} /> : null}
-        {isChangelog ? (
+        {isChangelog || isFullChangelog ? (
           <>
             <link rel="alternate" type="text/markdown" href={markdownHref} />
-            <link rel="alternate" type="application/json" href="/changelog.json" />
+            <link rel="alternate" type="application/json" href={jsonHref} />
+            {isChangelog ? (
+              <link rel="alternate" type="text/markdown" href="/changelog-full.md" />
+            ) : null}
           </>
         ) : null}
         <link rel="icon" href="/app-icon.png" />
@@ -199,9 +194,16 @@ export function WebPage({
     document.dispatchEvent(new Event('starter-ready'))
   }, [])
 
-  if (path === '/changelog' || path === '/changelog/') return <ChangelogPage />
-  const changelogDate = changelogDateFromPath(path)
-  if (changelogDate) return <ChangelogPage date={changelogDate} />
+  if (path === '/changelog' || path === '/changelog/' || path.startsWith('/changelog/')) {
+    return <ChangelogPage />
+  }
+  if (
+    path === '/changelog-full' ||
+    path === '/changelog-full/' ||
+    path.startsWith('/changelog-full/')
+  ) {
+    return <ChangelogPage defaultTechnical />
+  }
   if (path === '/legal/privacy') return <PrivacyPolicy />
   if (path === '/legal/terms-of-use') return <TermsOfUse />
   if (!authenticationEnabled) {
