@@ -1,16 +1,17 @@
-import { toJsonSchema } from "@convex-dev/mcp";
-import { v, type GenericValidator } from "convex/values";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exposed } from "../server/lib/functions";
+import {
+  detectBreakingChanges,
+  extractExposedOperations,
+  formatBreakingReport,
+  isBreakingOverrideEnabled,
+  toPlatformContract,
+  type PlatformContract,
+} from "./platform-contract";
 
-type Project = {
-  name?: string;
-  scheme?: string;
-  features?: string[];
-};
-
+type Project = { name?: string; scheme?: string; features?: string[] };
 type CliPackage = {
   name?: string;
   private?: boolean;
@@ -18,28 +19,13 @@ type CliPackage = {
   disposabl?: { origin?: string; cloudOrigin?: string };
 };
 
-type Operation = {
-  path: string;
-  name: string;
-  command: string[];
-  aliases: string[];
-  method: "GET" | "POST" | "DELETE";
-  kind: "query" | "mutation" | "action";
-  destructive: boolean;
-  description: string;
-  inputSchema: Record<string, unknown>;
-};
-
-function toKebab(segment: string) {
-  return segment
+const toKebab = (s: string) =>
+  s
     .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
     .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
     .toLowerCase();
-}
 
-function readJson<T>(file: string): T {
-  return JSON.parse(readFileSync(file, "utf8")) as T;
-}
+const readJson = <T>(file: string) => JSON.parse(readFileSync(file, "utf8")) as T;
 
 function writeAtomic(file: string, content: string) {
   if (existsSync(file) && readFileSync(file, "utf8") === content) return;
@@ -52,8 +38,45 @@ const backend = process.cwd();
 const kitDir = resolve(backend, "../disposabl-kit");
 const cliDir = resolve(backend, "../cli");
 const cliGeneratedPath = join(kitDir, "cli.generated.ts");
+const contractPath = resolve(backend, "platforms.contract.json");
+const hasCli = existsSync(cliDir);
+const allowBreaking = isBreakingOverrideEnabled();
 
-if (!existsSync(cliDir)) {
+const platformsPath = resolve(backend, "platforms.generated.ts");
+const imported = (await import(pathToFileURL(platformsPath).href)) as {
+  default: Record<string, Record<string, unknown>>;
+};
+const exposedOps = extractExposedOperations(imported.default ?? {}, exposed);
+const contract = toPlatformContract(exposedOps);
+
+if (existsSync(contractPath)) {
+  let baseline: PlatformContract;
+  try {
+    baseline = readJson<PlatformContract>(contractPath);
+  } catch (error) {
+    if (!allowBreaking) {
+      const msg = error instanceof Error ? error.message : String(error);
+      console.error(
+        `✖ Failed to parse ${contractPath}: ${msg}\nRegenerate with \`bun run --cwd packages/backend generate:platforms --allow-breaking\`.`,
+      );
+      process.exit(1);
+    }
+    baseline = { version: 1, operations: [] };
+  }
+
+  const breaking = detectBreakingChanges(baseline, contract, hasCli);
+  if (breaking.length > 0) {
+    if (!allowBreaking) {
+      console.error(formatBreakingReport(breaking, false));
+      process.exit(1);
+    }
+    console.warn(formatBreakingReport(breaking, true));
+  }
+}
+
+writeAtomic(contractPath, JSON.stringify(contract, null, 2) + "\n");
+
+if (!hasCli) {
   writeAtomic(
     cliGeneratedPath,
     [
@@ -71,7 +94,6 @@ const projectPath = resolve(backend, "../../disposabl.json");
 const project: Project = existsSync(projectPath) ? readJson(projectPath) : {};
 const pkgPath = join(cliDir, "package.json");
 const pkg: CliPackage = existsSync(pkgPath) ? readJson(pkgPath) : {};
-
 const bin =
   typeof pkg.bin === "string"
     ? pkg.name?.replace(/^@[^/]+\//, "") || project.scheme || "app"
@@ -96,47 +118,23 @@ writeAtomic(
   ].join("\n"),
 );
 
-const platformsPath = resolve(backend, "platforms.generated.ts");
-const imported = (await import(pathToFileURL(platformsPath).href)) as {
-  default: Record<string, Record<string, unknown>>;
-};
-const modules = imported.default ?? {};
-
-const operations: Operation[] = [];
-for (const [module, exports] of Object.entries(modules)) {
-  for (const [exportName, fn] of Object.entries(exports)) {
-    if (!fn || (typeof fn !== "object" && typeof fn !== "function")) continue;
-    const definition = exposed.get(fn as object);
-    if (!definition?.platforms) continue;
-    const apiEnabled = definition.platforms === true || definition.platforms.api === true;
-    if (!apiEnabled) continue;
-
-    const { userId: _userId, ...args } = definition.args;
-    const path = [module.replace(/(^|\/)internal$/, ""), exportName].filter(Boolean).join("/");
-    const segments = path.split("/");
+const operations = exposedOps
+  .filter((op) => op.platforms.api)
+  .map((op) => {
+    const segments = op.path.split("/");
     const command = segments.map(toKebab);
-    const aliases = segments.map((segment, index) => (segment === command[index] ? "" : segment));
-    const destructive = Boolean(definition.destructive);
-    const method = destructive ? "DELETE" : definition.kind === "query" ? "GET" : "POST";
-
-    operations.push({
-      path,
-      name: path.replaceAll("/", "_"),
+    return {
+      path: op.path,
+      name: op.name,
       command,
-      aliases,
-      method,
-      kind: definition.kind,
-      destructive,
-      description: definition.description?.trim() || path,
-      inputSchema: toJsonSchema(v.object(args as Record<string, GenericValidator>)) as Record<
-        string,
-        unknown
-      >,
-    });
-  }
-}
-
-operations.sort((a, b) => a.path.localeCompare(b.path));
+      aliases: segments.map((seg, i) => (seg === command[i] ? "" : seg)),
+      method: op.method,
+      kind: op.kind,
+      destructive: op.destructive,
+      description: op.description,
+      inputSchema: op.inputSchema,
+    };
+  });
 
 const manifest = {
   name: project.name || "App",
@@ -147,6 +145,4 @@ const manifest = {
   operations,
 };
 
-const output = join(cliDir, "commands.generated.json");
-const source = JSON.stringify(manifest, null, 2) + "\n";
-writeAtomic(output, source);
+writeAtomic(join(cliDir, "commands.generated.json"), JSON.stringify(manifest, null, 2) + "\n");
