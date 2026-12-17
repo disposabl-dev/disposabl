@@ -5,9 +5,11 @@ import type { QueryCtx } from "../_generated/server";
 import { getConnections } from "../connections/internal";
 import { internalMutation } from "../functions";
 import { convexSiteOrigin } from "../lib/core";
-import { deployment } from "../machines";
+import { deployment, preview as previewMachine } from "../machines";
 import { findPreview } from "../previews/internal";
-import { deploymentType, platform as platformValidator } from "../states";
+import { deploymentType, platform as platformValidator, presentedDeployment } from "../states";
+
+export { presentedDeployment };
 
 const PLATFORMS = ["web", "ios", "android", "macos"] as const;
 const jobStatusValidator = v.union(
@@ -17,6 +19,45 @@ const jobStatusValidator = v.union(
   v.literal("error"),
   v.literal("skipped"),
 );
+
+export type PresentedDeployment = {
+  _id: Id<"deployments">;
+  _creationTime: number;
+  appId: Id<"apps">;
+  previewId?: Id<"previews">;
+  environment: "preview" | "production";
+  platform: Doc<"deployments">["platform"];
+  commitSha: string;
+  runCreatedAt?: number;
+  runId?: number;
+  status: Doc<"deployments">["state"]["kind"];
+  type: Doc<"deployments">["type"];
+  artifacts?: Array<{ fileId: string; name: string; url: string }>;
+  errorMessage?: string;
+  url?: string;
+  updatedAt: number;
+};
+
+export function presentDeployment(d: Doc<"deployments">): PresentedDeployment {
+  const { state, _id, _creationTime, appId, previewId, environment, platform, commitSha, type } = d;
+  return {
+    _id,
+    _creationTime,
+    appId,
+    ...(previewId !== undefined ? { previewId } : {}),
+    environment,
+    platform,
+    commitSha,
+    runCreatedAt: state.runCreatedAt,
+    runId: state.runId,
+    status: state.kind,
+    type,
+    ...(state.kind === "success" && state.artifacts.length > 0 ? { artifacts: state.artifacts } : {}),
+    ...(state.kind === "error" || state.kind === "failed" ? { errorMessage: state.errorMessage } : {}),
+    ...(state.kind === "success" && state.url !== undefined ? { url: state.url } : {}),
+    updatedAt: state.updatedAt,
+  };
+}
 
 export const findApp = (ctx: QueryCtx, repositoryId: number) =>
   ctx.db.query("apps").withIndex("by_githubRepositoryId", (q) => q.eq("githubRepositoryId", repositoryId)).unique();
@@ -104,27 +145,30 @@ export const latestSuccessfulWebUrl = async (ctx: QueryCtx, appId: Id<"apps">, p
   return dep?.state.kind === "success" ? dep.state.url : undefined;
 };
 
-export async function latestDeployments(ctx: QueryCtx, appId: Id<"apps">, previewId?: Id<"previews">): Promise<Doc<"deployments">[]> {
+export async function latestDeployments(
+  ctx: QueryCtx,
+  appId: Id<"apps">,
+  previewId?: Id<"previews">,
+): Promise<PresentedDeployment[]> {
   const rows = await Promise.all(
     PLATFORMS.map(async (platform) => {
       const latest = await latestTarget(ctx, appId, previewId, platform);
       if (!latest) return null;
-      if (latest.type === "ota" && latest.state.kind === "success" && !latest.state.url && (platform === "ios" || platform === "android")) {
+      const presented = presentDeployment(latest);
+      if (latest.type === "ota" && !presented.url && (platform === "ios" || platform === "android")) {
         const native = await latestSuccessfulNative(ctx, appId, latest.environment, previewId, platform);
         if (native?.state.kind === "success" && native.state.url) {
           return {
-            ...latest,
-            state: { ...latest.state, url: native.state.url, artifacts: native.state.artifacts },
+            ...presented,
+            url: native.state.url,
+            ...(native.state.artifacts.length > 0 ? { artifacts: native.state.artifacts } : {}),
           };
         }
       }
-      if (latest.state.kind === "building" && latest.state.artifacts.length > 0) {
-        return { ...latest, state: { ...latest.state, artifacts: [] } };
-      }
-      return latest;
+      return presented;
     }),
   );
-  return rows.filter((r): r is Doc<"deployments"> => r !== null);
+  return rows.filter((r): r is PresentedDeployment => r !== null);
 }
 
 export const report = internalMutation({
@@ -144,6 +188,16 @@ export const report = internalMutation({
         ? (await findPreview(ctx, app._id, event.preview.previewSlug))?._id
         : await ctx.runMutation(internal.previews.internal.create, { appId: app._id, ...event.preview })
       : undefined;
+
+    const syncPreviewForCreatedWeb = async (createdId: Id<"deployments">, published: boolean) => {
+      if (!previewId) return;
+      const latestWeb = await latestTarget(ctx, app._id, previewId, "web");
+      if (latestWeb?._id === createdId) {
+        await previewMachine.trySend(ctx, previewId, {
+          type: published ? "SYNC_PUBLISHED" : "SYNC_PENDING",
+        });
+      }
+    };
 
     const scope = { appId: app._id, previewId, commitSha: event.commitSha };
     const environment = event.preview ? ("preview" as const) : ("production" as const);
@@ -179,13 +233,14 @@ export const report = internalMutation({
             skipped: event.finished,
           });
         } else {
-          await deployment.create(
+          const created = await deployment.create(
             ctx,
             { ...scope, environment, platform, type: "native" },
             event.finished
               ? { type: "START_SKIPPED", runId, runCreatedAt, updatedAt: event.updatedAt }
               : { type: "START_PENDING", runId, runCreatedAt, updatedAt: event.updatedAt },
           );
+          if (platform === "web") await syncPreviewForCreatedWeb(created.id, false);
         }
       }
       return null;
@@ -196,6 +251,7 @@ export const report = internalMutation({
       const baseJob = { runId: web.state.runId, runCreatedAt: web.state.runCreatedAt, createdAt, updatedAt: event.updatedAt };
       for (const platform of targets) {
         const row = rows.find((d) => d.platform === platform && d.type === type);
+        let applied = false;
         if (!row) {
           const startEvent =
             status === "pending"
@@ -207,7 +263,9 @@ export const report = internalMutation({
                   : status === "error"
                     ? ({ type: "START_ERRORED", ...baseJob, errorMessage: errorMessage ?? "CI job failed." } as const)
                     : ({ type: "START_JOB_SKIPPED", ...baseJob } as const);
-          await deployment.create(ctx, { ...scope, environment, platform, type }, startEvent);
+          const created = await deployment.create(ctx, { ...scope, environment, platform, type }, startEvent);
+          applied = true;
+          if (platform === "web") await syncPreviewForCreatedWeb(created.id, status === "success");
         } else if (status !== "pending") {
           const jobEvent =
             status === "building"
@@ -217,10 +275,11 @@ export const report = internalMutation({
                 : status === "error"
                   ? ({ type: "JOB_ERRORED", ...baseJob, errorMessage: errorMessage ?? "CI job failed." } as const)
                   : ({ type: "JOB_SKIPPED", ...baseJob } as const);
-          await deployment.trySend(ctx, row._id, jobEvent);
+          const res = await deployment.trySend(ctx, row._id, jobEvent);
+          applied = res.status === "done";
         }
 
-        if (!previewId && platform === "web" && status === "success" && !app.convexSiteUrl) {
+        if (applied && !previewId && platform === "web" && status === "success" && !app.convexSiteUrl) {
           const origin = convexSiteOrigin(url);
           if (origin) await ctx.db.patch("apps", app._id, { convexSiteUrl: origin });
         }
@@ -229,7 +288,7 @@ export const report = internalMutation({
 
     if (event.finished) {
       for (const r of rows) {
-        if (r.state.kind === "pending" && !event.job?.platforms.includes(r.platform)) {
+        if ((r.state.kind === "pending" || r.state.kind === "failed") && !event.job?.platforms.includes(r.platform)) {
           await deployment.trySend(ctx, r._id, {
             type: "FINISH_RUN",
             runId: web.state.runId,

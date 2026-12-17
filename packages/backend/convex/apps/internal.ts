@@ -3,15 +3,16 @@ import { components } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { connectionKey, getConnections } from "../connections/internal";
-import { latestDeployments, latestSuccessfulWebUrl } from "../deployments/internal";
+import { latestDeployments, latestSuccessfulWebUrl, type PresentedDeployment } from "../deployments/internal";
 import { internalMutation, internalQuery as rawInternalQuery, platform } from "../functions";
 import { appOrigin, brandDeployment, convexSiteOrigin, ensure, MAX_DNS_LABEL } from "../lib/core";
 import { deployment as deploymentMachine, preview as previewMachine } from "../machines";
 import schema, { github } from "../schema";
+import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
 
 export const presentedApp = schema.doc("apps").extend({ url: v.optional(v.string()) });
-export const getAppResult = v.union(v.object({ app: presentedApp, deployments: v.array(schema.doc("deployments")) }), v.null());
+export const getAppResult = v.union(v.object({ app: presentedApp, deployments: v.array(presentedDeployment) }), v.null());
 export const getOwnedApp = async (ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) => {
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
@@ -19,9 +20,8 @@ export const getOwnedApp = async (ctx: QueryCtx, userId: Id<"users">, appId: Id<
 export const presentApp = (app: Doc<"apps">, fallbackSite?: string): Doc<"apps"> & { url?: string } =>
   convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { ...app, url: appOrigin(app.slug) } : app;
 
-export function presentAppDeployments(app: Doc<"apps">, deployments: Doc<"deployments">[]) {
-  const webSuccess = deployments.find((d) => d.platform === "web" && d.state.kind === "success");
-  const presented = presentApp(app, webSuccess?.state.kind === "success" ? webSuccess.state.url : undefined);
+export function presentAppDeployments(app: Doc<"apps">, deployments: PresentedDeployment[]) {
+  const presented = presentApp(app, deployments.find((d) => d.platform === "web" && d.status === "success")?.url);
   return { app: presented, deployments: deployments.map((d) => brandDeployment(d, presented.url)) };
 }
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {

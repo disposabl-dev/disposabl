@@ -132,3 +132,42 @@ export const deploymentState = v.union(
     ...runMeta,
   }),
 );
+
+export const presentedDeployment = v.object({
+  _id: v.id("deployments"),
+  _creationTime: v.number(),
+  appId: v.id("apps"),
+  previewId: v.optional(v.id("previews")),
+  environment: v.union(v.literal("preview"), v.literal("production")),
+  platform,
+  commitSha: v.string(),
+  runCreatedAt: v.optional(v.number()),
+  runId: v.optional(v.number()),
+  status: v.union(
+    v.literal("pending"),
+    v.literal("building"),
+    v.literal("success"),
+    v.literal("error"),
+    v.literal("skipped"),
+    v.literal("failed"),
+  ),
+  type: deploymentType,
+  artifacts: v.optional(
+    v.array(v.object({ fileId: v.string(), name: v.string(), url: v.optional(v.string()) })),
+  ),
+  errorMessage: v.optional(v.string()),
+  url: v.optional(v.string()),
+  updatedAt: v.number(),
+});
+
+export const presentedPreview = v.object({
+  _id: v.id("previews"),
+  _creationTime: v.number(),
+  appId: v.id("apps"),
+  branchId: v.optional(v.string()),
+  previewSlug: v.string(),
+  hostname: v.optional(v.string()),
+  status: v.union(v.literal("pending"), v.literal("published"), v.literal("archived")),
+  proofs: v.optional(v.array(proofItem)),
+  verification: v.optional(previewVerification),
+});

@@ -718,6 +718,13 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    },
                     "appId": {
                       "type": "string",
                       "description": "ID of a document in \"apps\""
@@ -749,244 +756,70 @@
                     "commitSha": {
                       "type": "string"
                     },
+                    "runCreatedAt": {
+                      "type": "number"
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped",
+                        "failed"
+                      ]
+                    },
                     "type": {
                       "enum": [
                         "ota",
                         "native"
                       ]
                     },
-                    "state": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "pending"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "staleAt": {
-                              "type": "number"
-                            }
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
                           },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "staleAt"
-                          ],
-                          "additionalProperties": false
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "building"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "artifacts": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "fileId": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "fileId",
-                                  "name",
-                                  "url"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "staleAt": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "artifacts",
-                            "staleAt"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "success"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "artifacts": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "fileId": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "fileId",
-                                  "name",
-                                  "url"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "url": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "artifacts"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "error"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "errorMessage": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "errorMessage"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "failed"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "errorMessage": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "errorMessage"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "skipped"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "fileId",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
+                    "errorMessage": {
+                      "type": "string"
                     },
-                    "_creationTime": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
                       "type": "number"
                     }
                   },
                   "required": [
+                    "_id",
+                    "_creationTime",
                     "appId",
                     "environment",
                     "platform",
                     "commitSha",
+                    "status",
                     "type",
-                    "state",
-                    "_id",
-                    "_creationTime"
+                    "updatedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -1594,9 +1427,19 @@
               "preview": {
                 "type": "object",
                 "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"previews\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  },
                   "appId": {
                     "type": "string",
                     "description": "ID of a document in \"apps\""
+                  },
+                  "branchId": {
+                    "type": "string"
                   },
                   "previewSlug": {
                     "type": "string"
@@ -1604,56 +1447,12 @@
                   "hostname": {
                     "type": "string"
                   },
-                  "state": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "pending"
-                          }
-                        },
-                        "required": [
-                          "kind"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "published"
-                          },
-                          "publishedAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "publishedAt"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "archived"
-                          },
-                          "archivedAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "archivedAt"
-                        ],
-                        "additionalProperties": false
-                      }
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "published",
+                      "archived"
                     ]
-                  },
-                  "branchId": {
-                    "type": "string"
                   },
                   "proofs": {
                     "type": "array",
@@ -1730,22 +1529,14 @@
                       "updatedAt"
                     ],
                     "additionalProperties": false
-                  },
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"previews\""
-                  },
-                  "_creationTime": {
-                    "type": "number"
                   }
                 },
                 "required": [
+                  "_id",
+                  "_creationTime",
                   "appId",
                   "previewSlug",
-                  "hostname",
-                  "state",
-                  "_id",
-                  "_creationTime"
+                  "status"
                 ],
                 "additionalProperties": false
               },
@@ -1754,6 +1545,13 @@
                 "items": {
                   "type": "object",
                   "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"deployments\""
+                    },
+                    "_creationTime": {
+                      "type": "number"
+                    },
                     "appId": {
                       "type": "string",
                       "description": "ID of a document in \"apps\""
@@ -1785,244 +1583,70 @@
                     "commitSha": {
                       "type": "string"
                     },
+                    "runCreatedAt": {
+                      "type": "number"
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped",
+                        "failed"
+                      ]
+                    },
                     "type": {
                       "enum": [
                         "ota",
                         "native"
                       ]
                     },
-                    "state": {
-                      "anyOf": [
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "pending"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "staleAt": {
-                              "type": "number"
-                            }
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
                           },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "staleAt"
-                          ],
-                          "additionalProperties": false
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
                         },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "building"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "artifacts": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "fileId": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "fileId",
-                                  "name",
-                                  "url"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "staleAt": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "artifacts",
-                            "staleAt"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "success"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "artifacts": {
-                              "type": "array",
-                              "items": {
-                                "type": "object",
-                                "properties": {
-                                  "fileId": {
-                                    "type": "string"
-                                  },
-                                  "name": {
-                                    "type": "string"
-                                  },
-                                  "url": {
-                                    "type": "string"
-                                  }
-                                },
-                                "required": [
-                                  "fileId",
-                                  "name",
-                                  "url"
-                                ],
-                                "additionalProperties": false
-                              }
-                            },
-                            "url": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "artifacts"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "error"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "errorMessage": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "errorMessage"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "failed"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            },
-                            "errorMessage": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt",
-                            "errorMessage"
-                          ],
-                          "additionalProperties": false
-                        },
-                        {
-                          "type": "object",
-                          "properties": {
-                            "kind": {
-                              "const": "skipped"
-                            },
-                            "runId": {
-                              "type": "number"
-                            },
-                            "runCreatedAt": {
-                              "type": "number"
-                            },
-                            "updatedAt": {
-                              "type": "number"
-                            }
-                          },
-                          "required": [
-                            "kind",
-                            "runId",
-                            "runCreatedAt",
-                            "updatedAt"
-                          ],
-                          "additionalProperties": false
-                        }
-                      ]
+                        "required": [
+                          "fileId",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      }
                     },
-                    "_id": {
-                      "type": "string",
-                      "description": "ID of a document in \"deployments\""
+                    "errorMessage": {
+                      "type": "string"
                     },
-                    "_creationTime": {
+                    "url": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
                       "type": "number"
                     }
                   },
                   "required": [
+                    "_id",
+                    "_creationTime",
                     "appId",
                     "environment",
                     "platform",
                     "commitSha",
+                    "status",
                     "type",
-                    "state",
-                    "_id",
-                    "_creationTime"
+                    "updatedAt"
                   ],
                   "additionalProperties": false
                 }
@@ -2071,9 +1695,19 @@
             "preview": {
               "type": "object",
               "properties": {
+                "_id": {
+                  "type": "string",
+                  "description": "ID of a document in \"previews\""
+                },
+                "_creationTime": {
+                  "type": "number"
+                },
                 "appId": {
                   "type": "string",
                   "description": "ID of a document in \"apps\""
+                },
+                "branchId": {
+                  "type": "string"
                 },
                 "previewSlug": {
                   "type": "string"
@@ -2081,56 +1715,12 @@
                 "hostname": {
                   "type": "string"
                 },
-                "state": {
-                  "anyOf": [
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "const": "pending"
-                        }
-                      },
-                      "required": [
-                        "kind"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "const": "published"
-                        },
-                        "publishedAt": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "publishedAt"
-                      ],
-                      "additionalProperties": false
-                    },
-                    {
-                      "type": "object",
-                      "properties": {
-                        "kind": {
-                          "const": "archived"
-                        },
-                        "archivedAt": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "kind",
-                        "archivedAt"
-                      ],
-                      "additionalProperties": false
-                    }
+                "status": {
+                  "enum": [
+                    "pending",
+                    "published",
+                    "archived"
                   ]
-                },
-                "branchId": {
-                  "type": "string"
                 },
                 "proofs": {
                   "type": "array",
@@ -2207,22 +1797,14 @@
                     "updatedAt"
                   ],
                   "additionalProperties": false
-                },
-                "_id": {
-                  "type": "string",
-                  "description": "ID of a document in \"previews\""
-                },
-                "_creationTime": {
-                  "type": "number"
                 }
               },
               "required": [
+                "_id",
+                "_creationTime",
                 "appId",
                 "previewSlug",
-                "hostname",
-                "state",
-                "_id",
-                "_creationTime"
+                "status"
               ],
               "additionalProperties": false
             },
@@ -2231,6 +1813,13 @@
               "items": {
                 "type": "object",
                 "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"deployments\""
+                  },
+                  "_creationTime": {
+                    "type": "number"
+                  },
                   "appId": {
                     "type": "string",
                     "description": "ID of a document in \"apps\""
@@ -2262,244 +1851,70 @@
                   "commitSha": {
                     "type": "string"
                   },
+                  "runCreatedAt": {
+                    "type": "number"
+                  },
+                  "runId": {
+                    "type": "number"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "building",
+                      "success",
+                      "error",
+                      "skipped",
+                      "failed"
+                    ]
+                  },
                   "type": {
                     "enum": [
                       "ota",
                       "native"
                     ]
                   },
-                  "state": {
-                    "anyOf": [
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "pending"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          },
-                          "staleAt": {
-                            "type": "number"
-                          }
+                  "artifacts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fileId": {
+                          "type": "string"
                         },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt",
-                          "staleAt"
-                        ],
-                        "additionalProperties": false
+                        "name": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
                       },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "building"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          },
-                          "artifacts": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "fileId": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "url": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "fileId",
-                                "name",
-                                "url"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "staleAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt",
-                          "artifacts",
-                          "staleAt"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "success"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          },
-                          "artifacts": {
-                            "type": "array",
-                            "items": {
-                              "type": "object",
-                              "properties": {
-                                "fileId": {
-                                  "type": "string"
-                                },
-                                "name": {
-                                  "type": "string"
-                                },
-                                "url": {
-                                  "type": "string"
-                                }
-                              },
-                              "required": [
-                                "fileId",
-                                "name",
-                                "url"
-                              ],
-                              "additionalProperties": false
-                            }
-                          },
-                          "url": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt",
-                          "artifacts"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "error"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          },
-                          "errorMessage": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt",
-                          "errorMessage"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "failed"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          },
-                          "errorMessage": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt",
-                          "errorMessage"
-                        ],
-                        "additionalProperties": false
-                      },
-                      {
-                        "type": "object",
-                        "properties": {
-                          "kind": {
-                            "const": "skipped"
-                          },
-                          "runId": {
-                            "type": "number"
-                          },
-                          "runCreatedAt": {
-                            "type": "number"
-                          },
-                          "updatedAt": {
-                            "type": "number"
-                          }
-                        },
-                        "required": [
-                          "kind",
-                          "runId",
-                          "runCreatedAt",
-                          "updatedAt"
-                        ],
-                        "additionalProperties": false
-                      }
-                    ]
+                      "required": [
+                        "fileId",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    }
                   },
-                  "_id": {
-                    "type": "string",
-                    "description": "ID of a document in \"deployments\""
+                  "errorMessage": {
+                    "type": "string"
                   },
-                  "_creationTime": {
+                  "url": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
                     "type": "number"
                   }
                 },
                 "required": [
+                  "_id",
+                  "_creationTime",
                   "appId",
                   "environment",
                   "platform",
                   "commitSha",
+                  "status",
                   "type",
-                  "state",
-                  "_id",
-                  "_creationTime"
+                  "updatedAt"
                 ],
                 "additionalProperties": false
               }

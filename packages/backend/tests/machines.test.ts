@@ -77,7 +77,6 @@ describe("disposabl native state machines end-to-end", () => {
     const { t, stateMachines } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
 
-    // Start flow 1 then start flow 2 -> flow 1 is automatically superseded
     const flow1 = await t.mutation(internal.connections.flows.start, {
       userId,
       provider: "github",
@@ -92,24 +91,20 @@ describe("disposabl native state machines end-to-end", () => {
     const row1 = await t.run((ctx) => ctx.db.get("connectionFlows", flow1));
     expect(row1?.state).toEqual({ kind: "superseded" });
 
-    // Claiming superseded hash fails
     await expect(
       t.mutation(internal.connections.flows.claim, { provider: "github", stateHash: "hash-1" }),
     ).rejects.toThrow(/expired/i);
 
-    // Claiming active flow moves pending -> claimed and strips stateHash
     const claimed = await t.mutation(internal.connections.flows.claim, {
       provider: "github",
       stateHash: "hash-2",
     });
     expect(claimed).toEqual({ flowId: flow2, userId });
 
-    // Re-claiming same hash is impossible
     await expect(
       t.mutation(internal.connections.flows.claim, { provider: "github", stateHash: "hash-2" }),
     ).rejects.toThrow(/expired/i);
 
-    // Completing flow saves the connection atomically and transitions claimed -> completed
     await t.mutation(internal.connections.flows.save, {
       flowId: flow2,
       connection: {
@@ -135,7 +130,6 @@ describe("disposabl native state machines end-to-end", () => {
       "claimed->completed:COMPLETE",
     ]);
 
-    // Separate Convex flow expires automatically via Batch Worker timer after 10 minutes
     const flow3 = await t.mutation(internal.connections.flows.start, {
       userId,
       provider: "convex",
@@ -147,7 +141,7 @@ describe("disposabl native state machines end-to-end", () => {
     expect(await listWorkerJobs(t)).toEqual([]);
   });
 
-  test("deployments + linked previews: webhooks, out-of-order guard, artifacts, archive ignore link, timeout & purge", async () => {
+  test("deployments + linked previews: webhooks, commit sync, artifacts, OTA fallback, restart deadline, timeout recovery & purge", async () => {
     const { t, stateMachines } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
@@ -167,12 +161,12 @@ describe("disposabl native state machines end-to-end", () => {
     );
 
     const t0 = Date.now();
-    // 1. Preview workflow_run starts -> creates preview (pending) + web deployment (pending)
+    // 1. Preview commit 1 starts -> creates preview (pending) + web deployment (pending)
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "abc123",
+        commitSha: "commit-1",
         runCreatedAt: t0,
         runId: 10,
         preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
@@ -183,17 +177,17 @@ describe("disposabl native state machines end-to-end", () => {
 
     const previewList1 = await authed.query(api.previews.index.list, { appId });
     expect(previewList1).toHaveLength(1);
-    expect(previewList1[0]!.preview.state.kind).toBe("pending");
-    expect(previewList1[0]!.deployments[0]!.state.kind).toBe("pending");
+    expect(previewList1[0]!.preview.status).toBe("pending");
+    expect(previewList1[0]!.deployments[0]!.status).toBe("pending");
     const previewId = previewList1[0]!.preview._id;
-    const webDepId = previewList1[0]!.deployments[0]!._id;
+    const webDep1Id = previewList1[0]!.deployments[0]!._id;
 
-    // 2. Job moves to building, then succeeds -> linked preview automatically transitions to published!
+    // 2. Commit 1 succeeds -> linked preview moves pending -> published
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "abc123",
+        commitSha: "commit-1",
         runId: 10,
         preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
         updatedAt: t0 + 1000,
@@ -205,7 +199,7 @@ describe("disposabl native state machines end-to-end", () => {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "abc123",
+        commitSha: "commit-1",
         runId: 10,
         preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
         updatedAt: t0 + 2000,
@@ -219,17 +213,14 @@ describe("disposabl native state machines end-to-end", () => {
         },
       },
     });
+    expect((await authed.query(api.previews.index.list, { appId }))[0]!.preview.status).toBe("published");
 
-    const previewList2 = await authed.query(api.previews.index.list, { appId });
-    expect(previewList2[0]!.preview.state.kind).toBe("published");
-    expect(previewList2[0]!.deployments[0]!.state.kind).toBe("success");
-
-    // 3. Stale out-of-order error webhook is safely rejected by deployment guard
+    // 3. Stale out-of-order error webhook is safely rejected
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "abc123",
+        commitSha: "commit-1",
         runId: 10,
         preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
         updatedAt: t0 + 1500,
@@ -243,35 +234,82 @@ describe("disposabl native state machines end-to-end", () => {
         },
       },
     });
-    const afterStale = await t.run((ctx) => ctx.db.get("deployments", webDepId));
-    expect(afterStale?.state.kind).toBe("success");
+    expect((await t.run((ctx) => ctx.db.get("deployments", webDep1Id)))?.state.kind).toBe("success");
 
-    // 4. Archive preview -> newer workflow run does NOT un-archive it (ignore link!)
+    // 4. New commit 2 pushed to same preview -> preview transitions published -> pending!
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "commit-2",
+        runCreatedAt: t0 + 3000,
+        runId: 11,
+        preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
+        updatedAt: t0 + 3000,
+        finished: false,
+      },
+    });
+    expect((await authed.query(api.previews.index.list, { appId }))[0]!.preview.status).toBe("pending");
+
+    // Restarting pending commit-2 with run 12 refreshes its staleAt deadline
+    vi.setSystemTime(t0 + 30 * 60_000);
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "commit-2",
+        runCreatedAt: t0 + 30 * 60_000,
+        runId: 12,
+        preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
+        updatedAt: t0 + 30 * 60_000,
+        finished: false,
+      },
+    });
+    const commit2Row = await t.run((ctx) =>
+      ctx.db
+        .query("deployments")
+        .withIndex("by_commit", (q) =>
+          q.eq("appId", appId).eq("previewId", previewId).eq("commitSha", "commit-2").eq("platform", "web").eq("type", "native"),
+        )
+        .unique(),
+    );
+    expect(commit2Row?.state.kind).toBe("pending");
+    if (commit2Row?.state.kind === "pending") {
+      expect(commit2Row.state.staleAt).toBe(t0 + 30 * 60_000 + DEPLOYMENT_STALE_TIMEOUT_MS);
+    }
+
+    // 5. Archive preview -> newer workflow run does NOT un-archive it (ignore link!)
     expect(await t.mutation(internal.previews.internal.archive, { previewId })).toBe(true);
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "abc123",
-        runCreatedAt: t0 + 5000,
-        runId: 11,
+        commitSha: "commit-2",
+        runId: 12,
         preview: { branchId: "refs/pull/4/merge", previewSlug: "feat-4" },
-        updatedAt: t0 + 5000,
+        updatedAt: t0 + 30 * 60_000 + 2000,
         finished: false,
+        job: {
+          platforms: ["web"],
+          createdAt: t0 + 30 * 60_000 + 1000,
+          type: "native",
+          status: "success",
+          url: "https://demo2.convex.site",
+        },
       },
     });
-    const archivedPreview = await t.run((ctx) => ctx.db.get("previews", previewId));
-    expect(archivedPreview?.state.kind).toBe("archived");
+    expect((await t.run((ctx) => ctx.db.get("previews", previewId)))?.state.kind).toBe("archived");
 
-    // 5. Production run with native iOS build + GitHub OIDC artifact upload + stuck Android timeout
+    // 6. Production run: native iOS upload + OTA in-flight preserves native download URL + timeout recovery
+    const tProd = Date.now();
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "main999",
-        runCreatedAt: t0 + 10_000,
+        commitSha: "main-1",
+        runCreatedAt: tProd,
         runId: 20,
-        updatedAt: t0 + 10_000,
+        updatedAt: tProd,
         finished: false,
       },
     });
@@ -279,11 +317,11 @@ describe("disposabl native state machines end-to-end", () => {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "main999",
+        commitSha: "main-1",
         runId: 20,
-        updatedAt: t0 + 11_000,
+        updatedAt: tProd + 1000,
         finished: false,
-        job: { platforms: ["ios"], createdAt: t0 + 10_500, type: "native", status: "building" },
+        job: { platforms: ["ios"], createdAt: tProd + 500, type: "native", status: "building" },
       },
     });
 
@@ -295,57 +333,106 @@ describe("disposabl native state machines end-to-end", () => {
       repository_id: "777",
       run_id: "20",
       workflow_ref: "acme/demo-app/.github/workflows/pipeline.yml@refs/heads/main",
-      sha: "main999",
+      sha: "main-1",
     } as any);
     const uploads = await oidc.mutation(api.deployments.index.generateUploadUrls, { platform: "ios" });
     expect(uploads).toHaveLength(1);
     expect(uploads[0]!.extension).toBe("ipa");
 
-    // Completing iOS build promotes artifact URL into success state
     await t.mutation(internal.deployments.internal.report, {
       event: {
         repositoryId: 777,
         installationId: "123",
-        commitSha: "main999",
+        commitSha: "main-1",
         runId: 20,
-        updatedAt: t0 + 12_000,
+        updatedAt: tProd + 2000,
         finished: false,
-        job: { platforms: ["ios"], createdAt: t0 + 10_500, type: "native", status: "success" },
+        job: { platforms: ["ios"], createdAt: tProd + 500, type: "native", status: "success" },
       },
     });
 
-    const appDetails = await authed.query(api.apps.index.get, { appId });
-    const iosDep = appDetails?.deployments.find((d) => d.platform === "ios");
-    expect(iosDep?.state.kind).toBe("success");
-    if (iosDep?.state.kind === "success") {
-      expect(iosDep.state.artifacts).toHaveLength(1);
-      expect(iosDep.state.url).toContain("/download?file=file_native_1");
-    }
+    // Next commit runs OTA for iOS while native iOS is skipped -> in-flight OTA still exposes native IPA URL!
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "main-2",
+        runCreatedAt: tProd + 5000,
+        runId: 21,
+        updatedAt: tProd + 5000,
+        finished: false,
+      },
+    });
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "main-2",
+        runId: 21,
+        updatedAt: tProd + 5500,
+        finished: false,
+        job: { platforms: ["ios"], createdAt: tProd + 5200, type: "native", status: "skipped" },
+      },
+    });
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "main-2",
+        runId: 21,
+        updatedAt: tProd + 5600,
+        finished: false,
+        job: { platforms: ["ios"], createdAt: tProd + 5300, type: "ota", status: "building" },
+      },
+    });
 
-    // 6. Pending Android, web & restarted preview deployments time out cleanly after 60 minutes via Batch Worker
-    await advanceTime(t, DEPLOYMENT_STALE_TIMEOUT_MS + 15_000);
-    const appAfterTimeout = await authed.query(api.apps.index.get, { appId });
-    const androidDep = appAfterTimeout?.deployments.find((d) => d.platform === "android");
-    expect(androidDep?.state.kind).toBe("failed");
+    const appMidOta = await authed.query(api.apps.index.get, { appId });
+    const iosMidOta = appMidOta?.deployments.find((d) => d.platform === "ios");
+    expect(iosMidOta?.type).toBe("ota");
+    expect(iosMidOta?.status).toBe("building");
+    expect(iosMidOta?.url).toContain("/download?file=file_native_1");
+
+    // 7. Pending Android times out after 2 hours, then recovers cleanly when late GitHub success arrives!
+    await advanceTime(t, DEPLOYMENT_STALE_TIMEOUT_MS + 10_000);
+    const androidTimedOut = (await authed.query(api.apps.index.get, { appId }))?.deployments.find(
+      (d) => d.platform === "android",
+    );
+    expect(androidTimedOut?.status).toBe("failed");
     expect(await listWorkerJobs(t)).toEqual([]);
 
-    // 7. History recorded for preview & deployment
+    await t.mutation(internal.deployments.internal.report, {
+      event: {
+        repositoryId: 777,
+        installationId: "123",
+        commitSha: "main-2",
+        runId: 21,
+        updatedAt: Date.now(),
+        finished: false,
+        job: { platforms: ["android"], createdAt: tProd + 5200, type: "native", status: "success" },
+      },
+    });
+    const androidRecovered = (await authed.query(api.apps.index.get, { appId }))?.deployments.find(
+      (d) => d.platform === "android",
+    );
+    expect(androidRecovered?.status).toBe("success");
+
+    // 8. History & purge
     const previewHistory = await listHistoryOf(t, stateMachines, "preview", previewId);
-    expect(previewHistory.map((h) => `${h.from}->${h.to}:${h.event}`)).toEqual([
+    expect(previewHistory.filter((h) => h.from !== h.to).map((h) => `${h.from}->${h.to}:${h.event}`)).toEqual([
       "start->pending:CREATE",
       "pending->published:WEB_PUBLISHED",
-      "published->archived:ARCHIVE",
+      "published->pending:SYNC_PENDING",
+      "pending->archived:ARCHIVE",
     ]);
 
-    // 8. App purge deletes machine rows cleanly via machine.purge()
     const purged = await t.mutation(internal.apps.internal.purgeRecords, { userId, appId });
     expect(purged.done).toBe(true);
-    expect(purged.deletedDeployments).toBeGreaterThanOrEqual(4);
+    expect(purged.deletedDeployments).toBeGreaterThanOrEqual(8);
     expect(purged.deletedPreviews).toBe(1);
     expect(purged.deletedFiles).toBe(1);
   });
 
-  test("agentThread: idle -> running -> advanceOrder -> stopping -> idle + viewer overview", async () => {
+  test("agentThread: idle -> running -> stopping -> handoff steered -> complete + internal-only viewer", async () => {
     const { t, stateMachines } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
@@ -377,31 +464,40 @@ describe("disposabl native state machines end-to-end", () => {
       }),
     );
 
-    const statusRunning = await authed.query(api.agent.index.getStatus, {});
-    expect(statusRunning).toEqual({ threadId: "thread-1", isActive: true, activeOrder: 1 });
+    expect(await authed.query(api.agent.index.getStatus, {})).toEqual({
+      threadId: "thread-1",
+      isActive: true,
+      activeOrder: 1,
+    });
 
-    // Advance order via internal mutation
     await t.mutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: 3 });
     expect((await authed.query(api.agent.index.getStatus, {})).activeOrder).toBe(3);
 
-    // Backwards order is ignored by guard
+    // Backwards order is rejected
     await t.mutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: 2 });
     expect((await authed.query(api.agent.index.getStatus, {})).activeOrder).toBe(3);
 
-    // Request stop -> stopping, then workflow completes -> idle
+    // Stop -> message sent while stopping -> HANDOFF_STEERED transitions stopping -> running (not dropped!)
     await t.run((ctx) =>
       runAsInternal(machines, ctx, async (inner) => {
         await agentThread.send(inner, threadRowId, { type: "REQUEST_STOP", stoppedThroughOrder: 3 });
-        // Mismatched workflowId is rejected
         const wrongWf = await agentThread.trySend(inner, threadRowId, { type: "COMPLETE_TURN", workflowId: "wf-old" });
         expect(wrongWf.status).toBe("rejected");
-        // Matching workflowId returns to idle
-        await agentThread.send(inner, threadRowId, { type: "COMPLETE_TURN", workflowId: "wf-1" });
+        await agentThread.send(inner, threadRowId, {
+          type: "HANDOFF_STEERED",
+          workflowId: "wf-1",
+          nextWorkflowId: "wf-2",
+          activeOrder: 4,
+        });
+        await agentThread.send(inner, threadRowId, { type: "COMPLETE_TURN", workflowId: "wf-2" });
       }),
     );
 
-    const statusIdle = await authed.query(api.agent.index.getStatus, {});
-    expect(statusIdle).toEqual({ threadId: "thread-1", isActive: false, activeOrder: null });
+    expect(await authed.query(api.agent.index.getStatus, {})).toEqual({
+      threadId: "thread-1",
+      isActive: false,
+      activeOrder: null,
+    });
 
     const history = await listHistoryOf(t, stateMachines, "agentThread", threadRowId);
     expect(history.map((h) => `${h.from}->${h.to}:${h.event}`)).toEqual([
@@ -409,11 +505,13 @@ describe("disposabl native state machines end-to-end", () => {
       "idle->running:START_TURN",
       "running->running:ADVANCE_ORDER",
       "running->stopping:REQUEST_STOP",
-      "stopping->idle:COMPLETE_TURN",
+      "stopping->running:HANDOFF_STEERED",
+      "running->idle:COMPLETE_TURN",
     ]);
 
-    // Viewer lists all 5 native state machines
-    const overview = await authed.query(api.viewer.getOverview, {});
+    // Viewer is strictly internal-only (never exposed on public `api`)
+    expect("viewer" in api).toBe(false);
+    const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
       "agentThread",
       "connectionFlow",
@@ -422,20 +520,20 @@ describe("disposabl native state machines end-to-end", () => {
       "preview",
     ]);
 
-    // Reset thread purges cleanly
     expect(await t.mutation(internal.agent.internal.resetThread, { userId })).toBe(true);
     expect(await t.run((ctx) => ctx.db.get("agentThreads", threadRowId))).toBeNull();
   });
 
-  test("desktopRequest: start -> approve -> collect and expiry timer", async () => {
+  test("desktopRequest: start -> approve (normalized code) -> collect and expiry timer", async () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
     const started = await t.mutation(api.auth.startDesktop, { publicKey: fakeBytes(294, 6) });
     const sealed = fakeBytes(256, 8);
+    const formattedCode = `${started.code.slice(0, 4).toLowerCase()}-${started.code.slice(4).toLowerCase()}`;
     expect(
-      await authed.mutation(api.auth.approveDesktop, { id: started.id, code: started.code, sealed }),
+      await authed.mutation(api.auth.approveDesktop, { id: started.id, code: formattedCode, sealed }),
     ).toBe("approved");
     expect(
       await t.mutation(api.auth.takeDesktop, { id: started.id, proof: started.proof, cancel: false }),

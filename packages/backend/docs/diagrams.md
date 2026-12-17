@@ -193,6 +193,7 @@ release the sandbox.
   running --> idle : COMPLETE_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
   running --> idle : FAIL_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
   stopping --> stopping : REQUEST_STOP(stoppedThroughOrder) (server) / extendStop
+  stopping --> running : HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server) [matchesWorkflow] / handoffSteered
   stopping --> idle : COMPLETE_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
   stopping --> idle : FAIL_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
 ```
@@ -217,12 +218,13 @@ From `running`:
 From `stopping`:
 
 - `REQUEST_STOP(stoppedThroughOrder) (server)` stays put. Advances the stop boundary if additional messages were queued before shutdown.
+- `HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server)` [matchesWorkflow] → `running`. Starts a follow-up workflow run for a new user message submitted after the stop request.
 - `COMPLETE_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle once the stopped workflow completes teardown.
 - `FAIL_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle once the stopped workflow terminates with failure.
 
 ## preview
 
-A branch or pull request preview environment, moving between pending and published as web deployments finish until archived.
+A branch or pull request preview environment, moving between pending and published as its latest web deployment finishes until archived.
 
 ```mermaid
 stateDiagram-v2
@@ -245,10 +247,14 @@ deployment updates are ignored.
   end note
   [*] --> pending : CREATE (server)
   pending --> published : WEB_PUBLISHED from deployment / publish
+  pending --> published : SYNC_PUBLISHED (server) / publish
   pending --> pending : WEB_PENDING from deployment
+  pending --> pending : SYNC_PENDING (server)
   pending --> archived : ARCHIVE (server) / archive
   published --> published : WEB_PUBLISHED from deployment / publish
+  published --> published : SYNC_PUBLISHED (server) / publish
   published --> pending : WEB_PENDING from deployment
+  published --> pending : SYNC_PENDING (server)
   published --> archived : ARCHIVE (server) / archive
   archived --> [*]
 ```
@@ -259,14 +265,18 @@ How a row is born:
 
 From `pending`:
 
-- `WEB_PUBLISHED from deployment` → `published`. Marks the preview live when its web deployment succeeds.
-- `WEB_PENDING from deployment` stays put. Keeps the preview pending when a newer web deployment run begins.
+- `WEB_PUBLISHED from deployment` → `published`. Marks the preview live when its latest web deployment succeeds.
+- `SYNC_PUBLISHED (server)` → `published`. Marks the preview live when its latest web deployment succeeds.
+- `WEB_PENDING from deployment` stays put. Keeps the preview pending when a newer web deployment run starts or fails.
+- `SYNC_PENDING (server)` stays put. Keeps the preview pending when a newer web deployment run starts or fails.
 - `ARCHIVE (server)` → `archived`. Archives the preview environment permanently.
 
 From `published`:
 
-- `WEB_PUBLISHED from deployment` stays put. Refreshes the publish timestamp when a subsequent web deployment succeeds.
-- `WEB_PENDING from deployment` → `pending`. Moves the preview back to pending when a newer web deployment run starts.
+- `WEB_PUBLISHED from deployment` stays put. Refreshes the publish timestamp when a subsequent latest web deployment succeeds.
+- `SYNC_PUBLISHED (server)` stays put. Refreshes the publish timestamp when a subsequent latest web deployment succeeds.
+- `WEB_PENDING from deployment` → `pending`. Moves the preview back to pending when a newer web deployment run starts or fails.
+- `SYNC_PENDING (server)` → `pending`. Moves the preview back to pending when a newer web deployment run starts or fails.
 - `ARCHIVE (server)` → `archived`. Archives the published preview environment permanently.
 
 ## deployment
@@ -280,8 +290,8 @@ stateDiagram-v2
   pending : runId, runCreatedAt, updatedAt, staleAt
   note right of pending
 Queued for a GitHub Actions runner;
-auto-fails if no webhook arrives within
-60 minutes.
+auto-fails if no webhook arrives before
+staleAt.
   end note
   state "building" as building
   building : runId, runCreatedAt, updatedAt, artifacts, staleAt
@@ -305,8 +315,9 @@ message.
   state "failed" as failed
   failed : runId, runCreatedAt, updatedAt, errorMessage
   note right of failed
-Deployment timed out or failed outside
-CI job completion.
+Deployment timed out waiting for CI;
+still accepts a late result or a newer
+run.
   end note
   state "skipped" as skipped
   skipped : runId, runCreatedAt, updatedAt
@@ -320,42 +331,46 @@ late terminal result or a newer job.
   [*] --> success : START_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) / startSucceeded
   [*] --> error : START_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) / startErrored
   [*] --> skipped : START_JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) / startJobSkipped
-  pending --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  pending --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   pending --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  pending --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterBuilding
+  pending --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterBuilding, sends WEB_PENDING to preview (ignore)
   pending --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isFreshOrNewerJob] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
-  pending --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewerJob] / enterError
-  pending --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterSkipped
-  pending --> skipped : FINISH_RUN(runId, updatedAt) (server) [matchesRunForFinish] / skipOnRunFinish
-  pending --> failed : TIMEOUT after 1 hour / timeoutPending
+  pending --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewerJob] / enterError, sends WEB_PENDING to preview (ignore)
+  pending --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterSkipped, sends WEB_PENDING to preview (ignore)
+  pending --> skipped : FINISH_RUN(runId, updatedAt) (server) [matchesRunForFinish] / skipOnRunFinish, sends WEB_PENDING to preview (ignore)
+  pending --> failed : TIMEOUT at staleAt / timeoutPending, sends WEB_PENDING to preview (ignore)
   building --> building : REGISTER_ARTIFACTS(runId, artifacts) (githubActions) [matchesActiveRun, noArtifactsYet] / registerArtifacts
+  building --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding, sends WEB_PENDING to preview (ignore)
   building --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isFreshOrNewerJob] / succeedFromBuilding, sends WEB_PUBLISHED to preview (ignore)
-  building --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewerJob] / enterError
-  building --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterSkipped
-  building --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  building --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewerJob] / enterError, sends WEB_PENDING to preview (ignore)
+  building --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isFreshOrNewerJob] / enterSkipped, sends WEB_PENDING to preview (ignore)
+  building --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   building --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  building --> failed : TIMEOUT after 1 hour / timeoutBuilding
-  success --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  building --> failed : TIMEOUT at staleAt / timeoutBuilding, sends WEB_PENDING to preview (ignore)
+  success --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   success --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  success --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding
+  success --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding, sends WEB_PENDING to preview (ignore)
   success --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isNewerJobOnly] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
-  success --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isNewerJobOnly] / enterError
-  success --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterSkipped
-  error --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  success --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isNewerJobOnly] / enterError, sends WEB_PENDING to preview (ignore)
+  success --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterSkipped, sends WEB_PENDING to preview (ignore)
+  error --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   error --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  error --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding
+  error --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding, sends WEB_PENDING to preview (ignore)
   error --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isNewerJobOnly] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
-  error --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterSkipped
-  failed --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  error --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isNewerJobOnly] / enterError, sends WEB_PENDING to preview (ignore)
+  error --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterSkipped, sends WEB_PENDING to preview (ignore)
+  failed --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   failed --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  failed --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding
-  failed --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isNewerJobOnly] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
-  failed --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isNewerJobOnly] / enterError
-  skipped --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun
+  failed --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isLateOrNewerJob] / enterBuilding, sends WEB_PENDING to preview (ignore)
+  failed --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isLateOrNewerJob] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
+  failed --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isLateOrNewerJob] / enterError, sends WEB_PENDING to preview (ignore)
+  failed --> skipped : JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server) [isLateOrNewerJob] / enterSkipped, sends WEB_PENDING to preview (ignore)
+  failed --> skipped : FINISH_RUN(runId, updatedAt) (server) [matchesRunForFinish] / skipOnRunFinish, sends WEB_PENDING to preview (ignore)
+  skipped --> skipped : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [1. isNewerRun, isNewerRunSkipped] / enterSkippedFromRun, sends WEB_PENDING to preview (ignore)
   skipped --> pending : RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server) [2. isNewerRun] / restartPending, sends WEB_PENDING to preview (ignore)
-  skipped --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding
+  skipped --> building : JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server) [isNewerJobOnly] / enterBuilding, sends WEB_PENDING to preview (ignore)
   skipped --> success : JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server) [isLateOrNewerJob] / enterSuccess, sends WEB_PUBLISHED to preview (ignore)
-  skipped --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isLateOrNewerJob] / enterError
+  skipped --> error : JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server) [isLateOrNewerJob] / enterError, sends WEB_PENDING to preview (ignore)
 ```
 
 How a row is born:
@@ -369,26 +384,27 @@ How a row is born:
 
 From `pending`:
 
-- The clock sends `TIMEOUT` after 1 hour. Fails a pending deployment if GitHub Actions never reports progress within 60 minutes.
+- The clock sends `TIMEOUT` at staleAt. Fails a pending deployment if GitHub Actions never reports progress within 2 hours.
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [1. isNewerRun, isNewerRunSkipped] → `skipped`. Supersedes a pending deployment with a newer already-completed workflow run.
-- `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [2. isNewerRun] stays put. Resets a pending deployment for a newer workflow run on the same commit.
+- `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [2. isNewerRun] stays put. Resets a pending deployment and refreshes its deadline for a newer workflow run.
 - `JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server)` [isFreshOrNewerJob] → `building`. Moves the deployment into building when its GitHub Actions job starts executing.
 - `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isFreshOrNewerJob] → `success`. Completes the deployment directly when the job reports success.
 - `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewerJob] → `error`. Records a CI job error directly from pending.
 - `JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server)` [isFreshOrNewerJob] → `skipped`. Marks the deployment skipped when the CI job is skipped or cancelled.
 - `FINISH_RUN(runId, updatedAt) (server)` [matchesRunForFinish] → `skipped`. Marks remaining pending platform deployments skipped when the workflow run finishes.
-- `TIMEOUT after 1 hour` → `failed`. Marks the deployment failed after waiting 60 minutes with no CI update.
+- `TIMEOUT at staleAt` → `failed`. Marks the deployment failed after waiting 2 hours with no CI update.
 
 From `building`:
 
-- The clock sends `TIMEOUT` after 1 hour. Fails a building deployment if CI never reports completion within 60 minutes.
+- The clock sends `TIMEOUT` at staleAt. Fails a building deployment if CI never reports completion within 2 hours.
 - `REGISTER_ARTIFACTS(runId, artifacts) (githubActions)` [matchesActiveRun, noArtifactsYet] stays put. Attaches signed Backblaze B2 download metadata for native build artifacts.
+- `JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server)` [isNewerJobOnly] stays put. Resets artifacts and deadline when a re-run job starts executing.
 - `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isFreshOrNewerJob] → `success`. Publishes the build with its uploaded artifacts and live URL.
 - `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewerJob] → `error`. Records the failed step and drops any incomplete artifacts.
 - `JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server)` [isFreshOrNewerJob] → `skipped`. Marks an interrupted or cancelled build skipped and drops incomplete artifacts.
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [1. isNewerRun, isNewerRunSkipped] → `skipped`. Replaces an older build with a newer completed workflow run.
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [2. isNewerRun] → `pending`. Restarts the deployment in pending for a newer workflow run.
-- `TIMEOUT after 1 hour` → `failed`. Fails a build stuck in progress for over 60 minutes and drops incomplete artifacts.
+- `TIMEOUT at staleAt` → `failed`. Fails a build stuck in progress for over 2 hours and drops incomplete artifacts.
 
 From `success`:
 
@@ -405,15 +421,18 @@ From `error`:
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [2. isNewerRun] → `pending`. Retries the deployment in pending for a newer workflow run.
 - `JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server)` [isNewerJobOnly] → `building`. Moves into building when a re-run job starts.
 - `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isNewerJobOnly] → `success`. Recovers to success when a re-run job succeeds.
+- `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isNewerJobOnly] stays put. Updates the error message when a re-run job fails again.
 - `JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server)` [isNewerJobOnly] → `skipped`. Marks the deployment skipped when a re-run job is skipped.
 
 From `failed`:
 
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [1. isNewerRun, isNewerRunSkipped] → `skipped`. Replaces a timed-out deployment with a newer completed workflow run.
 - `RESTART_RUN(runId, runCreatedAt, updatedAt, skipped) (server)` [2. isNewerRun] → `pending`. Restarts a timed-out deployment for a newer workflow run.
-- `JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server)` [isNewerJobOnly] → `building`. Moves into building when a newer CI job begins.
-- `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isNewerJobOnly] → `success`. Moves to success when a newer CI job succeeds.
-- `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isNewerJobOnly] → `error`. Records an error from a newer CI job.
+- `JOB_PROGRESS(runId, runCreatedAt, createdAt, updatedAt) (server)` [isLateOrNewerJob] → `building`. Resumes building if a delayed job starts or a newer job begins.
+- `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isLateOrNewerJob] → `success`. Recovers to success if a long-running CI job finishes after timeout.
+- `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isLateOrNewerJob] → `error`. Records the real CI error if a job fails after timeout.
+- `JOB_SKIPPED(runId, runCreatedAt, createdAt, updatedAt) (server)` [isLateOrNewerJob] → `skipped`. Marks a timed-out deployment skipped if CI reports it skipped.
+- `FINISH_RUN(runId, updatedAt) (server)` [matchesRunForFinish] → `skipped`. Marks a timed-out pending deployment skipped when the workflow run finishes.
 
 From `skipped`:
 

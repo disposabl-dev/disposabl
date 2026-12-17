@@ -2,13 +2,13 @@ import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { query } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
-import schema from "../schema";
+import { presentedDeployment, presentedPreview } from "../states";
 import { getArgs, getPreview, getResult, proofUrlItem, resolvePreview } from "./internal";
 
 export const get = query({ args: getArgs, returns: getResult, handler: async (ctx, args) => { const userId = await getAuthUserId(ctx); return userId ? getPreview(ctx, { ...args, userId }) : null; } });
 export const list = query({
   args: { appId: v.id("apps") },
-  returns: v.array(v.object({ preview: schema.doc("previews"), deployments: v.array(schema.doc("deployments")), proofUrls: v.array(proofUrlItem) })),
+  returns: v.array(v.object({ preview: presentedPreview, deployments: v.array(presentedDeployment), proofUrls: v.array(proofUrlItem) })),
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx), app = userId ? await getOwnedApp(ctx, userId, appId) : null;
     if (!app) return [];

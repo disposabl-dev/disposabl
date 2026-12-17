@@ -1,16 +1,38 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import schema from "../schema";
 
+const publishTransition = {
+  to: "published" as const,
+  effect: "publish" as const,
+  description: "Marks the preview live when its latest web deployment succeeds.",
+};
+
+const refreshPublishedTransition = {
+  effect: "publish" as const,
+  description: "Refreshes the publish timestamp when a subsequent latest web deployment succeeds.",
+};
+
+const stayPendingTransition = {
+  description: "Keeps the preview pending when a newer web deployment run starts or fails.",
+};
+
+const moveToPendingTransition = {
+  to: "pending" as const,
+  description: "Moves the preview back to pending when a newer web deployment run starts or fails.",
+};
+
 export const preview = defineMachine(
   schema,
   {
     name: "preview",
     table: "previews",
     description:
-      "A branch or pull request preview environment, moving between pending and published as web deployments finish until archived.",
+      "A branch or pull request preview environment, moving between pending and published as its latest web deployment finishes until archived.",
     events: {
       server: {
         CREATE: {},
+        SYNC_PUBLISHED: {},
+        SYNC_PENDING: {},
         ARCHIVE: {},
       },
       deployment: {
@@ -30,14 +52,10 @@ export const preview = defineMachine(
       pending: {
         description: "Preview exists and is waiting for a successful web deployment.",
         on: {
-          WEB_PUBLISHED: {
-            to: "published",
-            effect: "publish",
-            description: "Marks the preview live when its web deployment succeeds.",
-          },
-          WEB_PENDING: {
-            description: "Keeps the preview pending when a newer web deployment run begins.",
-          },
+          WEB_PUBLISHED: publishTransition,
+          SYNC_PUBLISHED: publishTransition,
+          WEB_PENDING: stayPendingTransition,
+          SYNC_PENDING: stayPendingTransition,
           ARCHIVE: {
             to: "archived",
             effect: "archive",
@@ -48,14 +66,10 @@ export const preview = defineMachine(
       published: {
         description: "Preview has a live published web build.",
         on: {
-          WEB_PUBLISHED: {
-            effect: "publish",
-            description: "Refreshes the publish timestamp when a subsequent web deployment succeeds.",
-          },
-          WEB_PENDING: {
-            to: "pending",
-            description: "Moves the preview back to pending when a newer web deployment run starts.",
-          },
+          WEB_PUBLISHED: refreshPublishedTransition,
+          SYNC_PUBLISHED: refreshPublishedTransition,
+          WEB_PENDING: moveToPendingTransition,
+          SYNC_PENDING: moveToPendingTransition,
           ARCHIVE: {
             to: "archived",
             effect: "archive",

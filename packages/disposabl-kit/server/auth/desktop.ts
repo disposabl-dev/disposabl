@@ -1,6 +1,18 @@
 import { defineMachine } from "@convex-dev/state-machines";
-import { defineSchema, type GenericQueryCtx, type QueryBuilder, type RegisteredMutation } from "convex/server";
-import { ConvexError, v } from "convex/values";
+import {
+  defineSchema,
+  type GenericQueryCtx,
+  type QueryBuilder,
+  type RegisteredMutation,
+} from "convex/server";
+import {
+  ConvexError,
+  v,
+  type GenericValidator,
+  type Infer,
+  type ObjectType,
+  type PropertyValidators,
+} from "convex/values";
 import { authenticationEnabled } from "../../features";
 import { requireUserId } from "../lib/auth";
 import { authTables } from "./schema";
@@ -157,11 +169,14 @@ export function createDesktopRequestMachine(enabled = authenticationEnabled) {
 
 export type DesktopRequestMachine = ReturnType<typeof createDesktopRequestMachine>;
 
-type GuardedMutationBuilder = (definition: {
-  args: any;
-  returns: any;
-  handler: (ctx: any, args: any) => Promise<any>;
-}) => RegisteredMutation<"public", any, any>;
+type GuardedMutationBuilder = <
+  Args extends PropertyValidators,
+  Returns extends GenericValidator,
+>(definition: {
+  args: Args;
+  returns: Returns;
+  handler: (ctx: any, args: ObjectType<Args>) => Promise<Infer<Returns>> | Infer<Returns>;
+}) => RegisteredMutation<"public", ObjectType<Args>, Promise<Infer<Returns>>>;
 
 export function desktopAuth(
   machine: DesktopRequestMachine,
@@ -176,7 +191,7 @@ export function desktopAuth(
   const startDesktop = mutation({
     args: { publicKey: v.bytes() },
     returns: v.object({ id, proof: v.string(), code: v.string(), expiresAt: v.number() }),
-    handler: async (ctx, { publicKey }: { publicKey: ArrayBuffer }) => {
+    handler: async (ctx, { publicKey }) => {
       if (!enabled || publicKey.byteLength !== 294) throw new ConvexError("Invalid desktop request");
       const proof = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
       const code = Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) => n.toString(16).padStart(2, "0"))
@@ -213,16 +228,14 @@ export function desktopAuth(
   const approveDesktop = mutation({
     args: { id, code: v.string(), sealed: v.bytes() },
     returns: v.union(v.literal("approved"), v.literal("incorrect"), v.literal("expired")),
-    handler: async (
-      ctx,
-      { id: requestId, code, sealed }: { id: any; code: string; sealed: ArrayBuffer },
-    ) => {
+    handler: async (ctx, { id: requestId, code, sealed }) => {
       const userId = await requireUserId(ctx);
       const row = await ctx.db.get("desktopRequests", requestId);
       if (!enabled || !row || row.state.kind !== "pending" || row.state.expiresAt <= Date.now()) {
         return "expired" as const;
       }
-      if (sealed.byteLength !== 256 || code.length !== 8 || (await hash(code)) !== row.codeHash) {
+      const normalized = code.replace(/[\s-]/g, "").toUpperCase();
+      if (sealed.byteLength !== 256 || normalized.length !== 8 || (await hash(normalized)) !== row.codeHash) {
         const res = await machine.trySend(ctx, requestId, { type: "FAIL_ATTEMPT" });
         if (res.status !== "done" || res.to === "locked") return "expired" as const;
         return "incorrect" as const;
@@ -235,10 +248,7 @@ export function desktopAuth(
   const takeDesktop = mutation({
     args: { id, proof: v.string(), cancel: v.boolean() },
     returns: v.union(v.null(), v.object({ sealed: v.bytes(), userId: v.id("users") })),
-    handler: async (
-      ctx,
-      { id: requestId, proof, cancel }: { id: any; proof: string; cancel: boolean },
-    ) => {
+    handler: async (ctx, { id: requestId, proof, cancel }) => {
       const row = await ctx.db.get("desktopRequests", requestId);
       if (!enabled || !row || (row.state.kind !== "pending" && row.state.kind !== "approved")) return null;
       if (row.state.expiresAt <= Date.now() || proof.length !== 44 || (await hash(proof)) !== row.proofHash) {

@@ -38,12 +38,12 @@ function isModule(file: string) {
   // never enter the HTTP action's bundle.
   if (file === "functions.ts") return false;
   const scanner = file.endsWith(".tsx") ? tsx : ts;
-  return (
-    scanner
-      .scanImports(source)
-      .some(({ path }) => /^@disposabl\/kit\/server\/lib\/functions(\.js)?$/.test(path)) ||
-    /\bimport\s*\{[^}]*\bplatform\b[^}]*\}\s*from\s*["'](?:\.\.?\/)+functions(?:\.js)?["']/.test(source)
-  );
+  const imports = scanner.scanImports(source);
+  const usesKitFunctions = imports.some(({ path }) => /^@disposabl\/kit\/server\/lib\/functions(\.js)?$/.test(path));
+  const usesLocalFunctions =
+    imports.some(({ path }) => /^(\.\.?\/)+functions(\.(?:js|ts))?$/.test(path)) &&
+    /\bplatform\.(internalQuery|internalMutation|internalAction)\b/.test(source);
+  return usesKitFunctions || usesLocalFunctions;
 }
 
 function generate(exitOnFail = false) {

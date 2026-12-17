@@ -69,7 +69,6 @@ export const finished = internalMutation({
     } else if (row && row.state.kind !== "idle" && row.state.workflowId === workflowId) {
       const latest = await latestMsg(ctx, row.threadId);
       const steered =
-        row.state.kind === "running" &&
         latest &&
         latest.order > activeOrder &&
         latest.order > row.state.stoppedThroughOrder &&

@@ -6,8 +6,9 @@ import { latestDeployments } from "../deployments/internal";
 import { internalMutation, platform } from "../functions";
 import { brandDeployment, ensure, previewHostname, previewOriginFor } from "../lib/core";
 import { preview as previewMachine } from "../machines";
-import schema from "../schema";
-import { proofItem, proofStage, verificationChecks } from "../states";
+import { presentedDeployment, presentedPreview, proofItem, proofStage, verificationChecks } from "../states";
+
+export { presentedPreview };
 
 const MAX_PROOFS = 24;
 const MAX_PROOF_BYTES = 15 * 1024 * 1024;
@@ -28,15 +29,32 @@ export const verificationInput = v.object({
   checks: v.optional(verificationChecks),
 });
 
+export function presentPreview(p: Doc<"previews">) {
+  return {
+    _id: p._id,
+    _creationTime: p._creationTime,
+    appId: p.appId,
+    ...(p.branchId !== undefined ? { branchId: p.branchId } : {}),
+    previewSlug: p.previewSlug,
+    hostname: p.hostname,
+    status: p.state.kind,
+    ...(p.proofs !== undefined ? { proofs: p.proofs } : {}),
+    ...(p.verification !== undefined ? { verification: p.verification } : {}),
+  };
+}
+
 export const getArgs = { previewId: v.id("previews") };
-const previewEntry = v.object({ preview: schema.doc("previews"), deployments: v.array(schema.doc("deployments")) });
+const previewEntry = v.object({ preview: presentedPreview, deployments: v.array(presentedDeployment) });
 export const getResult = v.union(previewEntry, v.null());
 const args = { ...getArgs, userId: v.id("users") };
 
 export async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, app: Doc<"apps">) {
   const deployments = await latestDeployments(ctx, preview.appId, preview._id),
     origin = previewOriginFor(app.slug, preview);
-  return { preview, deployments: deployments.map((d) => brandDeployment(d, origin)) };
+  return {
+    preview: presentPreview(preview),
+    deployments: deployments.map((d) => brandDeployment(d, origin)),
+  };
 }
 export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectType<typeof args>) {
   const preview = await ctx.db.get("previews", previewId),
@@ -67,11 +85,8 @@ export const create = internalMutation({
   handler: async (ctx, input) => {
     const [existing, app] = await Promise.all([findPreview(ctx, input.appId, input.previewSlug), ctx.db.get("apps", input.appId)]);
     ensure(app, "App not found.");
+    if (existing) return existing._id;
     const hostname = previewHostname(app.slug, input.previewSlug);
-    if (existing) {
-      if (!existing.hostname) await ctx.db.patch("previews", existing._id, { hostname });
-      return existing._id;
-    }
     const created = await previewMachine.create(ctx, { ...input, hostname }, { type: "CREATE" });
     return created.id;
   },

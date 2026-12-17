@@ -87,6 +87,12 @@ export const agentThread = defineMachine(
             effect: "extendStop",
             description: "Advances the stop boundary if additional messages were queued before shutdown.",
           },
+          HANDOFF_STEERED: {
+            to: "running",
+            guard: "matchesWorkflow",
+            effect: "handoffSteered",
+            description: "Starts a follow-up workflow run for a new user message submitted after the stop request.",
+          },
           COMPLETE_TURN: {
             to: "idle",
             guard: "matchesWorkflow",

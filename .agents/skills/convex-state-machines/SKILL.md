@@ -11,7 +11,7 @@ Every Disposabl app comes with `@convex-dev/state-machines` pre-installed in `pa
 
 Use a state machine for any table row that moves through stages over time where allowed actions, valid fields, or timeouts depend on the current stage (e.g. orders, bookings, subscriptions, approvals, builds, tickets, onboarding flows, match lobbies).
 
-Keep simple non-lifecycle tables (user profiles, settings, logs, telemetry, static content) as ordinary Convex tables.
+Keep simple non-lifecycle tables (user profiles, settings, logs, telemetry, static content) as ordinary Convex tables. If a non-machine table holds a `kind`-tagged field named `state` or `<name>State`, list `"table.field"` in `notMachines` in both `convex/machines.ts` and `eslint.config.mjs`.
 
 ## Native Conventions in This Repo
 
@@ -31,10 +31,17 @@ Keep simple non-lifecycle tables (user profiles, settings, logs, telemetry, stat
    - Never call `ctx.db.insert`, `ctx.db.patch`, `ctx.db.replace`, or `ctx.db.delete` on a machine's state or row directly (`machines/no-direct-state-writes`). Use `machine.create`, `machine.send`, `machine.trySend`, and `machine.purge`.
    - Use `machine.inspect(ctx, id)` in queries so the UI reactively knows which actions are allowed and why blocked ones are disabled.
 
-4. **Timers (zero polling):**
-   - Use `{ at: "deadlineField", after: MS }` (library writes the deadline on entering the state) or `{ at: "deadlineField" }` (effect writes/preserves the deadline).
+4. **Timers & Retention (zero polling):**
+   - Use `{ at: "deadlineField", after: MS }` when the library owns a fixed deadline on entry, or `{ at: "deadlineField" }` when effects write/reset the deadline (important for stay-put transitions that must refresh the deadline).
    - Never manage per-row `ctx.scheduler.runAt` / `cancel` jobs for state expiration.
+   - For high-churn ephemeral tables, periodically prune history (`machines.pruneHistory`) and purge aged terminal rows (`machine.purge`).
 
-5. **Diagrams & verification:**
+5. **Viewer Security (`packages/backend/convex/viewer.ts`):**
+   - Viewer functions are registered as `internalQuery` by default (callable only from the Convex Dashboard or `bunx convex run`).
+   - Never expose `viewer.defineFunctions()` publicly with a generic "is signed in" check — `listRows`/`findRow` read every machine table and referenced table without per-user filtering. Gate public viewers on a verified admin check.
+
+6. **Diagrams, Verification & Live Migrations:**
    - Run `bun run --cwd packages/backend diagrams` to regenerate `packages/backend/docs/diagrams.md`.
-   - Run `bun run check` and `bun run lint` — both verify `diagrams:check`, TypeScript, ESLint state machine rules, and `vitest` (`convex-test` + `@convex-dev/state-machines/test`).
+   - `bun run check` runs `generate:platforms`, `diagrams:check`, `tsc -p convex`, and `vitest` (`convex-test` + `@convex-dev/state-machines/test`).
+   - `bun run lint` runs `generate:platforms`, `diagrams:check`, `tsc -p convex`, and ESLint (including `@convex-dev/state-machines/eslint`).
+   - For existing production tables, use widen -> backfill -> narrow (and call `machines.wakeTimerLoop` after writing deadlines).
