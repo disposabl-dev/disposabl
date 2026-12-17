@@ -73,9 +73,9 @@ function WorkspaceShell() {
         return (
           <div
             style={{
-              flex: '0 0 calc(100vh - 58px)',
-              height: 'calc(100vh - 58px)',
-              maxHeight: 'calc(100vh - 58px)',
+              flex: '0 0 calc(100vh - 58px - env(safe-area-inset-top, 0px))',
+              height: 'calc(100vh - 58px - env(safe-area-inset-top, 0px))',
+              maxHeight: 'calc(100vh - 58px - env(safe-area-inset-top, 0px))',
               minHeight: 0,
               overflow: 'hidden',
               display: 'flex',

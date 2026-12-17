@@ -70,10 +70,10 @@ export function DictationStatusBar({
           aria-label="Cancel dictation"
           onClick={onCancel}
           style={{
-            minHeight: 26,
-            padding: '0 8px',
+            minHeight: 36,
+            padding: '0 12px',
             borderRadius: 999,
-            fontSize: 12,
+            fontSize: 12.5,
             fontWeight: 600,
             color: 'var(--ds-ink-secondary)',
             flexShrink: 0,
@@ -111,14 +111,14 @@ export function DictationStatusBar({
         aria-label="Dismiss dictation error"
         onClick={onDismiss}
         style={{
-          width: 24,
-          height: 24,
+          minWidth: 36,
+          minHeight: 36,
           borderRadius: 999,
           color: 'var(--ds-error)',
           flexShrink: 0,
         }}
       >
-        <Glyph name="close" size={13} />
+        <Glyph name="close" size={14} />
       </button>
     </div>
   )
