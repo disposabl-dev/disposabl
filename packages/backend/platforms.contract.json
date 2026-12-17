@@ -1057,7 +1057,11 @@
       },
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "force": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       },
       "outputSchema": {
@@ -1067,6 +1071,18 @@
             "type": "boolean"
           },
           "stopped": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "activeTunnels": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "activeAgent": {
             "type": "boolean"
           }
         },

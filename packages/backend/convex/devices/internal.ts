@@ -29,9 +29,24 @@ export const heartbeat = internalAction({
 
 export const stop = internalAction({
   platforms: true,
-  description: "Stop and snapshot your 10-device Boat sandbox to pause compute billing.",
-  args: userArgs,
-  returns: v.object({ ok: v.boolean(), stopped: v.boolean() }),
-  handler: async (ctx, args): Promise<{ ok: boolean; stopped: boolean }> =>
-    ctx.runAction(internal.devices.node.stopSession, args),
+  description:
+    "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+  args: { ...userArgs, force: v.optional(v.boolean()) },
+  returns: v.object({
+    ok: v.boolean(),
+    stopped: v.boolean(),
+    reason: v.optional(v.string()),
+    activeTunnels: v.optional(v.array(v.number())),
+    activeAgent: v.optional(v.boolean()),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    ok: boolean;
+    stopped: boolean;
+    reason?: string;
+    activeTunnels?: number[];
+    activeAgent?: boolean;
+  }> => ctx.runAction(internal.devices.node.stopSession, args),
 });

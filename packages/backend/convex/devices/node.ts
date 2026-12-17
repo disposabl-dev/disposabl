@@ -3,7 +3,7 @@
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import { env, internalAction } from "../_generated/server";
-import { boat, ensureSandbox, SANDBOX_SNAPSHOT, userRef } from "../agent/sandbox";
+import { boat, ensureSandbox, READY_STATES, SANDBOX_SNAPSHOT, userRef } from "../agent/sandbox";
 
 const DEFAULT_TTL_SECONDS = 1800;
 
@@ -69,13 +69,83 @@ export const heartbeatSession = internalAction({
   },
 });
 
+export type StopSessionResult = {
+  ok: boolean;
+  stopped: boolean;
+  reason?: string;
+  activeTunnels?: number[];
+  activeAgent?: boolean;
+};
+
 export const stopSession = internalAction({
-  args: { userId: v.id("users") },
-  returns: v.object({ ok: v.boolean(), stopped: v.boolean() }),
-  handler: async (ctx, { userId }) => {
+  args: { userId: v.id("users"), force: v.optional(v.boolean()) },
+  returns: v.object({
+    ok: v.boolean(),
+    stopped: v.boolean(),
+    reason: v.optional(v.string()),
+    activeTunnels: v.optional(v.array(v.number())),
+    activeAgent: v.optional(v.boolean()),
+  }),
+  handler: async (ctx, { userId, force }): Promise<StopSessionResult> => {
     const ref = userRef(userId);
     const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
-    if (!row?.sandboxId || row.state === "archived") return { ok: true, stopped: false };
+    if (!row?.sandboxId || row.state === "archived") {
+      return { ok: true, stopped: false, reason: "already_stopped" };
+    }
+
+    if (!force) {
+      const thread: { activeWorkflowId?: string } | null = await ctx.runQuery(
+        internal.agent.internal.getThreadState,
+        { userId },
+      );
+      const activeAgent = Boolean(thread?.activeWorkflowId);
+
+      let activeTunnels: number[] = [];
+      if (READY_STATES.has(row.state)) {
+        const probe = await boat
+          .exec(ctx, {
+            ...ref,
+            command: "curl -sf --max-time 3 http://127.0.0.1:7670/health 2>/dev/null || true",
+            timeoutSeconds: 10,
+          })
+          .catch(() => null);
+        if (probe?.exitCode === 0 && probe.stdout.trim()) {
+          try {
+            const parsed = JSON.parse(probe.stdout) as { tunnels?: unknown };
+            if (Array.isArray(parsed.tunnels)) {
+              activeTunnels = parsed.tunnels.filter(
+                (port): port is number => typeof port === "number" && Number.isInteger(port),
+              );
+            }
+          } catch {
+            // ignore malformed health output
+          }
+        }
+      }
+
+      if (activeTunnels.length > 0 || activeAgent) {
+        const tunnelSummary =
+          activeTunnels.length === 1
+            ? `active tunnel on port ${activeTunnels[0]}`
+            : activeTunnels.length > 1
+              ? `active tunnels on ports ${activeTunnels.join(", ")}`
+              : "";
+        const reason =
+          tunnelSummary && activeAgent
+            ? `Refusing to stop shared Boat sandbox: ${tunnelSummary} and a Disposabl cloud agent run are still active. Disconnect one app with \`disposabl devices stop --port <port>\` or pass \`--force\` to stop it anyway.`
+            : tunnelSummary
+              ? `Refusing to stop shared Boat sandbox: ${tunnelSummary} ${activeTunnels.length === 1 ? "is" : "are"} still connected. Disconnect one app with \`disposabl devices stop --port ${activeTunnels.length === 1 ? activeTunnels[0] : "<port>"}\` or pass \`--force\` to stop the sandbox for all apps.`
+              : "Refusing to stop shared Boat sandbox: a Disposabl cloud agent run is currently using it. Pass `--force` to stop it anyway.";
+        return {
+          ok: false,
+          stopped: false,
+          reason,
+          activeTunnels,
+          activeAgent,
+        };
+      }
+    }
+
     await boat.stop(ctx, ref);
     return { ok: true, stopped: true };
   },

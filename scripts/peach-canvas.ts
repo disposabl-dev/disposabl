@@ -514,10 +514,10 @@ const tunnels = new Map<number, TunnelEntry>()
 
 const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'content-encoding', 'accept-encoding'])
 
-function stopTunnel(port: number, expectedWs?: ServerWebSocket<WsData>) {
+function stopTunnel(port: number, expectedWs?: ServerWebSocket<WsData>, closeReason?: string): boolean {
   const entry = tunnels.get(port)
-  if (!entry) return
-  if (expectedWs && entry.ws !== expectedWs) return
+  if (!entry) return false
+  if (expectedWs && entry.ws !== expectedWs) return false
   tunnels.delete(port)
   try {
     entry.proxy.stop(true)
@@ -529,10 +529,34 @@ function stopTunnel(port: number, expectedWs?: ServerWebSocket<WsData>) {
     p.reject(new Error('Reverse tunnel disconnected'))
   }
   entry.pending.clear()
+  if (closeReason) {
+    try {
+      entry.ws.send(JSON.stringify({ type: 'stopped', port, reason: closeReason }))
+    } catch {
+      // ignore
+    }
+    try {
+      entry.ws.close(1000, closeReason.slice(0, 120))
+    } catch {
+      // ignore
+    }
+  }
+  return true
+}
+
+function matchesTargetPort(target: string | null, port: number): boolean {
+  if (!target) return false
+  if (target === String(port)) return true
+  try {
+    const u = new URL(target)
+    return (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Number(u.port) === port
+  } catch {
+    return false
+  }
 }
 
 function startTunnel(port: number, ws: ServerWebSocket<WsData>) {
-  stopTunnel(port)
+  stopTunnel(port, undefined, `Replaced by a newer tunnel on port ${port}`)
   const pending = new Map<string, TunnelPending>()
   const proxy = Bun.serve({
     port,
@@ -882,7 +906,7 @@ async function handleShutdown() {
     await sharedBrowser.close().catch(() => {})
     sharedBrowser = null
   }
-  for (const port of [...tunnels.keys()]) stopTunnel(port)
+  for (const port of [...tunnels.keys()]) stopTunnel(port, undefined, 'Peach Canvas stopped')
   process.exit(0)
 }
 process.on('SIGINT', handleShutdown)
@@ -1602,6 +1626,34 @@ const server = Bun.serve<WsData>({
         }
       }
       return Response.json({ ok: true, results })
+    }
+    if (url.pathname === '/api/tunnel/stop' && req.method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as { port?: number | string; clearSlots?: boolean }
+      const port = Number(body.port)
+      if (!Number.isInteger(port) || port < 3000 || port > 9999) {
+        return Response.json({ error: `Invalid tunnel port ${body.port}` }, { status: 400 })
+      }
+      const disconnected = stopTunnel(port, undefined, `Stopped tunnel for port ${port}`)
+      const clearedSlots: string[] = []
+      if (body.clearSlots !== false) {
+        const matching = [...slotStates.values()].filter((st) => matchesTargetPort(st.appTarget, port))
+        if (matching.length > 0) {
+          const ordered = orderForPool(matching)
+          for (const st of ordered) st.touched = true
+          const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
+          await runWithConcurrency(ordered, concurrency, (st) =>
+            enqueueSlot(st.slot.id, (s) => navigateSlot(s, null, null)),
+          )
+          for (const st of matching) clearedSlots.push(st.slot.id)
+        }
+      }
+      return Response.json({
+        ok: true,
+        port,
+        disconnected,
+        clearedSlots,
+        tunnels: [...tunnels.keys()],
+      })
     }
     if (url.pathname === '/api/stop' && req.method === 'POST') {
       setTimeout(() => void handleShutdown(), 50)

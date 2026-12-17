@@ -428,10 +428,14 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Stop and snapshot your 10-device Boat sandbox to pause compute billing.",
+      "description": "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
       "inputSchema": {
         "type": "object",
-        "properties": {},
+        "properties": {
+          "force": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       }
     },
