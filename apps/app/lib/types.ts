@@ -45,6 +45,7 @@ export type AppItem = {
 export type AppPreviewProof = {
   storageId: string
   url: string
+  contentType?: string
   label?: string
   device?: string
   stage?: 'before' | 'after'

@@ -1316,6 +1316,9 @@
                 "url": {
                   "type": "string"
                 },
+                "contentType": {
+                  "type": "string"
+                },
                 "label": {
                   "type": "string"
                 },

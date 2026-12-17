@@ -17,11 +17,15 @@ export const list = query({
       const [entry, proofs] = await Promise.all([
         resolvePreview(ctx, preview, app),
         Promise.all((preview.proofs ?? []).map(async (p) => {
-          const url = await ctx.storage.getUrl(p.storageId);
+          const [url, meta] = await Promise.all([
+            ctx.storage.getUrl(p.storageId),
+            ctx.db.system.get("_storage", p.storageId),
+          ]);
           return url
             ? {
                 storageId: p.storageId,
                 url,
+                ...(meta?.contentType ? { contentType: meta.contentType } : {}),
                 ...(p.label ? { label: p.label } : {}),
                 ...(p.device ? { device: p.device } : {}),
                 ...(p.stage ? { stage: p.stage } : {}),

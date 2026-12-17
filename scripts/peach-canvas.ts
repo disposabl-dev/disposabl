@@ -103,7 +103,7 @@ async function runPeach(args: string[], timeoutMs = 25000): Promise<{ ok: boolea
 // ---------------------------------------------------------------------------
 // Client CLI subcommands (talk to running local Canvas HTTP API on :7670)
 // ---------------------------------------------------------------------------
-const SUBCOMMANDS = new Set(['status', 'load', 'clear', 'posture', 'capture', 'describe', 'do', 'errors', 'stop', 'help'])
+const SUBCOMMANDS = new Set(['status', 'load', 'clear', 'posture', 'capture', 'record', 'describe', 'do', 'errors', 'stop', 'help'])
 const rawArgv = process.argv.slice(2)
 const firstArg = rawArgv[0]
 
@@ -117,6 +117,7 @@ Usage:
   peach-canvas clear [--slots all|ios|android|duo|id1,id2] [--port 7670]
   peach-canvas posture <slotId> <closed|book|open|laptop|tent> [--port 7670]
   peach-canvas capture [--dir /tmp/peach-canvas-shots] [--slots ...] [--fresh] [--port 7670]
+  peach-canvas record <slotId> [--output /tmp/peach-canvas.mp4] [--duration 5] [--port 7670]
   peach-canvas describe <slotId> [--port 7670]
   peach-canvas do <slotId> <peach-do-args...> [--port 7670]
   peach-canvas errors [--slots ...] [--port 7670]
@@ -205,6 +206,15 @@ if (firstArg && SUBCOMMANDS.has(firstArg)) {
       for (const f of res.files) {
         console.log(`${f.id}\t${f.path}\t(${Math.round(f.bytes / 1024)} KB)`)
       }
+    } else if (firstArg === 'record') {
+      const slotId = rawArgv[1] && !rawArgv[1].startsWith('--') ? rawArgv[1] : 'ios-17-pro'
+      const output = getFlag(rawArgv, '--output') ?? '/tmp/peach-canvas.mp4'
+      const duration = Math.max(2, Math.min(30, Number(getFlag(rawArgv, '--duration') ?? 5) || 5))
+      const res = (await apiJson('/api/record', {
+        method: 'POST',
+        body: JSON.stringify({ id: slotId, output, duration }),
+      })) as { ok: boolean; id: string; path: string; bytes: number }
+      console.log(`${res.id}\t${res.path}\t(${Math.round(res.bytes / 1024)} KB)`)
     } else if (firstArg === 'describe') {
       const slotId = rawArgv[1]
       if (!slotId) {
@@ -1511,6 +1521,43 @@ const server = Bun.serve<WsData>({
         })
       }
       return Response.json({ ok: true, dir, files })
+    }
+    if (url.pathname === '/api/record' && req.method === 'POST') {
+      const body = (await req.json().catch(() => ({}))) as { id?: string; output?: string; duration?: number }
+      const slotId = body.id || 'ios-17-pro'
+      const st = slotStates.get(slotId)
+      if (!st) return Response.json({ error: `slot '${slotId}' not found` }, { status: 404 })
+      const output = path.resolve(body.output || '/tmp/peach-canvas.mp4')
+      const duration = Math.max(2, Math.min(30, Number(body.duration ?? 5) || 5))
+      mkdirSync(path.dirname(output), { recursive: true })
+      let result: { ok: boolean; bytes: number; error?: string } = { ok: false, bytes: 0 }
+      await enqueueSlot(st.slot.id, async (s) => {
+        if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
+          result = { ok: false, bytes: 0, error: `slot '${slotId}' failed to activate` }
+          return
+        }
+        const rec = await runPeach([
+          '--sim',
+          s.simId,
+          '--port',
+          String(bridgeMeta.bridgePort),
+          'record',
+          '--format',
+          'mp4',
+          '--duration',
+          String(duration),
+          '--output',
+          output,
+        ])
+        if (rec.ok && existsSync(output)) {
+          const bytes = Bun.file(output).size
+          result = { ok: bytes > 0, bytes, ...(bytes === 0 ? { error: 'recorded file is empty' } : {}) }
+        } else {
+          result = { ok: false, bytes: 0, error: (rec.stderr || rec.stdout || 'peach record failed').trim() }
+        }
+      })
+      if (!result.ok) return Response.json({ error: result.error || 'record failed' }, { status: 500 })
+      return Response.json({ ok: true, id: st.slot.id, path: output, bytes: result.bytes })
     }
     if (url.pathname === '/api/describe') {
       const id = url.searchParams.get('id') ?? ''
