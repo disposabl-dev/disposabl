@@ -220,7 +220,7 @@ jobs:
           ffmpeg -version | head -n 1
       - name: Record Before/After video and post PR comment
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.number }}
           BASE_REF: origin/${{ github.base_ref }}
           PREVIEW_URL: ${{ needs.web.outputs.preview_url }}

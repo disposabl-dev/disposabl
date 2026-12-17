@@ -66,6 +66,7 @@ interface ProofVideo {
   bytes: number
   durationSec: number | null
   url?: string
+  gifUrl?: string
   storageId?: string
 }
 
@@ -1357,6 +1358,13 @@ function buildMarkdown(opts: {
     if (useLocalAttachPaths) {
       // `gh pr comment --body-file --attach <video>` rewrites this local reference to an inline GitHub video player.
       lines.push(`![Verification Video](${relMediaPath(outDir, video.file)})`, '')
+    } else if (video.gifUrl && video.url) {
+      lines.push(
+        `[![Verification Video (${video.label})](${video.gifUrl})](${video.url})`,
+        '',
+        `[▶️ Open Full HD MP4 (${[video.durationSec ? `${video.durationSec}s` : null, `${(video.bytes / (1024 * 1024)).toFixed(1)} MB`].filter(Boolean).join(' · ')})](${video.url})`,
+        '',
+      )
     } else if (video.url) {
       lines.push(`[▶️ Watch Verification Video (${video.label})](${video.url})`, '')
     } else {
@@ -1574,16 +1582,116 @@ function resolvePrNumber(repoRoot: string, explicitPr?: string): number | null {
   return typeof pr?.number === 'number' ? pr.number : null
 }
 
+function makeGifPreview(mp4Path: string, gifPath: string, cwd: string): boolean {
+  const ffmpeg = Bun.which('ffmpeg')
+  if (!ffmpeg || !existsSync(mp4Path)) return false
+  const vf = 'fps=8,scale=560:-1:flags=lanczos,split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=3'
+  const res = runCmd([ffmpeg, '-y', '-i', mp4Path, '-vf', vf, '-loop', '0', gifPath], cwd, 120_000)
+  return res.ok && existsSync(gifPath) && statSync(gifPath).size > 0
+}
+
+function uploadAssetsToPrRelease(opts: {
+  repoRoot: string
+  outDir: string
+  prNumber: number
+  commitSha: string
+  video: ProofVideo | null
+  images: ProofImage[]
+}): boolean {
+  const { repoRoot, outDir, prNumber, commitSha, video, images } = opts
+  const tag = 'pr-proof-assets'
+  const repoView = runCmd(['gh', 'repo', 'view', '--json', 'nameWithOwner'], repoRoot, 15_000)
+  const repoJson = parseJsonSafe(repoView.stdout)
+  const nameWithOwner = typeof repoJson?.nameWithOwner === 'string' ? repoJson.nameWithOwner : null
+  if (!nameWithOwner) return false
+
+  // Ensure the rolling pre-release exists for hosting PR proof media when GITHUB_TOKEN cannot call user-attachments
+  const viewRel = runCmd(['gh', 'release', 'view', tag], repoRoot, 15_000)
+  if (!viewRel.ok) {
+    const mkRel = runCmd(
+      [
+        'gh',
+        'release',
+        'create',
+        tag,
+        '--prerelease',
+        '--title',
+        'PR Verification Proof Assets',
+        '--notes',
+        'Automated storage for PR verification videos and screenshots.',
+      ],
+      repoRoot,
+      20_000,
+    )
+    if (!mkRel.ok) return false
+  }
+
+  const stageDir = join(tmpdir(), `disposabl-rel-assets-${Date.now()}`)
+  mkdirSync(stageDir, { recursive: true })
+  const prefix = `pr-${prNumber}-${commitSha}`
+  const baseUrl = `https://github.com/${nameWithOwner}/releases/download/${tag}`
+  const uploadPaths: string[] = []
+  const assignments: Array<() => void> = []
+
+  try {
+    if (video && existsSync(video.file)) {
+      const mp4Name = `${prefix}-proof.mp4`
+      const mp4Copy = join(stageDir, mp4Name)
+      writeFileSync(mp4Copy, readFileSync(video.file))
+      uploadPaths.push(mp4Copy)
+      assignments.push(() => {
+        video.url = `${baseUrl}/${mp4Name}`
+      })
+
+      const gifName = `${prefix}-proof.gif`
+      const gifPath = join(stageDir, gifName)
+      if (makeGifPreview(video.file, gifPath, repoRoot)) {
+        uploadPaths.push(gifPath)
+        assignments.push(() => {
+          video.gifUrl = `${baseUrl}/${gifName}`
+        })
+      }
+    }
+
+    for (const img of images) {
+      if (!existsSync(img.file)) continue
+      const safeDev = img.device.replace(/[^a-z0-9._-]+/gi, '-')
+      const imgName = `${prefix}-${img.stage}-${safeDev}.png`
+      const imgCopy = join(stageDir, imgName)
+      writeFileSync(imgCopy, readFileSync(img.file))
+      uploadPaths.push(imgCopy)
+      assignments.push(() => {
+        img.url = `${baseUrl}/${imgName}`
+      })
+    }
+
+    if (uploadPaths.length === 0) return false
+    const upRes = runCmd(['gh', 'release', 'upload', tag, '--clobber', ...uploadPaths], repoRoot, 120_000)
+    if (!upRes.ok) {
+      console.warn('[verify-proof] Failed to upload proof assets to GitHub release:', upRes.stderr.trim())
+      return false
+    }
+    for (const apply of assignments) apply()
+    return true
+  } finally {
+    rmSync(stageDir, { recursive: true, force: true })
+    rmSync(join(outDir, 'proof.gif'), { force: true })
+  }
+}
+
 function postOrUpdatePrComment(opts: {
   repoRoot: string
   outDir: string
   reportPath: string
-  fallbackMarkdown: string
+  after: StageResult
+  before: StageResult | null
   video: ProofVideo | null
   images: ProofImage[]
+  summary?: string
+  previewUrl?: string
   explicitPr?: string
 }): void {
-  const { repoRoot, reportPath, fallbackMarkdown, video, images, explicitPr } = opts
+  const { repoRoot, outDir, reportPath, after, before, video, images, summary, previewUrl, explicitPr } = opts
   const num = resolvePrNumber(repoRoot, explicitPr)
   if (!num) {
     console.warn('[verify-proof] No open PR found for current branch; skipping --post-pr.')
@@ -1625,12 +1733,35 @@ function postOrUpdatePrComment(opts: {
       }
       return
     }
-    console.warn('[verify-proof] `gh pr comment --attach` failed, falling back to plain comment:', postRes.stderr.trim())
+    console.warn('[verify-proof] `gh pr comment --attach` unavailable with current token, uploading to release assets:', postRes.stderr.trim())
   } else if (!canAttach && video) {
     console.warn(
-      '[verify-proof] Installed `gh` CLI does not support `--attach` (upgrade to gh >= 2.99.0 for inline GitHub PR videos).',
+      '[verify-proof] Installed `gh` CLI does not support `--attach` (upgrade to gh >= 2.99.0 for native MP4 players).',
     )
   }
+
+  // Fallback for CI GITHUB_TOKEN (which cannot upload to GitHub user-attachments):
+  // upload MP4 + autoplaying animated GIF preview + PNG screenshots to the rolling `pr-proof-assets` release.
+  if (attachFiles.length > 0 && (!video?.url || images.some((i) => !i.url))) {
+    uploadAssetsToPrRelease({
+      repoRoot,
+      outDir,
+      prNumber: num,
+      commitSha: after.commitSha,
+      video,
+      images,
+    })
+  }
+
+  const fallbackMarkdown = buildMarkdown({
+    outDir,
+    after,
+    before,
+    video,
+    summary,
+    previewUrl,
+    useLocalAttachPaths: false,
+  })
 
   const existingId = existingIds[existingIds.length - 1] ?? null
   if (existingId) {
@@ -1639,13 +1770,15 @@ function postOrUpdatePrComment(opts: {
       repoRoot,
       20_000,
     )
-    if (!res.ok) console.warn('[verify-proof] Failed to update PR comment:', res.stderr)
-    else console.log(`[verify-proof] Updated PR #${num} verification comment.`)
-  } else {
-    const res = runCmd(['gh', 'pr', 'comment', String(num), '--body', fallbackMarkdown], repoRoot, 20_000)
-    if (!res.ok) console.warn('[verify-proof] Failed to post PR comment:', res.stderr)
-    else console.log(`[verify-proof] Posted PR #${num} verification comment.`)
+    if (res.ok) {
+      console.log(`[verify-proof] Updated PR #${num} verification comment.`)
+      return
+    }
+    console.warn('[verify-proof] Could not patch existing PR comment (likely authored by another user); posting fresh comment.')
   }
+  const res = runCmd(['gh', 'pr', 'comment', String(num), '--body', fallbackMarkdown], repoRoot, 20_000)
+  if (!res.ok) console.warn('[verify-proof] Failed to post PR comment:', res.stderr)
+  else console.log(`[verify-proof] Posted PR #${num} verification comment.`)
 }
 
 // ---------------------------------------------------------------------------
@@ -1783,15 +1916,6 @@ async function main() {
     previewUrl,
     useLocalAttachPaths: useLocalAttach,
   })
-  const fallbackMarkdown = buildMarkdown({
-    outDir,
-    after,
-    before,
-    video,
-    summary,
-    previewUrl,
-    useLocalAttachPaths: false,
-  })
 
   const reportPath = join(outDir, 'report.md')
   writeFileSync(join(outDir, 'report.json'), JSON.stringify({ before, after, video, summary: summary ?? null, previewUrl: previewUrl ?? null }, null, 2))
@@ -1803,9 +1927,12 @@ async function main() {
       repoRoot,
       outDir,
       reportPath,
-      fallbackMarkdown,
+      after,
+      before,
       video,
       images: [...(before?.images ?? []), ...after.images],
+      summary,
+      previewUrl,
       explicitPr,
     })
   }
