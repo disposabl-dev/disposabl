@@ -437,6 +437,14 @@ body {
   animation: ds-pulse 1.5s ease-in-out infinite;
 }
 
+.ds-dictation-dot {
+  animation: ds-pulse 1.1s ease-in-out infinite;
+}
+
+.ds-dictation-active {
+  animation: ds-pulse 1.8s ease-in-out infinite;
+}
+
 /* Modal / Dialog shared styling */
 .ds-dialog-backdrop {
   position: fixed;
@@ -634,7 +642,9 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ds-spin,
   .ds-spin-linear,
-  .ds-pulse {
+  .ds-pulse,
+  .ds-dictation-dot,
+  .ds-dictation-active {
     animation: none;
   }
   .ds-btn {

@@ -11,6 +11,8 @@ import { DisposablInlineLoader, DisposablLoader, DisposablMark, DsGlass } from '
 import { Glyph, PlatformStatusGlyph } from '../design/Icons'
 import { artworkForSlug } from '../design/showcaseAssets'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { DictationButton, DictationStatusBar } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
 
 type PendingAttachment = {
@@ -224,6 +226,7 @@ export function ChatScreen({
   const [sending, setSending] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
   const [tickSec, setTickSec] = useState(1)
+  const voice = useDictation(setChatDraft)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const prevMsgCountRef = useRef(messages.length)
   const prevLastIdRef = useRef(messages[messages.length - 1]?.id)
@@ -252,7 +255,11 @@ export function ChatScreen({
   }, [lastMessageId, messages.length])
 
   const expandedComposer =
-    pendingFiles.length > 0 || chatDraft.includes('\n') || chatDraft.length > (compact ? 30 : 54)
+    pendingFiles.length > 0 ||
+    voice.active ||
+    Boolean(voice.error) ||
+    chatDraft.includes('\n') ||
+    chatDraft.length > (compact ? 30 : 54)
 
   const handleCopy = async (id: string, text: string) => {
     try {
@@ -294,7 +301,8 @@ export function ChatScreen({
 
   const handleSend = async () => {
     if (sending) return
-    const text = chatDraft.trim()
+    const spoken = voice.flush()
+    const text = joinSpeech(chatDraft, spoken).trim()
     if (!text && pendingFiles.length === 0) return
 
     setSending(true)
@@ -928,6 +936,14 @@ export function ChatScreen({
             </div>
           ) : null}
 
+          <DictationStatusBar
+            phase={voice.phase}
+            transcript={voice.transcript}
+            error={voice.error}
+            onCancel={voice.cancel}
+            onDismiss={voice.dismiss}
+          />
+
           <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
             <button
               type="button"
@@ -976,11 +992,21 @@ export function ChatScreen({
               }}
             />
 
+            <DictationButton
+              phase={voice.phase}
+              disabled={sending}
+              size={36}
+              onPress={() => void voice.toggle()}
+            />
+
             <button
               type="button"
               className="ds-btn"
               aria-label={chatActive ? 'Steer build' : 'Send message'}
-              disabled={sending || (!chatDraft.trim() && pendingFiles.length === 0)}
+              disabled={
+                sending ||
+                (!chatDraft.trim() && !voice.transcript.trim() && pendingFiles.length === 0)
+              }
               onClick={() => void handleSend()}
               style={{
                 width: 36,

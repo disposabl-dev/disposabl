@@ -8,6 +8,7 @@ export type GlyphName =
   | 'sparkle'
   | 'plus'
   | 'send'
+  | 'mic'
   | 'stop'
   | 'steer'
   | 'history'
@@ -152,6 +153,14 @@ export function Glyph({
       return (
         <svg {...shared}>
           <path d="M12 19V5M6 11l6-6 6 6" strokeWidth={2.1} />
+        </svg>
+      )
+    case 'mic':
+      return (
+        <svg {...shared}>
+          <rect x={9} y={3} width={6} height={11} rx={3} fill={fillTint} fillOpacity={fillOp} />
+          <path d="M5.5 10.5a6.5 6.5 0 0 0 13 0" />
+          <path d="M12 17v4M8.5 21h7" />
         </svg>
       )
     case 'stop':
