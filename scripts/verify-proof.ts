@@ -1232,8 +1232,18 @@ async function runStage(opts: {
     slowFramePct: null,
   }
   if (!skipVerify) {
-    const verifyRes = runCmd(['bunx', 'one', 'verify', '--fps', '--json'], appDir, 180_000)
-    verifyMetrics = parseVerifyOutput(parseJsonSafe(verifyRes.stdout), verifyRes.ok)
+    let verifyRes = runCmd(['bunx', 'one', 'verify', '--fps', '--json'], appDir, 180_000)
+    let verifyJson = parseJsonSafe(verifyRes.stdout)
+    if (!verifyRes.ok && !verifyJson) {
+      console.warn(`[verify-proof] one verify returned no JSON (${stage}), retrying once...`, verifyRes.stderr.trim().slice(0, 300))
+      await Bun.sleep(1000)
+      verifyRes = runCmd(['bunx', 'one', 'verify', '--fps', '--json'], appDir, 180_000)
+      verifyJson = parseJsonSafe(verifyRes.stdout)
+    }
+    if (!verifyRes.ok && !verifyJson) {
+      console.warn(`[verify-proof] one verify failed (${stage}):`, (verifyRes.stderr || verifyRes.stdout).trim().slice(0, 500))
+    }
+    verifyMetrics = parseVerifyOutput(verifyJson, verifyRes.ok)
   }
 
   let propertyTestsPassed: number | null = null
