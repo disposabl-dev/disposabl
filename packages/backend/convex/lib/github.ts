@@ -16,6 +16,8 @@ const installation = z.object({ id: positiveId, app_slug: z.literal(GITHUB_APP_N
 const repoPermissions = { User: { administration: "write", secrets: "write" }, Organization: { administration: "write", members: "read", secrets: "write" } } as const;
 
 export const githubAuthorizationUrl = (state: string) => { const { client_id, redirect_uri } = credentials("github"); return `https://github.com/login/oauth/authorize?${new URLSearchParams({ client_id, redirect_uri, state })}`; };
+export const githubInstallationUrl = (state: string) => `https://github.com/apps/${GITHUB_APP_NAME}/installations/new?${new URLSearchParams({ state })}`;
+export type EligibleInstallation = { id: string; owner: string; type: "User" | "Organization" };
 function githubError(error: unknown, fallback = "GitHub unavailable. Retry later."): never {
   ensure(error instanceof RequestError, fallback, 502);
   const h = error.response?.headers;
@@ -24,12 +26,48 @@ function githubError(error: unknown, fallback = "GitHub unavailable. Retry later
   throw new ConvexError("GitHub denied the request. Check your permissions.");
 }
 const missing = (error: unknown) => (error instanceof RequestError && error.status === 404 ? null : githubError(error));
+const deniedOrMissing = (error: unknown) => (error instanceof RequestError && (error.status === 403 || error.status === 404) ? null : githubError(error));
 const isOrgAdmin = async (client: Octokit, conn: Connection) => membership.safeParse((await client.rest.orgs.getMembershipForUser({ org: conn.owner, username: conn.member.login }).catch(missing))?.data).data?.user.id === conn.member.id;
 
-export async function verifyInstallation(code: string, userId: Id<"users">, id?: string): Promise<Connection> {
+async function exchangeGithubCode(code: string) {
   const { client_id, client_secret, redirect_uri } = credentials("github");
   const auth = await createOAuthUserAuth({ clientId: client_id, clientSecret: client_secret, redirectUrl: redirect_uri, clientType: "github-app", code, request: new GitHub().request })().catch(githubError);
   ensure(auth.token, "GitHub authorization failed. Please try again.");
+  return auth;
+}
+
+export async function listEligibleInstallations(code: string): Promise<EligibleInstallation[]> {
+  const auth = await exchangeGithubCode(code);
+  const client = new GitHub({ auth: auth.token });
+  const active = await client
+    .paginate(client.rest.apps.listInstallationsForAuthenticatedUser, { per_page: 100 }, ({ data }) =>
+      data.flatMap((a) => installation.safeParse(a).data ?? []),
+    )
+    .catch(githubError);
+  if (active.length === 0) return [];
+  const authedUser = active.some((a) => a.account.type === "User")
+    ? (await client.rest.users.getAuthenticated().catch(githubError)).data
+    : null;
+  const checked = await Promise.all(
+    active.map(async (item): Promise<EligibleInstallation | null> => {
+      if (item.account.type === "User") {
+        return authedUser?.id === item.account.id && authedUser.login === item.account.login
+          ? { id: String(item.id), owner: item.account.login, type: "User" }
+          : null;
+      }
+      const res = await client.rest.orgs.getMembershipForAuthenticatedUser({ org: item.account.login }).catch(deniedOrMissing);
+      return membership.safeParse(res?.data).success
+        ? { id: String(item.id), owner: item.account.login, type: "Organization" }
+        : null;
+    }),
+  );
+  return checked
+    .filter((x): x is EligibleInstallation => x !== null)
+    .sort((a, b) => (a.type === b.type ? a.owner.toLowerCase().localeCompare(b.owner.toLowerCase()) : a.type === "User" ? -1 : 1));
+}
+
+export async function verifyInstallation(code: string, userId: Id<"users">, id?: string): Promise<Connection> {
+  const auth = await exchangeGithubCode(code);
   const client = new GitHub({ auth: auth.token });
   let selected: z.infer<typeof installation> | undefined;
   const active = await client.paginate(client.rest.apps.listInstallationsForAuthenticatedUser, { per_page: 100 }, ({ data }, done) => {

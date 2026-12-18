@@ -3,10 +3,9 @@ import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 import { action, query } from "../_generated/server";
-import { GITHUB_APP_NAME } from "../constants";
 import { convexConnectionUrl } from "../lib/convex";
 import { hashState } from "../lib/core";
-import { githubAuthorizationUrl } from "../lib/github";
+import { githubAuthorizationUrl, githubInstallationUrl } from "../lib/github";
 import { connectionKey } from "./internal";
 
 export const status = query({
@@ -22,6 +21,6 @@ export const startFlow = action({
   handler: async (ctx, { provider }) => {
     const userId = await requireUserId(ctx), saved = await ctx.runQuery(internal.connections.internal.get, { userId }), state = crypto.randomUUID();
     await ctx.runMutation(internal.connections.flows.start, { userId, provider, stateHash: await hashState(state), expected: connectionKey(saved?.[provider]) });
-    return provider === "convex" ? { url: convexConnectionUrl(state) } : { url: `https://github.com/apps/${GITHUB_APP_NAME}/installations/new?state=${state}`, fallbackUrl: githubAuthorizationUrl(state) };
+    return provider === "convex" ? { url: convexConnectionUrl(state) } : { url: githubAuthorizationUrl(state), fallbackUrl: githubInstallationUrl(state) };
   },
 });
