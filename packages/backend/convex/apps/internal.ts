@@ -31,6 +31,7 @@ export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, 
 
 export const get = platform.internalQuery({
   platforms: true,
+  ui: "apps-list",
   description: "View your apps and downloads.",
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: getAppResult,
@@ -38,6 +39,11 @@ export const get = platform.internalQuery({
 });
 export const list = platform.internalQuery({
   platforms: true,
+  ui: {
+    resource: "apps-list",
+    title: "Disposabl Apps",
+    description: "Interactive list of your Disposabl apps and production deployments.",
+  },
   description: "See your list of apps.",
   args: { userId: v.id("users") },
   returns: v.array(presentedApp),

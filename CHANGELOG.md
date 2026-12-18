@@ -2,6 +2,14 @@
 
 ## 2026-12-18
 
+### Interactive apps view inside AI assistants
+Platforms: MCP
+
+When you ask a connected AI assistant to list or inspect your Disposabl apps, it can now display an interactive view right inside the conversation.
+
+- Search, filter by platform, and click any app to inspect live production deployments and download links.
+- Automatically falls back to plain text in assistants that do not display interactive views.
+
 ### Smoother GitHub and Convex account connections
 
 Connecting your accounts as a new user now works cleanly even if you already installed Disposabl on GitHub before.

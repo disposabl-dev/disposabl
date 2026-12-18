@@ -1,0 +1,125 @@
+:root {
+  color-scheme: light dark;
+  --app-font: var(--font-sans, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif);
+
+  /* Surfaces */
+  --ds-bg: var(--color-background-primary, light-dark(#f8f7f5, #0f1115));
+  --ds-surface: var(--color-background-secondary, light-dark(#ffffff, #17191f));
+  --ds-surface-2: var(--color-background-tertiary, light-dark(#f2f0eb, #1f222a));
+  --ds-selected: light-dark(#e5e2d9, #222a26);
+  --ds-hover: light-dark(#e7e4dc, #232a27);
+  --ds-inverse: var(--color-background-inverse, light-dark(#152520, #f8f5ef));
+  --ds-inverse-ink: var(--color-text-inverse, light-dark(#ffffff, #0c1411));
+
+  /* Borders & Focus */
+  --ds-border: var(--color-border-primary, light-dark(rgba(27, 39, 36, 0.1), rgba(255, 255, 255, 0.12)));
+  --ds-border-strong: var(--color-border-secondary, light-dark(rgba(27, 39, 36, 0.2), rgba(255, 255, 255, 0.22)));
+  --ds-focus: var(--color-ring-primary, light-dark(#1d63b8, #7cc0ff));
+
+  /* Ink */
+  --ds-ink: var(--color-text-primary, light-dark(#101a32, #f8f5ef));
+  --ds-ink-secondary: var(--color-text-secondary, light-dark(#3b4658, #b4bac6));
+  --ds-ink-muted: var(--color-text-tertiary, light-dark(#55606e, #8f96a4));
+
+  /* Semantic Statuses */
+  --ds-emerald: light-dark(#146c43, #34d399);
+  --ds-emerald-soft: light-dark(#e3f1e8, #12261c);
+  --ds-amber: light-dark(#9a4d04, #fbbf24);
+  --ds-amber-soft: light-dark(#fef3c7, #451a03);
+  --ds-error: light-dark(#b91c2e, #ff6b7a);
+  --ds-error-soft: light-dark(#fef2f2, #2a1111);
+  --ds-neutral: light-dark(#525c6a, #94a3b8);
+  --ds-neutral-soft: light-dark(#e2e8f0, #1e293b);
+  --ds-ota: light-dark(#16a34a, #22c55e);
+  --ds-native: light-dark(#2563eb, #3b82f6);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--ds-bg);
+  color: var(--ds-ink);
+  font-family: var(--app-font);
+}
+
+.ds-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  padding: 0;
+  text-decoration: none;
+  box-sizing: border-box;
+  transition: opacity 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
+}
+
+.ds-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.ds-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.ds-btn:focus-visible {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
+
+.ds-primary-pill {
+  padding: 0 15px;
+  border-radius: 999px;
+  background-color: var(--ds-inverse);
+  color: var(--ds-inverse-ink);
+  font-weight: 600;
+}
+
+.ds-secondary-pill {
+  padding: 0 13px;
+  border-radius: 999px;
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  border: 1px solid var(--ds-border);
+  font-weight: 600;
+}
+
+.ds-icon-circle-sm {
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-ink-secondary);
+}
+
+.ds-apps-grid-container {
+  container-type: inline-size;
+  container-name: apps-grid;
+}
+
+.ds-apps-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+@container apps-grid (min-width: 520px) {
+  .ds-apps-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@container apps-grid (min-width: 860px) {
+  .ds-apps-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+  }
+}

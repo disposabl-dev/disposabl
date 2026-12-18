@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exposed } from "../server/lib/functions";
+import { verifyMcpUiEntries } from "./verify-mcp-apps";
 import {
   detectBreakingChanges,
   extractExposedOperations,
@@ -46,6 +47,11 @@ const platformsPath = resolve(backend, "platforms.generated.ts");
 const imported = (await import(pathToFileURL(platformsPath).href)) as {
   default: Record<string, Record<string, unknown>>;
 };
+const uiErrors = verifyMcpUiEntries(backend, imported.default ?? {});
+if (uiErrors.length > 0) {
+  for (const err of uiErrors) console.error(`✖ ${err}`);
+  process.exit(1);
+}
 const exposedOps = extractExposedOperations(imported.default ?? {}, exposed);
 const contract = toPlatformContract(exposedOps);
 

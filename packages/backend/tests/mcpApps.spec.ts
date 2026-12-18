@@ -1,0 +1,365 @@
+import { register as registerStateMachines } from "@convex-dev/state-machines/test";
+import {
+  buildMcpAppRegistry,
+  MCP_APP_EXTENSION_ID,
+  MCP_APP_LEGACY_URI_KEY,
+  MCP_APP_MIME_TYPE,
+  normalizeResourceName,
+} from "@disposabl/kit/server/lib/mcpApps";
+import { convexTest } from "convex-test";
+import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
+import { v } from "convex/values";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import schema from "../convex/schema";
+
+const modules = import.meta.glob("../convex/**/*.{ts,js}");
+
+const TEST_SITE_URL = "https://some.convex.site";
+const TEST_RESOURCE = `${TEST_SITE_URL}/mcp`;
+const APPS_UI_URI = "ui://disposabl/apps-list.html";
+const TEST_HTML = "<!doctype html><html><body><div id=\"root\"></div></body></html>";
+
+async function sha256Hex(input: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function setupMcpTest(tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }>) {
+  const t = convexTest(schema, modules);
+  registerStateMachines(t);
+  t.registerComponent("auth", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+  });
+  t.registerComponent("staticHosting", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+    "./lib.ts": async () => ({
+      resolveAssetForHttp: queryGeneric({
+        args: { path: v.string(), spaFallback: v.boolean() },
+        handler: async (_ctx, { path }) => {
+          if (path === "/_mcp-apps/apps-list.html") {
+            return { storageUrl: "https://storage.example/_mcp-apps/apps-list.html" };
+          }
+          return null;
+        },
+      }),
+    }),
+  });
+  t.registerComponent("mcp", defineSchema({}), {
+    "./_generated/api.js": async () => ({}),
+    "./tokens.ts": async () => ({
+      verify: queryGeneric({
+        args: { hash: v.string(), now: v.number() },
+        handler: async (_ctx, { hash }) => {
+          const entry = tokensByHash[hash];
+          if (!entry) return null;
+          return {
+            userId: entry.userId,
+            scopes: entry.scopes,
+            grantId: entry.grantId,
+            resource: TEST_RESOURCE,
+            stale: false,
+          };
+        },
+      }),
+      touch: mutationGeneric({
+        args: { grantId: v.string() },
+        handler: async () => null,
+      }),
+    }),
+  });
+  return t;
+}
+
+describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
+  const originalFetch = globalThis.fetch;
+  const savedSiteUrl = process.env.CONVEX_SITE_URL;
+
+  beforeEach(() => {
+    process.env.CONVEX_SITE_URL = TEST_SITE_URL;
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    if (savedSiteUrl === undefined) delete process.env.CONVEX_SITE_URL;
+    else process.env.CONVEX_SITE_URL = savedSiteUrl;
+    vi.restoreAllMocks();
+  });
+
+  test("normalizeResourceName validates widget slugs and rejects path traversal", () => {
+    expect(normalizeResourceName("apps-list")).toBe("apps-list");
+    expect(normalizeResourceName("/apps-list.html")).toBe("apps-list");
+    expect(() => normalizeResourceName("../secret")).toThrow(/Invalid MCP App UI resource name/);
+    expect(() => normalizeResourceName("nested/path")).toThrow(/Invalid MCP App UI resource name/);
+  });
+
+  test("buildMcpAppRegistry deduplicates shared widgets across tools and merges scopes", () => {
+    const registry = buildMcpAppRegistry("Disposabl", [
+      { toolName: "apps_list", scope: "apps_list", description: "List apps", ui: { resource: "apps-list", title: "Apps" } },
+      { toolName: "apps_get", scope: "apps_get", description: "Get app", ui: "apps-list" },
+    ]);
+    expect(registry.toolMeta.get("apps_list")?.resourceUri).toBe(APPS_UI_URI);
+    expect(registry.toolMeta.get("apps_get")?.resourceUri).toBe(APPS_UI_URI);
+    expect(registry.resources.size).toBe(1);
+    expect(registry.resources.get(APPS_UI_URI)?.scopes).toEqual(["apps_list", "apps_get"]);
+  });
+
+  test("legacy MCP handshake advertises ui extension, binds apps_list & apps_get, and serves ui:// HTML", async () => {
+    const token = "mcp_sk_full_access";
+    const tokenHash = await sha256Hex(token);
+    const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
+    const t = setupMcpTest(tokensByHash);
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    tokensByHash[tokenHash] = {
+      userId,
+      scopes: ["apps_list", "apps_get", "users_me"],
+      grantId: "grant-1",
+    };
+
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Pocket Chef",
+        slug: "pocket-chef",
+        platforms: ["web", "ios"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "pocket-chef",
+        githubRepositoryId: 1001,
+        convexProjectId: 2002,
+        convexSiteUrl: "https://pocket-chef.convex.site",
+      }),
+    );
+
+    const postMcp = (body: unknown, extraHeaders: Record<string, string> = {}) =>
+      t.fetch("/mcp", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          "MCP-Protocol-Version": "2025-11-25",
+          ...extraHeaders,
+        },
+        body: JSON.stringify(body),
+      });
+
+    // 1. initialize advertises resources + io.modelcontextprotocol/ui extension
+    const initRes = await postMcp({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0" } },
+    });
+    expect(initRes.status).toBe(200);
+    const initJson = (await initRes.json()) as any;
+    expect(initJson.result.capabilities.resources).toEqual({ listChanged: false });
+    expect(initJson.result.capabilities.extensions[MCP_APP_EXTENSION_ID]).toEqual({
+      mimeTypes: [MCP_APP_MIME_TYPE],
+    });
+
+    // 2. tools/list binds apps_list and apps_get to ui://disposabl/apps-list.html
+    const toolsRes = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    expect(toolsRes.status).toBe(200);
+    const toolsJson = (await toolsRes.json()) as any;
+    const byName = new Map<string, any>(toolsJson.result.tools.map((tool: any) => [tool.name, tool]));
+    expect(byName.get("apps_list")._meta).toMatchObject({
+      ui: { resourceUri: APPS_UI_URI },
+      [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
+    });
+    expect(byName.get("apps_get")._meta).toMatchObject({
+      ui: { resourceUri: APPS_UI_URI },
+      [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
+    });
+    expect(byName.get("users_me")._meta).toBeUndefined();
+
+    // 3. resources/list advertises the MCP App resource with text/html;profile=mcp-app
+    const listRes = await postMcp({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as any;
+    expect(listJson.result.resources).toEqual([
+      expect.objectContaining({
+        uri: APPS_UI_URI,
+        name: "apps-list",
+        title: "Disposabl Apps",
+        mimeType: MCP_APP_MIME_TYPE,
+      }),
+    ]);
+
+    // 4. resources/read serves the built single-file HTML from staticHosting
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://storage.example/_mcp-apps/apps-list.html") {
+        return new Response(TEST_HTML, { status: 200, headers: { "Content-Type": "text/html" } });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const readRes = await postMcp({
+      jsonrpc: "2.0",
+      id: 4,
+      method: "resources/read",
+      params: { uri: APPS_UI_URI },
+    });
+    expect(readRes.status).toBe(200);
+    const readJson = (await readRes.json()) as any;
+    expect(readJson.result.contents).toEqual([
+      {
+        uri: APPS_UI_URI,
+        mimeType: MCP_APP_MIME_TYPE,
+        text: TEST_HTML,
+      },
+    ]);
+
+    // 5. tools/call for apps_list and apps_get continue returning live data
+    const callListRes = await postMcp({
+      jsonrpc: "2.0",
+      id: 5,
+      method: "tools/call",
+      params: { name: "apps_list", arguments: {} },
+    });
+    const callListJson = (await callListRes.json()) as any;
+    const listed = JSON.parse(callListJson.result.content[0].text);
+    expect(listed).toHaveLength(1);
+    expect(listed[0].slug).toBe("pocket-chef");
+
+    const callGetRes = await postMcp({
+      jsonrpc: "2.0",
+      id: 6,
+      method: "tools/call",
+      params: { name: "apps_get", arguments: { appId } },
+    });
+    const callGetJson = (await callGetRes.json()) as any;
+    expect(callGetJson.result.structuredContent.app.slug).toBe("pocket-chef");
+  });
+
+  test("modern MCP 2026-07-28 supports server/discover, resources/read header checks, and scope enforcement", async () => {
+    const limitedToken = "mcp_sk_users_only";
+    const appsToken = "mcp_sk_apps_only";
+    const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
+    const t = setupMcpTest(tokensByHash);
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    tokensByHash[await sha256Hex(limitedToken)] = { userId, scopes: ["users_me"], grantId: "g-limited" };
+    tokensByHash[await sha256Hex(appsToken)] = { userId, scopes: ["apps_get"], grantId: "g-apps" };
+
+    const modernMeta = {
+      "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+      "io.modelcontextprotocol/clientCapabilities": {},
+    };
+
+    // Unscoped token cannot see or read the apps-list UI resource
+    const hiddenRes = await t.fetch("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${limitedToken}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "resources/list",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "resources/list",
+        params: { _meta: modernMeta },
+      }),
+    });
+    expect(hiddenRes.status).toBe(200);
+    expect(((await hiddenRes.json()) as any).result.resources).toEqual([]);
+
+    const deniedRes = await t.fetch("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${limitedToken}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "resources/read",
+        "Mcp-Name": APPS_UI_URI,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "resources/read",
+        params: { uri: APPS_UI_URI, _meta: modernMeta },
+      }),
+    });
+    expect(deniedRes.status).toBe(403);
+
+    // Mismatched Mcp-Name header is rejected with -32020
+    const mismatchRes = await t.fetch("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${appsToken}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "resources/read",
+        "Mcp-Name": "ui://disposabl/other.html",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "resources/read",
+        params: { uri: APPS_UI_URI, _meta: modernMeta },
+      }),
+    });
+    expect(mismatchRes.status).toBe(400);
+    expect(((await mismatchRes.json()) as any).error.code).toBe(-32020);
+
+    // server/discover advertises resources + ui extension
+    const discoverRes = await t.fetch("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${appsToken}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2026-07-28",
+        "Mcp-Method": "server/discover",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "server/discover",
+        params: { _meta: modernMeta },
+      }),
+    });
+    expect(discoverRes.status).toBe(200);
+    const discoverJson = (await discoverRes.json()) as any;
+    expect(discoverJson.result.capabilities.extensions[MCP_APP_EXTENSION_ID]).toEqual({
+      mimeTypes: [MCP_APP_MIME_TYPE],
+    });
+  });
+
+  test("unauthenticated resources/list delegates to McpServer for 401 WWW-Authenticate", async () => {
+    const t = setupMcpTest({});
+    const res = await t.fetch("/mcp", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/list", params: {} }),
+    });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("WWW-Authenticate")).toContain("Bearer");
+  });
+
+  test("2025-03-26 JSON-RPC batch combines tools/list enrichment and resources/list", async () => {
+    const token = "mcp_sk_batch_user";
+    const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
+    const t = setupMcpTest(tokensByHash);
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    tokensByHash[await sha256Hex(token)] = { userId, scopes: ["apps_list"], grantId: "g-batch" };
+
+    const res = await t.fetch("/mcp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        "MCP-Protocol-Version": "2025-03-26",
+      },
+      body: JSON.stringify([
+        { jsonrpc: "2.0", id: 10, method: "tools/list", params: {} },
+        { jsonrpc: "2.0", id: 11, method: "resources/list", params: {} },
+      ]),
+    });
+    expect(res.status).toBe(200);
+    const batch = (await res.json()) as any[];
+    expect(batch).toHaveLength(2);
+    expect(batch[0].id).toBe(10);
+    expect(batch[0].result.tools[0]._meta.ui.resourceUri).toBe(APPS_UI_URI);
+    expect(batch[1].id).toBe(11);
+    expect(batch[1].result.resources[0].uri).toBe(APPS_UI_URI);
+  });
+});

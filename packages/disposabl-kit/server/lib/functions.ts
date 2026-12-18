@@ -13,10 +13,34 @@ import {
 
 export type Platforms = boolean | { api?: boolean; mcp?: boolean };
 
+export type McpUiCsp = {
+  connectDomains?: string[];
+  resourceDomains?: string[];
+  frameDomains?: string[];
+  baseUriDomains?: string[];
+};
+
+export type McpUiMeta = {
+  /** Widget entry name under `apps/app/mcp-apps/<resource>.web.tsx`. */
+  resource: string;
+  /** Human-readable title advertised in `resources/list`. */
+  title?: string;
+  /** Description advertised in `resources/list`. */
+  description?: string;
+  /** Tool visibility in MCP Apps hosts (defaults to `["model", "app"]`). */
+  visibility?: Array<"model" | "app">;
+  /** Optional Content Security Policy domain allowlists for the widget iframe. */
+  csp?: McpUiCsp;
+  /** Whether the host should draw a border around the widget container. */
+  prefersBorder?: boolean;
+};
+
 type PlatformMeta = {
   platforms?: Platforms;
   description?: string;
   destructive?: boolean;
+  /** Bind an MCP App UI widget (`apps/app/mcp-apps/<name>.web.tsx`) to this MCP tool. */
+  ui?: string | McpUiMeta;
 };
 
 type Definition = PlatformMeta & {
@@ -30,9 +54,9 @@ export const exposed = new WeakMap<object, Definition & { kind: FunctionType }>(
 function expose<D, R extends object>(builder: (definition: D) => R, kind: FunctionType) {
   return (definition: D & Definition): R => {
     const fn = builder(definition);
-    const { platforms, args, returns, description, destructive } = definition;
+    const { platforms, args, returns, description, destructive, ui } = definition;
     if (platforms === true || (platforms && (platforms.api || platforms.mcp))) {
-      exposed.set(fn, { kind, platforms, args, returns, description, destructive });
+      exposed.set(fn, { kind, platforms, args, returns, description, destructive, ui });
     }
     return fn;
   };
