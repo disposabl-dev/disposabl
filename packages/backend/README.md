@@ -159,10 +159,11 @@ read access to members. Set `GITHUB_CLIENT_ID`,
 `GITHUB_CLIENT_SECRET` and `GITHUB_APP_PRIVATE_KEY` on Convex. The signing
 key is the GitHub App RSA private key encoded as base64 PKCS#8 DER.
 
-Install the app on your own GitHub account or an organization you own.
-The **Already installed?** link uses your personal installation if present,
-otherwise it uses your only organization installation. Select an organization
-explicitly on GitHub to override this choice.
+Connecting GitHub starts with GitHub App OAuth. If the app is already
+installed on one or more accounts or organizations you own, Disposabl shows a
+picker to select an existing installation or install the app on another account
+or organization. If the app is not installed anywhere yet, Disposabl redirects
+straight to GitHub's installation flow.
 
 For personal accounts the callback verifies the signed-in user's ID against
 the installation owner. Organizations require active owner membership.

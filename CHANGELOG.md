@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-18
+
+### Smoother GitHub and Convex account connections
+
+Connecting your accounts as a new user now works cleanly even if you already installed Disposabl on GitHub before.
+
+- Pick directly from your existing GitHub personal account or organizations, or install on a new one in a single step.
+- Fixed an issue that prevented Convex team sign-in from completing for new accounts.
+
 ## 2026-12-17
 
 ### Speak your prompts with voice dictation
