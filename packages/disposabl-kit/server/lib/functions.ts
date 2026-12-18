@@ -21,8 +21,15 @@ export type McpUiCsp = {
 };
 
 export type McpUiMeta = {
-  /** Widget entry name under `apps/app/mcp-apps/<resource>.web.tsx`. */
-  resource: string;
+  /**
+   * Component path under `apps/app/` (e.g. `"components/apps/AppsListView"` or `"apps/AppsListView"`).
+   * `@disposabl/kit` automatically transforms this React component into a self-contained MCP App HTML bundle.
+   */
+  component?: string;
+  /** Backwards-compatible alias for `component` (also supports custom `apps/app/mcp-apps/<resource>.web.tsx` entries). */
+  resource?: string;
+  /** Optional named export to render (defaults to `default` export or the export matching the filename). */
+  export?: string;
   /** Human-readable title advertised in `resources/list`. */
   title?: string;
   /** Description advertised in `resources/list`. */
@@ -39,7 +46,7 @@ type PlatformMeta = {
   platforms?: Platforms;
   description?: string;
   destructive?: boolean;
-  /** Bind an MCP App UI widget (`apps/app/mcp-apps/<name>.web.tsx`) to this MCP tool. */
+  /** Bind a React component (e.g. `"components/apps/AppsListView"`) to render as an MCP App for this tool. */
   ui?: string | McpUiMeta;
 };
 

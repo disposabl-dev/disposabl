@@ -13,7 +13,7 @@ const HEADER_MISMATCH = -32020;
 const UNSUPPORTED_PROTOCOL_VERSION = -32022;
 const RESOURCE_NOT_FOUND = -32002;
 const RESOURCES_LIST_TTL_MS = 5 * 60_000;
-const RESOURCE_NAME_RE = /^[a-z0-9][a-z0-9_-]*$/i;
+const TARGET_PATH_RE = /^[a-z0-9][a-z0-9/_-]*$/i;
 
 export type StaticHostingLike = Parameters<typeof registerStaticRoutes>[1];
 
@@ -24,6 +24,9 @@ export type ResolvedMcpUiToolMeta = {
 
 export type ResolvedMcpUiResource = {
   name: string;
+  target: string;
+  exportName?: string;
+  primaryTool: string;
   uri: string;
   assetPath: string;
   title: string;
@@ -52,14 +55,50 @@ function humanizeResourceName(name: string): string {
     .replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-export function normalizeResourceName(raw: string): string {
-  const trimmed = raw.trim().replace(/^\/+|\/+$/g, "").replace(/\.html$/i, "");
-  if (!RESOURCE_NAME_RE.test(trimmed)) {
+function toKebab(segment: string): string {
+  return segment
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2")
+    .replace(/_+/g, "-")
+    .toLowerCase();
+}
+
+export function normalizeUiTarget(raw: string): { slug: string; target: string } {
+  const trimmed = raw
+    .trim()
+    .replace(/^\.\//, "")
+    .replace(/^\/+|\/+$/g, "")
+    .replace(/(\.web)?\.(tsx|ts|jsx|js|html)$/i, "");
+
+  if (!trimmed || trimmed.includes("..") || !TARGET_PATH_RE.test(trimmed)) {
     throw new Error(
-      `Invalid MCP App UI resource name "${raw}". Use letters, numbers, hyphens, or underscores (e.g. "apps-list").`,
+      `Invalid MCP App UI target "${raw}". Use a relative component path under apps/app/ (e.g. "components/apps/AppsListView").`,
     );
   }
-  return trimmed;
+
+  const parts = trimmed
+    .replace(/^components\//i, "")
+    .split("/")
+    .filter(Boolean)
+    .map(toKebab);
+
+  // Deduplicate repeated folder prefix (e.g. apps/AppsListView -> apps-list-view)
+  const deduped: string[] = [];
+  for (const part of parts) {
+    const prev = deduped[deduped.length - 1];
+    if (prev && (part === prev || part.startsWith(`${prev}-`))) {
+      deduped[deduped.length - 1] = part;
+    } else {
+      deduped.push(part);
+    }
+  }
+
+  const slug = deduped.join("-").replace(/-+/g, "-");
+  return { slug, target: trimmed };
+}
+
+export function normalizeResourceName(raw: string): string {
+  return normalizeUiTarget(raw).slug;
 }
 
 export function buildMcpAppRegistry(
@@ -79,8 +118,13 @@ export function buildMcpAppRegistry(
   const resources = new Map<string, ResolvedMcpUiResource>();
 
   for (const binding of bindings) {
-    const config: McpUiMeta = typeof binding.ui === "string" ? { resource: binding.ui } : binding.ui;
-    const name = normalizeResourceName(config.resource);
+    const config: McpUiMeta =
+      typeof binding.ui === "string" ? { component: binding.ui } : binding.ui;
+    const rawTarget = config.component ?? config.resource;
+    if (!rawTarget) {
+      throw new Error(`MCP tool "${binding.toolName}" has ui metadata without a component path.`);
+    }
+    const { slug: name, target } = normalizeUiTarget(rawTarget);
     const uri = `ui://${host}/${name}.html`;
     const assetPath = `${MCP_APP_ASSET_PREFIX}${name}.html`;
 
@@ -94,11 +138,15 @@ export function buildMcpAppRegistry(
       if (!existing.scopes.includes(binding.scope)) existing.scopes.push(binding.scope);
       if (config.title) existing.title = config.title;
       if (config.description) existing.description = config.description;
+      if (config.export) existing.exportName = config.export;
       if (config.csp) existing.csp = mergeCsp(existing.csp, config.csp);
       if (config.prefersBorder !== undefined) existing.prefersBorder = config.prefersBorder;
     } else {
       resources.set(uri, {
         name,
+        target,
+        ...(config.export ? { exportName: config.export } : {}),
+        primaryTool: binding.toolName,
         uri,
         assetPath,
         title: config.title ?? humanizeResourceName(name),

@@ -16,7 +16,7 @@ const modules = import.meta.glob("../convex/**/*.{ts,js}");
 
 const TEST_SITE_URL = "https://some.convex.site";
 const TEST_RESOURCE = `${TEST_SITE_URL}/mcp`;
-const APPS_UI_URI = "ui://disposabl/apps-list.html";
+const APPS_UI_URI = "ui://disposabl/apps-list-view.html";
 const TEST_HTML = "<!doctype html><html><body><div id=\"root\"></div></body></html>";
 
 async function sha256Hex(input: string): Promise<string> {
@@ -36,8 +36,8 @@ function setupMcpTest(tokensByHash: Record<string, { userId: string; scopes: str
       resolveAssetForHttp: queryGeneric({
         args: { path: v.string(), spaFallback: v.boolean() },
         handler: async (_ctx, { path }) => {
-          if (path === "/_mcp-apps/apps-list.html") {
-            return { storageUrl: "https://storage.example/_mcp-apps/apps-list.html" };
+          if (path === "/_mcp-apps/apps-list-view.html") {
+            return { storageUrl: "https://storage.example/_mcp-apps/apps-list-view.html" };
           }
           return null;
         },
@@ -85,17 +85,28 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     vi.restoreAllMocks();
   });
 
-  test("normalizeResourceName validates widget slugs and rejects path traversal", () => {
+  test("normalizeResourceName validates component paths and rejects path traversal", () => {
+    expect(normalizeResourceName("components/apps/AppsListView")).toBe("apps-list-view");
+    expect(normalizeResourceName("apps/AppsListView.tsx")).toBe("apps-list-view");
     expect(normalizeResourceName("apps-list")).toBe("apps-list");
-    expect(normalizeResourceName("/apps-list.html")).toBe("apps-list");
-    expect(() => normalizeResourceName("../secret")).toThrow(/Invalid MCP App UI resource name/);
-    expect(() => normalizeResourceName("nested/path")).toThrow(/Invalid MCP App UI resource name/);
+    expect(() => normalizeResourceName("../secret")).toThrow(/Invalid MCP App UI target/);
+    expect(() => normalizeResourceName("bad path/with spaces")).toThrow(/Invalid MCP App UI target/);
   });
 
-  test("buildMcpAppRegistry deduplicates shared widgets across tools and merges scopes", () => {
+  test("buildMcpAppRegistry deduplicates shared components across tools and merges scopes", () => {
     const registry = buildMcpAppRegistry("Disposabl", [
-      { toolName: "apps_list", scope: "apps_list", description: "List apps", ui: { resource: "apps-list", title: "Apps" } },
-      { toolName: "apps_get", scope: "apps_get", description: "Get app", ui: "apps-list" },
+      {
+        toolName: "apps_list",
+        scope: "apps_list",
+        description: "List apps",
+        ui: { component: "components/apps/AppsListView", title: "Apps" },
+      },
+      {
+        toolName: "apps_get",
+        scope: "apps_get",
+        description: "Get app",
+        ui: "components/apps/AppsListView",
+      },
     ]);
     expect(registry.toolMeta.get("apps_list")?.resourceUri).toBe(APPS_UI_URI);
     expect(registry.toolMeta.get("apps_get")?.resourceUri).toBe(APPS_UI_URI);
@@ -177,7 +188,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     expect(listJson.result.resources).toEqual([
       expect.objectContaining({
         uri: APPS_UI_URI,
-        name: "apps-list",
+        name: "apps-list-view",
         title: "Disposabl Apps",
         mimeType: MCP_APP_MIME_TYPE,
       }),
@@ -186,7 +197,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     // 4. resources/read serves the built single-file HTML from staticHosting
     globalThis.fetch = vi.fn(async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      if (url === "https://storage.example/_mcp-apps/apps-list.html") {
+      if (url === "https://storage.example/_mcp-apps/apps-list-view.html") {
         return new Response(TEST_HTML, { status: 200, headers: { "Content-Type": "text/html" } });
       }
       throw new Error(`Unexpected fetch: ${url}`);

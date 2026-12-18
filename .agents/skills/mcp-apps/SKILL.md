@@ -1,112 +1,36 @@
 ---
 name: mcp-apps
-description: Share React UI components between the One app and MCP Apps (io.modelcontextprotocol/ui) so MCP tools render interactive widgets in Claude, ChatGPT, VS Code, and other MCP Apps hosts. Use whenever adding or updating an MCP-exposed query/mutation/action that has a corresponding UI view.
+description: Turn any React component in the One app into an interactive MCP App (io.modelcontextprotocol/ui) with a single `ui` line on a Convex MCP tool. Use whenever adding or updating an MCP-exposed query/mutation/action that has a UI component.
 ---
 
 # Disposabl MCP Apps (`io.modelcontextprotocol/ui`)
 
-Every Disposabl app can expose interactive **MCP Apps** alongside its normal MCP tools with zero extra servers. A tool declares `ui: "<name>"` in Convex, `@disposabl/kit` binds `_meta.ui.resourceUri` (`ui://<app>/<name>.html`) and serves the compiled single-file HTML via `resources/read` (`text/html;profile=mcp-app`) from `@convex-dev/static-hosting`.
+Write your UI **once** in `apps/app/components/` using your app’s normal design system (`theme.css`, HTML elements, CSS variables). To render that component as an interactive **MCP App** inside Claude, ChatGPT, VS Code, or any other MCP Apps host, add **one `ui` line** to the Convex MCP function — `@disposabl/kit` automatically transforms the component into a self-contained single-file HTML bundle at build time and serves it from Convex static hosting via `resources/read` (`text/html;profile=mcp-app`).
 
-Hosts that do not support MCP Apps automatically fall back to the tool's normal JSON/text response.
+Hosts that do not support MCP Apps automatically fall back to the tool’s normal JSON/text output.
 
-## 1. Split UI into a Pure View + Thin Adapters
+## 1. Point Your Convex MCP Tool at the Component (1 line)
 
-Never import `one`, `one/ui`, `convex/react`, or `window`/`document` inside the shared component. Keep it pure React + standard HTML elements + CSS variables (`light-dark()`, `--ds-*`):
-
-```text
-apps/app/components/<domain>/
-  <Feature>View.tsx        # Pure shared React component (props + callbacks only)
-  <Feature>Screen.tsx      # One app wrapper (Convex hooks, One.Haptics, One.Linking, UI.*)
-apps/app/mcp-apps/
-  <widget-name>.web.tsx    # Thin MCP App entry (useApp, useHostStyles, callServerTool, openLink)
-```
-
-- **Must end in `.web.tsx`:** Putting the MCP entry at `apps/app/mcp-apps/<name>.web.tsx` keeps `one check` happy on native targets while still typechecking it against One's web preset.
-- **Avoid heavy static assets in MCP bundles:** Pass optional slots like `renderCover` from `<Feature>Screen.tsx` for large local images so the single-file MCP HTML bundle stays fast and lightweight.
-- **Use CSS container queries (`container-type: inline-size`):** MCP host iframes vary from narrow chat sidebars to full-width panes.
-- **Avoid `100vh` / `100dvh` in MCP widgets:** Import `@disposabl/kit/client/mcp-app.css` (or a dedicated widget CSS file) instead of full-app shell stylesheets with `height: 100vh`, which can cause auto-resizing MCP iframes to loop.
-
-## 2. Write the MCP App Wrapper (`apps/app/mcp-apps/<name>.web.tsx`)
-
-Import the bridge helpers from `@disposabl/kit/client/mcp-app`:
-
-```tsx
-import {
-  mountMcpApp,
-  parseToolResult,
-  useApp,
-  useHostStyles,
-} from '@disposabl/kit/client/mcp-app'
-import '@disposabl/kit/client/mcp-app.css'
-import { useCallback, useState } from 'react'
-import { ItemsListView, type Item } from '../components/items/ItemsListView'
-
-function ItemsMcpWidget() {
-  const [items, setItems] = useState<Item[] | null>(null)
-
-  const applyResult = useCallback((result: Parameters<typeof parseToolResult>[0]) => {
-    const data = parseToolResult<Item[]>(result)
-    if (Array.isArray(data)) setItems(data)
-  }, [])
-
-  const { app, isConnected, error } = useApp({
-    appInfo: { name: 'Items', version: '0.1.0' },
-    capabilities: {},
-    onAppCreated: (instance) => {
-      instance.ontoolresult = (result) => applyResult(result)
-    },
-  })
-
-  useHostStyles(app, app?.getHostContext())
-
-  if (error) return <div style={{ padding: 16 }}>Error: {error.message}</div>
-
-  return (
-    <ItemsListView
-      items={items ?? []}
-      loading={!isConnected}
-      onRefresh={
-        app
-          ? async () => applyResult(await app.callServerTool({ name: 'items_list', arguments: {} }))
-          : undefined
-      }
-      onOpenUrl={(url) => void app?.openLink({ url })}
-    />
-  )
-}
-
-mountMcpApp(<ItemsMcpWidget />)
-```
-
-Key rules:
-- Always register `instance.ontoolresult = ...` inside `onAppCreated` (before connection completes).
-- Always parse tool results with `parseToolResult<T>(result)` — Convex object returns populate `structuredContent`, whereas array/union returns (such as `apps_list`) arrive as JSON text in `content[0].text`.
-- Call `useHostStyles(app, app?.getHostContext())` so host light/dark mode (`color-scheme`) and fonts synchronize automatically.
-- Use `app.callServerTool({ name, arguments })` for interactive drill-downs or mutations (for example, `apps-list.web.tsx` handles both `apps_list` and `apps_get` in one widget).
-- Use `app.openLink({ url })` instead of bare `window.open` when opening external links.
-
-## 3. Bind the Widget to MCP Tools in Convex
-
-Add `ui` to any `platform.internalQuery`, `platform.internalMutation`, or `platform.internalAction` with MCP enabled:
+In any `platform.internalQuery`, `platform.internalMutation`, or `platform.internalAction` with MCP enabled, set `ui` to the component path under `apps/app/`:
 
 ```ts
 export const list = platform.internalQuery({
   platforms: true,
-  ui: {
-    resource: "items-list",
-    title: "Items",
-    description: "Interactive items list.",
-  },
+  ui: "components/items/ItemsListView",
   description: "List your items.",
   args: { userId: v.id("users") },
   returns: v.array(itemValidator),
   handler: ...,
 });
 
-// Multiple tools can share the same widget by passing the resource name string:
+// Optional metadata object form (and multiple tools can share one component):
 export const get = platform.internalQuery({
   platforms: true,
-  ui: "items-list",
+  ui: {
+    component: "components/items/ItemsListView",
+    title: "Items",
+    description: "Interactive items viewer.",
+  },
   description: "Get one item.",
   args: { userId: v.id("users"), itemId: v.id("items") },
   returns: v.union(itemValidator, v.null()),
@@ -114,15 +38,50 @@ export const get = platform.internalQuery({
 });
 ```
 
-Ensure `packages/backend/convex/platformKeys.ts` passes `hosting: components.staticHosting` to `createPlatforms(...)` so `resources/read` serves `/_mcp-apps/<name>.html` from Convex static hosting.
+- `ui` resolves `apps/app/<path>.tsx`, `apps/app/<path>.web.tsx`, or `apps/app/components/<path>.tsx`.
+- `packages/disposabl-kit/scripts/verify-mcp-apps.ts` checks on every `generate:platforms`, `check`, `lint`, and `deploy` that the target component file exists.
+- `packages/backend/convex/platformKeys.ts` passes `hosting: components.staticHosting` by default so `resources/read` serves `/_mcp-apps/<slug>.html` with OAuth/API-key scope enforcement.
 
-## 4. Build and Verify
+## 2. Read MCP Tool Data Inside Your Shared Component (`useMcpApp`)
 
-`bun run build` (and `packages/backend` `bun run deploy`) automatically runs `one export` followed by `packages/disposabl-kit/scripts/build-mcp-apps.ts`, outputting single-file HTML bundles to `apps/app/dist/static/_mcp-apps/<name>.html`.
+Import `useMcpApp` from `@disposabl/kit/client/mcp` (safe on Web, iOS, Android, macOS, and MCP — returns `null` outside an MCP host, with zero MCP SDK code bundled into your mobile/web app):
 
-Verify locally:
+```tsx
+import { useMcpApp } from '@disposabl/kit/client/mcp'
+
+export function ItemsListView({
+  items: itemsProp,
+  onSelect,
+}: {
+  items?: Item[]
+  onSelect?: (item: Item) => void
+}) {
+  const mcp = useMcpApp<Item[]>()
+  const items = itemsProp ?? mcp?.data ?? []
+  const loading = itemsProp === undefined && Boolean(mcp && !mcp.isConnected)
+  const handleSelect =
+    onSelect ?? (mcp ? (item) => void mcp.callTool('items_get', { itemId: item._id }) : undefined)
+
+  // Render your normal One HTML + CSS UI once — identical across web, native, and MCP!
+  return (...)
+}
+```
+
+What `@disposabl/kit` handles automatically when building the MCP App:
+- **Zero wrapper files needed:** No `apps/app/mcp-apps/*.web.tsx` boilerplate required.
+- **Identical styling:** Automatically inlines `apps/app/components/theme.css` (stripping viewport-height `100vh`/`100dvh` declarations so auto-resizing MCP iframes never loop) plus host theme/font synchronization (`useHostStyles`).
+- **Automatic `one` / `one/ui` shims:** `One.Linking.open(url)` routes to `app.openLink({ url })`, `One.Haptics` becomes a no-op, and `UI.Input` / `UI.Scroll` map to native HTML elements inside the iframe.
+- **Zero `convex/react` inside the shared view:** Keep Convex hooks (`useQuery`/`useMutation`) in the outer `*Screen.tsx` wrapper so the shared `*View.tsx` works with props in the app and `useMcpApp()` in MCP hosts.
+
+## 3. Build and Verify
+
+`bun run build` and `packages/backend` `bun run deploy` automatically run `one export` followed by `build-mcp-apps.ts`, outputting `/_mcp-apps/<slug>.html` into `apps/app/dist/static/`.
+
+Always verify before committing:
 ```sh
-bun run --cwd apps/app build:mcp-apps
+bun run --cwd apps/app format
 bun run check
 bun run lint
+bun run --cwd apps/app format --no-write --check
+bun run build
 ```

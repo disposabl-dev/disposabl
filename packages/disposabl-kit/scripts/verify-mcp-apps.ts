@@ -1,16 +1,63 @@
 import { existsSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { exposed } from "../server/lib/functions";
-import { normalizeResourceName } from "../server/lib/mcpApps";
+import { normalizeUiTarget } from "../server/lib/mcpApps";
 
-export function verifyMcpUiEntries(
+export type ResolvedUiSource = {
+  slug: string;
+  target: string;
+  filePath: string;
+  mode: "auto-component" | "custom-entry";
+  defaultExportHint: string;
+  exportName?: string;
+  title?: string;
+  primaryTool: string;
+};
+
+/**
+ * Resolves a Convex `ui` string (e.g. `"components/apps/AppsListView"`,
+ * `"apps/AppsListView"`, or legacy `"apps-list"`) to a real source file under `apps/app/`.
+ */
+export function resolveMcpUiFile(
+  appDir: string,
+  target: string,
+  slug: string,
+): { filePath: string; mode: "auto-component" | "custom-entry" } | null {
+  const customCandidates = [
+    join(appDir, "mcp-apps", `${slug}.web.tsx`),
+    join(appDir, "mcp-apps", `${slug}.web.ts`),
+  ];
+  for (const candidate of customCandidates) {
+    if (existsSync(candidate)) {
+      return { filePath: candidate, mode: "custom-entry" };
+    }
+  }
+
+  const baseCandidates = [target, target.startsWith("components/") ? null : `components/${target}`].filter(
+    (item): item is string => Boolean(item),
+  );
+  const suffixes = [".web.tsx", ".tsx", ".web.ts", ".ts", "/index.web.tsx", "/index.tsx"];
+
+  for (const base of baseCandidates) {
+    for (const suffix of suffixes) {
+      const candidate = join(appDir, `${base}${suffix}`);
+      if (existsSync(candidate)) {
+        return { filePath: candidate, mode: "auto-component" };
+      }
+    }
+  }
+
+  return null;
+}
+
+export function collectMcpUiSources(
   backendDir: string,
   modules: Record<string, Record<string, unknown>>,
-): string[] {
+): { sources: ResolvedUiSource[]; errors: string[] } {
   const appDir = resolve(backendDir, "../../apps/app");
-  if (!existsSync(appDir)) return [];
+  if (!existsSync(appDir)) return { sources: [], errors: [] };
 
-  const mcpAppsDir = join(appDir, "mcp-apps");
+  const bySlug = new Map<string, ResolvedUiSource>();
   const errors: string[] = [];
 
   for (const [module, exports] of Object.entries(modules)) {
@@ -21,27 +68,57 @@ export function verifyMcpUiEntries(
       const mcpEnabled = def.platforms === true || def.platforms.mcp === true;
       if (!mcpEnabled) continue;
 
-      const rawName = typeof def.ui === "string" ? def.ui : def.ui.resource;
+      const config = typeof def.ui === "string" ? { component: def.ui } : def.ui;
+      const rawTarget = config.component ?? config.resource ?? "";
       const path = [module.replace(/(^|\/)internal$/, ""), exportName].filter(Boolean).join("/");
       const toolName = path.replaceAll("/", "_");
 
-      let name: string;
+      let normalized: { slug: string; target: string };
       try {
-        name = normalizeResourceName(rawName);
+        normalized = normalizeUiTarget(rawTarget);
       } catch (err) {
         errors.push(`MCP tool "${toolName}": ${err instanceof Error ? err.message : String(err)}`);
         continue;
       }
 
-      const tsxPath = join(mcpAppsDir, `${name}.web.tsx`);
-      const tsPath = join(mcpAppsDir, `${name}.web.ts`);
-      if (!existsSync(tsxPath) && !existsSync(tsPath)) {
+      const resolved = resolveMcpUiFile(appDir, normalized.target, normalized.slug);
+      if (!resolved) {
         errors.push(
-          `MCP tool "${toolName}" declares ui: "${name}", but neither apps/app/mcp-apps/${name}.web.tsx nor apps/app/mcp-apps/${name}.web.ts exists.`,
+          `MCP tool "${toolName}" declares ui: "${rawTarget}", but no matching component was found under apps/app/${normalized.target}.tsx (or apps/app/components/${normalized.target}.tsx).`,
         );
+        continue;
+      }
+
+      const existing = bySlug.get(normalized.slug);
+      if (existing) {
+        if (config.title) existing.title = config.title;
+        if (config.export) existing.exportName = config.export;
+        // Prefer read-only list/query tool as default refresh action when multiple tools share a view.
+        if (def.kind === "query" && toolName.endsWith("_list")) {
+          existing.primaryTool = toolName;
+        }
+      } else {
+        const stem = basename(resolved.filePath).replace(/(\.web)?\.tsx?$/i, "");
+        bySlug.set(normalized.slug, {
+          slug: normalized.slug,
+          target: normalized.target,
+          filePath: resolved.filePath,
+          mode: resolved.mode,
+          defaultExportHint: stem,
+          ...(config.export ? { exportName: config.export } : {}),
+          ...(config.title ? { title: config.title } : {}),
+          primaryTool: toolName,
+        });
       }
     }
   }
 
-  return errors;
+  return { sources: [...bySlug.values()], errors };
+}
+
+export function verifyMcpUiEntries(
+  backendDir: string,
+  modules: Record<string, Record<string, unknown>>,
+): string[] {
+  return collectMcpUiSources(backendDir, modules).errors;
 }

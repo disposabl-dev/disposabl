@@ -1,5 +1,6 @@
+import { useMcpApp } from '@disposabl/kit/client/mcp'
 import type { ReactNode } from 'react'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   formatRelativeTime,
   type DeploymentStatus,
@@ -11,10 +12,16 @@ import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 const CONSUMER_PLATFORMS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
 
 export type AppsListDeploymentSummary = {
+  _id?: string
+  _creationTime?: number
   platform: PlatformKey
   status: DeploymentStatus
   type?: DeploymentType
+  commitSha?: string
   url?: string
+  errorMessage?: string
+  updatedAt?: number
+  artifacts?: Array<{ fileId: string; name: string; url?: string }>
 }
 
 export type AppsListViewItem = {
@@ -28,6 +35,35 @@ export type AppsListViewItem = {
   _creationTime: number
   lastActivityAt?: number
   deployments?: AppsListDeploymentSummary[]
+}
+
+type AppDetailPayload = {
+  app: AppsListViewItem
+  deployments: AppsListDeploymentSummary[]
+}
+
+function isDetailPayload(value: unknown): value is AppDetailPayload {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'app' in value &&
+    typeof (value as { app?: unknown }).app === 'object' &&
+    (value as { app?: unknown }).app !== null &&
+    Array.isArray((value as { deployments?: unknown }).deployments)
+  )
+}
+
+function isAppsArray(value: unknown): value is AppsListViewItem[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (item) =>
+        typeof item === 'object' &&
+        item !== null &&
+        typeof (item as { _id?: unknown })._id === 'string' &&
+        typeof (item as { slug?: unknown }).slug === 'string',
+    )
+  )
 }
 
 function itemHealth(
@@ -52,6 +88,25 @@ function gradientForSlug(slug: string): string {
   let hash = 0
   for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
   return CARD_ACCENTS[hash % CARD_ACCENTS.length]!
+}
+
+function statusPillStyle(status: DeploymentStatus) {
+  switch (status) {
+    case 'success':
+      return { bg: 'var(--ds-emerald-soft)', fg: 'var(--ds-emerald)', label: 'Live' }
+    case 'building':
+    case 'pending':
+      return {
+        bg: 'var(--ds-amber-soft)',
+        fg: 'var(--ds-amber)',
+        label: status === 'building' ? 'Building' : 'Pending',
+      }
+    case 'error':
+    case 'failed':
+      return { bg: 'var(--ds-error-soft)', fg: 'var(--ds-error)', label: 'Error' }
+    default:
+      return { bg: 'var(--ds-neutral-soft)', fg: 'var(--ds-neutral)', label: status }
+  }
 }
 
 function DefaultAppCover({ app }: { app: AppsListViewItem }) {
@@ -110,12 +165,271 @@ function DefaultAppCover({ app }: { app: AppsListViewItem }) {
   )
 }
 
+function InlineAppDetail({
+  detail,
+  busy,
+  onBack,
+  onRefresh,
+  onOpenUrl,
+}: {
+  detail: AppDetailPayload
+  busy: boolean
+  onBack: () => void
+  onRefresh: () => void
+  onOpenUrl: (url: string) => void
+}) {
+  const { app, deployments } = detail
+  const liveUrl =
+    deployments.find((d) => d.platform === 'web' && d.status === 'success' && d.url)?.url ?? app.url
+  const repoUrl =
+    app.githubOwner && app.githubRepoName
+      ? `https://github.com/${app.githubOwner}/${app.githubRepoName}`
+      : null
+
+  return (
+    <main
+      style={{
+        width: '100%',
+        maxWidth: 980,
+        marginInline: 'auto',
+        padding: '12px 14px 18px',
+        boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 12,
+      }}
+    >
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 8,
+          flexWrap: 'wrap',
+        }}
+      >
+        <button
+          type="button"
+          className="ds-btn ds-secondary-pill"
+          onClick={onBack}
+          style={{ minHeight: 36, fontSize: 13 }}
+        >
+          <Glyph name="back" size={14} />
+          <span>All apps</span>
+        </button>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <button
+            type="button"
+            className="ds-btn ds-secondary-pill"
+            disabled={busy}
+            onClick={onRefresh}
+            style={{ minHeight: 36, fontSize: 13 }}
+          >
+            <Glyph name="refresh" size={14} />
+            <span>{busy ? 'Refreshing…' : 'Refresh'}</span>
+          </button>
+          {liveUrl ? (
+            <button
+              type="button"
+              className="ds-btn ds-primary-pill"
+              onClick={() => onOpenUrl(liveUrl)}
+              style={{ minHeight: 36, fontSize: 13 }}
+            >
+              <Glyph name="external" size={14} />
+              <span>Open live</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      <section
+        style={{
+          borderRadius: 20,
+          backgroundColor: 'var(--ds-surface)',
+          border: '1px solid var(--ds-border)',
+          padding: '16px 18px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 14,
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <h1
+              style={{
+                margin: 0,
+                fontSize: 20,
+                fontWeight: 700,
+                letterSpacing: '-0.02em',
+                color: 'var(--ds-ink)',
+              }}
+            >
+              {app.name}
+            </h1>
+            <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
+              {liveUrl ? liveUrl.replace(/^https?:\/\//, '') : `${app.slug}.disposabl.xyz`}
+            </span>
+          </div>
+
+          {repoUrl ? (
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill"
+              onClick={() => onOpenUrl(repoUrl)}
+              style={{ minHeight: 34, fontSize: 12.5 }}
+            >
+              <Glyph name="github" size={14} />
+              <span>
+                {app.githubOwner}/{app.githubRepoName}
+              </span>
+            </button>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div
+            style={{
+              fontSize: 12,
+              fontWeight: 650,
+              textTransform: 'uppercase',
+              letterSpacing: '0.04em',
+              color: 'var(--ds-ink-muted)',
+            }}
+          >
+            Production deployments
+          </div>
+
+          {deployments.length === 0 ? (
+            <div style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '8px 0' }}>
+              No deployments recorded yet.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {deployments.map((dep, idx) => {
+                const pill = statusPillStyle(dep.status)
+                const ts = dep.updatedAt ?? dep._creationTime
+                return (
+                  <div
+                    key={dep._id ?? `${dep.platform}-${idx}`}
+                    style={{
+                      borderRadius: 14,
+                      padding: '10px 12px',
+                      backgroundColor: 'var(--ds-surface-2)',
+                      border: '1px solid var(--ds-border)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <PlatformStatusGlyph
+                        platform={dep.platform}
+                        status={dep.status}
+                        type={dep.type}
+                        size={24}
+                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <span
+                            style={{
+                              fontSize: 13.5,
+                              fontWeight: 650,
+                              color: 'var(--ds-ink)',
+                              textTransform: 'capitalize',
+                            }}
+                          >
+                            {dep.platform}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 11,
+                              fontWeight: 650,
+                              padding: '2px 8px',
+                              borderRadius: 999,
+                              backgroundColor: pill.bg,
+                              color: pill.fg,
+                            }}
+                          >
+                            {pill.label}
+                          </span>
+                          {dep.type ? (
+                            <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
+                              {dep.type.toUpperCase()}
+                            </span>
+                          ) : null}
+                        </div>
+                        {dep.commitSha || ts ? (
+                          <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                            {[dep.commitSha?.slice(0, 7), ts ? formatRelativeTime(ts) : null]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </span>
+                        ) : null}
+                        {dep.errorMessage ? (
+                          <span style={{ fontSize: 11.5, color: 'var(--ds-error)' }}>
+                            {dep.errorMessage}
+                          </span>
+                        ) : null}
+                      </div>
+                    </div>
+
+                    <div
+                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
+                    >
+                      {dep.artifacts?.map((artifact) =>
+                        artifact.url ? (
+                          <button
+                            key={artifact.fileId}
+                            type="button"
+                            className="ds-btn ds-secondary-pill"
+                            onClick={() => onOpenUrl(artifact.url!)}
+                            style={{ minHeight: 32, fontSize: 12 }}
+                          >
+                            <Glyph name="download" size={13} />
+                            <span>{artifact.name}</span>
+                          </button>
+                        ) : null,
+                      )}
+                      {!dep.artifacts?.length && dep.url ? (
+                        <button
+                          type="button"
+                          className="ds-btn ds-secondary-pill"
+                          onClick={() => onOpenUrl(dep.url!)}
+                          style={{ minHeight: 32, fontSize: 12 }}
+                        >
+                          <Glyph name="external" size={13} />
+                          <span>Open</span>
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          )}
+        </div>
+      </section>
+    </main>
+  )
+}
+
 export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
-  apps: readonly T[]
+  apps?: readonly T[]
   loading?: boolean
   loadingSlot?: ReactNode
   compact?: boolean
-  onSelectApp: (app: T) => void
+  onSelectApp?: (app: T) => void
   onOpenUrl?: (url: string) => void
   onCreateApp?: () => void
   onBuildInChat?: () => void
@@ -128,30 +442,64 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
 }
 
 export function AppsListView<T extends AppsListViewItem>({
-  apps,
-  loading = false,
+  apps: appsProp,
+  loading: loadingProp = false,
   loadingSlot,
-  compact = false,
+  compact: compactProp,
   onSelectApp,
   onOpenUrl,
   onCreateApp,
   onBuildInChat,
   onRefresh,
-  refreshing = false,
+  refreshing: refreshingProp = false,
   onSelectionFeedback,
   renderCover,
   renderSearchInput,
   renderFilterContainer,
 }: AppsListViewProps<T>) {
+  const mcp = useMcpApp<AppsListViewItem[] | AppDetailPayload>()
+  const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
+  const [mcpDetail, setMcpDetail] = useState<AppDetailPayload | null>(null)
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'building' | 'error'>('all')
   const [platformFilter, setPlatformFilter] = useState<PlatformKey | 'all'>('all')
   const [sortBy, setSortBy] = useState<'updated' | 'created'>('updated')
 
-  const hasDeployments = useMemo(
-    () => apps.some((a) => (a.deployments?.length ?? 0) > 0),
-    [apps],
-  )
+  useEffect(() => {
+    if (!mcp) return
+    if (isAppsArray(mcp.data)) {
+      setMcpApps(mcp.data)
+      setMcpDetail(null)
+    } else if (isDetailPayload(mcp.data)) {
+      const detail = mcp.data
+      setMcpDetail(detail)
+      setMcpApps((prev) =>
+        prev
+          ? prev.map((item) =>
+              item._id === detail.app._id
+                ? { ...item, ...detail.app, deployments: detail.deployments }
+                : item,
+            )
+          : prev,
+      )
+    }
+  }, [mcp?.data])
+
+  const apps = (appsProp ?? mcpApps ?? []) as readonly T[]
+  const loading = appsProp !== undefined ? loadingProp : Boolean(mcp && !mcp.isConnected)
+  const compact = compactProp ?? Boolean(mcp)
+  const refreshing = refreshingProp || Boolean(mcp?.busy)
+  const handleOpenUrl = onOpenUrl ?? mcp?.openLink
+  const handleRefresh = onRefresh ?? (mcp ? () => void mcp.callTool('apps_list', {}) : undefined)
+  const handleSelectApp =
+    onSelectApp ??
+    (mcp
+      ? (app: T) => {
+          void mcp.callTool('apps_get', { appId: app._id })
+        }
+      : undefined)
+
+  const hasDeployments = useMemo(() => apps.some((a) => (a.deployments?.length ?? 0) > 0), [apps])
 
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -159,7 +507,11 @@ export function AppsListView<T extends AppsListViewItem>({
       if (q && !app.name.toLowerCase().includes(q) && !app.slug.toLowerCase().includes(q)) {
         return false
       }
-      if (hasDeployments && statusFilter !== 'all' && itemHealth(app.deployments) !== statusFilter) {
+      if (
+        hasDeployments &&
+        statusFilter !== 'all' &&
+        itemHealth(app.deployments) !== statusFilter
+      ) {
         return false
       }
       if (platformFilter !== 'all' && !app.platforms.includes(platformFilter)) {
@@ -173,6 +525,21 @@ export function AppsListView<T extends AppsListViewItem>({
         : b._creationTime - a._creationTime,
     )
   }, [apps, hasDeployments, platformFilter, query, sortBy, statusFilter])
+
+  if (mcp && mcpDetail) {
+    return (
+      <InlineAppDetail
+        detail={mcpDetail}
+        busy={mcp.busy}
+        onBack={() => {
+          if (mcpApps) setMcpDetail(null)
+          else void mcp.callTool('apps_list', {})
+        }}
+        onRefresh={() => void mcp.callTool('apps_get', { appId: mcpDetail.app._id })}
+        onOpenUrl={mcp.openLink}
+      />
+    )
+  }
 
   const filterChips = (
     <>
@@ -262,6 +629,21 @@ export function AppsListView<T extends AppsListViewItem>({
         gap: compact ? 12 : 16,
       }}
     >
+      {mcp?.error ? (
+        <div
+          role="alert"
+          style={{
+            padding: '10px 14px',
+            borderRadius: 12,
+            backgroundColor: 'var(--ds-error-soft)',
+            color: 'var(--ds-error)',
+            fontSize: 13,
+          }}
+        >
+          {mcp.error}
+        </div>
+      ) : null}
+
       {/* Search + Sort + Primary Action Controls */}
       <div
         style={{
@@ -334,13 +716,13 @@ export function AppsListView<T extends AppsListViewItem>({
           <span>{sortBy === 'updated' ? 'Updated' : 'Created'}</span>
         </button>
 
-        {onRefresh ? (
+        {handleRefresh ? (
           <button
             type="button"
             className="ds-btn ds-secondary-pill"
             aria-label="Refresh apps"
             disabled={refreshing}
-            onClick={onRefresh}
+            onClick={handleRefresh}
             style={{ minHeight: compact ? 38 : 42, fontSize: 13 }}
           >
             <Glyph name="refresh" size={14} />
@@ -414,21 +796,13 @@ export function AppsListView<T extends AppsListViewItem>({
           {onCreateApp || onBuildInChat ? (
             <div style={{ display: 'flex', gap: 8 }}>
               {onCreateApp ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-primary-pill"
-                  onClick={onCreateApp}
-                >
+                <button type="button" className="ds-btn ds-primary-pill" onClick={onCreateApp}>
                   <Glyph name="plus" size={15} />
                   <span>Create App</span>
                 </button>
               ) : null}
               {onBuildInChat ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-secondary-pill"
-                  onClick={onBuildInChat}
-                >
+                <button type="button" className="ds-btn ds-secondary-pill" onClick={onBuildInChat}>
                   <Glyph name="chat" size={15} />
                   <span>Build in Chat</span>
                 </button>
@@ -463,7 +837,7 @@ export function AppsListView<T extends AppsListViewItem>({
                   aria-label={`Open ${app.name} details`}
                   onClick={() => {
                     onSelectionFeedback?.()
-                    onSelectApp(app)
+                    handleSelectApp?.(app)
                   }}
                   style={{
                     width: '100%',
@@ -540,12 +914,12 @@ export function AppsListView<T extends AppsListViewItem>({
                     })}
                   </div>
 
-                  {liveUrl && onOpenUrl ? (
+                  {liveUrl && handleOpenUrl ? (
                     <button
                       type="button"
                       className="ds-btn ds-icon-circle-sm"
                       aria-label={`Open ${app.name} live site`}
-                      onClick={() => onOpenUrl(liveUrl)}
+                      onClick={() => handleOpenUrl(liveUrl)}
                     >
                       <Glyph name="external" size={14} />
                     </button>
