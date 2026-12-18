@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
+import { validateMcpUiTarget } from "../eslint-mcp-ui.mjs";
 import { exposed } from "../server/lib/functions";
 import { normalizeUiTarget } from "../server/lib/mcpApps";
 
@@ -81,13 +82,18 @@ export function collectMcpUiSources(
         continue;
       }
 
-      const resolved = resolveMcpUiFile(appDir, normalized.target, normalized.slug);
-      if (!resolved) {
-        errors.push(
-          `MCP tool "${toolName}" declares ui: "${rawTarget}", but no matching component was found under apps/app/${normalized.target}.tsx (or apps/app/components/${normalized.target}.tsx).`,
-        );
+      const validationErrors = validateMcpUiTarget({
+        appDir,
+        rawTarget,
+        exportName: config.export,
+      });
+      if (validationErrors.length > 0) {
+        for (const msg of validationErrors) errors.push(`MCP tool "${toolName}": ${msg}`);
         continue;
       }
+
+      const resolved = resolveMcpUiFile(appDir, normalized.target, normalized.slug);
+      if (!resolved) continue;
 
       const existing = bySlug.get(normalized.slug);
       if (existing) {

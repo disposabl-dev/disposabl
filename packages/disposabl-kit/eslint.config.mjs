@@ -4,6 +4,7 @@ import ts from "@typescript-eslint/eslint-plugin";
 import js from "@eslint/js";
 import convexPlugin from "@convex-dev/eslint-plugin";
 import machines from "@convex-dev/state-machines/eslint";
+import { disposablMcpUiPlugin } from "./eslint-mcp-ui.mjs";
 
 const files = ["convex/**/*.ts", "server/**/*.ts"];
 
@@ -39,6 +40,13 @@ export default defineConfig([
   {
     files,
     ...machines.configs.recommended,
+  },
+  {
+    files: ["convex/**/*.ts"],
+    plugins: { disposabl: disposablMcpUiPlugin },
+    rules: {
+      "disposabl/valid-mcp-ui": "error",
+    },
   },
   {
     files: ["convex/machines.ts"],

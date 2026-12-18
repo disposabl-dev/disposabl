@@ -39,7 +39,7 @@ export const get = platform.internalQuery({
 ```
 
 - `ui` resolves `apps/app/<path>.tsx`, `apps/app/<path>.web.tsx`, or `apps/app/components/<path>.tsx`.
-- `packages/disposabl-kit/scripts/verify-mcp-apps.ts` checks on every `generate:platforms`, `check`, `lint`, and `deploy` that the target component file exists.
+- **Deterministic lint + build validation (`disposabl/valid-mcp-ui`):** Both ESLint (`bun run lint`) and `generate:platforms` (`bun run check` / `bun run deploy`) fail immediately if `ui` is set without MCP enabled, points to a missing/invalid path, references a missing export or non-component file, or imports `convex/react` (directly or transitively) inside the shared view.
 - `packages/backend/convex/platformKeys.ts` passes `hosting: components.staticHosting` by default so `resources/read` serves `/_mcp-apps/<slug>.html` with OAuth/API-key scope enforcement.
 
 ## 2. Read MCP Tool Data Inside Your Shared Component (`useMcpApp`)

@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import {
   buildMcpAppRegistry,
@@ -9,7 +10,10 @@ import {
 import { convexTest } from "convex-test";
 import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
+import { Linter } from "eslint";
+import tsParser from "@typescript-eslint/parser";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { disposablMcpUiPlugin, validateMcpUiTarget } from "../../disposabl-kit/eslint-mcp-ui.mjs";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
@@ -372,5 +376,117 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     expect(batch[0].result.tools[0]._meta.ui.resourceUri).toBe(APPS_UI_URI);
     expect(batch[1].id).toBe(11);
     expect(batch[1].result.resources[0].uri).toBe(APPS_UI_URI);
+  });
+
+  test("disposabl/valid-mcp-ui ESLint rule validates components deterministically", () => {
+    const appDir = resolve(process.cwd(), "../../apps/app");
+    const lintFile = resolve(process.cwd(), "convex/apps/internal.ts");
+    const linter = new Linter();
+    const lint = (code: string) =>
+      linter.verify(
+        code,
+        [
+          {
+            files: ["**/*.ts"],
+            languageOptions: { parser: tsParser },
+            plugins: { disposabl: disposablMcpUiPlugin },
+            rules: { "disposabl/valid-mcp-ui": "error" },
+          },
+        ],
+        { filename: lintFile },
+      );
+
+    // Valid component passes
+    expect(validateMcpUiTarget({ appDir, rawTarget: "components/apps/AppsListView" })).toEqual([]);
+    expect(
+      lint(`
+        export const list = platform.internalQuery({
+          platforms: true,
+          ui: "components/apps/AppsListView",
+          args: {},
+          returns: v.null(),
+          handler: async () => null,
+        });
+      `),
+    ).toEqual([]);
+
+    // Missing component reports error with nearby suggestions
+    const missing = lint(`
+      export const list = platform.internalQuery({
+        platforms: true,
+        ui: "components/apps/DoesNotExist",
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(missing).toHaveLength(1);
+    expect(missing[0]!.message).toContain("was not found");
+    expect(missing[0]!.message).toContain("components/apps/AppsListView");
+
+    // Wrong named export reports error
+    const badExport = lint(`
+      export const list = platform.internalQuery({
+        platforms: true,
+        ui: { component: "components/apps/AppsListView", export: "WrongExport" },
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(badExport).toHaveLength(1);
+    expect(badExport[0]!.message).toContain('does not export "WrongExport"');
+
+    // Non-component file (no React component export) reports error
+    const noComponent = lint(`
+      export const list = platform.internalQuery({
+        platforms: true,
+        ui: "lib/types",
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(noComponent).toHaveLength(1);
+    expect(noComponent[0]!.message).toContain("has no React component export");
+
+    // Screen coupled transitively to convex/react reports exact import chain
+    const coupled = lint(`
+      export const list = platform.internalQuery({
+        platforms: true,
+        ui: "components/apps/AppsListScreen",
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(coupled).toHaveLength(1);
+    expect(coupled[0]!.message).toContain("convex/react");
+
+    // Setting ui when MCP is disabled reports error
+    const noMcp = lint(`
+      export const list = platform.internalQuery({
+        platforms: { api: true, mcp: false },
+        ui: "components/apps/AppsListView",
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(noMcp).toHaveLength(1);
+    expect(noMcp[0]!.message).toContain("without enabling MCP");
+
+    // Empty ui object without component reports error
+    const emptyObj = lint(`
+      export const list = platform.internalQuery({
+        platforms: true,
+        ui: { title: "Missing component" },
+        args: {},
+        returns: v.null(),
+        handler: async () => null,
+      });
+    `);
+    expect(emptyObj).toHaveLength(1);
+    expect(emptyObj[0]!.message).toContain("must specify a `component` path");
   });
 });
