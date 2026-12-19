@@ -351,13 +351,20 @@ jobs:
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
           fi
       - &select-xcode
-        name: Select Xcode 27.2
+        name: Select Xcode
         if: runner.os == 'macOS'
         run: |
-          if [[ -d /Applications/Xcode_27.2.app/Contents/Developer ]]; then
-            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.app/Contents/Developer" >> "$GITHUB_ENV"
-          elif [[ -d /Applications/Xcode_27.2.0.app/Contents/Developer ]]; then
-            echo "DEVELOPER_DIR=/Applications/Xcode_27.2.0.app/Contents/Developer" >> "$GITHUB_ENV"
+          ls -d /Applications/Xcode*.app 2>/dev/null || true
+          selected=""
+          for candidate in /Applications/Xcode_27.3.app /Applications/Xcode_27.2.app /Applications/Xcode_27.2.0.app; do
+            if [[ -d "$candidate/Contents/Developer" ]]; then
+              selected="$candidate/Contents/Developer"
+              break
+            fi
+          done
+          if [[ -n "$selected" ]]; then
+            export DEVELOPER_DIR="$selected"
+            echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
           fi
           xcodebuild -version
       - name: Check native app

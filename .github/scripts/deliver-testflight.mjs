@@ -229,12 +229,12 @@ async function main() {
     });
     writeFileSync(origEntitlementsPath, origEnt.status === 0 ? origEnt.stdout : "", { mode: 0o600 });
 
-    // Validate Info.plist, set version/build/export compliance, and build signed entitlements.
+    // Validate Info.plist, set version/build/export compliance/DT* Xcode toolchain keys, and build signed entitlements.
     const entitlementsPath = join(scratch, "entitlements.plist");
     run("python3", [
       "-c",
       `
-import datetime, os, plistlib, sys
+import datetime, os, plistlib, subprocess, sys
 from pathlib import Path
 app, scratch, bundle, version, build = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
 info_p = app / "Info.plist"
@@ -244,6 +244,32 @@ if info.get("CFBundleIdentifier") != bundle:
 info["CFBundleShortVersionString"] = version
 info["CFBundleVersion"] = build
 info["ITSAppUsesNonExemptEncryption"] = False
+
+# Populate Apple Xcode/SDK toolchain metadata required by App Store Connect / TestFlight (errors 90507 & 90534).
+dev_dir = Path(os.environ.get("DEVELOPER_DIR") or subprocess.check_output(["xcode-select", "-p"], text=True).strip())
+xcode_contents = dev_dir.parent
+xcode_info = plistlib.loads((xcode_contents / "Info.plist").read_bytes())
+xcode_ver = plistlib.loads((xcode_contents / "version.plist").read_bytes())
+plat_info = plistlib.loads((dev_dir / "Platforms/iPhoneOS.platform/Info.plist").read_bytes())
+sdk_ver = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-version"], text=True).strip()
+sdk_build = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-build-version"], text=True).strip()
+plat_ver = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-platform-version"], text=True).strip()
+host_build = subprocess.check_output(["sw_vers", "-buildVersion"], text=True).strip()
+dt_meta = {
+    "DTPlatformName": "iphoneos",
+    "DTPlatformVersion": plat_ver,
+    "DTPlatformBuild": sdk_build,
+    "DTSDKName": f"iphoneos{sdk_ver}",
+    "DTSDKBuild": sdk_build,
+    "DTXcode": str(xcode_info.get("DTXcode", "")),
+    "DTXcodeBuild": str(xcode_ver.get("ProductBuildVersion") or xcode_info.get("DTXcodeBuild", "")),
+    "DTCompiler": str(plat_info.get("DefaultProperties", {}).get("DTCompiler", "com.apple.compilers.llvm.clang.1_0")),
+    "BuildMachineOSBuild": host_build,
+}
+print("Stamped TestFlight DT* metadata:", dt_meta)
+for k, v in dt_meta.items():
+    if v:
+        info[k] = v
 info_p.write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
 
 profile = plistlib.loads((scratch / "profile.plist").read_bytes())
@@ -319,7 +345,7 @@ for k, v in orig.items():
     run("codesign", ["--verify", "--deep", "--strict", appDir]);
 
     const signedIpa = join(scratch, "Disposabl-TestFlight.ipa");
-    run("ditto", ["-c", "-k", "--keepParent", payloadDir, signedIpa]);
+    run("ditto", ["-c", "-k", "--norsrc", "--keepParent", payloadDir, signedIpa]);
 
     // Write App Store Connect API key in the path xcrun altool expects.
     const keysDir = join(scratch, "private_keys");
