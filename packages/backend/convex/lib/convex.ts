@@ -67,3 +67,52 @@ async function deleteConvexProject(token: string, projectId: number) {
   ensure(res.ok, "Convex unavailable. Retry later.", 502);
   return true;
 }
+
+const PROD_KEY_RE = /^prod:([a-z0-9-]+)\|[^|\s]+$/;
+
+export async function updateConvexDeploymentEnvVars(
+  deployKey: string,
+  changes: Array<{ name: string; value: string | null }>,
+) {
+  if (!changes.length) return;
+  const match = PROD_KEY_RE.exec(deployKey.trim());
+  ensure(match?.[1], "Expected a Convex production deploy key (prod:<deployment>|<token>).", 400);
+  const deploymentName = match[1];
+  const res = await fetch(`https://${deploymentName}.convex.cloud/api/v1/update_environment_variables`, {
+    method: "POST",
+    headers: { Authorization: `Convex ${deployKey.trim()}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ changes }),
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) throw new HttpError("Convex deployment unavailable. Retry later.", 502);
+  if (res.status === 401 || res.status === 403) {
+    throw new ConvexError("Convex rejected the production deploy key.");
+  }
+  if (!res.ok) {
+    let msg = `Convex rejected env update (HTTP ${res.status}).`;
+    try {
+      const p = JSON.parse(await res.text()) as { message?: string };
+      if (p?.message) msg = p.message;
+    } catch {
+      /* ignore */
+    }
+    if (res.status >= 400 && res.status < 500) throw new ConvexError(msg);
+    throw new HttpError(msg, 502);
+  }
+}
+
+export async function resolveProdDeployKeyForProject(userId: Id<"users">, conn: Team, projectId: number): Promise<string | null> {
+  const token = await resolveConvexToken(userId, conn);
+  if (!token) return null;
+  const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const dep = await convexJson(`/v1/projects/${projectId}/deployment?defaultProd=true`, { headers }).catch(() => null);
+  const deploymentName = typeof dep?.name === "string" && DEPLOY_RE.test(dep.name) ? dep.name : null;
+  if (!deploymentName) return null;
+  const created = await convexJson(`/v1/deployments/${deploymentName}/create_deploy_key`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ name: "disposabl-secret-sync" }),
+  }).catch(() => null);
+  const deployKey = typeof created?.deployKey === "string" && PROD_KEY_RE.test(created.deployKey) ? created.deployKey : null;
+  return deployKey;
+}

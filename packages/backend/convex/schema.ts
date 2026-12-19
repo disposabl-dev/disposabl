@@ -30,6 +30,7 @@ export const apple = v.object({
   macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })),
 });
 export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
+export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
 
 export default defineSchema({
   ...authTables,
@@ -127,6 +128,18 @@ export default defineSchema({
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"])
     .index("by_feedbackKeyHash", ["feedbackKeyHash"]),
+
+  appSecrets: defineTable({
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    name: v.string(),
+    sealedValue: v.string(),
+    target: secretTarget,
+    fingerprint: v.string(),
+    syncedGithubAt: v.optional(v.number()),
+    syncedConvexAt: v.optional(v.number()),
+    updatedAt: v.number(),
+  }).index("by_appId_and_name", ["appId", "name"]),
 
   previews: defineTable({
     appId: v.id("apps"),

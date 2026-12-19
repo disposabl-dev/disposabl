@@ -169,5 +169,49 @@ export async function checkGithub(userId: Id<"users">, conn: Connection, saveTok
       throw new ConvexError("Could not fetch GitHub Actions public key.");
     },
     putRepoSecret: (repo: string, secret_name: string, encrypted_value: string, key_id: string) => client.rest.actions.createOrUpdateRepoSecret({ owner, repo, secret_name, encrypted_value, key_id }).catch((e) => githubError(e, `Could not save secret ${secret_name}.`)),
+    deleteRepoSecret: (repo: string, secret_name: string) => client.rest.actions.deleteRepoSecret({ owner, repo, secret_name }).catch((e) => (e instanceof RequestError && e.status === 404 ? null : githubError(e, `Could not delete secret ${secret_name}.`))),
+  };
+}
+
+export async function githubRepoSecretsClient(owner: string, installationId: string) {
+  const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
+  ensure(appId && key, "GitHub App credentials are missing.", 503);
+  const jwt = await createAppAuth({ appId, privateKey: `-----BEGIN PRIVATE KEY-----\n${key}\n-----END PRIVATE KEY-----` })({ type: "app" }).catch(() => null);
+  ensure(jwt, "Invalid GitHub App private key.", 503);
+  const { apps } = new GitHub({ auth: jwt.token }).rest;
+  const installation_id = Number(installationId);
+  ensure(Number.isSafeInteger(installation_id) && installation_id > 0, "Invalid GitHub App installation.", 400);
+  const current = installation.safeParse((await apps.getInstallation({ installation_id }).catch(missing))?.data).data;
+  ensure(current && current.account.login.toLowerCase() === owner.toLowerCase(), `GitHub App installation for ${owner} is unavailable.`);
+  const access = await apps
+    .createInstallationAccessToken({ installation_id, permissions: { secrets: "write" } })
+    .catch((e) => githubError(e, `Approve Actions secrets (write) permission on ${owner}.`));
+  ensure(access.data?.token, "GitHub did not grant Actions secrets access.");
+  const client = new GitHub({ auth: access.data.token });
+  return {
+    getRepoPublicKey: async (repo: string) => {
+      for (let i = 0; i < 3; i++) {
+        try {
+          const { data } = await client.rest.actions.getRepoPublicKey({ owner, repo });
+          ensure(data.key_id && data.key, "Missing GitHub Actions public key.", 502);
+          return { key_id: data.key_id, key: data.key };
+        } catch (e) {
+          if (i < 2 && e instanceof RequestError && e.status === 404) {
+            await new Promise((r) => setTimeout(r, 400 * (i + 1)));
+            continue;
+          }
+          return githubError(e, "Could not fetch GitHub Actions public key.");
+        }
+      }
+      throw new ConvexError("Could not fetch GitHub Actions public key.");
+    },
+    putRepoSecret: (repo: string, secret_name: string, encrypted_value: string, key_id: string) =>
+      client.rest.actions
+        .createOrUpdateRepoSecret({ owner, repo, secret_name, encrypted_value, key_id })
+        .catch((e) => githubError(e, `Could not save secret ${secret_name}.`)),
+    deleteRepoSecret: (repo: string, secret_name: string) =>
+      client.rest.actions
+        .deleteRepoSecret({ owner, repo, secret_name })
+        .catch((e) => (e instanceof RequestError && e.status === 404 ? null : githubError(e, `Could not delete secret ${secret_name}.`))),
   };
 }

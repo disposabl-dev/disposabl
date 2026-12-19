@@ -128,6 +128,11 @@ export const purgeRecords = internalMutation({
       await previewMachine.purge(ctx, p._id, { force: true });
     }
     if (previews.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: 25, deletedFiles };
+    const secrets = await ctx.db.query("appSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).take(50);
+    for (const s of secrets) {
+      await ctx.db.delete("appSecrets", s._id);
+    }
+    if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
     await ctx.db.delete("apps", appId);
     return { done: true, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
   },

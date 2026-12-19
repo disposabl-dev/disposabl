@@ -4,7 +4,8 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { requireConnections } from "../connections/flows";
-import { ensure, hashState } from "../lib/core";
+import { resolveStoreGithubEntries } from "../connections/stores";
+import { appSecretScope, ensure, hashState, sealSecret, secretFingerprint } from "../lib/core";
 import schema from "../schema";
 
 const { name, platforms, features } = schema.doc("apps").fields;
@@ -43,14 +44,39 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   void log("convex_and_pubkey", Date.now() - tParallel, { slug, projectId: convexProject.projectId });
 
   const tSecrets = Date.now();
-  const encrypted: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(internal.lib.secretsNode.prepareRepoSecrets, { publicKey: publicKey.key, deployKey: convexProject.deployKey, previewDeployKey: convexProject.previewDeployKey });
-  await Promise.all(encrypted.map((s) => putRepoSecret(slug, s.name, s.encryptedValue, publicKey.key_id)));
-  void log("github_put_secrets", Date.now() - tSecrets, { slug, count: encrypted.length });
+  const storeEntries = await resolveStoreGithubEntries(ctx, userId).catch(() => []);
+  const prepared: {
+    encrypted: Array<{ name: string; encryptedValue: string }>;
+    appSecrets: Array<{ name: string; value: string }>;
+  } = await ctx.runAction(internal.lib.secretsNode.prepareRepoSecrets, {
+    publicKey: publicKey.key,
+    deployKey: convexProject.deployKey,
+    previewDeployKey: convexProject.previewDeployKey,
+    ...(storeEntries.length ? { extraEntries: storeEntries } : {}),
+  });
+  await Promise.all(prepared.encrypted.map((s) => putRepoSecret(slug, s.name, s.encryptedValue, publicKey.key_id)));
+  const syncedAt = Date.now();
+  void log("github_put_secrets", syncedAt - tSecrets, { slug, count: prepared.encrypted.length });
 
   const appId = await ctx.runMutation(internal.apps.internal.create, {
     target: { ...target, from: attempt }, githubRepoName: slug, githubRepositoryId, convexProjectId: convexProject.projectId, convexSiteUrl: convexProject.convexSiteUrl,
     feedbackKeyHash, platforms: [...new Set(["web" as const, ...platforms])], features: features && [...new Set(features)],
   });
+  const persistEntries: Array<{ name: string; value: string; target: "github" | "convex"; syncedGithubAt?: number; syncedConvexAt?: number }> = [
+    ...prepared.appSecrets.map((s) => ({ ...s, target: "github" as const, syncedGithubAt: syncedAt })),
+    { name: "DISPOSABL_FEEDBACK_KEY", value: feedbackKey, target: "convex" as const, syncedConvexAt: syncedAt },
+  ];
+  const sealedRows = await Promise.all(
+    persistEntries.map(async (s) => ({
+      name: s.name,
+      target: s.target,
+      sealedValue: await sealSecret(userId, appSecretScope(appId, s.name), s.value),
+      fingerprint: await secretFingerprint(s.value),
+      syncedGithubAt: s.syncedGithubAt,
+      syncedConvexAt: s.syncedConvexAt,
+    })),
+  );
+  await ctx.runMutation(internal.apps.secrets.upsertMany, { userId, appId, rows: sealedRows });
   void log("app_create_done", Date.now() - tStart, { appId, slug, owner: github.owner });
   return appId;
 }

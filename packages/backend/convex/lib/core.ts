@@ -18,7 +18,13 @@ export function credentials(provider: Provider) {
 }
 
 const enc = new TextEncoder();
+export const SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{1,127}$/;
+export const appSecretScope = (appId: Id<"apps">, name: string) => `appSecret:${appId}:${name}`;
 export const hashState = async (state: string) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(state)))));
+export const secretFingerprint = async (value: string) =>
+  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(value))), (b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 12);
 export function keyBytes() {
   const key = env.CONNECTIONS_ENCRYPTION_KEY;
   ensure(key && /^[a-zA-Z0-9+/]{43}=?$/.test(key), "Connection encryption is not configured.", 503);
