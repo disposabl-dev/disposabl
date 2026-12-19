@@ -7,16 +7,8 @@ import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
 
 export function AppsListScreen() {
-  const {
-    apps,
-    appsLoading,
-    activeApp,
-    isSplit,
-    selectedAppSlug,
-    selectApp,
-    setNewAppOpen,
-    launchPromptInChat,
-  } = useWorkspace()
+  const { apps, appsLoading, activeApp, isSplit, selectedAppSlug, selectApp, startNewApp } =
+    useWorkspace()
 
   const selectedApp = useMemo(
     () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
@@ -40,9 +32,8 @@ export function AppsListScreen() {
       onOpenUrl={(url) => void openExternalUrl(url)}
       onCreateApp={() => {
         hapticImpact('light')
-        setNewAppOpen(true)
+        startNewApp()
       }}
-      onBuildInChat={() => launchPromptInChat('Build my first app', { autoSend: false })}
       renderSearchInput={({ value, onChange }) => (
         <Input
           aria-label="Search apps"

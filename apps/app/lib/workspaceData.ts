@@ -353,6 +353,7 @@ export type WorkspaceChatData = {
 export type WorkspaceBackendData = {
   isAuthenticated: boolean
   isDemo: boolean
+  userLabel: string | null
   apps: AppItem[]
   appsLoading: boolean
   createApp: (input: {
@@ -363,9 +364,12 @@ export type WorkspaceBackendData = {
   deleteApp: (appId: string) => Promise<void>
   activeAppPreviews: AppPreviewItem[]
   connections: ConnectionsState
+  connectionsLoaded: boolean
   connectProvider: (
     provider: 'github' | 'convex',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
+  openCheckout: (productId: string) => Promise<string | null>
+  refreshBalance: () => Promise<void>
   chatActive: boolean
   credits: number | null
   activePlan: string | null
@@ -462,6 +466,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [localMessages, setLocalMessages] = useState<ChatMessageItem[]>(SAMPLE_MESSAGES)
   const [localActive, setLocalActive] = useState(false)
+  const pendingReplyRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   const activeAppId = useMemo(() => {
     const found = selectedAppSlug ? localApps.find((a) => a.slug === selectedAppSlug) : null
@@ -529,6 +534,8 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
   )
 
   const connectProvider = useCallback(async () => null, [])
+  const openCheckout = useCallback(async () => null, [])
+  const refreshBalance = useCallback(async () => {}, [])
 
   const messages = useMemo(() => localMessages.slice(-visibleLimit), [localMessages, visibleLimit])
   const hasMoreMessages = localMessages.length > visibleLimit
@@ -568,7 +575,9 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       }
       setLocalMessages((prev) => [...prev, userMsg])
       setLocalActive(true)
-      setTimeout(() => {
+      if (pendingReplyRef.current) clearTimeout(pendingReplyRef.current)
+      pendingReplyRef.current = setTimeout(() => {
+        pendingReplyRef.current = null
         setLocalMessages((prev) => [
           ...prev,
           {
@@ -599,6 +608,10 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
   )
 
   const stopChatMessage = useCallback(async () => {
+    if (pendingReplyRef.current) {
+      clearTimeout(pendingReplyRef.current)
+      pendingReplyRef.current = null
+    }
     setLocalActive(false)
   }, [])
 
@@ -622,13 +635,17 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
     () => ({
       isAuthenticated: false,
       isDemo: true,
+      userLabel: null,
       apps: localApps,
       appsLoading: false,
       createApp,
       deleteApp,
       activeAppPreviews,
       connections,
+      connectionsLoaded: true,
       connectProvider,
+      openCheckout,
+      refreshBalance,
       chatActive: localActive,
       credits: 750,
       activePlan: 'credits_500_monthly',
@@ -648,6 +665,8 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       generateUploadUrl,
       localActive,
       localApps,
+      openCheckout,
+      refreshBalance,
       reportContent,
       sendChatMessage,
       stopChatMessage,
@@ -674,11 +693,14 @@ export function useLiveWorkspaceData(
   } | null>(null)
 
   const liveApps = useQuery(api.apps.index.list, {})
+  const liveAccount = useQuery(api.auth.account, {})
   const liveBalance = useQuery(api.payments.cachedBalance, {})
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
   const liveConnections = useQuery(api.connections.index.status, {})
   const startFlow = useAction(api.connections.index.startFlow)
+  const openPaymentCheckout = useAction(api.payments.open)
+  const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
   const liveHistory = useQuery(
     api.agent.index.listHistory,
@@ -882,6 +904,18 @@ export function useLiveWorkspaceData(
     [startFlow],
   )
 
+  const openCheckout = useCallback(
+    async (productId: string) => {
+      const res = await openPaymentCheckout({ productId })
+      return res?.url ?? null
+    },
+    [openPaymentCheckout],
+  )
+
+  const refreshBalance = useCallback(async () => {
+    await fetchPaymentStatus({}).catch(() => {})
+  }, [fetchPaymentStatus])
+
   const loadEarlierMessages = useCallback(() => {
     if (!effectiveHistory?.hasMore || loadingEarlier) return
     setLoadingEarlier(true)
@@ -942,18 +976,23 @@ export function useLiveWorkspaceData(
 
   const chatActive = Boolean(effectiveHistory?.isActive)
   const appsLoading = liveApps === undefined
+  const connectionsLoaded = liveConnections !== undefined
 
   return useMemo(
     () => ({
       isAuthenticated: true,
       isDemo: false,
+      userLabel: liveAccount?.label ?? null,
       apps,
       appsLoading,
       createApp,
       deleteApp,
       activeAppPreviews,
       connections,
+      connectionsLoaded,
       connectProvider,
+      openCheckout,
+      refreshBalance,
       chatActive,
       credits: liveBalance?.credits ?? null,
       activePlan: liveBalance?.plan ?? null,
@@ -971,11 +1010,15 @@ export function useLiveWorkspaceData(
       chatActive,
       connectProvider,
       connections,
+      connectionsLoaded,
       createApp,
       deleteApp,
       generateUploadUrl,
+      liveAccount?.label,
       liveBalance?.credits,
       liveBalance?.plan,
+      openCheckout,
+      refreshBalance,
       reportContent,
       sendChatMessage,
       stopChatMessage,

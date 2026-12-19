@@ -1,5 +1,5 @@
-import { useReducedMotion } from 'one'
-import { Dialog } from 'one/ui'
+import { platform, useReducedMotion, useWindowSize } from 'one'
+import { Dialog, SafeArea, Sheet } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { hapticSelection } from '../../lib/native'
 import { Glyph } from '../design/Icons'
@@ -12,6 +12,8 @@ const SLIDE_MS = 5000
 export function StoryPlayer() {
   const { activeStoryId, openStory, markGuideWatched, launchPromptInChat } = useWorkspace()
   const reducedMotion = useReducedMotion()
+  const { height: winHeight } = useWindowSize()
+  const isMobileNative = platform === 'ios' || platform === 'android'
   const storyIndex = GUIDE_STORIES.findIndex((s) => s.id === activeStoryId)
   const story = storyIndex >= 0 ? GUIDE_STORIES[storyIndex] : null
 
@@ -90,6 +92,162 @@ export function StoryPlayer() {
   const slide = story ? story.slides[Math.min(slideIndex, story.slides.length - 1)] : null
   if (!story || !slide) return null
 
+  const storyContent = (
+    <>
+      <div aria-hidden="true" className="ds-story-art" style={{ color: slide.accent, zIndex: 0 }}>
+        <span style={{ position: 'absolute', opacity: 0.06 }}>
+          <Glyph name={story.icon} size={220} />
+        </span>
+        <span className="ds-story-badge" style={{ boxShadow: `0 18px 48px ${slide.accent}2e` }}>
+          <Glyph name={story.icon} size={50} />
+        </span>
+      </div>
+
+      <div className="ds-story-top" style={{ zIndex: 4 }}>
+        <div style={{ display: 'flex', gap: 5 }}>
+          {story.slides.map((s, i) => (
+            <div key={s.id} className="ds-story-bar">
+              {i === slideIndex && !reducedMotion ? (
+                <div
+                  key={`${story.id}-${s.id}`}
+                  className="ds-story-bar-fill"
+                  style={{
+                    animationName: 'ds-story-progress',
+                    animationDuration: `${SLIDE_MS}ms`,
+                    animationTimingFunction: 'linear',
+                    animationFillMode: 'forwards',
+                    animationPlayState: paused ? 'paused' : 'running',
+                  }}
+                />
+              ) : (
+                <div
+                  className="ds-story-bar-fill"
+                  style={{
+                    width: i < slideIndex || (i === slideIndex && reducedMotion) ? '100%' : '0%',
+                  }}
+                />
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="ds-row-between">
+          <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+            <span className="ds-story-avatar">
+              <Glyph name={story.icon} size={16} />
+            </span>
+            {isMobileNative ? (
+              <Sheet.Title className="ds-story-title ds-truncate">{story.title}</Sheet.Title>
+            ) : (
+              <Dialog.Title className="ds-story-title ds-truncate">{story.title}</Dialog.Title>
+            )}
+          </div>
+          <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="ds-btn ds-story-ctrl"
+              aria-label={paused ? 'Resume story' : 'Pause story'}
+              onClick={() => handleTogglePause()}
+            >
+              <Glyph name={paused ? 'play' : 'pause'} size={16} />
+            </button>
+            {isMobileNative ? (
+              <Sheet.Close className="ds-btn ds-story-ctrl" aria-label="Close guide">
+                <Glyph name="close" size={18} />
+              </Sheet.Close>
+            ) : (
+              <button
+                type="button"
+                className="ds-btn ds-story-ctrl"
+                aria-label="Close guide"
+                onClick={() => handleClose()}
+              >
+                <Glyph name="close" size={18} />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      <div className="ds-story-tap" style={{ zIndex: 2 }}>
+        <button
+          type="button"
+          aria-label="Previous slide"
+          onClick={handlePrev}
+          style={{ flex: 3 }}
+        />
+        <button type="button" aria-label="Next slide" onClick={handleNext} style={{ flex: 7 }} />
+      </div>
+
+      <div className="ds-story-foot" style={{ zIndex: 4, paddingBottom: 24 }}>
+        <span className="ds-story-eyebrow" style={{ color: slide.accent }}>
+          {slide.eyebrow}
+        </span>
+        <h3 className="ds-story-h3">{slide.headline}</h3>
+        <p className="ds-story-cap">{slide.caption}</p>
+        <div className="ds-row" style={{ gap: 10, paddingTop: 6 }}>
+          {slide.tryPrompt ? (
+            <button
+              type="button"
+              className="ds-btn ds-story-cta"
+              onClick={() => {
+                const p = slide.tryPrompt!
+                handleClose()
+                launchPromptInChat(p, { autoSend: false })
+              }}
+            >
+              <Glyph name="chat" size={16} />
+              <span>Try in Chat</span>
+            </button>
+          ) : (
+            <button type="button" className="ds-btn ds-story-next" onClick={handleNext}>
+              <span>{slideIndex + 1 < story.slides.length ? 'Next' : 'Done'}</span>
+              <Glyph name="chevron-right" size={16} />
+            </button>
+          )}
+        </div>
+      </div>
+    </>
+  )
+
+  if (isMobileNative) {
+    return (
+      <Sheet.Root
+        open
+        onOpenChange={(open) => {
+          if (!open) handleClose()
+        }}
+        snapPoints={[0.92]}
+      >
+        <Sheet.Viewport>
+          <Sheet.Backdrop className="ds-sheet-backdrop" />
+          <Sheet.Popup
+            aria-label={`${story.title} guide`}
+            className="ds-sheet-popup"
+            style={{
+              backgroundImage: slide.gradient,
+              minHeight: winHeight > 0 ? Math.round(winHeight * 0.92) : undefined,
+            }}
+          >
+            <SafeArea.View
+              edges={['left', 'right', 'bottom']}
+              style={{
+                position: 'relative',
+                flex: 1,
+                minHeight: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              {storyContent}
+            </SafeArea.View>
+          </Sheet.Popup>
+        </Sheet.Viewport>
+      </Sheet.Root>
+    )
+  }
+
   return (
     <Dialog.Root
       open
@@ -104,110 +262,7 @@ export function StoryPlayer() {
           className="ds-story-popup"
           style={{ backgroundImage: slide.gradient }}
         >
-          <div aria-hidden="true" className="ds-story-art" style={{ color: slide.accent }}>
-            <span style={{ position: 'absolute', opacity: 0.06 }}>
-              <Glyph name={story.icon} size={220} />
-            </span>
-            <span className="ds-story-badge" style={{ boxShadow: `0 18px 48px ${slide.accent}2e` }}>
-              <Glyph name={story.icon} size={50} />
-            </span>
-          </div>
-
-          <div className="ds-story-top">
-            <div style={{ display: 'flex', gap: 5 }}>
-              {story.slides.map((s, i) => (
-                <div key={s.id} className="ds-story-bar">
-                  {i === slideIndex && !reducedMotion ? (
-                    <div
-                      key={`${story.id}-${s.id}`}
-                      className="ds-story-bar-fill"
-                      style={{
-                        animationName: 'ds-story-progress',
-                        animationDuration: `${SLIDE_MS}ms`,
-                        animationTimingFunction: 'linear',
-                        animationFillMode: 'forwards',
-                        animationPlayState: paused ? 'paused' : 'running',
-                      }}
-                    />
-                  ) : (
-                    <div
-                      className="ds-story-bar-fill"
-                      style={{
-                        width:
-                          i < slideIndex || (i === slideIndex && reducedMotion) ? '100%' : '0%',
-                      }}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="ds-row-between">
-              <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
-                <span className="ds-story-avatar">
-                  <Glyph name={story.icon} size={16} />
-                </span>
-                <Dialog.Title className="ds-story-title ds-truncate">{story.title}</Dialog.Title>
-              </div>
-              <div className="ds-row" style={{ gap: 6 }}>
-                <button
-                  type="button"
-                  className="ds-btn ds-story-ctrl"
-                  aria-label={paused ? 'Resume story' : 'Pause story'}
-                  onClick={handleTogglePause}
-                >
-                  <Glyph name={paused ? 'play' : 'pause'} size={16} />
-                </button>
-                <Dialog.Close className="ds-btn ds-story-ctrl" aria-label="Close guide">
-                  <Glyph name="close" size={18} />
-                </Dialog.Close>
-              </div>
-            </div>
-          </div>
-
-          <div className="ds-story-tap">
-            <button
-              type="button"
-              aria-label="Previous slide"
-              onClick={handlePrev}
-              style={{ flex: 3 }}
-            />
-            <button
-              type="button"
-              aria-label="Next slide"
-              onClick={handleNext}
-              style={{ flex: 7 }}
-            />
-          </div>
-
-          <div className="ds-story-foot">
-            <span className="ds-story-eyebrow" style={{ color: slide.accent }}>
-              {slide.eyebrow}
-            </span>
-            <h3 className="ds-story-h3">{slide.headline}</h3>
-            <p className="ds-story-cap">{slide.caption}</p>
-            <div className="ds-row" style={{ gap: 10, paddingTop: 6 }}>
-              {slide.tryPrompt ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-story-cta"
-                  onClick={() => {
-                    const p = slide.tryPrompt!
-                    handleClose()
-                    launchPromptInChat(p, { autoSend: false })
-                  }}
-                >
-                  <Glyph name="chat" size={16} />
-                  <span>Try in Chat</span>
-                </button>
-              ) : (
-                <button type="button" className="ds-btn ds-story-next" onClick={handleNext}>
-                  <span>{slideIndex + 1 < story.slides.length ? 'Next' : 'Done'}</span>
-                  <Glyph name="chevron-right" size={16} />
-                </button>
-              )}
-            </div>
-          </div>
+          {storyContent}
         </Dialog.Popup>
       </Dialog.Viewport>
     </Dialog.Root>

@@ -49,10 +49,15 @@ export const reconcile = internalAction({
 
 export const checkCredits = internalAction({
   args: { userId: v.id("users"), required: v.optional(v.number()) },
-  returns: v.object({ enabled: v.boolean(), allowed: v.boolean(), balance: v.number() }),
+  returns: v.object({
+    enabled: v.boolean(),
+    allowed: v.boolean(),
+    balance: v.number(),
+    plan: v.union(v.string(), v.null()),
+  }),
   handler: async (ctx, { userId, required = 1 }) => {
     const key = autumnConfigured(env);
-    if (!key) return { enabled: false, allowed: true, balance: 0 };
+    if (!key) return { enabled: false, allowed: true, balance: 0, plan: null };
     const status = await billing(key, userId).status(env);
     await ctx.runMutation(internal.payments.writeBalance, {
       userId,
@@ -61,7 +66,12 @@ export const checkCredits = internalAction({
       source: status.source,
       sandbox: status.sandbox,
     });
-    return { enabled: true, allowed: status.credits >= required, balance: status.credits };
+    return {
+      enabled: true,
+      allowed: status.credits >= required,
+      balance: status.credits,
+      plan: status.plan,
+    };
   },
 });
 

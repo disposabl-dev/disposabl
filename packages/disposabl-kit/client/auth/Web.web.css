@@ -17,7 +17,6 @@
 body:has(.auth-overlay[data-open]) { overflow: hidden; }
 .auth-dialog > [role='status'], .mcp-consent > [role='status'] { display: grid; place-items: center; min-height: min(40dvh, 280px); margin: 0; color: var(--auth-muted); text-align: center; font-size: 14px; }
 .auth-dialog > .app-logo { display: block; margin: 0 auto 8px; }
-@media (prefers-color-scheme: dark) { .app-logo { filter: var(--app-logo-dark-filter, invert(1) hue-rotate(180deg)); } }
 .auth-close { position: absolute; display: grid; place-items: center; top: 6px; right: 6px; width: 44px; height: 44px; padding: 0; cursor: pointer; color: var(--auth-muted); background: transparent; border: 0; border-radius: 50%; }
 .auth-close:hover { color: var(--app-foreground); }
 .auth-dialog .auth-credentials { gap: 10px; }

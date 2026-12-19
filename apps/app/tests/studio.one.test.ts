@@ -1,6 +1,6 @@
 import { expect, open, test } from 'one/test'
 
-test('studio home renders hero composer, platform toggles, holiday recipes, and plans modal', async () => {
+test('unified chat renders clean composer, attach, and plans modal', async () => {
   const app = await open({
     path: '/',
     width: 390,
@@ -8,22 +8,8 @@ test('studio home renders hero composer, platform toggles, holiday recipes, and 
     appearance: 'light',
   })
 
-  await expect(app.getByRole('textbox', { name: 'What do you want to build?' })).toExist()
+  await expect(app.getByRole('textbox', { name: 'Chat message' })).toExist()
   await expect(app.getByRole('button', { name: 'Attach files' })).toExist()
-
-  // Open multi-select target platforms dropdown and toggle iOS
-  const platformTrigger = app.getByRole('button', { name: 'Select target platforms' })
-  await expect(platformTrigger).toExist()
-  await platformTrigger.tap()
-  await app.clock.advance(80)
-  await expect(app.getByRole('group', { name: 'Target platforms' })).toExist()
-
-  const iosBtn = app.getByRole('button', { name: 'iOS' })
-  await expect(iosBtn).toExist()
-  await iosBtn.tap()
-  await iosBtn.tap()
-  await platformTrigger.tap()
-  await app.clock.advance(80)
 
   // Open Credits & Plans modal from the top bar credits pill
   const creditsPill = app.getByRole('button', { name: 'Plans and credits' })
@@ -39,7 +25,7 @@ test('studio home renders hero composer, platform toggles, holiday recipes, and 
   await app.clock.advance(80)
 })
 
-test('mobile bottom dock navigates between Studio, Chat, Apps, and Guides', async () => {
+test('mobile bottom dock navigates between Chat, Apps, and Guides and New App opens slide-up sheet', async () => {
   const app = await open({
     path: '/',
     width: 390,
@@ -50,24 +36,48 @@ test('mobile bottom dock navigates between Studio, Chat, Apps, and Guides', asyn
   const nav = app.getByRole('navigation', { name: 'Primary navigation' })
   await expect(nav).toExist()
 
+  const reportCount = await app.getByRole('button', { name: 'Report response' }).count()
+  expect(reportCount > 0).toBe(true)
+
+  // Sends a message, then verifies both Stop and Send/Steer work while processing
+  const chatInput = app.getByRole('textbox', { name: 'Chat message' })
+  await chatInput.fill('Add a dark timer widget')
+  await app.clock.advance(40)
+  await app.getByRole('button', { name: 'Send message' }).tap()
+  await app.clock.advance(80)
+
+  // While processing, Stop button is shown
+  await expect(app.getByRole('button', { name: 'Stop response' })).toExist()
+
+  // Typing a follow-up while processing keeps Stop visible AND shows Send to steer
+  await chatInput.fill('Make it pulse green at zero')
+  await app.clock.advance(40)
+  await expect(app.getByRole('button', { name: 'Stop response' })).toExist()
+  await expect(app.getByRole('button', { name: 'Send message' })).toExist()
+  await app.getByRole('button', { name: 'Send message' }).tap()
+  await app.clock.advance(80)
+
+  // Tapping Stop cancels active processing cleanly
+  await app.getByRole('button', { name: 'Stop response' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByRole('button', { name: 'Send message' })).toExist()
+
   await app.getByRole('button', { name: 'Apps' }).tap()
   await app.clock.advance(80)
   await expect(app.getByRole('textbox', { name: 'Search apps' })).toExist()
 
-  await app.getByRole('button', { name: 'Guides' }).tap()
+  // Tapping Create new app opens slide-up New App sheet with expanded prompt & platform selection
+  await app.getByRole('button', { name: 'Create new app' }).tap()
   await app.clock.advance(80)
-  await expect(app.getByRole('heading', { name: 'Playbook' })).toExist()
-
-  await app.getByRole('button', { name: 'Chat' }).tap()
-  await app.clock.advance(80)
-  await expect(app.getByRole('textbox', { name: 'Chat message' })).toExist()
-  const reportCount = await app.getByRole('button', { name: 'Report response' }).count()
-  expect(reportCount > 0).toBe(true)
+  await expect(app.getByRole('textbox', { name: 'Describe your app' })).toExist()
+  await expect(app.getByRole('group', { name: 'Target platforms' })).toExist()
+  await expect(app.getByRole('button', { name: 'Secret Santa' })).toExist()
+  await expect(app.getByRole('button', { name: 'Start building' })).toExist()
 })
 
 test('desktop sidebar expands, collapses, and opens split preview alongside chat', async () => {
   const desktop = await open({
-    path: '/?tab=chat',
+    path: '/',
     width: 1280,
     height: 820,
     appearance: 'dark',
@@ -75,7 +85,6 @@ test('desktop sidebar expands, collapses, and opens split preview alongside chat
 
   await expect(desktop.getByRole('textbox', { name: 'Chat message' })).toExist()
 
-  // Verify proper sidebar collapse & expand toggle
   const collapseBtn = desktop.getByRole('button', { name: 'Collapse sidebar' })
   await expect(collapseBtn).toExist()
   await collapseBtn.tap()
@@ -92,7 +101,6 @@ test('desktop sidebar expands, collapses, and opens split preview alongside chat
   await splitToggle.tap()
   await desktop.clock.advance(80)
   await expect(desktop.getByRole('button', { name: 'Switch inspected app' })).toExist()
-  // Unified Production + Previews list in right column (no Live/Previews tab split!)
   await expect(desktop.getByText('Production')).toExist()
   await expect(desktop.getByText('OLED Dark Cards')).toExist()
 })
@@ -130,12 +138,10 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await expect(app.getByRole('button', { name: 'iOS' })).toExist()
   await expect(app.getByRole('button', { name: 'Android' })).toExist()
 
-  // Filter by Android (only Pocket Chef + Neon Drift have Android)
   await app.getByRole('button', { name: 'Android' }).tap()
   await app.clock.advance(80)
   await expect(app.getByText('Pocket Chef')).toExist()
 
-  // Open Pocket Chef detail -> pending Android chip opens popover on tap
   await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
   await app.clock.advance(80)
   const pendingChip = app.getByRole('button', { name: 'android production (building)' })

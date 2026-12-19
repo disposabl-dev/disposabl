@@ -296,6 +296,7 @@ function DesktopFeedback({ api }: { api: FeedbackApi }) {
 function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions & { api: AuthApi }) {
   const { isAuthenticated: signedIn, isLoading: loading } = useConvexAuth()
   const methods = useQuery(api.providers)
+  const account = useQuery(api.account, signedIn ? {} : 'skip')
   const site = methods?.site
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
@@ -319,6 +320,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           home={Home}
           feedback={feedback}
           signedIn={signedIn}
+          userLabel={account?.label}
           paused={open}
           site={site}
           onLogin={() => setOpen(true)}
@@ -329,6 +331,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
       ) : (
         <Home
           signedIn={signedIn}
+          userLabel={account?.label}
           onOpenLogin={() => setOpen(true)}
           onOpenSettings={() => setOpen(true)}
           actions={

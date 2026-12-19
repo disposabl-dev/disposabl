@@ -19,17 +19,6 @@
   text-decoration: none;
   font-weight: 650;
 }
-.legal-home .app-logo {
-  border-radius: 22%;
-}
-@media (prefers-color-scheme: dark) {
-  .legal-home .app-logo {
-    filter: invert(1) hue-rotate(180deg);
-  }
-}
-html.t_dark .legal-home .app-logo {
-  filter: invert(1) hue-rotate(180deg);
-}
 .legal-page h1 {
   margin: 40px 0 12px;
   font-size: clamp(2rem, 6vw, 2.75rem);

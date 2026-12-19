@@ -1,15 +1,17 @@
 import { platform } from 'one'
 import { Glass } from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
+import { useAppScheme } from '../../lib/useScheme'
 
 /**
- * Exact dual-polarity Disposabl Mark from disposabl-exact's
- * disposabl-light.svg & disposabl-dark.svg (portable inline SVG).
+ * Dual-polarity, background-less Disposabl vector mark.
+ * Renders pure inverse ink (white on OLED dark, near-black on light) with a true
+ * transparent even-odd window cutout so no background box ever appears.
  */
 export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boolean }) {
-  const ink = dark === undefined ? 'light-dark(#101A32, #F8F5EF)' : dark ? '#F8F5EF' : '#101A32'
-  const windowBg =
-    dark === undefined ? 'light-dark(#F8F5EF, #101A32)' : dark ? '#101A32' : '#F8F5EF'
+  const { value: scheme } = useAppScheme()
+  const isDark = dark ?? scheme === 'dark'
+  const ink = isDark ? '#FFFFFF' : '#111113'
 
   return (
     <svg
@@ -22,9 +24,9 @@ export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boole
     >
       <path
         fill={ink}
-        d="M616 142h166v740H616v-76c-52 53-119 80-201 80-151 0-274-123-274-274s123-274 274-274c74 0 141 28 201 80V142Zm-183 362c-61 0-110 49-110 109s49 109 110 109 110-49 110-109-49-109-110-109Z"
+        fillRule="evenodd"
+        d="M616 142h166v740H616v-76c-52 53-119 80-201 80-151 0-274-123-274-274s123-274 274-274c74 0 141 28 201 80V142ZM321 413h259a36 36 0 0 1 36 36v243a36 36 0 0 1-36 36H321a36 36 0 0 1-36-36V449a36 36 0 0 1 36-36Z"
       />
-      <rect x={285} y={413} width={331} height={315} rx={36} fill={windowBg} />
       <path d="M285 489h331" stroke={ink} strokeWidth={24} />
       <circle cx={336} cy={451} r={12} fill={ink} />
       <circle cx={375} cy={451} r={12} fill={ink} opacity={0.42} />
@@ -34,6 +36,8 @@ export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boole
 }
 
 function SpinBrand({ size, mark, label }: { size: number; mark: number; label?: string }) {
+  const { value: scheme } = useAppScheme()
+  const trackColor = scheme === 'dark' ? 'rgba(255,255,255,0.2)' : 'rgba(17,17,19,0.14)'
   const thin = size >= 30
   return (
     <span
@@ -59,13 +63,7 @@ function SpinBrand({ size, mark, label }: { size: number; mark: number; label?: 
         aria-hidden="true"
         style={{ position: 'absolute', inset: 0 }}
       >
-        <circle
-          cx={34}
-          cy={34}
-          r={30}
-          stroke="light-dark(rgba(16,26,50,0.14), rgba(248,245,239,0.2))"
-          strokeWidth={thin ? 2.5 : 6}
-        />
+        <circle cx={34} cy={34} r={30} stroke={trackColor} strokeWidth={thin ? 2.5 : 6} />
         <path
           d="M34 4 A30 30 0 0 1 64 34"
           stroke="#FF6B57"

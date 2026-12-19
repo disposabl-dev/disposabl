@@ -1,4 +1,4 @@
-export type TabId = 'home' | 'chat' | 'apps' | 'guides'
+export type TabId = 'chat' | 'apps' | 'guides'
 
 export type PlatformKey =
   | 'web'

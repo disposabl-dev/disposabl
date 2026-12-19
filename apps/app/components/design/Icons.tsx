@@ -18,6 +18,7 @@ export type GlyphName =
   | 'close'
   | 'search'
   | 'settings'
+  | 'user'
   | 'share'
   | 'external'
   | 'split'
@@ -150,6 +151,10 @@ const GLYPHS: Record<GlyphName, readonly Shape[]> = {
     { t: 'p', d: 'M4 7h10M18 7h2M4 17h4M12 17h8' },
     { t: 'c', cx: 16, cy: 7, r: 2.2 },
     { t: 'c', cx: 10, cy: 17, r: 2.2 },
+  ],
+  user: [
+    { t: 'c', cx: 12, cy: 8, r: 4 },
+    { t: 'p', d: 'M4 20a8 6.5 0 0 1 16 0' },
   ],
   share: [
     { t: 'p', d: 'M12 3v12M7.5 7.5 12 3l4.5 4.5' },

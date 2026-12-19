@@ -5,7 +5,7 @@ export function isEmbeddedFrame(): boolean {
 }
 
 export function readInitialRoute(): { tab: TabId; appSlug: string | null } {
-  return { tab: 'home', appSlug: null }
+  return { tab: 'chat', appSlug: null }
 }
 
 export function syncRouteUrl(_tab: TabId, _appSlug: string | null) {

@@ -26,10 +26,17 @@ export function Payments({ defaultExpanded = true, site }: { defaultExpanded?: b
 
 // The sheet may unmount its content when closed. Keep the store connection and
 // transaction listener alive for the whole signed-in session.
-type StoreSessionContext = {
+export type StoreSessionContext = {
   panel: ReactNode
   status?: Status
   refresh: () => Promise<Status | undefined>
+  buy: (product: Product) => Promise<void>
+  ensureOffers: () => void
+  offers?: Record<string, Offer>
+  busy: boolean
+  enabled: boolean
+  testing: boolean
+  notice: string
 }
 
 const Panel = createContext<StoreSessionContext | null>(null)
@@ -47,7 +54,19 @@ export function StoreSession({
   site?: string
   children: ReactNode
 }) {
-  const { panel, status, refresh } = usePaymentPanelController({
+  const {
+    panel,
+    testStoreDialog,
+    status,
+    refresh,
+    buy,
+    ensureOffers,
+    offers,
+    busy,
+    enabled,
+    testing,
+    notice,
+  } = usePaymentPanelController({
     store,
     es,
     visible,
@@ -55,11 +74,15 @@ export function StoreSession({
     defaultExpanded: true,
   })
   const Host = store.Host
-  const value = useMemo(() => ({ panel, status, refresh }), [panel, status, refresh])
+  const value = useMemo(
+    () => ({ panel, status, refresh, buy, ensureOffers, offers, busy, enabled, testing, notice }),
+    [panel, status, refresh, buy, ensureOffers, offers, busy, enabled, testing, notice],
+  )
   return (
     <Panel.Provider value={value}>
       {Host ? <Host /> : null}
       {children}
+      {testStoreDialog}
     </Panel.Provider>
   )
 }
@@ -70,6 +93,10 @@ export function StorePanel() {
 
 export function useStorePaymentStatus() {
   return useContext(Panel)?.status
+}
+
+export function useStoreSession() {
+  return useContext(Panel)
 }
 
 function usePaymentPanel(props: Props) {
@@ -97,8 +124,10 @@ function usePaymentPanelController({
   const [notice, setNotice] = useState('')
   const [failed, setFailed] = useState(false)
   const [expanded, setExpanded] = useState(defaultExpanded)
+  const [offersRequested, setOffersRequested] = useState(false)
   const enabled = !!store && !!status?.[store.id]
   const testing = !!store && !enabled && !!status?.testStores?.includes(store.id)
+  const ensureOffers = useCallback(() => setOffersRequested(true), [])
 
   const refresh = useCallback(async () => {
     try {
@@ -152,10 +181,6 @@ function usePaymentPanelController({
     return subscribeActive(() => void refresh())
   }, [refresh])
 
-  useEffect(() => {
-    if (!visible) setOrder(undefined)
-  }, [visible])
-
   // Listen while signed in, even with Settings closed, for delayed approvals
   // and unfinished purchases from an earlier launch.
   useEffect(() => {
@@ -163,7 +188,7 @@ function usePaymentPanelController({
   }, [enabled, store, events])
 
   useEffect(() => {
-    if (!visible || !expanded || !enabled || !store) return
+    if ((!visible && !offersRequested) || !expanded || !enabled || !store) return
     let closed = false
     void store.load().then(
       (items) => {
@@ -176,31 +201,36 @@ function usePaymentPanelController({
     return () => {
       closed = true
     }
-  }, [visible, expanded, store, enabled])
+  }, [visible, offersRequested, expanded, store, enabled])
 
-  async function buy(product: Product) {
-    if (busy || order) return
-    setBusy(true)
-    setNotice('')
-    try {
-      if (store && testing) {
-        const id = await beginTest({ store: store.id, productId: product.id })
-        setOrder({ product, id })
-        setBusy(false)
-      } else if (store) {
-        const offer = offers?.[product.id]
-        if (!offer) return events.cancel()
-        const account = await prepare({ productId: product.id, store: store.id })
-        await store.buy(product, offer, account, events)
-      } else {
-        const { url } = await open({ productId: product.id })
-        await openCheckout(url)
-        setBusy(false)
+  const buy = useCallback(
+    async (product: Product) => {
+      if (busy || order) return
+      setBusy(true)
+      setNotice('')
+      try {
+        if (store && testing) {
+          const id = await beginTest({ store: store.id, productId: product.id })
+          setOrder({ product, id })
+          setBusy(false)
+        } else if (store) {
+          const loaded = offers ?? (await store.load().catch(() => ({}) as Record<string, Offer>))
+          if (!offers) setOffers(loaded)
+          const offer = loaded[product.id]
+          if (!offer) return events.cancel()
+          const account = await prepare({ productId: product.id, store: store.id })
+          await store.buy(product, offer, account, events)
+        } else {
+          const { url } = await open({ productId: product.id })
+          await openCheckout(url)
+          setBusy(false)
+        }
+      } catch {
+        events.fail()
       }
-    } catch {
-      events.fail()
-    }
-  }
+    },
+    [busy, order, store, testing, beginTest, offers, events, prepare, open],
+  )
 
   async function manage() {
     if (busy || order || !status?.plan) return
@@ -343,7 +373,8 @@ function usePaymentPanelController({
           <div className="payment-grid">
             {plans.map((plan) => {
               const isCurrent = status?.plan === plan.id
-              const isPro = plan.id === 'disposabl_factory'
+              const isFeatured =
+                plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
               const otherStoreActive =
                 !!activePlan &&
                 !!status?.source &&
@@ -362,7 +393,7 @@ function usePaymentPanelController({
               return (
                 <div
                   key={plan.id}
-                  className={`payment-tier-card${isCurrent ? ' is-current' : ''}${isPro ? ' is-featured' : ''}`}
+                  className={`payment-tier-card${isCurrent ? ' is-current' : ''}${isFeatured ? ' is-featured' : ''}`}
                 >
                   <div className="payment-tier-head">
                     <div className="payment-tier-name-row">
@@ -371,8 +402,10 @@ function usePaymentPanelController({
                         <span className="payment-tag payment-tag-active">
                           {es ? 'Activo' : 'Current'}
                         </span>
-                      ) : isPro ? (
-                        <span className="payment-tag payment-tag-popular">13×</span>
+                      ) : isFeatured ? (
+                        <span className="payment-tag payment-tag-popular">
+                          {es ? 'Popular' : 'Popular'}
+                        </span>
                       ) : null}
                     </div>
                     <div className="payment-price">{priceLabel(plan)}</div>
@@ -381,7 +414,9 @@ function usePaymentPanelController({
                     {plan.credits.toLocaleString()} {es ? 'cr/mes' : 'cr/mo'}
                   </div>
                   <Button
-                    className={isPro && !isCurrent ? 'payment-buy payment-buy-coral' : 'payment-buy'}
+                    className={
+                      isFeatured && !isCurrent ? 'payment-buy payment-buy-coral' : 'payment-buy'
+                    }
                     disabled={disabled}
                     onClick={() => void buy(plan)}
                   >
@@ -456,7 +491,7 @@ function usePaymentPanelController({
         </div>
       ) : null}
 
-      {order ? (
+      {!store && order ? (
         <TestStore
           order={order}
           es={es}
@@ -472,5 +507,32 @@ function usePaymentPanelController({
     </div>
   )
 
-  return { panel, status, refresh }
+  const testStoreDialog =
+    store && order ? (
+      <TestStore
+        order={order}
+        es={es}
+        busy={busy}
+        error={notice}
+        close={(declined) => {
+          setOrder(undefined)
+          if (declined) setNotice(es ? 'Pago rechazado (prueba).' : 'Test payment declined.')
+        }}
+        confirm={() => void confirmTestOrder()}
+      />
+    ) : null
+
+  return {
+    panel,
+    testStoreDialog,
+    status,
+    refresh,
+    buy,
+    ensureOffers,
+    offers,
+    busy,
+    enabled,
+    testing,
+    notice,
+  }
 }

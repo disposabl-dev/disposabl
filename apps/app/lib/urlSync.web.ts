@@ -1,6 +1,6 @@
 import type { TabId } from './types'
 
-const VALID_TABS = new Set<TabId>(['home', 'chat', 'apps', 'guides'])
+const VALID_TABS = new Set<TabId>(['chat', 'apps', 'guides'])
 const DRAFT_KEY = 'disposabl.pending_prompt.v1'
 
 export function isEmbeddedFrame(): boolean {
@@ -13,15 +13,15 @@ export function isEmbeddedFrame(): boolean {
 }
 
 export function readInitialRoute(): { tab: TabId; appSlug: string | null } {
-  if (typeof window === 'undefined') return { tab: 'home', appSlug: null }
+  if (typeof window === 'undefined') return { tab: 'chat', appSlug: null }
   try {
     const params = new URLSearchParams(window.location.search)
     const rawTab = params.get('tab') as TabId | null
-    const tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'home'
+    const tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'chat'
     const appSlug = params.get('app') || null
     return { tab, appSlug }
   } catch {
-    return { tab: 'home', appSlug: null }
+    return { tab: 'chat', appSlug: null }
   }
 }
 
@@ -30,7 +30,7 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null) {
   try {
     const url = new URL(window.location.href)
     if (url.pathname !== '/') return
-    if (tab === 'home' && !appSlug) {
+    if (tab === 'chat' && !appSlug) {
       url.searchParams.delete('tab')
       url.searchParams.delete('app')
     } else {

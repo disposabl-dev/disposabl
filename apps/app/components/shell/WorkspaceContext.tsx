@@ -42,6 +42,7 @@ export type WorkspaceContextValue = {
   appsLoading: boolean
   isDemo: boolean
   isAuthenticated: boolean
+  userLabel: string | null
   credits: number | null
   activePlan: string | null
   createApp: (input: {
@@ -51,9 +52,12 @@ export type WorkspaceContextValue = {
   }) => Promise<string>
   deleteApp: (appId: string) => Promise<void>
   connections: ConnectionsState
+  connectionsLoaded: boolean
   connectProvider: (
     provider: 'github' | 'convex',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
+  openCheckout: (productId: string) => Promise<string | null>
+  refreshBalance: () => Promise<void>
   chatActive: boolean
   sendChatMessage: (
     text: string,
@@ -75,8 +79,9 @@ export type WorkspaceContextValue = {
   openStory: (id: string | null) => void
   previewSheetOpen: boolean
   setPreviewSheetOpen: (open: boolean) => void
-  newAppOpen: boolean
-  setNewAppOpen: (open: boolean) => void
+  newAppSheetOpen: boolean
+  setNewAppSheetOpen: (open: boolean) => void
+  startNewApp: () => void
   plansModalOpen: boolean
   setPlansModalOpen: (open: boolean) => void
   openPlans: () => void
@@ -97,6 +102,7 @@ const ChatDraftContext = createContext<{
 type ProviderShellProps = {
   children: ReactNode
   actions?: ReactNode
+  userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
   onOpenPlans?: () => void
@@ -115,6 +121,7 @@ function WorkspaceProviderInner({
   setPreviewSheetOpen,
   children,
   actions,
+  userLabel: userLabelProp,
   onOpenSettings,
   onOpenLogin,
   onOpenPlans,
@@ -134,7 +141,17 @@ function WorkspaceProviderInner({
   const [chatDraft, setChatDraftState] = useState<string>('')
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
-  const [newAppOpen, setNewAppOpen] = useState(false)
+  const storyClosedAtRef = useRef(0)
+  const openStory = useCallback((id: string | null) => {
+    if (id === null) {
+      storyClosedAtRef.current = Date.now()
+      setActiveStoryId(null)
+      return
+    }
+    if (Date.now() - storyClosedAtRef.current < 320) return
+    setActiveStoryId(id)
+  }, [])
+  const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
@@ -146,19 +163,26 @@ function WorkspaceProviderInner({
     }
   })
 
+  const didInitRef = useRef(false)
+
   useEffect(() => {
+    if (didInitRef.current) return
+    didInitRef.current = true
     const initial = readInitialRoute()
-    if (initial.tab !== 'home') {
+    if (initial.tab !== 'chat') {
       setActiveTabState(initial.tab)
       onNavigateTab?.(initial.tab)
     }
     if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
     const saved = loadDraftPrompt()
     if (saved) setChatDraftState(saved)
+  }, [onNavigateTab, setActiveTabState, setSelectedAppSlug])
+
+  useEffect(() => {
     return () => {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current)
     }
-  }, [onNavigateTab, setActiveTabState, setSelectedAppSlug])
+  }, [])
 
   const showToast = useCallback((text: string, tone: ToastNotice['tone'] = 'neutral') => {
     const id = Date.now()
@@ -218,12 +242,16 @@ function WorkspaceProviderInner({
     activeAppPreviews,
     isDemo,
     isAuthenticated,
+    userLabel: backendUserLabel,
     credits,
     activePlan,
     createApp,
     deleteApp,
     connections,
+    connectionsLoaded,
     connectProvider,
+    openCheckout,
+    refreshBalance,
     chatActive,
     sendChatMessage,
     stopChatMessage,
@@ -231,6 +259,13 @@ function WorkspaceProviderInner({
     generateUploadUrl,
     chat,
   } = backend
+
+  const userLabel = userLabelProp ?? backendUserLabel ?? null
+
+  const startNewApp = useCallback(() => {
+    hapticSelection()
+    setNewAppSheetOpen(true)
+  }, [])
 
   const launchPromptInChat = useCallback(
     (prompt: string, options?: { autoSend?: boolean }) => {
@@ -292,12 +327,16 @@ function WorkspaceProviderInner({
       appsLoading,
       isDemo,
       isAuthenticated,
+      userLabel,
       credits,
       activePlan,
       createApp,
       deleteApp,
       connections,
+      connectionsLoaded,
       connectProvider,
+      openCheckout,
+      refreshBalance,
       chatActive,
       sendChatMessage,
       stopChatMessage,
@@ -308,11 +347,12 @@ function WorkspaceProviderInner({
       watchedGuides,
       markGuideWatched,
       activeStoryId,
-      openStory: setActiveStoryId,
+      openStory,
       previewSheetOpen,
       setPreviewSheetOpen,
-      newAppOpen,
-      setNewAppOpen,
+      newAppSheetOpen,
+      setNewAppSheetOpen,
+      startNewApp,
       plansModalOpen,
       setPlansModalOpen,
       openPlans,
@@ -333,6 +373,7 @@ function WorkspaceProviderInner({
       chatActive,
       connectProvider,
       connections,
+      connectionsLoaded,
       createApp,
       credits,
       deleteApp,
@@ -343,10 +384,13 @@ function WorkspaceProviderInner({
       isSplit,
       launchPromptInChat,
       markGuideWatched,
-      newAppOpen,
+      newAppSheetOpen,
       onOpenLogin,
       onOpenSettings,
+      openCheckout,
+      refreshBalance,
       openPlans,
+      openStory,
       plansModalOpen,
       previewSheetOpen,
       reportContent,
@@ -357,8 +401,10 @@ function WorkspaceProviderInner({
       setChatDraft,
       setPreviewSheetOpen,
       showToast,
+      startNewApp,
       stopChatMessage,
       toast,
+      userLabel,
       watchedGuides,
     ],
   )
@@ -373,7 +419,7 @@ function WorkspaceProviderInner({
 }
 
 function LiveWorkspaceHost(props: ProviderShellProps) {
-  const [activeTab, setActiveTabState] = useState<TabId>('home')
+  const [activeTab, setActiveTabState] = useState<TabId>('chat')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
   const backend = useLiveWorkspaceData(selectedAppSlug, {
@@ -396,7 +442,7 @@ function LiveWorkspaceHost(props: ProviderShellProps) {
 }
 
 function OfflineWorkspaceHost(props: ProviderShellProps) {
-  const [activeTab, setActiveTabState] = useState<TabId>('home')
+  const [activeTab, setActiveTabState] = useState<TabId>('chat')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
   const backend = useOfflineWorkspaceData(selectedAppSlug)

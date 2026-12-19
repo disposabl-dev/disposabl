@@ -18,15 +18,13 @@ import { DuoRootProvider } from '../duo/DuoRootProvider'
 import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDuoLayout'
 import { GUIDE_STORIES } from '../guides/catalog'
 import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
+import { NewAppSheet } from '../apps/NewAppSheet'
 import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
 
 const LazyStoryPlayer = lazy(() =>
   import('../guides/StoryPlayer').then((m) => ({ default: m.StoryPlayer })),
-)
-const LazyNewAppModal = lazy(() =>
-  import('../apps/InstallModals').then((m) => ({ default: m.NewAppModal })),
 )
 
 const DuoStateContext = createContext<DuoLayoutState | null>(null)
@@ -38,18 +36,15 @@ export function useDuoState(): DuoLayoutState {
 }
 
 function tabFromPath(pathname: string): TabId {
-  if (pathname === '/chat' || pathname.startsWith('/chat/')) return 'chat'
   if (pathname === '/apps' || pathname.startsWith('/apps/')) return 'apps'
   if (pathname === '/guides' || pathname.startsWith('/guides/')) return 'guides'
-  return 'home'
+  return 'chat'
 }
 
 function pathForTab(tab: TabId): string {
   switch (tab) {
-    case 'home':
-      return '/'
     case 'chat':
-      return '/chat'
+      return '/'
     case 'apps':
       return '/apps'
     case 'guides':
@@ -59,16 +54,6 @@ function pathForTab(tab: TabId): string {
 
 type IconProps = { color?: unknown; size?: number; focused: boolean }
 
-function HomeTabIcon({ color, size = 22, focused }: IconProps) {
-  return (
-    <Glyph
-      name="home"
-      size={size}
-      color={typeof color === 'string' ? color : 'currentColor'}
-      filled={focused}
-    />
-  )
-}
 function ChatTabIcon({ color, size = 22, focused }: IconProps) {
   return (
     <Glyph
@@ -103,7 +88,7 @@ function GuidesTabIcon({ color, size = 22, focused }: IconProps) {
 function SharedOverlays() {
   const {
     activeStoryId,
-    newAppOpen,
+    newAppSheetOpen,
     plansModalOpen,
     previewSheetOpen,
     setPreviewSheetOpen,
@@ -116,28 +101,14 @@ function SharedOverlays() {
           <LazyStoryPlayer />
         </Suspense>
       ) : null}
-      {newAppOpen ? (
-        <Suspense fallback={null}>
-          <LazyNewAppModal />
-        </Suspense>
-      ) : null}
+      {newAppSheetOpen ? <NewAppSheet /> : null}
       {plansModalOpen ? <PlansModal /> : null}
 
       {previewSheetOpen ? (
         <Sheet.Root open onOpenChange={setPreviewSheetOpen} snapPoints={[0.92]}>
           <Sheet.Viewport>
-            <Sheet.Backdrop className="ds-dialog-backdrop" />
-            <Sheet.Popup
-              aria-label="Live app preview"
-              style={{
-                flex: 1,
-                width: '100%',
-                backgroundColor: 'var(--ds-bg)',
-                display: 'flex',
-                flexDirection: 'column',
-                overflow: 'hidden',
-              }}
-            >
+            <Sheet.Backdrop className="ds-sheet-backdrop" />
+            <Sheet.Popup aria-label="Live app preview" className="ds-sheet-popup">
               <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
                 <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
               </SafeArea.View>
@@ -187,13 +158,6 @@ function NativeTabsBody() {
         <Tabs.Screen
           name="index"
           options={{
-            title: 'Home',
-            tabBarIcon: isIos ? { type: 'sfSymbol', name: 'house' } : HomeTabIcon,
-          }}
-        />
-        <Tabs.Screen
-          name="chat"
-          options={{
             title: 'Chat',
             tabBarIcon: isIos
               ? { type: 'sfSymbol', name: 'bubble.left.and.bubble.right' }
@@ -217,6 +181,7 @@ function NativeTabsBody() {
           name="guides"
           options={{
             title: 'Guides',
+            inactive: 'unmount',
             tabBarIcon: isIos ? { type: 'sfSymbol', name: 'play.circle' } : GuidesTabIcon,
           }}
         />
@@ -227,10 +192,9 @@ function NativeTabsBody() {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, setNewAppOpen } = useWorkspace()
-  useCommand('app.new', () => setNewAppOpen(true))
+  const { setActiveTab, startNewApp } = useWorkspace()
+  useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
-  useCommand('nav.home', () => setActiveTab('home'))
   useCommand('nav.chat', () => setActiveTab('chat'))
   useCommand('nav.apps', () => setActiveTab('apps'))
   useCommand('nav.guides', () => setActiveTab('guides'))
@@ -261,13 +225,11 @@ function DesktopSidebarBody() {
     ? 'Disposabl'
     : showDetailBack && selectedApp
       ? selectedApp.name
-      : activeTab === 'home'
+      : activeTab === 'chat'
         ? 'Disposabl'
-        : activeTab === 'chat'
-          ? 'Chat'
-          : activeTab === 'apps'
-            ? 'Apps'
-            : 'Guides'
+        : activeTab === 'apps'
+          ? 'Apps'
+          : 'Guides'
 
   if (useSidebar) {
     const fixedStage = duo.isSplit || activeTab === 'chat'
@@ -372,12 +334,14 @@ function DesktopSidebarBody() {
 function RoutedWorkspaceHost({
   mode,
   actions,
+  userLabel,
   onOpenSettings,
   onOpenLogin,
   onOpenPlans,
 }: {
   mode: 'native-tabs' | 'sidebar'
   actions?: ReactNode
+  userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
   onOpenPlans?: () => void
@@ -401,6 +365,7 @@ function RoutedWorkspaceHost({
     <DuoStateContext.Provider value={duo}>
       <WorkspaceProvider
         actions={actions}
+        userLabel={userLabel}
         onOpenSettings={onOpenSettings}
         onOpenLogin={onOpenLogin}
         onOpenPlans={onOpenPlans}
@@ -420,6 +385,7 @@ export function NativeTabsLayoutShell(props: {
   onOpenLogin?: () => void
   onOpenPlans?: () => void
   signedIn?: boolean
+  userLabel?: string
   scheme?: string
 }) {
   return (
@@ -427,6 +393,7 @@ export function NativeTabsLayoutShell(props: {
       <RoutedWorkspaceHost
         mode={platform === 'macos' ? 'sidebar' : 'native-tabs'}
         actions={props.actions}
+        userLabel={props.userLabel}
         onOpenSettings={props.onOpenSettings}
         onOpenLogin={props.onOpenLogin}
         onOpenPlans={props.onOpenPlans}
@@ -441,6 +408,7 @@ export function DesktopSidebarLayoutShell(props: {
   onOpenLogin?: () => void
   onOpenPlans?: () => void
   signedIn?: boolean
+  userLabel?: string
   scheme?: string
 }) {
   return (
@@ -448,6 +416,7 @@ export function DesktopSidebarLayoutShell(props: {
       <RoutedWorkspaceHost
         mode="sidebar"
         actions={props.actions}
+        userLabel={props.userLabel}
         onOpenSettings={props.onOpenSettings}
         onOpenLogin={props.onOpenLogin}
         onOpenPlans={props.onOpenPlans}
@@ -497,13 +466,11 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     ? 'Disposabl'
     : showDetailBack && selectedApp
       ? selectedApp.name
-      : tab === 'home'
-        ? 'Disposabl'
-        : tab === 'chat'
-          ? 'Chat'
-          : tab === 'apps'
-            ? 'Apps'
-            : 'Guides'
+      : tab === 'chat'
+        ? 'Chat'
+        : tab === 'apps'
+          ? 'Apps'
+          : 'Guides'
 
   const primaryPane = (
     <div

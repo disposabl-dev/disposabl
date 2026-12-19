@@ -15,7 +15,7 @@ export function WorkspaceRightPanel({
   onClose?: () => void
   compact?: boolean
 }) {
-  const { apps, activeApp, selectApp, isDemo, chatActive, setNewAppOpen } = useWorkspace()
+  const { apps, activeApp, selectApp, isDemo, chatActive, startNewApp } = useWorkspace()
   const insets =
     typeof useSafeAreaInsets === 'function'
       ? useSafeAreaInsets()
@@ -56,11 +56,7 @@ export function WorkspaceRightPanel({
         }}
       >
         <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
-        <button
-          type="button"
-          className="ds-btn ds-primary-pill"
-          onClick={() => setNewAppOpen(true)}
-        >
+        <button type="button" className="ds-btn ds-primary-pill" onClick={startNewApp}>
           <Glyph name="plus" size={14} />
           <span>New App</span>
         </button>

@@ -2,7 +2,7 @@
 
 import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev/agent";
 import { boatError } from "@boatdev/convex";
-import { creditsFromUsage } from "@disposabl/kit/payments";
+import { creditsFromUsage, isSubscription, plans, topups } from "@disposabl/kit/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
@@ -207,8 +207,32 @@ export const runTurn = internalAction({
 
       const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
       if (creditCheck?.enabled && !creditCheck.allowed) {
-        const outOfCreditsMsg =
-          "You're out of credits. Add a **$5 Credit Pack** (500 credits) or subscribe to **Starter** ($5/mo · 750 credits) or **Pro** ($49/mo · 10,000 credits) to keep building.";
+        const sortedPlans = [...plans].sort((a, b) => a.dollars - b.dollars);
+        const currentPlan = sortedPlans.find((p) => p.id === creditCheck.plan) ?? null;
+        const eligiblePlans = currentPlan
+          ? sortedPlans.filter((p) => p.dollars > currentPlan.dollars)
+          : sortedPlans;
+        const eligibleProducts = [...eligiblePlans, ...topups];
+        const checkouts = await Promise.all(
+          eligibleProducts.map(async (item) => {
+            const res = await ctx.runAction(internal.payments.checkout, { userId, productId: item.id }).catch(() => null);
+            return { item, url: res?.url ?? null };
+          }),
+        );
+        const links = checkouts
+          .map(({ item, url }) => {
+            const sub = isSubscription(item);
+            const price = `$${item.dollars}${sub ? "/mo" : " once"}`;
+            const detail = `${item.name} — ${price} (${item.credits.toLocaleString()} credits)`;
+            return url ? `- [${detail}](${url}) <!-- product:${item.id} -->` : `- **${item.name}** — ${price} (${item.credits.toLocaleString()} credits)`;
+          })
+          .join("\n");
+        const heading = currentPlan
+          ? eligiblePlans.length > 0
+            ? "You're out of credits. Upgrade your plan or add a credit pack to keep building:"
+            : "You're out of credits. Add a credit pack to keep building:"
+          : "Add credits or choose a plan to start building:";
+        const outOfCreditsMsg = ["[[disposabl:billing]]", heading, links].join("\n\n");
         await saveMessage(ctx, agentComp, {
           threadId,
           userId,
@@ -216,8 +240,30 @@ export const runTurn = internalAction({
           message: { role: "assistant", content: outOfCreditsMsg },
           metadata: { status: "success" },
         });
-        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.balance });
+        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.balance, plan: creditCheck.plan });
         return { kind: "done" };
+      }
+
+      if (stepIndex === 0) {
+        const savedConnections = await ctx.runQuery(internal.connections.internal.get, { userId }).catch(() => null);
+        if (!savedConnections?.github || !savedConnections?.convex) {
+          const connectionsMsg = [
+            "[[disposabl:connections]]",
+            "One quick step before we build — connect **GitHub** and **Convex** so your code and data stay 100% in your control.",
+          ].join("\n\n");
+          await saveMessage(ctx, agentComp, {
+            threadId,
+            userId,
+            order: activeOrder,
+            message: { role: "assistant", content: connectionsMsg },
+            metadata: { status: "success" },
+          });
+          log("agent", "connections_gate_blocked", Date.now() - tTurn, {
+            hasGithub: Boolean(savedConnections?.github),
+            hasConvex: Boolean(savedConnections?.convex),
+          });
+          return { kind: "done" };
+        }
       }
 
       const [sandboxRes, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([

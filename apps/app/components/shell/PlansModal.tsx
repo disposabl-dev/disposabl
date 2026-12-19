@@ -45,14 +45,15 @@ export function PlansModal() {
             <div className="ds-col" style={{ gap: 10 }}>
               <div className="ds-plans-grid">
                 {plans.map((plan) => {
-                  const isPro = plan.id === 'disposabl_factory'
+                  const isFeatured =
+                    plans.length > 1 && plan.dollars === Math.max(...plans.map((p) => p.dollars))
                   return (
-                    <div key={plan.id} className={`ds-plan-card${isPro ? ' is-pro' : ''}`}>
+                    <div key={plan.id} className={`ds-plan-card${isFeatured ? ' is-pro' : ''}`}>
                       <div className="ds-row-between">
                         <strong style={{ fontSize: 15, letterSpacing: '-0.015em' }}>
                           {plan.name}
                         </strong>
-                        {isPro ? <span className="ds-plan-tag">13× cr</span> : null}
+                        {isFeatured ? <span className="ds-plan-tag">Popular</span> : null}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>
                         <span className="ds-plan-price">${plan.dollars}</span>

@@ -1,13 +1,23 @@
 import { useAuthActions } from '@convex-dev/auth/react'
 import { useMutation, useQuery } from 'convex/react'
-import { One, SchemeProvider, Slot, useUserScheme, getUserScheme, setUserScheme } from 'one'
+import {
+  One,
+  platform,
+  SchemeProvider,
+  Slot,
+  useUserScheme,
+  useWindowSize,
+  getUserScheme,
+  setUserScheme,
+} from 'one'
 import { Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { api as backendApi } from '../../../backend/convex/_generated/api'
 import { paymentsEnabled } from '../../features'
 import type { AuthApi } from '../auth/client'
 import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
-import { StorePanel, StoreSession } from '../payments/Payments'
+import { StorePanel, StoreSession, useStorePaymentStatus } from '../payments/Payments'
+import { plans, topups } from '../../payments'
 import { store } from '../payments/Store'
 import { Welcome } from './Welcome'
 
@@ -17,6 +27,7 @@ export type MobileHomeProps = {
   onOpenLogin?: () => void
   onOpenPlans?: () => void
   signedIn?: boolean
+  userLabel?: string
   scheme?: 'light' | 'dark'
 }
 
@@ -26,6 +37,7 @@ type Props = {
   feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
+  userLabel?: string
   paused?: boolean
   onLogin?: () => void
   customChrome?: boolean
@@ -281,12 +293,33 @@ function DeleteAccount({ es, close }: { es: boolean; close: () => void }) {
 const colors = { Coral: '#ff6b57', Blue: '#358aff', Violet: '#aa73ff' }
 const languages = ['System', 'English', 'Español']
 
+function BillingRow({ es, onOpen }: { es: boolean; onOpen: () => void }) {
+  const status = useStorePaymentStatus()
+  const activePlan = plans.find((p) => p.id === status?.plan) ?? null
+  const summary = status
+    ? `${activePlan ? `${activePlan.name} · ` : ''}${status.credits.toLocaleString()} cr`
+    : es
+      ? 'Ver planes'
+      : 'Manage'
+  return (
+    <Button className="settings-row" onClick={onOpen}>
+      <Icon name="star" />
+      <span className="settings-label">{es ? 'Planes y créditos' : 'Plans & Credits'}</span>
+      <span style={{ fontSize: 14, color: 'var(--app-foreground)', opacity: 0.6 }}>{summary}</span>
+      <span aria-hidden="true" style={{ opacity: 0.5 }}>
+        ›
+      </span>
+    </Button>
+  )
+}
+
 function MobileScreen({
   home: Home,
   api,
   feedback: feedbackApi,
   site,
   signedIn,
+  userLabel,
   paused,
   onLogin,
   customChrome,
@@ -299,6 +332,7 @@ function MobileScreen({
   const [feedback, setFeedback] = usePreference('haptics', 'on')
   const [settings, setSettings] = useState(false)
   const [plansOpen, setPlansOpen] = useState(false)
+  const { height: winHeight } = useWindowSize()
   const [reporting, setReporting] = useState(false)
   const es = language === 'Español' || (language === 'System' && locale.startsWith('es'))
   const haptics = feedback === 'on'
@@ -306,6 +340,10 @@ function MobileScreen({
     scheme === 'light' && color === 'Coral'
       ? '#be2e21'
       : (colors[color as keyof typeof colors] ?? colors.Coral)
+  const iosSheetStyle =
+    platform === 'ios' && winHeight > 0
+      ? { '--accent': accent, minHeight: Math.round(winHeight * 0.92) }
+      : { '--accent': accent }
   const { version, build } = One.AppInfo
   const versionText = version
     ? 'v' + version + (build ? ' (' + build + ')' : '')
@@ -343,7 +381,7 @@ function MobileScreen({
     <Sheet.Root open onOpenChange={setPlansOpen} snapPoints={[0.92]}>
       <Sheet.Viewport>
         <Sheet.Backdrop />
-        <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={{ '--accent': accent }}>
+        <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={iosSheetStyle}>
           <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
             <header className="settings-header">
               <Sheet.Close className="mobile-circle" aria-label={es ? 'Cerrar' : 'Close'}>
@@ -359,47 +397,50 @@ function MobileScreen({
                 ) : (
                   <div className="payments">
                     <div className="payment-grid">
-                      <div className="payment-tier-card">
-                        <div className="payment-tier-head">
-                          <div className="payment-tier-name-row">
-                            <strong>Starter</strong>
+                      {plans.map((plan, index) => {
+                        const isTopTier = index === plans.length - 1 && plans.length > 1
+                        return (
+                          <div
+                            key={plan.id}
+                            className={`payment-tier-card${isTopTier ? ' is-featured' : ''}`}
+                          >
+                            <div className="payment-tier-head">
+                              <div className="payment-tier-name-row">
+                                <strong>{plan.name}</strong>
+                              </div>
+                              <div className="payment-price">{`$${plan.dollars}/mo`}</div>
+                            </div>
+                            <div className="payment-caption">{plan.tagline}</div>
                           </div>
-                          <div className="payment-price">$5/mo</div>
-                        </div>
-                        <div className="payment-caption">
-                          {'750 credits / month · Web, iOS, Android & Mac'}
-                        </div>
-                      </div>
-                      <div className="payment-tier-card is-featured">
-                        <div className="payment-tier-head">
+                        )
+                      })}
+                    </div>
+                    {topups.map((topup) => (
+                      <div key={topup.id} className="payment-topup-card">
+                        <div className="payment-label">
                           <div className="payment-tier-name-row">
-                            <strong>Pro</strong>
-                            <span className="payment-tag payment-tag-popular">13× cr</span>
+                            <strong>{`${topup.credits.toLocaleString()} ${topup.name}`}</strong>
+                            <span className="payment-tag">Once</span>
                           </div>
-                          <div className="payment-price">$49/mo</div>
+                          <span className="payment-caption">{topup.tagline}</span>
                         </div>
-                        <div className="payment-caption">
-                          {'10,000 credits / month · Priority builds & all platforms'}
-                        </div>
+                        <div className="payment-price">{`$${topup.dollars}`}</div>
                       </div>
-                    </div>
-                    <div className="payment-topup-card">
-                      <div className="payment-label">
-                        <div className="payment-tier-name-row">
-                          <strong>500 Credit Pack</strong>
-                          <span className="payment-tag">Once</span>
-                        </div>
-                        <span className="payment-caption">
-                          500 non-expiring credits · No subscription required
-                        </span>
-                      </div>
-                      <div className="payment-price">$5</div>
-                    </div>
+                    ))}
                     {onLogin ? (
                       <Button className="payment-buy payment-buy-coral" onClick={login}>
                         {es ? 'Inicia sesión para suscribirte' : 'Sign in to subscribe or top up'}
                       </Button>
-                    ) : null}
+                    ) : (
+                      <div
+                        className="payment-caption"
+                        style={{ textAlign: 'center', paddingTop: 4 }}
+                      >
+                        {es
+                          ? 'Inicia sesión con tu cuenta para suscribirte o recargar créditos.'
+                          : 'Sign in with your Disposabl account to subscribe or top up credits.'}
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -421,7 +462,7 @@ function MobileScreen({
     >
       <Sheet.Viewport>
         <Sheet.Backdrop />
-        <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={{ '--accent': accent }}>
+        <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={iosSheetStyle}>
           <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
             <header className="settings-header">
               <Sheet.Close className="mobile-circle" aria-label={es ? 'Cerrar' : 'Close'}>
@@ -466,8 +507,14 @@ function MobileScreen({
                         <Profile api={api} signedIn={signedIn} es={es} open={login} />
                       )}
                       {paymentsEnabled && signedIn ? (
-                        <div className="settings-group" style={{ padding: 12 }}>
-                          <StorePanel />
+                        <div className="settings-group">
+                          <BillingRow
+                            es={es}
+                            onOpen={() => {
+                              setSettings(false)
+                              setPlansOpen(true)
+                            }}
+                          />
                         </div>
                       ) : null}
                       <div className="settings-group">
@@ -550,6 +597,7 @@ function MobileScreen({
         onOpenLogin={onLogin}
         onOpenPlans={paymentsEnabled ? openPlans : undefined}
         signedIn={signedIn}
+        userLabel={userLabel}
         scheme={scheme}
       />
       {settingsSheet}
@@ -576,6 +624,7 @@ function MobileScreen({
         onOpenLogin={onLogin}
         onOpenPlans={paymentsEnabled ? openPlans : undefined}
         signedIn={signedIn}
+        userLabel={userLabel}
         scheme={scheme}
       />
       {settingsSheet}

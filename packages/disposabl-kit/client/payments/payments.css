@@ -208,30 +208,34 @@
 .payment-buy,
 .payment-topup-btn,
 .payment-buy-coral {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   justify-content: center;
-  min-height: 38px;
-  padding: 0 15px;
-  border-radius: 10px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 12px;
   border: 0;
-  font-size: 13px;
-  font-weight: 620;
+  font-size: 14.5px;
+  font-weight: 640;
   background-color: light-dark(#141416, #f4f4f6);
-  color: light-dark(#ffffff, #111113);
+  color: light-dark(#ffffff, #000000);
+}
+
+.payment-buy {
+  width: 100%;
 }
 
 .payment-ghost {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 34px;
-  padding: 0 12px;
-  border-radius: 9px;
+  min-height: 36px;
+  padding: 0 13px;
+  border-radius: 10px;
   border: 1px solid light-dark(rgba(17, 17, 19, 0.14), rgba(255, 255, 255, 0.14));
   background-color: transparent;
   color: light-dark(#111113, #f4f4f6);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 580;
 }
 

@@ -5,7 +5,13 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { GUIDE_STORIES } from './catalog'
 
 export function GuidesScreen() {
-  const { apps, connections, watchedGuides, openStory } = useWorkspace()
+  const { activeTab, apps, connections, watchedGuides, openStory } = useWorkspace()
+
+  const handleOpenStory = (id: string) => {
+    if (activeTab !== 'guides') return
+    hapticSelection()
+    openStory(id)
+  }
 
   return (
     <main
@@ -54,10 +60,7 @@ export function GuidesScreen() {
                 type="button"
                 className="ds-btn"
                 aria-label={`Open ${story.title} story`}
-                onClick={() => {
-                  hapticSelection()
-                  openStory(story.id)
-                }}
+                onClick={() => handleOpenStory(story.id)}
                 style={{
                   flexDirection: 'column',
                   gap: 7,

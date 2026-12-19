@@ -1,5 +1,5 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { Input, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
+import { Input, SafeArea, Scroll, Sheet, Switch, TextArea } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
@@ -411,15 +411,56 @@ function PublishModalInner({
   return (
     <Sheet.Root open={open} onOpenChange={onOpenChange} snapPoints={[0.92]}>
       <Sheet.Viewport>
-        <Sheet.Backdrop className="ds-dialog-backdrop" />
+        <Sheet.Backdrop className="ds-sheet-backdrop" />
         <Sheet.Popup
           className="ds-sheet-popup ds-pub-sheet"
           aria-label={`Publish ${app.name} to app stores`}
         >
           <SafeArea.View
             edges={['left', 'right', 'bottom']}
-            style={{ flex: 1, minHeight: 0, minWidth: 0, maxWidth: '100%' }}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              minWidth: 0,
+              maxWidth: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
           >
+            <header className="ds-sheet-header">
+              <Sheet.Close className="ds-btn ds-sheet-close" aria-label="Close">
+                <Glyph name="close" size={18} />
+              </Sheet.Close>
+              <div className="ds-col" style={{ alignItems: 'center', minWidth: 0, gap: 1 }}>
+                <Sheet.Title className="ds-sheet-title" style={{ margin: 0 }}>
+                  Publish
+                </Sheet.Title>
+                <span
+                  className="ds-truncate"
+                  style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)', maxWidth: 200 }}
+                >
+                  {app.name}
+                </span>
+              </div>
+              {activeConfig ? (
+                <button
+                  type="button"
+                  className="ds-btn ds-sheet-close"
+                  aria-label="Store setup settings"
+                  aria-pressed={showSetup}
+                  onClick={() => {
+                    hapticSelection()
+                    setShowSetup((v) => !v)
+                  }}
+                >
+                  <Glyph name="settings" size={16} />
+                </button>
+              ) : (
+                <span style={{ width: 38 }} aria-hidden="true" />
+              )}
+            </header>
+
             <div
               className="ds-col"
               style={{
@@ -429,39 +470,9 @@ function PublishModalInner({
                 maxWidth: '100%',
                 boxSizing: 'border-box',
                 gap: 12,
-                padding: '16px 18px 18px',
+                padding: '6px 16px 0',
               }}
             >
-              <div className="ds-row-between" style={{ flexShrink: 0 }}>
-                <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-                  <Sheet.Title className="ds-modal-title">Publish</Sheet.Title>
-                  <span
-                    className="ds-truncate"
-                    style={{ fontSize: 13, color: 'var(--ds-ink-muted)' }}
-                  >
-                    {app.name}
-                  </span>
-                </div>
-                <div className="ds-row" style={{ gap: 6 }}>
-                  {activeConfig ? (
-                    <button
-                      type="button"
-                      className="ds-btn ds-icon-circle-sm"
-                      aria-label="Store setup settings"
-                      aria-pressed={showSetup}
-                      onClick={() => {
-                        hapticSelection()
-                        setShowSetup((v) => !v)
-                      }}
-                    >
-                      <Glyph name="settings" size={15} />
-                    </button>
-                  ) : null}
-                  <Sheet.Close className="ds-btn ds-icon-circle-sm" aria-label="Close">
-                    <Glyph name="close" size={16} />
-                  </Sheet.Close>
-                </div>
-              </div>
 
               {supportsApple && supportsPlay ? (
                 <div role="tablist" aria-label="Choose app store" className="ds-pub-seg">
@@ -493,7 +504,13 @@ function PublishModalInner({
 
               <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
                 <Scroll style={{ flex: 1 }} keyboardDismissMode="interactive">
-                  <div className="ds-col" style={{ gap: 14, paddingBottom: 8 }}>
+                  <div
+                    className="ds-col"
+                    style={{
+                      gap: 14,
+                      paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                    }}
+                  >
                     {error ? (
                       <div
                         role="alert"
@@ -573,12 +590,11 @@ function PublishModalInner({
                                 onValueChange={setAppleKeyId}
                                 className="ds-pub-input"
                               />
-                              <textarea
+                              <TextArea
                                 aria-label="App Store Connect .p8 Private Key"
                                 placeholder="Paste AuthKey_XXXX.p8 PEM contents"
-                                rows={4}
                                 value={applePrivateKey}
-                                onChange={(e) => setApplePrivateKey(e.target.value)}
+                                onValueChange={setApplePrivateKey}
                                 className="ds-pub-textarea ds-mono"
                               />
                               <div className="ds-row-between">
@@ -604,12 +620,11 @@ function PublishModalInner({
                             </div>
                           ) : (
                             <div className="ds-col" style={{ gap: 8 }}>
-                              <textarea
+                              <TextArea
                                 aria-label="Google Play Service Account JSON"
                                 placeholder="Paste Google Play Service Account JSON"
-                                rows={4}
                                 value={playJson}
-                                onChange={(e) => setPlayJson(e.target.value)}
+                                onValueChange={setPlayJson}
                                 className="ds-pub-textarea ds-mono"
                               />
                               <div className="ds-row-between">
@@ -910,12 +925,11 @@ function PublishModalInner({
 
                           {showCommentBox && latestRelease ? (
                             <div className="ds-col" style={{ gap: 8 }}>
-                              <textarea
+                              <TextArea
                                 aria-label="Store reviewer feedback"
                                 placeholder="Paste Resolution Center or Play Console policy note…"
-                                rows={3}
                                 value={commentDraft}
-                                onChange={(e) => setCommentDraft(e.target.value)}
+                                onValueChange={setCommentDraft}
                                 className="ds-pub-textarea"
                               />
                               <div
@@ -1037,13 +1051,11 @@ function PublishModalInner({
                                 {whatsNew.length}/{maxNotes}
                               </span>
                             </div>
-                            <textarea
+                            <TextArea
                               aria-label="What's New release notes"
                               placeholder="Bug fixes and improvements…"
-                              rows={2}
-                              maxLength={maxNotes}
                               value={whatsNew}
-                              onChange={(e) => setWhatsNew(e.target.value)}
+                              onValueChange={(next) => setWhatsNew(next.slice(0, maxNotes))}
                               className="ds-pub-textarea"
                             />
                           </div>
@@ -1068,12 +1080,11 @@ function PublishModalInner({
                                 <span>Reviewer notes (optional)</span>
                               </button>
                               {showReviewNotes ? (
-                                <textarea
+                                <TextArea
                                   aria-label="App Review notes"
                                   placeholder="Demo credentials or notes for Apple reviewers"
-                                  rows={2}
                                   value={reviewNotes}
-                                  onChange={(e) => setReviewNotes(e.target.value)}
+                                  onValueChange={setReviewNotes}
                                   className="ds-pub-textarea"
                                 />
                               ) : null}
@@ -1148,9 +1159,9 @@ function PublishModalInner({
                                 lineHeight: 1.4,
                               }}
                             >
-                              In Play Console → Users and permissions → Email recipients → Add email
-                              recipient (no Google account needed). Enable Publishing updates &amp;
-                              Policy to auto-log live, rejection, and policy emails.
+                              {
+                                'In Play Console → Users and permissions → Email recipients → Add email recipient (no Google account needed). Enable Publishing updates & Policy to auto-log live, rejection, and policy emails.'
+                              }
                             </span>
                             <div className="ds-row-between" style={{ gap: 8 }}>
                               <span

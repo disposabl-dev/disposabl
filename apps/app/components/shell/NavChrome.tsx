@@ -10,11 +10,23 @@ import { useWorkspace } from './WorkspaceContext'
 
 const SIDEBAR_PREF_KEY = 'disposabl.sidebar.expanded'
 const NAV_TABS: ReadonlyArray<{ id: TabId; label: string; icon: GlyphName }> = [
-  { id: 'home', label: 'Home', icon: 'home' },
   { id: 'chat', label: 'Chat', icon: 'chat' },
   { id: 'apps', label: 'Apps', icon: 'apps' },
   { id: 'guides', label: 'Guides', icon: 'guides' },
 ]
+
+function getUserInitials(label?: string | null): string {
+  const clean = (label ?? '').trim()
+  if (!clean) return ''
+  const base = clean.includes('@') ? clean.split('@')[0]! : clean
+  const parts = base
+    .replace(/[^a-zA-Z0-9]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+  if (parts.length >= 2) return `${parts[0]![0]}${parts[1]![0]}`.toUpperCase()
+  return base.slice(0, 2).toUpperCase()
+}
 
 function readSavedSidebarState(): boolean | null {
   try {
@@ -41,12 +53,15 @@ export function DesktopRail({
     apps,
     selectedAppSlug,
     selectApp,
-    setNewAppOpen,
+    startNewApp,
     chatActive,
     credits,
     openPlans,
+    isAuthenticated,
+    userLabel,
     onOpenSettings,
   } = useWorkspace()
+  const initials = getUserInitials(userLabel)
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const wideDesktop = useWidthAtLeast(1040)
   const [userPref, setUserPref] = useState<boolean | null>(readSavedSidebarState)
@@ -100,8 +115,8 @@ export function DesktopRail({
         <button
           type="button"
           className="ds-btn"
-          aria-label="Disposabl Home"
-          onClick={() => setActiveTab('home')}
+          aria-label="Disposabl Chat"
+          onClick={() => setActiveTab('chat')}
           style={{
             minHeight: 34,
             minWidth: expanded ? undefined : 40,
@@ -142,7 +157,7 @@ export function DesktopRail({
         aria-label="Create new app"
         onClick={() => {
           hapticImpact('light')
-          setNewAppOpen(true)
+          startNewApp()
         }}
         style={{ width: expanded ? '100%' : 36 }}
       >
@@ -318,11 +333,21 @@ export function DesktopRail({
           <button
             type="button"
             className="ds-btn ds-rail-tab"
-            aria-label="Settings"
+            aria-label={isAuthenticated ? 'Account and settings' : 'Settings'}
             onClick={onOpenSettings}
           >
-            <Glyph name="settings" size={18} />
-            {expanded ? <span>Settings</span> : null}
+            {isAuthenticated ? (
+              <span className="ds-user-avatar is-sm" aria-hidden="true">
+                {initials || <Glyph name="user" size={13} />}
+              </span>
+            ) : (
+              <Glyph name="settings" size={18} />
+            )}
+            {expanded ? (
+              <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
+                {isAuthenticated ? (userLabel ?? 'Account') : 'Settings'}
+              </span>
+            ) : null}
           </button>
         ) : null}
       </div>
@@ -447,8 +472,11 @@ export function TopChromeBar({
     openPlans,
     setPreviewSheetOpen,
     actions,
+    isAuthenticated,
+    userLabel,
     onOpenSettings,
   } = useWorkspace()
+  const initials = getUserInitials(userLabel)
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const isRegularWidth = useWidthAtLeast(768)
   const insets =
@@ -498,10 +526,7 @@ export function TopChromeBar({
             </h1>
           </>
         ) : (
-          <>
-            {showRailControls ? <DisposablMark size={24} /> : null}
-            <h1 className={isIpadTopTabs ? 'ds-sr-only' : 'ds-topbar-title'}>{title}</h1>
-          </>
+          <h1 className={isIpadTopTabs ? 'ds-sr-only' : 'ds-topbar-title'}>{title}</h1>
         )}
       </div>
 
@@ -584,16 +609,30 @@ export function TopChromeBar({
         {showRailControls && onOpenSettings ? (
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm ds-icon-34"
-            aria-label="Settings"
+            className={
+              isAuthenticated ? 'ds-btn ds-user-avatar' : 'ds-btn ds-icon-circle-sm ds-icon-34'
+            }
+            aria-label={isAuthenticated ? 'Account and settings' : 'Settings'}
             onClick={onOpenSettings}
-            style={{
-              backgroundColor: 'var(--ds-surface)',
-              border: '1px solid var(--ds-border)',
-              borderRadius: 999,
-            }}
+            style={
+              isAuthenticated
+                ? undefined
+                : {
+                    backgroundColor: 'var(--ds-surface)',
+                    border: '1px solid var(--ds-border)',
+                    borderRadius: 999,
+                  }
+            }
           >
-            <Glyph name="settings" size={16} />
+            {isAuthenticated ? (
+              initials ? (
+                <span>{initials}</span>
+              ) : (
+                <Glyph name="user" size={15} />
+              )
+            ) : (
+              <Glyph name="settings" size={16} />
+            )}
           </button>
         ) : null}
       </div>
