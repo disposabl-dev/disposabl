@@ -29,7 +29,7 @@ In `/Users/vivekbezawada/Work/create-disposabl-app` (on a fresh branch `chore/up
    ./node_modules/.bin/one version
    bun run check
    bun run lint
-   bun run --cwd apps/app format --no-write --check
+   bun run --cwd apps/app format --check
    (cd apps/app && one check --target ios && one check --target android && one check --target macos)
    ```
 5. Commit with `chore: upgrade One framework to <version>` (prefix `chore:` satisfies the changelog check without adding a customer `CHANGELOG.md` entry), push, open a PR, wait for checks, and merge to `main`.
@@ -69,7 +69,7 @@ In `/Users/vivekbezawada/Work/disposabl` (use a clean git worktree from `origin/
    ./node_modules/.bin/one version
    bun run check
    bun run lint
-   bun run --cwd apps/app format --no-write --check
+   bun run --cwd apps/app format --check
    (cd apps/app && one check --target ios && one check --target android && one check --target macos)
    ```
 6. Commit with `chore: upgrade One framework to <version>`, push branch `chore/upgrade-one-<version>`, open a PR referencing the `create-disposabl-app` PR, wait for checks, and merge to `main`.

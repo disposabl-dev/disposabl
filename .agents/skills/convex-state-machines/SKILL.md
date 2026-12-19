@@ -42,6 +42,6 @@ Keep simple non-lifecycle tables (user profiles, settings, logs, telemetry, stat
 
 6. **Diagrams, Verification & Live Migrations:**
    - Run `bun run --cwd packages/backend diagrams` to regenerate `packages/backend/docs/diagrams.md`.
-   - `bun run check` runs `generate:platforms`, `diagrams:check`, `tsc -p convex`, and `vitest` (`convex-test` + `@convex-dev/state-machines/test`).
-   - `bun run lint` runs `generate:platforms`, `diagrams:check`, `tsc -p convex`, and ESLint (including `@convex-dev/state-machines/eslint`).
+   - `bun run check` runs `generate:platforms`, `diagrams:check`, `bun check --no-script -p convex`, and `bun test` (`convex-test` + `@convex-dev/state-machines/test`).
+   - `bun run lint` runs `generate:platforms`, `diagrams:check`, `bun check --no-script -p convex`, and `bun lint` (including `@convex-dev/state-machines/eslint`).
    - For existing production tables, use widen -> backfill -> narrow (and call `machines.wakeTimerLoop` after writing deadlines).

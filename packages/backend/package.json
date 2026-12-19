@@ -6,12 +6,12 @@
   "scripts": {
     "dev": "bun ../disposabl-kit/scripts/platforms.ts --dev",
     "logs": "convex logs",
-    "typecheck": "tsc -p convex",
+    "typecheck": "bun check --no-script -p convex",
     "diagrams": "bun ../disposabl-kit/scripts/diagrams.ts",
     "diagrams:check": "bun ../disposabl-kit/scripts/diagrams.ts --check",
-    "test": "vitest run",
+    "test": "CONVEX_SITE_URL=https://example.convex.site bun test",
     "check": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun run test",
-    "lint": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && eslint --config ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
+    "lint": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun lint --no-script -c ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
     "generate:platforms": "bun ../disposabl-kit/scripts/platforms.ts",
     "deploy": "bun run generate:platforms && bun run diagrams:check && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && bun run build\""
   },
@@ -37,18 +37,15 @@
     "zod": "^4"
   },
   "devDependencies": {
-    "@edge-runtime/vm": "^5.0.0",
     "@emulators/core": "0.15.0",
     "@emulators/github": "0.15.0",
     "@types/libsodium-wrappers": "^0.7.14",
     "@types/node": "^26.6.11",
     "@types/node-forge": "^1.3.14",
     "@typescript-eslint/parser": "^8.74.0",
-    "@typescript/native": "npm:typescript@^7.0.2",
     "convex-test": "^0.0.76",
     "e2e": "0.26.1",
     "eslint": "^10.16.0",
-    "typescript": "npm:@typescript/typescript6@^6.0.2",
-    "vitest": "^4.1.10"
+    "typescript": "npm:@typescript/typescript6@^6.0.2"
   }
 }

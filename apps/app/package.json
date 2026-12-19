@@ -4,13 +4,10 @@
   "scripts": {
     "check": "one check",
     "lint": "one check --no-types",
-    "format": "prettier --write '**/*.{ts,tsx,css}'",
+    "format": "bun fmt",
     "dev": "bun --watch ../../scripts/dev.ts",
     "build": "bun ../../packages/disposabl-kit/scripts/changelog.ts && one export && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
     "build:mcp-apps": "bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts"
-  },
-  "devDependencies": {
-    "prettier": "3.10.2"
   },
   "prettier": {
     "printWidth": 100,

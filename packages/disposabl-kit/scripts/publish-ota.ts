@@ -89,7 +89,7 @@ for (let i = 0; i < files.length; i += 100) {
           body: body.stream(),
         });
         if (!response.ok) throw new Error(`Upload failed for ${path}: ${response.status}`);
-        const { storageId } = await response.json();
+        const { storageId } = (await response.json()) as { storageId: string };
         uploaded[index] = { path: "/" + path, storageId, contentType, deploymentId };
       }
     }),

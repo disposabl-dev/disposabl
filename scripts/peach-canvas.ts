@@ -1692,26 +1692,29 @@ const server = Bun.serve<WsData>({
       ws.send(JSON.stringify({ type: 'snapshot', items: [...slotStates.values()].map((st) => serializeSlot(st, true)) }))
     },
     close(ws) {
-      if (ws.data?.kind === 'tunnel') {
-        stopTunnel(ws.data.port, ws)
+      const data = ws.data
+      if (data?.kind === 'tunnel') {
+        stopTunnel(data.port, ws)
         return
       }
       clients.delete(ws)
     },
     async message(ws, raw) {
       try {
+        const data = ws.data
         const msg = JSON.parse(String(raw)) as Record<string, unknown>
-        if (ws.data?.kind === 'tunnel') {
+        if (data?.kind === 'tunnel') {
           if (msg.type === 'ping') {
             ws.send(JSON.stringify({ type: 'pong' }))
             return
           }
           if (msg.type === 'res' && typeof msg.id === 'string') {
-            const entry = tunnels.get(ws.data.port)
+            const entry = tunnels.get(data.port)
             const pending = entry?.pending.get(msg.id)
             if (pending) {
               entry!.pending.delete(msg.id)
-              clearTimeout(pending.timer)
+              const { timer, resolve: resolvePending } = pending
+              clearTimeout(timer)
               const resHeaders = new Headers()
               const rawHeaders = (msg.headers ?? {}) as Record<string, string>
               for (const [k, v] of Object.entries(rawHeaders)) {
@@ -1720,7 +1723,7 @@ const server = Bun.serve<WsData>({
                 }
               }
               const bodyBuf = typeof msg.bodyBase64 === 'string' && msg.bodyBase64 ? Buffer.from(msg.bodyBase64, 'base64') : null
-              pending.resolve(new Response(bodyBuf, { status: Number(msg.status ?? 200), headers: resHeaders }))
+              resolvePending(new Response(bodyBuf, { status: Number(msg.status ?? 200), headers: resHeaders }))
             }
           }
           return

@@ -1,10 +1,19 @@
-import { resolveSync, type BunPlugin } from "bun";
+import { resolveSync } from "bun";
 
 // One follows Convex's source maps on native. Resolve its .js specifiers
 // against the original TypeScript files just as Bun does on the web.
-const convexImports: BunPlugin = {
+const convexImports = {
   name: "convex-imports",
-  setup(build) {
+  setup(build: {
+    onResolve: (
+      filter: { filter: RegExp },
+      callback: (args: {
+        importer: string;
+        path: string;
+        resolveDir: string;
+      }) => { path: string } | undefined,
+    ) => unknown;
+  }) {
     build.onResolve({ filter: /\.js$/ }, ({ importer, path, resolveDir }) => {
       if (importer.includes("/convex/src/"))
         return { path: resolveSync(path, resolveDir) };

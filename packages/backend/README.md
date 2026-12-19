@@ -24,7 +24,7 @@ bunx convex run auth:isAuthenticated '{}'
 
 ## Offline tests
 
-From the repository root, use Bun 1.4.5, Node 24.8+ or 26, Bash and `jq`.
+From the repository root, use Bun 1.5.0, Node 24.8+ or 26, Bash and `jq`.
 Install the locked dependencies once. The test command then works without
 internet access. The OTA test uses an ephemeral IPv4 loopback port.
 

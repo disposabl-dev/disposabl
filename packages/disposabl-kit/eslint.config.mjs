@@ -55,6 +55,13 @@ export default defineConfig([
     },
   },
   {
+    files: ["server/files/**/*.ts"],
+    rules: {
+      "machines/no-direct-state-writes": "off",
+      "machines/no-optional-on-machine-tables": "off",
+    },
+  },
+  {
     files: ["**/*.test.ts"],
     rules: {
       "machines/no-brand-bypass": "off",

@@ -82,6 +82,6 @@ Always verify before committing:
 bun run --cwd apps/app format
 bun run check
 bun run lint
-bun run --cwd apps/app format --no-write --check
+bun run --cwd apps/app format --check
 bun run build
 ```
