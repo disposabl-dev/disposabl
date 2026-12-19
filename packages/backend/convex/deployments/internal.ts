@@ -149,9 +149,15 @@ export async function latestDeployments(
   ctx: QueryCtx,
   appId: Id<"apps">,
   previewId?: Id<"previews">,
+  platforms?: ReadonlyArray<Doc<"deployments">["platform"]>,
 ): Promise<PresentedDeployment[]> {
+  const targets = previewId
+    ? (["web"] as const)
+    : platforms
+      ? PLATFORMS.filter((p) => p === "web" || platforms.includes(p))
+      : PLATFORMS;
   const rows = await Promise.all(
-    PLATFORMS.map(async (platform) => {
+    targets.map(async (platform) => {
       const latest = await latestTarget(ctx, appId, previewId, platform);
       if (!latest) return null;
       const presented = presentDeployment(latest);

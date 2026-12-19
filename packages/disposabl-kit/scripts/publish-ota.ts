@@ -15,6 +15,7 @@ if (siteUrl.replace(/\/$/, "") !== process.env.CONVEX_SITE_URL?.replace(/\/$/, "
 
 const dist = process.argv[2];
 const files = [...new Bun.Glob("**/*").scanSync({ cwd: dist, dot: true })];
+const fileSet = new Set(files);
 const project = await Bun.file(new URL("../../../disposabl.json", import.meta.url)).json();
 const key = await crypto.subtle.importKey(
   "raw", Buffer.from(process.env.ONE_UPDATES_PUBLIC_KEY!, "base64"), "Ed25519", false, ["verify"],
@@ -39,13 +40,13 @@ for (const file of files) {
   }
   for (const asset of [manifest.launchAsset, ...(manifest.assets ?? [])]) {
     const path = `${scope}/${asset.url}`;
-    if (!files.includes(path) || hash(await Bun.file(join(dist, path)).bytes()) !== asset.hash) {
+    if (!fileSet.has(path) || hash(await Bun.file(join(dist, path)).bytes()) !== asset.hash) {
       throw new Error(`Missing or corrupt OTA asset: ${path}`);
     }
   }
   replace.add(scope);
 }
-if (!replace.size || !files.includes("index.html")) throw new Error("Incomplete OTA release");
+if (!replace.size || !fileSet.has("index.html")) throw new Error("Incomplete OTA release");
 for (const scope of project.updates?.retire ?? []) {
   if (!/^(ios|android)\/[a-zA-Z0-9][a-zA-Z0-9._-]*$/.test(scope) || replace.has(scope)) {
     throw new Error(`Invalid or active OTA retirement: ${scope}`);
@@ -69,21 +70,31 @@ if (assets.length + files.length > 1800) {
   throw new Error("OTA exceeds 1800 files. Retire unused runtimes in disposabl.json.");
 }
 
+const UPLOAD_CONCURRENCY = 16;
 for (let i = 0; i < files.length; i += 100) {
   const batch = files.slice(i, i + 100);
   const urls = await run("generateUploadUrls", { count: batch.length });
-  for (const [index, path] of batch.entries()) {
-    const body = Bun.file(join(dist, path));
-    const contentType = path.includes("/assets/") ? "application/octet-stream" : body.type;
-    const response = await fetch(urls[index], {
-      method: "POST",
-      headers: { "Content-Type": contentType, "Content-Length": String(body.size) },
-      body: body.stream(),
-    });
-    if (!response.ok) throw new Error(`Upload failed for ${path}: ${response.status}`);
-    const { storageId } = await response.json();
-    assets.push({ path: "/" + path, storageId, contentType, deploymentId });
-  }
+  const uploaded: Asset[] = new Array(batch.length);
+  let cursor = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(UPLOAD_CONCURRENCY, batch.length) }, async () => {
+      while (cursor < batch.length) {
+        const index = cursor++;
+        const path = batch[index]!;
+        const body = Bun.file(join(dist, path));
+        const contentType = path.includes("/assets/") ? "application/octet-stream" : body.type;
+        const response = await fetch(urls[index], {
+          method: "POST",
+          headers: { "Content-Type": contentType, "Content-Length": String(body.size) },
+          body: body.stream(),
+        });
+        if (!response.ok) throw new Error(`Upload failed for ${path}: ${response.status}`);
+        const { storageId } = await response.json();
+        uploaded[index] = { path: "/" + path, storageId, contentType, deploymentId };
+      }
+    }),
+  );
+  assets.push(...uploaded);
 }
 
 // stageAssets also checks every retained storage ID before the switch.

@@ -13,3 +13,13 @@ export const logEvent = internalMutation({
 });
 export const listEvents = internalQuery({ args: { sinceTs: v.optional(v.number()), limit: v.optional(v.number()) }, returns: v.array(v.any()), handler: (ctx, { sinceTs = 0, limit = 500 }) => ctx.db.query("benchmarkEvents").withIndex("by_ts", (q) => q.gte("ts", sinceTs)).order("asc").take(Math.min(limit, 2000)) });
 export const clearEvents = internalMutation({ args: {}, returns: v.number(), handler: async (ctx) => { const rows = await ctx.db.query("benchmarkEvents").take(500); await Promise.all(rows.map((r) => ctx.db.delete("benchmarkEvents", r._id))); return rows.length; } });
+export const pruneOldEvents = internalMutation({
+  args: {},
+  returns: v.number(),
+  handler: async (ctx) => {
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    const rows = await ctx.db.query("benchmarkEvents").withIndex("by_ts", (q) => q.lt("ts", cutoff)).take(500);
+    await Promise.all(rows.map((r) => ctx.db.delete("benchmarkEvents", r._id)));
+    return rows.length;
+  },
+});

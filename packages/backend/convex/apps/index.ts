@@ -10,13 +10,20 @@ import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedAp
 
 const appSummary = v.object({ app: presentedApp, deployments: v.array(presentedDeployment), activePreviewCount: v.number(), lastActivityAt: v.number() });
 async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
-  const [deployments, previews] = await Promise.all([
-    latestDeployments(ctx, app._id),
-    ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).collect(),
+  const [deployments, pending, published] = await Promise.all([
+    latestDeployments(ctx, app._id, undefined, app.platforms),
+    ctx.db
+      .query("previews")
+      .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
+      .collect(),
+    ctx.db
+      .query("previews")
+      .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
+      .collect(),
   ]);
   return {
     ...presentAppDeployments(app, deployments),
-    activePreviewCount: previews.filter((p) => p.state.kind !== "archived").length,
+    activePreviewCount: pending.length + published.length,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
 }

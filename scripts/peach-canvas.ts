@@ -657,8 +657,22 @@ async function waitForTabSimId(page: PlaywrightPage, timeoutMs = 15000): Promise
   return null
 }
 
-async function captureSlotFrame(st: SlotState): Promise<Buffer | null> {
+async function captureSlotFrame(st: SlotState, preferInProcess = false): Promise<Buffer | null> {
   if (!bridgeMeta) return null
+  if (preferInProcess && st.page) {
+    try {
+      const bytes = await st.page.screenshot({ type: 'png' })
+      if (bytes.byteLength > 1000) {
+        st.frameBase64 = bytes.toString('base64')
+        st.status = 'ready'
+        st.error = undefined
+        pushSlotUpdate(st, true)
+        return bytes
+      }
+    } catch {
+      // fall through to bridge screenshot
+    }
+  }
   if (st.simId) {
     const outPath = `/tmp/peach-canvas-${opts.canvasPort}-${st.slot.id}.png`
     const res = await runPeach(['--sim', st.simId, '--port', String(bridgeMeta.bridgePort), 'screenshot', outPath], 12000)
@@ -870,7 +884,7 @@ async function bootAllSlots() {
   }
   await ensureSharedBrowser()
   const ordered = orderForPool([...slotStates.values()])
-  const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
+  const concurrency = Math.max(2, Math.min(opts.maxActive, 4))
   await runWithConcurrency(ordered, concurrency, (st) =>
     enqueueSlot(st.slot.id, async (s) => {
       if (s.touched) return
@@ -880,20 +894,20 @@ async function bootAllSlots() {
   console.log(`  All ${SLOTS.length} simulators ready in 1 shared Chromium browser (maxActive=${opts.maxActive}, ${initialTarget ? `loaded ${initialTarget}` : 'blank OS Home Screen'}).`)
 }
 
-// Live refresh for focused device when someone has the Canvas open in a browser
+// Live refresh for focused device when someone has the Canvas open in a browser (in-process Playwright screenshot — 0 CLI spawns)
 setInterval(() => {
   if (clients.size === 0 || !focusedSlotId || !slotStates.has(focusedSlotId)) return
   const st = slotStates.get(focusedSlotId)!
   if (st.status !== 'ready') return
-  void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s))
+  void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s, true))
 }, 600)
 
-// Gentle periodic refresh for all ready devices while a browser viewer is connected
+// Gentle periodic refresh for all ready devices while a browser viewer is connected (in-process Playwright screenshot — 0 CLI spawns)
 setInterval(() => {
   if (clients.size === 0) return
   for (const st of slotStates.values()) {
     if (st.slot.id === focusedSlotId || st.status !== 'ready') continue
-    void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s))
+    void enqueueSlot(st.slot.id, (s) => captureSlotFrame(s, true))
   }
 }, 4000)
 
@@ -1487,7 +1501,7 @@ const server = Bun.serve<WsData>({
       if (!target) return Response.json({ error: 'target port or URL is required' }, { status: 400 })
       const chosen = orderForPool(resolveSlotSelection(body.slots))
       for (const st of chosen) st.touched = true
-      const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
+      const concurrency = Math.max(2, Math.min(opts.maxActive, 4))
       await runWithConcurrency(chosen, concurrency, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target, body.appName)))
       return Response.json({ ok: true, target, loaded: resolveSlotSelection(body.slots).map((s) => serializeSlot(s, false)) })
     }
@@ -1495,7 +1509,7 @@ const server = Bun.serve<WsData>({
       const body = (await req.json().catch(() => ({}))) as { slots?: string | string[] }
       const chosen = orderForPool(resolveSlotSelection(body.slots))
       for (const st of chosen) st.touched = true
-      const concurrency = opts.maxActive < SLOTS.length ? 1 : 2
+      const concurrency = Math.max(2, Math.min(opts.maxActive, 4))
       await runWithConcurrency(chosen, concurrency, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, null, null)))
       return Response.json({ ok: true, cleared: resolveSlotSelection(body.slots).map((s) => serializeSlot(s, false)) })
     }
@@ -1521,8 +1535,9 @@ const server = Bun.serve<WsData>({
       if (!body.includeData) mkdirSync(dir, { recursive: true })
       const chosen = orderForPool(resolveSlotSelection(body.slots))
       const files: Array<{ id: string; name: string; path: string; bytes: number; dataBase64?: string }> = []
-      for (const st of chosen) {
-        await enqueueSlot(st.slot.id, async (s) => {
+      const concurrency = Math.max(2, Math.min(opts.maxActive, 4))
+      await runWithConcurrency(chosen, concurrency, (st) =>
+        enqueueSlot(st.slot.id, async (s) => {
           let bytes: Buffer | null = null
           if (s.context && s.simId) {
             bytes = await captureSlotFrame(s)
@@ -1542,8 +1557,8 @@ const server = Bun.serve<WsData>({
               ...(body.includeData ? { dataBase64: bytes.toString('base64') } : {}),
             })
           }
-        })
-      }
+        }),
+      )
       return Response.json({ ok: true, dir, files })
     }
     if (url.pathname === '/api/record' && req.method === 'POST') {
@@ -1615,16 +1630,16 @@ const server = Bun.serve<WsData>({
     }
     if (url.pathname === '/api/errors') {
       const chosen = resolveSlotSelection(url.searchParams.get('slots') ?? 'all')
-      const results: Array<{ id: string; errors: string }> = []
-      for (const st of chosen) {
-        if (st.simId && bridgeMeta) {
-          const res = await runPeach(['--sim', st.simId, '--port', String(bridgeMeta.bridgePort), 'get', 'errors', '5'])
-          st.lastErrors = (res.stdout || res.stderr).trim() || 'no errors captured'
-          results.push({ id: st.slot.id, errors: st.lastErrors })
-        } else {
-          results.push({ id: st.slot.id, errors: st.lastErrors || '(standby — no errors captured)' })
-        }
-      }
+      const results = await Promise.all(
+        chosen.map(async (st) => {
+          if (st.simId && bridgeMeta) {
+            const res = await runPeach(['--sim', st.simId, '--port', String(bridgeMeta.bridgePort), 'get', 'errors', '5'])
+            st.lastErrors = (res.stdout || res.stderr).trim() || 'no errors captured'
+            return { id: st.slot.id, errors: st.lastErrors }
+          }
+          return { id: st.slot.id, errors: st.lastErrors || '(standby — no errors captured)' }
+        }),
+      )
       return Response.json({ ok: true, results })
     }
     if (url.pathname === '/api/tunnel/stop' && req.method === 'POST') {

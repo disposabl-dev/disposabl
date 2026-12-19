@@ -67,12 +67,16 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
   if (!row?.sandboxId) row = await boot("create");
   else if (check && READY_STATES.has(row.state)) try { row = await boat.refresh(ctx, ref); } catch (e) { if (!isMissing(e)) throw e; row = await boot("recreate"); }
   if (BROKEN_STATES.has(row.state)) row = await boot("recreate");
-  for (const deadline = Date.now() + 180_000; !READY_STATES.has(row.state); ) {
+  for (let delayMs = 250, deadline = Date.now() + 180_000; !READY_STATES.has(row.state); ) {
     if (await halted()) return false;
     if (BROKEN_STATES.has(row.state)) throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (row.state === "archived") try { row = await boot("resume"); } catch (e) { if (!isMissing(e)) throw e; row = await boot("recreate"); }
     else if (Date.now() > deadline) throw new Error(`Boat sandbox timed out (${row.state})`);
-    else { await new Promise((r) => setTimeout(r, 200)); row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!; }
+    else {
+      await new Promise((r) => setTimeout(r, delayMs));
+      delayMs = Math.min(2_000, delayMs * 2);
+      row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!;
+    }
   }
   if (actionKind !== "warm") {
     const peachKey = env.PEACH_API_KEY?.trim();

@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -55,7 +56,6 @@ export type WorkspaceContextValue = {
   connectProvider: (
     provider: 'github' | 'convex',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
-  // Chat (single big persistent chat, 5-by-5 pagination)
   messages: ChatMessageItem[]
   hasMoreMessages: boolean
   remainingEarlierCount: number
@@ -74,36 +74,35 @@ export type WorkspaceContextValue = {
     method: 'PUT' | 'POST'
     contentType: string
   } | null>
-  chatDraft: string
   setChatDraft: (next: string | ((prev: string) => string)) => void
   launchPromptInChat: (prompt: string, options?: { autoSend?: boolean }) => void
-  // Guides
   watchedGuides: string[]
   markGuideWatched: (id: string) => void
   activeStoryId: string | null
   openStory: (id: string | null) => void
-  // Mobile Preview Sheet (single-screen fallback for Duo Split)
   previewSheetOpen: boolean
   setPreviewSheetOpen: (open: boolean) => void
-  // New App modal trigger
   newAppOpen: boolean
   setNewAppOpen: (open: boolean) => void
-  // Kit hooks (Settings / Login / Desktop actions)
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
-  // Lightweight cross-platform toast
   toast: ToastNotice | null
   showToast: (text: string, tone?: ToastNotice['tone']) => void
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
+const ChatDraftContext = createContext<{
+  chatDraft: string
+  setChatDraft: (next: string | ((prev: string) => string)) => void
+} | null>(null)
 
 type ProviderShellProps = {
   children: ReactNode
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
+  isSplit?: boolean
 }
 
 function WorkspaceProviderInner({
@@ -112,6 +111,8 @@ function WorkspaceProviderInner({
   setActiveTabState,
   selectedAppSlug,
   setSelectedAppSlug,
+  previewSheetOpen,
+  setPreviewSheetOpen,
   children,
   actions,
   onOpenSettings,
@@ -122,10 +123,12 @@ function WorkspaceProviderInner({
   setActiveTabState: (tab: TabId) => void
   selectedAppSlug: string | null
   setSelectedAppSlug: (slug: string | null) => void
+  previewSheetOpen: boolean
+  setPreviewSheetOpen: (open: boolean) => void
 }) {
   const [chatDraft, setChatDraftState] = useState<string>('')
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
-  const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
   const [newAppOpen, setNewAppOpen] = useState(false)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
@@ -144,6 +147,9 @@ function WorkspaceProviderInner({
     if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
     const saved = loadDraftPrompt()
     if (saved) setChatDraftState(saved)
+    return () => {
+      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current)
+    }
   }, [setActiveTabState, setSelectedAppSlug])
 
   const showToast = useCallback((text: string, tone: ToastNotice['tone'] = 'neutral') => {
@@ -178,7 +184,8 @@ function WorkspaceProviderInner({
   const setChatDraft = useCallback((next: string | ((prev: string) => string)) => {
     setChatDraftState((prev) => {
       const value = typeof next === 'function' ? next(prev) : next
-      saveDraftPrompt(value)
+      if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current)
+      draftSaveTimerRef.current = setTimeout(() => saveDraftPrompt(value), 250)
       return value
     })
   }, [])
@@ -223,56 +230,88 @@ function WorkspaceProviderInner({
     return backend.apps[0] ?? null
   }, [backend.apps, selectedAppSlug])
 
-  const value: WorkspaceContextValue = {
-    activeTab,
-    setActiveTab,
-    selectedAppSlug,
-    selectApp,
-    activeApp,
-    activeAppPreviews: backend.activeAppPreviews,
-    apps: backend.apps,
-    appsLoading: backend.appsLoading,
-    isDemo: backend.isDemo,
-    isAuthenticated: backend.isAuthenticated,
-    createApp: backend.createApp,
-    deleteApp: backend.deleteApp,
-    connections: backend.connections,
-    connectProvider: backend.connectProvider,
-    messages: backend.messages,
-    hasMoreMessages: backend.hasMoreMessages,
-    remainingEarlierCount: backend.remainingEarlierCount,
-    loadingEarlier: backend.loadingEarlier,
-    loadEarlierMessages: backend.loadEarlierMessages,
-    chatActive: backend.chatActive,
-    chatLoading: backend.chatLoading,
-    sendChatMessage: backend.sendChatMessage,
-    stopChatMessage: backend.stopChatMessage,
-    generateUploadUrl: backend.generateUploadUrl,
-    chatDraft,
-    setChatDraft,
-    launchPromptInChat,
-    watchedGuides,
-    markGuideWatched,
-    activeStoryId,
-    openStory: setActiveStoryId,
-    previewSheetOpen,
-    setPreviewSheetOpen,
-    newAppOpen,
-    setNewAppOpen,
-    actions,
-    onOpenSettings,
-    onOpenLogin,
-    toast,
-    showToast,
-  }
+  const draftValue = useMemo(() => ({ chatDraft, setChatDraft }), [chatDraft, setChatDraft])
 
-  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      activeTab,
+      setActiveTab,
+      selectedAppSlug,
+      selectApp,
+      activeApp,
+      activeAppPreviews: backend.activeAppPreviews,
+      apps: backend.apps,
+      appsLoading: backend.appsLoading,
+      isDemo: backend.isDemo,
+      isAuthenticated: backend.isAuthenticated,
+      createApp: backend.createApp,
+      deleteApp: backend.deleteApp,
+      connections: backend.connections,
+      connectProvider: backend.connectProvider,
+      messages: backend.messages,
+      hasMoreMessages: backend.hasMoreMessages,
+      remainingEarlierCount: backend.remainingEarlierCount,
+      loadingEarlier: backend.loadingEarlier,
+      loadEarlierMessages: backend.loadEarlierMessages,
+      chatActive: backend.chatActive,
+      chatLoading: backend.chatLoading,
+      sendChatMessage: backend.sendChatMessage,
+      stopChatMessage: backend.stopChatMessage,
+      generateUploadUrl: backend.generateUploadUrl,
+      setChatDraft,
+      launchPromptInChat,
+      watchedGuides,
+      markGuideWatched,
+      activeStoryId,
+      openStory: setActiveStoryId,
+      previewSheetOpen,
+      setPreviewSheetOpen,
+      newAppOpen,
+      setNewAppOpen,
+      actions,
+      onOpenSettings,
+      onOpenLogin,
+      toast,
+      showToast,
+    }),
+    [
+      actions,
+      activeApp,
+      activeStoryId,
+      activeTab,
+      backend,
+      launchPromptInChat,
+      markGuideWatched,
+      newAppOpen,
+      onOpenLogin,
+      onOpenSettings,
+      previewSheetOpen,
+      selectApp,
+      selectedAppSlug,
+      setActiveTab,
+      setChatDraft,
+      setPreviewSheetOpen,
+      showToast,
+      toast,
+      watchedGuides,
+    ],
+  )
+
+  return (
+    <WorkspaceContext.Provider value={value}>
+      <ChatDraftContext.Provider value={draftValue}>{children}</ChatDraftContext.Provider>
+    </WorkspaceContext.Provider>
+  )
 }
 
 function LiveWorkspaceHost(props: ProviderShellProps) {
   const [activeTab, setActiveTabState] = useState<TabId>('home')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
-  const backend = useLiveWorkspaceData(selectedAppSlug)
+  const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
+  const backend = useLiveWorkspaceData(selectedAppSlug, {
+    chatVisible: activeTab === 'chat' || Boolean(props.isSplit),
+    previewsVisible: activeTab === 'apps' || Boolean(props.isSplit) || previewSheetOpen,
+  })
   return (
     <WorkspaceProviderInner
       {...props}
@@ -281,6 +320,8 @@ function LiveWorkspaceHost(props: ProviderShellProps) {
       setActiveTabState={setActiveTabState}
       selectedAppSlug={selectedAppSlug}
       setSelectedAppSlug={setSelectedAppSlug}
+      previewSheetOpen={previewSheetOpen}
+      setPreviewSheetOpen={setPreviewSheetOpen}
     />
   )
 }
@@ -288,6 +329,7 @@ function LiveWorkspaceHost(props: ProviderShellProps) {
 function OfflineWorkspaceHost(props: ProviderShellProps) {
   const [activeTab, setActiveTabState] = useState<TabId>('home')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
+  const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
   const backend = useOfflineWorkspaceData(selectedAppSlug)
   return (
     <WorkspaceProviderInner
@@ -297,6 +339,8 @@ function OfflineWorkspaceHost(props: ProviderShellProps) {
       setActiveTabState={setActiveTabState}
       selectedAppSlug={selectedAppSlug}
       setSelectedAppSlug={setSelectedAppSlug}
+      previewSheetOpen={previewSheetOpen}
+      setPreviewSheetOpen={setPreviewSheetOpen}
     />
   )
 }
@@ -329,5 +373,11 @@ export function WorkspaceProvider(props: ProviderShellProps) {
 export function useWorkspace(): WorkspaceContextValue {
   const ctx = useContext(WorkspaceContext)
   if (!ctx) throw new Error('useWorkspace must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useChatDraft() {
+  const ctx = useContext(ChatDraftContext)
+  if (!ctx) throw new Error('useChatDraft must be used inside WorkspaceProvider')
   return ctx
 }

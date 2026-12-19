@@ -10,7 +10,7 @@ import {
 import { DisposablInlineLoader, DisposablLoader, DisposablMark, DsGlass } from '../design/Brand'
 import { Glyph, PlatformStatusGlyph } from '../design/Icons'
 import { artworkForSlug } from '../design/showcaseAssets'
-import { useWorkspace } from '../shell/WorkspaceContext'
+import { useChatDraft, useWorkspace } from '../shell/WorkspaceContext'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
 import { DictationButton, DictationStatusBar } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
@@ -57,9 +57,19 @@ function WorkDivider({
   onStop,
 }: {
   working: boolean
-  seconds: number
+  seconds?: number
   onStop?: () => void
 }) {
+  const [tickSec, setTickSec] = useState(1)
+  useEffect(() => {
+    if (!working) {
+      setTickSec(1)
+      return
+    }
+    const timer = setInterval(() => setTickSec((s) => s + 1), 1000)
+    return () => clearInterval(timer)
+  }, [working])
+  const displaySeconds = working ? tickSec : (seconds ?? 1)
   return (
     <div
       style={{
@@ -77,8 +87,8 @@ function WorkDivider({
         {working ? <DisposablInlineLoader /> : null}
         <span>
           {working
-            ? `Working for ${formatDuration(seconds)}`
-            : `Worked for ${formatDuration(seconds)}`}
+            ? `Working for ${formatDuration(displaySeconds)}`
+            : `Worked for ${formatDuration(displaySeconds)}`}
         </span>
         {working && onStop ? (
           <button
@@ -194,65 +204,12 @@ function ToolStepsPill({ steps }: { steps: ChatMessageItem['toolSteps'] }) {
   )
 }
 
-export function ChatScreen({
-  compact = false,
-  onOpenSplit,
-}: {
-  compact?: boolean
-  onOpenSplit?: () => void
-}) {
-  const {
-    messages,
-    hasMoreMessages,
-    remainingEarlierCount,
-    loadingEarlier,
-    loadEarlierMessages,
-    chatActive,
-    chatLoading,
-    sendChatMessage,
-    stopChatMessage,
-    generateUploadUrl,
-    chatDraft,
-    setChatDraft,
-    apps,
-    selectApp,
-    connections,
-    connectProvider,
-    isAuthenticated,
-    showToast,
-  } = useWorkspace()
-
+function ChatComposer({ compact }: { compact: boolean }) {
+  const { chatActive, sendChatMessage, generateUploadUrl, showToast } = useWorkspace()
+  const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const [sending, setSending] = useState(false)
-  const [copiedId, setCopiedId] = useState<string | null>(null)
-  const [tickSec, setTickSec] = useState(1)
   const voice = useDictation(setChatDraft)
-  const scrollContainerRef = useRef<HTMLDivElement>(null)
-  const prevMsgCountRef = useRef(messages.length)
-  const prevLastIdRef = useRef(messages[messages.length - 1]?.id)
-
-  useEffect(() => {
-    if (!chatActive) {
-      setTickSec(1)
-      return
-    }
-    const timer = setInterval(() => setTickSec((s) => s + 1), 1000)
-    return () => clearInterval(timer)
-  }, [chatActive])
-
-  const lastMessageId = messages[messages.length - 1]?.id
-  useEffect(() => {
-    if (
-      lastMessageId &&
-      lastMessageId !== prevLastIdRef.current &&
-      messages.length >= prevMsgCountRef.current
-    ) {
-      const el = scrollContainerRef.current
-      if (el) el.scrollTop = el.scrollHeight
-    }
-    prevLastIdRef.current = lastMessageId
-    prevMsgCountRef.current = messages.length
-  }, [lastMessageId, messages.length])
 
   const expandedComposer =
     pendingFiles.length > 0 ||
@@ -260,18 +217,6 @@ export function ChatScreen({
     Boolean(voice.error) ||
     chatDraft.includes('\n') ||
     chatDraft.length > (compact ? 30 : 54)
-
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await One.Clipboard.setString(text)
-      One.Haptics.selection()
-      setCopiedId(id)
-      showToast('Copied', 'success')
-      setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1600)
-    } catch {
-      showToast('Could not copy', 'error')
-    }
-  }
 
   const handlePickFiles = async () => {
     try {
@@ -312,45 +257,38 @@ export function ChatScreen({
     One.Haptics.impact('medium')
 
     try {
-      const uploaded: Array<{
-        fileId: string
-        storageId?: string
-        filename?: string
-        previewUrl?: string
-        kind?: 'image' | 'video' | 'file'
-      }> = []
-
-      for (const item of filesToSend) {
-        const target = await generateUploadUrl(item.mediaType)
-        if (!target) {
-          uploaded.push({
-            fileId: item.id,
+      const uploaded = await Promise.all(
+        filesToSend.map(async (item) => {
+          const target = await generateUploadUrl(item.mediaType)
+          if (!target) {
+            return {
+              fileId: item.id,
+              filename: item.filename,
+              previewUrl: item.uri,
+              kind: item.kind,
+            }
+          }
+          const blob = await fetch(item.uri).then((r) => r.blob())
+          const res = await fetch(target.url, {
+            method: target.method,
+            headers: { 'Content-Type': target.contentType },
+            body: blob,
+          })
+          if (!res.ok) throw new Error('Upload failed')
+          let storageId: string | undefined
+          if (target.method === 'POST') {
+            const body = (await res.json()) as { storageId?: string }
+            storageId = body.storageId
+          }
+          return {
+            fileId: target.fileId,
+            storageId,
             filename: item.filename,
             previewUrl: item.uri,
             kind: item.kind,
-          })
-          continue
-        }
-        const blob = await fetch(item.uri).then((r) => r.blob())
-        const res = await fetch(target.url, {
-          method: target.method,
-          headers: { 'Content-Type': target.contentType },
-          body: blob,
-        })
-        if (!res.ok) throw new Error('Upload failed')
-        let storageId: string | undefined
-        if (target.method === 'POST') {
-          const body = (await res.json()) as { storageId?: string }
-          storageId = body.storageId
-        }
-        uploaded.push({
-          fileId: target.fileId,
-          storageId,
-          filename: item.filename,
-          previewUrl: item.uri,
-          kind: item.kind,
-        })
-      }
+          }
+        }),
+      )
 
       const result = await sendChatMessage(text, uploaded)
       if (result?.steered) {
@@ -362,6 +300,234 @@ export function ChatScreen({
       showToast('Could not send message', 'error')
     } finally {
       setSending(false)
+    }
+  }
+
+  return (
+    <div
+      className={compact ? undefined : 'ds-chat-composer-wrap'}
+      style={{
+        padding: compact ? '6px 12px 12px' : undefined,
+        width: '100%',
+        maxWidth: compact ? '100%' : 752,
+        marginInline: 'auto',
+        boxSizing: 'border-box',
+        flexShrink: 0,
+      }}
+    >
+      <DsGlass
+        interactive
+        style={{
+          borderRadius: expandedComposer ? 22 : 28,
+          border: '1px solid var(--ds-glass-border)',
+          boxShadow: '0 10px 30px light-dark(rgba(16,26,50,0.09), rgba(0,0,0,0.55))',
+          padding: expandedComposer ? '10px 10px 8px 12px' : '6px 6px 6px 8px',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 8,
+        }}
+      >
+        {pendingFiles.length > 0 ? (
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {pendingFiles.map((att) => (
+              <div
+                key={att.id}
+                style={{
+                  position: 'relative',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
+                  padding: att.kind === 'image' ? 0 : '6px 10px',
+                  borderRadius: 12,
+                  backgroundColor: 'var(--ds-surface-2)',
+                  border: '1px solid var(--ds-border)',
+                }}
+              >
+                {att.kind === 'image' ? (
+                  <img
+                    src={att.uri}
+                    alt={att.filename}
+                    style={{ width: 50, height: 50, objectFit: 'cover', borderRadius: 11 }}
+                  />
+                ) : (
+                  <>
+                    <Glyph name="attach" size={13} />
+                    <span
+                      style={{
+                        fontSize: 12,
+                        maxWidth: 120,
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {att.filename}
+                    </span>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="ds-btn"
+                  aria-label={`Remove ${att.filename}`}
+                  onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== att.id))}
+                  style={{
+                    width: 20,
+                    height: 20,
+                    borderRadius: 999,
+                    backgroundColor: 'rgba(0,0,0,0.72)',
+                    color: '#ffffff',
+                    position: att.kind === 'image' ? 'absolute' : 'static',
+                    top: -5,
+                    right: -5,
+                  }}
+                >
+                  <Glyph name="close" size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <DictationStatusBar
+          phase={voice.phase}
+          transcript={voice.transcript}
+          error={voice.error}
+          onCancel={voice.cancel}
+          onDismiss={voice.dismiss}
+        />
+
+        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+          <button
+            type="button"
+            className="ds-btn"
+            aria-label="Attach files"
+            onClick={() => void handlePickFiles()}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              color: 'var(--ds-ink-secondary)',
+              flexShrink: 0,
+            }}
+          >
+            <span className="ds-badge-host">
+              <Glyph name="plus" size={20} />
+              {pendingFiles.length > 0 ? (
+                <span
+                  className="ds-super-badge"
+                  style={{ backgroundColor: 'var(--ds-inverse)', color: 'var(--ds-inverse-ink)' }}
+                >
+                  {pendingFiles.length}
+                </span>
+              ) : null}
+            </span>
+          </button>
+
+          <UI.TextArea
+            aria-label="Chat message"
+            placeholder={chatActive ? 'Steer or add changes while building…' : 'Message Disposabl…'}
+            value={chatDraft}
+            onValueChange={setChatDraft}
+            style={{
+              flex: 1,
+              border: 0,
+              backgroundColor: 'transparent',
+              color: 'var(--ds-ink)',
+              fontSize: 15,
+              lineHeight: 1.45,
+              minHeight: 36,
+              maxHeight: 112,
+              padding: '7px 0',
+              fontFamily: 'var(--app-font)',
+            }}
+          />
+
+          <DictationButton
+            phase={voice.phase}
+            disabled={sending}
+            size={36}
+            onPress={() => void voice.toggle()}
+          />
+
+          <button
+            type="button"
+            className="ds-btn"
+            aria-label={chatActive ? 'Steer build' : 'Send message'}
+            disabled={
+              sending ||
+              (!chatDraft.trim() && !voice.transcript.trim() && pendingFiles.length === 0)
+            }
+            onClick={() => void handleSend()}
+            style={{
+              width: 36,
+              height: 36,
+              borderRadius: 999,
+              backgroundColor: 'var(--ds-inverse)',
+              color: 'var(--ds-inverse-ink)',
+              flexShrink: 0,
+            }}
+          >
+            {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={17} />}
+          </button>
+        </div>
+      </DsGlass>
+    </div>
+  )
+}
+
+export function ChatScreen({
+  compact = false,
+  onOpenSplit,
+}: {
+  compact?: boolean
+  onOpenSplit?: () => void
+}) {
+  const {
+    messages,
+    hasMoreMessages,
+    remainingEarlierCount,
+    loadingEarlier,
+    loadEarlierMessages,
+    chatActive,
+    chatLoading,
+    sendChatMessage,
+    stopChatMessage,
+    apps,
+    selectApp,
+    connections,
+    connectProvider,
+    isAuthenticated,
+    showToast,
+  } = useWorkspace()
+
+  const [copiedId, setCopiedId] = useState<string | null>(null)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const prevMsgCountRef = useRef(messages.length)
+  const prevLastIdRef = useRef(messages[messages.length - 1]?.id)
+
+  const lastMessageId = messages[messages.length - 1]?.id
+  useEffect(() => {
+    if (
+      lastMessageId &&
+      lastMessageId !== prevLastIdRef.current &&
+      messages.length >= prevMsgCountRef.current
+    ) {
+      const el = scrollContainerRef.current
+      if (el) el.scrollTop = el.scrollHeight
+    }
+    prevLastIdRef.current = lastMessageId
+    prevMsgCountRef.current = messages.length
+  }, [lastMessageId, messages.length])
+
+  const handleCopy = async (id: string, text: string) => {
+    try {
+      await One.Clipboard.setString(text)
+      One.Haptics.selection()
+      setCopiedId(id)
+      showToast('Copied', 'success')
+      setTimeout(() => setCopiedId((c) => (c === id ? null : c)), 1600)
+    } catch {
+      showToast('Could not copy', 'error')
     }
   }
 
@@ -675,7 +841,7 @@ export function ChatScreen({
               >
                 <WorkDivider
                   working={msg.working}
-                  seconds={msg.working ? tickSec : elapsedSec}
+                  seconds={elapsedSec}
                   onStop={msg.working ? () => void stopChatMessage() : undefined}
                 />
 
@@ -792,7 +958,7 @@ export function ChatScreen({
           })}
 
           {chatActive && !hasWorkingAssistant ? (
-            <WorkDivider working seconds={tickSec} onStop={() => void stopChatMessage()} />
+            <WorkDivider working onStop={() => void stopChatMessage()} />
           ) : null}
 
           {showConnectBanner ? (
@@ -851,177 +1017,8 @@ export function ChatScreen({
         </div>
       </div>
 
-      {/* Floating Expanding Composer */}
-      <div
-        className={compact ? undefined : 'ds-chat-composer-wrap'}
-        style={{
-          padding: compact ? '6px 12px 12px' : undefined,
-          width: '100%',
-          maxWidth: compact ? '100%' : 752,
-          marginInline: 'auto',
-          boxSizing: 'border-box',
-          flexShrink: 0,
-        }}
-      >
-        <DsGlass
-          interactive
-          style={{
-            borderRadius: expandedComposer ? 22 : 28,
-            border: '1px solid var(--ds-glass-border)',
-            boxShadow: '0 10px 30px light-dark(rgba(16,26,50,0.09), rgba(0,0,0,0.55))',
-            padding: expandedComposer ? '10px 10px 8px 12px' : '6px 6px 6px 8px',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 8,
-          }}
-        >
-          {pendingFiles.length > 0 ? (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-              {pendingFiles.map((att) => (
-                <div
-                  key={att.id}
-                  style={{
-                    position: 'relative',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: att.kind === 'image' ? 0 : '6px 10px',
-                    borderRadius: 12,
-                    backgroundColor: 'var(--ds-surface-2)',
-                    border: '1px solid var(--ds-border)',
-                  }}
-                >
-                  {att.kind === 'image' ? (
-                    <img
-                      src={att.uri}
-                      alt={att.filename}
-                      style={{ width: 50, height: 50, objectFit: 'cover', borderRadius: 11 }}
-                    />
-                  ) : (
-                    <>
-                      <Glyph name="attach" size={13} />
-                      <span
-                        style={{
-                          fontSize: 12,
-                          maxWidth: 120,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {att.filename}
-                      </span>
-                    </>
-                  )}
-                  <button
-                    type="button"
-                    className="ds-btn"
-                    aria-label={`Remove ${att.filename}`}
-                    onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== att.id))}
-                    style={{
-                      width: 20,
-                      height: 20,
-                      borderRadius: 999,
-                      backgroundColor: 'rgba(0,0,0,0.72)',
-                      color: '#ffffff',
-                      position: att.kind === 'image' ? 'absolute' : 'static',
-                      top: -5,
-                      right: -5,
-                    }}
-                  >
-                    <Glyph name="close" size={11} />
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : null}
-
-          <DictationStatusBar
-            phase={voice.phase}
-            transcript={voice.transcript}
-            error={voice.error}
-            onCancel={voice.cancel}
-            onDismiss={voice.dismiss}
-          />
-
-          <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
-            <button
-              type="button"
-              className="ds-btn"
-              aria-label="Attach files"
-              onClick={() => void handlePickFiles()}
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 999,
-                color: 'var(--ds-ink-secondary)',
-                flexShrink: 0,
-              }}
-            >
-              <span className="ds-badge-host">
-                <Glyph name="plus" size={20} />
-                {pendingFiles.length > 0 ? (
-                  <span
-                    className="ds-super-badge"
-                    style={{ backgroundColor: 'var(--ds-inverse)', color: 'var(--ds-inverse-ink)' }}
-                  >
-                    {pendingFiles.length}
-                  </span>
-                ) : null}
-              </span>
-            </button>
-
-            <UI.TextArea
-              aria-label="Chat message"
-              placeholder={
-                chatActive ? 'Steer or add changes while building…' : 'Message Disposabl…'
-              }
-              value={chatDraft}
-              onValueChange={setChatDraft}
-              style={{
-                flex: 1,
-                border: 0,
-                backgroundColor: 'transparent',
-                color: 'var(--ds-ink)',
-                fontSize: 15,
-                lineHeight: 1.45,
-                minHeight: 36,
-                maxHeight: 112,
-                padding: '7px 0',
-                fontFamily: 'var(--app-font)',
-              }}
-            />
-
-            <DictationButton
-              phase={voice.phase}
-              disabled={sending}
-              size={36}
-              onPress={() => void voice.toggle()}
-            />
-
-            <button
-              type="button"
-              className="ds-btn"
-              aria-label={chatActive ? 'Steer build' : 'Send message'}
-              disabled={
-                sending ||
-                (!chatDraft.trim() && !voice.transcript.trim() && pendingFiles.length === 0)
-              }
-              onClick={() => void handleSend()}
-              style={{
-                width: 36,
-                height: 36,
-                borderRadius: 999,
-                backgroundColor: 'var(--ds-inverse)',
-                color: 'var(--ds-inverse-ink)',
-                flexShrink: 0,
-              }}
-            >
-              {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={17} />}
-            </button>
-          </div>
-        </DsGlass>
-      </div>
+      {/* Floating Expanding Composer (isolated from message list renders) */}
+      <ChatComposer compact={compact} />
     </section>
   )
 }

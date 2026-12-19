@@ -22,6 +22,8 @@ const ALLOWED_TOOLS = new Set([
 ]);
 
 const EMPTY_ADAPTER: McpAdapter = { tools: [], instructions: "", close: async () => {} };
+const TOOL_CACHE_TTL_MS = 5 * 60_000;
+let cachedTools: { apiKey: string; fetchedAt: number; tools: Array<{ name: string; [key: string]: unknown }> } | null = null;
 
 async function parseMcpResponse(res: Response): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> {
   const text = await res.text();
@@ -99,14 +101,33 @@ export async function createRevylMcpAdapter(ctx: ActionCtx, userId: Id<"users">)
   };
 
   try {
-    await rpc("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "disposabl", version: "1.0.0" } }, AbortSignal.timeout(8_000));
+    const hasFreshTools =
+      cachedTools && cachedTools.apiKey === apiKey && Date.now() - cachedTools.fetchedAt < TOOL_CACHE_TTL_MS;
+    const ensureInitialized = async () => {
+      if (sessionId) return;
+      await rpc(
+        "initialize",
+        { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "disposabl", version: "1.0.0" } },
+        AbortSignal.timeout(4_000),
+      );
+    };
+    if (!hasFreshTools) await ensureInitialized();
     const client: McpClient = {
       getServerVersion: () => ({ name: "revyl" }),
       async listTools(params) {
-        const res = (await rpc("tools/list", params ? { cursor: params.cursor } : {}, AbortSignal.timeout(8_000))) as { tools?: Array<{ name?: string }> };
-        return { tools: (res?.tools ?? []).filter((t) => typeof t.name === "string" && ALLOWED_TOOLS.has(t.name)) };
+        if (!params?.cursor && hasFreshTools && cachedTools) return { tools: cachedTools.tools };
+        await ensureInitialized();
+        const res = (await rpc("tools/list", params ? { cursor: params.cursor } : {}, AbortSignal.timeout(5_000))) as {
+          tools?: Array<{ name?: string }>;
+        };
+        const tools = (res?.tools ?? []).filter(
+          (t): t is { name: string } => typeof t.name === "string" && ALLOWED_TOOLS.has(t.name),
+        );
+        if (!params?.cursor) cachedTools = { apiKey, fetchedAt: Date.now(), tools };
+        return { tools };
       },
       async callTool(params, _schema, options) {
+        await ensureInitialized();
         const rewritten = await rewriteArtifactUrls(ctx, userId, params.name, params.arguments);
         return await rpc("tools/call", { name: params.name, arguments: rewritten ?? {} }, options?.signal);
       },

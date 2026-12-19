@@ -1,9 +1,52 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { isWorkspaceCheckout } from "./auth.mjs";
 
 const DEFAULT_REGISTRY = "https://registry.npmjs.org";
 const DEFAULT_TIMEOUT_MS = 2_000;
+const UPDATE_CHECK_TTL_MS = 12 * 60 * 60 * 1000;
+
+function updateCachePath(pkgName, env = process.env) {
+  const base = env.XDG_CACHE_HOME || join(homedir() || tmpdir(), ".cache");
+  const safe = String(pkgName || "cli").replace(/[^a-zA-Z0-9._-]+/g, "_");
+  return join(base, "disposabl", `update-check-${safe}.json`);
+}
+
+function resolveRegistry(env = process.env) {
+  return (env.DISPOSABL_UPDATE_REGISTRY || env.npm_config_registry || DEFAULT_REGISTRY).replace(/\/+$/, "");
+}
+
+function readUpdateCache(pkgName, version, registry, env) {
+  if (env.DISPOSABL_UPDATE_COMMAND || env.DISPOSABL_FORCE_AUTO_UPDATE) return undefined;
+  try {
+    const data = JSON.parse(readFileSync(updateCachePath(pkgName, env), "utf8"));
+    if (
+      data &&
+      data.version === version &&
+      data.registry === registry &&
+      typeof data.checkedAt === "number" &&
+      Date.now() - data.checkedAt < UPDATE_CHECK_TTL_MS
+    ) {
+      return typeof data.latest === "string" ? data.latest : null;
+    }
+  } catch {
+    // Missing or unreadable cache file.
+  }
+  return undefined;
+}
+
+function writeUpdateCache(pkgName, version, registry, latest, env) {
+  if (env.DISPOSABL_UPDATE_COMMAND || env.DISPOSABL_FORCE_AUTO_UPDATE) return;
+  try {
+    const file = updateCachePath(pkgName, env);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify({ version, registry, latest, checkedAt: Date.now() }));
+  } catch {
+    // Cache writes are best-effort.
+  }
+}
 
 function parseSemver(version) {
   const clean = String(version || "").trim().replace(/^v/, "");
@@ -176,7 +219,15 @@ export async function maybeSelfUpdate({
   if (!shouldAutoUpdate({ pkg, pkgDir, env, flags })) {
     return { updated: false };
   }
-  const latest = await fetchLatestVersion(pkg.name, { env, fetchImpl });
+  const registry = resolveRegistry(env);
+  const cached = readUpdateCache(pkg.name, pkg.version, registry, env);
+  const latest =
+    cached !== undefined
+      ? cached
+      : await fetchLatestVersion(pkg.name, { env, fetchImpl });
+  if (cached === undefined && latest) {
+    writeUpdateCache(pkg.name, pkg.version, registry, latest, env);
+  }
   if (!latest || compareSemver(latest, pkg.version) <= 0) {
     return { updated: false, latest };
   }
@@ -229,6 +280,7 @@ export async function runExplicitUpdate({
   }
   const latest = await fetchLatestVersion(pkg.name, { env, timeoutMs: 10_000, fetchImpl });
   if (!latest) throw new Error(`Could not check latest version of ${pkg.name}.`);
+  writeUpdateCache(pkg.name, pkg.version, resolveRegistry(env), latest, env);
   if (compareSemver(latest, pkg.version) <= 0) {
     return { updated: false, current: pkg.version, latest };
   }

@@ -51,7 +51,7 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
     target: { ...target, from: attempt }, githubRepoName: slug, githubRepositoryId, convexProjectId: convexProject.projectId, convexSiteUrl: convexProject.convexSiteUrl,
     feedbackKeyHash, platforms: [...new Set(["web" as const, ...platforms])], features: features && [...new Set(features)],
   });
-  await log("app_create_done", Date.now() - tStart, { appId, slug, owner: github.owner });
+  void log("app_create_done", Date.now() - tStart, { appId, slug, owner: github.owner });
   return appId;
 }
 

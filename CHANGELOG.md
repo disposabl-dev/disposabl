@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-19
+
+### Faster loading and smoother everyday performance
+Platforms: Web, iOS, Android, Mac
+
+Pages load faster, repeat visits feel instant, and typing and streaming in chat stay smooth across desktop and mobile.
+
+- Faster cold starts and repeat loads on web, iPhone, Android, and Mac.
+- Smoother typing, scrolling, and live updates in chat and guides.
+- Quicker response times across the command-line tool and connected assistants.
+
 ## 2026-12-18
 
 ### Interactive apps view inside AI assistants

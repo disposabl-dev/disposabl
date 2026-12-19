@@ -1,6 +1,6 @@
 import { One, useReducedMotion } from 'one'
 import * as UI from 'one/ui'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { GUIDE_STORIES } from './catalog'
@@ -17,12 +17,13 @@ export function StoryPlayer() {
 
   const [slideIndex, setSlideIndex] = useState(0)
   const [paused, setPaused] = useState(false)
-  const [progress, setProgress] = useState(0)
+  const remainingRef = useRef(SLIDE_MS)
+  const startedAtRef = useRef(0)
 
   useEffect(() => {
     setSlideIndex(0)
     setPaused(false)
-    setProgress(0)
+    remainingRef.current = SLIDE_MS
     if (story) markGuideWatched(story.id)
   }, [markGuideWatched, story])
 
@@ -33,9 +34,9 @@ export function StoryPlayer() {
   const handleNext = useCallback(() => {
     if (!story) return
     One.Haptics.selection()
+    remainingRef.current = SLIDE_MS
     if (slideIndex + 1 < story.slides.length) {
       setSlideIndex((i) => i + 1)
-      setProgress(0)
     } else if (storyIndex + 1 < GUIDE_STORIES.length) {
       openStory(GUIDE_STORIES[storyIndex + 1]!.id)
     } else {
@@ -46,9 +47,9 @@ export function StoryPlayer() {
   const handlePrev = useCallback(() => {
     if (!story) return
     One.Haptics.selection()
+    remainingRef.current = SLIDE_MS
     if (slideIndex > 0) {
       setSlideIndex((i) => i - 1)
-      setProgress(0)
     } else if (storyIndex > 0) {
       openStory(GUIDE_STORIES[storyIndex - 1]!.id)
     }
@@ -68,19 +69,35 @@ export function StoryPlayer() {
   })
 
   useEffect(() => {
-    if (!story || paused || reducedMotion) return
-    const tick = 60
-    const timer = setInterval(() => {
-      setProgress((prev) => {
-        const next = prev + tick / SLIDE_MS
-        if (next >= 1) {
-          handleNext()
-          return 0
-        }
-        return next
-      })
-    }, tick)
-    return () => clearInterval(timer)
+    remainingRef.current = SLIDE_MS
+  }, [slideIndex, story?.id])
+
+  // Single timer for auto-advance + GPU-composited CSS progress bar (0 React re-renders per slide)
+  useEffect(() => {
+    if (!story || reducedMotion) return
+    if (paused) {
+      if (startedAtRef.current) {
+        remainingRef.current = Math.max(
+          80,
+          remainingRef.current - (Date.now() - startedAtRef.current),
+        )
+        startedAtRef.current = 0
+      }
+      return
+    }
+    const ms = Math.max(80, remainingRef.current)
+    startedAtRef.current = Date.now()
+    const timer = setTimeout(handleNext, ms)
+    return () => {
+      clearTimeout(timer)
+      if (startedAtRef.current) {
+        remainingRef.current = Math.max(
+          80,
+          remainingRef.current - (Date.now() - startedAtRef.current),
+        )
+        startedAtRef.current = 0
+      }
+    }
   }, [handleNext, paused, reducedMotion, slideIndex, story])
 
   const slide = story ? story.slides[Math.min(slideIndex, story.slides.length - 1)] : null
@@ -162,8 +179,7 @@ export function StoryPlayer() {
             >
               <div style={{ display: 'flex', gap: 5 }}>
                 {story.slides.map((s, i) => {
-                  const fill =
-                    i < slideIndex ? 1 : i === slideIndex ? (reducedMotion ? 1 : progress) : 0
+                  const isActive = i === slideIndex && !reducedMotion
                   return (
                     <div
                       key={s.id}
@@ -175,13 +191,31 @@ export function StoryPlayer() {
                         overflow: 'hidden',
                       }}
                     >
-                      <div
-                        style={{
-                          width: `${Math.round(fill * 100)}%`,
-                          height: '100%',
-                          backgroundColor: '#ffffff',
-                        }}
-                      />
+                      {isActive ? (
+                        <div
+                          key={`${story.id}-${s.id}`}
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            backgroundColor: '#ffffff',
+                            transformOrigin: 'left center',
+                            animationName: 'ds-story-progress',
+                            animationDuration: `${SLIDE_MS}ms`,
+                            animationTimingFunction: 'linear',
+                            animationFillMode: 'forwards',
+                            animationPlayState: paused ? 'paused' : 'running',
+                          }}
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width:
+                              i < slideIndex || (i === slideIndex && reducedMotion) ? '100%' : '0%',
+                            height: '100%',
+                            backgroundColor: '#ffffff',
+                          }}
+                        />
+                      )}
                     </div>
                   )
                 })}

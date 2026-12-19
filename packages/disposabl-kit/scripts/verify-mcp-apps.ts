@@ -1,8 +1,10 @@
 import { existsSync } from "node:fs";
-import { basename, join, resolve } from "node:path";
-import { validateMcpUiTarget } from "../eslint-mcp-ui.mjs";
+import { basename, resolve } from "node:path";
+import { resolveMcpUiFile, validateMcpUiTarget } from "../eslint-mcp-ui.mjs";
 import { exposed } from "../server/lib/functions";
 import { normalizeUiTarget } from "../server/lib/mcpApps";
+
+export { resolveMcpUiFile };
 
 export type ResolvedUiSource = {
   slug: string;
@@ -14,42 +16,6 @@ export type ResolvedUiSource = {
   title?: string;
   primaryTool: string;
 };
-
-/**
- * Resolves a Convex `ui` string (e.g. `"components/apps/AppsListView"`,
- * `"apps/AppsListView"`, or legacy `"apps-list"`) to a real source file under `apps/app/`.
- */
-export function resolveMcpUiFile(
-  appDir: string,
-  target: string,
-  slug: string,
-): { filePath: string; mode: "auto-component" | "custom-entry" } | null {
-  const customCandidates = [
-    join(appDir, "mcp-apps", `${slug}.web.tsx`),
-    join(appDir, "mcp-apps", `${slug}.web.ts`),
-  ];
-  for (const candidate of customCandidates) {
-    if (existsSync(candidate)) {
-      return { filePath: candidate, mode: "custom-entry" };
-    }
-  }
-
-  const baseCandidates = [target, target.startsWith("components/") ? null : `components/${target}`].filter(
-    (item): item is string => Boolean(item),
-  );
-  const suffixes = [".web.tsx", ".tsx", ".web.ts", ".ts", "/index.web.tsx", "/index.tsx"];
-
-  for (const base of baseCandidates) {
-    for (const suffix of suffixes) {
-      const candidate = join(appDir, `${base}${suffix}`);
-      if (existsSync(candidate)) {
-        return { filePath: candidate, mode: "auto-component" };
-      }
-    }
-  }
-
-  return null;
-}
 
 export function collectMcpUiSources(
   backendDir: string,
@@ -66,8 +32,7 @@ export function collectMcpUiSources(
       if (!fn || (typeof fn !== "object" && typeof fn !== "function")) continue;
       const def = exposed.get(fn as object);
       if (!def?.platforms || !def.ui) continue;
-      const mcpEnabled = def.platforms === true || def.platforms.mcp === true;
-      if (!mcpEnabled) continue;
+      if (def.platforms !== true && def.platforms.mcp !== true) continue;
 
       const config = typeof def.ui === "string" ? { component: def.ui } : def.ui;
       const rawTarget = config.component ?? config.resource ?? "";
@@ -82,11 +47,7 @@ export function collectMcpUiSources(
         continue;
       }
 
-      const validationErrors = validateMcpUiTarget({
-        appDir,
-        rawTarget,
-        exportName: config.export,
-      });
+      const validationErrors = validateMcpUiTarget({ appDir, rawTarget, exportName: config.export });
       if (validationErrors.length > 0) {
         for (const msg of validationErrors) errors.push(`MCP tool "${toolName}": ${msg}`);
         continue;
@@ -99,18 +60,14 @@ export function collectMcpUiSources(
       if (existing) {
         if (config.title) existing.title = config.title;
         if (config.export) existing.exportName = config.export;
-        // Prefer read-only list/query tool as default refresh action when multiple tools share a view.
-        if (def.kind === "query" && toolName.endsWith("_list")) {
-          existing.primaryTool = toolName;
-        }
+        if (def.kind === "query" && toolName.endsWith("_list")) existing.primaryTool = toolName;
       } else {
-        const stem = basename(resolved.filePath).replace(/(\.web)?\.tsx?$/i, "");
         bySlug.set(normalized.slug, {
           slug: normalized.slug,
           target: normalized.target,
           filePath: resolved.filePath,
           mode: resolved.mode,
-          defaultExportHint: stem,
+          defaultExportHint: basename(resolved.filePath).replace(/(\.web)?\.tsx?$/i, ""),
           ...(config.export ? { exportName: config.export } : {}),
           ...(config.title ? { title: config.title } : {}),
           primaryTool: toolName,

@@ -26,7 +26,6 @@ export interface ChangelogDay {
   label: string
   entries: ChangelogEntry[]
   platforms: ChangelogPlatform[]
-  markdown: string
 }
 
 export interface ChangelogPlatformOption {
@@ -40,7 +39,6 @@ export interface ChangelogDocument {
   platforms: ChangelogPlatformOption[]
   days: ChangelogDay[]
   totalEntries: number
-  markdown: string
 }
 
 export interface FullChangelogCommit {
@@ -58,7 +56,6 @@ export interface FullChangelogDay {
   label: string
   commits: FullChangelogCommit[]
   entries: ChangelogEntry[]
-  markdown: string
 }
 
 export interface FullChangelogDocument {
@@ -68,5 +65,4 @@ export interface FullChangelogDocument {
   totalCommits: number
   types: string[]
   days: FullChangelogDay[]
-  markdown: string
 }

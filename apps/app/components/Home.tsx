@@ -1,5 +1,4 @@
 import './theme.css'
-import { useWindowSize } from 'one'
 import * as UI from 'one/ui'
 import { useMemo, type ReactNode } from 'react'
 import { NewAppModal } from './apps/InstallModals'
@@ -9,7 +8,7 @@ import { Glyph } from './design/Icons'
 import { DuoContainer } from './duo/DuoContainer'
 import { DuoRootProvider } from './duo/DuoRootProvider'
 import { WorkspaceRightPanel } from './duo/WorkspaceRightPanel'
-import { useDuoLayout } from './duo/useDuoLayout'
+import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from './duo/useDuoLayout'
 import { GUIDE_STORIES } from './guides/catalog'
 import { GuidesScreen } from './guides/GuidesScreen'
 import { StoryPlayer } from './guides/StoryPlayer'
@@ -17,7 +16,7 @@ import { HomeScreen } from './home/HomeScreen'
 import { DesktopRail, MobileBottomDock, TopChromeBar } from './shell/NavChrome'
 import { WorkspaceProvider, useWorkspace } from './shell/WorkspaceContext'
 
-function WorkspaceShell() {
+function WorkspaceShell({ duo }: { duo: DuoLayoutState }) {
   const {
     activeTab,
     selectedAppSlug,
@@ -31,9 +30,8 @@ function WorkspaceShell() {
     toast,
   } = useWorkspace()
 
-  const duo = useDuoLayout()
-  const win = useWindowSize()
-  const showDesktopRail = win.width >= 768 && !duo.isPhysicalDuo
+  const isWide = useWidthAtLeast(768)
+  const showDesktopRail = isWide && !duo.isPhysicalDuo
 
   const unreadGuidesCount = useMemo(
     () =>
@@ -188,6 +186,28 @@ function WorkspaceShell() {
   )
 }
 
+function HomeHost({
+  actions,
+  onOpenSettings,
+  onOpenLogin,
+}: {
+  actions?: ReactNode
+  onOpenSettings?: () => void
+  onOpenLogin?: () => void
+}) {
+  const duo = useDuoLayout()
+  return (
+    <WorkspaceProvider
+      actions={actions}
+      onOpenSettings={onOpenSettings}
+      onOpenLogin={onOpenLogin}
+      isSplit={duo.isSplit}
+    >
+      <WorkspaceShell duo={duo} />
+    </WorkspaceProvider>
+  )
+}
+
 export default function Home({
   actions,
   onOpenSettings,
@@ -201,13 +221,7 @@ export default function Home({
 }) {
   return (
     <DuoRootProvider>
-      <WorkspaceProvider
-        actions={actions}
-        onOpenSettings={onOpenSettings}
-        onOpenLogin={onOpenLogin}
-      >
-        <WorkspaceShell />
-      </WorkspaceProvider>
+      <HomeHost actions={actions} onOpenSettings={onOpenSettings} onOpenLogin={onOpenLogin} />
     </DuoRootProvider>
   )
 }

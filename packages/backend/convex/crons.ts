@@ -1,0 +1,9 @@
+import { cronJobs } from "convex/server";
+import { internal } from "./_generated/api";
+
+const crons = cronJobs();
+
+crons.daily("prune state machine history", { hourUTC: 4, minuteUTC: 17 }, internal.machines.pruneOldHistory, {});
+crons.daily("prune old telemetry events", { hourUTC: 4, minuteUTC: 37 }, internal.telemetry.pruneOldEvents, {});
+
+export default crons;

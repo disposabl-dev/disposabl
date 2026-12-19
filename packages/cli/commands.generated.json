@@ -568,6 +568,9 @@
                   "type": "string",
                   "description": "ID of a document in \"_storage\""
                 },
+                "contentType": {
+                  "type": "string"
+                },
                 "label": {
                   "type": "string"
                 },

@@ -1,5 +1,5 @@
 import { useAction, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { isEmbeddedFrame } from './urlSync'
@@ -561,21 +561,45 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
  * Live Convex backend hook (ONLY mount inside a confirmed ConvexProvider!).
  * Seamlessly falls back to demo state when the user is signed out.
  */
-export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceBackendData {
+export function useLiveWorkspaceData(
+  selectedAppSlug: string | null,
+  options: { chatVisible?: boolean; previewsVisible?: boolean } = {},
+): WorkspaceBackendData {
+  const { chatVisible = true, previewsVisible = true } = options
   const { isAuthenticated } = useConvexAuth()
   const offline = useOfflineWorkspaceData(selectedAppSlug)
 
   const [visibleLimit, setVisibleLimit] = useState(5)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
+  const lastHistoryRef = useRef<{
+    messages: ChatMessageItem[]
+    hasMore: boolean
+    isActive: boolean
+    activeOrder: number | null
+    threadId: string | null
+  } | null>(null)
 
   const liveApps = useQuery(api.apps.index.list, isAuthenticated ? {} : 'skip')
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
   const liveConnections = useQuery(api.connections.index.status, isAuthenticated ? {} : 'skip')
   const startFlow = useAction(api.connections.index.startFlow)
-  const liveChat = useQuery(
-    api.agent.index.listRecent,
-    isAuthenticated ? { limit: visibleLimit } : 'skip',
+  const liveHistory = useQuery(
+    api.agent.index.listHistory,
+    isAuthenticated && chatVisible ? { limit: visibleLimit } : 'skip',
+  )
+  useEffect(() => {
+    if (liveHistory) {
+      lastHistoryRef.current = liveHistory
+      setLoadingEarlier(false)
+    }
+  }, [liveHistory])
+  const effectiveHistory = liveHistory ?? lastHistoryRef.current
+  const liveStream = useQuery(
+    api.agent.index.getActiveStream,
+    isAuthenticated && chatVisible && effectiveHistory?.isActive && effectiveHistory.threadId
+      ? { threadId: effectiveHistory.threadId, activeOrder: effectiveHistory.activeOrder }
+      : 'skip',
   )
   const sendMutation = useMutation(api.agent.index.sendMessage)
   const stopMutation = useMutation(api.agent.index.stopMessage)
@@ -603,8 +627,23 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
 
   const livePreviews = useQuery(
     api.previews.index.list,
-    activeLiveAppId ? { appId: activeLiveAppId } : 'skip',
+    activeLiveAppId && previewsVisible ? { appId: activeLiveAppId } : 'skip',
   )
+
+  const liveMessages = useMemo(() => {
+    const base = effectiveHistory?.messages ?? []
+    if (!liveStream?.length) return base
+    const merged = [...base]
+    for (const sm of liveStream) {
+      const idx = merged.findIndex(
+        (m) => m.key === sm.key || (m.order === sm.order && m.role === sm.role),
+      )
+      if (idx >= 0) merged[idx] = sm
+      else merged.push(sm)
+    }
+    merged.sort((a, b) => a.order - b.order)
+    return merged
+  }, [effectiveHistory?.messages, liveStream])
 
   const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
     if (!isAuthenticated) return offline.activeAppPreviews
@@ -667,11 +706,10 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
       offline.loadEarlierMessages()
       return
     }
-    if (!liveChat?.hasMore || loadingEarlier) return
+    if (!effectiveHistory?.hasMore || loadingEarlier) return
     setLoadingEarlier(true)
     setVisibleLimit((prev) => prev + 5)
-    setTimeout(() => setLoadingEarlier(false), 260)
-  }, [isAuthenticated, liveChat?.hasMore, loadingEarlier, offline])
+  }, [effectiveHistory?.hasMore, isAuthenticated, loadingEarlier, offline])
 
   const sendChatMessage = useCallback(
     async (text: string, attachments: SendAttachmentInput[] = []) => {
@@ -719,13 +757,13 @@ export function useLiveWorkspaceData(selectedAppSlug: string | null): WorkspaceB
     activeAppPreviews,
     connections,
     connectProvider,
-    messages: isAuthenticated ? (liveChat?.messages ?? []) : offline.messages,
-    hasMoreMessages: isAuthenticated ? Boolean(liveChat?.hasMore) : offline.hasMoreMessages,
+    messages: isAuthenticated ? liveMessages : offline.messages,
+    hasMoreMessages: isAuthenticated ? Boolean(effectiveHistory?.hasMore) : offline.hasMoreMessages,
     remainingEarlierCount: isAuthenticated ? 5 : offline.remainingEarlierCount,
     loadingEarlier: isAuthenticated ? loadingEarlier : offline.loadingEarlier,
     loadEarlierMessages,
-    chatActive: isAuthenticated ? Boolean(liveChat?.isActive) : offline.chatActive,
-    chatLoading: isAuthenticated && liveChat === undefined,
+    chatActive: isAuthenticated ? Boolean(effectiveHistory?.isActive) : offline.chatActive,
+    chatLoading: isAuthenticated && chatVisible && effectiveHistory === null,
     sendChatMessage,
     stopChatMessage,
     generateUploadUrl,

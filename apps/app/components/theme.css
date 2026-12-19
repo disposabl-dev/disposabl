@@ -639,6 +639,15 @@ body {
   }
 }
 
+@keyframes ds-story-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ds-spin,
   .ds-spin-linear,

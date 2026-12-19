@@ -1,11 +1,20 @@
-import { useWindowSize } from 'one'
-import { useCallback, useMemo, useState } from 'react'
+import { useWindowValues } from 'one'
+import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { DuoLayoutState } from './useDuoLayout'
 
 export type { DuoLayoutState, DuoPosture } from './useDuoLayout'
 
+export function useWidthAtLeast(minWidth: number): boolean {
+  const { width } = useWindowValues()
+  return useSyncExternalStore(
+    width.subscribe,
+    () => width.snapshot() >= minWidth,
+    () => false,
+  )
+}
+
 export function useDuoLayout(): DuoLayoutState {
-  const win = useWindowSize()
+  const canToggleSplit = useWidthAtLeast(960)
   const [manualSplit, setManualSplit] = useState(false)
 
   const toggleSplit = useCallback(() => setManualSplit((v) => !v), [])
@@ -13,7 +22,6 @@ export function useDuoLayout(): DuoLayoutState {
   const closeSplit = useCallback(() => setManualSplit(false), [])
 
   return useMemo<DuoLayoutState>(() => {
-    const canToggleSplit = win.width >= 960
     if (canToggleSplit && manualSplit) {
       return {
         posture: 'wide-split',
@@ -42,5 +50,5 @@ export function useDuoLayout(): DuoLayoutState {
       topHeightPx: null,
       duoBookDockBounds: null,
     }
-  }, [closeSplit, manualSplit, openSplit, toggleSplit, win.width])
+  }, [canToggleSplit, closeSplit, manualSplit, openSplit, toggleSplit])
 }

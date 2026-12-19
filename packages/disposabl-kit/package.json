@@ -1,6 +1,7 @@
 {
   "name": "@disposabl/kit",
   "private": true,
+  "sideEffects": ["**/*.css"],
   "scripts": {
     "lint": "bun scripts/changelog.ts && tsc -p server && tsc --noEmit --ignoreConfig --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && eslint server --report-unused-disable-directives --max-warnings 0"
   },
@@ -35,6 +36,8 @@
     "./cli": "./cli.generated.ts",
     "./server/lib/files": "./server/lib/files.ts",
     "./client/web": "./client/Web.web.tsx",
+    "./client/web-static": "./client/WebStatic.web.tsx",
+    "./client/welcome/*.jpg": "./client/welcome/*.jpg",
     "./routes": "./routes.ts"
   },
   "dependencies": {

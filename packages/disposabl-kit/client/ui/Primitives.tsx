@@ -4,16 +4,22 @@ import * as UI from 'one/ui'
 import type { CSSProperties, ReactNode } from 'react'
 
 const cx = (...parts: Array<string | false | undefined>) => parts.filter(Boolean).join(' ')
+type Base = { className?: string; style?: CSSProperties }
+type TextInputProps = Base & {
+  value: string
+  onValueChange: (next: string) => void
+  placeholder?: string
+  disabled?: boolean
+  'aria-label'?: string
+}
 
-export interface ButtonProps {
+export interface ButtonProps extends Base {
   children: ReactNode
   variant?: 'primary' | 'secondary' | 'ghost' | 'destructive'
   size?: 'sm' | 'md' | 'lg'
   disabled?: boolean
   loading?: boolean
   haptic?: boolean
-  className?: string
-  style?: CSSProperties
   'aria-label'?: string
   onClick?: () => void
 }
@@ -34,12 +40,7 @@ export function Button({
     <UI.Button
       disabled={disabled || loading}
       aria-label={ariaLabel}
-      className={cx(
-        'dsui-btn',
-        `dsui-btn-${variant}`,
-        size !== 'md' && `dsui-btn-${size}`,
-        className,
-      )}
+      className={cx('dsui-btn', `dsui-btn-${variant}`, size !== 'md' && `dsui-btn-${size}`, className)}
       style={style}
       onClick={() => {
         if (haptic) One.Haptics.selection()
@@ -52,15 +53,7 @@ export function Button({
   )
 }
 
-export function Card({
-  children,
-  className,
-  style,
-}: {
-  children: ReactNode
-  className?: string
-  style?: CSSProperties
-}) {
+export function Card({ children, className, style }: Base & { children: ReactNode }) {
   return (
     <div className={cx('dsui-card', className)} style={style}>
       {children}
@@ -74,13 +67,7 @@ export function Section({
   children,
   className,
   style,
-}: {
-  title?: string
-  action?: ReactNode
-  children: ReactNode
-  className?: string
-  style?: CSSProperties
-}) {
+}: Base & { title?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className={cx('dsui-section', className)} style={style}>
       {title || action ? (
@@ -102,14 +89,12 @@ export function ListRow({
   onClick,
   className,
   style,
-}: {
+}: Base & {
   title: ReactNode
   subtitle?: ReactNode
   leading?: ReactNode
   trailing?: ReactNode
   onClick?: () => void
-  className?: string
-  style?: CSSProperties
 }) {
   const inner = (
     <>
@@ -121,21 +106,18 @@ export function ListRow({
       {trailing}
     </>
   )
-  if (onClick) {
-    return (
-      <UI.Button
-        className={cx('dsui-row', className)}
-        style={style}
-        onClick={() => {
-          One.Haptics.selection()
-          onClick()
-        }}
-      >
-        {inner}
-      </UI.Button>
-    )
-  }
-  return (
+  return onClick ? (
+    <UI.Button
+      className={cx('dsui-row', className)}
+      style={style}
+      onClick={() => {
+        One.Haptics.selection()
+        onClick()
+      }}
+    >
+      {inner}
+    </UI.Button>
+  ) : (
     <div className={cx('dsui-row', className)} style={style}>
       {inner}
     </div>
@@ -147,12 +129,7 @@ export function Badge({
   tone = 'neutral',
   className,
   style,
-}: {
-  children: ReactNode
-  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
-  className?: string
-  style?: CSSProperties
-}) {
+}: Base & { children: ReactNode; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' }) {
   return (
     <span className={cx('dsui-badge', `dsui-badge-${tone}`, className)} style={style}>
       {children}
@@ -167,13 +144,11 @@ export function Segmented<T extends string>({
   'aria-label': ariaLabel = 'Options',
   className,
   style,
-}: {
+}: Base & {
   value: T
   options: ReadonlyArray<{ value: T; label: string }>
   onChange: (value: T) => void
   'aria-label'?: string
-  className?: string
-  style?: CSSProperties
 }) {
   return (
     <div className={cx('dsui-segmented', className)} role="group" aria-label={ariaLabel} style={style}>
@@ -224,64 +199,12 @@ export function Field({
   )
 }
 
-export function Input({
-  value,
-  onValueChange,
-  placeholder,
-  disabled,
-  'aria-label': ariaLabel,
-  className,
-  style,
-}: {
-  value: string
-  onValueChange: (next: string) => void
-  placeholder?: string
-  disabled?: boolean
-  'aria-label'?: string
-  className?: string
-  style?: CSSProperties
-}) {
-  return (
-    <UI.Input
-      value={value}
-      onValueChange={onValueChange}
-      placeholder={placeholder}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      className={cx('dsui-input', className)}
-      style={style}
-    />
-  )
+export function Input({ className, ...props }: TextInputProps) {
+  return <UI.Input {...props} className={cx('dsui-input', className)} />
 }
 
-export function TextArea({
-  value,
-  onValueChange,
-  placeholder,
-  disabled,
-  'aria-label': ariaLabel,
-  className,
-  style,
-}: {
-  value: string
-  onValueChange: (next: string) => void
-  placeholder?: string
-  disabled?: boolean
-  'aria-label'?: string
-  className?: string
-  style?: CSSProperties
-}) {
-  return (
-    <UI.TextArea
-      value={value}
-      onValueChange={onValueChange}
-      placeholder={placeholder}
-      disabled={disabled}
-      aria-label={ariaLabel}
-      className={cx('dsui-textarea', className)}
-      style={style}
-    />
-  )
+export function TextArea({ className, ...props }: TextInputProps) {
+  return <UI.TextArea {...props} className={cx('dsui-textarea', className)} />
 }
 
 export function SwitchRow({

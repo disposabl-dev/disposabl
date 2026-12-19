@@ -1,10 +1,37 @@
 import type {
   ChangelogDay,
+  ChangelogDocument,
   ChangelogEntry,
   ChangelogPlatform,
   FullChangelogCommit,
   FullChangelogDay,
+  FullChangelogDocument,
 } from './types'
+
+export const CHANGELOG_PLATFORMS: readonly ChangelogPlatform[] = [
+  'web',
+  'ios',
+  'android',
+  'macos',
+  'linux',
+  'windows',
+  'api',
+  'mcp',
+  'cli',
+  'typescript-sdk',
+  'claude-plugin',
+  'codex-plugin',
+  'general',
+]
+
+export const DEVELOPER_PLATFORMS = new Set<ChangelogPlatform>([
+  'api',
+  'mcp',
+  'cli',
+  'typescript-sdk',
+  'claude-plugin',
+  'codex-plugin',
+])
 
 const LABELS: Record<ChangelogPlatform, string> = {
   web: 'Web',
@@ -22,13 +49,59 @@ const LABELS: Record<ChangelogPlatform, string> = {
   general: 'All platforms',
 }
 
+const ALIASES: Record<string, ChangelogPlatform> = {
+  web: 'web',
+  website: 'web',
+  ios: 'ios',
+  iphone: 'ios',
+  ipad: 'ios',
+  android: 'android',
+  macos: 'macos',
+  mac: 'macos',
+  osx: 'macos',
+  linux: 'linux',
+  windows: 'windows',
+  win: 'windows',
+  api: 'api',
+  rest: 'api',
+  mcp: 'mcp',
+  cli: 'cli',
+  'typescript-sdk': 'typescript-sdk',
+  sdk: 'typescript-sdk',
+  'ts-sdk': 'typescript-sdk',
+  'claude-plugin': 'claude-plugin',
+  claude: 'claude-plugin',
+  'codex-plugin': 'codex-plugin',
+  codex: 'codex-plugin',
+  general: 'general',
+  all: 'general',
+}
+
 export function platformLabel(platform: ChangelogPlatform): string {
   return LABELS[platform] ?? platform
 }
 
-export interface FilteredChangelogDay {
-  day: ChangelogDay
-  entries: ChangelogEntry[]
+export function normalizeChangelogPlatform(raw: string): ChangelogPlatform | null {
+  return ALIASES[raw.trim().toLowerCase().replace(/[\s_]+/g, '-')] ?? null
+}
+
+function matchesEntry(entry: ChangelogEntry, selectedPlatform: string, query: string): boolean {
+  if (
+    selectedPlatform &&
+    !entry.platforms.includes(selectedPlatform as ChangelogPlatform) &&
+    !entry.platforms.includes('general')
+  ) {
+    return false
+  }
+  if (!query) return true
+  return (
+    entry.title.toLowerCase().includes(query) ||
+    (entry.summary?.toLowerCase().includes(query) ?? false) ||
+    entry.bullets.some((b) => b.toLowerCase().includes(query)) ||
+    entry.platforms.some(
+      (p) => p.toLowerCase().includes(query) || platformLabel(p).toLowerCase().includes(query),
+    )
+  )
 }
 
 export function filterChangelogDays(
@@ -36,39 +109,16 @@ export function filterChangelogDays(
   selectedPlatform: string,
   rawQuery: string,
   includeTechnical = false,
-): FilteredChangelogDay[] {
+): Array<{ day: ChangelogDay; entries: ChangelogEntry[] }> {
   const query = rawQuery.trim().toLowerCase()
-  const result: FilteredChangelogDay[] = []
-
+  const out: Array<{ day: ChangelogDay; entries: ChangelogEntry[] }> = []
   for (const day of days) {
-    const entries = day.entries.filter((entry) => {
-      if (!includeTechnical && entry.technical) return false
-      if (selectedPlatform) {
-        const appliesToSelected =
-          entry.platforms.includes(selectedPlatform as ChangelogPlatform) ||
-          entry.platforms.includes('general')
-        if (!appliesToSelected) return false
-      }
-      if (!query) return true
-      if (entry.title.toLowerCase().includes(query)) return true
-      if (entry.summary?.toLowerCase().includes(query)) return true
-      if (entry.bullets.some((bullet) => bullet.toLowerCase().includes(query))) return true
-      return entry.platforms.some(
-        (platform) =>
-          platform.toLowerCase().includes(query) ||
-          platformLabel(platform).toLowerCase().includes(query),
-      )
-    })
-    if (entries.length) result.push({ day, entries })
+    const entries = day.entries.filter(
+      (e) => (includeTechnical || !e.technical) && matchesEntry(e, selectedPlatform, query),
+    )
+    if (entries.length) out.push({ day, entries })
   }
-
-  return result
-}
-
-export interface FilteredFullDay {
-  day: FullChangelogDay
-  commits: FullChangelogCommit[]
-  entries: ChangelogEntry[]
+  return out
 }
 
 export function filterFullChangelogDays(
@@ -76,48 +126,102 @@ export function filterFullChangelogDays(
   selectedPlatform: string,
   selectedType: string,
   rawQuery: string,
-): FilteredFullDay[] {
+): Array<{ day: FullChangelogDay; commits: FullChangelogCommit[]; entries: ChangelogEntry[] }> {
   const query = rawQuery.trim().toLowerCase()
-  const result: FilteredFullDay[] = []
-
+  const out: Array<{
+    day: FullChangelogDay
+    commits: FullChangelogCommit[]
+    entries: ChangelogEntry[]
+  }> = []
   for (const day of days) {
     const commits = selectedPlatform
       ? []
-      : day.commits.filter((commit) => {
-          if (selectedType && commit.type !== selectedType) return false
+      : day.commits.filter((c) => {
+          if (selectedType && c.type !== selectedType) return false
           if (!query) return true
           return (
-            commit.hash.toLowerCase().includes(query) ||
-            commit.subject.toLowerCase().includes(query) ||
-            (commit.scope?.toLowerCase().includes(query) ?? false) ||
-            (commit.body?.some((line) => line.toLowerCase().includes(query)) ?? false)
+            c.hash.toLowerCase().includes(query) ||
+            c.subject.toLowerCase().includes(query) ||
+            (c.scope?.toLowerCase().includes(query) ?? false) ||
+            (c.body?.some((l) => l.toLowerCase().includes(query)) ?? false)
           )
         })
     const entries = selectedType
       ? []
-      : day.entries.filter((entry) => {
-          if (selectedPlatform) {
-            const appliesToSelected =
-              entry.platforms.includes(selectedPlatform as ChangelogPlatform) ||
-              entry.platforms.includes('general')
-            if (!appliesToSelected) return false
-          }
-          if (!query) return true
-          return (
-            entry.title.toLowerCase().includes(query) ||
-            (entry.summary?.toLowerCase().includes(query) ?? false) ||
-            entry.bullets.some((bullet) => bullet.toLowerCase().includes(query)) ||
-            entry.platforms.some(
-              (platform) =>
-                platform.toLowerCase().includes(query) ||
-                platformLabel(platform).toLowerCase().includes(query),
-            )
-          )
-        })
-    if (commits.length || entries.length) result.push({ day, commits, entries })
+      : day.entries.filter((e) => matchesEntry(e, selectedPlatform, query))
+    if (commits.length || entries.length) out.push({ day, commits, entries })
   }
+  return out
+}
 
-  return result
+function renderEntryMd(entry: ChangelogEntry, heading: string): string[] {
+  const out: string[] = []
+  const visible = entry.platforms.filter((p) => p !== 'general')
+  const labelList = visible.map(platformLabel).join(', ')
+  if (entry.title) out.push(`${heading} ${entry.title}${labelList ? ` (${labelList})` : ''}`, '')
+  else if (labelList) out.push(`${heading} ${labelList}`, '')
+  if (entry.summary) out.push(entry.summary, '')
+  if (entry.bullets.length) {
+    for (const bullet of entry.bullets) out.push(`- ${bullet}`)
+    out.push('')
+  }
+  return out
+}
+
+export function formatChangelogDayMd(appName: string, day: ChangelogDay): string {
+  return (
+    [`# ${appName} — ${day.label}`, '', ...day.entries.flatMap((e) => renderEntryMd(e, '##'))]
+      .join('\n')
+      .trimEnd() + '\n'
+  )
+}
+
+export function formatChangelogMd(doc: ChangelogDocument): string {
+  const lines = [
+    `# ${doc.appName} — What's new`,
+    '',
+    ...(doc.days.length
+      ? doc.days.flatMap((d) => [
+          `## ${d.label}`,
+          '',
+          ...d.entries.flatMap((e) => renderEntryMd(e, '###')),
+        ])
+      : ['No updates published yet.', '']),
+  ]
+  return lines.join('\n').trimEnd() + '\n'
+}
+
+export function formatFullChangelogDayMd(appName: string, day: FullChangelogDay): string {
+  const lines = [`# ${appName} Full Changelog — ${day.label}`, '']
+  if (day.entries.length) {
+    lines.push('## Highlights', '', ...day.entries.flatMap((e) => renderEntryMd(e, '###')))
+  }
+  if (day.commits.length) {
+    lines.push('## Commits', '', ...day.commits.map((c) => `- \`${c.hash}\` ${c.subject}`), '')
+  }
+  return lines.join('\n').trimEnd() + '\n'
+}
+
+export function formatFullChangelogMd(doc: FullChangelogDocument): string {
+  const lines = [
+    `# ${doc.appName} Full Changelog`,
+    '',
+    `Deterministic log of repository changes (${doc.totalCommits} ${doc.totalCommits === 1 ? 'commit' : 'commits'}). Human-readable updates: \`/changelog\`.`,
+    '',
+  ]
+  if (!doc.days.length) {
+    lines.push('No repository changes recorded yet.', '')
+  } else {
+    for (const day of doc.days) {
+      lines.push(`## ${day.label}`, '')
+      for (const entry of day.entries) lines.push(...renderEntryMd(entry, '###'))
+      if (day.commits.length) {
+        for (const c of day.commits) lines.push(`- \`${c.hash}\` ${c.subject}`)
+        lines.push('')
+      }
+    }
+  }
+  return lines.join('\n').trimEnd() + '\n'
 }
 
 export type InlineToken =
@@ -127,38 +231,24 @@ export type InlineToken =
   | { kind: 'link'; label: string; href: string }
 
 function isSafeHref(href: string): boolean {
-  const trimmed = href.trim()
-  return (
-    trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://') ||
-    (trimmed.startsWith('/') && !trimmed.startsWith('//'))
-  )
+  const t = href.trim()
+  return t.startsWith('https://') || t.startsWith('http://') || (t.startsWith('/') && !t.startsWith('//'))
 }
 
 export function parseInlineMarkdown(input: string): InlineToken[] {
   const tokens: InlineToken[] = []
   const pattern = /`([^`]+)`|\*\*([^*]+)\*\*|\[([^\]]+)\]\(([^)]+)\)/g
-  let lastIndex = 0
-  let match: RegExpExecArray | null
-
-  while ((match = pattern.exec(input)) !== null) {
-    if (match.index > lastIndex) {
-      tokens.push({ kind: 'text', value: input.slice(lastIndex, match.index) })
-    }
-    if (match[1] !== undefined) {
-      tokens.push({ kind: 'code', value: match[1] })
-    } else if (match[2] !== undefined) {
-      tokens.push({ kind: 'strong', value: match[2] })
-    } else if (match[3] !== undefined && match[4] !== undefined && isSafeHref(match[4])) {
-      tokens.push({ kind: 'link', label: match[3], href: match[4].trim() })
-    } else {
-      tokens.push({ kind: 'text', value: match[0] })
-    }
-    lastIndex = pattern.lastIndex
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = pattern.exec(input)) !== null) {
+    if (m.index > last) tokens.push({ kind: 'text', value: input.slice(last, m.index) })
+    if (m[1] !== undefined) tokens.push({ kind: 'code', value: m[1] })
+    else if (m[2] !== undefined) tokens.push({ kind: 'strong', value: m[2] })
+    else if (m[3] !== undefined && m[4] !== undefined && isSafeHref(m[4])) {
+      tokens.push({ kind: 'link', label: m[3], href: m[4].trim() })
+    } else tokens.push({ kind: 'text', value: m[0] })
+    last = pattern.lastIndex
   }
-
-  if (lastIndex < input.length) {
-    tokens.push({ kind: 'text', value: input.slice(lastIndex) })
-  }
+  if (last < input.length) tokens.push({ kind: 'text', value: input.slice(last) })
   return tokens
 }

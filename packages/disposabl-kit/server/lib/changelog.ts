@@ -1,3 +1,9 @@
+import {
+  formatChangelogDayMd,
+  formatChangelogMd,
+  formatFullChangelogDayMd,
+  formatFullChangelogMd,
+} from "../../client/changelog/helpers";
 import type {
   ChangelogDay,
   ChangelogDocument,
@@ -8,15 +14,6 @@ import type {
 const CONTENT_HEADERS = {
   "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
   "X-Content-Type-Options": "nosniff",
-} as const;
-
-const HTML_HEADERS = {
-  "Content-Type": "text/html; charset=utf-8",
-  "Content-Security-Policy": "frame-ancestors 'none'",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-store",
-  "X-Content-Type-Options": "nosniff",
-  Vary: "Accept",
 } as const;
 
 export function selectChangelogFormat(accept: string | null): "html" | "markdown" | "json" {
@@ -39,82 +36,71 @@ function textResponse(body: string, contentType: string, vary = false): Response
 }
 
 async function resolveDocRoutes<
-  Doc extends { markdown: string; days: readonly Day[] },
-  Day extends { date: string; markdown: string },
+  Doc extends { appName: string; days: readonly Day[] },
+  Day extends { date: string },
 >(
   base: string,
   pathname: string,
   accept: string | null,
   doc: Doc,
+  renderDocMd: (d: Doc) => string,
+  renderDayMd: (appName: string, day: Day) => string,
   readPageHtml: (assetPath: string) => Promise<Response | null>,
-  options: { hasPerDayHtml: boolean },
 ): Promise<Response> {
-  if (pathname === `${base}.md`) {
-    return textResponse(doc.markdown, "text/markdown; charset=utf-8");
-  }
+  if (pathname === `${base}.md`) return textResponse(renderDocMd(doc), "text/markdown; charset=utf-8");
   if (pathname === `${base}.json`) {
     return textResponse(JSON.stringify(doc, null, 2) + "\n", "application/json; charset=utf-8");
   }
 
-  const respondDoc = async (
-    assetPath: string,
-    jsonPayload: Doc | Day,
-    markdown: string,
-  ): Promise<Response> => {
+  const respondDoc = async (jsonPayload: Doc | Day, markdown: () => string): Promise<Response> => {
     const format = selectChangelogFormat(accept);
-    if (format === "markdown") return textResponse(markdown, "text/markdown; charset=utf-8", true);
+    if (format === "markdown") return textResponse(markdown(), "text/markdown; charset=utf-8", true);
     if (format === "json") {
       return textResponse(JSON.stringify(jsonPayload, null, 2) + "\n", "application/json; charset=utf-8", true);
     }
-    const page = await readPageHtml(assetPath);
-    if (!page) return new Response("Page unavailable", { status: 503 });
-    return new Response(page.body, { status: 200, headers: HTML_HEADERS });
+    return (await readPageHtml(`${base}.html`)) ?? new Response("Page unavailable", { status: 503 });
   };
 
   if (pathname === base || pathname === `${base}/` || pathname === `${base}.html`) {
-    return respondDoc(`${base}.html`, doc, doc.markdown);
+    return respondDoc(doc, () => renderDocMd(doc));
   }
 
   const prefix = `${base}/`;
   if (pathname.startsWith(prefix)) {
     const rest = pathname.slice(prefix.length).replace(/\/+$/, "");
-    const mdMatch = /^(\d{4}-\d{2}-\d{2})\.md$/.exec(rest);
-    if (mdMatch) {
-      const day = doc.days.find((d) => d.date === mdMatch[1]);
-      return day ? textResponse(day.markdown, "text/markdown; charset=utf-8") : new Response("Not Found", { status: 404 });
-    }
-    const jsonMatch = /^(\d{4}-\d{2}-\d{2})\.json$/.exec(rest);
-    if (jsonMatch) {
-      const day = doc.days.find((d) => d.date === jsonMatch[1]);
-      return day
-        ? textResponse(JSON.stringify(day, null, 2) + "\n", "application/json; charset=utf-8")
-        : new Response("Not Found", { status: 404 });
-    }
-    const htmlMatch = /^(\d{4}-\d{2}-\d{2})(?:\.html)?$/.exec(rest);
-    if (htmlMatch) {
-      const day = doc.days.find((d) => d.date === htmlMatch[1]);
-      if (day) {
-        const assetPath = options.hasPerDayHtml ? `${base}/${day.date}.html` : `${base}.html`;
-        return respondDoc(assetPath, day, day.markdown);
+    const m = /^(\d{4}-\d{2}-\d{2})(?:\.(md|json|html))?$/.exec(rest);
+    if (m) {
+      const day = doc.days.find((d) => d.date === m[1]);
+      if (!day) return new Response("Not Found", { status: 404 });
+      if (m[2] === "md") return textResponse(renderDayMd(doc.appName, day), "text/markdown; charset=utf-8");
+      if (m[2] === "json") {
+        return textResponse(JSON.stringify(day, null, 2) + "\n", "application/json; charset=utf-8");
       }
+      return respondDoc(day, () => renderDayMd(doc.appName, day));
     }
   }
 
   return new Response("Not Found", { status: 404 });
 }
 
-export async function resolveChangelogResponse(
+export function resolveChangelogResponse(
   pathname: string,
   accept: string | null,
   doc: ChangelogDocument,
   readPageHtml: (assetPath: string) => Promise<Response | null>,
 ): Promise<Response> {
-  return resolveDocRoutes<ChangelogDocument, ChangelogDay>("/changelog", pathname, accept, doc, readPageHtml, {
-    hasPerDayHtml: false,
-  });
+  return resolveDocRoutes<ChangelogDocument, ChangelogDay>(
+    "/changelog",
+    pathname,
+    accept,
+    doc,
+    formatChangelogMd,
+    formatChangelogDayMd,
+    readPageHtml,
+  );
 }
 
-export async function resolveFullChangelogResponse(
+export function resolveFullChangelogResponse(
   pathname: string,
   accept: string | null,
   doc: FullChangelogDocument,
@@ -125,7 +111,8 @@ export async function resolveFullChangelogResponse(
     pathname,
     accept,
     doc,
+    formatFullChangelogMd,
+    formatFullChangelogDayMd,
     readPageHtml,
-    { hasPerDayHtml: false },
   );
 }

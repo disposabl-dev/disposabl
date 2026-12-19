@@ -6,85 +6,30 @@ import { AppLogo } from '../AppLogo'
 import {
   filterChangelogDays,
   filterFullChangelogDays,
+  formatChangelogMd,
+  formatFullChangelogMd,
   parseInlineMarkdown,
   platformLabel,
 } from './helpers'
 import { PlatformIcon } from './PlatformIcon.web'
 import type { ChangelogDocument, ChangelogEntry, FullChangelogDocument } from './types'
 
-function SearchIcon() {
-  return (
-    <svg
-      className="changelog-search-icon"
-      width={15}
-      height={15}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.85}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <circle cx={11} cy={11} r={7.5} />
-      <path d="m20 20-3.8-3.8" />
-    </svg>
-  )
-}
-
-function CopyIcon({ copied }: { copied: boolean }) {
-  return copied ? (
-    <svg
-      width={14}
-      height={14}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <path d="M20 6 9 17l-5-5" />
-    </svg>
-  ) : (
-    <svg
-      width={14}
-      height={14}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.85}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-    >
-      <rect x={9} y={9} width={11} height={11} rx={2} />
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-    </svg>
-  )
-}
-
 function InlineText({ text }: { text: string }) {
   const tokens = useMemo(() => parseInlineMarkdown(text), [text])
   return (
     <>
-      {tokens.map((token, index) => {
-        if (token.kind === 'code') return <code key={index}>{token.value}</code>
-        if (token.kind === 'strong') return <strong key={index}>{token.value}</strong>
-        if (token.kind === 'link') {
-          const external = token.href.startsWith('http://') || token.href.startsWith('https://')
+      {tokens.map((t, i) => {
+        if (t.kind === 'code') return <code key={i}>{t.value}</code>
+        if (t.kind === 'strong') return <strong key={i}>{t.value}</strong>
+        if (t.kind === 'link') {
+          const ext = t.href.startsWith('http://') || t.href.startsWith('https://')
           return (
-            <a
-              key={index}
-              href={token.href}
-              {...(external ? { target: '_blank', rel: 'noreferrer' } : {})}
-            >
-              {token.label}
+            <a key={i} href={t.href} {...(ext ? { target: '_blank', rel: 'noreferrer' } : {})}>
+              {t.label}
             </a>
           )
         }
-        return <span key={index}>{token.value}</span>
+        return <span key={i}>{t.value}</span>
       })}
     </>
   )
@@ -123,6 +68,19 @@ function EntryCard({ entry }: { entry: ChangelogEntry }) {
   )
 }
 
+function DayRail({ date, label }: { date: string; label: string }) {
+  return (
+    <aside className="changelog-day-rail">
+      <div className="changelog-day-sticky">
+        <a className="changelog-day-date" href={`#${date}`}>
+          <span className="changelog-day-dot" aria-hidden="true" />
+          <time dateTime={date}>{label}</time>
+        </a>
+      </div>
+    </aside>
+  )
+}
+
 export function ChangelogPage({
   defaultTechnical = false,
   document = generatedChangelog,
@@ -149,11 +107,10 @@ export function ChangelogPage({
   }, [copied])
 
   const consumerPlatforms = useMemo(
-    () => document.platforms.filter((option) => !option.technical),
+    () => document.platforms.filter((o) => !o.technical),
     [document.platforms],
   )
   const visiblePlatforms = showTechnical ? document.platforms : consumerPlatforms
-
   const filteredCleanDays = useMemo(
     () => filterChangelogDays(document.days, selectedPlatform, query, false),
     [document.days, selectedPlatform, query],
@@ -162,15 +119,14 @@ export function ChangelogPage({
     () => filterFullChangelogDays(fullDocument.days, selectedPlatform, selectedType, query),
     [fullDocument.days, selectedPlatform, selectedType, query],
   )
-
   const hasCleanUpdates = useMemo(
-    () => document.days.some((day) => day.entries.some((entry) => !entry.technical)),
+    () => document.days.some((d) => d.entries.some((e) => !e.technical)),
     [document.days],
   )
   const hasTechnicalData =
-    fullDocument.totalCommits > 0 || document.platforms.some((option) => option.technical)
+    fullDocument.totalCommits > 0 || document.platforms.some((o) => o.technical)
 
-  function handleToggleTechnical() {
+  const handleToggleTechnical = () => {
     setShowTechnical((prev) => {
       const next = !prev
       if (!next) {
@@ -183,24 +139,14 @@ export function ChangelogPage({
     })
   }
 
-  function togglePlatform(platform: string) {
-    setSelectedPlatform((prev) => (prev === platform ? '' : platform))
-    setSelectedType('')
-  }
-
-  function toggleCommitType(type: string) {
-    setSelectedType((prev) => (prev === type ? '' : type))
-    setSelectedPlatform('')
-  }
-
-  function clearFilters() {
+  const clearFilters = () => {
     setQuery('')
     setSelectedPlatform('')
     setSelectedType('')
   }
 
-  async function copyMarkdown() {
-    const text = showTechnical ? fullDocument.markdown : document.markdown
+  const copyMarkdown = async () => {
+    const text = showTechnical ? formatFullChangelogMd(fullDocument) : formatChangelogMd(document)
     if (!text) return
     try {
       await navigator.clipboard.writeText(text)
@@ -211,8 +157,6 @@ export function ChangelogPage({
   }
 
   const appName = document.appName || fullDocument.appName || project.name
-  const hasAnyContent = hasCleanUpdates || hasTechnicalData
-  const showControls = hasAnyContent
 
   return (
     <main
@@ -232,16 +176,33 @@ export function ChangelogPage({
               onClick={() => void copyMarkdown()}
               data-testid="changelog-full-copy-markdown"
             >
-              <CopyIcon copied={copied} />
+              <svg
+                width={14}
+                height={14}
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={copied ? 2 : 1.85}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                {copied ? (
+                  <path d="M20 6 9 17l-5-5" />
+                ) : (
+                  <>
+                    <rect x={9} y={9} width={11} height={11} rx={2} />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </>
+                )}
+              </svg>
               <span>{copied ? 'Copied' : 'Copy Markdown'}</span>
             </button>
           ) : null}
         </header>
 
         <section className="changelog-hero">
-          <h1 data-testid="changelog-heading">
-            {showTechnical ? 'Full changelog' : 'What’s new'}
-          </h1>
+          <h1 data-testid="changelog-heading">{showTechnical ? 'Full changelog' : 'What’s new'}</h1>
           <p className="changelog-subtitle">
             {showTechnical
               ? fullDocument.totalCommits > 0
@@ -251,20 +212,30 @@ export function ChangelogPage({
           </p>
         </section>
 
-        {showControls ? (
-          <section
-            className="changelog-controls"
-            aria-label="Filter updates"
-            data-testid="changelog-controls"
-          >
+        {hasCleanUpdates || hasTechnicalData ? (
+          <section className="changelog-controls" aria-label="Filter updates" data-testid="changelog-controls">
             <div className="changelog-search-row">
               <div className="changelog-search-wrap">
-                <SearchIcon />
+                <svg
+                  className="changelog-search-icon"
+                  width={15}
+                  height={15}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.85}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx={11} cy={11} r={7.5} />
+                  <path d="m20 20-3.8-3.8" />
+                </svg>
                 <input
                   type="search"
                   className="changelog-search"
                   value={query}
-                  onChange={(event) => setQuery(event.currentTarget.value)}
+                  onChange={(e) => setQuery(e.currentTarget.value)}
                   placeholder={showTechnical ? 'Search commits, API, updates…' : 'Search updates…'}
                   aria-label="Search updates"
                   data-testid="changelog-search"
@@ -286,9 +257,7 @@ export function ChangelogPage({
                   type="button"
                   role="switch"
                   aria-checked={showTechnical}
-                  className={
-                    showTechnical ? 'changelog-switch changelog-switch-on' : 'changelog-switch'
-                  }
+                  className={showTechnical ? 'changelog-switch changelog-switch-on' : 'changelog-switch'}
                   onClick={handleToggleTechnical}
                   data-testid="changelog-developer-toggle"
                 >
@@ -301,20 +270,13 @@ export function ChangelogPage({
             </div>
 
             {visiblePlatforms.length >= 2 || (showTechnical && fullDocument.types.length > 1) ? (
-              <div
-                className="changelog-filters"
-                role="group"
-                aria-label="Filter updates"
-                data-testid="changelog-filters"
-              >
+              <div className="changelog-filters" role="group" aria-label="Filter updates" data-testid="changelog-filters">
                 <button
                   type="button"
                   className={
-                    selectedPlatform === '' && selectedType === ''
-                      ? 'changelog-pill changelog-pill-active'
-                      : 'changelog-pill'
+                    !selectedPlatform && !selectedType ? 'changelog-pill changelog-pill-active' : 'changelog-pill'
                   }
-                  aria-pressed={selectedPlatform === '' && selectedType === ''}
+                  aria-pressed={!selectedPlatform && !selectedType}
                   onClick={() => {
                     setSelectedPlatform('')
                     setSelectedType('')
@@ -331,7 +293,10 @@ export function ChangelogPage({
                       type="button"
                       className={active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
                       aria-pressed={active}
-                      onClick={() => togglePlatform(option.platform)}
+                      onClick={() => {
+                        setSelectedPlatform((prev) => (prev === option.platform ? '' : option.platform))
+                        setSelectedType('')
+                      }}
                       data-testid={`changelog-filter-${option.platform}`}
                     >
                       <PlatformIcon platform={option.platform} size={14} />
@@ -346,11 +311,12 @@ export function ChangelogPage({
                         <button
                           key={`type-${type}`}
                           type="button"
-                          className={
-                            active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'
-                          }
+                          className={active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
                           aria-pressed={active}
-                          onClick={() => toggleCommitType(type)}
+                          onClick={() => {
+                            setSelectedType((prev) => (prev === type ? '' : type))
+                            setSelectedPlatform('')
+                          }}
                         >
                           <span>{type}</span>
                         </button>
@@ -372,35 +338,18 @@ export function ChangelogPage({
             <section className="changelog-state" data-testid="changelog-no-results">
               <h2>No matching updates</h2>
               <p>Try a different search term or clear your filter.</p>
-              <button
-                type="button"
-                className="changelog-pill changelog-pill-active"
-                onClick={clearFilters}
-              >
+              <button type="button" className="changelog-pill changelog-pill-active" onClick={clearFilters}>
                 Clear filters
               </button>
             </section>
           ) : (
             <section className="changelog-timeline" data-testid="changelog-timeline">
               {filteredCleanDays.map(({ day, entries }) => (
-                <article
-                  key={day.date}
-                  id={day.date}
-                  className="changelog-day"
-                  data-testid={`changelog-day-${day.date}`}
-                >
-                  <aside className="changelog-day-rail">
-                    <div className="changelog-day-sticky">
-                      <a className="changelog-day-date" href={`#${day.date}`}>
-                        <span className="changelog-day-dot" aria-hidden="true" />
-                        <time dateTime={day.date}>{day.label}</time>
-                      </a>
-                    </div>
-                  </aside>
-
+                <article key={day.date} id={day.date} className="changelog-day" data-testid={`changelog-day-${day.date}`}>
+                  <DayRail date={day.date} label={day.label} />
                   <div className="changelog-day-body">
-                    {entries.map((entry, index) => (
-                      <EntryCard key={`${day.date}-${entry.title}-${index}`} entry={entry} />
+                    {entries.map((entry, i) => (
+                      <EntryCard key={`${day.date}-${entry.title}-${i}`} entry={entry} />
                     ))}
                   </div>
                 </article>
@@ -416,11 +365,7 @@ export function ChangelogPage({
           <section className="changelog-state" data-testid="changelog-no-results">
             <h2>No matching changes</h2>
             <p>Try a different search term or clear your filter.</p>
-            <button
-              type="button"
-              className="changelog-pill changelog-pill-active"
-              onClick={clearFilters}
-            >
+            <button type="button" className="changelog-pill changelog-pill-active" onClick={clearFilters}>
               Clear filters
             </button>
           </section>
@@ -428,24 +373,15 @@ export function ChangelogPage({
           <section className="changelog-timeline" data-testid="changelog-full-timeline">
             {filteredFullDays.map(({ day, commits, entries }) => (
               <article key={day.date} id={day.date} className="changelog-day">
-                <aside className="changelog-day-rail">
-                  <div className="changelog-day-sticky">
-                    <a className="changelog-day-date" href={`#${day.date}`}>
-                      <span className="changelog-day-dot" aria-hidden="true" />
-                      <time dateTime={day.date}>{day.label}</time>
-                    </a>
-                  </div>
-                </aside>
-
+                <DayRail date={day.date} label={day.label} />
                 <div className="changelog-day-body">
                   {entries.length > 0 ? (
                     <div className="changelog-full-highlights">
-                      {entries.map((entry, index) => (
-                        <EntryCard key={`${day.date}-entry-${index}`} entry={entry} />
+                      {entries.map((entry, i) => (
+                        <EntryCard key={`${day.date}-entry-${i}`} entry={entry} />
                       ))}
                     </div>
                   ) : null}
-
                   {commits.length > 0 ? (
                     <ul className="changelog-commit-list">
                       {commits.map((commit) => (
@@ -453,12 +389,10 @@ export function ChangelogPage({
                           <div className="changelog-commit-row">
                             <code className="changelog-commit-hash">{commit.hash}</code>
                             <span className="changelog-commit-type">{commit.type}</span>
-                            {commit.scope ? (
-                              <span className="changelog-commit-scope">{commit.scope}</span>
-                            ) : null}
+                            {commit.scope ? <span className="changelog-commit-scope">{commit.scope}</span> : null}
                             <span className="changelog-commit-subject">{commit.subject}</span>
                           </div>
-                          {commit.body && commit.body.length > 0 ? (
+                          {commit.body?.length ? (
                             <p className="changelog-commit-body">{commit.body.join(' ')}</p>
                           ) : null}
                         </li>

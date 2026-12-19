@@ -1,8 +1,8 @@
-import codebaseScout from './assets/codebase-scout.jpg'
-import inboxZero from './assets/inbox-zero.jpg'
-import neonDrift from './assets/neon-drift.jpg'
-import pocketChef from './assets/pocket-chef.jpg'
-import pulseStudio from './assets/pulse-studio.jpg'
+import codebaseScout from '@disposabl/kit/client/welcome/codebase-scout.jpg'
+import inboxZero from '@disposabl/kit/client/welcome/inbox-zero.jpg'
+import neonDrift from '@disposabl/kit/client/welcome/neon-drift.jpg'
+import pocketChef from '@disposabl/kit/client/welcome/pocket-chef.jpg'
+import pulseStudio from '@disposabl/kit/client/welcome/pulse-studio.jpg'
 
 export const SHOWCASE_IMAGES = {
   pocketChef,

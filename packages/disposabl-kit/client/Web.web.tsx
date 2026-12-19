@@ -12,48 +12,20 @@ import {
 } from './auth/Web.web'
 import type { AuthApi } from './auth/client'
 import { AccountDialog } from './auth/Dialog.web'
-import { ChangelogPage } from './changelog/Changelog.web'
 import { FeedbackButton, type FeedbackApi } from './feedback/Feedback'
-import { PrivacyPolicy, TermsOfUse } from './legal/Legal.web'
 import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
 
 const pageTitles: Record<string, string> = {
-  '/changelog': 'What’s new',
-  '/changelog-full': 'Full changelog',
   '/connect': 'Connect an agent',
   '/download': 'Download build',
-  '/legal/privacy': 'Privacy Policy',
-  '/legal/terms-of-use': 'Terms of Use',
 }
 
 export function WebLayout({ auth }: { auth: AuthApi }) {
-  const pathname = usePathname()
-  const isChangelog = pathname === '/changelog' || pathname === '/changelog/' || pathname.startsWith('/changelog/')
-  const isFullChangelog =
-    pathname === '/changelog-full' || pathname === '/changelog-full/' || pathname.startsWith('/changelog-full/')
-  const title =
-    pageTitles[pathname] ?? (isChangelog ? 'What’s new' : isFullChangelog ? 'Full changelog' : undefined)
-  const description = isChangelog
-    ? `Latest updates and improvements to ${project.name}.`
-    : isFullChangelog
-      ? `Full deterministic repository changelog for ${project.name}.`
-      : undefined
-  const markdownHref = isFullChangelog ? '/changelog-full.md' : '/changelog.md'
-  const jsonHref = isFullChangelog ? '/changelog-full.json' : '/changelog.json'
+  const title = pageTitles[usePathname()]
   return (
     <>
       <Head>
         <title>{title ? title + ' · ' + project.name : project.name}</title>
-        {description ? <meta name="description" content={description} /> : null}
-        {isChangelog || isFullChangelog ? (
-          <>
-            <link rel="alternate" type="text/markdown" href={markdownHref} />
-            <link rel="alternate" type="application/json" href={jsonHref} />
-            {isChangelog ? (
-              <link rel="alternate" type="text/markdown" href="/changelog-full.md" />
-            ) : null}
-          </>
-        ) : null}
         <link rel="icon" href="/app-icon.png" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="referrer" content="no-referrer" />
@@ -156,8 +128,6 @@ function Connect({ api }: { api: ConsentProps['api'] }) {
   )
 }
 
-// One queues links during startup. Also preserve the form selection
-// if the static page is visible before React has attached its handlers.
 const earlyChoice = `
   (() => {
     let choice
@@ -194,18 +164,6 @@ export function WebPage({
     document.dispatchEvent(new Event('starter-ready'))
   }, [])
 
-  if (path === '/changelog' || path === '/changelog/' || path.startsWith('/changelog/')) {
-    return <ChangelogPage />
-  }
-  if (
-    path === '/changelog-full' ||
-    path === '/changelog-full/' ||
-    path.startsWith('/changelog-full/')
-  ) {
-    return <ChangelogPage defaultTechnical />
-  }
-  if (path === '/legal/privacy') return <PrivacyPolicy />
-  if (path === '/legal/terms-of-use') return <TermsOfUse />
   if (!authenticationEnabled) {
     return (
       <Home
@@ -226,7 +184,6 @@ export function WebPage({
     return <Download key={fileId} getFile={getFile} fileId={fileId} />
   }
 
-  // Only return to a local consent request with an opaque, URL-safe MCP request ID.
   const returnTo =
     redirect && /^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ? redirect : undefined
   return (

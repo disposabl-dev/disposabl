@@ -146,27 +146,31 @@ export const attachProof = platform.internalMutation({
       }
     }
 
-    const sanitized = [];
-    for (const item of proofs) {
-      const meta = await ctx.db.system.get("_storage", item.storageId);
-      ensure(meta, "Uploaded proof file not found.");
-      ensure(meta.size <= MAX_PROOF_BYTES, "Proof file exceeds 15 MB.");
-      sanitized.push({
-        storageId: item.storageId,
-        ...(item.label?.trim() ? { label: item.label.trim().slice(0, 120) } : {}),
-        ...(item.device?.trim() ? { device: item.device.trim().slice(0, 64) } : {}),
-        ...(item.stage ? { stage: item.stage } : {}),
-      });
-    }
+    const sanitized = await Promise.all(
+      proofs.map(async (item) => {
+        const meta = await ctx.db.system.get("_storage", item.storageId);
+        ensure(meta, "Uploaded proof file not found.");
+        ensure(meta.size <= MAX_PROOF_BYTES, "Proof file exceeds 15 MB.");
+        return {
+          storageId: item.storageId,
+          ...(meta.contentType ? { contentType: meta.contentType } : {}),
+          ...(item.label?.trim() ? { label: item.label.trim().slice(0, 120) } : {}),
+          ...(item.device?.trim() ? { device: item.device.trim().slice(0, 64) } : {}),
+          ...(item.stage ? { stage: item.stage } : {}),
+        };
+      }),
+    );
 
     const existing = previewDoc.proofs ?? [];
     const nextProofs = replace ? sanitized : [...existing, ...sanitized].slice(-MAX_PROOFS);
     const keepIds = new Set(nextProofs.map((p) => p.storageId));
-    for (const old of existing) {
-      if (!keepIds.has(old.storageId) && (await ctx.db.system.get("_storage", old.storageId))) {
-        await ctx.storage.delete(old.storageId);
-      }
-    }
+    await Promise.all(
+      existing
+        .filter((old) => !keepIds.has(old.storageId))
+        .map(async (old) => {
+          if (await ctx.db.system.get("_storage", old.storageId)) await ctx.storage.delete(old.storageId);
+        }),
+    );
 
     const nextVerification = verification
       ? {
@@ -185,15 +189,12 @@ export const attachProof = platform.internalMutation({
 
     const resolved = await Promise.all(
       nextProofs.map(async (p) => {
-        const [url, meta] = await Promise.all([
-          ctx.storage.getUrl(p.storageId),
-          ctx.db.system.get("_storage", p.storageId),
-        ]);
+        const url = await ctx.storage.getUrl(p.storageId);
         return url
           ? {
               storageId: p.storageId,
               url,
-              ...(meta?.contentType ? { contentType: meta.contentType } : {}),
+              ...(p.contentType ? { contentType: p.contentType } : {}),
               ...(p.label ? { label: p.label } : {}),
               ...(p.device ? { device: p.device } : {}),
               ...(p.stage ? { stage: p.stage } : {}),

@@ -83,7 +83,7 @@ export function setupAuth(
   const credentials = { username: v.string(), password: v.string() };
   const settings = providerSettings(env);
   const { google, apple, site } = settings;
-  const auth = setupConvexAuth({ component: components.auth });
+  const auth = setupConvexAuth({ component: components.auth, accessTokenTtlSeconds: 1800 });
   const password = setupUsernamePassword(auth, {
     component: components.authPassword,
     usernameComponent: components.authUsername,

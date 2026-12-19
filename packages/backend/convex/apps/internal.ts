@@ -26,7 +26,7 @@ export function presentAppDeployments(app: Doc<"apps">, deployments: PresentedDe
 }
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await getOwnedApp(ctx, userId, appId);
-  return app ? presentAppDeployments(app, await latestDeployments(ctx, appId)) : null;
+  return app ? presentAppDeployments(app, await latestDeployments(ctx, appId, undefined, app.platforms)) : null;
 }
 
 export const get = platform.internalQuery({

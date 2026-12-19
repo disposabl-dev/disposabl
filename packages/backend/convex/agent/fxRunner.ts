@@ -15,9 +15,9 @@ import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, 
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
 import { createRevylMcpAdapter } from "./revylMcp";
-import { boat, buildSandboxTools, detectImageMediaType, ensureSandbox, READY_STATES, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef } from "./sandbox";
+import { buildSandboxTools, detectImageMediaType, ensureSandbox, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef } from "./sandbox";
 
-const { agent: agentComp, boat: boatComp, files } = components;
+const { agent: agentComp, files } = components;
 const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
 
 export type TurnOutcome = { kind: "done" } | { kind: "failed" } | { kind: "continue"; promptMessageId: string; order: number; resume: boolean; nextStepIndex: number; nudge?: boolean };
@@ -128,7 +128,7 @@ const buildCtoReviewTool = (p: ChildCtx): FxHostTool<{ appDir: string; summary: 
 });
 
 const latestAt = async (ctx: ActionCtx, threadId: string, upToAndIncludingMessageId: string) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, upToAndIncludingMessageId, order: "desc", paginationOpts: { cursor: null, numItems: 1 } })).page[0];
-const pendingUserMessages = async (ctx: ActionCtx, threadId: string, fromOrder: number, stoppedThrough?: number) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, order: "desc", statuses: ["success"], paginationOpts: { cursor: null, numItems: 25 } })).page.filter((m) => m.message?.role === "user" && m.order >= fromOrder && (stoppedThrough === undefined || m.order > stoppedThrough)).sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
+const pendingUserMessages = async (ctx: ActionCtx, threadId: string, fromOrder: number, stoppedThrough?: number, numItems = 25) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, order: "desc", statuses: ["success"], paginationOpts: { cursor: null, numItems } })).page.filter((m) => m.message?.role === "user" && m.order >= fromOrder && (stoppedThrough === undefined || m.order > stoppedThrough)).sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
 const isPermanent = (e: unknown) => { const s = boatError(e)?.status ?? (e && typeof e === "object" && "status" in e ? Number((e as { status?: unknown }).status) : NaN); return e instanceof ConvexError || (s >= 400 && s < 500 && ![408, 409, 429].includes(s)); };
 const extractText = (msg?: { content?: unknown }) => !msg ? "" : typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map((p) => (p && typeof p === "object" && (p as { type?: string }).type === "text" ? String((p as { text?: string }).text ?? "") : "")).filter(Boolean).join("\n") : "";
 
@@ -168,18 +168,18 @@ export const runTurn = internalAction({
   returns: turnOutcome,
   handler: async (ctx, { userId, promptMessageId, order, resume, stepIndex, nudge, yieldBudgetMs }): Promise<TurnOutcome> => {
     const tTurn = Date.now(), ref = userRef(userId), readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { userId });
-    let finalized = false, activeOrder = order, activePromptId = promptMessageId, threadId = "", halted = async () => false;
+    let activeOrder = order, activePromptId = promptMessageId, threadId = "", halted = async () => false;
     const log = (category: string, event: string, durationMs?: number, data?: Record<string, unknown>) => ctx.runMutation(internal.telemetry.logEvent, { ts: Date.now(), category, event, userId, threadId: threadId || undefined, durationMs, data }).catch(() => {});
     const saveFailed = (text: string) => text ? saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, message: { role: "assistant", content: text }, metadata: { status: "failed", error: stopped } }) : Promise.resolve();
 
     try {
       const initial = await readState();
-      if (!initial) { finalized = true; return { kind: "done" }; }
+      if (!initial) return { kind: "done" };
       threadId = initial.threadId;
       void log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
       halted = async () => { const [st, latest] = await Promise.all([readState(), latestAt(ctx, threadId, activePromptId)]); return (st !== null && st.state.stoppedThroughOrder >= activeOrder) || (latest?.order === activeOrder && latest.status === "failed" && latest.error === stopped); };
       const promptDoc = await latestAt(ctx, threadId, activePromptId);
-      if (!promptDoc || (await halted())) { finalized = true; return { kind: "done" }; }
+      if (!promptDoc || (await halted())) return { kind: "done" };
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
 
       const [sandboxOk, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([
@@ -189,7 +189,7 @@ export const runTurn = internalAction({
         createRevylMcpAdapter(ctx, userId),
       ]);
       if (revyl.tools.length) void log("agent", "revyl_mcp_ready", undefined, { toolCount: revyl.tools.length });
-      if (!sandboxOk || !pendingDocs.length || (await halted())) { await revyl.close().catch(() => {}); finalized = true; return { kind: "done" }; }
+      if (!sandboxOk || !pendingDocs.length || (await halted())) { await revyl.close().catch(() => {}); return { kind: "done" }; }
       const latestPending = pendingDocs.at(-1)!;
       if (latestPending.order > activeOrder) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: latestPending.order }); activeOrder = latestPending.order; activePromptId = latestPending._id; }
 
@@ -231,7 +231,7 @@ export const runTurn = internalAction({
           const blocks: FxPromptBlock[] = nudge || fallbackResume
             ? [{ type: "text", text: "Continue from where you left off in ~/workspace/app (or /tmp/app if present): finish any remaining verification/CTO review, commit and push to the provisioned GitHub repository, monitor CI until all platforms succeed, and report the live URLs." }]
             : (await Promise.all(pendingDocs.map((d) => buildPromptBlocks(ctx, userId, d.message)))).flat();
-          if (!blocks.length) { void log("agent", "early_exit", Date.now() - tTurn, { reason: "empty_blocks", stepIndex }); finalized = true; return { kind: "done" }; }
+          if (!blocks.length) { void log("agent", "early_exit", Date.now() - tTurn, { reason: "empty_blocks", stepIndex }); return { kind: "done" }; }
           fxTurn = engine.prompt(blocks, { turnId: `order_${activeOrder}_s${stepIndex}`, yieldAt, signal: ctrl.signal });
         }
         const closeText = async () => { if (textId) { await streamer.addParts([{ type: "text-end", id: textId }]); textId = null; } };
@@ -239,7 +239,7 @@ export const runTurn = internalAction({
         const checkControl = async () => {
           const st = await readState();
           if (ctrl.signal.aborted || (st !== null && st.state.stoppedThroughOrder >= activeOrder)) { fxTurn.cancel(); ctrl.abort(stopped); return true; }
-          for (const s of await pendingUserMessages(ctx, threadId, activeOrder + 1, st?.state.stoppedThroughOrder)) {
+          for (const s of await pendingUserMessages(ctx, threadId, activeOrder + 1, st?.state.stoppedThroughOrder, 5)) {
             const txt = extractText(s.message);
             if (!txt) continue;
             await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: s.order });
@@ -283,8 +283,8 @@ export const runTurn = internalAction({
         void log("agent", "turn_result", Date.now() - tTurn, { stepIndex, stopReason: result.stopReason, handedOff, toolCalls: tools.size, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd });
 
         if (handedOff || result.stopReason === "yielded") { await streamer.finish().catch(() => {}); await persistStep(); return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: true, nextStepIndex: stepIndex + 1 }; }
-        if (ctrl.signal.aborted || (await halted())) { finalized = true; await streamer.fail(stopped).catch(() => {}); await saveFailed(assistantText); return { kind: "done" }; }
-        if (permanentErr) { finalized = true; await streamer.fail((permanentErr as { message: string }).message || "Gateway error").catch(() => {}); return { kind: "failed" }; }
+        if (ctrl.signal.aborted || (await halted())) { await streamer.fail(stopped).catch(() => {}); await saveFailed(assistantText); return { kind: "done" }; }
+        if (permanentErr) { await streamer.fail((permanentErr as { message: string }).message || "Gateway error").catch(() => {}); return { kind: "failed" }; }
 
         await streamer.finish().catch(() => {});
         if (resume && result.stopReason === "end_turn" && tools.size === 0 && !assistantText && stepIndex < 8) {
@@ -293,13 +293,12 @@ export const runTurn = internalAction({
         await persistStep();
         const nextSteered = steeredMissed.at(-1) ?? (await pendingUserMessages(ctx, threadId, activeOrder + 1, (await readState())?.state.stoppedThroughOrder)).at(-1);
         if (nextSteered) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: nextSteered.order }); return { kind: "continue", promptMessageId: nextSteered._id, order: nextSteered.order, resume: false, nextStepIndex: stepIndex + 1 }; }
-        finalized = true;
         return { kind: "done" };
       } catch (err) {
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "inner", message: msg.slice(0, 400) });
         await streamer.fail(msg).catch(() => {});
-        if ((ctrl.signal.aborted || (await halted())) && assistantText) { finalized = true; await saveFailed(assistantText); return { kind: "done" }; }
+        if ((ctrl.signal.aborted || (await halted())) && assistantText) { await saveFailed(assistantText); return { kind: "done" }; }
         if (/journal append failed|crashed fx three times|Fenced/i.test(msg) && stepIndex < 8) {
           await persistStep().catch(() => {});
           return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: false, nextStepIndex: stepIndex + 1, nudge: true };
@@ -309,14 +308,9 @@ export const runTurn = internalAction({
     } catch (error) {
       const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "outer", permanent: isPermanent(error), message: msg.slice(0, 400) });
-      if (await halted()) { finalized = true; return { kind: "done" }; }
-      if (isPermanent(error)) { finalized = true; return { kind: "failed" }; }
+      if (await halted()) return { kind: "done" };
+      if (isPermanent(error)) return { kind: "failed" };
       throw error;
-    } finally {
-      if (finalized) {
-        if (READY_STATES.has((await ctx.runQuery(boatComp.sandboxes.get, ref))?.state ?? "")) { const ts = Date.now(); await boat.stop(ctx, ref).catch((e) => console.warn("Sandbox stop failed", userId, e)); void log("sandbox", "sandbox_stop", Date.now() - ts); }
-        await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId }).catch(() => {});
-      }
     }
   },
 });

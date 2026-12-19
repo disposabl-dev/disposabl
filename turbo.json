@@ -1,6 +1,6 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalDependencies": ["CHANGELOG.md", ".changelog/**", "disposabl.json", "patches/**", "packages/disposabl-kit/*.{ts,mjs}", "packages/disposabl-kit/{client,server,scripts}/**"],
+  "globalDependencies": ["CHANGELOG.md", ".changelog/**", "disposabl.json", "patches/**", "packages/disposabl-kit/{one,routes,features}.ts", "packages/disposabl-kit/eslint*.mjs", "packages/disposabl-kit/{client,server,scripts}/**"],
   "tasks": {
     "check": { "dependsOn": ["^check"] },
     "lint": { "passThroughEnv": ["ALLOW_BREAKING_CHANGES", "DISPOSABL_ALLOW_BREAKING_CHANGES"] },

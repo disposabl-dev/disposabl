@@ -36,7 +36,9 @@ export function useCancel(cancel?: Cancel) {
 // layout's lifetime, including React's development-only effect replay.
 export function useAppClient() {
   const url = process.env.VITE_CONVEX_URL
-  const [client] = useState(() => (url ? new ConvexReactClient(url) : null))
+  const [client] = useState(() =>
+    url ? new ConvexReactClient(url, { initialAuthTokenReuse: true }) : null,
+  )
   const mounted = useRef(false)
   useEffect(() => {
     mounted.current = true

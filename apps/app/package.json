@@ -6,7 +6,7 @@
     "lint": "one check --no-types",
     "format": "prettier --write '**/*.{ts,tsx,css}'",
     "dev": "bun --watch ../../scripts/dev.ts",
-    "build": "one export && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
+    "build": "bun ../../packages/disposabl-kit/scripts/changelog.ts && one export && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
     "build:mcp-apps": "bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts"
   },
   "devDependencies": {
@@ -21,7 +21,7 @@
     "@convex-dev/auth": "2.1.0",
     "@disposabl/kit": "workspace:*",
     "convex": "^1.51.2",
-    "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react": "19.3.0",
+    "react-dom": "19.3.0"
   }
 }

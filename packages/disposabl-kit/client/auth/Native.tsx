@@ -37,21 +37,35 @@ function tokenStorage(): TokenStorage {
   const options = { keychainAccessible: 'whenUnlockedThisDeviceOnly' } as const
   // A host without a working secure store gets a process-only session.
   // Never fall back to a file, preferences, or unencrypted local storage.
-  const available = (async () => {
-    try {
-      await One.SecureStore.getItem('disposabl.auth.probe', options)
-      return true
-    } catch {
-      return false
-    }
-  })()
+  let secureOk = true
   return {
-    getItem: async (key) =>
-      (await available) ? One.SecureStore.getItem(key, options) : memory.getItem(key),
-    setItem: async (key, value) =>
-      (await available) ? One.SecureStore.setItem(key, value, options) : memory.setItem(key, value),
-    removeItem: async (key) =>
-      (await available) ? One.SecureStore.deleteItem(key, options) : memory.removeItem(key),
+    getItem: async (key) => {
+      if (!secureOk) return memory.getItem(key)
+      try {
+        return await One.SecureStore.getItem(key, options)
+      } catch {
+        secureOk = false
+        return memory.getItem(key)
+      }
+    },
+    setItem: async (key, value) => {
+      if (!secureOk) return memory.setItem(key, value)
+      try {
+        await One.SecureStore.setItem(key, value, options)
+      } catch {
+        secureOk = false
+        await memory.setItem(key, value)
+      }
+    },
+    removeItem: async (key) => {
+      if (!secureOk) return memory.removeItem(key)
+      try {
+        await One.SecureStore.deleteItem(key, options)
+      } catch {
+        secureOk = false
+        await memory.removeItem(key)
+      }
+    },
   }
 }
 
@@ -284,28 +298,10 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const site = methods?.site
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
-  // Let guests explore if restoring a session is slow. Submitting still waits for auth.
-  const [restoring, setRestoring] = useState(Boolean(mobile && loading))
-  useEffect(() => {
-    if (!restoring) return
-    if (!loading) return setRestoring(false)
-    const timer = setTimeout(() => setRestoring(false), 500)
-    return () => clearTimeout(timer)
-  }, [loading, restoring])
   useEffect(() => {
     if (mobile) setOpen(false)
   }, [signedIn])
   const { action, dismiss } = useDialogClose(() => setOpen(false))
-  if (restoring && loading)
-    return (
-      <div
-        className={'mobile-shell mobile-' + scheme}
-        aria-busy="true"
-        style={{ alignItems: 'center', justifyContent: 'center' }}
-      >
-        <AppLogo size={72} />
-      </div>
-    )
   if (methods?.enabled === false)
     return <OfflineHome home={Home} feedback={feedback} customChrome={customChrome} />
   return (
@@ -348,39 +344,41 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
         />
       )}
       <Panel open={open} scheme={scheme} dismiss={dismiss}>
-        <CancelAction.Provider value={action}>
-          <SafeArea.View
-            edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
-            style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16, paddingBottom: 24 }}
-          >
-            <div
-              style={{
-                position: 'relative',
-                display: 'flex',
-                width: '100%',
-                alignItems: 'center',
-                flexDirection: 'column',
-                paddingTop: mobile ? 22 : 0,
-                marginBottom: 10,
-              }}
+        {open ? (
+          <CancelAction.Provider value={action}>
+            <SafeArea.View
+              edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
+              style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16, paddingBottom: 24 }}
             >
-              <AppLogo />
-              <CloseButton onClose={dismiss} scheme={scheme} />
-            </div>
-            <div style={{ paddingInline: 6 }}>
-              {signedIn && !loading ? (
-                <Account api={api} desktop={!mobile} />
-              ) : mobile ? (
-                <>
-                  <MobileSignIn api={api} loading={loading} config={methods} />
-                  <mobile.Agreement site={site} />
-                </>
-              ) : (
-                <DesktopSignIn api={api} loading={loading} config={methods} />
-              )}
-            </div>
-          </SafeArea.View>
-        </CancelAction.Provider>
+              <div
+                style={{
+                  position: 'relative',
+                  display: 'flex',
+                  width: '100%',
+                  alignItems: 'center',
+                  flexDirection: 'column',
+                  paddingTop: mobile ? 22 : 0,
+                  marginBottom: 10,
+                }}
+              >
+                <AppLogo />
+                <CloseButton onClose={dismiss} scheme={scheme} />
+              </div>
+              <div style={{ paddingInline: 6 }}>
+                {signedIn && !loading ? (
+                  <Account api={api} desktop={!mobile} />
+                ) : mobile ? (
+                  <>
+                    <MobileSignIn api={api} loading={loading} config={methods} />
+                    <mobile.Agreement site={site} />
+                  </>
+                ) : (
+                  <DesktopSignIn api={api} loading={loading} config={methods} />
+                )}
+              </div>
+            </SafeArea.View>
+          </CancelAction.Provider>
+        ) : null}
       </Panel>
     </Dialog.Root>
   )

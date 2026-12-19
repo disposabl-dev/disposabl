@@ -30,7 +30,12 @@ export const resolve = query({
     const direct = await findPreview(ctx, app._id, rest);
     if (direct && previewLabel(app.slug, direct.previewSlug) === label) return previewOrigin(ctx, direct, true);
     const pr = /^pr-([1-9]\d*)$/.exec(rest);
-    const match = pr ? (await ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", app._id)).take(200)).find((r) => r.branchId === `refs/pull/${pr[1]}/merge`) : null;
+    const match = pr
+      ? await ctx.db
+          .query("previews")
+          .withIndex("by_appId_and_branchId", (q) => q.eq("appId", app._id).eq("branchId", `refs/pull/${pr[1]}/merge`))
+          .first()
+      : null;
     return match ? previewOrigin(ctx, match, true) : null;
   },
 });

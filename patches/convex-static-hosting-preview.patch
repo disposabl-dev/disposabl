@@ -56,3 +56,14 @@
 -    const envLabel = useProd ? "production" : "development";
      console.log(`🚀 Deploying to ${envLabel} environment`);
      if (useCdn) {
+--- a/dist/component/serving.js
++++ b/dist/component/serving.js
+@@ -96,6 +96,8 @@
+ // non-letter avoids treating ordinary names such as `privacy-policy.html` as
+ // content-addressed assets.
+ export function isHashedAsset(path) {
++    if (/^\/c\/[A-Za-z0-9_-]{6,}\.[A-Za-z\d]+$/.test(path)) return true;
++    if (/\/assets\/[A-Za-z0-9_-]{32,}\.(?:js|sig|asset)$/.test(path)) return true;
+     const match = path.match(/[-.]([\dA-Za-z_-]{6,32})\.[A-Za-z\d]+$/);
+     return match !== null && /[\d_-]/.test(match[1]);
+ }

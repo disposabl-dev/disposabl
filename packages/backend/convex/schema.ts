@@ -112,6 +112,8 @@ export default defineSchema({
     verification: v.optional(previewVerification),
   })
     .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
+    .index("by_appId_and_state", ["appId", "state.kind"])
+    .index("by_appId_and_branchId", ["appId", "branchId"])
     .index("by_hostname", ["hostname"])
     .index("by_state", ["state.kind"]),
 

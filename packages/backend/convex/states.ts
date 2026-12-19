@@ -26,6 +26,7 @@ export const deploymentArtifact = v.object({
 export const proofStage = v.union(v.literal("before"), v.literal("after"));
 export const proofItem = v.object({
   storageId: v.id("_storage"),
+  contentType: v.optional(v.string()),
   label: v.optional(v.string()),
   device: v.optional(v.string()),
   stage: v.optional(proofStage),
