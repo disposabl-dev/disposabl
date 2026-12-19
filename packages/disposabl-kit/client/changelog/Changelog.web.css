@@ -41,7 +41,7 @@
 .changelog-hero h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.75rem); font-weight: 760; line-height: 1.08; letter-spacing: -0.036em; }
 .changelog-subtitle { margin: 8px 0 0; color: var(--cl-muted); font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .changelog-controls { display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; border-bottom: 1px solid var(--cl-line); }
-.changelog-search-row { display: flex; flex-direction: row; align-items: center; gap: 12px; }
+.changelog-search-row { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px 12px; }
 .changelog-search-wrap, .changelog-switch {
   display: inline-flex; flex-direction: row; align-items: center; height: 42px; padding: 0 12px 0 14px;
   box-sizing: border-box; border-radius: 12px; border: 1px solid var(--cl-line); background: var(--cl-surface);

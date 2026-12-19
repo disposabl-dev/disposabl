@@ -27,12 +27,13 @@
   width: 100%;
   max-width: 960px;
   margin-inline: auto;
-  padding: 12px 20px;
+  padding: 10px 16px;
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
 }
 
 .ds-pub-brand {
@@ -41,20 +42,23 @@
   align-items: center;
   gap: 9px;
   min-height: 36px;
+  min-width: 0;
+  max-width: 100%;
   text-decoration: none;
   color: inherit;
   font-weight: 720;
   font-size: 16px;
   letter-spacing: -0.025em;
-  flex-shrink: 0;
 }
 
 .ds-pub-nav {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .ds-pub-nav-links {
@@ -96,7 +100,8 @@
   justify-content: center;
   gap: 7px;
   min-height: 36px;
-  padding: 0 14px;
+  max-width: 100%;
+  padding: 6px 13px;
   border-radius: 999px;
   font-size: 13.5px;
   font-weight: 620;
@@ -132,11 +137,12 @@
   flex: 1;
   width: 100%;
   max-width: 960px;
+  min-width: 0;
   margin-inline: auto;
-  padding: 52px 20px 64px;
+  padding: 40px 16px 56px;
   display: flex;
   flex-direction: column;
-  gap: 36px;
+  gap: 32px;
 }
 
 .ds-pub-hero {
@@ -149,11 +155,13 @@
 
 .ds-pub-h1 {
   margin: 0;
-  font-size: clamp(32px, 5.4vw, 48px);
+  max-width: 100%;
+  font-size: clamp(30px, 5.4vw, 48px);
   font-weight: 760;
   letter-spacing: -0.036em;
   line-height: 1.08;
   text-wrap: balance;
+  overflow-wrap: anywhere;
 }
 
 .ds-pub-subtitle {
@@ -210,9 +218,10 @@
 .ds-pub-composer-bar {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 10px;
   padding-top: 8px;
   border-top: 1px solid light-dark(rgba(17, 17, 19, 0.07), rgba(255, 255, 255, 0.08));
 }
@@ -222,7 +231,7 @@
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
-  gap: 9px;
+  gap: 7px;
   color: light-dark(#52525b, #a1a1aa);
 }
 
@@ -321,9 +330,10 @@
 .ds-pub-download-row {
   display: flex;
   flex-direction: row;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px 14px;
   text-decoration: none;
   color: inherit;
   transition: background-color 120ms ease;
@@ -342,13 +352,13 @@
   width: 100%;
   max-width: 960px;
   margin-inline: auto;
-  padding: 18px 20px;
+  padding: 16px;
   display: flex;
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 8px 14px;
 }
 
 .ds-pub-footer-links {
@@ -356,5 +366,6 @@
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 4px 12px;
+  max-width: 100%;
 }

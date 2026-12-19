@@ -83,16 +83,16 @@ export function LandingPage({
               className="ds-pub-plat-icons"
               aria-label="Targets Web, iOS, Android, Mac, API, MCP, CLI, SDK, Claude, and Codex"
             >
-              <PlatformIcon platform="web" size={16} />
-              <PlatformIcon platform="ios" size={16} />
-              <PlatformIcon platform="android" size={16} />
-              <PlatformIcon platform="macos" size={16} />
-              <PlatformIcon platform="api" size={16} />
-              <PlatformIcon platform="mcp" size={16} />
-              <PlatformIcon platform="cli" size={16} />
-              <PlatformIcon platform="sdk" size={16} />
-              <PlatformIcon platform="claude-plugin" size={16} />
-              <PlatformIcon platform="codex-plugin" size={16} />
+              <PlatformIcon platform="web" size={15} />
+              <PlatformIcon platform="ios" size={15} />
+              <PlatformIcon platform="android" size={15} />
+              <PlatformIcon platform="macos" size={15} />
+              <PlatformIcon platform="api" size={15} />
+              <PlatformIcon platform="mcp" size={15} />
+              <PlatformIcon platform="cli" size={15} />
+              <PlatformIcon platform="sdk" size={15} />
+              <PlatformIcon platform="claude-plugin" size={15} />
+              <PlatformIcon platform="codex-plugin" size={15} />
             </div>
             <button
               type="button"
