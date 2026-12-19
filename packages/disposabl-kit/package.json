@@ -8,12 +8,15 @@
   "exports": {
     "./one": "./one.ts",
     "./features": "./features.ts",
+    "./payments": "./payments.ts",
     "./macos": "./macos/AppMenu/Menu.swift",
     "./client/logo": "./client/AppLogo.tsx",
     "./client/ui": "./client/ui/index.ts",
     "./client/changelog": "./client/changelog/Changelog.web.tsx",
     "./client/feedback": "./client/feedback/Feedback.tsx",
+    "./client/payments": "./client/payments/Payments.tsx",
     "./server/auth/*": "./server/auth/*.ts",
+    "./server/payments/*": "./server/payments/*.ts",
     "./server/feedback": "./server/feedback.ts",
     "./client/legal": "./client/legal/Legal.web.tsx",
     "./client/mcp": "./client/mcp-context.tsx",
@@ -36,16 +39,19 @@
     "./cli": "./cli.generated.ts",
     "./server/lib/files": "./server/lib/files.ts",
     "./client/web": "./client/Web.web.tsx",
+    "./client/web-account": "./client/WebAccount.web.tsx",
     "./client/web-static": "./client/WebStatic.web.tsx",
     "./client/welcome/*.jpg": "./client/welcome/*.jpg",
     "./routes": "./routes.ts"
   },
   "dependencies": {
+    "@apple/app-store-server-library": "3.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/state-machines": "0.2.1",
     "@convex-dev/static-hosting": "0.2.2",
     "@modelcontextprotocol/ext-apps": "^2.2.0",
-    "aws4fetch": "^1.0.20"
+    "aws4fetch": "^1.0.20",
+    "jose": "5.10.0"
   },
   "devDependencies": {
     "@convex-dev/eslint-plugin": "^6.0.1",

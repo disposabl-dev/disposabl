@@ -4,6 +4,20 @@ export { project }
 
 const features: readonly string[] =
   'features' in project && Array.isArray(project.features) ? project.features : []
-export const authenticationEnabled = features.includes('authentication')
-export const billingEnabled = features.includes('billing')
+export const paymentsEnabled = features.includes('payments')
+export const billingEnabled = paymentsEnabled || features.includes('billing')
+export const authenticationEnabled = paymentsEnabled || features.includes('authentication')
 export const mobileCallback = project.scheme.toLowerCase() + '://auth/callback'
+export const iosBundleId = project.id
+export const androidApplicationId =
+  'androidId' in project && typeof project.androidId === 'string' && project.androidId
+    ? project.androidId
+    : project.id
+export const macosBundleId =
+  'macosId' in project && typeof project.macosId === 'string' && project.macosId
+    ? project.macosId
+    : project.id
+export const appVersion =
+  'version' in project && typeof project.version === 'string' && project.version
+    ? project.version
+    : '1.2.0'

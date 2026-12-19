@@ -1,198 +1,187 @@
-import { One } from 'one'
 import type { AppItem } from '../../lib/types'
 import { DisposablLoader } from '../design/Brand'
-import { Glyph } from '../design/Icons'
-import { artworkForSlug } from '../design/showcaseAssets'
+import { PlatformIcon } from '../design/Icons'
+import { DemoAppCanvas } from './DemoAppCanvas'
 
+/**
+ * Disposabl Live Preview Stage (Web & macOS):
+ * - Defaults to the live deployed Web app viewport (clean full-width web canvas,
+ *   or optional 390px responsive mobile-web width).
+ * - Never fakes a standalone iOS simulator when the Boat sandbox is off;
+ *   live 10-device Peach Canvas is only surfaced when an active chat/sandbox is running.
+ */
 export function LivePreview({
   app,
   url,
   building,
   mobileFrame = false,
+  canvasMode = false,
+  chatActive = false,
   reloadKey = 0,
+  onReload,
+  onExitCanvas,
   isDemo = false,
   compact = false,
+  flush = false,
 }: {
   app: AppItem
   url?: string
   building?: boolean
   mobileFrame?: boolean
+  canvasMode?: boolean
+  chatActive?: boolean
   reloadKey?: number
+  onReload?: () => void
+  onExitCanvas?: () => void
   isDemo?: boolean
   compact?: boolean
+  flush?: boolean
 }) {
-  const cover = artworkForSlug(app.slug)
   const canRenderIframe = Boolean(url && !isDemo)
+  const cleanHost = url ? url.replace(/^https?:\/\//, '') : `${app.slug}.disposabl.dev`
+
+  if (canvasMode) {
+    return (
+      <div
+        className="ds-workbench-stage"
+        style={{
+          width: '100%',
+          minHeight: compact ? 300 : flush ? 420 : 320,
+          borderRadius: flush ? 0 : 16,
+          border: flush ? 'none' : '1px solid var(--ds-border)',
+          borderBottom: '1px solid var(--ds-border)',
+          padding: 24,
+          flexDirection: 'column',
+          gap: 14,
+          textAlign: 'center',
+        }}
+      >
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '5px 11px',
+            borderRadius: 999,
+            backgroundColor: 'var(--ds-surface)',
+            border: '1px solid var(--ds-border-strong)',
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--ds-ink)',
+          }}
+        >
+          <PlatformIcon platform="ios" size={13} />
+          <PlatformIcon platform="android" size={13} />
+          <span>10-Device Peach Canvas</span>
+        </div>
+        <div
+          style={{
+            fontSize: 13.5,
+            lineHeight: 1.5,
+            color: 'var(--ds-ink-secondary)',
+            maxWidth: 360,
+          }}
+        >
+          {chatActive
+            ? 'Live sandbox active — streaming 4 iOS, 4 Android, and 2 iPhone Duo devices.'
+            : 'Device canvas wakes automatically while a build runs in Chat.'}
+        </div>
+        {onExitCanvas ? (
+          <button
+            type="button"
+            className="ds-btn ds-secondary-pill"
+            onClick={onExitCanvas}
+            style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, gap: 6 }}
+          >
+            <PlatformIcon platform="web" size={13.5} />
+            <span>Back to Web Preview</span>
+          </button>
+        ) : null}
+      </div>
+    )
+  }
 
   return (
     <div
+      className="ds-workbench-stage"
       style={{
         width: '100%',
-        height: compact ? 260 : 320,
-        borderRadius: 20,
-        border: '1px solid var(--ds-border)',
-        backgroundColor: 'var(--ds-surface-2)',
-        overflow: 'hidden',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        position: 'relative',
+        minHeight: compact ? 300 : flush ? 440 : 330,
+        borderRadius: flush ? 0 : 16,
+        border: flush ? 'none' : '1px solid var(--ds-border)',
+        borderBottom: '1px solid var(--ds-border)',
+        padding: flush ? '12px 16px 16px' : '12px 14px 14px',
+        flexDirection: 'column',
       }}
     >
-      {canRenderIframe && url ? (
+      <div
+        style={{
+          width: mobileFrame ? 390 : '100%',
+          maxWidth: '100%',
+          height: compact ? 276 : flush ? 410 : 304,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 7,
+          marginInline: 'auto',
+          transition: 'width 180ms ease',
+        }}
+      >
+        {/* Minimal Web URL Strip (No duplicate reload/open buttons — top toolbar owns those!) */}
         <div
           style={{
-            width: mobileFrame ? 390 : '100%',
-            maxWidth: '100%',
-            height: '100%',
-            borderRadius: mobileFrame ? 24 : 0,
-            overflow: 'hidden',
-            border: mobileFrame ? '1px solid var(--ds-border-strong)' : 0,
-            backgroundColor: '#ffffff',
-            boxShadow: mobileFrame
-              ? '0 14px 36px light-dark(rgba(16,26,50,0.14), rgba(0,0,0,0.65))'
-              : 'none',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 7,
+            paddingInline: 2,
+            fontSize: 11,
+            fontFamily: 'var(--app-font-mono)',
+            color: 'var(--ds-ink-muted)',
           }}
         >
-          <iframe
-            key={`${url}-${reloadKey}`}
-            src={url}
-            aria-label={`${app.name} live preview`}
-            sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+          <PlatformIcon platform="web" size={12.5} />
+          <span
             style={{
-              width: '100%',
-              height: '100%',
-              border: 0,
-              display: 'block',
-              backgroundColor: '#ffffff',
-            }}
-          />
-        </div>
-      ) : building && !url ? (
-        <DisposablLoader label="Building live preview" />
-      ) : (
-        <div
-          style={{
-            position: 'relative',
-            width: mobileFrame ? 240 : '100%',
-            maxWidth: '100%',
-            height: mobileFrame ? '92%' : '100%',
-            borderRadius: mobileFrame ? 28 : 0,
-            overflow: 'hidden',
-            border: mobileFrame ? '1px solid var(--ds-border-strong)' : 0,
-            boxShadow: mobileFrame
-              ? '0 16px 40px light-dark(rgba(16,26,50,0.18), rgba(0,0,0,0.72))'
-              : 'none',
-          }}
-        >
-          <img
-            src={cover}
-            alt=""
-            style={{
-              position: 'absolute',
-              inset: 0,
-              width: '100%',
-              height: '100%',
-              objectFit: 'cover',
-            }}
-          />
-          <div
-            style={{
-              position: 'absolute',
-              inset: 0,
-              background: 'linear-gradient(180deg, rgba(0,0,0,0.14) 0%, rgba(0,0,0,0.74) 100%)',
-              padding: 14,
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              whiteSpace: 'nowrap',
             }}
           >
+            {cleanHost}
+          </span>
+        </div>
+
+        <div className="ds-web-frame" style={{ flex: 1, minHeight: 0 }}>
+          {canRenderIframe && url ? (
+            <iframe
+              key={`web-${url}-${reloadKey}`}
+              src={url}
+              aria-label={`${app.name} web live preview`}
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
+              style={{
+                flex: 1,
+                width: '100%',
+                border: 0,
+                display: 'block',
+                backgroundColor: '#ffffff',
+              }}
+            />
+          ) : building && !url ? (
             <div
               style={{
+                flex: 1,
                 display: 'flex',
                 alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
+                justifyContent: 'center',
+                padding: 20,
               }}
             >
-              <span
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6,
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(12, 14, 18, 0.72)',
-                  border: '1px solid rgba(255,255,255,0.16)',
-                  color: '#ffffff',
-                  fontSize: 11.5,
-                  fontWeight: 600,
-                }}
-              >
-                <span
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 999,
-                    backgroundColor: '#34d399',
-                  }}
-                />
-                <span>{mobileFrame ? '390px Mobile' : 'Live Stage'}</span>
-              </span>
-
-              {url ? (
-                <button
-                  type="button"
-                  className="ds-btn"
-                  aria-label={`Open ${app.name} live URL`}
-                  onClick={() => void One.Linking.open(url)}
-                  style={{
-                    minHeight: 32,
-                    padding: '0 11px',
-                    borderRadius: 999,
-                    backgroundColor: 'rgba(12, 14, 18, 0.72)',
-                    border: '1px solid rgba(255,255,255,0.16)',
-                    color: '#ffffff',
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    gap: 5,
-                  }}
-                >
-                  <span>{app.slug}.disposabl.dev</span>
-                  <Glyph name="external" size={12} />
-                </button>
-              ) : null}
+              <DisposablLoader label="Building live preview" />
             </div>
-
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'flex-end',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <div>
-                <div
-                  style={{
-                    color: '#ffffff',
-                    fontSize: 18,
-                    fontWeight: 700,
-                    letterSpacing: '-0.02em',
-                  }}
-                >
-                  {app.name}
-                </div>
-                <div style={{ color: 'rgba(255,255,255,0.74)', fontSize: 12, marginTop: 2 }}>
-                  {isDemo
-                    ? 'Interactive sample preview · Sign in for live cloud iframe'
-                    : 'Live deployment'}
-                </div>
-              </div>
-            </div>
-          </div>
+          ) : (
+            <DemoAppCanvas app={app} url={url} compact={compact || mobileFrame} />
+          )}
         </div>
-      )}
+      </div>
     </div>
   )
 }

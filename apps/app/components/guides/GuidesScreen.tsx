@@ -12,22 +12,38 @@ export function GuidesScreen() {
       className="ds-scroll-pad"
       style={{
         width: '100%',
-        maxWidth: 980,
+        maxWidth: 960,
         marginInline: 'auto',
-        padding: '16px 18px 104px',
+        padding: '16px 18px 28px',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: 22,
+        gap: 20,
       }}
     >
-      {/* Instagram-Style Story Rings Tray */}
+      {/* Minimal Header */}
+      <header>
+        <h1
+          style={{
+            margin: 0,
+            fontSize: 26,
+            fontWeight: 750,
+            letterSpacing: '-0.03em',
+            lineHeight: 1.15,
+            color: 'var(--ds-ink)',
+          }}
+        >
+          Playbook
+        </h1>
+      </header>
+
+      {/* Compact Story Tray */}
       <section aria-label="Quick guide stories">
         <UI.Scroll
           axis="x"
           showsHorizontalScrollIndicator={false}
           style={{ width: '100%' }}
-          contentStyle={{ display: 'flex', flexDirection: 'row', gap: 16, paddingBlock: 4 }}
+          contentStyle={{ display: 'flex', flexDirection: 'row', gap: 14, paddingBlock: 4 }}
         >
           {GUIDE_STORIES.map((story) => {
             const completed = story.isCompleted(apps, connections)
@@ -45,15 +61,15 @@ export function GuidesScreen() {
                 style={{
                   flexDirection: 'column',
                   gap: 7,
-                  minWidth: 70,
+                  minWidth: 68,
                 }}
               >
                 <span
                   className="ds-badge-host"
                   style={{
-                    width: 66,
-                    height: 66,
-                    borderRadius: 999,
+                    width: 62,
+                    height: 62,
+                    borderRadius: 22,
                     padding: 2.5,
                     backgroundImage: completed
                       ? 'linear-gradient(135deg, #16a34a, #34d399)'
@@ -64,36 +80,42 @@ export function GuidesScreen() {
                     boxSizing: 'border-box',
                   }}
                 >
-                  <img
-                    src={story.image}
-                    alt=""
+                  <span
                     style={{
                       width: '100%',
                       height: '100%',
-                      objectFit: 'cover',
-                      borderRadius: 999,
+                      borderRadius: 19,
                       border: '2.5px solid var(--ds-bg)',
-                      boxSizing: 'border-box',
-                    }}
-                  />
-                  <span
-                    style={{
-                      position: 'absolute',
-                      right: -1,
-                      bottom: -1,
-                      width: 21,
-                      height: 21,
-                      borderRadius: 999,
-                      backgroundColor: completed ? 'var(--ds-emerald)' : 'var(--ds-surface)',
-                      color: completed ? '#ffffff' : 'var(--ds-ink)',
-                      border: '2px solid var(--ds-bg)',
+                      backgroundImage: story.gradient,
+                      color: story.accent,
                       display: 'inline-flex',
                       alignItems: 'center',
                       justifyContent: 'center',
+                      boxSizing: 'border-box',
                     }}
                   >
-                    <Glyph name={completed ? 'check' : story.icon} size={10} />
+                    <Glyph name={story.icon} size={22} />
                   </span>
+                  {completed ? (
+                    <span
+                      style={{
+                        position: 'absolute',
+                        right: -2,
+                        bottom: -2,
+                        width: 20,
+                        height: 20,
+                        borderRadius: 999,
+                        backgroundColor: 'var(--ds-emerald)',
+                        color: '#ffffff',
+                        border: '2px solid var(--ds-bg)',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Glyph name="check" size={10} />
+                    </span>
+                  ) : null}
                 </span>
                 <span
                   style={{
@@ -111,11 +133,9 @@ export function GuidesScreen() {
         </UI.Scroll>
       </section>
 
-      {/* Full-Bleed Visual Instagram Story Feed */}
+      {/* Visual Icon-and-Title Tiles */}
       <section aria-label="Visual guides feed" className="ds-guides-grid">
         {GUIDE_STORIES.map((story) => {
-          const completed = story.isCompleted(apps, connections)
-          const firstSlide = story.slides[0]!
           return (
             <button
               key={story.id}
@@ -129,120 +149,107 @@ export function GuidesScreen() {
               style={{
                 position: 'relative',
                 width: '100%',
-                aspectRatio: '4 / 5',
+                minHeight: 138,
                 borderRadius: 24,
                 overflow: 'hidden',
-                border: '1px solid var(--ds-border)',
-                backgroundColor: '#101114',
+                border: '1px solid rgba(255,255,255,0.10)',
+                backgroundImage: story.gradient,
                 textAlign: 'left',
-                padding: 0,
+                padding: 18,
                 display: 'flex',
                 flexDirection: 'column',
+                justifyContent: 'space-between',
+                alignItems: 'stretch',
+                gap: 16,
               }}
             >
-              <img
-                src={story.image}
-                alt=""
+              {/* Ambient Watermark Glyph (strictly clear of edge and trailing chevron) */}
+              <span
+                aria-hidden="true"
                 style={{
                   position: 'absolute',
-                  inset: 0,
-                  width: '100%',
-                  height: '100%',
-                  objectFit: 'cover',
-                }}
-              />
-              <div
-                style={{
-                  position: 'absolute',
-                  inset: 0,
-                  background:
-                    'linear-gradient(180deg, rgba(0,0,0,0.45) 0%, rgba(0,0,0,0.08) 42%, rgba(0,0,0,0.86) 100%)',
-                  padding: 16,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  justifyContent: 'space-between',
+                  right: 36,
+                  bottom: 12,
+                  opacity: 0.06,
+                  color: story.accent,
+                  pointerEvents: 'none',
                 }}
               >
-                {/* Top Story Bars + Slide Count */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ display: 'flex', gap: 4 }}>
-                    {story.slides.map((s) => (
-                      <span
-                        key={s.id}
-                        style={{
-                          flex: 1,
-                          height: 2.5,
-                          borderRadius: 999,
-                          backgroundColor: 'rgba(255,255,255,0.45)',
-                        }}
-                      />
-                    ))}
-                  </div>
-                  <div
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                    }}
-                  >
-                    <span
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '4px 10px',
-                        borderRadius: 999,
-                        backgroundColor: 'rgba(12, 14, 18, 0.65)',
-                        color: '#ffffff',
-                        fontSize: 11.5,
-                        fontWeight: 650,
-                      }}
-                    >
-                      <Glyph name={story.icon} size={12} />
-                      <span>{story.slides.length} slides</span>
-                    </span>
-                    {completed ? (
-                      <span
-                        style={{
-                          width: 24,
-                          height: 24,
-                          borderRadius: 999,
-                          backgroundColor: 'var(--ds-emerald)',
-                          color: '#ffffff',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        <Glyph name="check" size={13} />
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
+                <Glyph name={story.icon} size={58} />
+              </span>
 
-                {/* Bottom Title & Headline */}
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+              {/* Top Progress Dashes + Glowing Icon Badge */}
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', gap: 4 }}>
+                  {story.slides.map((s) => (
+                    <span
+                      key={s.id}
+                      style={{
+                        flex: 1,
+                        height: 2,
+                        borderRadius: 999,
+                        backgroundColor: 'rgba(255,255,255,0.24)',
+                      }}
+                    />
+                  ))}
+                </div>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
                   <span
                     style={{
-                      fontSize: 12,
-                      fontWeight: 650,
-                      color: 'rgba(255,255,255,0.74)',
+                      width: 44,
+                      height: 44,
+                      borderRadius: 15,
+                      backgroundColor: 'rgba(255,255,255,0.10)',
+                      border: '1px solid rgba(255,255,255,0.16)',
+                      boxShadow: `0 6px 20px ${story.accent}2b`,
+                      color: story.accent,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
                     }}
                   >
-                    {story.shortLabel}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: 20,
-                      fontWeight: 750,
-                      letterSpacing: '-0.025em',
-                      lineHeight: 1.18,
-                      color: '#ffffff',
-                    }}
-                  >
-                    {firstSlide.headline}
+                    <Glyph name={story.icon} size={21} />
                   </span>
                 </div>
+              </div>
+
+              {/* Crisp 2-3 Word Title + Chevron */}
+              <div
+                style={{
+                  position: 'relative',
+                  zIndex: 1,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: 18,
+                    fontWeight: 700,
+                    letterSpacing: '-0.025em',
+                    lineHeight: 1.2,
+                    color: '#ffffff',
+                  }}
+                >
+                  {story.title}
+                </span>
+                <Glyph name="chevron-right" size={16} color="rgba(255,255,255,0.52)" />
               </div>
             </button>
           )

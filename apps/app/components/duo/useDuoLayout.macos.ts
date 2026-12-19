@@ -15,7 +15,8 @@ export function useWidthAtLeast(minWidth: number): boolean {
 
 export function useDuoLayout(): DuoLayoutState {
   const canToggleSplit = useWidthAtLeast(960)
-  const [manualSplit, setManualSplit] = useState(false)
+  // macOS flagship studio opens with split live preview + unified releases enabled by default.
+  const [manualSplit, setManualSplit] = useState(true)
 
   const toggleSplit = useCallback(() => setManualSplit((v) => !v), [])
   const openSplit = useCallback(() => setManualSplit(true), [])

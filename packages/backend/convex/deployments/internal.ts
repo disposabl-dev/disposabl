@@ -255,39 +255,36 @@ export const report = internalMutation({
     if (event.job) {
       const { platforms: targets, createdAt, type, status, url, errorMessage } = event.job;
       const baseJob = { runId: web.state.runId, runCreatedAt: web.state.runCreatedAt, createdAt, updatedAt: event.updatedAt };
+      const errMsg = errorMessage ?? "CI job failed.";
+      const optUrl = url !== undefined ? { url } : {};
       for (const platform of targets) {
         const row = rows.find((d) => d.platform === platform && d.type === type);
         let applied = false;
         if (!row) {
           const startEvent =
-            status === "pending"
-              ? ({ type: "START_PENDING", runId: baseJob.runId, runCreatedAt: baseJob.runCreatedAt, updatedAt: event.updatedAt } as const)
-              : status === "building"
-                ? ({ type: "START_BUILDING", ...baseJob } as const)
-                : status === "success"
-                  ? ({ type: "START_SUCCEEDED", ...baseJob, ...(url !== undefined ? { url } : {}) } as const)
-                  : status === "error"
-                    ? ({ type: "START_ERRORED", ...baseJob, errorMessage: errorMessage ?? "CI job failed." } as const)
-                    : ({ type: "START_JOB_SKIPPED", ...baseJob } as const);
+            status === "pending" ? ({ type: "START_PENDING", runId: baseJob.runId, runCreatedAt: baseJob.runCreatedAt, updatedAt: event.updatedAt } as const)
+              : status === "building" ? ({ type: "START_BUILDING", ...baseJob } as const)
+              : status === "success" ? ({ type: "START_SUCCEEDED", ...baseJob, ...optUrl } as const)
+              : status === "error" ? ({ type: "START_ERRORED", ...baseJob, errorMessage: errMsg } as const)
+              : ({ type: "START_JOB_SKIPPED", ...baseJob } as const);
           const created = await deployment.create(ctx, { ...scope, environment, platform, type }, startEvent);
           applied = true;
           if (platform === "web") await syncPreviewForCreatedWeb(created.id, status === "success");
         } else if (status !== "pending") {
           const jobEvent =
-            status === "building"
-              ? ({ type: "JOB_PROGRESS", ...baseJob } as const)
-              : status === "success"
-                ? ({ type: "JOB_SUCCEEDED", ...baseJob, ...(url !== undefined ? { url } : {}) } as const)
-                : status === "error"
-                  ? ({ type: "JOB_ERRORED", ...baseJob, errorMessage: errorMessage ?? "CI job failed." } as const)
-                  : ({ type: "JOB_SKIPPED", ...baseJob } as const);
-          const res = await deployment.trySend(ctx, row._id, jobEvent);
-          applied = res.status === "done";
+            status === "building" ? ({ type: "JOB_PROGRESS", ...baseJob } as const)
+              : status === "success" ? ({ type: "JOB_SUCCEEDED", ...baseJob, ...optUrl } as const)
+              : status === "error" ? ({ type: "JOB_ERRORED", ...baseJob, errorMessage: errMsg } as const)
+              : ({ type: "JOB_SKIPPED", ...baseJob } as const);
+          applied = (await deployment.trySend(ctx, row._id, jobEvent)).status === "done";
         }
 
-        if (applied && !previewId && platform === "web" && status === "success" && !app.convexSiteUrl) {
+        if (applied && platform === "web" && status === "success") {
           const origin = convexSiteOrigin(url);
-          if (origin) await ctx.db.patch("apps", app._id, { convexSiteUrl: origin });
+          if (origin) {
+            if (previewId) await ctx.db.patch("previews", previewId, { convexSiteUrl: origin });
+            else if (!app.convexSiteUrl) await ctx.db.patch("apps", app._id, { convexSiteUrl: origin });
+          }
         }
       }
     }

@@ -1,15 +1,16 @@
 import { registerStaticRoutes } from "@convex-dev/static-hosting";
 import { httpActionGeneric, httpRouter, type HttpRouter } from "convex/server";
-import changelog, { fullChangelog } from "../../changelog.generated";
 import { cliConfig } from "../../cli.generated";
 import { authenticationEnabled } from "../../features";
 import { changelogPaths, legalPaths, webPaths } from "../../routes";
 import { mobileReturn } from "../auth/providers";
-import { resolveChangelogResponse, resolveFullChangelogResponse } from "./changelog";
+import { resolveChangelogStaticRoute } from "./changelog";
 import { createInstallHandler } from "./install";
 
-const HTML_CACHE_MAX = 32;
-const htmlCache = new Map<string, string>();
+const BODY_CACHE_MAX = 32;
+const ASSET_META_TTL_MS = 15_000;
+const bodyCache = new Map<string, string>();
+const assetMetaCache = new Map<string, { etag?: string; storageUrl: string; expiresAt: number }>();
 const PUBLIC_STATIC_PATHS = new Set<string>([...legalPaths, ...changelogPaths]);
 
 function etagMatches(ifNoneMatch: string | null, etag?: string): boolean {
@@ -21,12 +22,12 @@ function etagMatches(ifNoneMatch: string | null, etag?: string): boolean {
   });
 }
 
-function rememberHtml(etag: string, body: string) {
-  if (htmlCache.size >= HTML_CACHE_MAX) {
-    const oldest = htmlCache.keys().next().value;
-    if (oldest !== undefined) htmlCache.delete(oldest);
+function remember(map: Map<string, string>, key: string, value: string) {
+  if (map.size >= BODY_CACHE_MAX) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
   }
-  htmlCache.set(etag, body);
+  map.set(key, value);
 }
 
 export function createHttpRouter(
@@ -43,43 +44,54 @@ export function createHttpRouter(
     http.route({ path: "/install.sh", method: "GET", handler: createInstallHandler(cliConfig) });
   }
 
-  const serveStaticHtml = async (
+  const serveStaticAsset = async (
     ctx: { runQuery: Parameters<Parameters<typeof httpActionGeneric>[0]>[0]["runQuery"] },
     request: Request,
     assetPath: string,
-    opts: { publicCache?: boolean; varyAccept?: boolean } = {},
+    opts: { contentType?: string; publicCache?: boolean; varyAccept?: boolean } = {},
   ): Promise<Response | null> => {
-    const page = await ctx.runQuery(hosting.lib.resolveAssetForHttp, {
-      path: assetPath,
-      spaFallback: false,
-    });
-    if (!page?.storageUrl) return null;
+    const now = Date.now();
+    let asset = assetMetaCache.get(assetPath);
+    if (!asset || asset.expiresAt <= now) {
+      const resolved = await ctx.runQuery(hosting.lib.resolveAssetForHttp, {
+        path: assetPath,
+        spaFallback: false,
+      });
+      if (!resolved?.storageUrl) return null;
+      asset = { etag: resolved.etag, storageUrl: resolved.storageUrl, expiresAt: now + ASSET_META_TTL_MS };
+      if (assetMetaCache.size >= BODY_CACHE_MAX) {
+        const oldest = assetMetaCache.keys().next().value;
+        if (oldest !== undefined) assetMetaCache.delete(oldest);
+      }
+      assetMetaCache.set(assetPath, asset);
+    }
 
+    const contentType = opts.contentType ?? "text/html; charset=utf-8";
+    const isHtml = contentType.startsWith("text/html");
     const headers: Record<string, string> = {
-      "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "frame-ancestors 'none'",
-      "Referrer-Policy": "no-referrer",
+      "Content-Type": contentType,
+      ...(isHtml ? { "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } : {}),
       "Cache-Control": opts.publicCache
         ? "public, max-age=60, stale-while-revalidate=300"
-        : "no-store",
+        : "public, max-age=0, must-revalidate",
       "X-Content-Type-Options": "nosniff",
       ...(opts.varyAccept ? { Vary: "Accept" } : {}),
-      ...(page.etag ? { ETag: page.etag } : {}),
+      ...(asset.etag ? { ETag: asset.etag } : {}),
     };
 
-    if (opts.publicCache && etagMatches(request.headers.get("If-None-Match"), page.etag)) {
+    if (etagMatches(request.headers.get("If-None-Match"), asset.etag)) {
       return new Response(null, { status: 304, headers });
     }
 
-    if (page.etag) {
-      const cached = htmlCache.get(page.etag);
+    if (asset.etag) {
+      const cached = bodyCache.get(asset.etag);
       if (cached !== undefined) return new Response(cached, { status: 200, headers });
     }
 
-    const res = await fetch(page.storageUrl);
+    const res = await fetch(asset.storageUrl);
     if (!res.ok) return null;
     const body = await res.text();
-    if (page.etag) rememberHtml(page.etag, body);
+    if (asset.etag) remember(bodyCache, asset.etag, body);
     return new Response(body, { status: 200, headers });
   };
 
@@ -87,7 +99,7 @@ export function createHttpRouter(
   const webPage = httpActionGeneric(async (ctx, request) => {
     const rawPath = new URL(request.url).pathname;
     const basePath = rawPath.endsWith(".html") ? rawPath.slice(0, -5) : rawPath;
-    const html = await serveStaticHtml(
+    const html = await serveStaticAsset(
       ctx,
       request,
       rawPath.endsWith(".html") ? rawPath : `${rawPath}.html`,
@@ -96,28 +108,16 @@ export function createHttpRouter(
     return html ?? new Response("Page unavailable", { status: 503 });
   });
 
-  const changelogRoute = httpActionGeneric(async (ctx, request) =>
-    resolveChangelogResponse(
-      new URL(request.url).pathname,
-      request.headers.get("Accept"),
-      changelog,
-      (assetPath) => serveStaticHtml(ctx, request, assetPath, { publicCache: true, varyAccept: true }),
-    ),
-  );
-
-  const fullChangelogRoute = httpActionGeneric(async (ctx, request) =>
-    resolveFullChangelogResponse(
-      new URL(request.url).pathname,
-      request.headers.get("Accept"),
-      fullChangelog,
-      (assetPath) => serveStaticHtml(ctx, request, assetPath, { publicCache: true, varyAccept: true }),
-    ),
-  );
-
-  for (const [base, handler] of [
-    ["/changelog", changelogRoute],
-    ["/changelog-full", fullChangelogRoute],
-  ] as const) {
+  for (const base of ["/changelog", "/changelog-full"] as const) {
+    const handler = httpActionGeneric(async (ctx, request) =>
+      resolveChangelogStaticRoute(
+        base,
+        new URL(request.url).pathname,
+        request.headers.get("Accept"),
+        (assetPath, contentType, varyAccept) =>
+          serveStaticAsset(ctx, request, assetPath, { contentType, publicCache: true, varyAccept }),
+      ),
+    );
     http.route({ path: base, method: "GET", handler });
     http.route({ path: `${base}.html`, method: "GET", handler });
     http.route({ path: `${base}.md`, method: "GET", handler });

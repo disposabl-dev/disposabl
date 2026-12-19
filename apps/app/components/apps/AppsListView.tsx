@@ -7,9 +7,22 @@ import {
   type DeploymentType,
   type PlatformKey,
 } from '../../lib/types'
-import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
+import { DisposablInlineLoader } from '../design/Brand'
+import { Glyph, PlatformIcon } from '../design/Icons'
 
-const CONSUMER_PLATFORMS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
+const PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey | 'all'; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'web', label: 'Web' },
+  { id: 'ios', label: 'iOS' },
+  { id: 'android', label: 'Android' },
+  { id: 'macos', label: 'Mac' },
+  { id: 'mcp', label: 'MCP' },
+  { id: 'api', label: 'API' },
+  { id: 'cli', label: 'CLI' },
+  { id: 'sdk', label: 'SDK' },
+  { id: 'claude-plugin', label: 'Claude' },
+  { id: 'codex-plugin', label: 'Codex' },
+]
 
 export type AppsListDeploymentSummary = {
   _id?: string
@@ -66,103 +79,58 @@ function isAppsArray(value: unknown): value is AppsListViewItem[] {
   )
 }
 
-function itemHealth(
-  deployments?: AppsListDeploymentSummary[],
-): 'live' | 'building' | 'error' | 'pending' {
-  if (!deployments || deployments.length === 0) return 'pending'
+function itemIssue(deployments?: AppsListDeploymentSummary[]): 'building' | 'error' | null {
+  if (!deployments || deployments.length === 0) return null
   if (deployments.some((d) => d.status === 'error' || d.status === 'failed')) return 'error'
   if (deployments.some((d) => d.status === 'building' || d.status === 'pending')) return 'building'
-  if (deployments.some((d) => d.status === 'success')) return 'live'
-  return 'pending'
+  return null
 }
 
-const CARD_ACCENTS = [
-  'linear-gradient(135deg, #1b2724 0%, #2f4858 55%, #ff6b57 100%)',
-  'linear-gradient(135deg, #101a32 0%, #1d4ed8 60%, #60a5fa 100%)',
-  'linear-gradient(135deg, #14261c 0%, #146c43 60%, #34d399 100%)',
-  'linear-gradient(135deg, #2a1810 0%, #9a4d04 58%, #fbbf24 100%)',
-  'linear-gradient(135deg, #1e1b2e 0%, #4c1d95 58%, #f472b6 100%)',
+const SQUIRCLE_PALETTES = [
+  { bg: '#132038', fg: '#f8f5ef', accent: '#ff6b57' },
+  { bg: '#163529', fg: '#ecfdf5', accent: '#34d399' },
+  { bg: '#3b1d16', fg: '#fff5f2', accent: '#ff8a65' },
+  { bg: '#1e2540', fg: '#eff6ff', accent: '#60a5fa' },
+  { bg: '#2f2414', fg: '#fefce8', accent: '#fbbf24' },
+  { bg: '#271a38', fg: '#faf5ff', accent: '#c084fc' },
 ] as const
 
-function gradientForSlug(slug: string): string {
+function AppSquircle({ name, slug, size = 38 }: { name: string; slug: string; size?: number }) {
   let hash = 0
   for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
-  return CARD_ACCENTS[hash % CARD_ACCENTS.length]!
-}
-
-function statusPillStyle(status: DeploymentStatus) {
-  switch (status) {
-    case 'success':
-      return { bg: 'var(--ds-emerald-soft)', fg: 'var(--ds-emerald)', label: 'Live' }
-    case 'building':
-    case 'pending':
-      return {
-        bg: 'var(--ds-amber-soft)',
-        fg: 'var(--ds-amber)',
-        label: status === 'building' ? 'Building' : 'Pending',
-      }
-    case 'error':
-    case 'failed':
-      return { bg: 'var(--ds-error-soft)', fg: 'var(--ds-error)', label: 'Error' }
-    default:
-      return { bg: 'var(--ds-neutral-soft)', fg: 'var(--ds-neutral)', label: status }
-  }
+  const p = SQUIRCLE_PALETTES[hash % SQUIRCLE_PALETTES.length]!
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  const initials =
+    words.length >= 2
+      ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
+      : (name.trim().slice(0, 2) || 'AP').toUpperCase()
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: Math.round(size * 0.27),
+        backgroundColor: p.bg,
+        backgroundImage: `linear-gradient(135deg, ${p.bg} 0%, ${p.bg} 56%, ${p.accent}55 100%)`,
+        color: p.fg,
+        border: '1px solid rgba(255, 255, 255, 0.14)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        fontSize: Math.max(12, Math.round(size * 0.36)),
+        fontWeight: 750,
+        letterSpacing: '-0.03em',
+      }}
+    >
+      {initials}
+    </div>
+  )
 }
 
 function DefaultAppCover({ app }: { app: AppsListViewItem }) {
-  const initial = app.name.trim().charAt(0).toUpperCase() || 'A'
-  return (
-    <div
-      style={{
-        position: 'relative',
-        width: '100%',
-        height: 88,
-        background: gradientForSlug(app.slug),
-        display: 'flex',
-        alignItems: 'flex-end',
-        justifyContent: 'space-between',
-        padding: '12px 14px',
-        boxSizing: 'border-box',
-      }}
-    >
-      <div
-        style={{
-          width: 34,
-          height: 34,
-          borderRadius: 10,
-          backgroundColor: 'rgba(255, 255, 255, 0.16)',
-          border: '1px solid rgba(255, 255, 255, 0.25)',
-          color: '#ffffff',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          fontSize: 16,
-          fontWeight: 700,
-          letterSpacing: '-0.02em',
-        }}
-      >
-        {initial}
-      </div>
-      {app.githubOwner && app.githubRepoName ? (
-        <span
-          style={{
-            fontSize: 11,
-            fontWeight: 600,
-            color: 'rgba(255, 255, 255, 0.88)',
-            backgroundColor: 'rgba(0, 0, 0, 0.28)',
-            padding: '3px 8px',
-            borderRadius: 999,
-            maxWidth: '72%',
-            overflow: 'hidden',
-            textOverflow: 'ellipsis',
-            whiteSpace: 'nowrap',
-          }}
-        >
-          {app.githubOwner}/{app.githubRepoName}
-        </span>
-      ) : null}
-    </div>
-  )
+  return <AppSquircle name={app.name} slug={app.slug} size={38} />
 }
 
 function InlineAppDetail({
@@ -181,245 +149,95 @@ function InlineAppDetail({
   const { app, deployments } = detail
   const liveUrl =
     deployments.find((d) => d.platform === 'web' && d.status === 'success' && d.url)?.url ?? app.url
-  const repoUrl =
-    app.githubOwner && app.githubRepoName
-      ? `https://github.com/${app.githubOwner}/${app.githubRepoName}`
-      : null
 
   return (
     <main
       style={{
         width: '100%',
-        maxWidth: 980,
+        maxWidth: 740,
         marginInline: 'auto',
-        padding: '12px 14px 18px',
+        padding: '12px 16px 24px',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: 12,
+        gap: 14,
       }}
     >
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 8,
-          flexWrap: 'wrap',
-        }}
-      >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
         <button
           type="button"
-          className="ds-btn ds-secondary-pill"
+          className="ds-btn ds-ghost-icon"
+          aria-label="Back to apps"
           onClick={onBack}
-          style={{ minHeight: 36, fontSize: 13 }}
         >
-          <Glyph name="back" size={14} />
-          <span>All apps</span>
+          <Glyph name="back" size={16} />
         </button>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
           <button
             type="button"
-            className="ds-btn ds-secondary-pill"
+            className="ds-btn ds-ghost-icon"
+            aria-label="Refresh app"
             disabled={busy}
             onClick={onRefresh}
-            style={{ minHeight: 36, fontSize: 13 }}
           >
             <Glyph name="refresh" size={14} />
-            <span>{busy ? 'Refreshing…' : 'Refresh'}</span>
           </button>
           {liveUrl ? (
             <button
               type="button"
               className="ds-btn ds-primary-pill"
               onClick={() => onOpenUrl(liveUrl)}
-              style={{ minHeight: 36, fontSize: 13 }}
+              style={{ minHeight: 30, padding: '0 11px', fontSize: 12.5 }}
             >
-              <Glyph name="external" size={14} />
-              <span>Open live</span>
+              <span>Open</span>
+              <Glyph name="external" size={12.5} />
             </button>
           ) : null}
         </div>
       </div>
 
-      <section
-        style={{
-          borderRadius: 20,
-          backgroundColor: 'var(--ds-surface)',
-          border: '1px solid var(--ds-border)',
-          padding: '16px 18px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'flex-start',
-            justifyContent: 'space-between',
-            gap: 12,
-            flexWrap: 'wrap',
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <h1
-              style={{
-                margin: 0,
-                fontSize: 20,
-                fontWeight: 700,
-                letterSpacing: '-0.02em',
-                color: 'var(--ds-ink)',
-              }}
-            >
-              {app.name}
-            </h1>
-            <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
-              {liveUrl ? liveUrl.replace(/^https?:\/\//, '') : `${app.slug}.disposabl.xyz`}
-            </span>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <AppSquircle name={app.name} slug={app.slug} size={40} />
+        <h1 style={{ margin: 0, fontSize: 18, fontWeight: 700, letterSpacing: '-0.02em' }}>
+          {app.name}
+        </h1>
+      </div>
+
+      <div className="ds-row-list">
+        {deployments.length === 0 ? (
+          <div style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '16px 4px' }}>
+            No builds yet.
           </div>
-
-          {repoUrl ? (
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill"
-              onClick={() => onOpenUrl(repoUrl)}
-              style={{ minHeight: 34, fontSize: 12.5 }}
-            >
-              <Glyph name="github" size={14} />
-              <span>
-                {app.githubOwner}/{app.githubRepoName}
-              </span>
-            </button>
-          ) : null}
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div
-            style={{
-              fontSize: 12,
-              fontWeight: 650,
-              textTransform: 'uppercase',
-              letterSpacing: '0.04em',
-              color: 'var(--ds-ink-muted)',
-            }}
-          >
-            Production deployments
-          </div>
-
-          {deployments.length === 0 ? (
-            <div style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '8px 0' }}>
-              No deployments recorded yet.
+        ) : (
+          deployments.map((dep, idx) => (
+            <div key={dep._id ?? `${dep.platform}-${idx}`} className="ds-app-row">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <PlatformIcon platform={dep.platform} size={15} />
+                <span style={{ fontSize: 14, fontWeight: 600, textTransform: 'capitalize' }}>
+                  {dep.platform}
+                </span>
+                {dep.status === 'building' || dep.status === 'pending' ? (
+                  <DisposablInlineLoader />
+                ) : dep.status === 'error' || dep.status === 'failed' ? (
+                  <span style={{ fontSize: 12, color: 'var(--ds-error)' }}>
+                    {dep.errorMessage || 'Failed'}
+                  </span>
+                ) : null}
+              </div>
+              {dep.url ? (
+                <button
+                  type="button"
+                  className="ds-btn ds-ghost-icon"
+                  aria-label={`Open ${dep.platform}`}
+                  onClick={() => onOpenUrl(dep.url!)}
+                >
+                  <Glyph name="external" size={14} />
+                </button>
+              ) : null}
             </div>
-          ) : (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {deployments.map((dep, idx) => {
-                const pill = statusPillStyle(dep.status)
-                const ts = dep.updatedAt ?? dep._creationTime
-                return (
-                  <div
-                    key={dep._id ?? `${dep.platform}-${idx}`}
-                    style={{
-                      borderRadius: 14,
-                      padding: '10px 12px',
-                      backgroundColor: 'var(--ds-surface-2)',
-                      border: '1px solid var(--ds-border)',
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 12,
-                      flexWrap: 'wrap',
-                    }}
-                  >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <PlatformStatusGlyph
-                        platform={dep.platform}
-                        status={dep.status}
-                        type={dep.type}
-                        size={24}
-                      />
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <span
-                            style={{
-                              fontSize: 13.5,
-                              fontWeight: 650,
-                              color: 'var(--ds-ink)',
-                              textTransform: 'capitalize',
-                            }}
-                          >
-                            {dep.platform}
-                          </span>
-                          <span
-                            style={{
-                              fontSize: 11,
-                              fontWeight: 650,
-                              padding: '2px 8px',
-                              borderRadius: 999,
-                              backgroundColor: pill.bg,
-                              color: pill.fg,
-                            }}
-                          >
-                            {pill.label}
-                          </span>
-                          {dep.type ? (
-                            <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
-                              {dep.type.toUpperCase()}
-                            </span>
-                          ) : null}
-                        </div>
-                        {dep.commitSha || ts ? (
-                          <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                            {[dep.commitSha?.slice(0, 7), ts ? formatRelativeTime(ts) : null]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </span>
-                        ) : null}
-                        {dep.errorMessage ? (
-                          <span style={{ fontSize: 11.5, color: 'var(--ds-error)' }}>
-                            {dep.errorMessage}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-
-                    <div
-                      style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}
-                    >
-                      {dep.artifacts?.map((artifact) =>
-                        artifact.url ? (
-                          <button
-                            key={artifact.fileId}
-                            type="button"
-                            className="ds-btn ds-secondary-pill"
-                            onClick={() => onOpenUrl(artifact.url!)}
-                            style={{ minHeight: 32, fontSize: 12 }}
-                          >
-                            <Glyph name="download" size={13} />
-                            <span>{artifact.name}</span>
-                          </button>
-                        ) : null,
-                      )}
-                      {!dep.artifacts?.length && dep.url ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-secondary-pill"
-                          onClick={() => onOpenUrl(dep.url!)}
-                          style={{ minHeight: 32, fontSize: 12 }}
-                        >
-                          <Glyph name="external" size={13} />
-                          <span>Open</span>
-                        </button>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })}
-            </div>
-          )}
-        </div>
-      </section>
+          ))
+        )}
+      </div>
     </main>
   )
 }
@@ -429,6 +247,7 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
   loading?: boolean
   loadingSlot?: ReactNode
   compact?: boolean
+  selectedSlug?: string | null
   onSelectApp?: (app: T) => void
   onOpenUrl?: (url: string) => void
   onCreateApp?: () => void
@@ -446,12 +265,10 @@ export function AppsListView<T extends AppsListViewItem>({
   loading: loadingProp = false,
   loadingSlot,
   compact: compactProp,
+  selectedSlug,
   onSelectApp,
-  onOpenUrl,
   onCreateApp,
   onBuildInChat,
-  onRefresh,
-  refreshing: refreshingProp = false,
   onSelectionFeedback,
   renderCover,
   renderSearchInput,
@@ -461,9 +278,7 @@ export function AppsListView<T extends AppsListViewItem>({
   const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
   const [mcpDetail, setMcpDetail] = useState<AppDetailPayload | null>(null)
   const [query, setQuery] = useState('')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'live' | 'building' | 'error'>('all')
   const [platformFilter, setPlatformFilter] = useState<PlatformKey | 'all'>('all')
-  const [sortBy, setSortBy] = useState<'updated' | 'created'>('updated')
 
   useEffect(() => {
     if (!mcp) return
@@ -488,9 +303,6 @@ export function AppsListView<T extends AppsListViewItem>({
   const apps = (appsProp ?? mcpApps ?? []) as readonly T[]
   const loading = appsProp !== undefined ? loadingProp : Boolean(mcp && !mcp.isConnected)
   const compact = compactProp ?? Boolean(mcp)
-  const refreshing = refreshingProp || Boolean(mcp?.busy)
-  const handleOpenUrl = onOpenUrl ?? mcp?.openLink
-  const handleRefresh = onRefresh ?? (mcp ? () => void mcp.callTool('apps_list', {}) : undefined)
   const handleSelectApp =
     onSelectApp ??
     (mcp
@@ -499,32 +311,20 @@ export function AppsListView<T extends AppsListViewItem>({
         }
       : undefined)
 
-  const hasDeployments = useMemo(() => apps.some((a) => (a.deployments?.length ?? 0) > 0), [apps])
-
   const filteredApps = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const list = apps.filter((app) => {
-      if (q && !app.name.toLowerCase().includes(q) && !app.slug.toLowerCase().includes(q)) {
-        return false
-      }
-      if (
-        hasDeployments &&
-        statusFilter !== 'all' &&
-        itemHealth(app.deployments) !== statusFilter
-      ) {
-        return false
-      }
-      if (platformFilter !== 'all' && !app.platforms.includes(platformFilter)) {
-        return false
-      }
-      return true
-    })
-    return [...list].sort((a, b) =>
-      sortBy === 'updated'
-        ? (b.lastActivityAt ?? b._creationTime) - (a.lastActivityAt ?? a._creationTime)
-        : b._creationTime - a._creationTime,
-    )
-  }, [apps, hasDeployments, platformFilter, query, sortBy, statusFilter])
+    return apps
+      .filter((app) => {
+        if (q && !app.name.toLowerCase().includes(q) && !app.slug.toLowerCase().includes(q)) {
+          return false
+        }
+        if (platformFilter !== 'all' && !app.platforms.includes(platformFilter)) {
+          return false
+        }
+        return true
+      })
+      .sort((a, b) => (b.lastActivityAt ?? b._creationTime) - (a.lastActivityAt ?? a._creationTime))
+  }, [apps, platformFilter, query])
 
   if (mcp && mcpDetail) {
     return (
@@ -541,92 +341,18 @@ export function AppsListView<T extends AppsListViewItem>({
     )
   }
 
-  const filterChips = (
-    <>
-      {hasDeployments ? (
-        <>
-          {(
-            [
-              { id: 'all', label: 'All' },
-              { id: 'live', label: 'Live' },
-              { id: 'building', label: 'Building' },
-              { id: 'error', label: 'Error' },
-            ] as const
-          ).map((s) => {
-            const active = statusFilter === s.id
-            return (
-              <button
-                key={s.id}
-                type="button"
-                className="ds-btn"
-                aria-pressed={active}
-                onClick={() => {
-                  onSelectionFeedback?.()
-                  setStatusFilter(s.id)
-                }}
-                style={{
-                  minHeight: 34,
-                  padding: '0 13px',
-                  borderRadius: 999,
-                  backgroundColor: active ? 'var(--ds-inverse)' : 'var(--ds-surface)',
-                  color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
-                  border: active ? '1px solid transparent' : '1px solid var(--ds-border)',
-                  fontSize: 12.5,
-                  fontWeight: 600,
-                }}
-              >
-                {s.label}
-              </button>
-            )
-          })}
-
-          <span
-            style={{ width: 1, height: 18, backgroundColor: 'var(--ds-border)', marginInline: 2 }}
-          />
-        </>
-      ) : null}
-
-      {CONSUMER_PLATFORMS.map((p) => {
-        const active = platformFilter === p
-        return (
-          <button
-            key={p}
-            type="button"
-            className="ds-btn"
-            aria-label={`Filter by ${p}`}
-            aria-pressed={active}
-            onClick={() => {
-              onSelectionFeedback?.()
-              setPlatformFilter((curr) => (curr === p ? 'all' : p))
-            }}
-            style={{
-              minWidth: 36,
-              minHeight: 34,
-              padding: '0 10px',
-              borderRadius: 999,
-              backgroundColor: active ? 'var(--ds-selected)' : 'transparent',
-              border: active ? '1px solid var(--ds-border-strong)' : '1px solid transparent',
-            }}
-          >
-            <PlatformIcon platform={p} size={16} />
-          </button>
-        )
-      })}
-    </>
-  )
-
   return (
     <main
       className={compact ? 'ds-apps-grid-container' : 'ds-scroll-pad ds-apps-grid-container'}
       style={{
         width: '100%',
-        maxWidth: 980,
+        maxWidth: 740,
         marginInline: 'auto',
-        padding: compact ? '12px 14px 16px' : '16px 18px 104px',
+        padding: compact ? '12px 14px 16px' : '18px 18px 32px',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
-        gap: compact ? 12 : 16,
+        gap: 14,
       }}
     >
       {mcp?.error ? (
@@ -644,30 +370,23 @@ export function AppsListView<T extends AppsListViewItem>({
         </div>
       ) : null}
 
-      {/* Search + Sort + Primary Action Controls */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
+      {/* 1. Clean Search + New App */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <div
           style={{
             flex: 1,
-            minWidth: 180,
+            minWidth: 0,
             display: 'flex',
             alignItems: 'center',
             gap: 8,
-            minHeight: compact ? 38 : 42,
-            padding: '0 14px',
-            borderRadius: 999,
+            minHeight: 40,
+            padding: '0 12px',
+            borderRadius: 12,
             backgroundColor: 'var(--ds-surface)',
             border: '1px solid var(--ds-border)',
           }}
         >
-          <Glyph name="search" size={16} color="var(--ds-ink-muted)" />
+          <Glyph name="search" size={15} color="var(--ds-ink-muted)" />
           {renderSearchInput ? (
             renderSearchInput({ value: query, onChange: setQuery })
           ) : (
@@ -702,86 +421,114 @@ export function AppsListView<T extends AppsListViewItem>({
           ) : null}
         </div>
 
-        <button
-          type="button"
-          className="ds-btn ds-secondary-pill"
-          aria-label={`Sort by ${sortBy === 'updated' ? 'created' : 'updated'}`}
-          onClick={() => {
-            onSelectionFeedback?.()
-            setSortBy((s) => (s === 'updated' ? 'created' : 'updated'))
-          }}
-          style={{ minHeight: compact ? 38 : 42, fontSize: 13 }}
-        >
-          <Glyph name="clock" size={14} />
-          <span>{sortBy === 'updated' ? 'Updated' : 'Created'}</span>
-        </button>
-
-        {handleRefresh ? (
-          <button
-            type="button"
-            className="ds-btn ds-secondary-pill"
-            aria-label="Refresh apps"
-            disabled={refreshing}
-            onClick={handleRefresh}
-            style={{ minHeight: compact ? 38 : 42, fontSize: 13 }}
-          >
-            <Glyph name="refresh" size={14} />
-            <span>{refreshing ? 'Refreshing…' : 'Refresh'}</span>
-          </button>
-        ) : null}
-
         {onCreateApp ? (
           <button
             type="button"
             className="ds-btn ds-primary-pill"
             aria-label="Create new app"
             onClick={onCreateApp}
-            style={{ minHeight: compact ? 38 : 42 }}
+            style={{
+              width: 40,
+              minWidth: 40,
+              minHeight: 40,
+              padding: 0,
+              borderRadius: 12,
+              flexShrink: 0,
+            }}
           >
-            <Glyph name="plus" size={16} />
-            <span>New</span>
+            <Glyph name="plus" size={17} />
           </button>
         ) : null}
       </div>
 
-      {/* Status + Platform Filter Chips */}
-      {renderFilterContainer ? (
-        renderFilterContainer(filterChips)
-      ) : (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 8,
-            overflowX: 'auto',
-            paddingBottom: 2,
-          }}
-        >
-          {filterChips}
-        </div>
-      )}
+      {/* 2. Platform Filters — Single sleek horizontal strip with real Platform Logos */}
+      {(() => {
+        const chips = PLATFORM_FILTERS.map((f) => {
+          const active = platformFilter === f.id
+          return (
+            <button
+              key={f.id}
+              type="button"
+              className="ds-btn"
+              aria-pressed={active}
+              onClick={() => {
+                onSelectionFeedback?.()
+                setPlatformFilter(f.id)
+              }}
+              style={{
+                minHeight: 30,
+                padding: '0 10px',
+                borderRadius: 999,
+                gap: 6,
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+                backgroundColor: active ? 'var(--ds-inverse)' : 'transparent',
+                color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
+                border: active ? '1px solid transparent' : '1px solid var(--ds-border)',
+                fontSize: 12.5,
+                fontWeight: active ? 620 : 530,
+              }}
+            >
+              {f.id !== 'all' ? <PlatformIcon platform={f.id} size={13.5} /> : null}
+              <span>{f.label}</span>
+            </button>
+          )
+        })
+        if (renderFilterContainer) {
+          return (
+            <div role="group" aria-label="Filter by platform">
+              {renderFilterContainer(chips)}
+            </div>
+          )
+        }
+        return (
+          <div
+            role="group"
+            aria-label="Filter by platform"
+            style={{
+              display: 'flex',
+              flexDirection: 'row',
+              flexWrap: 'nowrap',
+              alignItems: 'center',
+              gap: 6,
+              overflowX: 'auto',
+              paddingBottom: 2,
+            }}
+          >
+            {chips}
+          </div>
+        )
+      })()}
 
-      {/* Loading / Empty / Apps Grid */}
+      {/* 3. Ultra-Clean Apps List (Tap any row -> App Details with easy links) */}
       {loading ? (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'center',
-            padding: compact ? 28 : 48,
-            color: 'var(--ds-ink-muted)',
-            fontSize: 14,
-          }}
-        >
-          {loadingSlot ?? <span>Loading apps…</span>}
+        <div className="ds-row-list" role="status" aria-label="Loading apps">
+          {loadingSlot ? (
+            <div style={{ display: 'flex', justifyContent: 'center', padding: 36 }}>
+              {loadingSlot}
+            </div>
+          ) : (
+            [0, 1, 2].map((i) => (
+              <div key={i} className="ds-app-row" style={{ pointerEvents: 'none' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div
+                    className="ds-skeleton"
+                    style={{ width: 38, height: 38, borderRadius: 11 }}
+                  />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <div className="ds-skeleton" style={{ width: 124, height: 13 }} />
+                    <div className="ds-skeleton" style={{ width: 64, height: 10 }} />
+                  </div>
+                </div>
+              </div>
+            ))
+          )}
         </div>
       ) : filteredApps.length === 0 ? (
         <div
           style={{
-            padding: compact ? '32px 16px' : '48px 20px',
-            borderRadius: 24,
-            backgroundColor: 'var(--ds-surface)',
-            border: '1px solid var(--ds-border)',
+            padding: compact ? '36px 16px' : '56px 20px',
+            borderTop: '1px solid var(--ds-border)',
             display: 'flex',
             flexDirection: 'column',
             alignItems: 'center',
@@ -789,143 +536,76 @@ export function AppsListView<T extends AppsListViewItem>({
             gap: 12,
           }}
         >
-          <Glyph name="apps" size={28} color="var(--ds-ink-muted)" />
-          <div style={{ fontSize: 16, fontWeight: 650 }}>
+          <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
+          <div style={{ fontSize: 15, fontWeight: 620, color: 'var(--ds-ink)' }}>
             {apps.length === 0 ? 'No apps yet' : 'No matching apps'}
           </div>
           {onCreateApp || onBuildInChat ? (
             <div style={{ display: 'flex', gap: 8 }}>
               {onCreateApp ? (
                 <button type="button" className="ds-btn ds-primary-pill" onClick={onCreateApp}>
-                  <Glyph name="plus" size={15} />
-                  <span>Create App</span>
+                  <Glyph name="plus" size={14} />
+                  <span>New App</span>
                 </button>
               ) : null}
               {onBuildInChat ? (
                 <button type="button" className="ds-btn ds-secondary-pill" onClick={onBuildInChat}>
-                  <Glyph name="chat" size={15} />
-                  <span>Build in Chat</span>
+                  <Glyph name="chat" size={14} />
+                  <span>Chat</span>
                 </button>
               ) : null}
             </div>
           ) : null}
         </div>
       ) : (
-        <div className="ds-apps-grid">
+        <div className="ds-row-list">
           {filteredApps.map((app) => {
-            const webDep = app.deployments?.find((d) => d.platform === 'web' && d.url)
-            const liveUrl = webDep?.url ?? app.url
-            const hostLabel = liveUrl
-              ? liveUrl.replace(/^https?:\/\//, '')
-              : `${app.slug}.disposabl.xyz`
-            const timestamp = app.lastActivityAt ?? app._creationTime
+            const issue = itemIssue(app.deployments)
+            const selected = selectedSlug === app.slug
             return (
-              <article
+              <button
                 key={app._id}
+                type="button"
+                className="ds-btn ds-app-row"
+                aria-label={`Open ${app.name} details`}
+                onClick={() => {
+                  onSelectionFeedback?.()
+                  handleSelectApp?.(app)
+                }}
                 style={{
-                  borderRadius: 22,
-                  backgroundColor: 'var(--ds-surface)',
-                  border: '1px solid var(--ds-border)',
-                  overflow: 'hidden',
-                  display: 'flex',
-                  flexDirection: 'column',
+                  padding: '11px 8px',
+                  borderRadius: selected ? 10 : 0,
+                  backgroundColor: selected ? 'var(--ds-selected)' : undefined,
                 }}
               >
-                <button
-                  type="button"
-                  className="ds-btn"
-                  aria-label={`Open ${app.name} details`}
-                  onClick={() => {
-                    onSelectionFeedback?.()
-                    handleSelectApp?.(app)
-                  }}
-                  style={{
-                    width: '100%',
-                    flexDirection: 'column',
-                    alignItems: 'stretch',
-                    textAlign: 'left',
-                    padding: 0,
-                  }}
-                >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0 }}>
                   {renderCover ? renderCover(app) : <DefaultAppCover app={app} />}
-
-                  <div
-                    style={{
-                      padding: '14px 16px 8px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    <div
+                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span
                       style={{
-                        display: 'flex',
-                        alignItems: 'baseline',
-                        justifyContent: 'space-between',
-                        gap: 8,
+                        fontSize: 14.5,
+                        fontWeight: 640,
+                        letterSpacing: '-0.015em',
+                        color: 'var(--ds-ink)',
                       }}
                     >
-                      <span
-                        style={{
-                          fontSize: 16,
-                          fontWeight: 700,
-                          letterSpacing: '-0.02em',
-                          color: 'var(--ds-ink)',
-                        }}
-                      >
-                        {app.name}
-                      </span>
-                      <span
-                        style={{
-                          fontSize: 11.5,
-                          color: 'var(--ds-ink-muted)',
-                          fontVariantNumeric: 'tabular-nums',
-                        }}
-                      >
-                        {formatRelativeTime(timestamp)}
-                      </span>
-                    </div>
-                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>{hostLabel}</span>
+                      {app.name}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                      {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
+                    </span>
                   </div>
-                </button>
-
-                {/* Bottom Bar: Native Platform Logos + Quick External Link */}
-                <div
-                  style={{
-                    padding: '8px 16px 14px',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 8,
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    {CONSUMER_PLATFORMS.filter((p) => app.platforms.includes(p)).map((p) => {
-                      const dep = app.deployments?.find((d) => d.platform === p)
-                      return (
-                        <PlatformStatusGlyph
-                          key={p}
-                          platform={p}
-                          status={dep?.status}
-                          type={dep?.type}
-                          size={24}
-                        />
-                      )
-                    })}
-                  </div>
-
-                  {liveUrl && handleOpenUrl ? (
-                    <button
-                      type="button"
-                      className="ds-btn ds-icon-circle-sm"
-                      aria-label={`Open ${app.name} live site`}
-                      onClick={() => handleOpenUrl(liveUrl)}
-                    >
-                      <Glyph name="external" size={14} />
-                    </button>
-                  ) : null}
                 </div>
-              </article>
+
+                {/* Right side: ONLY show badge when loading/error; otherwise clean quiet chevron */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                  {issue === 'building' ? <DisposablInlineLoader /> : null}
+                  {issue === 'error' ? (
+                    <Glyph name="alert" size={14.5} color="var(--ds-error)" />
+                  ) : null}
+                  <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
+                </div>
+              </button>
             )
           })}
         </div>

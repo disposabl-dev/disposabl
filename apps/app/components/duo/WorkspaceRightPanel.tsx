@@ -1,9 +1,10 @@
-import { One } from 'one'
+import { One, useSafeAreaInsets } from 'one'
 import * as UI from 'one/ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
-import { Glyph } from '../design/Icons'
+import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
+import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 export function WorkspaceRightPanel({
@@ -13,9 +14,31 @@ export function WorkspaceRightPanel({
   onClose?: () => void
   compact?: boolean
 }) {
-  const { apps, activeApp, selectApp, isDemo, setNewAppOpen } = useWorkspace()
+  const { apps, activeApp, selectApp, isDemo, chatActive, setNewAppOpen } = useWorkspace()
+  const insets =
+    typeof useSafeAreaInsets === 'function'
+      ? useSafeAreaInsets()
+      : { top: 0, right: 0, bottom: 0, left: 0 }
+  // Respect iPhone Duo right-edge vertical status bar, camera cutout, and floating tab rail.
+  const isDuoNative = One.platform === 'ios' && insets.right >= 12
+  const trailingInset = isDuoNative ? Math.max(66, insets.right + 52) : Math.max(12, insets.right)
+
   const [mobileFrame, setMobileFrame] = useState(false)
+  const [canvasMode, setCanvasMode] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
+  const [selectedPreview, setSelectedPreview] = useState<{
+    url: string
+    label: string | null
+  } | null>(null)
+
+  useEffect(() => {
+    setSelectedPreview(null)
+  }, [activeApp?.slug])
+
+  // Automatically return to Web preview when the sandbox stops running.
+  useEffect(() => {
+    if (!chatActive && canvasMode) setCanvasMode(false)
+  }, [chatActive, canvasMode])
 
   if (!activeApp) {
     return (
@@ -27,29 +50,31 @@ export function WorkspaceRightPanel({
           alignItems: 'center',
           justifyContent: 'center',
           padding: 32,
-          gap: 12,
-          textAlign: 'center',
+          gap: 14,
+          backgroundColor: 'var(--ds-canvas)',
         }}
       >
-        <Glyph name="apps" size={28} color="var(--ds-ink-muted)" />
-        <div style={{ fontSize: 15.5, fontWeight: 650 }}>No app selected</div>
+        <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
         <button
           type="button"
           className="ds-btn ds-primary-pill"
           onClick={() => setNewAppOpen(true)}
         >
-          <Glyph name="plus" size={15} />
-          <span>Create App</span>
+          <Glyph name="plus" size={14} />
+          <span>New App</span>
         </button>
       </div>
     )
   }
 
   const webDep = activeApp.deployments.find((d) => d.platform === 'web')
+  const stageUrl = selectedPreview?.url ?? webDep?.url
+  const stageLabel = selectedPreview?.label ?? null
+  const isDesktopWeb = One.platform === 'web' || One.platform === 'macos'
 
   return (
     <section
-      aria-label={`${activeApp.name} inspector and live preview`}
+      aria-label={`${activeApp.name} live preview and releases`}
       style={{
         flex: 1,
         minHeight: 0,
@@ -59,144 +84,281 @@ export function WorkspaceRightPanel({
         backgroundColor: 'var(--ds-bg)',
       }}
     >
-      {/* Sleek Split Header Bar */}
+      {/* Slim 42px Disposabl Preview Toolbar (Web by default; 10-Device Canvas only while sandbox is live) */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
-          padding: '10px 14px',
+          minHeight: 42,
+          paddingTop: Math.max(4, insets.top > 0 && isDuoNative ? 8 : 4),
+          paddingBottom: 4,
+          paddingLeft: 14,
+          paddingRight: trailingInset,
           borderBottom: '1px solid var(--ds-border)',
-          flexWrap: 'wrap',
+          backgroundColor: 'var(--ds-canvas)',
+          flexShrink: 0,
+          boxSizing: 'border-box',
         }}
       >
-        <UI.Menu.Root>
-          <UI.Menu.Trigger
-            className="ds-btn ds-secondary-pill"
-            aria-label="Switch inspected app"
-            style={{ minHeight: 34, padding: '0 12px', fontSize: 13, gap: 7 }}
-          >
-            <span
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+          <UI.Menu.Root>
+            <UI.Menu.Trigger
+              className="ds-btn"
+              aria-label="Switch inspected app"
               style={{
-                width: 7,
-                height: 7,
-                borderRadius: 999,
-                backgroundColor:
-                  webDep?.status === 'building' ? 'var(--ds-coral-mark)' : 'var(--ds-emerald)',
+                minHeight: 28,
+                padding: '0 8px',
+                borderRadius: 7,
+                color: 'var(--ds-ink)',
+                fontSize: 13,
+                fontWeight: 620,
+                gap: 7,
+                minWidth: 0,
               }}
-            />
-            <span>{activeApp.name}</span>
-            <Glyph name="chevron-down" size={13} color="var(--ds-ink-muted)" />
-          </UI.Menu.Trigger>
-          <UI.Menu.Popup
-            sideOffset={6}
-            align="start"
-            style={{
-              minWidth: 200,
-              padding: 6,
-              borderRadius: 16,
-              backgroundColor: 'var(--ds-elevated)',
-              border: '1px solid var(--ds-border-strong)',
-              boxShadow: '0 14px 36px rgba(0,0,0,0.22)',
-              zIndex: 70,
-            }}
-          >
-            {apps.map((app) => (
-              <UI.Menu.Item
-                key={app._id}
-                onClick={() => {
-                  One.Haptics.selection()
-                  selectApp(app.slug, false)
-                }}
+            >
+              <AppGlyphTile name={activeApp.name} slug={activeApp.slug} size={18} />
+              <span
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  padding: '8px 10px',
-                  borderRadius: 10,
-                  fontSize: 13.5,
-                  fontWeight: app.slug === activeApp.slug ? 700 : 500,
-                  color: 'var(--ds-ink)',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
                 }}
               >
-                <span>{app.name}</span>
-                {app.slug === activeApp.slug ? <Glyph name="check" size={14} /> : null}
-              </UI.Menu.Item>
-            ))}
-          </UI.Menu.Popup>
-        </UI.Menu.Root>
+                {activeApp.name}
+              </span>
+              <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
+            </UI.Menu.Trigger>
+            <UI.Menu.Popup
+              sideOffset={6}
+              align="start"
+              style={{
+                minWidth: 200,
+                padding: 5,
+                borderRadius: 12,
+                backgroundColor: 'var(--ds-elevated)',
+                border: '1px solid var(--ds-border-strong)',
+                boxShadow: '0 12px 32px rgba(0,0,0,0.24)',
+                zIndex: 70,
+              }}
+            >
+              {apps.map((app) => (
+                <UI.Menu.Item
+                  key={app._id}
+                  onClick={() => {
+                    One.Haptics.selection()
+                    selectApp(app.slug, false)
+                  }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    padding: '7px 10px',
+                    borderRadius: 8,
+                    fontSize: 13,
+                    fontWeight: app.slug === activeApp.slug ? 640 : 500,
+                    color: 'var(--ds-ink)',
+                  }}
+                >
+                  <span>{app.name}</span>
+                  {app.slug === activeApp.slug ? (
+                    <Glyph name="check" size={13} color="var(--ds-ink)" />
+                  ) : null}
+                </UI.Menu.Item>
+              ))}
+            </UI.Menu.Popup>
+          </UI.Menu.Root>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          {stageLabel ? (
+            <button
+              type="button"
+              className="ds-btn"
+              aria-label="Reset preview to Production"
+              onClick={() => setSelectedPreview(null)}
+              style={{
+                height: 22,
+                padding: '0 7px',
+                borderRadius: 6,
+                backgroundColor: 'var(--ds-surface-2)',
+                border: '1px solid var(--ds-border)',
+                color: 'var(--ds-ink-secondary)',
+                fontSize: 11,
+                fontFamily: 'var(--app-font-mono)',
+                fontWeight: 550,
+                gap: 5,
+                maxWidth: 148,
+              }}
+            >
+              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {stageLabel}
+              </span>
+              <Glyph name="close" size={10} />
+            </button>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {/* Live 10-Device Peach Canvas switcher ONLY when the Boat sandbox (chatActive) is running */}
+          {isDesktopWeb && chatActive ? (
+            <div
+              role="group"
+              aria-label="Sandbox preview mode"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 2,
+                padding: 2,
+                borderRadius: 8,
+                backgroundColor: 'var(--ds-surface-2)',
+                border: '1px solid var(--ds-border)',
+                marginRight: 4,
+              }}
+            >
+              <button
+                type="button"
+                className="ds-btn"
+                aria-pressed={!canvasMode}
+                onClick={() => {
+                  One.Haptics.selection()
+                  setCanvasMode(false)
+                }}
+                style={{
+                  height: 22,
+                  padding: '0 8px',
+                  borderRadius: 6,
+                  gap: 5,
+                  backgroundColor: !canvasMode ? 'var(--ds-surface)' : 'transparent',
+                  color: !canvasMode ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                  fontSize: 11,
+                  fontWeight: !canvasMode ? 620 : 520,
+                }}
+              >
+                <PlatformIcon platform="web" size={12} />
+                <span>Web</span>
+              </button>
+              <button
+                type="button"
+                className="ds-btn"
+                aria-pressed={canvasMode}
+                onClick={() => {
+                  One.Haptics.selection()
+                  setCanvasMode(true)
+                }}
+                style={{
+                  height: 22,
+                  padding: '0 8px',
+                  borderRadius: 6,
+                  gap: 5,
+                  backgroundColor: canvasMode ? 'var(--ds-surface)' : 'transparent',
+                  color: canvasMode ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                  fontSize: 11,
+                  fontWeight: canvasMode ? 620 : 520,
+                }}
+              >
+                <DisposablInlineLoader />
+                <span>Canvas</span>
+              </button>
+            </div>
+          ) : null}
+
+          {/* Responsive Web Width Toggle (Desktop / Mobile Web) */}
+          {isDesktopWeb && !canvasMode ? (
+            <button
+              type="button"
+              className="ds-btn ds-ghost-icon"
+              aria-label={
+                mobileFrame ? 'Switch to full width web preview' : 'Switch to 390px web preview'
+              }
+              onClick={() => {
+                One.Haptics.selection()
+                setMobileFrame((v) => !v)
+              }}
+              style={{
+                width: 28,
+                height: 28,
+                minWidth: 28,
+                minHeight: 28,
+                ...(mobileFrame
+                  ? { backgroundColor: 'var(--ds-selected)', color: 'var(--ds-ink)' }
+                  : null),
+              }}
+            >
+              <Glyph name={mobileFrame ? 'laptop' : 'phone'} size={14} />
+            </button>
+          ) : null}
+
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
-            aria-label={
-              mobileFrame ? 'Switch to full width preview' : 'Switch to 390px mobile preview'
-            }
-            onClick={() => {
-              One.Haptics.selection()
-              setMobileFrame((v) => !v)
-            }}
-            style={
-              mobileFrame
-                ? { backgroundColor: 'var(--ds-inverse)', color: 'var(--ds-inverse-ink)' }
-                : undefined
-            }
-          >
-            <Glyph name={mobileFrame ? 'laptop' : 'phone'} size={15} />
-          </button>
-
-          <button
-            type="button"
-            className="ds-btn ds-icon-circle-sm"
+            className="ds-btn ds-ghost-icon"
             aria-label="Reload preview"
             onClick={() => {
               One.Haptics.selection()
               setReloadKey((k) => k + 1)
             }}
+            style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
           >
-            <Glyph name="refresh" size={14} />
+            <Glyph name="refresh" size={13.5} />
           </button>
 
-          {webDep?.url ? (
+          {stageUrl ? (
             <button
               type="button"
-              className="ds-btn ds-icon-circle-sm"
+              className="ds-btn ds-ghost-icon"
               aria-label={`Open ${activeApp.name} live site`}
-              onClick={() => void One.Linking.open(webDep.url!)}
+              onClick={() => void One.Linking.open(stageUrl)}
+              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
             >
-              <Glyph name="external" size={14} />
+              <Glyph name="external" size={13.5} />
             </button>
           ) : null}
 
           {onClose ? (
             <button
               type="button"
-              className="ds-btn ds-icon-circle-sm"
+              className="ds-btn ds-ghost-icon"
               aria-label="Close split view"
               onClick={onClose}
+              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
             >
-              <Glyph name="close" size={15} />
+              <Glyph name="close" size={14} />
             </button>
           ) : null}
         </div>
       </div>
 
-      {/* Scrollable Stage + Embedded App Details */}
-      <div style={{ flex: 1, minHeight: 0, overflowY: 'auto' }}>
-        <div style={{ padding: '14px 16px 0' }}>
-          <LivePreview
-            app={activeApp}
-            url={webDep?.url}
-            building={webDep?.status === 'building' || webDep?.status === 'pending'}
-            mobileFrame={mobileFrame}
-            reloadKey={reloadKey}
-            isDemo={isDemo}
-            compact={compact}
-          />
-        </div>
-        <AppDetailView app={activeApp} embeddedInSplit />
+      {/* Live Web Preview Stage + Unified Releases & Previews List */}
+      <div
+        style={{
+          flex: 1,
+          minHeight: 0,
+          overflowY: 'auto',
+          paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
+          boxSizing: 'border-box',
+        }}
+      >
+        <LivePreview
+          app={activeApp}
+          url={stageUrl}
+          building={webDep?.status === 'building' || webDep?.status === 'pending'}
+          mobileFrame={mobileFrame}
+          canvasMode={canvasMode}
+          chatActive={chatActive}
+          reloadKey={reloadKey}
+          onReload={() => setReloadKey((k) => k + 1)}
+          onExitCanvas={() => setCanvasMode(false)}
+          isDemo={isDemo}
+          compact={compact}
+          flush
+        />
+        <AppDetailView
+          app={activeApp}
+          embeddedInSplit
+          selectedPreviewUrl={stageUrl ?? null}
+          onSelectPreviewUrl={(url, label) =>
+            setSelectedPreview(url ? { url, label: label ?? null } : null)
+          }
+        />
       </div>
     </section>
   )

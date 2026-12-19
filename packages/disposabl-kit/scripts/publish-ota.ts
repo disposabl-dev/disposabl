@@ -34,7 +34,8 @@ for (const file of files) {
     throw new Error(`Invalid OTA release for ${scope}`);
   }
   const appId = match[1] === "android" ? manifest.applicationId : manifest.bundleIdentifier;
-  if (!appId || appId !== project.id) throw new Error(`Wrong OTA app for ${scope}`);
+  const expectedAppId = match[1] === "android" ? (project.androidId ?? project.id) : project.id;
+  if (!appId || appId !== expectedAppId) throw new Error(`Wrong OTA app for ${scope}`);
   if (process.env.GITHUB_SHA && manifest.metadata?.gitCommit !== process.env.GITHUB_SHA) {
     throw new Error(`Wrong OTA commit for ${scope}`);
   }

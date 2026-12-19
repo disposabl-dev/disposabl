@@ -21,6 +21,7 @@ import type {
 import { loadDraftPrompt, readInitialRoute, saveDraftPrompt, syncRouteUrl } from '../../lib/urlSync'
 import {
   canUseLiveConvex,
+  useConvexAuth,
   useLiveWorkspaceData,
   useOfflineWorkspaceData,
   type SendAttachmentInput,
@@ -38,6 +39,7 @@ export type ToastNotice = {
 export type WorkspaceContextValue = {
   activeTab: TabId
   setActiveTab: (tab: TabId) => void
+  isSplit: boolean
   selectedAppSlug: string | null
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
   activeApp: AppItem | null
@@ -46,6 +48,8 @@ export type WorkspaceContextValue = {
   appsLoading: boolean
   isDemo: boolean
   isAuthenticated: boolean
+  credits: number | null
+  activePlan: string | null
   createApp: (input: {
     name: string
     platforms: PlatformKey[]
@@ -68,6 +72,7 @@ export type WorkspaceContextValue = {
     attachments?: SendAttachmentInput[],
   ) => Promise<{ steered: boolean } | undefined>
   stopChatMessage: () => Promise<void>
+  reportContent: (messageId: string, excerpt: string) => Promise<void>
   generateUploadUrl: (contentType?: string) => Promise<{
     fileId: string
     url: string
@@ -84,6 +89,9 @@ export type WorkspaceContextValue = {
   setPreviewSheetOpen: (open: boolean) => void
   newAppOpen: boolean
   setNewAppOpen: (open: boolean) => void
+  plansModalOpen: boolean
+  setPlansModalOpen: (open: boolean) => void
+  openPlans: () => void
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -102,7 +110,10 @@ type ProviderShellProps = {
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
+  onOpenPlans?: () => void
   isSplit?: boolean
+  routeTab?: TabId
+  onNavigateTab?: (tab: TabId) => void
 }
 
 function WorkspaceProviderInner({
@@ -117,6 +128,10 @@ function WorkspaceProviderInner({
   actions,
   onOpenSettings,
   onOpenLogin,
+  onOpenPlans,
+  isSplit,
+  routeTab,
+  onNavigateTab,
 }: ProviderShellProps & {
   backend: WorkspaceBackendData
   activeTab: TabId
@@ -126,10 +141,12 @@ function WorkspaceProviderInner({
   previewSheetOpen: boolean
   setPreviewSheetOpen: (open: boolean) => void
 }) {
+  const effectiveTab = routeTab ?? activeTab
   const [chatDraft, setChatDraftState] = useState<string>('')
   const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [activeStoryId, setActiveStoryId] = useState<string | null>(null)
   const [newAppOpen, setNewAppOpen] = useState(false)
+  const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
     try {
@@ -140,17 +157,19 @@ function WorkspaceProviderInner({
     }
   })
 
-  // Hydrate initial Web URL params & saved draft after mount (SSR/SSG safe)
   useEffect(() => {
     const initial = readInitialRoute()
-    if (initial.tab !== 'home') setActiveTabState(initial.tab)
+    if (initial.tab !== 'home') {
+      setActiveTabState(initial.tab)
+      onNavigateTab?.(initial.tab)
+    }
     if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
     const saved = loadDraftPrompt()
     if (saved) setChatDraftState(saved)
     return () => {
       if (draftSaveTimerRef.current) clearTimeout(draftSaveTimerRef.current)
     }
-  }, [setActiveTabState, setSelectedAppSlug])
+  }, [onNavigateTab, setActiveTabState, setSelectedAppSlug])
 
   const showToast = useCallback((text: string, tone: ToastNotice['tone'] = 'neutral') => {
     const id = Date.now()
@@ -160,12 +179,25 @@ function WorkspaceProviderInner({
     }, 2400)
   }, [])
 
+  const openPlans = useCallback(() => {
+    One.Haptics.selection()
+    if (onOpenPlans) {
+      onOpenPlans()
+      return
+    }
+    setPlansModalOpen(true)
+  }, [onOpenPlans])
+
   const setActiveTab = useCallback(
     (tab: TabId) => {
       setActiveTabState(tab)
-      syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null)
+      if (onNavigateTab) {
+        onNavigateTab(tab)
+      } else {
+        syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null)
+      }
     },
-    [selectedAppSlug, setActiveTabState],
+    [onNavigateTab, selectedAppSlug, setActiveTabState],
   )
 
   const selectApp = useCallback(
@@ -173,12 +205,13 @@ function WorkspaceProviderInner({
       setSelectedAppSlug(slug)
       if (openAppsTab) {
         setActiveTabState('apps')
-        syncRouteUrl('apps', slug)
-      } else {
-        syncRouteUrl(activeTab, slug)
+        if (onNavigateTab) onNavigateTab('apps')
+        else syncRouteUrl('apps', slug)
+      } else if (!onNavigateTab) {
+        syncRouteUrl(effectiveTab, slug)
       }
     },
-    [activeTab, setActiveTabState, setSelectedAppSlug],
+    [effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
   )
 
   const setChatDraft = useCallback((next: string | ((prev: string) => string)) => {
@@ -195,7 +228,8 @@ function WorkspaceProviderInner({
       const clean = prompt.trim()
       if (!clean) return
       setActiveTabState('chat')
-      syncRouteUrl('chat', selectedAppSlug)
+      if (onNavigateTab) onNavigateTab('chat')
+      else syncRouteUrl('chat', selectedAppSlug)
       if (options?.autoSend && !backend.chatActive) {
         setChatDraft('')
         void backend.sendChatMessage(clean)
@@ -206,7 +240,7 @@ function WorkspaceProviderInner({
         }
       }
     },
-    [backend, selectedAppSlug, setActiveTabState, setChatDraft, showToast],
+    [backend, onNavigateTab, selectedAppSlug, setActiveTabState, setChatDraft, showToast],
   )
 
   const markGuideWatched = useCallback((id: string) => {
@@ -234,8 +268,9 @@ function WorkspaceProviderInner({
 
   const value = useMemo<WorkspaceContextValue>(
     () => ({
-      activeTab,
+      activeTab: effectiveTab,
       setActiveTab,
+      isSplit: Boolean(isSplit),
       selectedAppSlug,
       selectApp,
       activeApp,
@@ -244,19 +279,22 @@ function WorkspaceProviderInner({
       appsLoading: backend.appsLoading,
       isDemo: backend.isDemo,
       isAuthenticated: backend.isAuthenticated,
+      credits: backend.credits,
+      activePlan: backend.activePlan,
       createApp: backend.createApp,
       deleteApp: backend.deleteApp,
       connections: backend.connections,
       connectProvider: backend.connectProvider,
-      messages: backend.messages,
-      hasMoreMessages: backend.hasMoreMessages,
-      remainingEarlierCount: backend.remainingEarlierCount,
-      loadingEarlier: backend.loadingEarlier,
-      loadEarlierMessages: backend.loadEarlierMessages,
+      messages: backend.chat.messages,
+      hasMoreMessages: backend.chat.hasMoreMessages,
+      remainingEarlierCount: backend.chat.remainingEarlierCount,
+      loadingEarlier: backend.chat.loadingEarlier,
+      loadEarlierMessages: backend.chat.loadEarlierMessages,
       chatActive: backend.chatActive,
-      chatLoading: backend.chatLoading,
+      chatLoading: backend.chat.chatLoading,
       sendChatMessage: backend.sendChatMessage,
       stopChatMessage: backend.stopChatMessage,
+      reportContent: backend.reportContent,
       generateUploadUrl: backend.generateUploadUrl,
       setChatDraft,
       launchPromptInChat,
@@ -268,6 +306,9 @@ function WorkspaceProviderInner({
       setPreviewSheetOpen,
       newAppOpen,
       setNewAppOpen,
+      plansModalOpen,
+      setPlansModalOpen,
+      openPlans,
       actions,
       onOpenSettings,
       onOpenLogin,
@@ -278,13 +319,16 @@ function WorkspaceProviderInner({
       actions,
       activeApp,
       activeStoryId,
-      activeTab,
+      effectiveTab,
+      isSplit,
       backend,
       launchPromptInChat,
       markGuideWatched,
       newAppOpen,
       onOpenLogin,
       onOpenSettings,
+      openPlans,
+      plansModalOpen,
       previewSheetOpen,
       selectApp,
       selectedAppSlug,
@@ -309,8 +353,9 @@ function LiveWorkspaceHost(props: ProviderShellProps) {
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
   const backend = useLiveWorkspaceData(selectedAppSlug, {
-    chatVisible: activeTab === 'chat' || Boolean(props.isSplit),
-    previewsVisible: activeTab === 'apps' || Boolean(props.isSplit) || previewSheetOpen,
+    chatVisible: (props.routeTab ?? activeTab) === 'chat' || Boolean(props.isSplit),
+    previewsVisible:
+      (props.routeTab ?? activeTab) === 'apps' || Boolean(props.isSplit) || previewSheetOpen,
   })
   return (
     <WorkspaceProviderInner
@@ -359,13 +404,18 @@ class ConvexFallbackBoundary extends Component<
   }
 }
 
+function AuthAwareWorkspaceHost(props: ProviderShellProps) {
+  const { isAuthenticated } = useConvexAuth()
+  return isAuthenticated ? <LiveWorkspaceHost {...props} /> : <OfflineWorkspaceHost {...props} />
+}
+
 export function WorkspaceProvider(props: ProviderShellProps) {
   if (!canUseLiveConvex()) {
     return <OfflineWorkspaceHost {...props} />
   }
   return (
     <ConvexFallbackBoundary fallback={<OfflineWorkspaceHost {...props} />}>
-      <LiveWorkspaceHost {...props} />
+      <AuthAwareWorkspaceHost {...props} />
     </ConvexFallbackBoundary>
   )
 }

@@ -25,25 +25,8 @@ const examples = [
   [scout, 'Codebase Scout', 'Ship apps, games & AI agents', 'Lanza apps, juegos y agentes'],
 ] as const
 
-function Headline({ text, paused, reduced }: { text: string; paused: boolean; reduced: boolean }) {
-  const [length, setLength] = useState(reduced ? text.length : 1)
-
-  useEffect(() => {
-    if (length >= text.length) return
-    if (reduced) {
-      setLength(text.length)
-      return
-    }
-    if (paused) return
-    const tick = setTimeout(() => setLength(length + 1), 55)
-    return () => clearTimeout(tick)
-  }, [length, text, paused, reduced])
-
-  return (
-    <h1 aria-label={text}>
-      <span aria-hidden="true">{reduced ? text : text.slice(0, length)}</span>
-    </h1>
-  )
+function Headline({ text }: { text: string; paused?: boolean; reduced?: boolean }) {
+  return <h1>{text}</h1>
 }
 
 export function Welcome({
@@ -214,7 +197,10 @@ export function Welcome({
       </div>
       <div className="welcome-footer">
         <Button className="welcome-continue" onClick={proceed}>
-          {spanish ? 'Continuar' : 'Continue'}
+          {spanish ? 'Comenzar' : 'Get Started'}
+        </Button>
+        <Button className="welcome-explore" onClick={onExplore}>
+          {spanish ? 'Explorar demo' : 'Explore demo'}
         </Button>
       </div>
     </SafeArea.View>

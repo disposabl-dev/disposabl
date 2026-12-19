@@ -1,6 +1,7 @@
 import { ConvexAuthProvider, useAuthActions, type TokenStorage } from '@convex-dev/auth/react'
 import { InMemoryStorage } from '@convex-dev/auth/browser'
 import { ConvexProvider, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import type { FunctionReturnType } from 'convex/server'
 import { One } from 'one'
 import { Button, Dialog, SafeArea } from 'one/ui'
 import { CloseButton, Layout, mobile, Panel } from './Shell'
@@ -69,7 +70,7 @@ function tokenStorage(): TokenStorage {
   }
 }
 
-type SignInProps = { api: AuthApi; loading: boolean; config?: AuthApi['providers']['_returnType'] }
+type SignInProps = { api: AuthApi; loading: boolean; config?: FunctionReturnType<AuthApi['providers']> }
 
 function MobileSignIn({ api, loading, config }: SignInProps) {
   const [mode, setMode] = useState<Mode>('sign-in')
@@ -113,7 +114,7 @@ function MobileSignIn({ api, loading, config }: SignInProps) {
   )
 }
 
-type Request = AuthApi['startDesktop']['_returnType'] & { privateKey: CryptoKey; url: string }
+type Request = FunctionReturnType<AuthApi['startDesktop']> & { privateKey: CryptoKey; url: string }
 
 function DesktopSignIn({ api, loading, config }: SignInProps) {
   const start = useMutation(api.startDesktop)
@@ -323,22 +324,25 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
         />
       ) : (
         <Home
+          signedIn={signedIn}
+          onOpenLogin={() => setOpen(true)}
+          onOpenSettings={() => setOpen(true)}
           actions={
             <div style={{ display: 'flex', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
               <Dialog.Trigger
                 style={{
-                  minHeight: 44,
-                  padding: '10px 24px',
+                  minHeight: 36,
+                  padding: '0 14px',
                   border: 0,
+                  fontSize: 13,
                   fontWeight: 600,
-                  borderRadius: 12,
+                  borderRadius: 999,
                   backgroundColor: 'var(--app-foreground)',
                   color: 'var(--app-background)',
                 }}
               >
                 {signedIn ? 'Account' : 'Sign in'}
               </Dialog.Trigger>
-              {feedback ? <DesktopFeedback api={feedback} /> : null}
             </div>
           }
         />

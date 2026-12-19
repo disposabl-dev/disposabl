@@ -6,7 +6,9 @@ import { useMutation, useQuery } from 'convex/react'
 import { useReducedMotion } from 'one'
 import { Button, Field, Form, Input, Spinner } from 'one/ui'
 import { useId, useState, type ReactNode } from 'react'
-import { project } from '../../features'
+import { api as backendApi } from '../../../backend/convex/_generated/api'
+import { paymentsEnabled, project } from '../../features'
+import { Payments } from '../payments/Payments'
 import type { AuthApi, Mode, Social } from './client'
 
 type Props = {
@@ -289,7 +291,9 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
   const account = useQuery(api.account)
   const { signOut } = useAuthActions()
   const changePassword = useMutation(api.changePassword)
+  const deleteAccountMutation = useMutation(backendApi.users.deleteAccount)
   const [changing, setChanging] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [pending, setPending] = useState(false)
@@ -343,6 +347,19 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
     }
   }
 
+  async function removeAccount() {
+    if (pending) return
+    setPending(true)
+    setError(undefined)
+    try {
+      await deleteAccountMutation({})
+      await signOut().catch(() => {})
+    } catch {
+      setError('Couldn’t delete your account. Try again.')
+      setPending(false)
+    }
+  }
+
   return (
     <div className="auth-body">
       <h2>{changing ? 'Change password' : 'Your account'}</h2>
@@ -369,6 +386,7 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
         </Form.Root>
       ) : (
         <>
+          {paymentsEnabled && <Payments defaultExpanded={false} />}
           {!desktop && account?.username && (
             <Button
               className="auth-social"
@@ -385,6 +403,40 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
           <Button className="auth-primary" disabled={pending} onClick={leave}>
             Sign out
           </Button>
+          {confirmDelete ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
+              <p style={{ margin: 0, fontSize: 13 }}>
+                Permanently delete your account, app records, and chat history? Active store
+                subscriptions should be canceled in your store settings.
+              </p>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <Button
+                  className="auth-social"
+                  disabled={pending}
+                  onClick={() => setConfirmDelete(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  className="auth-primary"
+                  disabled={pending}
+                  onClick={() => void removeAccount()}
+                  style={{ backgroundColor: '#b91c2e', color: '#ffffff' }}
+                >
+                  {pending ? 'Deleting…' : 'Delete permanently'}
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <Button
+              className="auth-link"
+              disabled={pending}
+              onClick={() => setConfirmDelete(true)}
+              style={{ color: 'light-dark(#b91c2e, #ff6b7a)', fontSize: 13 }}
+            >
+              Delete account
+            </Button>
+          )}
         </>
       )}
     </div>

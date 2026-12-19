@@ -1,9 +1,12 @@
 import { project } from '../../features'
 import { macOS } from 'one/macos'
+import { Slot } from 'one'
 import { Dialog } from 'one/ui'
 import type { PanelProps } from './Native'
 
-export { Slot as Layout } from 'one'
+export function Layout() {
+  return <Slot />
+}
 
 if (project.platforms?.includes('macos')) {
   void import('@disposabl/kit/macos').then(({ AppMenu }) => AppMenu.install())

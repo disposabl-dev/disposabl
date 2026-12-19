@@ -18,11 +18,13 @@ export const startSession = internalAction({
   handler: async (ctx, { userId, ttlSeconds: rawTtl }) => {
     const ttlSeconds = Math.max(300, Math.min(7200, Math.floor(rawTtl ?? DEFAULT_TTL_SECONDS)));
     const ref = userRef(userId);
-    const log = (event: string, durationMs: number, data?: Record<string, unknown>) =>
-      ctx.runMutation(internal.telemetry.logEvent, { category: "devices", event, userId, durationMs, data }).catch(() => {});
+    const log = (event: string, durationMs: number, data?: Record<string, unknown>) => {
+      void ctx.runMutation(internal.telemetry.logEvent, { category: "devices", event, userId, durationMs, data }).catch(() => {});
+    };
 
-    const ready = await ensureSandbox(ctx, userId, "devices", ref, true, async () => false, log);
-    if (!ready) throw new ConvexError("Failed to start Boat sandbox for devices.");
+    const sandbox = await ensureSandbox(ctx, userId, "devices", ref, true, async () => false, log);
+    if (!sandbox.ready) throw new ConvexError("Failed to start Boat sandbox for devices.");
+    if (sandbox.peachReady) await sandbox.peachReady;
 
     const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
     if (!row?.sandboxId) throw new ConvexError("Boat sandbox is missing after boot.");

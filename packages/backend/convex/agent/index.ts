@@ -16,7 +16,11 @@ const messageDto = v.object({
 const inferKind = (mime = "", name = ""): "image" | "video" | "file" =>
   mime.toLowerCase().startsWith("image/") || /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(name) ? "image"
     : mime.toLowerCase().startsWith("video/") || /\.(mp4|mov|webm|m4v)$/i.test(name) ? "video" : "file";
-const summarizeCmd = (input: unknown) => { const r = input && typeof input === "object" ? (input as Record<string, unknown>) : null; const c = r ? r.command ?? r.cmd ?? r.script ?? r.path ?? r.query ?? r.task ?? r.brief ?? r.summary ?? r.name ?? "" : ""; return typeof c === "string" ? c.trim().slice(0, 120) : ""; };
+const summarizeCmd = (input: unknown) => {
+  const r = input && typeof input === "object" ? (input as Record<string, unknown>) : null;
+  const c = r ? r.command ?? r.cmd ?? r.script ?? r.path ?? r.query ?? r.task ?? r.brief ?? r.summary ?? r.name ?? "" : "";
+  return typeof c === "string" ? c.trim().slice(0, 120) : "";
+};
 
 async function loadPersistedUiMessages(ctx: QueryCtx, threadId: string, limit: number) {
   const rawDocs: Array<Parameters<typeof convexAgent.toUIMessages>[0][number]> = [];
@@ -44,34 +48,6 @@ async function loadPersistedUiMessages(ctx: QueryCtx, threadId: string, limit: n
     .toUIMessages([...rawDocs].reverse())
     .filter((m) => m.role === "user" || m.role === "assistant");
   return { uiMessages, reachedEnd };
-}
-
-async function loadStreamingUiMessages(ctx: QueryCtx, threadId: string) {
-  const streams = await convexAgent.listStreams(ctx, agent, { threadId, includeStatuses: ["streaming"] });
-  if (!streams.length) return [];
-
-  // Advance cursors past @convex-dev/agent's 100-delta page limit so long responses never truncate.
-  const cursors = new Map<string, number>(streams.map((s) => [s.streamId, 0]));
-  const allDeltas: Array<{ streamId: string; start: number; end: number; parts: unknown[] }> = [];
-  for (let page = 0; page < 20; page++) {
-    const batch = await ctx.runQuery(agent.streams.listDeltas, {
-      threadId,
-      cursors: [...cursors.entries()].map(([streamId, cursor]) => ({ streamId, cursor })),
-    });
-    if (!batch.length) break;
-    let advanced = false;
-    for (const d of batch) {
-      allDeltas.push(d);
-      if (d.end > (cursors.get(d.streamId) ?? 0)) {
-        cursors.set(d.streamId, d.end);
-        advanced = true;
-      }
-    }
-    if (!advanced || batch.length < 100) break;
-  }
-  return (await convexAgent.deriveUIMessagesFromDeltas(threadId, streams, allDeltas)).filter(
-    (sm) => sm.role === "assistant" || sm.role === "user",
-  );
 }
 
 async function presentUiMessages(
@@ -135,9 +111,11 @@ async function presentUiMessages(
 }
 
 export const getStatus = query({
-  args: {}, returns: v.object({ threadId: v.union(v.string(), v.null()), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()) }),
+  args: {},
+  returns: v.object({ threadId: v.union(v.string(), v.null()), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()) }),
   handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx), row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
+    const userId = await getAuthUserId(ctx);
+    const row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
     return {
       threadId: row?.threadId ?? null,
       isActive: row !== null && row.state.kind !== "idle",
@@ -150,11 +128,12 @@ export const listHistory = query({
   args: { limit: v.optional(v.number()) },
   returns: v.object({ messages: v.array(messageDto), hasMore: v.boolean(), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()), threadId: v.union(v.string(), v.null()) }),
   handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx), row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
+    const userId = await getAuthUserId(ctx);
+    const row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
     if (!userId || !row) return { messages: [], hasMore: false, isActive: false, activeOrder: null, threadId: null };
-    const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5))),
-      isActive = row.state.kind !== "idle",
-      activeOrder = row.state.kind !== "idle" ? row.state.activeOrder : null;
+    const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5)));
+    const isActive = row.state.kind !== "idle";
+    const activeOrder = row.state.kind !== "idle" ? row.state.activeOrder : null;
     const { uiMessages, reachedEnd } = await loadPersistedUiMessages(ctx, row.threadId, limit);
     uiMessages.sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
     const messages = await presentUiMessages(ctx, userId, uiMessages.slice(-limit), isActive, activeOrder);
@@ -162,43 +141,45 @@ export const listHistory = query({
   },
 });
 
-export const getActiveStream = query({
-  args: { threadId: v.string(), activeOrder: v.union(v.number(), v.null()) },
-  returns: v.array(messageDto),
-  handler: async (ctx, { threadId, activeOrder }) => {
+/** Lightweight reactive list of active streams — only re-runs when a stream starts or finishes. */
+export const getActiveStreamMeta = query({
+  args: { threadId: v.string() },
+  returns: v.array(v.object({ streamId: v.string(), order: v.number(), stepOrder: v.number(), status: v.string() })),
+  handler: async (ctx, { threadId }) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
     const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
     if (!row || row.threadId !== threadId) return [];
-    const streaming = await loadStreamingUiMessages(ctx, threadId);
-    if (!streaming.length) return [];
-    streaming.sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
-    return presentUiMessages(ctx, userId, streaming, true, activeOrder);
+    const streams = await convexAgent.listStreams(ctx, agent, { threadId, includeStatuses: ["streaming"] });
+    return streams.map((s) => ({ streamId: s.streamId, order: s.order, stepOrder: s.stepOrder, status: s.status }));
   },
 });
 
-export const listRecent = query({
-  args: { limit: v.optional(v.number()) }, returns: v.object({ messages: v.array(messageDto), hasMore: v.boolean(), isActive: v.boolean(), activeOrder: v.union(v.number(), v.null()) }),
-  handler: async (ctx, args) => {
-    const userId = await getAuthUserId(ctx), row = userId ? await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
-    if (!userId || !row) return { messages: [], hasMore: false, isActive: false, activeOrder: null };
-    const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5))),
-      { threadId } = row,
-      isActive = row.state.kind !== "idle",
-      activeOrder = row.state.kind !== "idle" ? row.state.activeOrder : null;
-    const { uiMessages, reachedEnd } = await loadPersistedUiMessages(ctx, threadId, limit);
-    if (isActive) {
-      for (const sm of await loadStreamingUiMessages(ctx, threadId)) {
-        const idx = uiMessages.findIndex((m) => m.key === sm.key || (m.order === sm.order && m.role === sm.role));
-        if (idx >= 0) uiMessages[idx] = sm;
-        else uiMessages.push(sm);
-      }
-    }
-    uiMessages.sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
-    const messages = await presentUiMessages(ctx, userId, uiMessages.slice(-limit), isActive, activeOrder);
-    return { messages, hasMore: uiMessages.length > limit || !reachedEnd, isActive, activeOrder };
+/** O(1) incremental delta sync: only fetches new chunks after each stream's client cursor. */
+export const getStreamDeltas = query({
+  args: {
+    threadId: v.string(),
+    cursors: v.array(v.object({ streamId: v.string(), cursor: v.number() })),
+  },
+  returns: v.array(v.object({ streamId: v.string(), start: v.number(), end: v.number(), parts: v.array(v.any()) })),
+  handler: async (ctx, { threadId, cursors }) => {
+    if (!cursors.length) return [];
+    const userId = await getAuthUserId(ctx);
+    if (!userId) return [];
+    const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    if (!row || row.threadId !== threadId) return [];
+    return ctx.runQuery(agent.streams.listDeltas, { threadId, cursors });
   },
 });
 
-export const sendMessage = mutation({ args: { message: v.optional(v.string()), attachments: v.optional(v.array(fileArg)) }, returns: v.object({ userMessageId: v.string(), steered: v.boolean() }), handler: async (ctx, args): Promise<{ userMessageId: string; steered: boolean }> => ctx.runMutation(internal.agent.internal.sendMessage, { ...args, userId: await requireUserId(ctx) }) });
-export const stopMessage = mutation({ args: {}, returns: v.boolean(), handler: async (ctx): Promise<boolean> => ctx.runMutation(internal.agent.internal.stopMessage, { userId: await requireUserId(ctx) }) });
+export const sendMessage = mutation({
+  args: { message: v.optional(v.string()), attachments: v.optional(v.array(fileArg)) },
+  returns: v.object({ userMessageId: v.string(), steered: v.boolean() }),
+  handler: async (ctx, args): Promise<{ userMessageId: string; steered: boolean }> =>
+    ctx.runMutation(internal.agent.internal.sendMessage, { ...args, userId: await requireUserId(ctx) }),
+});
+export const stopMessage = mutation({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx): Promise<boolean> => ctx.runMutation(internal.agent.internal.stopMessage, { userId: await requireUserId(ctx) }),
+});

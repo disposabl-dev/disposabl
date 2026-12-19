@@ -45,8 +45,13 @@ export const sweepBlobs = internalMutation({
       await ctx.scheduler.runAfter(0, internal.crons.sweepBlobs, { cursor: batch.continueCursor, before });
       return;
     }
+    const dueCleanup = await ctx.db
+      .query("files")
+      .withIndex("by_cleanupAt", (q) => q.gt("cleanupAt", 0).lte("cleanupAt", before))
+      .first();
+    if (batch.page.length === 0 && !dueCleanup) return;
     if (scan) await ctx.db.patch("storageScan", scan._id, { scannedBefore: before });
     else await ctx.db.insert("storageScan", { scannedBefore: before });
-    await ctx.scheduler.runAfter(0, internal.lib.sweep, { before });
+    if (dueCleanup) await ctx.scheduler.runAfter(0, internal.lib.sweep, { before });
   },
 });

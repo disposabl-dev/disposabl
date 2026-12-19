@@ -5,7 +5,9 @@ import { createHash, createPrivateKey, createPublicKey, hkdfSync } from "node:cr
 import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
 
-const { id, name, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
+const { id, macosId = id, name, version: manifestVersion, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
+const macId = macosId || id;
+process.env.DISPOSABL_MACOS_BUILD = "1";
 const { OTA_SIGNING_KEY_PEM: pem, CONVEX_SITE_URL: site } = process.env;
 delete process.env.OTA_SIGNING_KEY_PEM;
 const build = `${process.env.GITHUB_RUN_NUMBER ?? 1}.${process.env.GITHUB_RUN_ATTEMPT ?? 1}`;
@@ -21,7 +23,7 @@ function signingKey() {
   if (key.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 OTA private key");
   // Use the canonical key bytes so PEM line endings cannot change the derived key.
   const master = key.export({ format: "der", type: "pkcs8" });
-  const seed = Buffer.from(hkdfSync("sha256", master, id, "disposabl-sparkle-eddsa-v1", 32));
+  const seed = Buffer.from(hkdfSync("sha256", master, macId, "disposabl-sparkle-eddsa-v1", 32));
   master.fill(0);
   const der = Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), seed]);
   const privateKey = createPrivateKey({ key: der, format: "der", type: "pkcs8" });
@@ -72,8 +74,12 @@ try {
 } catch {
   // Ignore when bun or one.config.ts is unavailable; One handles native defaults.
 }
+const shortVersion =
+  typeof manifestVersion === "string" && /^\d+\.\d+\.\d+$/.test(manifestVersion)
+    ? manifestVersion
+    : `1.${build}`;
 const info = {
-  CFBundleShortVersionString: `1.${build}`,
+  CFBundleShortVersionString: shortVersion,
   CFBundleVersion: build,
   ...(key && {
     SUPublicEDKey: key.publicKey,
@@ -83,8 +89,8 @@ const info = {
     SUVerifyUpdateBeforeExtraction: true,
   }),
 };
-for (const [name, value] of Object.entries(info)) {
-  run("plutil", ["-insert", name, typeof value === "boolean" ? "-bool" : "-string", String(value), plist]);
+for (const [keyName, value] of Object.entries(info)) {
+  run("plutil", ["-replace", keyName, typeof value === "boolean" ? "-bool" : "-string", String(value), plist]);
 }
 for (const [keyName, value] of Object.entries({
   ...(speech?.microphone && { NSMicrophoneUsageDescription: speech.microphone }),

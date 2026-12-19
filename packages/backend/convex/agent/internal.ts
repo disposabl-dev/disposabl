@@ -1,5 +1,5 @@
 import * as convexAgent from "@convex-dev/agent";
-import { start } from "@convex-dev/workflow";
+import { cancel, start, type WorkflowId } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
@@ -35,15 +35,19 @@ export const sendMessage = platform.internalMutation({
   returns: v.object({ userMessageId: v.string(), steered: v.boolean() }),
   handler: async (ctx, { userId, message, attachments = [] }) => {
     ensure(message?.trim() || attachments.length, "Message cannot be empty.");
-    const parts = [];
+    const resolved = await Promise.all(
+      attachments.map(async ({ fileId, storageId, filename }) => {
+        if (storageId !== undefined) await ctx.runMutation(files.lib.getFile, { userId, fileId, storageId });
+        const { contentType, size } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
+        ensure(SUPPORTED_TYPE.test(contentType), `Unsupported attachment type: ${contentType}.`);
+        return { fileId, filename, contentType, size };
+      }),
+    );
     let total = 0;
-    for (const { fileId, storageId, filename } of attachments) {
-      if (storageId !== undefined) await ctx.runMutation(files.lib.getFile, { userId, fileId, storageId });
-      const { contentType, size } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
-      ensure(SUPPORTED_TYPE.test(contentType), `Unsupported attachment type: ${contentType}.`);
+    const parts = resolved.map(({ fileId, filename, contentType, size }) => {
       if (size !== undefined) total = checkBudget(size, total);
-      parts.push({ type: "file" as const, mediaType: contentType, filename, data: { type: "reference" as const, reference: { disposabl: fileId } } });
-    }
+      return { type: "file" as const, mediaType: contentType, filename, data: { type: "reference" as const, reference: { disposabl: fileId } } };
+    });
     let row = await getUserThread(ctx, userId);
     if (!row) {
       const threadId = await convexAgent.createThread(ctx, agent, { userId });
@@ -67,6 +71,7 @@ export const sendMessage = platform.internalMutation({
     }
     const content = message?.trim() ? [{ type: "text" as const, text: message }, ...parts] : parts;
     const saved = await convexAgent.saveMessage(ctx, agent, { threadId: row.threadId, userId, message: { role: "user", content } });
+    await ctx.db.patch("agentThreads", row._id, { lastUserOrder: saved.message.order });
     const steered = row.state.kind !== "idle";
     await ctx.db.insert("benchmarkEvents", {
       ts: Date.now(),
@@ -116,10 +121,12 @@ export const stopMessage = platform.internalMutation({
         metadata: { status: "failed", error: stopped },
       });
     }
+    const workflowId = row.state.kind !== "idle" ? row.state.workflowId : undefined;
     await agentThread.send(ctx, row._id, {
       type: "REQUEST_STOP",
       stoppedThroughOrder: Math.max(latest.order, activeOrder ?? -1),
     });
+    if (workflowId) await cancel(ctx, components.workflow, workflowId as WorkflowId).catch(() => {});
     return true;
   },
 });
@@ -133,11 +140,13 @@ export const getMessages = platform.internalQuery({
     const row = await getUserThread(ctx, userId);
     if (!row) return { page: [], isDone: true, continueCursor: "", ...(streamArgs && { streams: EMPTY_STREAMS[streamArgs.kind] }) };
     const messages = await convexAgent.listUIMessages(ctx, agent, { threadId: row.threadId, paginationOpts });
-    for (const p of messages.page.flatMap((m) => m.parts)) {
-      if (p.type === "file" && p.providerReference?.disposabl) {
+    const fileParts = messages.page.flatMap((m) => m.parts).filter((p) => p.type === "file" && p.providerReference?.disposabl);
+    await Promise.all(
+      fileParts.map(async (p) => {
+        if (p.type !== "file" || !p.providerReference?.disposabl) return;
         p.url = (await ctx.runQuery(files.lib.fileInfo, { userId, fileId: p.providerReference.disposabl })).url;
-      }
-    }
+      }),
+    );
     return { ...messages, streams: await convexAgent.syncStreams(ctx, agent, { threadId: row.threadId, streamArgs }) };
   },
 });

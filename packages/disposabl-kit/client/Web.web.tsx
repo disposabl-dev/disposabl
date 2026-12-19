@@ -1,207 +1,68 @@
-import { useAction, useConvexAuth, useQuery } from 'convex/react'
-import type { FunctionReference } from 'convex/server'
-import { Head, MetaTheme, SchemeProvider, Slot, usePathname, useRouter } from 'one'
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { Head, MetaTheme, SchemeProvider, Slot } from 'one'
+import { type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
-import {
-  WebAuthMenu,
-  WebAuthOverlay,
-  WebAuthProvider,
-  useWebAuth,
-  usePageParams,
-} from './auth/Web.web'
+import { WebAuthMenu, WebAuthProvider } from './auth/Provider.web'
 import type { AuthApi } from './auth/client'
-import { AccountDialog } from './auth/Dialog.web'
-import { FeedbackButton, type FeedbackApi } from './feedback/Feedback'
-import { ConsentPage, LogoLoading, McpConsent, type ConsentProps } from './McpConsent.web'
+import type { FeedbackApi } from './feedback/Feedback'
 
-const pageTitles: Record<string, string> = {
-  '/connect': 'Connect an agent',
-  '/download': 'Download build',
-}
+const SEO_TITLE = `${project.name} — Build Native iOS, iPhone Duo, Android, Mac & Web Apps`
+const SEO_DESCRIPTION =
+  'Turn any idea into a real native app or holiday game for iPhone, iPhone Duo, Android, macOS, and the web. Speak or type a prompt, preview live, and ship with simple credit plans.'
 
 export function WebLayout({ auth }: { auth: AuthApi }) {
-  const title = pageTitles[usePathname()]
   return (
-    <>
-      <Head>
-        <title>{title ? title + ' · ' + project.name : project.name}</title>
+    <html lang="en">
+      <head>
+        <meta charSet="utf-8" />
         <link rel="icon" href="/app-icon.png" />
         <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
         <meta name="referrer" content="no-referrer" />
-        <MetaTheme lightColor="#f8f7f5" darkColor="#000000" />
-      </Head>
-      <SchemeProvider>
-        <WebAuthProvider api={auth}>
-          <Slot />
-        </WebAuthProvider>
-      </SchemeProvider>
-    </>
-  )
-}
-
-function Account({ api }: { api: AuthApi }) {
-  const account = useQuery(api.account)
-  return account ? (
-    <p>
-      Signed in as <strong>{account.label}</strong>
-    </p>
-  ) : null
-}
-
-type GetFile = FunctionReference<'action', 'public', { fileId: string }, string>
-
-function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
-  const resolve = useAction(getFile)
-  const { isAuthenticated, isLoading } = useConvexAuth()
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
-  useEffect(() => {
-    if (!isAuthenticated) return
-    let active = true
-    resolve({ fileId }).then(
-      (url) => {
-        if (!active) return
-        setState('ready')
-        window.location.replace(url)
-      },
-      () => {
-        if (active) setState('failed')
-      },
-    )
-    return () => {
-      active = false
-    }
-  }, [fileId, isAuthenticated, resolve])
-  if (!isLoading && !isAuthenticated) return <WebAuthOverlay appName={project.name} />
-  return (
-    <AccountDialog label="Download build">
-      {state === 'loading' ? (
-        <LogoLoading />
-      ) : (
-        <p role="status">
-          {state === 'failed' && 'Build unavailable. Sign in as the app owner and try again.'}
-          {state === 'ready' && (
-            <>
-              Download started. <a href={`/download?file=${encodeURIComponent(fileId)}`}>Try again</a>
-            </>
-          )}
-        </p>
-      )}
-    </AccountDialog>
-  )
-}
-
-function Login({ requestId }: { requestId: string }) {
-  const router = useRouter()
-  useEffect(() => {
-    const redirectTo = `/connect?request=${encodeURIComponent(requestId)}`
-    router.replace(`/login?redirectTo=${encodeURIComponent(redirectTo)}`)
-  }, [router, requestId])
-  return null
-}
-
-function Connect({ api }: { api: ConsentProps['api'] }) {
-  const requestId = usePageParams()?.get('request')
-  const connection = useWebAuth()
-  return (
-    <ConsentPage appName={project.name}>
-      {requestId === undefined ? (
-        <LogoLoading />
-      ) : !requestId ? (
-        <>
-          <h1>No request found</h1>
-          <p>Start a connection from your app to continue.</p>
-        </>
-      ) : !connection ? (
-        <p role="status">Open this link in your browser to continue.</p>
-      ) : (
-        <McpConsent
-          key={requestId}
-          api={api}
-          appName={project.name}
-          requestId={requestId}
-          account={<Account api={connection.api} />}
-          signedOut={<Login requestId={requestId} />}
+        <meta name="description" content={SEO_DESCRIPTION} />
+        <meta
+          name="keywords"
+          content="AI app builder, native mobile app maker, iPhone Duo app builder, holiday app maker, Christmas games creator, build iOS Android apps with AI, Disposabl"
         />
-      )}
-    </ConsentPage>
+        <meta property="og:type" content="website" />
+        <meta property="og:site_name" content={project.name} />
+        <meta property="og:title" content={SEO_TITLE} />
+        <meta property="og:description" content={SEO_DESCRIPTION} />
+        <meta property="og:image" content="/app-icon.png" />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content={SEO_TITLE} />
+        <meta name="twitter:description" content={SEO_DESCRIPTION} />
+        <MetaTheme lightColor="#f7f5f0" darkColor="#000000" />
+      </head>
+      <body>
+        <SchemeProvider>
+          <WebAuthProvider api={auth}>
+            <Slot />
+          </WebAuthProvider>
+        </SchemeProvider>
+      </body>
+    </html>
   )
 }
 
-const earlyChoice = `
-  (() => {
-    let choice
-    const remember = event => {
-      const next = event.target?.closest?.('button[data-choice]')?.dataset.choice
-      if (next) choice = next
-    }
-    document.addEventListener('click', remember)
-    document.addEventListener('starter-ready', () => {
-      document.removeEventListener('click', remember)
-      if (choice) {
-        document.querySelector('button[data-choice="' + CSS.escape(choice) + '"]')?.click()
-      }
-    }, { once: true })
-  })()
-`
-
-export function WebPage({
+export function WebHomePage({
   home: Home,
-  mcp,
-  getFile,
-  feedback,
 }: {
   home: ComponentType<{ actions?: ReactNode }>
-  mcp: ConsentProps['api']
-  getFile: GetFile
   feedback?: FeedbackApi
 }) {
-  const path = usePathname()
-  const params = usePageParams()
-  const redirect = params?.get('redirectTo')
-  const connection = useWebAuth()
-  useEffect(() => {
-    document.dispatchEvent(new Event('starter-ready'))
-  }, [])
-
-  if (!authenticationEnabled) {
-    return (
+  return (
+    <>
+      <Head>
+        <title>{SEO_TITLE}</title>
+      </Head>
       <Home
         actions={
-          feedback ? (
+          authenticationEnabled ? (
             <div className="auth-menu">
-              <FeedbackButton api={feedback} />
+              <WebAuthMenu />
             </div>
           ) : undefined
         }
       />
-    )
-  }
-  if (path === '/download') {
-    const fileId = params?.get('file')
-    if (!params) return null
-    if (!connection || !fileId) return <p role="status">Download unavailable.</p>
-    return <Download key={fileId} getFile={getFile} fileId={fileId} />
-  }
-
-  const returnTo =
-    redirect && /^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ? redirect : undefined
-  return (
-    <>
-      {path !== '/' && path !== '/connect' && <script>{earlyChoice}</script>}
-      <Home
-        actions={
-          <div className="auth-menu">
-            <WebAuthMenu />
-            {feedback ? <FeedbackButton api={feedback} /> : null}
-          </div>
-        }
-      />
-      {path === '/connect' ? (
-        <Connect api={mcp} />
-      ) : path !== '/' ? (
-        <WebAuthOverlay key={path} appName={project.name} returnTo={returnTo} />
-      ) : null}
     </>
   )
 }

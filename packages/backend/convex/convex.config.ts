@@ -13,13 +13,14 @@ import staticHosting from "@convex-dev/static-hosting/convex.config.js";
 import workflow from "@convex-dev/workflow/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import { feedbackEnv } from "@disposabl/kit/server/feedback";
+import { paymentEnv } from "@disposabl/kit/server/payments/config";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 
 const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv, ...authEnv, ...feedbackEnv, BOAT_API_KEY: v.string(),
+    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, BOAT_API_KEY: v.string(),
     GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
     CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, REVYL_API_KEY: opt, PEACH_API_KEY: opt,
   },

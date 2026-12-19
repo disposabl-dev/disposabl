@@ -277,9 +277,8 @@ export function Dialog({
   children: ReactNode
   presentation?: 'card' | 'sheet' | 'cover' | 'adaptive'
 }) {
-  if (!open) return null
   return (
-    <UI.Dialog.Root open onOpenChange={onOpenChange} presentation={presentation}>
+    <UI.Dialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
       <UI.Dialog.Backdrop className="dsui-overlay-backdrop" />
       <UI.Dialog.Viewport className="dsui-overlay-viewport">
         <UI.Dialog.Popup className="dsui-overlay-popup" aria-label={title}>
@@ -292,7 +291,7 @@ export function Dialog({
           {description ? (
             <UI.Dialog.Description className="dsui-overlay-desc">{description}</UI.Dialog.Description>
           ) : null}
-          {children}
+          {open ? children : null}
         </UI.Dialog.Popup>
       </UI.Dialog.Viewport>
     </UI.Dialog.Root>
@@ -310,9 +309,8 @@ export function Sheet({
   title: string
   children: ReactNode
 }) {
-  if (!open) return null
   return (
-    <UI.Sheet.Root open onOpenChange={onOpenChange}>
+    <UI.Sheet.Root open={open} onOpenChange={onOpenChange}>
       <UI.Sheet.Viewport className="dsui-overlay-viewport">
         <UI.Sheet.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
@@ -321,7 +319,7 @@ export function Sheet({
               Close
             </UI.Sheet.Close>
           </div>
-          {children}
+          {open ? children : null}
         </UI.Sheet.Popup>
       </UI.Sheet.Viewport>
     </UI.Sheet.Root>

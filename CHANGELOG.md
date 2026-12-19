@@ -2,6 +2,34 @@
 
 ## 2026-12-19
 
+### Redesigned Studio, unified releases, and Mac device install
+Platforms: iOS, Android, Mac, Web
+
+A calmer, cleaner Studio makes building apps, games, and agents effortless on every screen — from iPhone and Android to Mac and foldable iPhone Duo.
+
+- Unfold iPhone Duo to build on the left while inspecting live previews and releases side by side on the right.
+- Native bottom tabs on mobile and an expandable sidebar on Mac and web keep your apps and credits one tap away.
+- Production and preview branches live together in one unified Releases list, with one-tap status details whenever a build is running or needs attention.
+- On Mac, sign and install your iOS and Android builds straight to nearby phones over Wi-Fi or USB.
+- Guided step-by-step setup helps new creators connect GitHub, Convex, and credits in seconds.
+
+### Simple credit plans and one-time top-ups
+Platforms: iOS, Android, Mac, Web
+
+Choose the plan that fits your projects and keep your balance synced across every device.
+
+- Starter includes 750 monthly credits for $5 a month, and Pro includes 10,000 monthly credits for $49 a month.
+- Grab a one-time 500-credit pack for $5 whenever you need extra credits, with no subscription required.
+- Subscribe or top up directly with Apple In-App Purchase, Google Play, or web checkout.
+
+### Holiday app starters and account controls
+Platforms: iOS, Android, Mac, Web
+
+Jump straight into seasonal apps and manage your workspace with confidence.
+
+- Start a Secret Santa exchange, family Christmas trivia night, or holiday dinner planner in a single tap.
+- Report any AI reply directly from chat and permanently delete your account anytime from Settings.
+
 ### Faster loading and smoother everyday performance
 Platforms: Web, iOS, Android, Mac
 

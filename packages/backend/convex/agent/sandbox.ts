@@ -52,7 +52,7 @@ async function resolveSandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<R
   };
 }
 
-export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadId: string, ref: SandboxRef, check: boolean, halted: () => Promise<boolean>, log: (event: string, durationMs: number, data?: Record<string, unknown>) => Promise<unknown>) {
+export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadId: string, ref: SandboxRef, check: boolean, halted: () => Promise<boolean>, log: (event: string, durationMs: number, data?: Record<string, unknown>) => void): Promise<{ ready: boolean; peachReady?: Promise<void> }> {
   const t0 = Date.now();
   let row = await ctx.runQuery(boatComp.sandboxes.get, ref), envCache: Record<string, string> | undefined, actionKind = "warm";
   const getEnv = async () => (envCache ??= await resolveSandboxEnv(ctx, userId));
@@ -61,14 +61,14 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
     if (kind === "recreate") await boat.destroy(ctx, ref);
     const next = kind === "resume" ? await boat.resume(ctx, { ...ref, options: { ...OPTS, env: await getEnv() } }) : await boat.create(ctx, { ...ref, options: { ...OPTS, from: SANDBOX_SNAPSHOT, env: await getEnv() } });
     actionKind = kind;
-    void log(`sandbox_${kind}`, Date.now() - ts, { snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, state: next.state });
+    log(`sandbox_${kind}`, Date.now() - ts, { snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, state: next.state });
     return next;
   };
   if (!row?.sandboxId) row = await boot("create");
   else if (check && READY_STATES.has(row.state)) try { row = await boat.refresh(ctx, ref); } catch (e) { if (!isMissing(e)) throw e; row = await boot("recreate"); }
   if (BROKEN_STATES.has(row.state)) row = await boot("recreate");
   for (let delayMs = 250, deadline = Date.now() + 180_000; !READY_STATES.has(row.state); ) {
-    if (await halted()) return false;
+    if (await halted()) return { ready: false };
     if (BROKEN_STATES.has(row.state)) throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
     if (row.state === "archived") try { row = await boot("resume"); } catch (e) { if (!isMissing(e)) throw e; row = await boot("recreate"); }
     else if (Date.now() > deadline) throw new Error(`Boat sandbox timed out (${row.state})`);
@@ -78,37 +78,55 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
       row = (await ctx.runQuery(boatComp.sandboxes.get, ref))!;
     }
   }
+  let peachReady: Promise<void> | undefined;
   if (actionKind !== "warm") {
     const peachKey = env.PEACH_API_KEY?.trim();
     if (peachKey) {
       const keyB64 = Buffer.from(peachKey, "utf8").toString("base64");
-      await boat.exec(ctx, {
+      // Run Peach bridge bootstrap concurrently instead of blocking turn startup and first LLM token.
+      peachReady = boat.exec(ctx, {
         ...ref,
         command: `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`,
         timeoutSeconds: 25,
-      }).catch(() => {});
+      }).then(() => undefined, () => undefined);
     }
   }
-  void log("sandbox_ready", Date.now() - t0, { actionKind, snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, threadId });
-  return true;
+  log("sandbox_ready", Date.now() - t0, { actionKind, snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, threadId });
+  return { ready: true, peachReady };
 }
 
 const hostTool = <T extends Record<string, unknown>>(name: string, description: string, props: Record<string, "string" | "integer">, required: string[], writes: boolean, execute: FxHostTool<T>["execute"]): FxHostTool<T> =>
   ({ name, description, idempotent: !writes, writes, execute, inputSchema: { type: "object", properties: Object.fromEntries(Object.entries(props).map(([k, type]) => [k, { type }])), required } });
 
-export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gatewayBaseUrl: string; onUsage: (u: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cost?: number }) => void; readOnly?: boolean }): FxHostTool[] {
-  const { ctx, userId, gatewayBaseUrl, onUsage, readOnly = false } = p, ref = userRef(userId);
+export type ImageCache = Map<string, Promise<FxToolResult | null>>;
+
+export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gatewayBaseUrl: string; onUsage: (u: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number; cost?: number }) => void; readOnly?: boolean; peachReady?: Promise<void>; imageCache?: ImageCache }): FxHostTool[] {
+  const { ctx, userId, gatewayBaseUrl, onUsage, readOnly = false, peachReady, imageCache } = p, ref = userRef(userId);
   const readFile = hostTool<{ path: string; offset?: number; limit?: number }>("read_file", "Read a UTF-8 file or inspect an image from the Boat sandbox.", { path: "string", offset: "integer", limit: "integer" }, ["path"], false, async ({ path, offset, limit }, { signal }) => {
     signal.throwIfAborted();
     if (/\.(png|jpe?g|webp|gif)$/i.test(path)) {
-      const safe = path.replace(/'/g, "'\\''"), tmp = `/tmp/.img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
-      const shrunk = await boat.exec(ctx, { ...ref, command: `ffmpeg -y -loglevel error -i '${safe}' -vf "scale='min(960,iw)':-2" -q:v 6 '${tmp}' && base64 -w0 '${tmp}' && rm -f '${tmp}'`, timeoutSeconds: 15 }).catch(() => null);
-      if (shrunk?.exitCode === 0 && shrunk.stdout.trim()) {
-        const b64 = shrunk.stdout.trim();
-        return { type: "libfx.tool-result", text: `Loaded ${path} (image/jpeg, ${Math.round((b64.length * 3) / 4)}B resized).`, images: [{ type: "image", mimeType: "image/jpeg", data: b64 }] } satisfies FxToolResult;
+      const loadImg = async (): Promise<FxToolResult | null> => {
+        const safe = path.replace(/'/g, "'\\''"), tmp = `/tmp/.img-${Date.now()}-${Math.random().toString(36).slice(2, 7)}.jpg`;
+        const shrunk = await boat.exec(ctx, {
+          ...ref,
+          command: `export PATH="$HOME/.bun/bin:$PATH"; bun -e 'const img = new Bun.Image(process.argv[1]); const bytes = await img.resize(960, undefined, { fit: "inside", withoutEnlargement: true }).jpeg({ quality: 80 }).bytes(); process.stdout.write(Buffer.from(bytes).toString("base64"));' '${safe}' 2>/dev/null || (ffmpeg -y -loglevel error -i '${safe}' -vf "scale='min(960,iw)':-2" -q:v 6 '${tmp}' && base64 -w0 '${tmp}' && rm -f '${tmp}')`,
+          timeoutSeconds: 15,
+        }).catch(() => null);
+        if (shrunk?.exitCode === 0 && shrunk.stdout.trim()) {
+          const b64 = shrunk.stdout.trim();
+          return { type: "libfx.tool-result", text: `Loaded ${path} (image/jpeg, ${Math.round((b64.length * 3) / 4)}B resized).`, images: [{ type: "image", mimeType: "image/jpeg", data: b64 }] };
+        }
+        const base64 = await boat.readFile(ctx, { ...ref, path, encoding: "base64" }), bytes = Buffer.from(base64, "base64"), mimeType = detectImageMediaType(bytes, path);
+        return mimeType ? { type: "libfx.tool-result", text: `Loaded ${path} (${mimeType}, ${bytes.byteLength}B).`, images: [{ type: "image", mimeType, data: base64 }] } : null;
+      };
+      let pending = imageCache?.get(path);
+      if (!pending) {
+        pending = loadImg();
+        imageCache?.set(path, pending);
       }
-      const base64 = await boat.readFile(ctx, { ...ref, path, encoding: "base64" }), bytes = Buffer.from(base64, "base64"), mimeType = detectImageMediaType(bytes, path);
-      if (mimeType) return { type: "libfx.tool-result", text: `Loaded ${path} (${mimeType}, ${bytes.byteLength}B).`, images: [{ type: "image", mimeType, data: base64 }] } satisfies FxToolResult;
+      const imgRes = await pending;
+      if (imgRes) return imgRes;
+      imageCache?.delete(path);
     }
     const content = redactSecrets(await boat.readFile(ctx, { ...ref, path, encoding: "utf8" }));
     if (offset === undefined && limit === undefined) return trim(content);
@@ -132,12 +150,23 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
   });
   if (readOnly) return [listFiles, readFile, webSearch];
   return [
-    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(redactSecrets(r.stdout)), stderr: trim(redactSecrets(r.stderr)) }; }),
+    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); if (peachReady && /\bpeach\b/i.test(command)) await peachReady; const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(redactSecrets(r.stdout)), stderr: trim(redactSecrets(r.stderr)) }; }),
     readFile,
     hostTool<{ path: string; content: string }>("write_file", "Create or overwrite a UTF-8 file in the Boat sandbox.", { path: "string", content: "string" }, ["path", "content"], true, async ({ path, content }, { signal }) => { signal.throwIfAborted(); await boat.writeFile(ctx, { ...ref, path, content, encoding: "utf8" }); return { ok: true, path, bytes: Buffer.byteLength(content, "utf8") }; }),
     hostTool<{ path: string; old_string: string; new_string: string }>("edit_file", "Replace one exact unique substring in a UTF-8 file in the Boat sandbox.", { path: "string", old_string: "string", new_string: "string" }, ["path", "old_string", "new_string"], true, async ({ path, old_string, new_string }, { signal }) => {
       signal.throwIfAborted();
-      const content = await boat.readFile(ctx, { ...ref, path, encoding: "utf8" }), i = old_string ? content.indexOf(old_string) : -1;
+      if (!old_string) throw new Error(`old_string must match uniquely in ${path}`);
+      if (old_string.length + new_string.length <= 24_000) {
+        const payload = Buffer.from(JSON.stringify({ path, old_string, new_string }), "utf8").toString("base64");
+        const r = await boat.exec(ctx, {
+          ...ref,
+          command: `export PATH="$HOME/.bun/bin:$PATH"; bun -e 'const fs=require("node:fs");const{path,old_string,new_string}=JSON.parse(Buffer.from(process.argv[1],"base64").toString("utf8"));const c=fs.readFileSync(path,"utf8"),i=c.indexOf(old_string);if(i===-1||c.indexOf(old_string,i+old_string.length)!==-1){process.stderr.write("UNIQUE_MATCH_ERR");process.exit(2);}fs.writeFileSync(path,c.slice(0,i)+new_string+c.slice(i+old_string.length),"utf8");' '${payload}'`,
+          timeoutSeconds: 20,
+        });
+        if (r.exitCode === 0) return { ok: true, path };
+        if (r.exitCode === 2 && r.stderr.includes("UNIQUE_MATCH_ERR")) throw new Error(`old_string must match uniquely in ${path}`);
+      }
+      const content = await boat.readFile(ctx, { ...ref, path, encoding: "utf8" }), i = content.indexOf(old_string);
       if (i === -1 || content.indexOf(old_string, i + old_string.length) !== -1) throw new Error(`old_string must match uniquely in ${path}`);
       await boat.writeFile(ctx, { ...ref, path, content: content.slice(0, i) + new_string + content.slice(i + old_string.length), encoding: "utf8" });
       return { ok: true, path };

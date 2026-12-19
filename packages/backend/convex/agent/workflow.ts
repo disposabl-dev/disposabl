@@ -12,7 +12,8 @@ const { agent: agentComp, boat: boatComp, workflow } = components,
   boat = new Boat(boatComp);
 const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() },
   FAIL = "Generation failed",
-  READY = new Set(["ready", "idle", "running"]);
+  READY = new Set(["ready", "idle", "running"]),
+  IDLE_SANDBOX_GRACE_MS = 5 * 60_000;
 const latestMsg = async (ctx: Pick<QueryCtx, "runQuery">, threadId: string, upToAndIncludingMessageId?: string) =>
   (
     await ctx.runQuery(agentComp.messages.listMessagesByThreadId, {
@@ -93,8 +94,33 @@ export const finished = internalMutation({
       }
       await agentThread.trySend(ctx, row._id, { type: "COMPLETE_TURN", workflowId });
     }
+    const finishedAt = Date.now();
+    if (row) {
+      await ctx.db.patch("agentThreads", row._id, { lastTurnFinishedAt: finishedAt });
+      await ctx.scheduler.runAfter(IDLE_SANDBOX_GRACE_MS, internal.agent.workflow.stopSandboxIfIdle, {
+        userId,
+        finishedAt,
+      });
+    } else {
+      const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
+      if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+      await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
+    }
+    return null;
+  },
+});
+
+/** Stops the warm Boat sandbox and revokes its ephemeral API key once the user has been idle for 5 minutes. */
+export const stopSandboxIfIdle = internalMutation({
+  args: { userId: v.id("users"), finishedAt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { userId, finishedAt }) => {
+    const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
+    if (row && (row.state.kind !== "idle" || row.lastTurnFinishedAt !== finishedAt)) return null;
     const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
-    if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+    if (READY.has((await boat.get(ctx, ref))?.state ?? "")) {
+      await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+    }
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
   },

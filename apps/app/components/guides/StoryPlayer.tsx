@@ -136,35 +136,48 @@ export function StoryPlayer() {
             style={{
               position: 'relative',
               width: 'min(430px, 100%)',
-              height: 'min(780px, 92vh)',
+              height: 'min(740px, 90vh)',
               borderRadius: 28,
               overflow: 'hidden',
-              backgroundColor: '#0c0d10',
+              backgroundImage: slide.gradient,
               border: '1px solid rgba(255,255,255,0.14)',
               boxShadow: '0 24px 70px rgba(0,0,0,0.85)',
               display: 'flex',
               flexDirection: 'column',
             }}
           >
-            <img
-              src={slide.image}
-              alt=""
-              style={{
-                position: 'absolute',
-                inset: 0,
-                width: '100%',
-                height: '100%',
-                objectFit: 'cover',
-              }}
-            />
             <div
+              aria-hidden="true"
               style={{
                 position: 'absolute',
                 inset: 0,
-                background:
-                  'linear-gradient(180deg, rgba(0,0,0,0.62) 0%, rgba(0,0,0,0.14) 36%, rgba(0,0,0,0.88) 100%)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                pointerEvents: 'none',
+                color: slide.accent,
               }}
-            />
+            >
+              <span style={{ position: 'absolute', opacity: 0.06 }}>
+                <Glyph name={story.icon} size={220} />
+              </span>
+              <span
+                style={{
+                  width: 108,
+                  height: 108,
+                  borderRadius: 32,
+                  backgroundColor: 'rgba(255,255,255,0.08)',
+                  border: '1px solid rgba(255,255,255,0.16)',
+                  boxShadow: `0 18px 48px ${slide.accent}2e`,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  marginBottom: 44,
+                }}
+              >
+                <Glyph name={story.icon} size={50} />
+              </span>
+            </div>
 
             {/* Top Segmented Progress Bars + Header Controls */}
             <div
@@ -244,22 +257,20 @@ export function StoryPlayer() {
                   >
                     <Glyph name={story.icon} size={16} />
                   </span>
-                  <div style={{ minWidth: 0 }}>
-                    <UI.Dialog.Title
-                      style={{
-                        margin: 0,
-                        fontSize: 14.5,
-                        fontWeight: 700,
-                        color: '#ffffff',
-                        lineHeight: 1.2,
-                      }}
-                    >
-                      {story.title}
-                    </UI.Dialog.Title>
-                    <div style={{ fontSize: 11.5, color: 'rgba(255,255,255,0.72)' }}>
-                      {slideIndex + 1} / {story.slides.length}
-                    </div>
-                  </div>
+                  <UI.Dialog.Title
+                    style={{
+                      margin: 0,
+                      fontSize: 15,
+                      fontWeight: 700,
+                      color: '#ffffff',
+                      lineHeight: 1.2,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {story.title}
+                  </UI.Dialog.Title>
                 </div>
 
                 <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -332,7 +343,7 @@ export function StoryPlayer() {
               />
             </div>
 
-            {/* Bottom Editorial Copy + Action CTA */}
+            {/* Bottom Minimal Copy + Action CTA */}
             <div
               style={{
                 position: 'relative',
@@ -340,19 +351,16 @@ export function StoryPlayer() {
                 padding: '16px 20px 22px',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
+                gap: 8,
               }}
             >
               <span
                 style={{
-                  alignSelf: 'flex-start',
-                  padding: '4px 10px',
-                  borderRadius: 999,
-                  backgroundColor: 'rgba(255,255,255,0.16)',
-                  color: '#ffffff',
                   fontSize: 11.5,
                   fontWeight: 700,
-                  letterSpacing: '0.03em',
+                  letterSpacing: '0.06em',
+                  textTransform: 'uppercase',
+                  color: slide.accent,
                 }}
               >
                 {slide.eyebrow}
@@ -373,8 +381,8 @@ export function StoryPlayer() {
                 style={{
                   margin: 0,
                   fontSize: 14.5,
-                  lineHeight: 1.5,
-                  color: 'rgba(255,255,255,0.84)',
+                  lineHeight: 1.4,
+                  color: 'rgba(255,255,255,0.82)',
                 }}
               >
                 {slide.caption}

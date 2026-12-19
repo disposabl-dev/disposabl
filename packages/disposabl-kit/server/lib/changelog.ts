@@ -1,22 +1,6 @@
-import {
-  formatChangelogDayMd,
-  formatChangelogMd,
-  formatFullChangelogDayMd,
-  formatFullChangelogMd,
-} from "../../client/changelog/helpers";
-import type {
-  ChangelogDay,
-  ChangelogDocument,
-  FullChangelogDay,
-  FullChangelogDocument,
-} from "../../client/changelog/types";
+export type ChangelogFormat = "html" | "markdown" | "json";
 
-const CONTENT_HEADERS = {
-  "Cache-Control": "public, max-age=60, stale-while-revalidate=300",
-  "X-Content-Type-Options": "nosniff",
-} as const;
-
-export function selectChangelogFormat(accept: string | null): "html" | "markdown" | "json" {
+export function selectChangelogFormat(accept: string | null): ChangelogFormat {
   const lower = (accept ?? "").toLowerCase();
   if (!lower || lower.includes("text/html") || lower.includes("application/xhtml+xml")) return "html";
   if (lower.includes("text/markdown") || lower.includes("text/x-markdown")) return "markdown";
@@ -24,95 +8,41 @@ export function selectChangelogFormat(accept: string | null): "html" | "markdown
   return lower.includes("text/plain") && !lower.includes("*/*") ? "markdown" : "html";
 }
 
-function textResponse(body: string, contentType: string, vary = false): Response {
-  return new Response(body, {
-    status: 200,
-    headers: {
-      ...CONTENT_HEADERS,
-      "Content-Type": contentType,
-      ...(vary ? { Vary: "Accept" } : {}),
-    },
-  });
-}
+const MIME: Record<ChangelogFormat, string> = {
+  html: "text/html; charset=utf-8",
+  markdown: "text/markdown; charset=utf-8",
+  json: "application/json; charset=utf-8",
+};
 
-async function resolveDocRoutes<
-  Doc extends { appName: string; days: readonly Day[] },
-  Day extends { date: string },
->(
-  base: string,
+const EXT: Record<ChangelogFormat, string> = { html: "html", markdown: "md", json: "json" };
+
+export async function resolveChangelogStaticRoute(
+  base: "/changelog" | "/changelog-full",
   pathname: string,
   accept: string | null,
-  doc: Doc,
-  renderDocMd: (d: Doc) => string,
-  renderDayMd: (appName: string, day: Day) => string,
-  readPageHtml: (assetPath: string) => Promise<Response | null>,
+  serve: (assetPath: string, contentType: string, varyAccept: boolean) => Promise<Response | null>,
 ): Promise<Response> {
-  if (pathname === `${base}.md`) return textResponse(renderDocMd(doc), "text/markdown; charset=utf-8");
+  if (pathname === `${base}.md`) {
+    return (await serve(`${base}.md`, MIME.markdown, false)) ?? new Response("Not Found", { status: 404 });
+  }
   if (pathname === `${base}.json`) {
-    return textResponse(JSON.stringify(doc, null, 2) + "\n", "application/json; charset=utf-8");
+    return (await serve(`${base}.json`, MIME.json, false)) ?? new Response("Not Found", { status: 404 });
   }
-
-  const respondDoc = async (jsonPayload: Doc | Day, markdown: () => string): Promise<Response> => {
-    const format = selectChangelogFormat(accept);
-    if (format === "markdown") return textResponse(markdown(), "text/markdown; charset=utf-8", true);
-    if (format === "json") {
-      return textResponse(JSON.stringify(jsonPayload, null, 2) + "\n", "application/json; charset=utf-8", true);
-    }
-    return (await readPageHtml(`${base}.html`)) ?? new Response("Page unavailable", { status: 503 });
-  };
-
   if (pathname === base || pathname === `${base}/` || pathname === `${base}.html`) {
-    return respondDoc(doc, () => renderDocMd(doc));
+    const fmt = selectChangelogFormat(accept);
+    return (await serve(`${base}.${EXT[fmt]}`, MIME[fmt], true)) ?? new Response("Page unavailable", { status: 503 });
   }
-
   const prefix = `${base}/`;
   if (pathname.startsWith(prefix)) {
-    const rest = pathname.slice(prefix.length).replace(/\/+$/, "");
-    const m = /^(\d{4}-\d{2}-\d{2})(?:\.(md|json|html))?$/.exec(rest);
+    const m = /^(\d{4}-\d{2}-\d{2})(?:\.(md|json|html))?$/.exec(pathname.slice(prefix.length).replace(/\/+$/, ""));
     if (m) {
-      const day = doc.days.find((d) => d.date === m[1]);
-      if (!day) return new Response("Not Found", { status: 404 });
-      if (m[2] === "md") return textResponse(renderDayMd(doc.appName, day), "text/markdown; charset=utf-8");
-      if (m[2] === "json") {
-        return textResponse(JSON.stringify(day, null, 2) + "\n", "application/json; charset=utf-8");
-      }
-      return respondDoc(day, () => renderDayMd(doc.appName, day));
+      const [, date, ext] = m;
+      if (ext === "md") return (await serve(`${base}/${date}.md`, MIME.markdown, false)) ?? new Response("Not Found", { status: 404 });
+      if (ext === "json") return (await serve(`${base}/${date}.json`, MIME.json, false)) ?? new Response("Not Found", { status: 404 });
+      const fmt = selectChangelogFormat(accept);
+      const assetPath = fmt === "html" ? `${base}.html` : `${base}/${date}.${EXT[fmt]}`;
+      return (await serve(assetPath, MIME[fmt], true)) ?? new Response("Not Found", { status: 404 });
     }
   }
-
   return new Response("Not Found", { status: 404 });
-}
-
-export function resolveChangelogResponse(
-  pathname: string,
-  accept: string | null,
-  doc: ChangelogDocument,
-  readPageHtml: (assetPath: string) => Promise<Response | null>,
-): Promise<Response> {
-  return resolveDocRoutes<ChangelogDocument, ChangelogDay>(
-    "/changelog",
-    pathname,
-    accept,
-    doc,
-    formatChangelogMd,
-    formatChangelogDayMd,
-    readPageHtml,
-  );
-}
-
-export function resolveFullChangelogResponse(
-  pathname: string,
-  accept: string | null,
-  doc: FullChangelogDocument,
-  readPageHtml: (assetPath: string) => Promise<Response | null>,
-): Promise<Response> {
-  return resolveDocRoutes<FullChangelogDocument, FullChangelogDay>(
-    "/changelog-full",
-    pathname,
-    accept,
-    doc,
-    formatFullChangelogMd,
-    formatFullChangelogDayMd,
-    readPageHtml,
-  );
 }

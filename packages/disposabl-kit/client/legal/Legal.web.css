@@ -1,9 +1,9 @@
 .legal-page {
   color-scheme: light dark;
-  background: light-dark(#fff, #000);
-  color: light-dark(#101a32, #f8f5ef);
+  background: light-dark(#f7f6f2, #000000);
+  color: light-dark(#15241e, #f5f3ee);
   min-height: 100dvh;
-  font: 16px/1.65 var(--app-font, system-ui);
+  font: 16px/1.65 var(--app-font, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
   overflow-wrap: anywhere;
 }
 .legal-page article {
@@ -19,6 +19,17 @@
   text-decoration: none;
   font-weight: 650;
 }
+.legal-home .app-logo {
+  border-radius: 22%;
+}
+@media (prefers-color-scheme: dark) {
+  .legal-home .app-logo {
+    filter: invert(1) hue-rotate(180deg);
+  }
+}
+html.t_dark .legal-home .app-logo {
+  filter: invert(1) hue-rotate(180deg);
+}
 .legal-page h1 {
   margin: 40px 0 12px;
   font-size: clamp(2rem, 6vw, 2.75rem);
@@ -32,7 +43,7 @@
 }
 .legal-page p {
   margin: 0;
-  color: light-dark(#404854, #c1c9db);
+  color: light-dark(#42524b, #b0b7b3);
 }
 .legal-page nav {
   display: flex;
@@ -40,7 +51,7 @@
   gap: 20px;
   margin-top: 36px;
   padding-top: 20px;
-  border-top: 1px solid light-dark(#d6d7dd, #303030);
+  border-top: 1px solid light-dark(rgba(21, 37, 32, 0.12), rgba(242, 240, 234, 0.14));
 }
 .legal-page a,
 .auth-agreement a {

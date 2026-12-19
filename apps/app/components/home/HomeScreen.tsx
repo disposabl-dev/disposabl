@@ -1,308 +1,491 @@
-import { One } from 'one'
+import { One, useSafeAreaInsets } from 'one'
 import * as UI from 'one/ui'
 import { useState } from 'react'
-import { appHealth, type PlatformKey } from '../../lib/types'
+import { appHealth, formatRelativeTime, type PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
 import { DictationButton, DictationStatusBar } from '../chat/DictationControls'
-import { DisposablMark } from '../design/Brand'
+import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, type GlyphName } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { FactorySetupCard } from './FactorySetupCard'
 
-const STARTER_IDEAS: ReadonlyArray<{
+const STARTER_RECIPES: ReadonlyArray<{
   id: string
-  label: string
+  title: string
+  kind: 'App' | 'Game' | 'Agent'
   icon: GlyphName
+  targets: PlatformKey[]
   prompt: string
 }> = [
   {
-    id: 'meals',
-    label: 'Meals',
-    icon: 'meal',
+    id: 'secret-santa',
+    title: 'Secret Santa',
+    kind: 'App',
+    icon: 'gift',
+    targets: ['web', 'ios', 'android'],
     prompt:
-      'Build a calm weekly meal planner that turns my dinner menu into one smart grocery list',
+      'Build a Secret Santa holiday exchange app where friends join via link, add wishlists, set budgets, and draw matches secretly.',
   },
   {
-    id: 'habits',
-    label: 'Habits',
+    id: 'neon-drift',
+    title: 'Holiday Arcade',
+    kind: 'Game',
     icon: 'flame',
+    targets: ['web', 'ios', 'android'],
     prompt:
-      'Build a minimal daily habit tracker with streaks, pure OLED dark mode, and haptic checkoffs',
+      'Build a smooth 60 FPS snowy downhill arcade game with touch controls, ghost replays, and a family leaderboard.',
   },
   {
-    id: 'split',
-    label: 'Split',
-    icon: 'receipt',
-    prompt: 'Build a clean dinner and trip bill splitter with instant shareable links',
+    id: 'holiday-menu',
+    title: 'Holiday Menu',
+    kind: 'App',
+    icon: 'meal',
+    targets: ['web', 'ios', 'android'],
+    prompt:
+      'Build a calm Christmas dinner planner where family members claim dishes, share recipes, and track oven prep timers with a smart grocery list.',
   },
   {
-    id: 'portfolio',
-    label: 'Portfolio',
-    icon: 'palette',
-    prompt: 'Build a clean personal showcase app with visual project cards and dark mode',
+    id: 'inbox-agent',
+    title: 'Expense Agent',
+    kind: 'Agent',
+    icon: 'terminal',
+    targets: ['web', 'mcp', 'claude-plugin'],
+    prompt:
+      'Build a shared trip & receipt expense agent with a clean web dashboard, MCP server, and Claude plugin that logs and splits bills automatically.',
   },
 ]
 
-const CONSUMER_PLATFORMS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
+const CONSUMER_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string; locked?: boolean }> = [
+  { key: 'web', label: 'Web', locked: true },
+  { key: 'ios', label: 'iOS' },
+  { key: 'android', label: 'Android' },
+  { key: 'macos', label: 'Mac' },
+]
+
+const AGENT_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
+  { key: 'mcp', label: 'MCP' },
+  { key: 'api', label: 'API' },
+  { key: 'cli', label: 'CLI' },
+  { key: 'sdk', label: 'SDK' },
+  { key: 'claude-plugin', label: 'Claude' },
+  { key: 'codex-plugin', label: 'Codex' },
+]
 
 export function HomeScreen() {
-  const { apps, launchPromptInChat, selectApp, setNewAppOpen } = useWorkspace()
+  const { apps, launchPromptInChat, selectApp, setActiveTab } = useWorkspace()
 
   const [draft, setDraft] = useState('')
+  const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
+  const [showAgentTargets, setShowAgentTargets] = useState(false)
   const voice = useDictation(setDraft)
+  const insets =
+    typeof useSafeAreaInsets === 'function'
+      ? useSafeAreaInsets()
+      : { top: 0, right: 0, bottom: 0, left: 0 }
+  const duoRightPad =
+    One.platform === 'ios' && insets.right >= 12 ? Math.max(60, insets.right + 44) : 18
+
+  const toggleTarget = (key: PlatformKey) => {
+    if (key === 'web') return
+    One.Haptics.selection()
+    setTargets((prev) => (prev.includes(key) ? prev.filter((p) => p !== key) : [...prev, key]))
+  }
 
   const handleSubmit = () => {
     const spoken = voice.flush()
     const clean = joinSpeech(draft, spoken).trim()
     if (!clean) return
     One.Haptics.impact('medium')
+    const targetSuffix =
+      targets.length > 1
+        ? ` (target platforms: ${targets.map((p) => (p === 'ios' ? 'iOS & iPhone Duo' : p)).join(', ')})`
+        : ''
     setDraft('')
-    launchPromptInChat(clean, { autoSend: true })
+    launchPromptInChat(`${clean}${targetSuffix}`, { autoSend: true })
   }
 
-  const recentApps = apps.slice(0, 3)
+  const canSubmit = Boolean(draft.trim() || voice.transcript.trim())
+  const recentApps = apps.slice(0, 5)
+  const activeAgentCount = AGENT_PLATFORMS.filter((p) => targets.includes(p.key)).length
 
   return (
     <main
+      className="ds-scroll-pad"
       style={{
         width: '100%',
-        maxWidth: 640,
+        maxWidth: 680,
         marginInline: 'auto',
-        padding: '20px 18px 80px',
+        paddingTop: 22,
+        paddingLeft: 18,
+        paddingRight: duoRightPad,
+        paddingBottom: 32,
         boxSizing: 'border-box',
-        flex: 1,
         display: 'flex',
         flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
         gap: 18,
       }}
     >
-      {/* Calm Centered Invitation */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          alignItems: 'center',
-          textAlign: 'center',
-          gap: 12,
-        }}
-      >
-        <DisposablMark size={38} />
+      {/* Zero-Dropoff Factory Setup (GitHub -> Convex -> Credits; hidden once all 3 ready) */}
+      <FactorySetupCard />
+
+      {/* Serene Studio Heading + Recessed Focal Composer */}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
         <h2
           style={{
             margin: 0,
-            fontSize: 26,
-            fontWeight: 700,
+            paddingInline: 2,
+            fontFamily: 'var(--app-font-display)',
+            fontSize: 22,
+            fontWeight: 680,
             letterSpacing: '-0.03em',
-            lineHeight: 1.18,
+            lineHeight: 1.2,
             color: 'var(--ds-ink)',
           }}
         >
-          What would you like to build?
+          What do you want to build?
         </h2>
-      </div>
 
-      {/* Serene Floating Prompt Card */}
-      <section aria-label="Start building" style={{ width: '100%' }}>
-        <div
-          style={{
-            backgroundColor: 'var(--ds-surface)',
-            border: '1px solid var(--ds-border-strong)',
-            borderRadius: 26,
-            padding: '14px 16px 12px',
-            boxShadow: '0 14px 40px light-dark(rgba(16,26,50,0.06), rgba(0,0,0,0.48))',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
-          <UI.TextArea
-            aria-label="What do you want to build?"
-            placeholder="Describe an app, tool, or idea…"
-            value={draft}
-            onValueChange={setDraft}
-            style={{
-              width: '100%',
-              border: 0,
-              backgroundColor: 'transparent',
-              color: 'var(--ds-ink)',
-              fontSize: 16,
-              lineHeight: 1.45,
-              minHeight: 54,
-              maxHeight: 140,
-              fontFamily: 'var(--app-font)',
-              padding: '2px 2px',
-            }}
-          />
-
-          <DictationStatusBar
-            phase={voice.phase}
-            transcript={voice.transcript}
-            error={voice.error}
-            onCancel={voice.cancel}
-            onDismiss={voice.dismiss}
-          />
-
+        <section aria-label="Start building">
           <div
             style={{
+              backgroundColor: 'var(--ds-surface)',
+              border: '1px solid var(--ds-border-strong)',
+              borderRadius: 16,
+              padding: '11px 12px 9px',
+              boxShadow: '0 6px 20px light-dark(rgba(0,0,0,0.04), rgba(0,0,0,0.28))',
               display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
+              flexDirection: 'column',
+              gap: 8,
             }}
           >
-            {/* Bare authentic native platform logos (zero boxes!) */}
+            <UI.TextArea
+              aria-label="What do you want to build?"
+              placeholder="Describe an app, game, or agent…"
+              value={draft}
+              onValueChange={setDraft}
+              style={{
+                width: '100%',
+                border: 0,
+                outline: 'none',
+                backgroundColor: 'transparent',
+                color: 'var(--ds-ink)',
+                fontSize: 15,
+                lineHeight: 1.48,
+                minHeight: 74,
+                maxHeight: 164,
+                fontFamily: 'var(--app-font)',
+                padding: '4px 6px',
+                boxSizing: 'border-box',
+              }}
+            />
+
+            <DictationStatusBar
+              phase={voice.phase}
+              transcript={voice.transcript}
+              error={voice.error}
+              onCancel={voice.cancel}
+              onDismiss={voice.dismiss}
+            />
+
+            {/* Platform Target Bar (Logos + Labels for Web/iOS/Android/Mac + expandable MCP/API/CLI/SDK/Claude/Codex) */}
             <div
-              aria-hidden="true"
               style={{
                 display: 'flex',
-                alignItems: 'center',
-                gap: 12,
-                paddingLeft: 4,
-                opacity: 0.72,
+                flexDirection: 'column',
+                gap: 8,
+                paddingTop: 8,
+                borderTop: '1px solid var(--ds-border)',
               }}
             >
-              {CONSUMER_PLATFORMS.map((p) => (
-                <PlatformIcon key={p} platform={p} size={16} />
-              ))}
-            </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <DictationButton phase={voice.phase} size={40} onPress={() => void voice.toggle()} />
-
-              <button
-                type="button"
-                className="ds-btn"
-                aria-label="Start building in chat"
-                disabled={!draft.trim() && !voice.transcript.trim()}
-                onClick={handleSubmit}
+              <div
                 style={{
-                  width: 40,
-                  height: 40,
-                  borderRadius: 999,
-                  backgroundColor: 'var(--ds-inverse)',
-                  color: 'var(--ds-inverse-ink)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 8,
                 }}
               >
-                <Glyph name="send" size={18} />
-              </button>
+                <div role="group" aria-label="Target platforms" style={{ minWidth: 0, flex: 1 }}>
+                  <UI.Scroll
+                    axis="x"
+                    showsHorizontalScrollIndicator={false}
+                    style={{ width: '100%' }}
+                    contentStyle={{
+                      display: 'flex',
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                    }}
+                  >
+                    {CONSUMER_PLATFORMS.map((p) => {
+                      const active = targets.includes(p.key)
+                      return (
+                        <button
+                          key={p.key}
+                          type="button"
+                          className="ds-btn"
+                          aria-pressed={active}
+                          aria-label={`${p.label}${p.locked ? ' (included)' : ''}`}
+                          onClick={() => toggleTarget(p.key)}
+                          style={{
+                            height: 28,
+                            padding: '0 8px',
+                            borderRadius: 8,
+                            gap: 5,
+                            flexShrink: 0,
+                            whiteSpace: 'nowrap',
+                            backgroundColor: active ? 'var(--ds-surface-2)' : 'transparent',
+                            border: active
+                              ? '1px solid var(--ds-border-strong)'
+                              : '1px solid var(--ds-border)',
+                            color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                            fontSize: 11.5,
+                            fontWeight: active ? 600 : 500,
+                            opacity: active ? 1 : 0.72,
+                          }}
+                        >
+                          <PlatformIcon platform={p.key} size={13} />
+                          <span>{p.label}</span>
+                        </button>
+                      )
+                    })}
+
+                    <button
+                      type="button"
+                      className="ds-btn"
+                      aria-expanded={showAgentTargets}
+                      aria-label="Toggle MCP, API, CLI, SDK, Claude, and Codex targets"
+                      onClick={() => {
+                        One.Haptics.selection()
+                        setShowAgentTargets((v) => !v)
+                      }}
+                      style={{
+                        height: 28,
+                        padding: '0 8px',
+                        borderRadius: 8,
+                        gap: 4,
+                        flexShrink: 0,
+                        whiteSpace: 'nowrap',
+                        backgroundColor:
+                          showAgentTargets || activeAgentCount > 0
+                            ? 'var(--ds-surface-2)'
+                            : 'transparent',
+                        border: '1px solid var(--ds-border)',
+                        color: 'var(--ds-ink-secondary)',
+                        fontSize: 11.5,
+                        fontWeight: 560,
+                      }}
+                    >
+                      <PlatformIcon platform="mcp" size={12.5} />
+                      <span>{activeAgentCount > 0 ? `+${activeAgentCount}` : 'More'}</span>
+                    </button>
+                  </UI.Scroll>
+                </div>
+
+                <div style={{ display: 'flex', alignItems: 'center', gap: 5, flexShrink: 0 }}>
+                  <DictationButton
+                    phase={voice.phase}
+                    size={32}
+                    onPress={() => void voice.toggle()}
+                  />
+
+                  <button
+                    type="button"
+                    className="ds-btn"
+                    aria-label="Start building in chat"
+                    disabled={!canSubmit}
+                    onClick={handleSubmit}
+                    style={{
+                      width: 32,
+                      height: 32,
+                      minWidth: 32,
+                      minHeight: 32,
+                      borderRadius: 999,
+                      backgroundColor: canSubmit ? 'var(--ds-inverse)' : 'var(--ds-surface-2)',
+                      color: canSubmit ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-muted)',
+                      opacity: 1,
+                      flexShrink: 0,
+                    }}
+                  >
+                    <Glyph name="send" size={14.5} />
+                  </button>
+                </div>
+              </div>
+
+              {showAgentTargets ? (
+                <div
+                  role="group"
+                  aria-label="Agent and developer surfaces"
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: 4,
+                    paddingTop: 2,
+                  }}
+                >
+                  {AGENT_PLATFORMS.map((p) => {
+                    const active = targets.includes(p.key)
+                    return (
+                      <button
+                        key={p.key}
+                        type="button"
+                        className="ds-btn"
+                        aria-pressed={active}
+                        aria-label={p.label}
+                        onClick={() => toggleTarget(p.key)}
+                        style={{
+                          height: 28,
+                          padding: '0 8px',
+                          borderRadius: 8,
+                          gap: 5,
+                          backgroundColor: active ? 'var(--ds-surface-2)' : 'transparent',
+                          border: active
+                            ? '1px solid var(--ds-border-strong)'
+                            : '1px solid var(--ds-border)',
+                          color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                          fontSize: 11.5,
+                          fontWeight: active ? 600 : 500,
+                        }}
+                      >
+                        <PlatformIcon platform={p.key} size={13} />
+                        <span>{p.label}</span>
+                      </button>
+                    )
+                  })}
+                </div>
+              ) : null}
             </div>
           </div>
-        </div>
+        </section>
+      </div>
 
-        {/* 4 Whisper-Quiet Starter Pills */}
-        <div
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'center',
-            gap: 8,
-            marginTop: 14,
-          }}
-        >
-          {STARTER_IDEAS.map((idea) => (
+      {/* Tactile Monochrome 2x2 Starters (Apps, Games & Agents — Minimalist, Zero Redundant Links) */}
+      <section aria-label="Quick start templates">
+        <div className="ds-recipe-grid">
+          {STARTER_RECIPES.map((recipe) => (
             <button
-              key={idea.id}
+              key={recipe.id}
               type="button"
-              className="ds-btn"
-              aria-label={`Use ${idea.label} starter idea`}
+              className="ds-btn ds-recipe-card"
+              aria-label={`Start with ${recipe.title}`}
+              style={{
+                backgroundColor: 'var(--ds-surface)',
+                border: '1px solid var(--ds-border-strong)',
+                borderRadius: 12,
+                padding: '11px 12px',
+              }}
               onClick={() => {
                 One.Haptics.selection()
-                setDraft(idea.prompt)
-              }}
-              style={{
-                minHeight: 36,
-                padding: '0 13px',
-                borderRadius: 999,
-                backgroundColor: 'var(--ds-surface)',
-                border: '1px solid var(--ds-border)',
-                color: 'var(--ds-ink-secondary)',
-                fontSize: 13,
-                fontWeight: 550,
-                gap: 6,
+                setDraft(recipe.prompt)
+                setTargets(recipe.targets)
+                if (recipe.targets.some((t) => AGENT_PLATFORMS.some((a) => a.key === t))) {
+                  setShowAgentTargets(true)
+                }
               }}
             >
-              <Glyph name={idea.icon} size={14} color="var(--ds-ink-muted)" />
-              <span>{idea.label}</span>
+              <Glyph name={recipe.icon} size={16} color="var(--ds-ink-secondary)" />
+              <span
+                style={{
+                  fontSize: 13.5,
+                  fontWeight: 560,
+                  letterSpacing: '-0.015em',
+                  lineHeight: 1.25,
+                  color: 'var(--ds-ink)',
+                }}
+              >
+                {recipe.title}
+              </span>
             </button>
           ))}
         </div>
       </section>
 
-      {/* Minimal Jump-Back-In Row (calm pills, zero clutter) */}
+      {/* Serene Hairline Recent Apps List */}
       {recentApps.length > 0 ? (
         <section
           aria-label="Recent apps"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'center',
-            gap: 8,
-          }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
         >
-          {recentApps.map((app) => {
-            const health = appHealth(app.deployments)
-            const dotColor =
-              health === 'error'
-                ? 'var(--ds-error)'
-                : health === 'building'
-                  ? 'var(--ds-coral-mark)'
-                  : 'var(--ds-emerald)'
-            return (
-              <button
-                key={app._id}
-                type="button"
-                className="ds-btn"
-                aria-label={`Open ${app.name} details`}
-                onClick={() => {
-                  One.Haptics.selection()
-                  selectApp(app.slug, true)
-                }}
-                style={{
-                  minHeight: 34,
-                  padding: '0 12px',
-                  borderRadius: 999,
-                  backgroundColor: 'transparent',
-                  border: '1px solid var(--ds-border)',
-                  color: 'var(--ds-ink-secondary)',
-                  fontSize: 12.5,
-                  fontWeight: 550,
-                  gap: 7,
-                }}
-              >
-                <span
-                  className={health === 'building' ? 'ds-pulse' : undefined}
-                  style={{
-                    width: 6,
-                    height: 6,
-                    borderRadius: 999,
-                    backgroundColor: dotColor,
-                  }}
-                />
-                <span>{app.name}</span>
-              </button>
-            )
-          })}
-
-          <button
-            type="button"
-            className="ds-btn"
-            aria-label="Create new app"
-            onClick={() => {
-              One.Haptics.impact('light')
-              setNewAppOpen(true)
-            }}
+          <div
             style={{
-              width: 34,
-              height: 34,
-              borderRadius: 999,
-              border: '1px dashed var(--ds-border-strong)',
-              color: 'var(--ds-ink-muted)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              paddingInline: 4,
             }}
           >
-            <Glyph name="plus" size={14} />
-          </button>
+            <span
+              style={{
+                fontSize: 11.5,
+                fontWeight: 650,
+                letterSpacing: '0.04em',
+                textTransform: 'uppercase',
+                color: 'var(--ds-ink-muted)',
+              }}
+            >
+              Apps
+            </span>
+            <button
+              type="button"
+              className="ds-btn ds-ghost-icon"
+              aria-label="See all apps"
+              onClick={() => {
+                One.Haptics.selection()
+                setActiveTab('apps')
+              }}
+              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
+            >
+              <Glyph name="chevron-right" size={14} />
+            </button>
+          </div>
+
+          <div className="ds-row-list">
+            {recentApps.map((app) => {
+              const health = appHealth(app.deployments)
+              return (
+                <button
+                  key={app._id}
+                  type="button"
+                  className="ds-btn ds-app-row"
+                  aria-label={`Open ${app.name}`}
+                  onClick={() => {
+                    One.Haptics.selection()
+                    selectApp(app.slug, true)
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 11, minWidth: 0 }}>
+                    <AppGlyphTile name={app.name} slug={app.slug} size={34} />
+                    <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+                      <span
+                        style={{
+                          fontSize: 14,
+                          fontWeight: 620,
+                          letterSpacing: '-0.01em',
+                          color: 'var(--ds-ink)',
+                          overflow: 'hidden',
+                          textOverflow: 'ellipsis',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {app.name}
+                      </span>
+                      <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                        {formatRelativeTime(app.lastActivityAt)}
+                      </span>
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                    {health === 'building' ? <DisposablInlineLoader /> : null}
+                    {health === 'error' ? (
+                      <Glyph name="alert" size={14} color="var(--ds-error)" />
+                    ) : null}
+                    <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
+                  </div>
+                </button>
+              )
+            })}
+          </div>
         </section>
       ) : null}
     </main>

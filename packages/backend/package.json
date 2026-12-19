@@ -11,14 +11,13 @@
     "diagrams:check": "bun ../disposabl-kit/scripts/diagrams.ts --check",
     "test": "CONVEX_SITE_URL=https://example.convex.site bun test",
     "check": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun run test",
-    "lint": "bun run generate:platforms && bun run diagrams:check && bun run typecheck && bun lint --no-script -c ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
+    "lint": "bun run generate:platforms && bun lint --no-script -c ../disposabl-kit/eslint.config.mjs convex --report-unused-disable-directives --max-warnings 0",
     "generate:platforms": "bun ../disposabl-kit/scripts/platforms.ts",
     "deploy": "bun run generate:platforms && bun run diagrams:check && static-hosting deploy --dist ../../apps/app/dist/static --no-spa --build-command \"cd ../../apps/app && bun run build\""
   },
   "dependencies": {
     "@boatdev/convex": "^0.3.0",
     "@convex-dev/agent": "0.7.12",
-    "@convex-dev/ai-sdk-provider": "^0.3.1",
     "@convex-dev/auth": "2.1.0",
     "@convex-dev/mcp": "0.1.0-alpha.0",
     "@convex-dev/state-machines": "0.2.1",

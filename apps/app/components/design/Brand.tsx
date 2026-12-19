@@ -1,23 +1,15 @@
 import { One } from 'one'
 import * as UI from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
-import { useAppScheme } from '../../lib/useScheme'
 
 /**
  * Exact dual-polarity Disposabl Mark from disposabl-exact's
  * disposabl-light.svg & disposabl-dark.svg (portable inline SVG).
  */
-export function DisposablMark({
-  size = 26,
-  dark: darkOverride,
-}: {
-  size?: number
-  dark?: boolean
-}) {
-  const { value } = useAppScheme()
-  const dark = darkOverride ?? value === 'dark'
-  const ink = dark ? '#F8F5EF' : '#101A32'
-  const windowBg = dark ? '#101A32' : '#F8F5EF'
+export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boolean }) {
+  const ink = dark === undefined ? 'light-dark(#101A32, #F8F5EF)' : dark ? '#F8F5EF' : '#101A32'
+  const windowBg =
+    dark === undefined ? 'light-dark(#F8F5EF, #101A32)' : dark ? '#101A32' : '#F8F5EF'
 
   return (
     <svg
@@ -92,6 +84,60 @@ export function DisposablLoader({ label = 'Loading' }: { label?: string }) {
 
 export function DisposablInlineLoader() {
   return <SpinBrand size={18} mark={10} />
+}
+
+const TILE_PALETTES = [
+  { bg: '#132038', fg: '#f8f5ef', accent: '#ff6b57' },
+  { bg: '#163529', fg: '#ecfdf5', accent: '#34d399' },
+  { bg: '#3b1d16', fg: '#fff5f2', accent: '#ff8a65' },
+  { bg: '#1e2540', fg: '#eff6ff', accent: '#60a5fa' },
+  { bg: '#2f2414', fg: '#fefce8', accent: '#fbbf24' },
+  { bg: '#271a38', fg: '#faf5ff', accent: '#c084fc' },
+] as const
+
+export function AppGlyphTile({
+  name,
+  slug,
+  size = 42,
+}: {
+  name: string
+  slug: string
+  size?: number
+}) {
+  let hash = 0
+  for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
+  const palette = TILE_PALETTES[hash % TILE_PALETTES.length]!
+  const words = name.trim().split(/\s+/).filter(Boolean)
+  const initials =
+    words.length >= 2
+      ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
+      : (name.trim().slice(0, 2) || 'AP').toUpperCase()
+  const radius = Math.round(size * 0.27)
+  const fontSize = Math.max(11, Math.round(size * 0.36))
+
+  return (
+    <div
+      aria-hidden="true"
+      style={{
+        width: size,
+        height: size,
+        borderRadius: radius,
+        backgroundColor: palette.bg,
+        backgroundImage: `linear-gradient(135deg, ${palette.bg} 0%, ${palette.bg} 56%, ${palette.accent}55 100%)`,
+        color: palette.fg,
+        border: '1px solid rgba(255, 255, 255, 0.14)',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        flexShrink: 0,
+        fontSize,
+        fontWeight: 750,
+        letterSpacing: '-0.03em',
+      }}
+    >
+      {initials}
+    </div>
+  )
 }
 
 /**

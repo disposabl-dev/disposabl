@@ -55,6 +55,14 @@ export type GlyphName =
   | 'info'
   | 'alert'
   | 'clock'
+  | 'flag'
+  | 'gift'
+  | 'shield'
+  | 'credit'
+  | 'wifi'
+  | 'usb'
+  | 'device-install'
+  | 'eye'
 
 type Shape =
   | { t: 'p'; d: string; f?: 'tint' | 'solid' | 'op'; op?: number; sw?: number; s?: 'none' }
@@ -283,6 +291,47 @@ const GLYPHS: Record<GlyphName, readonly Shape[]> = {
     { t: 'c', cx: 12, cy: 12, r: 9 },
     { t: 'p', d: 'M12 7v5l3.5 2' },
   ],
+  flag: [{ t: 'p', d: 'M5 21V4m0 0h11l-1.5 4.5L16 13H5' }],
+  gift: [
+    { t: 'r', x: 3.5, y: 8.5, w: 17, h: 4, rx: 1, f: 'tint' },
+    { t: 'p', d: 'M5.5 12.5V20a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1v-7.5M12 8.5V21' },
+    {
+      t: 'p',
+      d: 'M12 8.5H8.5a2 2 0 1 1 0-4c2.2 0 3.5 4 3.5 4Zm0 0h3.5a2 2 0 1 0 0-4c-2.2 0-3.5 4-3.5 4Z',
+    },
+  ],
+  shield: [
+    { t: 'p', d: 'M12 3 5 6v5.5c0 4.6 3 8.1 7 9.5 4-1.4 7-4.9 7-9.5V6l-7-3Z', f: 'tint' },
+    { t: 'p', d: 'm9.2 12.2 2 2 3.8-4' },
+  ],
+  credit: [
+    { t: 'c', cx: 12, cy: 12, r: 8.5, f: 'tint' },
+    {
+      t: 'p',
+      d: 'M12 7.5v9m2.6-6.8c0-1-1.1-1.7-2.6-1.7s-2.6.7-2.6 1.7c0 2.2 5.2 1.1 5.2 3.4 0 1-1.1 1.8-2.6 1.8s-2.6-.7-2.6-1.8',
+    },
+  ],
+  wifi: [
+    { t: 'p', d: 'M5 12.6a10 10 0 0 1 14 0' },
+    { t: 'p', d: 'M8.5 16.1a5 5 0 0 1 7 0' },
+    { t: 'c', cx: 12, cy: 19.5, r: 1, f: 'solid', s: 'none' },
+  ],
+  usb: [
+    { t: 'p', d: 'M12 21V5m0 0-3 3m3-3 3 3' },
+    { t: 'c', cx: 12, cy: 19.5, r: 1.5, f: 'solid', s: 'none' },
+    { t: 'p', d: 'M12 14l-4.5-2.5V9.5' },
+    { t: 'c', cx: 7.5, cy: 8.5, r: 1.2, f: 'solid', s: 'none' },
+    { t: 'p', d: 'M12 12.5l4.5-2V8.5' },
+    { t: 'r', x: 15.4, y: 6.8, w: 2.2, h: 2.2, rx: 0.4, f: 'solid', s: 'none' },
+  ],
+  'device-install': [
+    { t: 'r', x: 5.5, y: 2.5, w: 13, h: 19, rx: 3, f: 'tint' },
+    { t: 'p', d: 'M12 8v6.5m-2.8-2.6L12 14.7l2.8-2.8' },
+  ],
+  eye: [
+    { t: 'p', d: 'M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12Z' },
+    { t: 'c', cx: 12, cy: 12, r: 2.7 },
+  ],
 }
 
 export function Glyph({
@@ -457,28 +506,16 @@ export function PlatformIcon({
   }
   if (platform === 'macos') {
     return (
-      <svg {...shared} style={baseStyle}>
-        <path
-          d="M4.2 3.5h8.2c-.9 2.9-1.3 5.7-1.4 8.7h2.1c-.1 3 .4 5.7 1.1 8.3H4.2A2.2 2.2 0 0 1 2 18.3V5.7A2.2 2.2 0 0 1 4.2 3.5Z"
-          fill="#1D9BF0"
-        />
-        <path
-          d="M12.4 3.5h7.4A2.2 2.2 0 0 1 22 5.7v12.6a2.2 2.2 0 0 1-2.2 2.2h-5.6c-.7-2.6-1.2-5.3-1.1-8.3H11c.1-3 .5-5.8 1.4-8.7Z"
-          fill="#93D5FF"
-        />
-        <path
-          d="M7.6 8.3v2.3M16.4 8.3v2.3"
-          stroke="#0F172A"
-          strokeWidth={1.85}
-          strokeLinecap="round"
-        />
-        <path
-          d="M6.8 15.1c1.4 1.6 3.2 2.4 5.2 2.4s3.8-.8 5.2-2.4"
-          stroke="#0F172A"
-          strokeWidth={1.75}
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+      <svg
+        {...shared}
+        stroke="currentColor"
+        strokeWidth={1.75}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        style={{ ...baseStyle, color: 'var(--ds-ink)' }}
+      >
+        <rect x={3.2} y={4.5} width={17.6} height={11.8} rx={2.2} />
+        <path d="M2 19h20" />
       </svg>
     )
   }
@@ -533,105 +570,61 @@ export function PlatformIcon({
 export function PlatformStatusGlyph({
   platform,
   status,
-  type,
-  size = 34,
+  size = 26,
 }: {
-  platform: PlatformKey
+  platform: PlatformKey | 'google-play' | 'testflight' | 'windows' | 'linux' | 'qr'
   status?: DeploymentStatus
   type?: DeploymentType
   size?: number
 }) {
-  const isNative = platform === 'ios' || platform === 'android' || platform === 'macos'
   const isBusy = status === 'building' || status === 'pending'
-  const badgeBg =
-    status === 'error' || status === 'failed'
-      ? 'var(--ds-error)'
-      : status === 'success'
-        ? isNative && type === 'ota'
-          ? 'var(--ds-ota)'
-          : isNative
-            ? 'var(--ds-native)'
-            : 'var(--ds-emerald)'
-        : null
-  const badgeKind =
-    status === 'error' || status === 'failed'
-      ? 'error'
-      : status === 'success'
-        ? isNative && type === 'ota'
-          ? 'bolt'
-          : isNative
-            ? 'down'
-            : 'check'
-        : null
+  const isError = status === 'error' || status === 'failed'
 
+  // Ultra-clean rule: ZERO sub-badges (no ticks, no bolts, no arrows) on normal/ready platforms!
+  // ONLY show an indicator when a build is actively loading/pending or errored.
   return (
     <span className="ds-badge-host" style={{ width: size, height: size, borderRadius: 999 }}>
       {isBusy ? (
         <svg
           width={size + 6}
           height={size + 6}
-          viewBox="0 0 40 40"
+          viewBox="0 0 30 30"
           fill="none"
           className="ds-spin-linear"
           aria-hidden="true"
           style={{ position: 'absolute', inset: -3, pointerEvents: 'none' }}
         >
           <circle
-            cx={20}
-            cy={20}
-            r={18}
-            stroke="var(--ds-border-strong)"
-            strokeOpacity={0.35}
-            strokeWidth={2}
+            cx={15}
+            cy={15}
+            r={13}
+            stroke="light-dark(rgba(217,119,6,0.22), rgba(251,191,36,0.22))"
+            strokeWidth={1.8}
           />
           <path
-            d="M20 2 A18 18 0 0 1 35.6 11"
-            stroke="#FF6B57"
-            strokeWidth={2.4}
-            strokeLinecap="round"
-          />
-          <path
-            d="M35.6 11 A18 18 0 0 1 37.8 22.8"
-            stroke="#FF9248"
-            strokeWidth={2.2}
-            strokeLinecap="round"
-          />
-          <path
-            d="M37.8 22.8 A18 18 0 0 1 31 34.2"
-            stroke="#34D399"
+            d="M15 2 A13 13 0 0 1 28 15"
+            stroke="var(--ds-amber)"
             strokeWidth={2}
             strokeLinecap="round"
-            strokeOpacity={0.85}
           />
         </svg>
       ) : null}
-      <span style={{ opacity: !status ? 0.42 : 1, display: 'inline-flex' }}>
-        <PlatformIcon platform={platform} size={Math.round(size * 0.62)} />
+      <span style={{ opacity: !status ? 0.36 : 1, display: 'inline-flex' }}>
+        <PlatformIcon platform={platform} size={Math.round(size * 0.64)} />
       </span>
-      {badgeBg && badgeKind ? (
+      {isError ? (
         <span
           className="ds-sub-badge"
-          style={{ backgroundColor: badgeBg, color: '#ffffff', right: -1, bottom: -1 }}
+          style={{ backgroundColor: 'var(--ds-error)', color: '#ffffff' }}
           aria-hidden="true"
         >
-          <svg width={8} height={8} viewBox="0 0 12 12" fill="none">
-            {badgeKind === 'bolt' ? (
-              <path d="M6.8 1.5 3 6.6h3L5.2 10.5 9 5.4H6l.8-3.9Z" fill="#ffffff" />
-            ) : (
-              <path
-                d={
-                  badgeKind === 'check'
-                    ? 'M2.5 6.2 5 8.7 9.5 3.5'
-                    : badgeKind === 'down'
-                      ? 'M6 2.5v6.5M3.5 6.5 6 9l2.5-2.5'
-                      : 'M6 3v3.8M6 9h.01'
-                }
-                stroke="#ffffff"
-                strokeWidth={badgeKind === 'down' ? 1.9 : 2.1}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-            )}
+          <svg width={7} height={7} viewBox="0 0 12 12" fill="none">
+            <path
+              d="M6 2.8v3.8M6 9.1h.01"
+              stroke="#ffffff"
+              strokeWidth={2.2}
+              strokeLinecap="round"
+            />
           </svg>
         </span>
       ) : null}
@@ -641,11 +634,13 @@ export function PlatformStatusGlyph({
 
 export function PreviewStatusIcon({
   status,
-  size = 18,
+  size = 15,
 }: {
-  status: 'published' | 'pending' | 'archived' | 'error'
+  status: 'published' | 'pending' | 'archived' | 'error' | 'open'
   size?: number
 }) {
+  // ZERO yellow or green dots on normal states!
+  // ONLY show a visual indicator when actively loading/building or errored.
   if (status === 'pending') {
     return (
       <svg
@@ -657,52 +652,18 @@ export function PreviewStatusIcon({
         aria-hidden="true"
         style={{ flexShrink: 0 }}
       >
-        <circle cx={10} cy={10} r={8} stroke="rgba(217, 119, 6, 0.25)" strokeWidth={2} />
+        <circle cx={10} cy={10} r={7} stroke="var(--ds-border-strong)" strokeWidth={1.8} />
         <path
-          d="M10 2 A8 8 0 0 1 18 10"
-          stroke="var(--ds-amber)"
-          strokeWidth={2.1}
+          d="M10 3 A7 7 0 0 1 17 10"
+          stroke="var(--ds-ink-secondary)"
+          strokeWidth={2}
           strokeLinecap="round"
         />
       </svg>
     )
   }
-  const fill =
-    status === 'published'
-      ? 'var(--ds-emerald)'
-      : status === 'error'
-        ? 'var(--ds-error)'
-        : undefined
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 20 20"
-      fill="none"
-      aria-hidden="true"
-      style={{ flexShrink: 0 }}
-    >
-      <circle
-        cx={10}
-        cy={10}
-        r={fill ? 8.5 : 8}
-        fill={fill}
-        stroke={fill ? undefined : 'var(--ds-neutral)'}
-        strokeWidth={fill ? undefined : 1.7}
-      />
-      <path
-        d={
-          status === 'published'
-            ? 'm6.3 10.2 2.4 2.4 5-5.2'
-            : status === 'error'
-              ? 'M10 6v4.8M10 14h.01'
-              : 'M8.3 7v6M11.7 7v6'
-        }
-        stroke={fill ? '#ffffff' : 'var(--ds-neutral)'}
-        strokeWidth={fill ? 2 : 1.7}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  )
+  if (status === 'error') {
+    return <Glyph name="alert" size={size} color="var(--ds-error)" />
+  }
+  return null
 }

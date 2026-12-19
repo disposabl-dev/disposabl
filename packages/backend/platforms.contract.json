@@ -1207,6 +1207,122 @@
       }
     },
     {
+      "path": "payments/balance",
+      "name": "payments_balance",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "credits": {
+            "type": "number"
+          },
+          "plan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source": {
+            "anyOf": [
+              {
+                "enum": [
+                  "apple",
+                  "google"
+                ]
+              },
+              {
+                "const": "test"
+              },
+              {
+                "const": "web"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sandbox": {
+            "type": "boolean"
+          },
+          "apple": {
+            "type": "boolean"
+          },
+          "google": {
+            "type": "boolean"
+          },
+          "testStores": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "apple",
+                "google"
+              ]
+            }
+          }
+        },
+        "required": [
+          "credits",
+          "plan",
+          "source",
+          "sandbox",
+          "apple",
+          "google",
+          "testStores"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/checkout",
+      "name": "payments_checkout",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "productId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "previews/attachProof",
       "name": "previews_attachProof",
       "kind": "mutation",

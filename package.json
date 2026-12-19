@@ -4,7 +4,7 @@
   "packageManager": "bun@1.5.0",
   "workspaces": ["apps/*", "packages/*", "!packages/create-disposabl-app"],
   "scripts": {
-    "postinstall": "bun scripts/install-one.ts && bun packages/disposabl-kit/scripts/changelog.ts",
+    "postinstall": "bun scripts/install-one.ts",
     "check": "turbo run check",
     "lint": "turbo run lint",
     "format": "turbo run format",

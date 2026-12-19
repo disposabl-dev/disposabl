@@ -2,6 +2,7 @@
 
 import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev/agent";
 import { boatError } from "@boatdev/convex";
+import { creditsFromUsage } from "@disposabl/kit/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
@@ -15,7 +16,7 @@ import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, 
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
 import { createRevylMcpAdapter } from "./revylMcp";
-import { buildSandboxTools, detectImageMediaType, ensureSandbox, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef } from "./sandbox";
+import { buildSandboxTools, detectImageMediaType, ensureSandbox, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
 
 const { agent: agentComp, files } = components;
 const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
@@ -48,7 +49,7 @@ const makeEngine = (p: { gatewayBaseUrl: string; model: FxModelOptions; sessionI
 
 const ALL_ROLES = ["architect", "design", "frontend", "ios", "android", "qa", "cto", "reviewer"] as const;
 const REVYL_ROLES = new Set<SubagentRole>(["qa", "ios", "android", "cto", "reviewer"]);
-type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => Promise<unknown>; deadlineMs: number };
+type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => void; deadlineMs: number; peachReady?: Promise<void>; imageCache: ImageCache };
 
 async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentRole; task: string; model?: string; readOnly?: boolean; extraSystem?: string; executionId: string; signal: AbortSignal; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) {
   const t0 = Date.now(), base = MODELS.subagents[opts.role] ?? MODELS.subagents.frontend, chosen = opts.model?.trim() ? { id: opts.model.trim(), effort: base.effort } : base;
@@ -60,7 +61,7 @@ async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentR
     gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: opts.observe,
     sessionId: `${p.threadId}-${opts.label}-${opts.executionId}`.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255),
     instructions: [ROLE_PROMPTS[opts.role], opts.extraSystem, "SPEED DISCIPLINE: Batch parallel `read_file` / `write_file` calls and finish your assignment in <=12 tool calls (~60–110s). Return a crisp, verified engineering/design report with exact file paths.", p.skills.instructions, revylTools.length ? p.revyl.instructions : ""].filter(Boolean).join("\n\n"),
-    tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly }), ...revylTools, ...p.skills.tools],
+    tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly, peachReady: p.peachReady, imageCache: p.imageCache }), ...revylTools, ...p.skills.tools],
   });
   const toolCalls: Array<{ name: string; isError: boolean }> = [];
   let output = "";
@@ -135,30 +136,41 @@ const extractText = (msg?: { content?: unknown }) => !msg ? "" : typeof msg.cont
 async function buildPromptBlocks(ctx: ActionCtx, userId: string, msg?: { content?: unknown }): Promise<FxPromptBlock[]> {
   if (!msg || typeof msg.content === "string") return typeof msg?.content === "string" && msg.content ? [{ type: "text", text: msg.content }] : [];
   if (!Array.isArray(msg.content)) return [];
+  const parts = msg.content.filter((part): part is Record<string, unknown> => Boolean(part && typeof part === "object"));
+  const resolved = await Promise.all(
+    parts.map(async (rec) => {
+      if (rec.type === "text" && typeof rec.text === "string" && rec.text) return { kind: "text" as const, text: rec.text };
+      const fileId = rec.type === "file" ? (rec.data as { reference?: { disposabl?: string } } | undefined)?.reference?.disposabl : undefined;
+      if (!fileId) return null;
+      const { url, size, contentType } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId });
+      const mediaType = (typeof rec.mediaType === "string" ? rec.mediaType : contentType) || "application/octet-stream";
+      const filename = typeof rec.filename === "string" ? rec.filename : fileId;
+      let bytesLen = size;
+      if (bytesLen === undefined) {
+        const probe = await fetch(url, { headers: { Range: "bytes=0-0" }, redirect: "error" });
+        await probe.body?.cancel();
+        if (probe.status !== 416 && !probe.ok) throw probe.status >= 500 || probe.status === 429 ? new Error(`HTTP ${probe.status}`) : new ConvexError("Attachment download failed.");
+        bytesLen = Number(/\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1] ?? probe.headers.get("content-length") ?? NaN);
+        ensure(Number.isFinite(bytesLen), "Attachment size could not be determined.");
+      }
+      if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
+        const dl = await fetch(url, { redirect: "error" });
+        ensure(dl.ok, "Attachment download failed.");
+        const bytes = new Uint8Array(await dl.arrayBuffer()), detected = detectImageMediaType(bytes);
+        return { kind: "file" as const, bytesLen, block: detected ? ({ type: "image", data: bytes, mimeType: detected } satisfies FxPromptBlock) : ({ type: "text", text: `[Attached image (${mediaType}): ${filename} — ${url}]` } satisfies FxPromptBlock) };
+      }
+      return { kind: "file" as const, bytesLen, block: { type: "text", text: `[Attached file (${mediaType}): ${filename} — ${url}]` } satisfies FxPromptBlock };
+    }),
+  );
   const blocks: FxPromptBlock[] = [];
   let total = 0;
-  for (const part of msg.content) {
-    if (!part || typeof part !== "object") continue;
-    const rec = part as Record<string, unknown>;
-    if (rec.type === "text" && typeof rec.text === "string" && rec.text) { blocks.push({ type: "text", text: rec.text }); continue; }
-    const fileId = rec.type === "file" ? (rec.data as { reference?: { disposabl?: string } } | undefined)?.reference?.disposabl : undefined;
-    if (!fileId) continue;
-    const { url, size, contentType } = await ctx.runQuery(files.lib.fileInfo, { userId, fileId }), mediaType = (typeof rec.mediaType === "string" ? rec.mediaType : contentType) || "application/octet-stream", filename = typeof rec.filename === "string" ? rec.filename : fileId;
-    if (size !== undefined) total = checkBudget(size, total);
+  for (const item of resolved) {
+    if (!item) continue;
+    if (item.kind === "text") blocks.push({ type: "text", text: item.text });
     else {
-      const probe = await fetch(url, { headers: { Range: "bytes=0-0" }, redirect: "error" });
-      await probe.body?.cancel();
-      if (probe.status !== 416 && !probe.ok) throw probe.status >= 500 || probe.status === 429 ? new Error(`HTTP ${probe.status}`) : new ConvexError("Attachment download failed.");
-      const bytes = Number(/\/(\d+)$/.exec(probe.headers.get("content-range") ?? "")?.[1] ?? probe.headers.get("content-length") ?? NaN);
-      ensure(Number.isFinite(bytes), "Attachment size could not be determined.");
-      total = checkBudget(bytes, total);
+      total = checkBudget(item.bytesLen, total);
+      blocks.push(item.block);
     }
-    if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
-      const dl = await fetch(url, { redirect: "error" });
-      ensure(dl.ok, "Attachment download failed.");
-      const bytes = new Uint8Array(await dl.arrayBuffer()), detected = detectImageMediaType(bytes);
-      blocks.push(detected ? { type: "image", data: bytes, mimeType: detected } : { type: "text", text: `[Attached image (${mediaType}): ${filename} — ${url}]` });
-    } else blocks.push({ type: "text", text: `[Attached file (${mediaType}): ${filename} — ${url}]` });
   }
   return blocks;
 }
@@ -169,38 +181,78 @@ export const runTurn = internalAction({
   handler: async (ctx, { userId, promptMessageId, order, resume, stepIndex, nudge, yieldBudgetMs }): Promise<TurnOutcome> => {
     const tTurn = Date.now(), ref = userRef(userId), readState = () => ctx.runQuery(internal.agent.internal.getThreadState, { userId });
     let activeOrder = order, activePromptId = promptMessageId, threadId = "", halted = async () => false;
-    const log = (category: string, event: string, durationMs?: number, data?: Record<string, unknown>) => ctx.runMutation(internal.telemetry.logEvent, { ts: Date.now(), category, event, userId, threadId: threadId || undefined, durationMs, data }).catch(() => {});
+    const bufferedEvents: Array<{ ts: number; category: string; event: string; userId?: string; threadId?: string; durationMs?: number; data?: Record<string, unknown> }> = [];
+    const log = (category: string, event: string, durationMs?: number, data?: Record<string, unknown>) => {
+      bufferedEvents.push({ ts: Date.now(), category, event, userId, ...(threadId && { threadId }), ...(durationMs !== undefined && { durationMs }), ...(data !== undefined && { data }) });
+    };
+    const flushEvents = async () => {
+      if (!bufferedEvents.length) return;
+      const batch = bufferedEvents.splice(0, bufferedEvents.length);
+      await ctx.runMutation(internal.telemetry.logEventsBatch, { events: batch }).catch(() => {});
+    };
     const saveFailed = (text: string) => text ? saveMessage(ctx, agentComp, { threadId, userId, order: activeOrder, message: { role: "assistant", content: text }, metadata: { status: "failed", error: stopped } }) : Promise.resolve();
 
     try {
       const initial = await readState();
       if (!initial) return { kind: "done" };
       threadId = initial.threadId;
-      void log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
-      halted = async () => { const [st, latest] = await Promise.all([readState(), latestAt(ctx, threadId, activePromptId)]); return (st !== null && st.state.stoppedThroughOrder >= activeOrder) || (latest?.order === activeOrder && latest.status === "failed" && latest.error === stopped); };
+      log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
+      halted = async () => {
+        const st = await readState();
+        return st !== null && st.state.stoppedThroughOrder >= activeOrder;
+      };
       const promptDoc = await latestAt(ctx, threadId, activePromptId);
-      if (!promptDoc || (await halted())) return { kind: "done" };
+      if (!promptDoc || (promptDoc.order === activeOrder && promptDoc.status === "failed" && promptDoc.error === stopped) || (await halted())) return { kind: "done" };
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
 
-      const [sandboxOk, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([
+      const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
+      if (creditCheck?.enabled && !creditCheck.allowed) {
+        const outOfCreditsMsg =
+          "You're out of credits. Add a **$5 Credit Pack** (500 credits) or subscribe to **Starter** ($5/mo · 750 credits) or **Pro** ($49/mo · 10,000 credits) to keep building.";
+        await saveMessage(ctx, agentComp, {
+          threadId,
+          userId,
+          order: activeOrder,
+          message: { role: "assistant", content: outOfCreditsMsg },
+          metadata: { status: "success" },
+        });
+        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.balance });
+        return { kind: "done" };
+      }
+
+      const [sandboxRes, rawGatewayUrl, pendingDocs, revyl] = await Promise.all([
         ensureSandbox(ctx, userId, threadId, ref, stepIndex === 0, halted, (ev, ms, d) => log("sandbox", ev, ms, d)),
         getServiceUrl("ai-gateway").catch(() => ""),
         !resume && stepIndex === 0 ? pendingUserMessages(ctx, threadId, activeOrder, initial.state.stoppedThroughOrder) : Promise.resolve([promptDoc]),
         createRevylMcpAdapter(ctx, userId),
       ]);
-      if (revyl.tools.length) void log("agent", "revyl_mcp_ready", undefined, { toolCount: revyl.tools.length });
-      if (!sandboxOk || !pendingDocs.length || (await halted())) { await revyl.close().catch(() => {}); return { kind: "done" }; }
+      if (revyl.tools.length) log("agent", "revyl_mcp_ready", undefined, { toolCount: revyl.tools.length });
+      if (!sandboxRes.ready || !pendingDocs.length || (await halted())) { await revyl.close().catch(() => {}); return { kind: "done" }; }
       const latestPending = pendingDocs.at(-1)!;
       if (latestPending.order > activeOrder) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: latestPending.order }); activeOrder = latestPending.order; activePromptId = latestPending._id; }
 
       const gatewayBaseUrl = `${(rawGatewayUrl || GATEWAY_HOST).replace(/\/+$/, "")}/v1`, usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0, hasTokens: false, hasCost: false };
+      let observedUsage = false;
+      const observeUsage: NonNullable<Parameters<typeof createFxEngine>[0]["observe"]> = {
+        onEvent(ev) {
+          if (ev.type === "model.end" && ev.data.usage) {
+            observedUsage = true;
+            addUsage(usage, {
+              ...(typeof ev.data.usage.inputTokens === "number" && { inputTokens: ev.data.usage.inputTokens }),
+              ...(typeof ev.data.usage.outputTokens === "number" && { outputTokens: ev.data.usage.outputTokens }),
+              ...(typeof ev.data.usage.cacheReadTokens === "number" && { cacheReadTokens: ev.data.usage.cacheReadTokens }),
+            });
+          }
+        },
+      };
       let permanentErr: { status: number; message: string } | null = null, fallbackResume = false;
-      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS };
+      const imageCache: ImageCache = new Map();
+      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS, peachReady: sandboxRes.peachReady, imageCache };
       const engOpts = {
-        gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId,
+        gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId, observe: observeUsage,
         instructions: [BASE_INSTRUCTIONS, skills.instructions, revyl.instructions].filter(Boolean).join("\n\n"),
-        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u) }), ...revyl.tools, buildSubagentTool(childCtx), buildTeamRunTool(childCtx), buildCtoReviewTool(childCtx), ...skills.tools],
-        onErr: (status: number, message: string) => { void log("agent", "gateway_error", undefined, { stepIndex, status, message: message.slice(0, 300) }); if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
+        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u), peachReady: sandboxRes.peachReady, imageCache }), ...revyl.tools, buildSubagentTool(childCtx), buildTeamRunTool(childCtx), buildCtoReviewTool(childCtx), ...skills.tools],
+        onErr: (status: number, message: string) => { log("agent", "gateway_error", undefined, { stepIndex, status, message: message.slice(0, 300) }); if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
       };
       const engine = await Promise.race([
         makeEngine({ ...engOpts, persistence: createConvexPersistence(ctx, userId, threadId) }),
@@ -239,6 +291,7 @@ export const runTurn = internalAction({
         const checkControl = async () => {
           const st = await readState();
           if (ctrl.signal.aborted || (st !== null && st.state.stoppedThroughOrder >= activeOrder)) { fxTurn.cancel(); ctrl.abort(stopped); return true; }
+          if (st?.lastUserOrder !== undefined && st.lastUserOrder <= activeOrder) return false;
           for (const s of await pendingUserMessages(ctx, threadId, activeOrder + 1, st?.state.stoppedThroughOrder, 5)) {
             const txt = extractText(s.message);
             if (!txt) continue;
@@ -278,8 +331,7 @@ export const runTurn = internalAction({
 
         await closeText();
         const result = await fxTurn.result.catch((err) => { if (handedOff || ctrl.signal.aborted) return { stopReason: handedOff ? ("yielded" as const) : ("cancelled" as const), usage: {} }; throw err; });
-        addUsage(usage, result.usage);
-        if (usage.hasTokens || usage.hasCost) await ctx.runMutation(internal.agent.internal.recordUsage, { userId, ...(usage.hasTokens && { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }), ...(usage.hasCost && { costUsd: usage.costUsd }) });
+        if (!observedUsage) addUsage(usage, result.usage);
         void log("agent", "turn_result", Date.now() - tTurn, { stepIndex, stopReason: result.stopReason, handedOff, toolCalls: tools.size, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd });
 
         if (handedOff || result.stopReason === "yielded") { await streamer.finish().catch(() => {}); await persistStep(); return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: true, nextStepIndex: stepIndex + 1 }; }
@@ -304,13 +356,25 @@ export const runTurn = internalAction({
           return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: false, nextStepIndex: stepIndex + 1, nudge: true };
         }
         throw err;
-      } finally { await engine.close().catch(() => {}); await revyl.close().catch(() => {}); }
+      } finally {
+        if (usage.hasTokens || usage.hasCost) {
+          await ctx.runMutation(internal.agent.internal.recordUsage, { userId, ...(usage.hasTokens && { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }), ...(usage.hasCost && { costUsd: usage.costUsd }) }).catch(() => {});
+          const creditsUsed = creditsFromUsage(usage);
+          if (creditsUsed > 0) {
+            await ctx.runAction(internal.stores.deductCredits, { userId, credits: creditsUsed, idempotencyKey: `${threadId}:${activeOrder}:s${stepIndex}` }).catch(() => {});
+          }
+        }
+        await engine.close().catch(() => {});
+        await revyl.close().catch(() => {});
+      }
     } catch (error) {
       const msg = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
       void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "outer", permanent: isPermanent(error), message: msg.slice(0, 400) });
       if (await halted()) return { kind: "done" };
       if (isPermanent(error)) return { kind: "failed" };
       throw error;
+    } finally {
+      await flushEvents();
     }
   },
 });

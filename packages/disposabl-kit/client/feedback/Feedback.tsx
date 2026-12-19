@@ -43,16 +43,16 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
     setBusy(true)
     setError('')
     try {
-      const attachments = []
-      for (const file of files.slice(0, MAX_FILES)) {
-        const { uploadUrl, maxBytes } = await getUploadUrl({})
-        const bytes = await file.read()
-        if (!bytes.byteLength || bytes.byteLength > maxBytes) throw new Error(`${file.name} exceeds 10 MB.`)
-        const up = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type }, body: bytes })
-        const json = up.ok ? ((await up.json().catch(() => null)) as { storageId?: string } | null) : null
-        if (!json?.storageId) throw new Error(`Couldn’t upload ${file.name}.`)
-        attachments.push({ storageId: json.storageId, filename: file.name, contentType: file.type })
-      }
+      const attachments = await Promise.all(
+        files.slice(0, MAX_FILES).map(async (file) => {
+          const [{ uploadUrl, maxBytes }, bytes] = await Promise.all([getUploadUrl({}), file.read()])
+          if (!bytes.byteLength || bytes.byteLength > maxBytes) throw new Error(`${file.name} exceeds 10 MB.`)
+          const up = await fetch(uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type }, body: bytes })
+          const json = up.ok ? ((await up.json().catch(() => null)) as { storageId?: string } | null) : null
+          if (!json?.storageId) throw new Error(`Couldn’t upload ${file.name}.`)
+          return { storageId: json.storageId, filename: file.name, contentType: file.type }
+        }),
+      )
       const platform = One.platform ?? 'web'
       const res = await submitReport({
         kind,

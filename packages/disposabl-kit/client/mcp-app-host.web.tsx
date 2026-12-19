@@ -1,41 +1,16 @@
 import { useApp, useHostStyles } from "@modelcontextprotocol/ext-apps/react";
-import type { ComponentType } from "react";
-import { StrictMode, useCallback, useEffect, useMemo, useState } from "react";
+import { StrictMode, useCallback, useEffect, useMemo, useState, type ComponentType } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  McpAppContext,
-  parseToolResult,
-  type McpAppContextValue,
-  type McpInjectedProps,
-  type McpToolResultLike,
-} from "./mcp-context";
+import { McpAppContext, parseToolResult, type McpAppContextValue, type McpInjectedProps, type McpToolResultLike } from "./mcp-context";
 import { setMcpOpenLinkDelegate } from "./one-mcp-shim.web";
 
 export {
-  App,
-  applyDocumentTheme,
-  applyHostFonts,
-  applyHostStyleVariables,
-  PostMessageTransport,
-  useApp,
-  useAutoResize,
-  useDocumentTheme,
-  useHostFonts,
-  useHostStyles,
-  useHostStyleVariables,
-  useViewState,
+  App, applyDocumentTheme, applyHostFonts, applyHostStyleVariables, PostMessageTransport,
+  useApp, useAutoResize, useDocumentTheme, useHostFonts, useHostStyles, useHostStyleVariables, useViewState,
 } from "@modelcontextprotocol/ext-apps/react";
 export { parseToolResult, useMcpApp, type McpAppContextValue, type McpInjectedProps } from "./mcp-context";
 
-export function McpAppHost({
-  Component,
-  appName,
-  primaryTool,
-}: {
-  Component: ComponentType<any>;
-  appName: string;
-  primaryTool?: string;
-}) {
+export function McpAppHost({ Component, appName, primaryTool }: { Component: ComponentType<any>; appName: string; primaryTool?: string }) {
   const [rawResult, setRawResult] = useState<McpToolResultLike | null>(null);
   const [data, setData] = useState<unknown>(null);
   const [lastArgs, setLastArgs] = useState<Record<string, unknown>>({});
@@ -46,8 +21,7 @@ export function McpAppHost({
     setRawResult(result ?? null);
     if (!result) return;
     if (result.isError) {
-      const msg = result.content?.find((b) => b.type === "text")?.text;
-      setToolError(msg || "Tool call failed.");
+      setToolError(result.content?.find((b) => b.type === "text")?.text || "Tool call failed.");
       return;
     }
     setToolError(null);
@@ -59,13 +33,9 @@ export function McpAppHost({
     capabilities: {},
     onAppCreated: (instance) => {
       instance.ontoolinput = (input) => {
-        if (input && typeof input.arguments === "object" && input.arguments !== null) {
-          setLastArgs(input.arguments as Record<string, unknown>);
-        }
+        if (input && typeof input.arguments === "object" && input.arguments !== null) setLastArgs(input.arguments as Record<string, unknown>);
       };
-      instance.ontoolresult = (result) => {
-        applyResult(result as McpToolResultLike);
-      };
+      instance.ontoolresult = (result) => applyResult(result as McpToolResultLike);
     },
   });
 
@@ -73,13 +43,8 @@ export function McpAppHost({
 
   const openLink = useCallback(
     (url: string) => {
-      if (app) {
-        void app.openLink({ url }).catch(() => {
-          window.open(url, "_blank", "noopener,noreferrer");
-        });
-      } else {
-        window.open(url, "_blank", "noopener,noreferrer");
-      }
+      if (app) void app.openLink({ url }).catch(() => window.open(url, "_blank", "noopener,noreferrer"));
+      else window.open(url, "_blank", "noopener,noreferrer");
     },
     [app],
   );
@@ -109,33 +74,13 @@ export function McpAppHost({
   );
 
   const refresh = useCallback(async () => {
-    if (!primaryTool) return;
-    await callTool(primaryTool, lastArgs);
+    if (primaryTool) await callTool(primaryTool, lastArgs);
   }, [callTool, lastArgs, primaryTool]);
 
   const contextValue = useMemo<McpAppContextValue>(
-    () => ({
-      isMcp: true,
-      isConnected,
-      data,
-      rawResult,
-      busy,
-      error: error?.message ?? toolError,
-      callTool,
-      openLink,
-      refresh,
-    }),
+    () => ({ isMcp: true, isConnected, data, rawResult, busy, error: error?.message ?? toolError, callTool, openLink, refresh }),
     [busy, callTool, data, error, isConnected, openLink, rawResult, refresh, toolError],
   );
-
-  const injectedProps: McpInjectedProps = {
-    data,
-    loading: !isConnected || (rawResult === null && busy),
-    error: contextValue.error,
-    callTool,
-    openLink,
-    refresh,
-  };
 
   if (error) {
     return (
@@ -145,6 +90,7 @@ export function McpAppHost({
     );
   }
 
+  const injectedProps: McpInjectedProps = { data, loading: !isConnected || (rawResult === null && busy), error: contextValue.error, callTool, openLink, refresh };
   return (
     <McpAppContext.Provider value={contextValue}>
       <Component {...injectedProps} />
@@ -152,24 +98,12 @@ export function McpAppHost({
   );
 }
 
-export function mountAutoMcpApp(options: {
-  Component: ComponentType<any>;
-  appName: string;
-  primaryTool?: string;
-}) {
+export function mountAutoMcpApp(options: { Component: ComponentType<any>; appName: string; primaryTool?: string }) {
   let rootEl = document.getElementById("root");
   if (!rootEl) {
     rootEl = document.createElement("div");
     rootEl.id = "root";
     document.body.appendChild(rootEl);
   }
-  createRoot(rootEl).render(
-    <StrictMode>
-      <McpAppHost
-        Component={options.Component}
-        appName={options.appName}
-        primaryTool={options.primaryTool}
-      />
-    </StrictMode>,
-  );
+  createRoot(rootEl).render(<StrictMode><McpAppHost {...options} /></StrictMode>);
 }

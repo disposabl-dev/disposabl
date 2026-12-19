@@ -50,7 +50,7 @@ Default `/changelog` is for **everyday people**, not engineers:
 
 ## 4. Sync Locally
 
-`packages/disposabl-kit/changelog.generated.ts` updates automatically on `bun install`, `bun run dev`, `bun run lint`, `bun run build`, and `bun run deploy`. To refresh it immediately:
+In development (`one dev`), `/changelog` and `/changelog-full` automatically watch `CHANGELOG.md` and `.changelog` via One's `watchFile()` loader and render Markdown on the server with `one/markdown`. On `bun run build`, `packages/disposabl-kit/scripts/changelog.ts` writes static `.md` and `.json` feeds directly into `apps/app/dist/static/`:
 
 ```bash
 bun packages/disposabl-kit/scripts/changelog.ts

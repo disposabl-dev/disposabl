@@ -7,7 +7,12 @@ import { findPreview } from "../previews/internal";
 
 const bySlug = (ctx: QueryCtx, slug: string) => ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).unique();
 async function previewOrigin(ctx: QueryCtx, preview: Doc<"previews">, verified = false) {
-  const [app, url] = await Promise.all([verified ? true : ctx.db.get("apps", preview.appId), latestSuccessfulWebUrl(ctx, preview.appId, preview._id)]);
+  const cached = convexSiteOrigin(preview.convexSiteUrl);
+  if (cached && verified) return { origin: cached };
+  const [app, url] = await Promise.all([
+    verified ? true : ctx.db.get("apps", preview.appId),
+    cached ? Promise.resolve(cached) : latestSuccessfulWebUrl(ctx, preview.appId, preview._id),
+  ]);
   const origin = app ? convexSiteOrigin(url) : undefined;
   return origin ? { origin } : null;
 }

@@ -65,6 +65,7 @@ jobs:
           node-version: 24
       - run: bun run check
       - run: bun run lint
+      - run: bun test packages/disposabl-kit/tests
       - name: Check formatting
         run: bun run --cwd apps/app format --check
       - name: Check customer changelog
@@ -384,14 +385,15 @@ jobs:
               echo "sparkle=true" >> "$GITHUB_OUTPUT"
             fi
           elif [[ "$PLATFORM" == android ]]; then
-            # Build APK without --signing-key so One skips bundletool + jarsigner (.aab),
-            # then re-sign the aligned APK directly with apksigner when a release keystore is configured.
+            app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            build_number=$((1000 + GITHUB_RUN_NUMBER))
+            echo "version=$app_version" >> "$GITHUB_OUTPUT"
+            echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
               if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
                 echo "::error::Set both ANDROID_KEYSTORE_BASE64 and ANDROID_KEYSTORE_PASSWORD."
                 exit 1
               fi
-              one build --target android --build-number "$GITHUB_RUN_NUMBER"
               store=$(mktemp "$RUNNER_TEMP/release.keystore.XXXXXX")
               trap 'rm -f "$store"' EXIT
               printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$store"
@@ -405,42 +407,72 @@ jobs:
                   exit 1
                 }
               fi
-              zip -q -d .one/native/android/app.apk 'META-INF/*.SF' 'META-INF/*.RSA' 'META-INF/*.DSA' 'META-INF/*.EC' 'META-INF/MANIFEST.MF' 2>/dev/null || true
-              "$ANDROID_HOME/build-tools/37.0.0/zipalign" -f -P 16 4 \
-                .one/native/android/app.apk .one/native/android/app-aligned.apk
-              "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
-                --v4-signing-enabled false \
-                --ks "$store" \
-                --ks-key-alias "$alias" \
-                --ks-pass env:ONE_ANDROID_KEYSTORE_PASSWORD \
-                --key-pass env:ONE_ANDROID_KEYSTORE_PASSWORD \
-                --out .one/native/android/app-release.apk \
-                .one/native/android/app-aligned.apk
+              export ONE_ANDROID_KEY_ALIAS="$alias"
+              # Build release-signed APK + Google Play App Bundle (.aab) natively with One.
+              one build --target android --signing-key "$store" --version "$app_version" --build-number "$build_number"
               unset ONE_ANDROID_KEYSTORE_PASSWORD
-              "$ANDROID_HOME/build-tools/37.0.0/zipalign" -c -P 16 4 .one/native/android/app-release.apk
-              "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify .one/native/android/app-release.apk
-              rm -f .one/native/android/app-aligned.apk
-              mv .one/native/android/app-release.apk .one/native/android/app.apk
             else
-              echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA."
-              one build --target android --build-number "$GITHUB_RUN_NUMBER"
+              echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA and Google Play Testing."
+              one build --target android --version "$app_version" --build-number "$build_number"
             fi
           else
+            app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            build_number=$((1000 + GITHUB_RUN_NUMBER))
+            echo "version=$app_version" >> "$GITHUB_OUTPUT"
+            echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             one build --target "$PLATFORM"
+            for app_bundle in .one/native/ios/*.app; do
+              if [[ -f "$app_bundle/Info.plist" ]]; then
+                plutil -replace CFBundleShortVersionString -string "$app_version" "$app_bundle/Info.plist"
+                plutil -replace CFBundleVersion -string "$build_number" "$app_bundle/Info.plist"
+                plutil -replace ITSAppUsesNonExemptEncryption -bool false "$app_bundle/Info.plist"
+              fi
+            done
           fi
-          mkdir artifacts
+          mkdir -p artifacts
           artifact="artifacts/app"
           case "$PLATFORM" in
             ios)
-              mkdir Payload
+              mkdir -p Payload
               mv .one/native/ios/*.app Payload/
               zip -qry "$artifact.ipa" Payload
               ;;
             macos) mv .one/native/macos/release.dmg "$artifact.dmg" ;;
-            android) mv .one/native/android/app.apk "$artifact.apk" ;;
+            android)
+              mv .one/native/android/app.apk "$artifact.apk"
+              if [[ -f .one/native/android/app.aab ]]; then
+                mv .one/native/android/app.aab "$artifact.aab"
+              fi
+              ;;
           esac
       - name: Upload native builds to Backblaze
         run: bun .github/scripts/upload-native.mjs "${{ matrix.platform }}"
+
+      - name: Deliver iOS build to TestFlight
+        if: matrix.platform == 'ios' && github.ref == 'refs/heads/main'
+        env:
+          APP_VERSION: ${{ steps.build.outputs.version }}
+          APP_BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          IOS_DISTRIBUTION_P12_BASE64: ${{ secrets.IOS_DISTRIBUTION_P12_BASE64 }}
+          IOS_DISTRIBUTION_P12_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_P12_PASSWORD }}
+          IOS_APP_STORE_PROFILE_BASE64: ${{ secrets.IOS_APP_STORE_PROFILE_BASE64 }}
+        run: bun .github/scripts/deliver-testflight.mjs apps/app/artifacts/app.ipa
+
+      - name: Deliver Android bundle to Google Play Internal Testing
+        if: matrix.platform == 'android' && github.ref == 'refs/heads/main'
+        env:
+          APP_VERSION: ${{ steps.build.outputs.version }}
+          APP_BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT }}
+        run: |
+          if [[ -f apps/app/artifacts/app.aab ]]; then
+            bun .github/scripts/deliver-play-testing.mjs apps/app/artifacts/app.aab
+          else
+            echo "::notice::No signed .aab produced; skipping Google Play Internal Testing delivery."
+          fi
 
       - name: Publish signed macOS updates
         if: matrix.platform == 'macos' && steps.build.outputs.sparkle == 'true'

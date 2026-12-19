@@ -143,12 +143,33 @@ export function appHealth(deployments: AppDeployment[]): 'live' | 'building' | '
   return 'pending'
 }
 
+const ACRONYMS: Record<string, string> = {
+  oled: 'OLED',
+  ios: 'iOS',
+  macos: 'macOS',
+  api: 'API',
+  mcp: 'MCP',
+  qr: 'QR',
+  ui: 'UI',
+  ux: 'UX',
+  ai: 'AI',
+  ota: 'OTA',
+  usb: 'USB',
+  wifi: 'WiFi',
+}
+
 export function humanizePreviewSlug(slug: string): string {
-  return (
-    slug
-      .replace(/^pr-?\d+-?/i, '')
-      .replace(/[-_]+/g, ' ')
-      .replace(/\b\w/g, (ch) => ch.toUpperCase())
-      .trim() || slug
-  )
+  const cleaned = slug
+    .replace(/^pr-?\d+-?/i, '')
+    .replace(/[-_]+/g, ' ')
+    .trim()
+  if (!cleaned) return slug
+  return cleaned
+    .split(/\s+/)
+    .map((word) => {
+      const special = ACRONYMS[word.toLowerCase()]
+      if (special) return special
+      return word.charAt(0).toUpperCase() + word.slice(1)
+    })
+    .join(' ')
 }

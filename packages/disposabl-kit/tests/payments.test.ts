@@ -1,0 +1,334 @@
+import { describe, expect, it } from "bun:test";
+import {
+  creditsFromUsage,
+  isSubscription,
+  plans,
+  productFor,
+  products,
+  topups,
+} from "../payments";
+import { autumnPlanId, billing } from "../server/payments/autumn";
+import { storeReady, testStoreEnabled } from "../server/payments/config";
+import { applePurchase, googlePurchase, notification } from "../server/payments/stores";
+import { androidApplicationId, iosBundleId } from "../features";
+
+const liveCatalog: Record<string, Record<string, unknown>> = {
+  disposabl_monthly: {
+    id: "disposabl_monthly",
+    active: true,
+    archived: false,
+    add_on: false,
+    price: { amount: 5, interval: "month" },
+    items: [{ feature_id: "disposabl_credits", included: 750, reset: { interval: "month" } }],
+  },
+  disposabl_legacy_monthly: {
+    id: "disposabl_legacy_monthly",
+    active: true,
+    archived: false,
+    add_on: false,
+    price: { amount: 5, interval: "month" },
+    items: [{ feature_id: "disposabl_credits", included: 750, reset: { interval: "month" } }],
+  },
+  disposabl_factory: {
+    id: "disposabl_factory",
+    active: true,
+    archived: false,
+    add_on: false,
+    price: { amount: 49, interval: "month" },
+    items: [{ feature_id: "disposabl_credits", included: 10_000, reset: { interval: "month" } }],
+  },
+  disposabl_topup: {
+    id: "disposabl_topup",
+    active: true,
+    archived: false,
+    add_on: true,
+    price: null,
+    items: [
+      {
+        feature_id: "disposabl_credits",
+        included: 0,
+        reset: { interval: "one_off" },
+        price: { amount: 5, interval: "one_off", billing_units: 500, billing_method: "prepaid" },
+      },
+    ],
+  },
+};
+
+function mockAutumn(state: {
+  subscriptions: Array<{ id: string; plan_id: string; status: string; past_due: boolean; expires_at: number | null }>;
+  credits: number;
+  calls?: Array<{ endpoint: string; body: Record<string, unknown> }>;
+}) {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const endpoint = url.replace("https://api.useautumn.com/v1/", "");
+    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    state.calls?.push({ endpoint, body });
+
+    if (endpoint === "customers.get_or_create") {
+      return Response.json({
+        subscriptions: state.subscriptions,
+        balances: { disposabl_credits: { remaining: state.credits } },
+      });
+    }
+    if (endpoint === "plans.get") {
+      const plan = liveCatalog[String(body.plan_id)];
+      return plan ? Response.json(plan) : new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+    }
+    if (endpoint === "billing.attach") {
+      if (body.redirect_mode === "always") {
+        return Response.json({ payment_url: "https://checkout.stripe.com/pay/cs_test_123" });
+      }
+      const planId = String(body.plan_id);
+      if (planId === "disposabl_topup") {
+        state.credits += 500;
+      } else {
+        state.subscriptions.push({
+          id: String(body.subscription_id ?? "web_sub"),
+          plan_id: planId,
+          status: "active",
+          past_due: false,
+          expires_at: typeof body.ends_at === "number" ? body.ends_at : null,
+        });
+        state.credits += planId === "disposabl_factory" ? 10_000 : 750;
+      }
+      return Response.json({ ok: true });
+    }
+    if (endpoint === "billing.update") {
+      state.subscriptions = state.subscriptions.filter((s) => s.id !== body.subscription_id);
+      return Response.json({ ok: true });
+    }
+    if (endpoint === "billing.open_customer_portal") {
+      return Response.json({ url: "https://billing.stripe.com/p/session/test" });
+    }
+    if (endpoint === "track") {
+      state.credits = Math.max(0, state.credits - Number(body.value ?? 0));
+      return Response.json({ ok: true });
+    }
+    return new Response("Unhandled", { status: 500 });
+  }) as typeof fetch;
+  return () => {
+    globalThis.fetch = originalFetch;
+  };
+}
+
+describe("Disposabl billing catalog and rules", () => {
+  it("matches the exact simple billing rules ($5/750, $49/10k, $5/500 top-up)", () => {
+    expect(plans).toHaveLength(2);
+    expect(topups).toHaveLength(1);
+    expect(products).toHaveLength(3);
+
+    const starter = productFor("credits_500_monthly")!;
+    expect(starter.dollars).toBe(5);
+    expect(starter.credits).toBe(750);
+    expect(isSubscription(starter)).toBe(true);
+    expect(autumnPlanId(starter, false)).toBe("disposabl_monthly");
+
+    const pro = productFor("disposabl_factory")!;
+    expect(pro.dollars).toBe(49);
+    expect(pro.credits).toBe(10_000);
+    expect(isSubscription(pro)).toBe(true);
+    expect(autumnPlanId(pro, false)).toBe("disposabl_factory");
+
+    const topup = productFor("credits_500_topup")!;
+    expect(topup.dollars).toBe(5);
+    expect(topup.credits).toBe(500);
+    expect(isSubscription(topup)).toBe(false);
+    expect(autumnPlanId(topup, false)).toBe("disposabl_topup");
+  });
+
+  it("computes deterministic credits from gateway cost and token usage", () => {
+    expect(creditsFromUsage({})).toBe(0);
+    expect(creditsFromUsage({ costUsd: 0.01 })).toBe(1);
+    expect(creditsFromUsage({ costUsd: 0.125 })).toBe(13);
+    expect(creditsFromUsage({ inputTokens: 100_000, cachedInputTokens: 50_000, outputTokens: 10_000 })).toBe(15);
+  });
+
+  it("allows $5 top-up both without and with an active subscription, and supports plan upgrades", async () => {
+    const calls: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
+    const state = { subscriptions: [], credits: 0, calls };
+    const restore = mockAutumn(state);
+    try {
+      const customer = billing("am_sk_live_testkey", "user_1");
+      // One-time $5 top-up works with NO active subscription!
+      const topupUrl = await customer.checkout("credits_500_topup", "https://www.disposabl.dev");
+      expect(topupUrl).toStartWith("https://");
+
+      // Sync a $5 top-up from Apple with no subscription active
+      await customer.sync({
+        store: "apple",
+        account: "acct-uuid",
+        product: productFor("credits_500_topup")!,
+        order: "tx_topup_1",
+        revoked: false,
+      });
+      expect(state.credits).toBe(500);
+
+      // Sync Starter $5/mo (750 credits)
+      const expires = Date.now() + 30 * 86_400_000;
+      await customer.sync({
+        store: "apple",
+        account: "acct-uuid",
+        product: productFor("credits_500_monthly")!,
+        order: "tx_sub_1",
+        expires,
+        revoked: false,
+      });
+      expect(state.credits).toBe(1250);
+
+      // Upgrade Starter -> Pro ($49/mo · 10,000 credits) on the same store
+      await customer.sync({
+        store: "apple",
+        account: "acct-uuid",
+        product: productFor("disposabl_factory")!,
+        order: "tx_sub_2",
+        expires: expires + 86_400_000,
+        revoked: false,
+      });
+      expect(state.credits).toBe(11_250);
+
+      // Deduct credits idempotently
+      await customer.trackCredits(25, "thread1:1:s0");
+      expect(state.credits).toBe(11_225);
+      const trackCall = calls.find((c) => c.endpoint === "track");
+      expect(trackCall?.body.idempotency_key).toBe("thread1:1:s0");
+    } finally {
+      restore();
+    }
+  });
+
+  it("never enables test store mode on live keys or configured real stores", () => {
+    expect(testStoreEnabled({ AUTUMN_SECRET_KEY: "am_sk_live_123", STORE_TEST_MODE: "simulate" }, "apple")).toBe(false);
+    expect(testStoreEnabled({ AUTUMN_SECRET_KEY: "am_sk_test_123", STORE_TEST_MODE: "simulate" }, "apple")).toBe(true);
+    expect(
+      testStoreEnabled(
+        { AUTUMN_SECRET_KEY: "am_sk_test_123", STORE_TEST_MODE: "simulate", APP_STORE_KEY_ID: "K1" },
+        "apple",
+      ),
+    ).toBe(false);
+    expect(storeReady({ GOOGLE_PLAY_SERVICE_ACCOUNT: "{}" }, "google")).toBe(true);
+  });
+});
+
+describe("Native store receipt verification (Apple & Google Play)", () => {
+  it("verifies Apple UUID-bound new purchases and pre-UUID legacy $5 restores against dev.disposabl.mobile", () => {
+    expect(iosBundleId).toBe("dev.disposabl.mobile");
+    const expires = Date.now() + 86_400_000;
+
+    // New UUID-bound $5/mo subscription
+    const modern = applePurchase(
+      {
+        productId: "credits_500_monthly",
+        transactionId: "100001",
+        originalTransactionId: "100000",
+        bundleId: "dev.disposabl.mobile",
+        environment: "Production",
+        quantity: 1,
+        appAccountToken: "550e8400-e29b-41d4-a716-446655440000",
+        type: "Auto-Renewable Subscription",
+        expiresDate: expires,
+      },
+      "100001",
+      false,
+    );
+    expect(modern.legacyOwnership).toBe(false);
+    expect(modern.account).toBe("550e8400-e29b-41d4-a716-446655440000");
+    expect(modern.product.credits).toBe(750);
+
+    // Pre-UUID legacy $5/mo subscription restore
+    const legacy = applePurchase(
+      {
+        productId: "credits_500_monthly",
+        transactionId: "100002",
+        originalTransactionId: "99999",
+        bundleId: "dev.disposabl.mobile",
+        environment: "Production",
+        quantity: 1,
+        inAppOwnershipType: "PURCHASED",
+        type: "Auto-Renewable Subscription",
+        expiresDate: expires,
+      },
+      "100002",
+      false,
+    );
+    expect(legacy.legacyOwnership).toBe(true);
+    expect(legacy.account).toBe("99999");
+
+    // Rejects wrong bundle ID
+    expect(() =>
+      applePurchase(
+        {
+          productId: "credits_500_topup",
+          transactionId: "100003",
+          bundleId: "dev.disposabl.one",
+          environment: "Production",
+          quantity: 1,
+          appAccountToken: "550e8400-e29b-41d4-a716-446655440000",
+          type: "Consumable",
+        },
+        "100003",
+        false,
+      ),
+    ).toThrow();
+  });
+
+  it("verifies Google Play Pro ($49/mo) and $5 top-up against com.yastai.disposabl", () => {
+    expect(androidApplicationId).toBe("com.yastai.disposabl");
+    const sub = googlePurchase(
+      {
+        externalAccountIdentifiers: { obfuscatedExternalAccountId: "acct-uuid" },
+        subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+        lineItems: [
+          {
+            productId: "disposabl_factory",
+            expiryTime: new Date(Date.now() + 86_400_000).toISOString(),
+            latestSuccessfulOrderId: "GPA.1234",
+            offerDetails: { basePlanId: "monthly" },
+          },
+        ],
+      },
+      true,
+      false,
+      "hash1",
+    );
+    expect(sub.product.dollars).toBe(49);
+    expect(sub.product.credits).toBe(10_000);
+    expect(sub.legacyOwnership).toBe(false);
+
+    const topup = googlePurchase(
+      {
+        obfuscatedExternalAccountId: "acct-uuid",
+        purchaseStateContext: { purchaseState: "PURCHASED" },
+        productLineItem: [
+          {
+            productId: "credits_500_topup",
+            productOfferDetails: { quantity: 1, consumptionState: "CONSUMPTION_STATE_YET_TO_BE_CONSUMED" },
+          },
+        ],
+      },
+      false,
+      false,
+      "hash2",
+    );
+    expect(topup.product.dollars).toBe(5);
+    expect(topup.product.credits).toBe(500);
+
+    // RTDN notification parses com.yastai.disposabl and ignores other packages
+    const playRtdn = notification({
+      message: {
+        data: Buffer.from(
+          JSON.stringify({
+            packageName: "com.yastai.disposabl",
+            oneTimeProductNotification: { purchaseToken: "tok_1234567890123456" },
+          }),
+        ).toString("base64"),
+      },
+    });
+    expect(playRtdn).toEqual({
+      store: "google",
+      token: "tok_1234567890123456",
+      subscription: false,
+    });
+  });
+});

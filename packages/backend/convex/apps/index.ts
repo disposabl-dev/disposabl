@@ -15,11 +15,11 @@ async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
     ctx.db
       .query("previews")
       .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
-      .collect(),
+      .take(100),
     ctx.db
       .query("previews")
       .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
-      .collect(),
+      .take(100),
   ]);
   return {
     ...presentAppDeployments(app, deployments),

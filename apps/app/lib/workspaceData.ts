@@ -341,6 +341,15 @@ export type SendAttachmentInput = {
   kind?: 'image' | 'video' | 'file'
 }
 
+export type WorkspaceChatData = {
+  messages: ChatMessageItem[]
+  hasMoreMessages: boolean
+  remainingEarlierCount: number
+  loadingEarlier: boolean
+  loadEarlierMessages: () => void
+  chatLoading: boolean
+}
+
 export type WorkspaceBackendData = {
   isAuthenticated: boolean
   isDemo: boolean
@@ -357,24 +366,85 @@ export type WorkspaceBackendData = {
   connectProvider: (
     provider: 'github' | 'convex',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
-  messages: ChatMessageItem[]
-  hasMoreMessages: boolean
-  remainingEarlierCount: number
-  loadingEarlier: boolean
-  loadEarlierMessages: () => void
   chatActive: boolean
-  chatLoading: boolean
+  credits: number | null
+  activePlan: string | null
   sendChatMessage: (
     text: string,
     attachments?: SendAttachmentInput[],
   ) => Promise<{ steered: boolean }>
   stopChatMessage: () => Promise<void>
+  reportContent: (messageId: string, excerpt: string) => Promise<void>
   generateUploadUrl: (contentType?: string) => Promise<{
     fileId: string
     url: string
     method: 'PUT' | 'POST'
     contentType: string
   } | null>
+  chat: WorkspaceChatData
+}
+
+const summarizeToolInput = (input: unknown): string => {
+  const r = input && typeof input === 'object' ? (input as Record<string, unknown>) : null
+  const c = r
+    ? (r.command ??
+      r.cmd ??
+      r.script ??
+      r.path ??
+      r.query ??
+      r.task ??
+      r.brief ??
+      r.summary ??
+      r.name ??
+      '')
+    : ''
+  return typeof c === 'string' ? c.trim().slice(0, 120) : ''
+}
+
+type StreamAccum = {
+  streamId: string
+  order: number
+  stepOrder: number
+  cursor: number
+  createdAt: number
+  text: string
+  tools: Map<string, { name: string; command: string; state: string; exitCode?: number }>
+}
+
+function applyStreamParts(acc: StreamAccum, parts: unknown[]) {
+  for (const raw of parts) {
+    if (!raw || typeof raw !== 'object') continue
+    const p = raw as Record<string, unknown>
+    if (p.type === 'text-delta' && typeof p.delta === 'string') {
+      acc.text += p.delta
+    } else if (p.type === 'tool-input-available' && typeof p.toolCallId === 'string') {
+      acc.tools.set(p.toolCallId, {
+        name: typeof p.toolName === 'string' ? p.toolName : 'tool',
+        command: summarizeToolInput(p.input),
+        state: 'input-available',
+      })
+    } else if (p.type === 'tool-output-available' && typeof p.toolCallId === 'string') {
+      const existing = acc.tools.get(p.toolCallId)
+      const out = p.output
+      const exitCode =
+        out &&
+        typeof out === 'object' &&
+        typeof (out as { exitCode?: unknown }).exitCode === 'number'
+          ? (out as { exitCode: number }).exitCode
+          : undefined
+      if (existing) {
+        existing.state = 'output-available'
+        if (exitCode !== undefined) existing.exitCode = exitCode
+      } else {
+        acc.tools.set(p.toolCallId, {
+          name: 'tool',
+          command: '',
+          state: 'output-available',
+          ...(exitCode !== undefined && { exitCode }),
+        })
+      }
+    }
+  }
 }
 
 export function canUseLiveConvex(): boolean {
@@ -532,43 +602,67 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
     setLocalActive(false)
   }, [])
 
+  const reportContent = useCallback(async () => {}, [])
+
   const generateUploadUrl = useCallback(async () => null, [])
 
-  return {
-    isAuthenticated: false,
-    isDemo: true,
-    apps: localApps,
-    appsLoading: false,
-    createApp,
-    deleteApp,
-    activeAppPreviews,
-    connections,
-    connectProvider,
-    messages,
-    hasMoreMessages,
-    remainingEarlierCount,
-    loadingEarlier,
-    loadEarlierMessages,
-    chatActive: localActive,
-    chatLoading: false,
-    sendChatMessage,
-    stopChatMessage,
-    generateUploadUrl,
-  }
+  const chat = useMemo<WorkspaceChatData>(
+    () => ({
+      messages,
+      hasMoreMessages,
+      remainingEarlierCount,
+      loadingEarlier,
+      loadEarlierMessages,
+      chatLoading: false,
+    }),
+    [hasMoreMessages, loadEarlierMessages, loadingEarlier, messages, remainingEarlierCount],
+  )
+
+  return useMemo(
+    () => ({
+      isAuthenticated: false,
+      isDemo: true,
+      apps: localApps,
+      appsLoading: false,
+      createApp,
+      deleteApp,
+      activeAppPreviews,
+      connections,
+      connectProvider,
+      chatActive: localActive,
+      credits: 750,
+      activePlan: 'credits_500_monthly',
+      sendChatMessage,
+      stopChatMessage,
+      reportContent,
+      generateUploadUrl,
+      chat,
+    }),
+    [
+      activeAppPreviews,
+      chat,
+      connectProvider,
+      connections,
+      createApp,
+      deleteApp,
+      generateUploadUrl,
+      localActive,
+      localApps,
+      reportContent,
+      sendChatMessage,
+      stopChatMessage,
+    ],
+  )
 }
 
 /**
- * Live Convex backend hook (ONLY mount inside a confirmed ConvexProvider!).
- * Seamlessly falls back to demo state when the user is signed out.
+ * Live Convex backend hook (ONLY mount when authenticated inside a confirmed ConvexProvider!).
  */
 export function useLiveWorkspaceData(
   selectedAppSlug: string | null,
   options: { chatVisible?: boolean; previewsVisible?: boolean } = {},
 ): WorkspaceBackendData {
   const { chatVisible = true, previewsVisible = true } = options
-  const { isAuthenticated } = useConvexAuth()
-  const offline = useOfflineWorkspaceData(selectedAppSlug)
-
   const [visibleLimit, setVisibleLimit] = useState(5)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const lastHistoryRef = useRef<{
@@ -579,14 +673,16 @@ export function useLiveWorkspaceData(
     threadId: string | null
   } | null>(null)
 
-  const liveApps = useQuery(api.apps.index.list, isAuthenticated ? {} : 'skip')
+  const liveApps = useQuery(api.apps.index.list, {})
+  const liveBalance = useQuery(api.payments.cachedBalance, {})
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
-  const liveConnections = useQuery(api.connections.index.status, isAuthenticated ? {} : 'skip')
+  const liveConnections = useQuery(api.connections.index.status, {})
   const startFlow = useAction(api.connections.index.startFlow)
+  const submitFeedback = useMutation(api.feedback.submit)
   const liveHistory = useQuery(
     api.agent.index.listHistory,
-    isAuthenticated && chatVisible ? { limit: visibleLimit } : 'skip',
+    chatVisible ? { limit: visibleLimit } : 'skip',
   )
   useEffect(() => {
     if (liveHistory) {
@@ -595,18 +691,116 @@ export function useLiveWorkspaceData(
     }
   }, [liveHistory])
   const effectiveHistory = liveHistory ?? lastHistoryRef.current
-  const liveStream = useQuery(
-    api.agent.index.getActiveStream,
-    isAuthenticated && chatVisible && effectiveHistory?.isActive && effectiveHistory.threadId
-      ? { threadId: effectiveHistory.threadId, activeOrder: effectiveHistory.activeOrder }
+  const activeThreadId =
+    chatVisible && effectiveHistory?.isActive && effectiveHistory.threadId
+      ? effectiveHistory.threadId
+      : null
+
+  // O(1) incremental stream sync: metadata query only re-runs on stream start/finish,
+  // and delta query only reads new chunks after each stream's local cursor.
+  const streamMeta = useQuery(
+    api.agent.index.getActiveStreamMeta,
+    activeThreadId ? { threadId: activeThreadId } : 'skip',
+  )
+  const streamAccRef = useRef<Map<string, StreamAccum>>(new Map())
+  const [streamCursors, setStreamCursors] = useState<Array<{ streamId: string; cursor: number }>>(
+    [],
+  )
+  const [streamMessages, setStreamMessages] = useState<ChatMessageItem[]>([])
+
+  useEffect(() => {
+    if (!activeThreadId || !streamMeta?.length) {
+      if (streamAccRef.current.size > 0) {
+        streamAccRef.current.clear()
+        setStreamCursors([])
+        setStreamMessages([])
+      }
+      return
+    }
+    const activeIds = new Set(streamMeta.map((s) => s.streamId))
+    for (const id of streamAccRef.current.keys()) {
+      if (!activeIds.has(id)) streamAccRef.current.delete(id)
+    }
+    const nextCursors: Array<{ streamId: string; cursor: number }> = []
+    for (const s of streamMeta) {
+      let acc = streamAccRef.current.get(s.streamId)
+      if (!acc) {
+        acc = {
+          streamId: s.streamId,
+          order: s.order,
+          stepOrder: s.stepOrder,
+          cursor: 0,
+          createdAt: Date.now(),
+          text: '',
+          tools: new Map(),
+        }
+        streamAccRef.current.set(s.streamId, acc)
+      }
+      nextCursors.push({ streamId: s.streamId, cursor: acc.cursor })
+    }
+    setStreamCursors((prev) =>
+      prev.length === nextCursors.length &&
+      prev.every(
+        (p, i) => p.streamId === nextCursors[i]!.streamId && p.cursor === nextCursors[i]!.cursor,
+      )
+        ? prev
+        : nextCursors,
+    )
+  }, [activeThreadId, streamMeta])
+
+  const deltaBatch = useQuery(
+    api.agent.index.getStreamDeltas,
+    activeThreadId && streamCursors.length > 0
+      ? { threadId: activeThreadId, cursors: streamCursors }
       : 'skip',
   )
+
+  useEffect(() => {
+    if (!deltaBatch?.length) return
+    let changed = false
+    for (const d of deltaBatch) {
+      const acc = streamAccRef.current.get(d.streamId)
+      if (!acc || d.end <= acc.cursor) continue
+      applyStreamParts(acc, d.parts)
+      acc.cursor = d.end
+      changed = true
+    }
+    if (!changed) return
+    const nextCursors: Array<{ streamId: string; cursor: number }> = []
+    const byOrder = new Map<number, ChatMessageItem>()
+    for (const acc of [...streamAccRef.current.values()].sort(
+      (a, b) => a.order - b.order || a.stepOrder - b.stepOrder,
+    )) {
+      nextCursors.push({ streamId: acc.streamId, cursor: acc.cursor })
+      const prev = byOrder.get(acc.order)
+      const steps = [...acc.tools.values()]
+      if (prev) {
+        prev.text = prev.text && acc.text ? `${prev.text}\n\n${acc.text}` : prev.text || acc.text
+        prev.toolSteps = [...prev.toolSteps, ...steps]
+      } else {
+        byOrder.set(acc.order, {
+          id: acc.streamId,
+          key: `${activeThreadId}-${acc.order}-${acc.stepOrder}`,
+          order: acc.order,
+          role: 'assistant',
+          status: 'streaming',
+          text: acc.text,
+          createdAt: acc.createdAt,
+          working: true,
+          attachments: [],
+          toolSteps: steps,
+        })
+      }
+    }
+    setStreamMessages([...byOrder.values()])
+    setStreamCursors(nextCursors)
+  }, [activeThreadId, deltaBatch])
+
   const sendMutation = useMutation(api.agent.index.sendMessage)
   const stopMutation = useMutation(api.agent.index.stopMessage)
   const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
 
   const apps: AppItem[] = useMemo(() => {
-    if (!isAuthenticated) return offline.apps
     if (!liveApps) return []
     return liveApps.map((entry) => ({
       ...entry.app,
@@ -615,15 +809,14 @@ export function useLiveWorkspaceData(
       activePreviewCount: entry.activePreviewCount,
       lastActivityAt: entry.lastActivityAt,
     }))
-  }, [isAuthenticated, liveApps, offline.apps])
+  }, [liveApps])
 
   const activeLiveAppId = useMemo(() => {
-    if (!isAuthenticated) return null
     const found = selectedAppSlug ? apps.find((a) => a.slug === selectedAppSlug) : null
     const id = (found ?? apps[0])?._id ?? null
     if (!id || id.startsWith('sample_') || id.startsWith('local_')) return null
     return id as Id<'apps'>
-  }, [apps, isAuthenticated, selectedAppSlug])
+  }, [apps, selectedAppSlug])
 
   const livePreviews = useQuery(
     api.previews.index.list,
@@ -632,9 +825,9 @@ export function useLiveWorkspaceData(
 
   const liveMessages = useMemo(() => {
     const base = effectiveHistory?.messages ?? []
-    if (!liveStream?.length) return base
+    if (!streamMessages.length) return base
     const merged = [...base]
-    for (const sm of liveStream) {
+    for (const sm of streamMessages) {
       const idx = merged.findIndex(
         (m) => m.key === sm.key || (m.order === sm.order && m.role === sm.role),
       )
@@ -643,10 +836,9 @@ export function useLiveWorkspaceData(
     }
     merged.sort((a, b) => a.order - b.order)
     return merged
-  }, [effectiveHistory?.messages, liveStream])
+  }, [effectiveHistory?.messages, streamMessages])
 
   const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
-    if (!isAuthenticated) return offline.activeAppPreviews
     if (!livePreviews) return []
     return livePreviews.map((entry) => ({
       _id: String(entry.preview._id),
@@ -665,55 +857,39 @@ export function useLiveWorkspaceData(
       })),
       ...(entry.preview.verification ? { verification: entry.preview.verification } : {}),
     }))
-  }, [isAuthenticated, livePreviews, offline.activeAppPreviews])
+  }, [livePreviews])
 
   const createApp = useCallback(
-    async (input: {
-      name: string
-      platforms: PlatformKey[]
-      features: Array<'authentication'>
-    }) => {
-      if (!isAuthenticated) return offline.createApp(input)
-      const id = await createAction(input)
-      return String(id)
-    },
-    [createAction, isAuthenticated, offline],
+    async (input: { name: string; platforms: PlatformKey[]; features: Array<'authentication'> }) =>
+      String(await createAction(input)),
+    [createAction],
   )
 
   const deleteApp = useCallback(
     async (appId: string) => {
-      if (!isAuthenticated) return offline.deleteApp(appId)
       await deleteAction({ appId: appId as Id<'apps'> })
     },
-    [deleteAction, isAuthenticated, offline],
+    [deleteAction],
   )
 
-  const connections = useMemo<ConnectionsState>(() => {
-    if (!isAuthenticated) return offline.connections
-    return liveConnections ?? { github: null, convex: null, apple: false, play: false }
-  }, [isAuthenticated, liveConnections, offline.connections])
+  const connections = useMemo<ConnectionsState>(
+    () => liveConnections ?? { github: null, convex: null, apple: false, play: false },
+    [liveConnections],
+  )
 
   const connectProvider = useCallback(
-    async (provider: 'github' | 'convex') => {
-      if (!isAuthenticated) return null
-      return startFlow({ provider })
-    },
-    [isAuthenticated, startFlow],
+    async (provider: 'github' | 'convex') => startFlow({ provider }),
+    [startFlow],
   )
 
   const loadEarlierMessages = useCallback(() => {
-    if (!isAuthenticated) {
-      offline.loadEarlierMessages()
-      return
-    }
     if (!effectiveHistory?.hasMore || loadingEarlier) return
     setLoadingEarlier(true)
     setVisibleLimit((prev) => prev + 5)
-  }, [effectiveHistory?.hasMore, isAuthenticated, loadingEarlier, offline])
+  }, [effectiveHistory?.hasMore, loadingEarlier])
 
   const sendChatMessage = useCallback(
     async (text: string, attachments: SendAttachmentInput[] = []) => {
-      if (!isAuthenticated) return offline.sendChatMessage(text, attachments)
       const trimmed = text.trim()
       if (!trimmed && attachments.length === 0) return { steered: false }
       return sendMutation({
@@ -728,44 +904,83 @@ export function useLiveWorkspaceData(
             : undefined,
       })
     },
-    [isAuthenticated, offline, sendMutation],
+    [sendMutation],
   )
 
   const stopChatMessage = useCallback(async () => {
-    if (!isAuthenticated) {
-      await offline.stopChatMessage()
-      return
-    }
     await stopMutation({})
-  }, [isAuthenticated, offline, stopMutation])
+  }, [stopMutation])
 
-  const generateUploadUrl = useCallback(
-    async (contentType?: string) => {
-      if (!isAuthenticated) return null
-      return uploadUrlMutation(contentType ? { contentType } : {})
+  const reportContent = useCallback(
+    async (messageId: string, excerpt: string) => {
+      await submitFeedback({
+        kind: 'feedback',
+        source: 'human',
+        message: `Reported AI response (${messageId}): ${excerpt.slice(0, 240)}`,
+        context: 'ai-content-report',
+      })
     },
-    [isAuthenticated, uploadUrlMutation],
+    [submitFeedback],
   )
 
-  return {
-    isAuthenticated,
-    isDemo: !isAuthenticated,
-    apps,
-    appsLoading: isAuthenticated && liveApps === undefined,
-    createApp,
-    deleteApp,
-    activeAppPreviews,
-    connections,
-    connectProvider,
-    messages: isAuthenticated ? liveMessages : offline.messages,
-    hasMoreMessages: isAuthenticated ? Boolean(effectiveHistory?.hasMore) : offline.hasMoreMessages,
-    remainingEarlierCount: isAuthenticated ? 5 : offline.remainingEarlierCount,
-    loadingEarlier: isAuthenticated ? loadingEarlier : offline.loadingEarlier,
-    loadEarlierMessages,
-    chatActive: isAuthenticated ? Boolean(effectiveHistory?.isActive) : offline.chatActive,
-    chatLoading: isAuthenticated && chatVisible && effectiveHistory === null,
-    sendChatMessage,
-    stopChatMessage,
-    generateUploadUrl,
-  }
+  const generateUploadUrl = useCallback(
+    async (contentType?: string) => uploadUrlMutation(contentType ? { contentType } : {}),
+    [uploadUrlMutation],
+  )
+
+  const chat = useMemo<WorkspaceChatData>(
+    () => ({
+      messages: liveMessages,
+      hasMoreMessages: Boolean(effectiveHistory?.hasMore),
+      remainingEarlierCount: 5,
+      loadingEarlier,
+      loadEarlierMessages,
+      chatLoading: chatVisible && effectiveHistory === null,
+    }),
+    [chatVisible, effectiveHistory, liveMessages, loadEarlierMessages, loadingEarlier],
+  )
+
+  const chatActive = Boolean(effectiveHistory?.isActive)
+  const appsLoading = liveApps === undefined
+
+  return useMemo(
+    () => ({
+      isAuthenticated: true,
+      isDemo: false,
+      apps,
+      appsLoading,
+      createApp,
+      deleteApp,
+      activeAppPreviews,
+      connections,
+      connectProvider,
+      chatActive,
+      credits: liveBalance?.credits ?? null,
+      activePlan: liveBalance?.plan ?? null,
+      sendChatMessage,
+      stopChatMessage,
+      reportContent,
+      generateUploadUrl,
+      chat,
+    }),
+    [
+      activeAppPreviews,
+      apps,
+      appsLoading,
+      chat,
+      chatActive,
+      connectProvider,
+      connections,
+      createApp,
+      deleteApp,
+      generateUploadUrl,
+      liveBalance?.credits,
+      liveBalance?.plan,
+      reportContent,
+      sendChatMessage,
+      stopChatMessage,
+    ],
+  )
 }
+
+export { useConvexAuth }

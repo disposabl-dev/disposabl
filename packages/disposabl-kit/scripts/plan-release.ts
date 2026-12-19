@@ -8,7 +8,11 @@ export type PlatformStrategy = "ota-only" | "native-and-ota" | "native-only";
 export type ProjectConfig = {
   name: string;
   id: string;
+  androidId?: string;
+  macosId?: string;
+  version?: string;
   scheme: string;
+  features?: string[];
   platforms?: string[];
   updates?: { runtimeVersion?: string; retire?: string[] };
 };
@@ -152,9 +156,15 @@ export function detectNativeChanges(options: {
       }
       try {
         const base = JSON.parse(baseManifestText) as ProjectConfig;
-        if (base.id !== headProject.id) add("disposabl.json (id)");
+        const basePlatformId = platform === "android" ? (base.androidId ?? base.id) : base.id;
+        const headPlatformId = platform === "android" ? (headProject.androidId ?? headProject.id) : headProject.id;
+        if (basePlatformId !== headPlatformId) add(`disposabl.json (${platform === "android" ? "androidId" : "id"})`);
         if (base.name !== headProject.name) add("disposabl.json (name)");
         if (base.scheme !== headProject.scheme) add("disposabl.json (scheme)");
+        if ((base.version ?? null) !== (headProject.version ?? null)) add("disposabl.json (version)");
+        const basePayments = Array.isArray(base.features) && base.features.includes("payments");
+        const headPayments = Array.isArray(headProject.features) && headProject.features.includes("payments");
+        if (basePayments !== headPayments) add("disposabl.json (features.payments)");
         if ((base.updates?.runtimeVersion ?? null) !== (headProject.updates?.runtimeVersion ?? null)) {
           add("disposabl.json (updates.runtimeVersion)");
         }
@@ -452,7 +462,7 @@ export async function planRelease(options: PlanReleaseOptions = {}): Promise<Rel
     const probe = await probeLiveManifest({
       platform,
       runtime,
-      projectId: project.id,
+      projectId: platform === "android" ? (project.androidId ?? project.id) : project.id,
       siteUrl: options.siteUrl,
       publicKey: options.publicKey,
       fetchImpl,

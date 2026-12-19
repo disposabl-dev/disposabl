@@ -1,4 +1,5 @@
 import { authTables } from "@disposabl/kit/server/auth/schema";
+import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
@@ -31,6 +32,27 @@ export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.str
 
 export default defineSchema({
   ...authTables,
+
+  testOrders: defineTable({
+    userId: v.id("users"),
+    productId: v.string(),
+    store: mobileStore,
+  }),
+  legacySubscriptions: defineTable({ userId: v.id("users"), reference: v.string() }).index("by_reference", [
+    "reference",
+  ]),
+  storeAccounts: defineTable({ userId: v.id("users"), token: v.string() })
+    .index("by_user", ["userId"])
+    .index("by_token", ["token"]),
+  creditBalances: defineTable({
+    userId: v.id("users"),
+    credits: v.number(),
+    plan: v.union(v.string(), v.null()),
+    source: v.union(mobileStore, v.literal("test"), v.literal("web"), v.null()),
+    sandbox: v.boolean(),
+    updatedAt: v.number(),
+  }).index("by_user", ["userId"]),
+
   connections: defineTable({
     userId: v.id("users"),
     github: v.optional(github),
@@ -60,6 +82,10 @@ export default defineSchema({
     totalCachedInputTokens: v.number(),
     totalOutputTokens: v.number(),
     totalCostUsd: v.number(),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- tracks latest user message order to skip steering DB scans
+    lastUserOrder: v.optional(v.number()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- coordinates 5-minute warm sandbox idle teardown
+    lastTurnFinishedAt: v.optional(v.number()),
   }).index("by_userId", ["userId"]),
 
   fxSessions: defineTable({
@@ -110,6 +136,8 @@ export default defineSchema({
     proofs: v.optional(v.array(proofItem)),
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- verification metrics are independent of preview publish state
     verification: v.optional(previewVerification),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- cached preview deployment origin for single-read gateway routing
+    convexSiteUrl: v.optional(v.string()),
   })
     .index("by_appId_and_previewSlug", ["appId", "previewSlug"])
     .index("by_appId_and_state", ["appId", "state.kind"])

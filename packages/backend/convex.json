@@ -2,6 +2,7 @@
   "$schema": "../../node_modules/convex/schemas/convex.schema.json",
   "node": {
     "nodeVersion": "26",
+    "defaultMemoryMb": 2048,
     "externalPackages": ["libfx"]
   }
 }

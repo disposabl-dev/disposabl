@@ -1,85 +1,28 @@
 import { AccountDialog } from './Dialog.web'
 import { LegalAgreement } from '../legal/Legal.web'
-import { ConvexAuthProvider, useAuthActions } from '@convex-dev/auth/react'
-import {
-  InMemoryStorage,
-  JWT_STORAGE_KEY,
-  REFRESH_TOKEN_STORAGE_KEY,
-} from '@convex-dev/auth/browser'
+import { useAuthActions } from '@convex-dev/auth/react'
 import { useSignInWithApple } from '@convex-dev/auth/methods/apple/react'
 import { useSignInWithGoogle } from '@convex-dev/auth/methods/google/react'
 import { useOauth } from '@convex-dev/auth/methods/oauth/react'
-import { ConvexProvider, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import { useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Field, Form } from 'one/ui'
-import { Link, usePathname, useRouter, useSearchParams } from 'one'
+import { usePathname, useRouter } from 'one'
 import {
-  createContext,
   Fragment,
-  useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ClipboardEvent,
   type KeyboardEvent,
-  type ReactNode,
 } from 'react'
 import { authenticationEnabled } from '../../features'
 import { signupPaths } from '../../routes'
 import { Account, AuthForm, Credentials } from './Form'
+import { usePageParams, useWebAuth } from './Provider.web'
 import { sealSession } from './transfer'
-import { useAppClient, useCancel, type AuthApi, type Mode } from './client'
+import { useCancel, type AuthApi, type Mode } from './client'
 
-// Isolate a fresh desktop login from any browser account. Only OAuth state
-// survives the provider redirect, and only in the initiating tab.
-function desktopStorage() {
-  const memory = new InMemoryStorage()
-  let refresh: string | null = null
-  function store(key: string) {
-    return key.startsWith(JWT_STORAGE_KEY) || key.startsWith(REFRESH_TOKEN_STORAGE_KEY)
-      ? memory
-      : window.sessionStorage
-  }
-  return {
-    token: () => refresh,
-    getItem: (key: string) => store(key).getItem(key),
-    setItem(key: string, value: string) {
-      if (key.startsWith(REFRESH_TOKEN_STORAGE_KEY)) refresh = value
-      store(key).setItem(key, value)
-    },
-    removeItem(key: string) {
-      if (key.startsWith(REFRESH_TOKEN_STORAGE_KEY)) refresh = null
-      store(key).removeItem(key)
-    },
-  }
-}
-
-const Connection = createContext<{
-  api: AuthApi
-  storage?: ReturnType<typeof desktopStorage>
-} | null>(null)
-export const useWebAuth = () => useContext(Connection)
-
-export function WebAuthProvider({ api, children }: { api: AuthApi; children: ReactNode }) {
-  const client = useAppClient()
-  const request = useSearchParams().get('request')
-  const device = usePathname() === '/device' ? request : null
-  const storage = useMemo(() => (device ? desktopStorage() : undefined), [device])
-  if (!client || (typeof window !== 'undefined' && window.top !== window.self)) return children
-  if (!authenticationEnabled) return <ConvexProvider client={client}>{children}</ConvexProvider>
-  return (
-    <ConvexAuthProvider
-      key={device ?? 'web'}
-      api={api}
-      client={client}
-      storage={storage}
-      storageNamespace={device ? client.url + device : undefined}
-    >
-      <Connection.Provider value={{ api, storage }}>{children}</Connection.Provider>
-    </ConvexAuthProvider>
-  )
-}
+export { WebAuthMenu, WebAuthProvider, usePageParams, useWebAuth } from './Provider.web'
 
 function WebSignIn({
   api,
@@ -400,45 +343,6 @@ function ActivePanel({ api, mode, returnTo }: { api: AuthApi; mode: Mode; return
   }, [isLoading, isAuthenticated, returnTo, router])
   if (!isLoading && isAuthenticated && !returnTo) return <Account api={api} />
   return <WebSignIn api={api} initialMode={mode} waiting={isLoading || isAuthenticated} />
-}
-
-function ConnectedMenu({ api }: { api: AuthApi }) {
-  const { isAuthenticated } = useConvexAuth()
-  // Keep the provider query warm while the user is on the home page.
-  const methods = useQuery(api.providers)
-  if (methods?.enabled === false) return null
-  return (
-    <div className="auth-menu">
-      {isAuthenticated ? (
-        <Link href="/sign-in">Account</Link>
-      ) : (
-        <>
-          <Link href="/sign-in">Sign in</Link>
-          <Link href="/get-started" className="auth-cta">
-            Get started
-          </Link>
-        </>
-      )}
-    </div>
-  )
-}
-
-export function WebAuthMenu() {
-  const connection = useWebAuth()
-  return connection ? <ConnectedMenu api={connection.api} /> : null
-}
-
-// Static HTML has no query string. Keep the first browser render identical,
-// while the provider above isolates device sessions from the very start.
-const subscribe = () => () => {}
-export function usePageParams() {
-  const params = useSearchParams()
-  const ready = useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  )
-  return ready ? params : null
 }
 
 export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnTo?: string }) {

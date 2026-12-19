@@ -1,17 +1,21 @@
 import { useAuthActions } from '@convex-dev/auth/react'
-import { useQuery } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import { One, SchemeProvider, Slot, useUserScheme, getUserScheme, setUserScheme } from 'one'
 import { Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
-import { billingEnabled } from '../../features'
+import { api as backendApi } from '../../../backend/convex/_generated/api'
+import { paymentsEnabled } from '../../features'
 import type { AuthApi } from '../auth/client'
 import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
+import { StorePanel, StoreSession } from '../payments/Payments'
+import { store } from '../payments/Store'
 import { Welcome } from './Welcome'
 
 export type MobileHomeProps = {
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
+  onOpenPlans?: () => void
   signedIn?: boolean
   scheme?: 'light' | 'dark'
 }
@@ -30,7 +34,10 @@ type Props = {
 export function Layout() {
   useEffect(() => {
     // Apply the stored appearance to the system sheet on cold launch.
-    setUserScheme(getUserScheme().setting)
+    // Some Android emulators / devices omit the native appearance service.
+    try {
+      setUserScheme(getUserScheme().setting)
+    } catch {}
   }, [])
   return (
     <SchemeProvider>
@@ -46,12 +53,12 @@ const paths = {
   close: 'M4 4l16 16M4 20 20 4',
   moon: 'M21 14A9.7 9.7 0 0 1 10 3a9.5 9.5 0 1 0 11 11',
   globe:
-    'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 12a4 10 0 1 1-8 0 4 10 0 1 1 8 0M2 12h20M5 5h14M5 19h14',
+    'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 12a4 4 0 1 1-8 0 4 4 0 1 1 8 0M2 12h20M5 5h14M5 19h14',
   haptics: 'M2 11v2m4-6v10m4-14v18m4-14v10m4-12v14m4-8v2',
   logout: 'M11 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h6m-1-9h11m-5-5 5 5-5 5',
-  star: 'm12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z',
-  restore: 'M12 2l4 4-4 4m4-4h-5a8 8 0 1 0 9 9',
+  star: 'm12 2 2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L12 2l7.4-2.6z',
   bug: 'M8 9h8m-8 4h8m-4-9a3 3 0 0 1 3 3v1h2a2 2 0 0 1 2 2v5a5 5 0 0 1-10 0v-5a2 2 0 0 1 2-2h2V7a3 3 0 0 1 3-3',
+  trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6',
 }
 function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) {
   return (
@@ -203,66 +210,75 @@ function SignOut({ es, close }: { es: boolean; close: () => void }) {
   )
 }
 
-function Purchases({ es }: { es: boolean }) {
-  const [plan, setPlan] = useState<string>()
-  const [notice, setNotice] = useState<string>()
+function DeleteAccount({ es, close }: { es: boolean; close: () => void }) {
+  const { signOut } = useAuthActions()
+  const deleteAccount = useMutation(backendApi.users.deleteAccount)
+  const [confirming, setConfirming] = useState(false)
   const [pending, setPending] = useState(false)
-  async function read(restore = false) {
+  const [error, setError] = useState('')
+
+  async function remove() {
+    if (pending) return
     setPending(true)
-    setNotice(undefined)
+    setError('')
     try {
-      if (restore) await One.Purchases.sync()
-      const owned = await One.Purchases.getCurrentEntitlements()
-      setPlan(owned.find((item) => item.productType === 'autoRenewable')?.productId)
-      if (restore)
-        setNotice(
-          owned.length
-            ? es
-              ? 'Compras restauradas'
-              : 'Purchases restored'
-            : es
-              ? 'No hay compras'
-              : 'No purchases to restore',
-        )
+      await deleteAccount({})
+      await signOut().catch(() => {})
+      close()
     } catch {
-      if (restore) setNotice(es ? 'No se pudo restaurar' : 'Couldn’t restore purchases')
-    } finally {
+      setError(es ? 'No se pudo eliminar la cuenta.' : 'Couldn’t delete your account. Try again.')
       setPending(false)
     }
   }
-  useEffect(() => {
-    void read()
-  }, [])
-  return (
-    <div className="settings-group">
+
+  if (!confirming) {
+    return (
       <Button
         className="settings-row"
-        disabled={pending}
-        onClick={() =>
-          void One.Purchases.showManageSubscriptions().then(
-            () => read(),
-            () => setNotice(es ? 'No disponible' : 'Subscriptions unavailable'),
-          )
-        }
+        style={{ color: 'light-dark(#b91c2e, #ff6b7a)' }}
+        onClick={() => setConfirming(true)}
       >
-        <Icon name="star" />
-        <span className="settings-label">{es ? 'Suscripción' : 'Subscription'}</span>
-        <span>{plan ?? (es ? 'Gratis' : 'Free')} ›</span>
+        <Icon name="trash" />
+        <span className="settings-label">{es ? 'Eliminar cuenta' : 'Delete account'}</span>
       </Button>
-      <Button className="settings-row" disabled={pending} onClick={() => void read(true)}>
-        <Icon name="restore" />
-        <span>{es ? 'Restaurar compras' : 'Restore purchases'}</span>
-      </Button>
-      {notice && (
-        <span role="status" className="settings-row">
-          {notice}
+    )
+  }
+
+  return (
+    <div className="settings-group" style={{ padding: 14, gap: 10 }}>
+      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
+        {es
+          ? '¿Eliminar permanentemente tu cuenta, registros de apps e historial de chat? Cancela cualquier suscripción activa en los ajustes de tu tienda.'
+          : 'Permanently delete your account, app records, and chat history? Cancel any active store subscription in your store account settings.'}
+      </p>
+      {error ? (
+        <span role="alert" style={{ color: 'light-dark(#b91c2e, #ff6b7a)', fontSize: 12.5 }}>
+          {error}
         </span>
-      )}
+      ) : null}
+      <div style={{ display: 'flex', gap: 8 }}>
+        <Button
+          className="payment-ghost"
+          disabled={pending}
+          onClick={() => setConfirming(false)}
+          style={{ flex: 1 }}
+        >
+          {es ? 'Cancelar' : 'Cancel'}
+        </Button>
+        <Button
+          className="payment-buy"
+          disabled={pending}
+          onClick={() => void remove()}
+          style={{ flex: 1, backgroundColor: '#b91c2e', color: '#ffffff' }}
+        >
+          {pending ? (es ? 'Eliminando…' : 'Deleting…') : es ? 'Eliminar' : 'Delete permanently'}
+        </Button>
+      </div>
     </div>
   )
 }
 
-const colors = { Coral: '#ff4549', Blue: '#358aff', Violet: '#aa73ff' }
+const colors = { Coral: '#ff6b57', Blue: '#358aff', Violet: '#aa73ff' }
 const languages = ['System', 'English', 'Español']
 
 function MobileScreen({
@@ -283,12 +299,13 @@ function MobileScreen({
   const [feedback, setFeedback] = usePreference('haptics', 'on')
   const [guest, setGuest] = useState(false)
   const [settings, setSettings] = useState(false)
+  const [plansOpen, setPlansOpen] = useState(false)
   const [reporting, setReporting] = useState(false)
   const es = language === 'Español' || (language === 'System' && locale.startsWith('es'))
   const haptics = feedback === 'on'
   const accent =
     scheme === 'light' && color === 'Coral'
-      ? '#c32a32'
+      ? '#be2e21'
       : (colors[color as keyof typeof colors] ?? colors.Coral)
   const { version, build } = One.AppInfo
   const versionText = version
@@ -296,6 +313,7 @@ function MobileScreen({
     : (One.AppInfo.name ?? 'App')
   const login = () => {
     setSettings(false)
+    setPlansOpen(false)
     onLogin?.()
   }
   const explore = () => setGuest(true)
@@ -320,6 +338,82 @@ function MobileScreen({
     if (haptics) One.Haptics.selection()
     setSettings(true)
   }
+  const openPlans = () => {
+    if (haptics) One.Haptics.selection()
+    setPlansOpen(true)
+  }
+
+  const plansSheet = plansOpen ? (
+    <Sheet.Root open onOpenChange={setPlansOpen} snapPoints={[0.92]}>
+      <Sheet.Viewport>
+        <Sheet.Backdrop />
+        <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={{ '--accent': accent }}>
+          <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
+            <header className="settings-header">
+              <Sheet.Close className="mobile-circle" aria-label={es ? 'Cerrar' : 'Close'}>
+                <Icon name="close" size={25} />
+              </Sheet.Close>
+              <strong>{es ? 'Planes y créditos' : 'Plans & Credits'}</strong>
+              <span style={{ width: 42 }} aria-hidden="true" />
+            </header>
+            <Scroll style={{ flex: 1 }}>
+              <div className="settings-content">
+                {signedIn && paymentsEnabled ? (
+                  <StorePanel />
+                ) : (
+                  <div className="payments">
+                    <div className="payment-grid">
+                      <div className="payment-tier-card">
+                        <div className="payment-tier-head">
+                          <div className="payment-tier-name-row">
+                            <strong>Starter</strong>
+                          </div>
+                          <div className="payment-price">$5/mo</div>
+                        </div>
+                        <div className="payment-caption">
+                          750 credits / month · Web, iOS, Android &amp; Mac
+                        </div>
+                      </div>
+                      <div className="payment-tier-card is-featured">
+                        <div className="payment-tier-head">
+                          <div className="payment-tier-name-row">
+                            <strong>Pro</strong>
+                            <span className="payment-tag payment-tag-popular">13× cr</span>
+                          </div>
+                          <div className="payment-price">$49/mo</div>
+                        </div>
+                        <div className="payment-caption">
+                          10,000 credits / month · Priority builds &amp; all platforms
+                        </div>
+                      </div>
+                    </div>
+                    <div className="payment-topup-card">
+                      <div className="payment-label">
+                        <div className="payment-tier-name-row">
+                          <strong>500 Credit Pack</strong>
+                          <span className="payment-tag">Once</span>
+                        </div>
+                        <span className="payment-caption">
+                          500 non-expiring credits · No subscription required
+                        </span>
+                      </div>
+                      <div className="payment-price">$5</div>
+                    </div>
+                    {onLogin ? (
+                      <Button className="payment-buy payment-buy-coral" onClick={login}>
+                        {es ? 'Inicia sesión para suscribirte' : 'Sign in to subscribe or top up'}
+                      </Button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+            </Scroll>
+          </SafeArea.View>
+        </Sheet.Popup>
+      </Sheet.Viewport>
+    </Sheet.Root>
+  ) : null
+
   const settingsSheet = (
     <Sheet.Root
       open={settings}
@@ -375,16 +469,22 @@ function MobileScreen({
                       {api && onLogin && (
                         <Profile api={api} signedIn={signedIn} es={es} open={login} />
                       )}
-                      {billingEnabled && One.platform === 'ios' && <Purchases es={es} />}
+                      {paymentsEnabled && signedIn ? (
+                        <div className="settings-group" style={{ padding: 12 }}>
+                          <StorePanel />
+                        </div>
+                      ) : null}
                       <div className="settings-group">
                         <Picker
                           icon="moon"
                           label={es ? 'Apariencia' : 'Appearance'}
                           items={['System', 'Light', 'Dark']}
                           value={setting[0]!.toUpperCase() + setting.slice(1)}
-                          select={(value) =>
-                            set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
-                          }
+                          select={(value) => {
+                            try {
+                              set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
+                            } catch {}
+                          }}
                         />
                         <Picker
                           label={es ? 'Color de acento' : 'Accent color'}
@@ -426,7 +526,12 @@ function MobileScreen({
                           </Button>
                         ) : null}
                       </div>
-                      {signedIn && <SignOut es={es} close={() => setSettings(false)} />}
+                      {signedIn && (
+                        <div className="settings-group">
+                          <SignOut es={es} close={() => setSettings(false)} />
+                          <DeleteAccount es={es} close={() => setSettings(false)} />
+                        </div>
+                      )}
                     </>
                   )}
                 </div>
@@ -437,24 +542,24 @@ function MobileScreen({
       </Sheet.Viewport>
     </Sheet.Root>
   )
-  if (customChrome) {
-    return (
-      <div
-        aria-hidden={paused}
-        className={'mobile-shell mobile-shell-custom mobile-' + scheme}
-        style={{ '--accent': accent, overflow: 'hidden' }}
-      >
-        <Home
-          onOpenSettings={openSettings}
-          onOpenLogin={onLogin}
-          signedIn={signedIn}
-          scheme={scheme}
-        />
-        {settingsSheet}
-      </div>
-    )
-  }
-  return (
+
+  const body = customChrome ? (
+    <div
+      aria-hidden={paused}
+      className={'mobile-shell mobile-shell-custom mobile-' + scheme}
+      style={{ '--accent': accent, overflow: 'hidden' }}
+    >
+      <Home
+        onOpenSettings={openSettings}
+        onOpenLogin={onLogin}
+        onOpenPlans={paymentsEnabled ? openPlans : undefined}
+        signedIn={signedIn}
+        scheme={scheme}
+      />
+      {settingsSheet}
+      {plansSheet}
+    </div>
+  ) : (
     <SafeArea.View
       aria-hidden={paused}
       className={'mobile-shell mobile-' + scheme}
@@ -470,10 +575,26 @@ function MobileScreen({
           <Icon name="gear" size={27} />
         </Button>
       </header>
-      <Home onOpenSettings={openSettings} onOpenLogin={onLogin} signedIn={signedIn} scheme={scheme} />
+      <Home
+        onOpenSettings={openSettings}
+        onOpenLogin={onLogin}
+        onOpenPlans={paymentsEnabled ? openPlans : undefined}
+        signedIn={signedIn}
+        scheme={scheme}
+      />
       {settingsSheet}
+      {plansSheet}
     </SafeArea.View>
   )
+
+  if (paymentsEnabled && signedIn && store) {
+    return (
+      <StoreSession store={store} es={es} visible={settings || plansOpen} site={site}>
+        {body}
+      </StoreSession>
+    )
+  }
+  return body
 }
 
 export const mobile = {

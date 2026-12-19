@@ -531,6 +531,55 @@
       }
     },
     {
+      "path": "payments/balance",
+      "name": "payments_balance",
+      "command": [
+        "payments",
+        "balance"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Read your current subscription and remaining credits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "payments/checkout",
+      "name": "payments_checkout",
+      "command": [
+        "payments",
+        "checkout"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Create a hosted browser checkout link for a subscription or credit top-up.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "productId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "productId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "previews/attachProof",
       "name": "previews_attachProof",
       "command": [

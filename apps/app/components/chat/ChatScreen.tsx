@@ -7,11 +7,17 @@ import {
   type ChatMessageItem,
   type PlatformKey,
 } from '../../lib/types'
-import { DisposablInlineLoader, DisposablLoader, DisposablMark, DsGlass } from '../design/Brand'
-import { Glyph, PlatformStatusGlyph } from '../design/Icons'
-import { artworkForSlug } from '../design/showcaseAssets'
-import { useChatDraft, useWorkspace } from '../shell/WorkspaceContext'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
+import {
+  AppGlyphTile,
+  DisposablInlineLoader,
+  DisposablLoader,
+  DisposablMark,
+  DsGlass,
+} from '../design/Brand'
+import { Glyph, PlatformIcon } from '../design/Icons'
+import { FactorySetupCard } from '../home/FactorySetupCard'
+import { useChatDraft, useWorkspace } from '../shell/WorkspaceContext'
 import { DictationButton, DictationStatusBar } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
 
@@ -24,14 +30,6 @@ type PendingAttachment = {
 }
 
 const CONSUMER_PLATFORMS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
-
-function formatClockTime(ts: number): string {
-  try {
-    return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
-  } catch {
-    return ''
-  }
-}
 
 function inferKind(mime?: string, name?: string): 'image' | 'video' | 'file' {
   const m = (mime ?? '').toLowerCase()
@@ -51,118 +49,124 @@ function matchMentionedApp(text: string, apps: AppItem[]): AppItem | null {
   return null
 }
 
-function WorkDivider({
-  working,
-  seconds,
-  onStop,
-}: {
-  working: boolean
-  seconds?: number
-  onStop?: () => void
-}) {
+function isOutOfCreditsNotice(text: string): boolean {
+  return /out of credits/i.test(text)
+}
+
+function ActiveBuildPill({ onStop }: { onStop?: () => void }) {
   const [tickSec, setTickSec] = useState(1)
   useEffect(() => {
-    if (!working) {
-      setTickSec(1)
-      return
-    }
+    setTickSec(1)
     const timer = setInterval(() => setTickSec((s) => s + 1), 1000)
     return () => clearInterval(timer)
-  }, [working])
-  const displaySeconds = working ? tickSec : (seconds ?? 1)
+  }, [])
   return (
     <div
+      role="status"
       style={{
         display: 'flex',
         alignItems: 'center',
         gap: 10,
-        marginBlock: 6,
-        color: 'var(--ds-ink-muted)',
-        fontSize: 12,
-        fontWeight: 550,
+        width: '100%',
+        paddingBlock: 4,
       }}
     >
-      <span style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }} />
-      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
-        {working ? <DisposablInlineLoader /> : null}
-        <span>
-          {working
-            ? `Working for ${formatDuration(displaySeconds)}`
-            : `Worked for ${formatDuration(displaySeconds)}`}
-        </span>
-        {working && onStop ? (
+      <span
+        style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }}
+        aria-hidden="true"
+      />
+      <span
+        style={{
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 7,
+          color: 'var(--ds-ink-muted)',
+          fontSize: 12,
+          fontWeight: 550,
+          fontVariantNumeric: 'tabular-nums',
+          flexShrink: 0,
+        }}
+      >
+        <DisposablInlineLoader />
+        <span>Working · {formatDuration(tickSec)}</span>
+        {onStop ? (
           <button
             type="button"
             className="ds-btn"
             aria-label="Stop building"
             onClick={onStop}
             style={{
-              width: 24,
-              height: 24,
+              width: 22,
+              height: 22,
               borderRadius: 999,
               backgroundColor: 'var(--ds-error-soft)',
               color: 'var(--ds-error)',
             }}
           >
-            <Glyph name="stop" size={11} />
+            <Glyph name="stop" size={9.5} />
           </button>
         ) : null}
       </span>
-      <span style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }} />
+      <span
+        style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }}
+        aria-hidden="true"
+      />
     </div>
   )
 }
 
-function ToolStepsPill({ steps }: { steps: ChatMessageItem['toolSteps'] }) {
+function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] }) {
   const [open, setOpen] = useState(false)
   if (steps.length === 0) return null
   const hasError = steps.some((s) => s.exitCode !== undefined && s.exitCode !== 0)
   const isRunning = steps.some(
     (s) => s.state === 'input-streaming' || s.state === 'input-available',
   )
-  const dotColor = hasError
-    ? 'var(--ds-error)'
-    : isRunning
-      ? 'var(--ds-amber)'
-      : 'var(--ds-emerald)'
+  const label = `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`
 
   return (
-    <div style={{ marginBottom: 8 }}>
+    <div>
       <button
         type="button"
         className="ds-btn"
-        aria-label={`Toggle ${steps.length} build steps`}
+        aria-label={`Toggle ${label}`}
         aria-expanded={open}
         onClick={() => {
           One.Haptics.selection()
           setOpen((v) => !v)
         }}
         style={{
-          minHeight: 30,
-          padding: '0 10px',
-          borderRadius: 999,
-          backgroundColor: 'var(--ds-surface-2)',
-          border: '1px solid var(--ds-border)',
-          color: 'var(--ds-ink-secondary)',
+          minHeight: 24,
+          padding: '0 2px',
+          borderRadius: 6,
+          backgroundColor: 'transparent',
+          color: 'var(--ds-ink-muted)',
           fontSize: 12,
-          fontWeight: 600,
-          gap: 6,
+          fontWeight: 550,
+          gap: 5,
+          fontVariantNumeric: 'tabular-nums',
         }}
       >
-        <span
-          className={isRunning ? 'ds-pulse' : undefined}
-          style={{ width: 7, height: 7, borderRadius: 999, backgroundColor: dotColor }}
+        {isRunning ? (
+          <DisposablInlineLoader />
+        ) : hasError ? (
+          <Glyph name="alert" size={12} color="var(--ds-error)" />
+        ) : (
+          <Glyph name="check" size={12} color="var(--ds-ink-muted)" />
+        )}
+        <span>{label}</span>
+        <Glyph
+          name={open ? 'chevron-down' : 'chevron-right'}
+          size={11.5}
+          color="var(--ds-ink-muted)"
         />
-        <Glyph name="terminal" size={13} />
-        <span style={{ fontVariantNumeric: 'tabular-nums' }}>{steps.length}</span>
-        <Glyph name={open ? 'chevron-down' : 'chevron-right'} size={13} />
       </button>
 
       {open ? (
         <div
           style={{
             marginTop: 6,
-            padding: '8px 10px',
+            padding: '9px 11px',
             borderRadius: 14,
             backgroundColor: 'var(--ds-surface)',
             border: '1px solid var(--ds-border)',
@@ -303,11 +307,16 @@ function ChatComposer({ compact }: { compact: boolean }) {
     }
   }
 
+  const iosTabBarLift = One.platform === 'ios' && !compact
   return (
     <div
       className={compact ? undefined : 'ds-chat-composer-wrap'}
       style={{
-        padding: compact ? '6px 12px 12px' : undefined,
+        padding: compact
+          ? '6px 12px 14px'
+          : iosTabBarLift
+            ? '8px 14px calc(76px + env(safe-area-inset-bottom, 0px))'
+            : undefined,
         width: '100%',
         maxWidth: compact ? '100%' : 752,
         marginInline: 'auto',
@@ -318,9 +327,9 @@ function ChatComposer({ compact }: { compact: boolean }) {
       <DsGlass
         interactive
         style={{
-          borderRadius: expandedComposer ? 22 : 28,
-          border: '1px solid var(--ds-glass-border)',
-          boxShadow: '0 10px 30px light-dark(rgba(16,26,50,0.09), rgba(0,0,0,0.55))',
+          borderRadius: expandedComposer ? 22 : 26,
+          border: '1px solid var(--ds-border-strong)',
+          boxShadow: '0 8px 26px light-dark(rgba(15,23,42,0.08), rgba(0,0,0,0.5))',
           padding: expandedComposer ? '10px 10px 8px 12px' : '6px 6px 6px 8px',
           display: 'flex',
           flexDirection: 'column',
@@ -396,7 +405,13 @@ function ChatComposer({ compact }: { compact: boolean }) {
           onDismiss={voice.dismiss}
         />
 
-        <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: expandedComposer ? 'flex-end' : 'center',
+            gap: 7,
+          }}
+        >
           <button
             type="button"
             className="ds-btn"
@@ -411,7 +426,7 @@ function ChatComposer({ compact }: { compact: boolean }) {
             }}
           >
             <span className="ds-badge-host">
-              <Glyph name="plus" size={20} />
+              <Glyph name="plus" size={19} />
               {pendingFiles.length > 0 ? (
                 <span
                   className="ds-super-badge"
@@ -425,16 +440,17 @@ function ChatComposer({ compact }: { compact: boolean }) {
 
           <UI.TextArea
             aria-label="Chat message"
-            placeholder={chatActive ? 'Steer or add changes while building…' : 'Message Disposabl…'}
+            placeholder={chatActive ? 'Steer build…' : 'Ask Disposabl…'}
             value={chatDraft}
             onValueChange={setChatDraft}
             style={{
               flex: 1,
               border: 0,
+              outline: 'none',
               backgroundColor: 'transparent',
               color: 'var(--ds-ink)',
               fontSize: 15,
-              lineHeight: 1.45,
+              lineHeight: 1.4,
               minHeight: 36,
               maxHeight: 112,
               padding: '7px 0',
@@ -452,22 +468,22 @@ function ChatComposer({ compact }: { compact: boolean }) {
           <button
             type="button"
             className="ds-btn"
-            aria-label={chatActive ? 'Steer build' : 'Send message'}
+            aria-label="Send message"
             disabled={
               sending ||
               (!chatDraft.trim() && !voice.transcript.trim() && pendingFiles.length === 0)
             }
             onClick={() => void handleSend()}
             style={{
-              width: 36,
-              height: 36,
+              width: 34,
+              height: 34,
               borderRadius: 999,
               backgroundColor: 'var(--ds-inverse)',
               color: 'var(--ds-inverse-ink)',
               flexShrink: 0,
             }}
           >
-            {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={17} />}
+            {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={16} />}
           </button>
         </div>
       </DsGlass>
@@ -492,15 +508,16 @@ export function ChatScreen({
     chatLoading,
     sendChatMessage,
     stopChatMessage,
+    reportContent,
     apps,
+    activeApp,
     selectApp,
-    connections,
-    connectProvider,
-    isAuthenticated,
+    openPlans,
     showToast,
   } = useWorkspace()
 
   const [copiedId, setCopiedId] = useState<string | null>(null)
+  const [reportedId, setReportedId] = useState<string | null>(null)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const prevMsgCountRef = useRef(messages.length)
   const prevLastIdRef = useRef(messages[messages.length - 1]?.id)
@@ -531,7 +548,17 @@ export function ChatScreen({
     }
   }
 
-  const showConnectBanner = isAuthenticated && (!connections.github || !connections.convex)
+  const handleReport = async (id: string, text: string) => {
+    try {
+      One.Haptics.selection()
+      await reportContent(id, text)
+      setReportedId(id)
+      showToast('Response reported for review', 'success')
+    } catch {
+      showToast('Could not submit report', 'error')
+    }
+  }
+
   const hasWorkingAssistant = useMemo(
     () => messages.some((m) => m.role === 'assistant' && m.working),
     [messages],
@@ -549,13 +576,56 @@ export function ChatScreen({
         width: '100%',
       }}
     >
+      {/* Active App Context Strip (single tap opens preview; no duplicate split icon!) */}
+      {!compact && activeApp && onOpenSplit ? (
+        <button
+          type="button"
+          className="ds-btn"
+          aria-label={`Preview ${activeApp.name}`}
+          onClick={() => {
+            One.Haptics.selection()
+            onOpenSplit()
+          }}
+          style={{
+            padding: '7px 14px',
+            borderBottom: '1px solid var(--ds-border)',
+            backgroundColor: 'var(--ds-bg)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            flexShrink: 0,
+            width: '100%',
+            textAlign: 'left',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
+            <AppGlyphTile name={activeApp.name} slug={activeApp.slug} size={22} />
+            <div
+              style={{
+                fontSize: 13,
+                fontWeight: 620,
+                color: 'var(--ds-ink)',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                whiteSpace: 'nowrap',
+                minWidth: 0,
+              }}
+            >
+              {activeApp.name}
+            </div>
+          </div>
+          <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
+        </button>
+      ) : null}
+
       <div
         ref={scrollContainerRef}
         style={{
           flex: 1,
           minHeight: 0,
           overflowY: 'auto',
-          padding: compact ? '12px 14px 16px' : '16px 18px 24px',
+          padding: compact ? '12px 14px 32px' : '14px 16px 36px',
           boxSizing: 'border-box',
         }}
       >
@@ -570,62 +640,31 @@ export function ChatScreen({
             minHeight: '100%',
           }}
         >
-          {/* 5-by-5 Pagination: Load Earlier Messages Pill */}
+          {/* Compact Earlier Messages Pill */}
           {hasMoreMessages ? (
             <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 2 }}>
-              <DsGlass style={{ borderRadius: 999 }}>
-                <button
-                  type="button"
-                  className="ds-btn"
-                  aria-label="Load earlier messages"
-                  disabled={loadingEarlier}
-                  onClick={() => {
-                    One.Haptics.selection()
-                    loadEarlierMessages()
-                  }}
-                  style={{
-                    minHeight: 36,
-                    padding: '0 16px',
-                    borderRadius: 999,
-                    border: '1px solid var(--ds-border)',
-                    color: 'var(--ds-ink-secondary)',
-                    fontSize: 13,
-                    fontWeight: 600,
-                    gap: 8,
-                  }}
-                >
-                  {loadingEarlier ? <DisposablInlineLoader /> : <Glyph name="history" size={15} />}
-                  <span>Load earlier messages</span>
-                  <span
-                    style={{
-                      fontSize: 11,
-                      fontWeight: 700,
-                      padding: '1px 6px',
-                      borderRadius: 999,
-                      backgroundColor: 'var(--ds-surface-3)',
-                      color: 'var(--ds-ink)',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    +{remainingEarlierCount || 5}
-                  </span>
-                </button>
-              </DsGlass>
-            </div>
-          ) : messages.length > 5 ? (
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 10,
-                color: 'var(--ds-ink-muted)',
-                fontSize: 11.5,
-                paddingBlock: 4,
-              }}
-            >
-              <span style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }} />
-              <span>Start of conversation</span>
-              <span style={{ flex: 1, height: 1, backgroundColor: 'var(--ds-border)' }} />
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill"
+                aria-label="Load earlier messages"
+                disabled={loadingEarlier}
+                onClick={() => {
+                  One.Haptics.selection()
+                  loadEarlierMessages()
+                }}
+                style={{
+                  minHeight: 30,
+                  padding: '0 10px',
+                  fontSize: 12,
+                  fontWeight: 650,
+                  gap: 5,
+                  color: 'var(--ds-ink-secondary)',
+                  fontVariantNumeric: 'tabular-nums',
+                }}
+              >
+                {loadingEarlier ? <DisposablInlineLoader /> : <Glyph name="history" size={13} />}
+                <span>+{remainingEarlierCount || 5}</span>
+              </button>
             </div>
           ) : null}
 
@@ -651,38 +690,28 @@ export function ChatScreen({
                 flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                gap: 16,
-                padding: '48px 12px',
-                textAlign: 'center',
+                gap: 18,
+                padding: '44px 12px',
               }}
             >
-              <DisposablMark size={44} />
-              <h2
-                style={{
-                  margin: 0,
-                  fontSize: compact ? 20 : 24,
-                  fontWeight: 700,
-                  letterSpacing: '-0.025em',
-                }}
-              >
-                What do you want to build?
-              </h2>
+              <DisposablMark size={42} />
               <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 8 }}>
                 {[
                   {
-                    label: 'Habit tracker',
+                    label: 'Secret Santa',
+                    icon: 'gift' as const,
+                    prompt:
+                      'Build a Secret Santa gift exchange app with wishlists and budget rules',
+                  },
+                  {
+                    label: 'Habit Streaks',
                     icon: 'flame' as const,
-                    prompt: 'Build a minimal habit tracker with daily streaks',
+                    prompt: 'Build a minimal habit tracker with daily streaks and OLED dark mode',
                   },
                   {
-                    label: 'Meal planner',
+                    label: 'Holiday Menu',
                     icon: 'meal' as const,
-                    prompt: 'Build a weekly meal planner with one-tap grocery list',
-                  },
-                  {
-                    label: 'Bill splitter',
-                    icon: 'receipt' as const,
-                    prompt: 'Build a trip and dinner bill splitter',
+                    prompt: 'Build a Christmas dinner planner with shared recipes and grocery list',
                   },
                 ].map((s) => (
                   <button
@@ -690,9 +719,9 @@ export function ChatScreen({
                     type="button"
                     className="ds-btn ds-secondary-pill"
                     onClick={() => void sendChatMessage(s.prompt)}
-                    style={{ minHeight: 38, gap: 7 }}
+                    style={{ minHeight: 34, padding: '0 12px', fontSize: 13, gap: 7 }}
                   >
-                    <Glyph name={s.icon} size={15} />
+                    <Glyph name={s.icon} size={14} />
                     <span>{s.label}</span>
                   </button>
                 ))}
@@ -701,18 +730,18 @@ export function ChatScreen({
           ) : null}
 
           {/* Messages */}
-          {messages.map((msg, idx) => {
+          {messages.map((msg) => {
             if (msg.role === 'user') {
               return (
                 <article
                   key={msg.key}
                   style={{
                     alignSelf: 'flex-end',
-                    maxWidth: compact ? '86%' : '76%',
+                    maxWidth: compact ? '88%' : '76%',
                     display: 'flex',
                     flexDirection: 'column',
                     alignItems: 'flex-end',
-                    gap: 6,
+                    gap: 5,
                   }}
                 >
                   {msg.attachments.length > 0 ? (
@@ -766,11 +795,12 @@ export function ChatScreen({
                         One.platform === 'android'
                           ? 'var(--ds-bubble-m3)'
                           : 'var(--ds-bubble-user)',
-                      color: 'var(--ds-ink)',
-                      padding: '11px 15px',
+                      color: 'var(--ds-bubble-user-ink)',
+                      padding: '10px 14px',
                       borderRadius: '20px 20px 6px 20px',
                       fontSize: 15,
-                      lineHeight: 1.45,
+                      fontWeight: 400,
+                      lineHeight: 1.5,
                       whiteSpace: 'pre-wrap',
                       overflowWrap: 'anywhere',
                     }}
@@ -782,10 +812,10 @@ export function ChatScreen({
                     style={{
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 8,
+                      gap: 6,
                       fontSize: 11.5,
                       color: 'var(--ds-ink-muted)',
-                      paddingInline: 4,
+                      paddingInline: 2,
                     }}
                   >
                     {msg.steered ? (
@@ -799,10 +829,9 @@ export function ChatScreen({
                         }}
                       >
                         <Glyph name="steer" size={12} />
-                        <span>Steered</span>
+                        <span>Queued</span>
                       </span>
                     ) : null}
-                    <span>{formatClockTime(msg.createdAt)}</span>
                     <button
                       type="button"
                       className="ds-btn"
@@ -811,213 +840,194 @@ export function ChatScreen({
                       style={{
                         width: 24,
                         height: 24,
-                        borderRadius: 6,
-                        color: copiedId === msg.id ? 'var(--ds-emerald)' : 'var(--ds-ink-muted)',
+                        borderRadius: 999,
+                        color: 'var(--ds-ink-muted)',
+                        opacity: 0.72,
                       }}
                     >
-                      <Glyph name={copiedId === msg.id ? 'check' : 'copy'} size={13} />
+                      <Glyph name={copiedId === msg.id ? 'check' : 'copy'} size={12.5} />
                     </button>
                   </div>
                 </article>
               )
             }
 
-            const prevUser = idx > 0 ? messages[idx - 1] : undefined
-            const elapsedSec =
-              prevUser && msg.createdAt > prevUser.createdAt
-                ? Math.max(1, Math.round((msg.createdAt - prevUser.createdAt) / 1000))
-                : 12
-            const mentioned = matchMentionedApp(msg.text, apps)
+            const mentionedApp = matchMentionedApp(msg.text, apps)
+            const creditPrompt = isOutOfCreditsNotice(msg.text)
 
             return (
               <article
                 key={msg.key}
                 style={{
-                  width: '100%',
+                  alignSelf: 'stretch',
                   display: 'flex',
                   flexDirection: 'column',
-                  gap: 6,
+                  gap: 7,
                 }}
               >
-                <WorkDivider
-                  working={msg.working}
-                  seconds={elapsedSec}
-                  onStop={msg.working ? () => void stopChatMessage() : undefined}
-                />
+                {msg.working ? <ActiveBuildPill onStop={() => void stopChatMessage()} /> : null}
 
-                <ToolStepsPill steps={msg.toolSteps} />
+                <ToolStepsDisclosure steps={msg.toolSteps} />
 
-                <MessageMarkdown text={msg.text} streaming={msg.working} />
+                <div
+                  style={{
+                    fontSize: 15,
+                    fontWeight: 400,
+                    lineHeight: 1.54,
+                    color: 'var(--ds-ink)',
+                    overflowWrap: 'anywhere',
+                  }}
+                >
+                  <MessageMarkdown text={msg.text} />
+                </div>
 
-                {mentioned ? (
+                {/* Compact Out-of-Credits Card */}
+                {creditPrompt ? (
                   <div
                     style={{
-                      marginTop: 6,
-                      padding: 10,
-                      borderRadius: 18,
+                      marginTop: 2,
+                      padding: '10px 12px',
+                      borderRadius: 16,
+                      backgroundColor: 'var(--ds-surface)',
+                      border: '1px solid var(--ds-coral)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 10,
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                      <Glyph name="credit" size={15} color="var(--ds-coral)" />
+                      <span style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ds-ink)' }}>
+                        Out of credits
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ds-btn ds-coral-pill"
+                      onClick={openPlans}
+                      style={{ minHeight: 32, padding: '0 12px', fontSize: 12.5, flexShrink: 0 }}
+                    >
+                      <span>$5 Top up</span>
+                    </button>
+                  </div>
+                ) : null}
+
+                {/* Subtle Inline App Row (Zero Nested Heavy Card) */}
+                {mentionedApp && !msg.working ? (
+                  <button
+                    type="button"
+                    className="ds-btn"
+                    aria-label={`Open ${mentionedApp.name}`}
+                    onClick={() => {
+                      One.Haptics.selection()
+                      selectApp(mentionedApp.slug, true)
+                    }}
+                    style={{
+                      marginTop: 2,
+                      padding: '8px 10px',
+                      borderRadius: 12,
                       backgroundColor: 'var(--ds-surface)',
                       border: '1px solid var(--ds-border)',
                       display: 'flex',
                       alignItems: 'center',
-                      gap: 12,
+                      justifyContent: 'space-between',
+                      gap: 10,
+                      width: '100%',
+                      maxWidth: 360,
+                      textAlign: 'left',
                     }}
                   >
-                    <img
-                      src={artworkForSlug(mentioned.slug)}
-                      alt=""
+                    <div
                       style={{
-                        width: 48,
-                        height: 48,
-                        borderRadius: 13,
-                        objectFit: 'cover',
-                        flexShrink: 0,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 10,
+                        minWidth: 0,
+                        flex: 1,
                       }}
-                    />
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div
-                        style={{
-                          fontSize: 14.5,
-                          fontWeight: 650,
-                          letterSpacing: '-0.015em',
-                          lineHeight: 1.25,
-                        }}
-                      >
-                        {mentioned.name}
-                      </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 6 }}>
-                        {CONSUMER_PLATFORMS.filter((p) => mentioned.platforms.includes(p)).map(
-                          (p) => {
-                            const dep = mentioned.deployments.find((d) => d.platform === p)
-                            return (
-                              <PlatformStatusGlyph
-                                key={p}
-                                platform={p}
-                                status={dep?.status}
-                                type={dep?.type}
-                                size={22}
-                              />
-                            )
-                          },
-                        )}
-                      </div>
-                    </div>
-                    <div style={{ display: 'flex', gap: 6 }}>
-                      {onOpenSplit ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-icon-circle-sm"
-                          aria-label={`Inspect ${mentioned.name} in split view`}
-                          onClick={() => {
-                            selectApp(mentioned.slug, false)
-                            onOpenSplit()
+                    >
+                      <AppGlyphTile name={mentionedApp.name} slug={mentionedApp.slug} size={30} />
+                      <div style={{ minWidth: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <span
+                          style={{
+                            fontSize: 13.5,
+                            fontWeight: 630,
+                            color: 'var(--ds-ink)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
                           }}
                         >
-                          <Glyph name="split" size={15} />
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="ds-btn ds-icon-circle-sm"
-                        aria-label={`Open ${mentioned.name}`}
-                        onClick={() => selectApp(mentioned.slug, true)}
-                      >
-                        <Glyph name="external" size={15} />
-                      </button>
+                          {mentionedApp.name}
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                          {CONSUMER_PLATFORMS.filter((p) => mentionedApp.platforms.includes(p)).map(
+                            (p) => (
+                              <PlatformIcon key={p} platform={p} size={12} />
+                            ),
+                          )}
+                        </span>
+                      </div>
                     </div>
-                  </div>
+                    <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
+                  </button>
                 ) : null}
 
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8,
-                    fontSize: 11.5,
-                    color: 'var(--ds-ink-muted)',
-                    paddingTop: 2,
-                  }}
-                >
-                  <span>{formatClockTime(msg.createdAt)}</span>
-                  <button
-                    type="button"
-                    className="ds-btn"
-                    aria-label="Copy assistant reply"
-                    onClick={() => void handleCopy(msg.id, msg.text)}
+                {!msg.working ? (
+                  <div
                     style={{
-                      width: 24,
-                      height: 24,
-                      borderRadius: 6,
-                      color: copiedId === msg.id ? 'var(--ds-emerald)' : 'var(--ds-ink-muted)',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      color: 'var(--ds-ink-muted)',
                     }}
                   >
-                    <Glyph name={copiedId === msg.id ? 'check' : 'copy'} size={13} />
-                  </button>
-                </div>
+                    <button
+                      type="button"
+                      className="ds-btn"
+                      aria-label="Copy response"
+                      onClick={() => void handleCopy(msg.id, msg.text)}
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: 999,
+                        color: 'var(--ds-ink-muted)',
+                        opacity: 0.72,
+                      }}
+                    >
+                      <Glyph name={copiedId === msg.id ? 'check' : 'copy'} size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="ds-btn"
+                      aria-label="Report response"
+                      disabled={reportedId === msg.id}
+                      onClick={() => void handleReport(msg.id, msg.text)}
+                      style={{
+                        width: 26,
+                        height: 26,
+                        borderRadius: 999,
+                        color: 'var(--ds-ink-muted)',
+                        opacity: 0.72,
+                      }}
+                    >
+                      <Glyph name={reportedId === msg.id ? 'check' : 'flag'} size={12.5} />
+                    </button>
+                  </div>
+                ) : null}
               </article>
             )
           })}
 
           {chatActive && !hasWorkingAssistant ? (
-            <WorkDivider working onStop={() => void stopChatMessage()} />
+            <ActiveBuildPill onStop={() => void stopChatMessage()} />
           ) : null}
 
-          {showConnectBanner ? (
-            <div
-              style={{
-                padding: '10px 12px',
-                borderRadius: 16,
-                backgroundColor: 'var(--ds-surface)',
-                border: '1px solid var(--ds-border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-                flexWrap: 'wrap',
-              }}
-            >
-              <span style={{ fontSize: 13, fontWeight: 550, color: 'var(--ds-ink-secondary)' }}>
-                Connect accounts to create &amp; ship apps
-              </span>
-              <div style={{ display: 'flex', gap: 8 }}>
-                {!connections.github ? (
-                  <button
-                    type="button"
-                    className="ds-btn ds-secondary-pill"
-                    onClick={() => {
-                      void connectProvider('github').then((f) => {
-                        if (f?.url) void One.Linking.open(f.url)
-                      })
-                    }}
-                    style={{ minHeight: 34, padding: '0 12px', fontSize: 12.5 }}
-                  >
-                    <Glyph name="github" size={15} />
-                    <span>GitHub</span>
-                  </button>
-                ) : null}
-                {!connections.convex ? (
-                  <button
-                    type="button"
-                    className="ds-btn ds-secondary-pill"
-                    onClick={() => {
-                      void connectProvider('convex').then((f) => {
-                        if (f?.url) void One.Linking.open(f.url)
-                      })
-                    }}
-                    style={{ minHeight: 34, padding: '0 12px', fontSize: 12.5 }}
-                  >
-                    <Glyph name="convex" size={15} />
-                    <span>Convex</span>
-                  </button>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
-          <div style={{ height: 4 }} />
+          <FactorySetupCard compact />
         </div>
       </div>
 
-      {/* Floating Expanding Composer (isolated from message list renders) */}
       <ChatComposer compact={compact} />
     </section>
   )

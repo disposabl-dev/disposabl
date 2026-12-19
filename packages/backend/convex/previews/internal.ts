@@ -48,6 +48,34 @@ const previewEntry = v.object({ preview: presentedPreview, deployments: v.array(
 export const getResult = v.union(previewEntry, v.null());
 const args = { ...getArgs, userId: v.id("users") };
 
+export async function resolveProofUrls(
+  ctx: QueryCtx,
+  proofs: Doc<"previews">["proofs"],
+) {
+  if (!proofs?.length) return [];
+  const items = await Promise.all(
+    proofs.map(async (p) => {
+      const [url, contentType] = await Promise.all([
+        ctx.storage.getUrl(p.storageId),
+        p.contentType !== undefined
+          ? Promise.resolve(p.contentType)
+          : ctx.db.system.get("_storage", p.storageId).then((m) => m?.contentType),
+      ]);
+      return url
+        ? {
+            storageId: p.storageId,
+            url,
+            ...(contentType ? { contentType } : {}),
+            ...(p.label ? { label: p.label } : {}),
+            ...(p.device ? { device: p.device } : {}),
+            ...(p.stage ? { stage: p.stage } : {}),
+          }
+        : null;
+    }),
+  );
+  return items.filter((x) => x !== null);
+}
+
 export async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, app: Doc<"apps">) {
   const deployments = await latestDeployments(ctx, preview.appId, preview._id),
     origin = previewOriginFor(app.slug, preview);
@@ -71,7 +99,12 @@ export const list = platform.internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await getOwnedApp(ctx, userId, appId);
     if (!app) return [];
-    const previews = await ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId)).collect();
+    const [pending, published, archived] = await Promise.all([
+      ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).order("desc").take(25),
+      ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).order("desc").take(25),
+      ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(10),
+    ]);
+    const previews = [...pending, ...published, ...archived].sort((a, b) => b._creationTime - a._creationTime);
     return Promise.all(previews.map((p) => resolvePreview(ctx, p, app)));
   },
 });
@@ -187,26 +220,11 @@ export const attachProof = platform.internalMutation({
       ...(nextVerification ? { verification: nextVerification } : {}),
     });
 
-    const resolved = await Promise.all(
-      nextProofs.map(async (p) => {
-        const url = await ctx.storage.getUrl(p.storageId);
-        return url
-          ? {
-              storageId: p.storageId,
-              url,
-              ...(p.contentType ? { contentType: p.contentType } : {}),
-              ...(p.label ? { label: p.label } : {}),
-              ...(p.device ? { device: p.device } : {}),
-              ...(p.stage ? { stage: p.stage } : {}),
-            }
-          : null;
-      }),
-    );
-
+    const proofUrls = await resolveProofUrls(ctx, nextProofs);
     return {
       previewId: previewDoc._id,
       previewSlug: previewDoc.previewSlug,
-      proofUrls: resolved.filter((x) => x !== null),
+      proofUrls,
     };
   },
 });
