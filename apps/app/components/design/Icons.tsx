@@ -64,6 +64,8 @@ export type GlyphName =
   | 'usb'
   | 'device-install'
   | 'eye'
+  | 'crosshair'
+  | 'tablet'
 
 type Shape =
   | { t: 'p'; d: string; f?: 'tint' | 'solid' | 'op'; op?: number; sw?: number; s?: 'none' }
@@ -336,6 +338,15 @@ const GLYPHS: Record<GlyphName, readonly Shape[]> = {
   eye: [
     { t: 'p', d: 'M2.5 12S6 6.5 12 6.5 21.5 12 21.5 12 18 17.5 12 17.5 2.5 12 2.5 12Z' },
     { t: 'c', cx: 12, cy: 12, r: 2.7 },
+  ],
+  crosshair: [
+    { t: 'c', cx: 12, cy: 12, r: 7.5 },
+    { t: 'p', d: 'M12 2.5v3.2M12 18.3v3.2M2.5 12h3.2M18.3 12h3.2' },
+    { t: 'c', cx: 12, cy: 12, r: 1.4, f: 'solid', s: 'none' },
+  ],
+  tablet: [
+    { t: 'r', x: 4.5, y: 2.5, w: 15, h: 19, rx: 2.5, f: 'tint' },
+    { t: 'c', cx: 12, cy: 18.2, r: 0.9, f: 'solid', s: 'none' },
   ],
 }
 
