@@ -956,6 +956,160 @@
       }
     },
     {
+      "path": "publishing/index/configureForUser",
+      "name": "publishing_index_configureForUser",
+      "command": [
+        "publishing",
+        "index",
+        "configure-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "configureForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Bind an app to App Store Connect or Google Play and auto-configure Apple webhooks and Play notification email.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "identifier": {
+            "type": "string"
+          },
+          "autoPublish": {
+            "type": "boolean"
+          },
+          "rolloutMode": {
+            "enum": [
+              "full",
+              "phased",
+              "staged_10"
+            ]
+          },
+          "playTrackSource": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "identifier"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/getDetailsForUser",
+      "name": "publishing_index_getDetailsForUser",
+      "command": [
+        "publishing",
+        "index",
+        "get-details-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "getDetailsForUser"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Inspect App Store and Google Play publishing setup, active releases, and status history for an app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/publishForUser",
+      "name": "publishing_index_publishForUser",
+      "command": [
+        "publishing",
+        "index",
+        "publish-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "publishForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Promote a TestFlight or Google Play Testing build directly to App Store or Google Play production review.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "buildId": {
+            "type": "string"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "buildNumber": {
+            "type": "string"
+          },
+          "whatsNew": {
+            "type": "string"
+          },
+          "reviewNotes": {
+            "type": "string"
+          },
+          "autoPublish": {
+            "type": "boolean"
+          },
+          "rolloutMode": {
+            "enum": [
+              "full",
+              "phased",
+              "staged_10"
+            ]
+          },
+          "replaceInReview": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "versionName",
+          "buildNumber"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "users/me",
       "name": "users_me",
       "command": [

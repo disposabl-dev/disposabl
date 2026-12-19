@@ -15,9 +15,11 @@ import { CONNECTION_FLOW_TTL_MS } from "../convex/connections/machine";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import { DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/deployments/machine";
 import { agentThread, machines } from "../convex/machines";
+import publishingSchema from "../convex/components/publishing/schema";
 import schema from "../convex/schema";
 
-const modules = import.meta.glob("../convex/**/*.{ts,js}");
+const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
+const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
 
 const mockAuthModules = {
   "./_generated/api.js": async () => ({}),
@@ -54,6 +56,7 @@ function setupTest() {
   const stateMachines = registerStateMachines(t);
   t.registerComponent("auth", defineSchema({}), mockAuthModules);
   t.registerComponent("files", defineSchema({}), mockFilesModules);
+  t.registerComponent("publishing", publishingSchema, publishingModules);
   return { t, stateMachines };
 }
 

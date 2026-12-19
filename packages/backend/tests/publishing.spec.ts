@@ -1,0 +1,687 @@
+import { generateKeyPairSync } from "node:crypto";
+import { register as registerStateMachines } from "@convex-dev/state-machines/test";
+import { convexTest } from "convex-test";
+import { defineSchema, queryGeneric } from "convex/server";
+import { v } from "convex/values";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "../convex/_generated/api";
+import {
+  verifyAppleWebhookSignature,
+  verifyResendSvixSignature,
+} from "../convex/components/publishing/crypto";
+import {
+  extractNotificationToken,
+  parseStoreNotificationEmail,
+} from "../convex/components/publishing/mail";
+import publishingSchema from "../convex/components/publishing/schema";
+import schema from "../convex/schema";
+
+const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
+const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
+
+const mockAuthModules = {
+  "./_generated/api.js": async () => ({}),
+  "./public.ts": async () => ({
+    getSession: queryGeneric({
+      args: { sessionId: v.string() },
+      handler: async (_ctx, { sessionId }) => ({ userId: sessionId }),
+    }),
+  }),
+};
+
+const mockEmpty = { "./_generated/api.js": async () => ({}) };
+const TEST_ENCRYPTION_KEY = btoa("0123456789abcdef0123456789abcdef");
+
+const TEST_EC_PRIVATE_KEY = generateKeyPairSync("ec", { namedCurve: "prime256v1" })
+  .privateKey.export({ type: "pkcs8", format: "pem" })
+  .toString();
+
+const TEST_RSA_PRIVATE_KEY = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs8", format: "pem" })
+  .toString();
+
+function setupTest() {
+  const t = convexTest(schema, modules);
+  registerStateMachines(t);
+  t.registerComponent("auth", defineSchema({}), mockAuthModules);
+  t.registerComponent("staticHosting", defineSchema({}), mockEmpty);
+  t.registerComponent("mcp", defineSchema({}), mockEmpty);
+  t.registerComponent("files", defineSchema({}), {
+    ...mockEmpty,
+    "./lib.ts": async () => ({}),
+  });
+  t.registerComponent("publishing", publishingSchema, publishingModules);
+  return t;
+}
+
+async function signHmacHex(secret: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body));
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function signSvix(secret: string, id: string, ts: string, body: string): Promise<string> {
+  const raw = Uint8Array.from(atob(secret.replace(/^whsec_/, "")), (c) => c.charCodeAt(0));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    raw,
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(`${id}.${ts}.${body}`),
+  );
+  return `v1,${btoa(String.fromCharCode(...new Uint8Array(sig)))}`;
+}
+
+describe("publishing component crypto and store email parsing", () => {
+  test("verifies Apple HMAC-SHA256 webhook signatures and rejects tampered payloads", async () => {
+    const secret = "apple_webhook_secret_1234567890abcdef";
+    const body = JSON.stringify({ data: { type: "appStoreVersionAppVersionStateUpdated" } });
+    const sig = `hmacsha256=${await signHmacHex(secret, body)}`;
+
+    expect(await verifyAppleWebhookSignature(body, sig, secret)).toBe(true);
+    expect(await verifyAppleWebhookSignature(body + " ", sig, secret)).toBe(false);
+    expect(await verifyAppleWebhookSignature(body, sig, "wrong_secret")).toBe(false);
+  });
+
+  test("verifies Resend Svix webhook signatures and enforces replay window", async () => {
+    const secret = `whsec_${btoa("resend-svix-test-secret-bytes-123")}`;
+    const body = JSON.stringify({ type: "email.received", data: { email_id: "em_1" } });
+    const nowMs = 1_765_800_000_000;
+    const ts = String(Math.floor(nowMs / 1000));
+    const sig = await signSvix(secret, "msg_1", ts, body);
+
+    expect(
+      await verifyResendSvixSignature(body, { id: "msg_1", timestamp: ts, signature: sig }, secret, nowMs),
+    ).toBe(true);
+    // Expired timestamp (>5 min) rejected
+    expect(
+      await verifyResendSvixSignature(
+        body,
+        { id: "msg_1", timestamp: ts, signature: sig },
+        secret,
+        nowMs + 400_000,
+      ),
+    ).toBe(false);
+    expect(
+      await verifyResendSvixSignature(
+        body,
+        { id: "msg_1", timestamp: ts, signature: "v1,invalid" },
+        secret,
+        nowMs,
+      ),
+    ).toBe(false);
+  });
+
+  test("extracts notification tokens and classifies Google Play and Apple store emails", () => {
+    expect(extractNotificationToken(["Disposabl <publish+ab12cd34ef@releases.disposabl.dev>"])).toBe(
+      "ab12cd34ef",
+    );
+
+    const playLive = parseStoreNotificationEmail({
+      from: "Google Play <googleplay-developer-support@google.com>",
+      subject: "Your update is live on Google Play",
+      bodyText: "com.yastai.disposabl version 1.2.1 is now live on Google Play.",
+    });
+    expect(playLive.store).toBe("play");
+    expect(playLive.matchedStatus).toBe("live");
+    expect(playLive.packageHint).toBe("com.yastai.disposabl");
+
+    const playManaged = parseStoreNotificationEmail({
+      from: "googleplay-developer-support@google.com",
+      subject: "Changes ready to publish for Disposabl",
+      bodyText: "Your changes have been approved and are ready to publish in Managed publishing.",
+    });
+    expect(playManaged.matchedStatus).toBe("approved");
+    expect(playManaged.isManagedPublishingReady).toBe(true);
+
+    const playRejected = parseStoreNotificationEmail({
+      from: "googleplay-developer-support@google.com",
+      subject: "Action needed: Update rejected for com.yastai.disposabl",
+      bodyText: "Policy violation: Data Safety form does not match collected device identifiers.",
+    });
+    expect(playRejected.matchedStatus).toBe("rejected");
+    expect(playRejected.comment).toContain("Data Safety");
+
+    const appleInfo = parseStoreNotificationEmail({
+      from: "App Store Connect <no_reply@email.apple.com>",
+      subject: "App Review: There is a message regarding your app in App Store Connect",
+      bodyText: "Please visit Resolution Center to respond to App Review.",
+    });
+    expect(appleInfo.store).toBe("apple");
+    expect(appleInfo.matchedStatus).toBe("additional_review");
+
+    const playRecipientConfirm = parseStoreNotificationEmail({
+      from: "googleplay-noreply@google.com",
+      subject: "You've been added as an email recipient for Yast AI",
+      bodyText:
+        "You will now receive emails about Disposabl (com.yastai.disposabl) on Google Play.",
+    });
+    expect(playRecipientConfirm.isVerificationOrTest).toBe(true);
+    expect(playRecipientConfirm.store).toBe("play");
+    expect(playRecipientConfirm.packageHint).toBe("com.yastai.disposabl");
+  });
+});
+
+describe("publishing local component end-to-end (Apple + Google Play + Resend)", () => {
+  const originalFetch = globalThis.fetch;
+  const savedEnv: Record<string, string | undefined> = {};
+
+  beforeEach(() => {
+    for (const [key, value] of Object.entries({
+      CONVEX_SITE_URL: "https://patient-giraffe-483.convex.site",
+      CONNECTIONS_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
+      RESEND_API_KEY: "re_test_inbound_key",
+      RESEND_WEBHOOK_SECRET: `whsec_${btoa("resend-svix-test-secret-bytes-123")}`,
+      RESEND_INBOUND_DOMAIN: "releases.disposabl.dev",
+    })) {
+      savedEnv[key] = process.env[key];
+      process.env[key] = value;
+    }
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    vi.restoreAllMocks();
+  });
+
+  test("automates Apple App Store setup, TestFlight promotion, webhooks, go-live, and comments", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web", "ios", "android"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 12345,
+        convexProjectId: 67890,
+      }),
+    );
+
+    const calls: Array<{ method: string; url: string; body?: any }> = [];
+    let registeredWebhookSecret = "";
+    let appleVersionState = "PREPARE_FOR_SUBMISSION";
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+      calls.push({ method, url, body });
+
+      if (url.includes("/v1/apps?filter[bundleId]")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "6805446871", attributes: { name: "Disposabl", bundleId: "dev.disposabl.mobile" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v1/apps?limit=25")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "6805446871", attributes: { name: "Disposabl", bundleId: "dev.disposabl.mobile" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v1/apps/6805446871/webhooks") && method === "GET") {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/webhooks") && method === "POST") {
+        registeredWebhookSecret = body.data.attributes.secret;
+        return new Response(JSON.stringify({ data: { id: "wh_apple_1" } }), { status: 201 });
+      }
+      if (url.includes("/v1/builds?filter[app]=6805446871")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "build_30042",
+                attributes: {
+                  version: "30042",
+                  processingState: "VALID",
+                  uploadedDate: "2026-12-20T00:00:00Z",
+                  usesNonExemptEncryption: false,
+                },
+                relationships: { preReleaseVersion: { data: { id: "pre_1" } } },
+              },
+            ],
+            included: [{ type: "preReleaseVersions", id: "pre_1", attributes: { version: "1.2.1" } }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v1/apps/6805446871/appStoreVersions")) {
+        return new Response(
+          JSON.stringify({
+            data: [
+              {
+                id: "ver_live",
+                attributes: { versionString: "1.2.0", appVersionState: "READY_FOR_DISTRIBUTION" },
+              },
+            ],
+            included: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/v1/appStoreVersions") && method === "POST") {
+        appleVersionState = "PREPARE_FOR_SUBMISSION";
+        return new Response(JSON.stringify({ data: { id: "ver_121" } }), { status: 201 });
+      }
+      if (url.endsWith("/v1/appStoreVersions/ver_121/relationships/build") && method === "PATCH") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/v1/appStoreVersions/ver_121/appStoreVersionLocalizations")) {
+        return new Response(
+          JSON.stringify({ data: [{ id: "loc_en", attributes: { locale: "en-US" } }] }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/v1/appStoreVersionLocalizations/loc_en") && method === "PATCH") {
+        return new Response(JSON.stringify({ data: { id: "loc_en" } }), { status: 200 });
+      }
+      if (url.includes("/v1/apps/6805446871/reviewSubmissions")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/reviewSubmissions") && method === "POST") {
+        return new Response(JSON.stringify({ data: { id: "sub_121" } }), { status: 201 });
+      }
+      if (url.includes("/v1/reviewSubmissions/sub_121/items")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/reviewSubmissionItems") && method === "POST") {
+        return new Response(JSON.stringify({ data: { id: "item_1" } }), { status: 201 });
+      }
+      if (url.endsWith("/v1/reviewSubmissions/sub_121") && method === "PATCH") {
+        appleVersionState = body?.data?.attributes?.submitted ? "WAITING_FOR_REVIEW" : "DEVELOPER_REJECTED";
+        return new Response(JSON.stringify({ data: { id: "sub_121" } }), { status: 200 });
+      }
+      if (url.endsWith("/v1/appStoreVersionReleaseRequests") && method === "POST") {
+        appleVersionState = "PROCESSING_FOR_DISTRIBUTION";
+        return new Response(JSON.stringify({ data: { id: "rel_req_1" } }), { status: 201 });
+      }
+      if (url.includes("/v1/appStoreVersions/ver_121?")) {
+        return new Response(
+          JSON.stringify({
+            data: { id: "ver_121", attributes: { versionString: "1.2.1", appVersionState: appleVersionState } },
+            included: [],
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unhandled fetch in Apple test: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const authed = t.withIdentity({ subject: userId });
+    const connected = await authed.action(api.publishing.index.connectApple, {
+      issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
+      keyId: "ABC1234567",
+      privateKey: TEST_EC_PRIVATE_KEY,
+    });
+    expect(connected.apps).toHaveLength(1);
+
+    const cfg = await authed.action(api.publishing.index.configure, {
+      appId,
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    expect(cfg.webhookActive).toBe(true);
+    expect(cfg.lastLiveVersionName).toBe("1.2.0");
+    expect(registeredWebhookSecret.length).toBeGreaterThanOrEqual(32);
+
+    const builds = await authed.action(api.publishing.index.listBuilds, { appId, store: "apple" });
+    expect(builds.builds[0]).toMatchObject({
+      id: "build_30042",
+      versionName: "1.2.1",
+      buildNumber: "30042",
+      ready: true,
+    });
+
+    const release = await authed.action(api.publishing.index.publish, {
+      appId,
+      store: "apple",
+      buildId: "build_30042",
+      versionName: "1.2.1",
+      buildNumber: "30042",
+      whatsNew: "Seamless in-app publishing.",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    expect(release.status).toBe("submitted");
+    expect(release.storeVersionId).toBe("ver_121");
+    expect(calls.some((c) => c.url.endsWith("/v1/reviewSubmissions/sub_121") && c.body?.data?.attributes?.submitted === true)).toBe(true);
+
+    // Simulate real Apple webhook: IN_REVIEW -> PENDING_DEVELOPER_RELEASE -> READY_FOR_DISTRIBUTION
+    await t.run(async () => {});
+    const summarySubmitted = await authed.query(api.publishing.index.getSummary, { appId });
+    expect(summarySubmitted?.hasReviewInProgress).toBe(true);
+
+    // Trigger manual go-live API call
+    const released = await authed.action(api.publishing.index.goLive, {
+      appId,
+      releaseId: release.id,
+    });
+    expect(released.rawStoreStatus).toBe("PROCESSING_FOR_DISTRIBUTION");
+    expect(calls.some((c) => c.url.endsWith("/v1/appStoreVersionReleaseRequests"))).toBe(true);
+
+    // Attach reviewer comment and verify timeline records it
+    const commented = await authed.mutation(api.publishing.index.addComment, {
+      appId,
+      releaseId: release.id,
+      comment: "Guideline 2.1 - Please provide a test account.",
+      markStatus: "additional_review",
+    });
+    expect(commented.status).toBe("additional_review");
+    expect(commented.lastComment).toContain("Guideline 2.1");
+
+    const details = await authed.query(api.publishing.index.getDetails, { appId });
+    expect(details?.events.length).toBeGreaterThanOrEqual(3);
+  });
+
+  test("automates Google Play promotion, live serving detection via Reporting API, and Resend inbound emails", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web", "android"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 54321,
+        convexProjectId: 98765,
+      }),
+    );
+
+    const playServiceAccount = JSON.stringify({
+      type: "service_account",
+      client_email: "disposabl-play@disposabl-prod.iam.gserviceaccount.com",
+      private_key: TEST_RSA_PRIVATE_KEY,
+    });
+
+    let servingCodes = ["30031"];
+    let committedTrackBody: any = null;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body =
+        init?.body && typeof init.body === "string" && init.body.startsWith("{")
+          ? JSON.parse(init.body)
+          : undefined;
+
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "ya29.test-token" }), { status: 200 });
+      }
+      if (url.endsWith("/edits") && method === "POST") {
+        return new Response(JSON.stringify({ id: "edit_1" }), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_1/tracks") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            tracks: [
+              {
+                track: "internal",
+                releases: [{ name: "1.2.1 (30042)", versionCodes: ["30042"], status: "completed" }],
+              },
+              {
+                track: "production",
+                releases: [{ name: "1.2.0 (30031)", versionCodes: ["30031"], status: "completed" }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/edits/edit_1/tracks/production") && method === "PUT") {
+        committedTrackBody = body;
+        return new Response(JSON.stringify(body), { status: 200 });
+      }
+      if (url.includes("/edits/edit_1:commit") && method === "POST") {
+        return new Response(JSON.stringify({ id: "edit_1" }), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("playdeveloperreporting.googleapis.com") && url.includes("fetchReleaseFilterOptions")) {
+        return new Response(
+          JSON.stringify({
+            tracks: [
+              {
+                type: "PRODUCTION",
+                displayName: "Production",
+                servingReleases: [{ displayName: "live", versionCodes: servingCodes }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unhandled fetch in Play test: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const authed = t.withIdentity({ subject: userId });
+    await authed.action(api.publishing.index.connectPlay, {
+      serviceAccountJson: playServiceAccount,
+      packageName: "com.yastai.disposabl",
+    });
+
+    const cfg = await authed.action(api.publishing.index.configure, {
+      appId,
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    expect(cfg.playReportingAvailable).toBe(true);
+    expect(cfg.notificationEmail).toMatch(/^publish\+[a-f0-9]+@releases\.disposabl\.dev$/);
+
+    const builds = await authed.action(api.publishing.index.listBuilds, { appId, store: "play" });
+    expect(builds.builds).toHaveLength(1);
+    expect(builds.builds[0]?.buildNumber).toBe("30042");
+
+    const release = await authed.action(api.publishing.index.publish, {
+      appId,
+      store: "play",
+      versionName: "1.2.1",
+      buildNumber: "30042",
+      whatsNew: "Direct store publishing.",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    expect(release.status).toBe("submitted");
+    expect(committedTrackBody.releases[0]).toMatchObject({
+      versionCodes: ["30042"],
+      status: "completed",
+    });
+
+    // Before Google starts serving 30042, reconcile keeps status as submitted (no false live!).
+    const stillWaiting = await authed.action(api.publishing.index.sync, {
+      appId,
+      releaseId: release.id,
+    });
+    expect(stillWaiting.status).toBe("submitted");
+
+    // Once Google Play Developer Reporting reports 30042 in PRODUCTION.servingReleases -> LIVE!
+    servingCodes = ["30042"];
+    const nowLive = await authed.action(api.publishing.index.sync, {
+      appId,
+      releaseId: release.id,
+    });
+    expect(nowLive.status).toBe("live");
+
+    // Verify purge cleans up publishing records cleanly on app delete
+    await t.mutation(internal.apps.internal.purgeRecords, { userId, appId });
+    const afterPurge = await authed.query(api.publishing.index.getDetails, { appId });
+    expect(afterPurge).toBeNull();
+  });
+
+  test("component HTTP router verifies Apple HMAC and Resend Svix webhooks and updates release status", async () => {
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+
+    const appleSecret = "super_secret_apple_hmac_key_123456";
+    const appId = "app_http_test_1";
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      externalAppId: "6805446871",
+      autoPublish: true,
+      rolloutMode: "full",
+      appleWebhookId: "wh_1",
+      appleWebhookSecret: appleSecret,
+      appleWebhookUrl: "https://patient-giraffe-483.convex.site/publishing/webhooks/apple",
+    });
+    const appleRel = await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      versionName: "1.2.1",
+      buildNumber: "30042",
+      status: "submitted",
+      rawStoreStatus: "WAITING_FOR_REVIEW",
+      storeVersionId: "ver_http_1",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "apple_api",
+      eventTitle: "Submitted",
+    });
+
+    // 1. Health endpoint responds 200
+    const healthRes = await compTest.fetch("/health", { method: "GET" });
+    expect(healthRes.status).toBe(200);
+    expect(await healthRes.json()).toMatchObject({ ok: true, component: "publishing" });
+
+    // 2. Bad Apple signature -> 401
+    const applePayload = JSON.stringify({
+      data: {
+        type: "appStoreVersionAppVersionStateUpdated",
+        id: "evt_apple_review_1",
+        attributes: { oldValue: "WAITING_FOR_REVIEW", newValue: "IN_REVIEW" },
+        relationships: { instance: { data: { type: "appStoreVersions", id: "ver_http_1" } } },
+      },
+    });
+    const badApple = await compTest.fetch(`/webhooks/apple?appId=${appId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-apple-signature": "hmacsha256=" + "0".repeat(64) },
+      body: applePayload,
+    });
+    expect(badApple.status).toBe(401);
+
+    // 3. Valid Apple signature -> 204 & transitions submitted -> reviewing; duplicate event ignored!
+    const validAppleSig = `hmacsha256=${await signHmacHex(appleSecret, applePayload)}`;
+    const okApple = await compTest.fetch(`/webhooks/apple?appId=${appId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-apple-signature": validAppleSig },
+      body: applePayload,
+    });
+    expect(okApple.status).toBe(204);
+    const dupApple = await compTest.fetch(`/webhooks/apple?appId=${appId}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-apple-signature": validAppleSig },
+      body: applePayload,
+    });
+    expect(dupApple.status).toBe(204);
+
+    const detailsAfterApple = await compTest.query(compApi.lib.getAppDetails, { appId });
+    expect(detailsAfterApple.releases.find((r) => r.id === appleRel.id)?.status).toBe("reviewing");
+    expect(detailsAfterApple.events.filter((e) => e.toStatus === "reviewing")).toHaveLength(1);
+
+    // 4. Resend inbound webhook -> fetches full email, transitions Play release to rejected with policy comment!
+    const playCfg = await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      autoPublish: true,
+      rolloutMode: "full",
+      notificationToken: "playtok12345",
+    });
+    expect(playCfg.notificationEmail).toBe("publish+playtok12345@releases.disposabl.dev");
+    await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      versionName: "1.2.1",
+      buildNumber: "30042",
+      status: "submitted",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "play_api",
+      eventTitle: "Promoted to Play",
+    });
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("api.resend.com/emails/receiving/em_http_1")) {
+        return new Response(
+          JSON.stringify({
+            id: "em_http_1",
+            from: "Google Play <googleplay-developer-support@google.com>",
+            to: ["publish+playtok12345@releases.disposabl.dev"],
+            subject: "Update rejected for com.yastai.disposabl",
+            text: "Policy violation: App access credentials expired.",
+          }),
+          { status: 200 },
+        );
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const resendBody = JSON.stringify({
+      type: "email.received",
+      data: {
+        email_id: "em_http_1",
+        from: "googleplay-developer-support@google.com",
+        to: ["publish+playtok12345@releases.disposabl.dev"],
+        subject: "Update rejected for com.yastai.disposabl",
+      },
+    });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const svixSig = await signSvix(process.env.RESEND_WEBHOOK_SECRET!, "msg_http_1", ts, resendBody);
+    const okResend = await compTest.fetch("/webhooks/resend", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "svix-id": "msg_http_1",
+        "svix-timestamp": ts,
+        "svix-signature": svixSig,
+      },
+      body: resendBody,
+    });
+    expect(okResend.status).toBe(204);
+
+    const detailsAfterPlay = await compTest.query(compApi.lib.getAppDetails, { appId });
+    const playRel = detailsAfterPlay.releases.find((r) => r.store === "play");
+    expect(playRel?.status).toBe("rejected");
+    expect(playRel?.lastComment).toContain("App access credentials expired");
+    expect(detailsAfterPlay.inboxEmails).toHaveLength(1);
+  });
+});

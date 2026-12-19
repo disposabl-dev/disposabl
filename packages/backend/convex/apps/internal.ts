@@ -133,6 +133,7 @@ export const purgeRecords = internalMutation({
       await ctx.db.delete("appSecrets", s._id);
     }
     if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(appId) });
     await ctx.db.delete("apps", appId);
     return { done: true, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
   },

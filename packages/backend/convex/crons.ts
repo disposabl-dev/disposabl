@@ -5,5 +5,6 @@ const crons = cronJobs();
 
 crons.daily("prune state machine history", { hourUTC: 4, minuteUTC: 17 }, internal.machines.pruneOldHistory, {});
 crons.daily("prune old telemetry events", { hourUTC: 4, minuteUTC: 37 }, internal.telemetry.pruneOldEvents, {});
+crons.interval("reconcile active store releases", { minutes: 10 }, internal.publishing.index.reconcileDue, {});
 
 export default crons;

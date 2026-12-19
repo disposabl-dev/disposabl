@@ -5,9 +5,11 @@ import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { appSecretScope, unsealSecret } from "../convex/lib/core";
+import publishingSchema from "../convex/components/publishing/schema";
 import schema from "../convex/schema";
 
-const modules = import.meta.glob("../convex/**/*.{ts,js}");
+const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
+const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
 
 const mockAuthModules = {
   "./_generated/api.js": async () => ({}),
@@ -32,6 +34,7 @@ function setupTest() {
     ...mockEmpty,
     "./lib.ts": async () => ({}),
   });
+  t.registerComponent("publishing", publishingSchema, publishingModules);
   return t;
 }
 

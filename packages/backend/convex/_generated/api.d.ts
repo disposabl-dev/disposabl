@@ -51,6 +51,7 @@ import type * as platformKeys from "../platformKeys.js";
 import type * as previews_index from "../previews/index.js";
 import type * as previews_internal from "../previews/internal.js";
 import type * as previews_machine from "../previews/machine.js";
+import type * as publishing_index from "../publishing/index.js";
 import type * as states from "../states.js";
 import type * as stores from "../stores.js";
 import type * as telemetry from "../telemetry.js";
@@ -108,6 +109,7 @@ declare const fullApi: ApiFromModules<{
   "previews/index": typeof previews_index;
   "previews/internal": typeof previews_internal;
   "previews/machine": typeof previews_machine;
+  "publishing/index": typeof publishing_index;
   states: typeof states;
   stores: typeof stores;
   telemetry: typeof telemetry;
@@ -157,4 +159,5 @@ export declare const components: {
   macosHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"macosHosting">;
   otaHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"otaHosting">;
   files: import("@disposabl/kit/server/files/_generated/component.js").ComponentApi<"files">;
+  publishing: import("../components/publishing/_generated/component.js").ComponentApi<"publishing">;
 };

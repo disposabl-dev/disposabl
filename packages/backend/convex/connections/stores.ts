@@ -17,8 +17,8 @@ type ApplePayload = {
   issuerId: string;
   keyId: string;
   privateKey: string;
-  p12: string;
-  password: string;
+  p12?: string;
+  password?: string;
   certificateId?: string;
 };
 
@@ -33,8 +33,8 @@ const appleSaveArgs = {
   issuerId: v.string(),
   keyId: v.string(),
   privateKey: v.string(),
-  p12: v.string(),
-  password: v.string(),
+  p12: v.optional(v.string()),
+  password: v.optional(v.string()),
   certificateId: v.optional(v.string()),
   macos: v.optional(macosInput),
 };
@@ -75,8 +75,8 @@ async function saveAppleImpl(
     issuerId: string;
     keyId: string;
     privateKey: string;
-    p12: string;
-    password: string;
+    p12?: string;
+    password?: string;
     certificateId?: string;
     macos?: { p12: string; password: string; identity: string; expiresAt: number };
   },
@@ -84,23 +84,44 @@ async function saveAppleImpl(
   const issuerId = input.issuerId.trim();
   const keyId = input.keyId.trim();
   const privateKey = input.privateKey.trim();
-  const p12 = input.p12.trim();
-  const password = input.password;
+  const rawP12 = input.p12?.trim();
+  const rawPassword = input.password;
   ensure(UUID_RE.test(issuerId), "App Store Connect issuerId must be a valid UUID.", 400);
   ensure(KEY_ID_RE.test(keyId), "App Store Connect keyId is invalid.", 400);
   ensure(privateKey.includes("PRIVATE KEY"), "App Store Connect privateKey must be a PEM key.", 400);
-  ensure(p12.length >= 32 && password.length > 0, "Apple Distribution .p12 and password are required.", 400);
+  if (rawP12 !== undefined || rawPassword !== undefined) {
+    ensure(
+      Boolean(rawP12 && rawP12.length >= 32 && rawPassword && rawPassword.length > 0),
+      "Apple Distribution .p12 and password must both be provided together.",
+      400,
+    );
+  }
+
+  // Preserve existing .p12 / macOS identity if user updates only their App Store Connect API key.
+  const existingConn = await ctx.runQuery(internal.connections.internal.get, { userId });
+  let preservedP12 = rawP12;
+  let preservedPassword = rawPassword;
+  let preservedCertId = input.certificateId?.trim();
+  if ((!preservedP12 || !preservedPassword) && existingConn?.apple?.issuerId === issuerId) {
+    const prevRaw = await unsealSecret(userId, appleScope(issuerId), existingConn.apple.sealedCredentials);
+    if (prevRaw) {
+      const prev = JSON.parse(prevRaw) as ApplePayload;
+      preservedP12 = preservedP12 ?? prev.p12;
+      preservedPassword = preservedPassword ?? prev.password;
+      preservedCertId = preservedCertId ?? prev.certificateId;
+    }
+  }
 
   const payload: ApplePayload = {
     issuerId,
     keyId,
     privateKey,
-    p12,
-    password,
-    ...(input.certificateId?.trim() ? { certificateId: input.certificateId.trim() } : {}),
+    ...(preservedP12 && preservedPassword ? { p12: preservedP12, password: preservedPassword } : {}),
+    ...(preservedCertId ? { certificateId: preservedCertId } : {}),
   };
   const sealedCredentials = await sealSecret(userId, appleScope(issuerId), JSON.stringify(payload));
-  let macos: { sealedIdentity: string; expiresAt: number } | undefined;
+  let macos: { sealedIdentity: string; expiresAt: number } | undefined =
+    existingConn?.apple?.issuerId === issuerId ? existingConn.apple.macos : undefined;
   if (input.macos) {
     ensure(input.macos.p12.trim().length >= 32 && input.macos.password.length > 0 && input.macos.identity.trim().length > 0, "Invalid macOS Developer ID identity.", 400);
     macos = {
@@ -183,6 +204,43 @@ export const disconnect = mutation({
   },
 });
 
+export async function resolveStorePublishingCredentials(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+): Promise<{
+  apple?: { issuerId: string; keyId: string; privateKey: string };
+  play?: { clientEmail: string; serviceAccountJson: string };
+}> {
+  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+  if (!saved) return {};
+  const result: {
+    apple?: { issuerId: string; keyId: string; privateKey: string };
+    play?: { clientEmail: string; serviceAccountJson: string };
+  } = {};
+
+  if (saved.apple) {
+    const raw = await unsealSecret(userId, appleScope(saved.apple.issuerId), saved.apple.sealedCredentials);
+    ensure(raw, "Could not decrypt saved Apple App Store Connect credentials.", 500);
+    const parsed = JSON.parse(raw) as ApplePayload;
+    result.apple = {
+      issuerId: parsed.issuerId,
+      keyId: parsed.keyId,
+      privateKey: parsed.privateKey,
+    };
+  }
+
+  if (saved.play) {
+    const raw = await unsealSecret(userId, playScope(saved.play.clientEmail), saved.play.sealedCredentials);
+    ensure(raw, "Could not decrypt saved Google Play credentials.", 500);
+    result.play = {
+      clientEmail: saved.play.clientEmail,
+      serviceAccountJson: raw,
+    };
+  }
+
+  return result;
+}
+
 export async function resolveStoreGithubEntries(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -199,9 +257,13 @@ export async function resolveStoreGithubEntries(
       { name: "APP_STORE_CONNECT_ISSUER_ID", value: parsed.issuerId },
       { name: "APP_STORE_CONNECT_KEY_ID", value: parsed.keyId },
       { name: "APP_STORE_CONNECT_PRIVATE_KEY", value: parsed.privateKey },
-      { name: "IOS_DISTRIBUTION_P12_BASE64", value: parsed.p12 },
-      { name: "IOS_DISTRIBUTION_P12_PASSWORD", value: parsed.password },
     );
+    if (parsed.p12 && parsed.password) {
+      entries.push(
+        { name: "IOS_DISTRIBUTION_P12_BASE64", value: parsed.p12 },
+        { name: "IOS_DISTRIBUTION_P12_PASSWORD", value: parsed.password },
+      );
+    }
   }
 
   if (saved.play) {

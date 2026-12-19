@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-12-20
+
+### Publish straight to the App Store and Google Play
+Platforms: iOS, Android, Mac, Web
+
+Take builds from TestFlight and Google Play testing all the way to live store releases right from your app details page.
+
+- Submit a TestFlight or Google Play testing build to production with a single tap, with automatic release after approval or staged rollouts.
+- Track review progress at a glance with a live summary right in app details and a full status log for each release.
+- Go live manually, pause or expand rollouts, cancel pending reviews, and send store review feedback straight into chat to fix issues fast.
+- Connect optional Google Play email notifications to automatically capture release updates and policy feedback.
+
 ## 2026-12-19
 
 ### Redesigned Studio, unified releases, and Mac device install

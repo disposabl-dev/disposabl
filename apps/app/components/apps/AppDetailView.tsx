@@ -15,6 +15,8 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
+import { PublishSummaryRow } from './PublishSummaryRow'
+import type { StoreKind } from '../../lib/publishingData'
 
 const AndroidInstallModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.AndroidInstallModal })),
@@ -28,6 +30,7 @@ const QrShareModal = lazy(() =>
 const NearbyInstallModal = lazy(() =>
   import('./NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
 )
+const PublishModal = lazy(() => import('./PublishModal').then((m) => ({ default: m.PublishModal })))
 
 const IS_STORE_MOBILE = platform === 'ios' || platform === 'android'
 const IS_MACOS = platform === 'macos'
@@ -74,6 +77,7 @@ export function AppDetailView({
     activeTab,
     activeAppPreviews,
     isDemo,
+    isAuthenticated,
     deleteApp,
     selectApp,
     launchPromptInChat,
@@ -97,6 +101,10 @@ export function AppDetailView({
     androidUrl?: string
     platform?: 'ios' | 'android'
   }>({ open: false })
+  const [publishModal, setPublishModal] = useState<{ open: boolean; store: StoreKind }>({
+    open: false,
+    store: 'apple',
+  })
   const [qrOpen, setQrOpen] = useState(false)
   const [devOpen, setDevOpen] = useState(false)
   const [errorInspect, setErrorInspect] = useState<AppDeployment | null>(null)
@@ -109,6 +117,7 @@ export function AppDetailView({
   const devSurfaces = DEV_PLATFORMS.filter((d) => app.platforms.includes(d.key))
   const canInstallNearby =
     IS_MACOS && (app.platforms.includes('ios') || app.platforms.includes('android'))
+  const hasMobileStores = app.platforms.includes('ios') || app.platforms.includes('android')
   const showPreviewControls = activeAppPreviews.length > 5 || Boolean(previewSearch)
 
   const filteredPreviews = useMemo(() => {
@@ -230,6 +239,25 @@ export function AppDetailView({
         </div>
 
         <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+          {hasMobileStores ? (
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill"
+              aria-label={`Publish ${app.name} to app stores`}
+              onClick={() => {
+                hapticSelection()
+                setPublishModal({
+                  open: true,
+                  store: app.platforms.includes('ios') ? 'apple' : 'play',
+                })
+              }}
+              style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
+            >
+              <Glyph name="share" size={13} />
+              <span>Publish</span>
+            </button>
+          ) : null}
+
           {!(embeddedInSplit && activeTab === 'chat') ? (
             <button
               type="button"
@@ -408,6 +436,21 @@ export function AppDetailView({
             ))}
           </div>
         </div>
+      ) : null}
+
+      {hasMobileStores ? (
+        <PublishSummaryRow
+          app={app}
+          isDemo={isDemo}
+          isAuthenticated={isAuthenticated}
+          onOpenPublish={(initialStore) => {
+            hapticSelection()
+            setPublishModal({
+              open: true,
+              store: initialStore ?? (app.platforms.includes('ios') ? 'apple' : 'play'),
+            })
+          }}
+        />
       ) : null}
 
       <section aria-label="Production and branch previews" className="ds-row-list">
@@ -705,6 +748,16 @@ export function AppDetailView({
       {qrOpen ? (
         <Suspense fallback={null}>
           <QrShareModal open onOpenChange={setQrOpen} app={app} />
+        </Suspense>
+      ) : null}
+      {publishModal.open ? (
+        <Suspense fallback={null}>
+          <PublishModal
+            open
+            onOpenChange={(open) => setPublishModal((s) => ({ ...s, open }))}
+            app={app}
+            initialStore={publishModal.store}
+          />
         </Suspense>
       ) : null}
 
