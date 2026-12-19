@@ -3,7 +3,7 @@
   "private": true,
   "sideEffects": ["**/*.css"],
   "scripts": {
-    "lint": "bun scripts/changelog.ts && bun check --no-script -p server && bun check --no-script --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && bun lint --no-script server --report-unused-disable-directives --max-warnings 0"
+    "lint": "bun check --no-script -p server && bun check --no-script --types bun --skipLibCheck scripts/*.ts one.ts routes.ts && bun lint --no-script server --report-unused-disable-directives --max-warnings 0"
   },
   "exports": {
     "./one": "./one.ts",

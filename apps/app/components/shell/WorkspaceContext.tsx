@@ -1,4 +1,3 @@
-import { One } from 'one'
 import {
   Component,
   createContext,
@@ -10,14 +9,8 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type {
-  AppItem,
-  AppPreviewItem,
-  ChatMessageItem,
-  ConnectionsState,
-  PlatformKey,
-  TabId,
-} from '../../lib/types'
+import { hapticSelection, readStorage, writeStorage } from '../../lib/native'
+import type { AppItem, AppPreviewItem, ConnectionsState, PlatformKey, TabId } from '../../lib/types'
 import { loadDraftPrompt, readInitialRoute, saveDraftPrompt, syncRouteUrl } from '../../lib/urlSync'
 import {
   canUseLiveConvex,
@@ -26,6 +19,7 @@ import {
   useOfflineWorkspaceData,
   type SendAttachmentInput,
   type WorkspaceBackendData,
+  type WorkspaceChatData,
 } from '../../lib/workspaceData'
 
 const WATCHED_GUIDES_KEY = 'disposabl.guides.watched.v1'
@@ -60,13 +54,7 @@ export type WorkspaceContextValue = {
   connectProvider: (
     provider: 'github' | 'convex',
   ) => Promise<{ url: string; fallbackUrl?: string } | null>
-  messages: ChatMessageItem[]
-  hasMoreMessages: boolean
-  remainingEarlierCount: number
-  loadingEarlier: boolean
-  loadEarlierMessages: () => void
   chatActive: boolean
-  chatLoading: boolean
   sendChatMessage: (
     text: string,
     attachments?: SendAttachmentInput[],
@@ -100,6 +88,7 @@ export type WorkspaceContextValue = {
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null)
+const ChatMessagesContext = createContext<WorkspaceChatData | null>(null)
 const ChatDraftContext = createContext<{
   chatDraft: string
   setChatDraft: (next: string | ((prev: string) => string)) => void
@@ -150,7 +139,7 @@ function WorkspaceProviderInner({
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
     try {
-      const raw = One.Storage.getItem(WATCHED_GUIDES_KEY)
+      const raw = readStorage(WATCHED_GUIDES_KEY)
       return raw ? (JSON.parse(raw) as string[]) : []
     } catch {
       return []
@@ -180,7 +169,7 @@ function WorkspaceProviderInner({
   }, [])
 
   const openPlans = useCallback(() => {
-    One.Haptics.selection()
+    hapticSelection()
     if (onOpenPlans) {
       onOpenPlans()
       return
@@ -223,6 +212,26 @@ function WorkspaceProviderInner({
     })
   }, [])
 
+  const {
+    apps,
+    appsLoading,
+    activeAppPreviews,
+    isDemo,
+    isAuthenticated,
+    credits,
+    activePlan,
+    createApp,
+    deleteApp,
+    connections,
+    connectProvider,
+    chatActive,
+    sendChatMessage,
+    stopChatMessage,
+    reportContent,
+    generateUploadUrl,
+    chat,
+  } = backend
+
   const launchPromptInChat = useCallback(
     (prompt: string, options?: { autoSend?: boolean }) => {
       const clean = prompt.trim()
@@ -230,39 +239,43 @@ function WorkspaceProviderInner({
       setActiveTabState('chat')
       if (onNavigateTab) onNavigateTab('chat')
       else syncRouteUrl('chat', selectedAppSlug)
-      if (options?.autoSend && !backend.chatActive) {
+      if (options?.autoSend && !chatActive) {
         setChatDraft('')
-        void backend.sendChatMessage(clean)
+        void sendChatMessage(clean)
       } else {
         setChatDraft(clean)
-        if (backend.chatActive) {
+        if (chatActive) {
           showToast('Build active — tap Send to steer', 'neutral')
         }
       }
     },
-    [backend, onNavigateTab, selectedAppSlug, setActiveTabState, setChatDraft, showToast],
+    [
+      chatActive,
+      onNavigateTab,
+      selectedAppSlug,
+      sendChatMessage,
+      setActiveTabState,
+      setChatDraft,
+      showToast,
+    ],
   )
 
   const markGuideWatched = useCallback((id: string) => {
     setWatchedGuides((prev) => {
       if (prev.includes(id)) return prev
       const next = [...prev, id]
-      try {
-        One.Storage.setItem(WATCHED_GUIDES_KEY, JSON.stringify(next))
-      } catch {
-        // Ignore storage errors.
-      }
+      writeStorage(WATCHED_GUIDES_KEY, JSON.stringify(next))
       return next
     })
   }, [])
 
   const activeApp = useMemo(() => {
     if (selectedAppSlug) {
-      const found = backend.apps.find((a) => a.slug === selectedAppSlug)
+      const found = apps.find((a) => a.slug === selectedAppSlug)
       if (found) return found
     }
-    return backend.apps[0] ?? null
-  }, [backend.apps, selectedAppSlug])
+    return apps[0] ?? null
+  }, [apps, selectedAppSlug])
 
   const draftValue = useMemo(() => ({ chatDraft, setChatDraft }), [chatDraft, setChatDraft])
 
@@ -274,28 +287,22 @@ function WorkspaceProviderInner({
       selectedAppSlug,
       selectApp,
       activeApp,
-      activeAppPreviews: backend.activeAppPreviews,
-      apps: backend.apps,
-      appsLoading: backend.appsLoading,
-      isDemo: backend.isDemo,
-      isAuthenticated: backend.isAuthenticated,
-      credits: backend.credits,
-      activePlan: backend.activePlan,
-      createApp: backend.createApp,
-      deleteApp: backend.deleteApp,
-      connections: backend.connections,
-      connectProvider: backend.connectProvider,
-      messages: backend.chat.messages,
-      hasMoreMessages: backend.chat.hasMoreMessages,
-      remainingEarlierCount: backend.chat.remainingEarlierCount,
-      loadingEarlier: backend.chat.loadingEarlier,
-      loadEarlierMessages: backend.chat.loadEarlierMessages,
-      chatActive: backend.chatActive,
-      chatLoading: backend.chat.chatLoading,
-      sendChatMessage: backend.sendChatMessage,
-      stopChatMessage: backend.stopChatMessage,
-      reportContent: backend.reportContent,
-      generateUploadUrl: backend.generateUploadUrl,
+      activeAppPreviews,
+      apps,
+      appsLoading,
+      isDemo,
+      isAuthenticated,
+      credits,
+      activePlan,
+      createApp,
+      deleteApp,
+      connections,
+      connectProvider,
+      chatActive,
+      sendChatMessage,
+      stopChatMessage,
+      reportContent,
+      generateUploadUrl,
       setChatDraft,
       launchPromptInChat,
       watchedGuides,
@@ -318,10 +325,22 @@ function WorkspaceProviderInner({
     [
       actions,
       activeApp,
+      activeAppPreviews,
+      activePlan,
       activeStoryId,
+      apps,
+      appsLoading,
+      chatActive,
+      connectProvider,
+      connections,
+      createApp,
+      credits,
+      deleteApp,
       effectiveTab,
+      generateUploadUrl,
+      isAuthenticated,
+      isDemo,
       isSplit,
-      backend,
       launchPromptInChat,
       markGuideWatched,
       newAppOpen,
@@ -330,12 +349,15 @@ function WorkspaceProviderInner({
       openPlans,
       plansModalOpen,
       previewSheetOpen,
+      reportContent,
       selectApp,
       selectedAppSlug,
+      sendChatMessage,
       setActiveTab,
       setChatDraft,
       setPreviewSheetOpen,
       showToast,
+      stopChatMessage,
       toast,
       watchedGuides,
     ],
@@ -343,7 +365,9 @@ function WorkspaceProviderInner({
 
   return (
     <WorkspaceContext.Provider value={value}>
-      <ChatDraftContext.Provider value={draftValue}>{children}</ChatDraftContext.Provider>
+      <ChatMessagesContext.Provider value={chat}>
+        <ChatDraftContext.Provider value={draftValue}>{children}</ChatDraftContext.Provider>
+      </ChatMessagesContext.Provider>
     </WorkspaceContext.Provider>
   )
 }
@@ -423,6 +447,12 @@ export function WorkspaceProvider(props: ProviderShellProps) {
 export function useWorkspace(): WorkspaceContextValue {
   const ctx = useContext(WorkspaceContext)
   if (!ctx) throw new Error('useWorkspace must be used inside WorkspaceProvider')
+  return ctx
+}
+
+export function useChatMessages(): WorkspaceChatData {
+  const ctx = useContext(ChatMessagesContext)
+  if (!ctx) throw new Error('useChatMessages must be used inside WorkspaceProvider')
   return ctx
 }
 

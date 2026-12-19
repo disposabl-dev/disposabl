@@ -3,6 +3,7 @@ import { Dialog } from 'one/ui'
 import type { PanelProps } from './Native'
 
 export { Layout, mobile } from '../welcome/Mobile'
+export const DesktopWelcome = undefined
 
 export function CloseButton({ onClose }: { onClose: () => void; scheme?: string }) {
   return (

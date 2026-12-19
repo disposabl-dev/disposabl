@@ -21,13 +21,6 @@ const kitImports = {
         path: resolveSync("./client/payments/Store.off.ts", import.meta.dir),
       }));
     }
-    // One follows Convex's source maps on native. Resolve its .js specifiers
-    // against the original TypeScript files just as Bun does on the web.
-    build.onResolve({ filter: /\.js$/ }, ({ importer, path, resolveDir }) => {
-      if (importer.includes("/convex/src/")) {
-        return { path: resolveSync(path, resolveDir) };
-      }
-    });
   },
 };
 
@@ -93,8 +86,6 @@ export function resolveApp({
       },
       web: {
         defaultRenderMode: "ssg",
-        hydrate: "load",
-        linkPrefetch: "viewport",
       },
       native:
         apple || android

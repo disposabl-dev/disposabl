@@ -1,7 +1,7 @@
 import './feedback.css'
 import { useMutation } from 'convex/react'
 import type { FunctionReference } from 'convex/server'
-import { One, usePathname } from 'one'
+import { platform as onePlatform, usePathname } from 'one'
 import { Button, Dialog, TextArea } from 'one/ui'
 import { useState } from 'react'
 import { pickFiles, type PickedFile } from './picker'
@@ -53,7 +53,7 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
           return { storageId: json.storageId, filename: file.name, contentType: file.type }
         }),
       )
-      const platform = One.platform ?? 'web'
+      const platform = onePlatform ?? 'web'
       const res = await submitReport({
         kind,
         message: trimmed,

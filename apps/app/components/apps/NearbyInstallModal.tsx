@@ -1,6 +1,12 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
+import { Dialog, Input } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  copyText,
+  hapticImpact,
+  hapticNotification,
+  hapticSelection,
+  openExternalUrl,
+} from '../../lib/native'
 import {
   installToNearbyDevice,
   pairNearbyAndroidWifi,
@@ -39,10 +45,10 @@ export function NearbyInstallModal({
   )
   const [scanning, setScanning] = useState(false)
   const [scan, setScan] = useState<NearbyScanResult | null>(null)
-  const [selectedDeviceId, setSelectedDeviceId] = useState<string>('')
-  const [selectedIdentityId, setSelectedIdentityId] = useState<string>('')
+  const [selectedDeviceId, setSelectedDeviceId] = useState('')
+  const [selectedIdentityId, setSelectedIdentityId] = useState('')
   const [phase, setPhase] = useState<InstallPhase>('idle')
-  const [statusMessage, setStatusMessage] = useState<string>('')
+  const [statusMessage, setStatusMessage] = useState('')
   const [wifiPairOpen, setWifiPairOpen] = useState(false)
   const [wifiAddr, setWifiAddr] = useState('')
   const [wifiCode, setWifiCode] = useState('')
@@ -59,16 +65,14 @@ export function NearbyInstallModal({
       const result = await scanNearbyDevices()
       setScan(result)
       const matching = result.devices.filter((d) => d.platform === platform)
-      if (matching.length > 0) {
+      if (matching.length)
         setSelectedDeviceId((prev) =>
           matching.some((d) => d.id === prev) ? prev : matching[0]!.id,
         )
-      }
-      if (result.identities.length > 0) {
+      if (result.identities.length)
         setSelectedIdentityId((prev) =>
           result.identities.some((id) => id.id === prev) ? prev : result.identities[0]!.id,
         )
-      }
     } finally {
       setScanning(false)
     }
@@ -88,11 +92,9 @@ export function NearbyInstallModal({
     () => (scan?.devices ?? []).filter((d) => d.platform === platform),
     [scan?.devices, platform],
   )
-
   useEffect(() => {
-    if (filteredDevices.length > 0 && !filteredDevices.some((d) => d.id === selectedDeviceId)) {
+    if (filteredDevices.length && !filteredDevices.some((d) => d.id === selectedDeviceId))
       setSelectedDeviceId(filteredDevices[0]!.id)
-    }
   }, [filteredDevices, selectedDeviceId])
 
   const identities: LocalSigningIdentity[] = scan?.identities ?? []
@@ -100,27 +102,20 @@ export function NearbyInstallModal({
     platform === 'ios'
       ? iosUrl || `https://${app.slug}.disposabl.dev/download?platform=ios`
       : androidUrl || `https://${app.slug}.disposabl.dev/download?platform=android`
-
   const hasBothPlatforms =
     (Boolean(iosUrl) || app.platforms.includes('ios')) &&
     (Boolean(androidUrl) || app.platforms.includes('android'))
+  const busy = phase === 'downloading' || phase === 'signing' || phase === 'installing'
 
   const handleInstall = async () => {
-    if (
-      !selectedDeviceId ||
-      phase === 'downloading' ||
-      phase === 'signing' ||
-      phase === 'installing'
-    )
-      return
-    One.Haptics.impact('medium')
+    if (!selectedDeviceId || busy) return
+    hapticImpact('medium')
     setPhase('installing')
     setStatusMessage(
       platform === 'ios'
         ? 'Downloading, signing locally, and installing over WiFi / USB…'
         : 'Downloading and installing over WiFi / USB…',
     )
-
     try {
       const res = await installToNearbyDevice(
         platform,
@@ -128,14 +123,11 @@ export function NearbyInstallModal({
         artifactUrl,
         platform === 'ios' ? selectedIdentityId : '',
       )
+      setPhase(res.ok ? 'done' : 'error')
+      setStatusMessage(res.message)
       if (res.ok) {
-        setPhase('done')
-        setStatusMessage(res.message)
-        One.Haptics.notification('success')
+        hapticNotification('success')
         showToast(`Installed ${app.name}`, 'success')
-      } else {
-        setPhase('error')
-        setStatusMessage(res.message)
       }
     } catch (err) {
       setPhase('error')
@@ -162,72 +154,36 @@ export function NearbyInstallModal({
   }
 
   if (!open) return null
-
-  const busy = phase === 'downloading' || phase === 'signing' || phase === 'installing'
   const selectedDevice = filteredDevices.find((d) => d.id === selectedDeviceId) ?? null
 
   return (
-    <UI.Dialog.Root open onOpenChange={onOpenChange}>
-      <UI.Dialog.Backdrop className="ds-dialog-backdrop" />
-      <UI.Dialog.Viewport className="ds-dialog-viewport">
-        <UI.Dialog.Popup
+    <Dialog.Root open onOpenChange={onOpenChange}>
+      <Dialog.Backdrop className="ds-dialog-backdrop" />
+      <Dialog.Viewport className="ds-dialog-viewport">
+        <Dialog.Popup
           className="ds-dialog-popup"
           aria-label={`Install ${app.name} to nearby device`}
           style={{ width: 'min(500px, 100%)', gap: 16 }}
         >
-          {/* Minimal Header */}
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-              <span
-                style={{
-                  width: 32,
-                  height: 32,
-                  borderRadius: 10,
-                  backgroundColor: 'var(--ds-surface-2)',
-                  border: '1px solid var(--ds-border)',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  flexShrink: 0,
-                }}
-              >
+          <div className="ds-row-between">
+            <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
+              <span className="ds-nearby-icon">
                 <Glyph name="device-install" size={16} />
               </span>
               <div style={{ minWidth: 0 }}>
-                <UI.Dialog.Title
-                  style={{
-                    margin: 0,
-                    fontSize: 16.5,
-                    fontWeight: 700,
-                    letterSpacing: '-0.02em',
-                    fontFamily: 'var(--app-font-display)',
-                  }}
+                <Dialog.Title
+                  className="ds-modal-title"
+                  style={{ fontSize: 16.5, fontFamily: 'var(--app-font-display)' }}
                 >
                   Install to Device
-                </UI.Dialog.Title>
-                <div
-                  style={{
-                    fontSize: 12,
-                    color: 'var(--ds-ink-muted)',
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
+                </Dialog.Title>
+                <div className="ds-truncate" style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
                   {app.name}
                   {branchLabel ? ` · ${branchLabel}` : ' · Production'}
                 </div>
               </div>
             </div>
-
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div className="ds-row" style={{ gap: 4 }}>
               <button
                 type="button"
                 className="ds-btn ds-ghost-icon"
@@ -237,88 +193,45 @@ export function NearbyInstallModal({
               >
                 <Glyph name="refresh" size={14} />
               </button>
-              <UI.Dialog.Close className="ds-btn ds-ghost-icon" aria-label="Close">
+              <Dialog.Close className="ds-btn ds-ghost-icon" aria-label="Close">
                 <Glyph name="close" size={15} />
-              </UI.Dialog.Close>
+              </Dialog.Close>
             </div>
           </div>
 
-          {/* Target OS Picker (when app targets both iOS and Android) */}
           {hasBothPlatforms ? (
-            <div
-              role="tablist"
-              aria-label="Target device OS"
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-                gap: 4,
-                padding: 3,
-                borderRadius: 11,
-                backgroundColor: 'var(--ds-surface-2)',
-              }}
-            >
-              {(['ios', 'android'] as const).map((p) => {
-                const active = platform === p
-                return (
-                  <button
-                    key={p}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    className="ds-btn"
-                    onClick={() => {
-                      One.Haptics.selection()
-                      setPlatform(p)
-                      setPhase('idle')
-                      setStatusMessage('')
-                    }}
-                    style={{
-                      minHeight: 32,
-                      borderRadius: 9,
-                      backgroundColor: active ? 'var(--ds-surface)' : 'transparent',
-                      color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
-                      fontSize: 12.5,
-                      fontWeight: 650,
-                      gap: 7,
-                    }}
-                  >
-                    <PlatformIcon platform={p} size={14} />
-                    <span>{p === 'ios' ? 'iPhone & iPad' : 'Android'}</span>
-                  </button>
-                )
-              })}
+            <div role="tablist" aria-label="Target device OS" className="ds-nearby-seg">
+              {(['ios', 'android'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  role="tab"
+                  aria-selected={platform === p}
+                  className="ds-btn ds-nearby-seg-tab"
+                  onClick={() => {
+                    hapticSelection()
+                    setPlatform(p)
+                    setPhase('idle')
+                    setStatusMessage('')
+                  }}
+                >
+                  <PlatformIcon platform={p} size={14} />
+                  <span>{p === 'ios' ? 'iPhone & iPad' : 'Android'}</span>
+                </button>
+              ))}
             </div>
           ) : null}
 
-          {/* Nearby WiFi / USB Devices Hairline List */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 8,
-              }}
-            >
-              <span
-                style={{
-                  fontSize: 11.5,
-                  fontWeight: 650,
-                  letterSpacing: '0.03em',
-                  textTransform: 'uppercase',
-                  color: 'var(--ds-ink-muted)',
-                }}
-              >
-                Nearby · WiFi &amp; USB
-              </span>
+          <div className="ds-col">
+            <div className="ds-row-between">
+              <span className="ds-eyebrow">Nearby · WiFi &amp; USB</span>
               {scanning ? <DisposablInlineLoader /> : null}
             </div>
 
             {scanning && !scan ? (
               <div
+                className="ds-row"
                 style={{
-                  display: 'flex',
-                  alignItems: 'center',
                   gap: 10,
                   padding: '16px 4px',
                   borderTop: '1px solid var(--ds-border)',
@@ -330,18 +243,9 @@ export function NearbyInstallModal({
                 <DisposablInlineLoader />
                 <span>Scanning WiFi &amp; USB…</span>
               </div>
-            ) : filteredDevices.length === 0 ? (
-              <div
-                style={{
-                  padding: '16px 12px',
-                  borderRadius: 12,
-                  border: '1px dashed var(--ds-border-strong)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            ) : !filteredDevices.length ? (
+              <div className="ds-nearby-empty">
+                <div className="ds-row">
                   <Glyph name="wifi" size={15} color="var(--ds-ink-muted)" />
                   <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
                     {scan?.nativeAvailable
@@ -360,9 +264,8 @@ export function NearbyInstallModal({
                   <div>
                     <button
                       type="button"
-                      className="ds-btn ds-secondary-pill"
+                      className="ds-btn ds-secondary-pill ds-pill-sm"
                       onClick={() => setWifiPairOpen((v) => !v)}
-                      style={{ minHeight: 30, fontSize: 12, padding: '0 10px' }}
                     >
                       <Glyph name="wifi" size={13} />
                       <span>Pair over WiFi</span>
@@ -380,17 +283,17 @@ export function NearbyInstallModal({
                       type="button"
                       className="ds-btn ds-app-row"
                       onClick={() => {
-                        One.Haptics.selection()
+                        hapticSelection()
                         setSelectedDeviceId(dev.id)
                       }}
                       style={{
                         minHeight: 48,
-                        padding: '8px 8px',
+                        padding: 8,
                         backgroundColor: selected ? 'var(--ds-selected)' : 'transparent',
                         borderRadius: selected ? 10 : 0,
                       }}
                     >
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                      <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
                         <span
                           style={{
                             width: 7,
@@ -402,14 +305,8 @@ export function NearbyInstallModal({
                         />
                         <div style={{ minWidth: 0 }}>
                           <div
-                            style={{
-                              fontSize: 13.5,
-                              fontWeight: 650,
-                              color: 'var(--ds-ink)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
+                            className="ds-truncate"
+                            style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ds-ink)' }}
                           >
                             {dev.name}
                           </div>
@@ -419,26 +316,9 @@ export function NearbyInstallModal({
                           </div>
                         </div>
                       </div>
-
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <div className="ds-row" style={{ flexShrink: 0 }}>
                         <span
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4,
-                            fontSize: 11,
-                            fontWeight: 600,
-                            padding: '2px 7px',
-                            borderRadius: 999,
-                            backgroundColor:
-                              dev.transport === 'wifi'
-                                ? 'var(--ds-blue-soft)'
-                                : 'var(--ds-surface-2)',
-                            color:
-                              dev.transport === 'wifi'
-                                ? 'var(--ds-blue)'
-                                : 'var(--ds-ink-secondary)',
-                          }}
+                          className={`ds-nearby-badge${dev.transport === 'wifi' ? ' is-wifi' : ''}`}
                         >
                           <Glyph name={dev.transport === 'wifi' ? 'wifi' : 'usb'} size={11} />
                           <span>{dev.transport === 'wifi' ? 'WiFi' : 'USB'}</span>
@@ -454,70 +334,38 @@ export function NearbyInstallModal({
             )}
           </div>
 
-          {/* Android WiFi Pairing Helper */}
           {wifiPairOpen && platform === 'android' ? (
-            <div
-              style={{
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 8,
-                padding: 12,
-                borderRadius: 12,
-                backgroundColor: 'var(--ds-surface-2)',
-                border: '1px solid var(--ds-border)',
-              }}
-            >
-              <div style={{ display: 'flex', gap: 8 }}>
-                <UI.Input
+            <div className="ds-modal-hero" style={{ padding: 12, borderRadius: 12, gap: 8 }}>
+              <div className="ds-row">
+                <Input
                   aria-label="Android WiFi IP and port"
                   placeholder="192.168.1.42:37123"
                   value={wifiAddr}
                   onValueChange={setWifiAddr}
-                  style={{
-                    flex: 1,
-                    minHeight: 36,
-                    padding: '0 10px',
-                    borderRadius: 9,
-                    backgroundColor: 'var(--ds-surface)',
-                    border: '1px solid var(--ds-border)',
-                    color: 'var(--ds-ink)',
-                    fontSize: 13,
-                    fontFamily: 'var(--app-font-mono)',
-                  }}
+                  className="ds-nearby-input"
                 />
-                <UI.Input
+                <Input
                   aria-label="6-digit pairing code"
                   placeholder="123456"
                   value={wifiCode}
                   onValueChange={setWifiCode}
-                  style={{
-                    width: 108,
-                    minHeight: 36,
-                    padding: '0 10px',
-                    borderRadius: 9,
-                    backgroundColor: 'var(--ds-surface)',
-                    border: '1px solid var(--ds-border)',
-                    color: 'var(--ds-ink)',
-                    fontSize: 13,
-                    fontFamily: 'var(--app-font-mono)',
-                  }}
+                  className="ds-nearby-input"
+                  style={{ flex: 'none', width: 108 }}
                 />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 6 }}>
+              <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
                 <button
                   type="button"
-                  className="ds-btn ds-secondary-pill"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
                   onClick={() => setWifiPairOpen(false)}
-                  style={{ minHeight: 30, fontSize: 12 }}
                 >
                   Cancel
                 </button>
                 <button
                   type="button"
-                  className="ds-btn ds-primary-pill"
+                  className="ds-btn ds-primary-pill ds-pill-sm"
                   disabled={pairing || !wifiAddr.trim() || !wifiCode.trim()}
                   onClick={() => void handlePairAndroid()}
-                  style={{ minHeight: 30, fontSize: 12 }}
                 >
                   {pairing ? 'Pairing…' : 'Pair'}
                 </button>
@@ -525,20 +373,9 @@ export function NearbyInstallModal({
             </div>
           ) : null}
 
-          {/* Local Apple Signing Identity (iOS only, macOS only) */}
           {platform === 'ios' && scan?.nativeAvailable ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <span
-                style={{
-                  fontSize: 11.5,
-                  fontWeight: 650,
-                  letterSpacing: '0.03em',
-                  textTransform: 'uppercase',
-                  color: 'var(--ds-ink-muted)',
-                }}
-              >
-                Signing
-              </span>
+            <div className="ds-col" style={{ gap: 6 }}>
+              <span className="ds-eyebrow">Signing</span>
               {identities.length > 0 ? (
                 <div className="ds-row-list" style={{ maxHeight: 156, overflowY: 'auto' }}>
                   {identities.map((ident) => {
@@ -556,17 +393,11 @@ export function NearbyInstallModal({
                           borderRadius: active ? 9 : 0,
                         }}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                        <div className="ds-row" style={{ minWidth: 0 }}>
                           <Glyph name="shield" size={14} color="var(--ds-emerald)" />
                           <span
-                            style={{
-                              fontSize: 12.5,
-                              fontWeight: 550,
-                              color: 'var(--ds-ink)',
-                              overflow: 'hidden',
-                              textOverflow: 'ellipsis',
-                              whiteSpace: 'nowrap',
-                            }}
+                            className="ds-truncate"
+                            style={{ fontSize: 12.5, fontWeight: 550, color: 'var(--ds-ink)' }}
                           >
                             {ident.label}
                           </span>
@@ -592,55 +423,26 @@ export function NearbyInstallModal({
             </div>
           ) : null}
 
-          {/* Live Status / Error Feedback */}
           {statusMessage ? (
             <div
               role={phase === 'error' ? 'alert' : 'status'}
-              style={{
-                padding: '10px 12px',
-                borderRadius: 11,
-                fontSize: 12.5,
-                lineHeight: 1.45,
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                backgroundColor:
-                  phase === 'error'
-                    ? 'var(--ds-error-soft)'
-                    : phase === 'done'
-                      ? 'var(--ds-emerald-soft)'
-                      : 'var(--ds-surface-2)',
-                color:
-                  phase === 'error'
-                    ? 'var(--ds-error)'
-                    : phase === 'done'
-                      ? 'var(--ds-emerald)'
-                      : 'var(--ds-ink-secondary)',
-              }}
+              className={`ds-nearby-status${phase === 'error' ? ' is-error' : phase === 'done' ? ' is-done' : ''}`}
             >
               {busy ? <DisposablInlineLoader /> : null}
               <span>{statusMessage}</span>
             </div>
           ) : null}
 
-          {/* Footer Actions */}
           <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 8,
-              flexWrap: 'wrap',
-              paddingTop: 4,
-              borderTop: '1px solid var(--ds-border)',
-            }}
+            className="ds-row-between"
+            style={{ flexWrap: 'wrap', paddingTop: 4, borderTop: '1px solid var(--ds-border)' }}
           >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+            <div className="ds-row" style={{ gap: 6 }}>
               <button
                 type="button"
                 className="ds-btn ds-secondary-pill"
-                onClick={() => void One.Linking.open(artifactUrl)}
-                style={{ minHeight: 34, fontSize: 12.5 }}
+                onClick={() => void openExternalUrl(artifactUrl)}
+                style={{ fontSize: 12.5 }}
               >
                 <Glyph name="download" size={13} />
                 <span>{platform === 'ios' ? 'IPA' : 'APK'}</span>
@@ -650,22 +452,21 @@ export function NearbyInstallModal({
                 className="ds-btn ds-ghost-icon"
                 aria-label="Copy artifact URL"
                 onClick={() => {
-                  void One.Clipboard.setString(artifactUrl)
-                  One.Haptics.selection()
+                  void copyText(artifactUrl)
+                  hapticSelection()
                   showToast('Build URL copied', 'success')
                 }}
               >
                 <Glyph name="copy" size={14} />
               </button>
             </div>
-
             {selectedDevice ? (
               <button
                 type="button"
-                className="ds-btn ds-primary-pill"
+                className="ds-btn ds-primary-pill ds-pill-md"
                 disabled={busy}
                 onClick={() => void handleInstall()}
-                style={{ minHeight: 36, padding: '0 16px' }}
+                style={{ padding: '0 16px' }}
               >
                 {busy ? <DisposablInlineLoader /> : <Glyph name="device-install" size={14} />}
                 <span>
@@ -674,24 +475,23 @@ export function NearbyInstallModal({
                       ? 'Signing…'
                       : 'Installing…'
                     : platform === 'ios'
-                      ? `Sign & Install`
+                      ? 'Sign & Install'
                       : `Install to ${selectedDevice.name}`}
                 </span>
               </button>
             ) : !scan?.nativeAvailable ? (
               <button
                 type="button"
-                className="ds-btn ds-primary-pill"
-                onClick={() => void One.Linking.open('https://www.disposabl.dev/downloads')}
-                style={{ minHeight: 36, padding: '0 14px' }}
+                className="ds-btn ds-primary-pill ds-pill-md"
+                onClick={() => void openExternalUrl('https://www.disposabl.dev/downloads')}
               >
                 <PlatformIcon platform="macos" size={14} />
                 <span>Get Mac App</span>
               </button>
             ) : null}
           </div>
-        </UI.Dialog.Popup>
-      </UI.Dialog.Viewport>
-    </UI.Dialog.Root>
+        </Dialog.Popup>
+      </Dialog.Viewport>
+    </Dialog.Root>
   )
 }

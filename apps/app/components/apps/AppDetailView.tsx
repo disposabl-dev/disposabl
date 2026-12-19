@@ -1,6 +1,7 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
-import { useMemo, useState } from 'react'
+import { platform } from 'one'
+import { Dialog, MediaViewer, Menu } from 'one/ui'
+import { lazy, Suspense, useMemo, useState } from 'react'
+import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import {
   formatRelativeTime,
   humanizePreviewSlug,
@@ -11,15 +12,25 @@ import {
 } from '../../lib/types'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { AndroidInstallModal, IosInstallModal, QrShareModal } from './InstallModals'
 import { LivePreview } from './LivePreview'
-import { NearbyInstallModal } from './NearbyInstallModal'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
 
-const IS_STORE_MOBILE = One.platform === 'ios' || One.platform === 'android'
-const IS_MACOS = One.platform === 'macos'
+const AndroidInstallModal = lazy(() =>
+  import('./InstallModals').then((m) => ({ default: m.AndroidInstallModal })),
+)
+const IosInstallModal = lazy(() =>
+  import('./InstallModals').then((m) => ({ default: m.IosInstallModal })),
+)
+const QrShareModal = lazy(() =>
+  import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
+)
+const NearbyInstallModal = lazy(() =>
+  import('./NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
+)
 
+const IS_STORE_MOBILE = platform === 'ios' || platform === 'android'
+const IS_MACOS = platform === 'macos'
 const RELEASE_PLATFORMS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
 const DEV_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
   { key: 'mcp', label: 'MCP' },
@@ -43,11 +54,9 @@ function previewRowStatus(
   if (
     prev.status === 'pending' ||
     prev.deployments.some((d) => d.status === 'building' || d.status === 'pending')
-  ) {
+  )
     return 'pending'
-  }
-  if (prev.status === 'archived') return 'archived'
-  return 'open'
+  return prev.status === 'archived' ? 'archived' : 'open'
 }
 
 export function AppDetailView({
@@ -70,7 +79,6 @@ export function AppDetailView({
     launchPromptInChat,
     showToast,
   } = useWorkspace()
-
   const [expandedPreviewId, setExpandedPreviewId] = useState<string | null>(null)
   const [previewSearch, setPreviewSearch] = useState('')
   const [previewFilter, setPreviewFilter] = useState<'all' | 'open' | 'archived'>('all')
@@ -81,9 +89,7 @@ export function AppDetailView({
     open: boolean
     url?: string
     preview?: boolean
-  }>({
-    open: false,
-  })
+  }>({ open: false })
   const [nearbyModal, setNearbyModal] = useState<{
     open: boolean
     branchLabel?: string
@@ -103,7 +109,6 @@ export function AppDetailView({
   const devSurfaces = DEV_PLATFORMS.filter((d) => app.platforms.includes(d.key))
   const canInstallNearby =
     IS_MACOS && (app.platforms.includes('ios') || app.platforms.includes('android'))
-
   const showPreviewControls = activeAppPreviews.length > 5 || Boolean(previewSearch)
 
   const filteredPreviews = useMemo(() => {
@@ -111,8 +116,8 @@ export function AppDetailView({
     return activeAppPreviews.filter((p) => {
       if (previewFilter === 'open' && p.status === 'archived') return false
       if (previewFilter === 'archived' && p.status !== 'archived') return false
-      if (!q) return true
       return (
+        !q ||
         p.previewSlug.toLowerCase().includes(q) ||
         humanizePreviewSlug(p.previewSlug).toLowerCase().includes(q) ||
         (p.branchId ?? '').toLowerCase().includes(q)
@@ -121,78 +126,44 @@ export function AppDetailView({
   }, [activeAppPreviews, previewFilter, previewSearch])
 
   const handlePlatformClick = (
-    platform: PlatformKey,
+    target: PlatformKey,
     dep?: AppDeployment,
     isPreview = false,
     branchLabel?: string,
-    siblingDeployments?: AppDeployment[],
+    siblings?: AppDeployment[],
   ) => {
-    One.Haptics.selection()
-    if (dep && (dep.status === 'error' || dep.status === 'failed')) {
-      setErrorInspect(dep)
-      return
-    }
-    if (!app.platforms.includes(platform) && !isPreview) {
-      launchPromptInChat(`Enable ${platform} builds for ${app.name}`, { autoSend: false })
-      return
-    }
-    if (platform === 'web') {
+    hapticSelection()
+    if (dep && (dep.status === 'error' || dep.status === 'failed')) return setErrorInspect(dep)
+    if (!app.platforms.includes(target) && !isPreview)
+      return launchPromptInChat(`Enable ${target} builds for ${app.name}`, { autoSend: false })
+    if (target === 'web') {
       if (dep?.url && embeddedInSplit && onSelectPreviewUrl) {
-        if (selectedPreviewUrl === dep.url) {
-          void One.Linking.open(dep.url)
-        } else {
-          onSelectPreviewUrl(dep.url, isPreview ? (branchLabel ?? 'Preview') : null)
-        }
+        if (selectedPreviewUrl === dep.url) void openExternalUrl(dep.url)
+        else onSelectPreviewUrl(dep.url, isPreview ? (branchLabel ?? 'Preview') : null)
         return
       }
-      if (dep?.url) {
-        void One.Linking.open(dep.url)
-      } else {
-        showToast('Web URL appears when build finishes')
-      }
+      if (dep?.url) void openExternalUrl(dep.url)
+      else showToast('Web URL appears when build finishes')
       return
     }
-    if (platform === 'ios') {
+    if (target === 'ios' || target === 'android') {
       if (IS_MACOS) {
-        const peerAnd = siblingDeployments?.find((d) => d.platform === 'android')?.url
         setNearbyModal({
           open: true,
           branchLabel,
-          iosUrl: dep?.url,
-          androidUrl: peerAnd,
-          platform: 'ios',
+          iosUrl: target === 'ios' ? dep?.url : siblings?.find((d) => d.platform === 'ios')?.url,
+          androidUrl:
+            target === 'android' ? dep?.url : siblings?.find((d) => d.platform === 'android')?.url,
+          platform: target,
         })
-        return
-      }
-      setIosModal({ open: true, url: dep?.url, preview: isPreview })
+      } else if (target === 'ios') setIosModal({ open: true, url: dep?.url, preview: isPreview })
+      else setAndroidModal({ open: true, url: dep?.url, preview: isPreview })
       return
     }
-    if (platform === 'android') {
-      if (IS_MACOS) {
-        const peerIos = siblingDeployments?.find((d) => d.platform === 'ios')?.url
-        setNearbyModal({
-          open: true,
-          branchLabel,
-          iosUrl: peerIos,
-          androidUrl: dep?.url,
-          platform: 'android',
-        })
-        return
-      }
-      setAndroidModal({ open: true, url: dep?.url, preview: isPreview })
-      return
-    }
-    if (platform === 'macos') {
-      if (IS_STORE_MOBILE) {
-        showToast('Download Mac builds on disposabl.dev')
-        return
-      }
-      if (dep?.url) {
-        void One.Linking.open(dep.url)
-      } else {
-        showToast('macOS build is packaging')
-      }
-      return
+    if (target === 'macos') {
+      if (IS_STORE_MOBILE) showToast('Download Mac builds on disposabl.dev')
+      else if (dep?.url) void openExternalUrl(dep.url)
+      else showToast('macOS build is packaging')
     }
   }
 
@@ -205,9 +176,8 @@ export function AppDetailView({
       'claude-plugin': `claude mcp add ${app.slug} https://${app.slug}.disposabl.dev/mcp`,
       'codex-plugin': `codex mcp add ${app.slug} https://${app.slug}.disposabl.dev/mcp`,
     }
-    const text = map[key] ?? `https://${app.slug}.disposabl.dev`
-    await One.Clipboard.setString(text)
-    One.Haptics.selection()
+    await copyText(map[key] ?? `https://${app.slug}.disposabl.dev`)
+    hapticSelection()
     showToast('Copied', 'success')
   }
 
@@ -226,31 +196,17 @@ export function AppDetailView({
     }
   }
 
-  const visibleProdPlatforms = RELEASE_PLATFORMS.filter((key) => {
-    const dep = app.deployments.find((d) => d.platform === key)
-    if (IS_STORE_MOBILE && key === 'macos') return false
-    return Boolean(dep) || app.platforms.includes(key)
-  })
-
+  const visibleProdPlatforms = RELEASE_PLATFORMS.filter(
+    (key) =>
+      !(IS_STORE_MOBILE && key === 'macos') &&
+      (app.deployments.some((d) => d.platform === key) || app.platforms.includes(key)),
+  )
   const prodSelected = Boolean(
     embeddedInSplit && (!selectedPreviewUrl || (webDep?.url && selectedPreviewUrl === webDep.url)),
   )
 
   return (
-    <div
-      className="ds-app-detail-container"
-      style={{
-        width: '100%',
-        maxWidth: embeddedInSplit ? '100%' : 740,
-        marginInline: 'auto',
-        padding: embeddedInSplit ? '12px 16px 28px' : '16px 18px 96px',
-        boxSizing: 'border-box',
-        display: 'flex',
-        flexDirection: 'column',
-        gap: embeddedInSplit ? 12 : 16,
-      }}
-    >
-      {/* Standalone Live Preview Stage (omitted in right split column which mounts it edge-to-edge above) */}
+    <div className={`ds-app-detail-container ds-detail-wrap${embeddedInSplit ? ' is-split' : ''}`}>
       {!embeddedInSplit ? (
         <LivePreview
           app={app}
@@ -260,43 +216,20 @@ export function AppDetailView({
         />
       ) : null}
 
-      {/* Single-Row Releases Toolbar (NO duplicate PC/title/domain block — LivePreview hero already displays it!) */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 10,
-          flexWrap: 'wrap',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <span
-            style={{
-              fontSize: 11.5,
-              fontWeight: 650,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: 'var(--ds-ink-muted)',
-            }}
-          >
-            Releases
-          </span>
+      <div className="ds-row-between" style={{ flexWrap: 'wrap' }}>
+        <div className="ds-row" style={{ gap: 6, minWidth: 0 }}>
+          <span className="ds-eyebrow">Releases</span>
           {activeAppPreviews.length > 0 ? (
             <span
-              style={{
-                fontSize: 11,
-                fontWeight: 600,
-                color: 'var(--ds-ink-muted)',
-                fontVariantNumeric: 'tabular-nums',
-              }}
+              className="ds-tabular"
+              style={{ fontSize: 11, fontWeight: 600, color: 'var(--ds-ink-muted)' }}
             >
               · {1 + activeAppPreviews.length}
             </span>
           ) : null}
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+        <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
           {!(embeddedInSplit && activeTab === 'chat') ? (
             <button
               type="button"
@@ -330,118 +263,67 @@ export function AppDetailView({
             </button>
           ) : null}
 
-          <UI.Menu.Root>
-            <UI.Menu.Trigger
-              className="ds-btn ds-ghost-icon"
+          <Menu.Root>
+            <Menu.Trigger
+              className="ds-btn ds-ghost-icon ds-icon-30"
               aria-label={`More actions for ${app.name}`}
-              style={{ width: 30, height: 30, minWidth: 30, minHeight: 30 }}
             >
               <Glyph name="more" size={15} />
-            </UI.Menu.Trigger>
-            <UI.Menu.Popup
-              sideOffset={6}
-              align="end"
-              style={{
-                minWidth: 196,
-                padding: 5,
-                borderRadius: 12,
-                backgroundColor: 'var(--ds-elevated)',
-                border: '1px solid var(--ds-border-strong)',
-                boxShadow: '0 12px 32px rgba(0,0,0,0.22)',
-                zIndex: 70,
-              }}
-            >
-              <UI.Menu.Item
+            </Menu.Trigger>
+            <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+              <Menu.Item
+                className="ds-menu-item"
                 onClick={() => {
-                  const link = webDep?.url || `https://${app.slug}.disposabl.dev`
-                  void One.Clipboard.setString(link)
-                  One.Haptics.selection()
+                  void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
+                  hapticSelection()
                   showToast('Link copied', 'success')
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 9,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  fontSize: 13,
-                  color: 'var(--ds-ink)',
                 }}
               >
                 <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
                 <span>Copy link</span>
-              </UI.Menu.Item>
-              <UI.Menu.Item
+              </Menu.Item>
+              <Menu.Item
+                className="ds-menu-item"
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   setQrOpen(true)
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 9,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  fontSize: 13,
-                  color: 'var(--ds-ink)',
                 }}
               >
                 <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
                 <span>Share QR code</span>
-              </UI.Menu.Item>
+              </Menu.Item>
               {devSurfaces.length > 0 ? (
-                <UI.Menu.Item
+                <Menu.Item
+                  className="ds-menu-item"
                   onClick={() => {
-                    One.Haptics.selection()
+                    hapticSelection()
                     setDevOpen((v) => !v)
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 9,
-                    padding: '8px 10px',
-                    borderRadius: 8,
-                    fontSize: 13,
-                    color: 'var(--ds-ink)',
                   }}
                 >
                   <PlatformIcon platform="mcp" size={14} />
                   <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
-                </UI.Menu.Item>
+                </Menu.Item>
               ) : null}
-              <UI.Menu.Item
+              <Menu.Item
+                className="ds-menu-item is-danger"
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   setDeleteOpen(true)
-                }}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 9,
-                  padding: '8px 10px',
-                  borderRadius: 8,
-                  fontSize: 13,
-                  color: 'var(--ds-error)',
                 }}
               >
                 <Glyph name="trash" size={14} color="var(--ds-error)" />
                 <span>Delete app</span>
-              </UI.Menu.Item>
-            </UI.Menu.Popup>
-          </UI.Menu.Root>
+              </Menu.Item>
+            </Menu.Popup>
+          </Menu.Root>
         </div>
       </div>
 
-      {/* Collapsible Dev / MCP / API Strip */}
       {devOpen && devSurfaces.length > 0 ? (
         <div
           aria-label="Developer endpoints"
-          style={{
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: 6,
-            paddingBlock: 4,
-          }}
+          className="ds-row"
+          style={{ flexWrap: 'wrap', gap: 6, paddingBlock: 4 }}
         >
           {devSurfaces.map((surface) => (
             <button
@@ -450,13 +332,7 @@ export function AppDetailView({
               className="ds-btn ds-secondary-pill"
               aria-label={`Copy ${surface.label} endpoint`}
               onClick={() => void handleCopyDevCommand(surface.key)}
-              style={{
-                minHeight: 30,
-                padding: '0 10px',
-                borderRadius: 9,
-                fontSize: 12,
-                gap: 6,
-              }}
+              style={{ minHeight: 30, padding: '0 10px', borderRadius: 9, fontSize: 12, gap: 6 }}
             >
               <PlatformIcon platform={surface.key} size={13.5} />
               <span>{surface.label}</span>
@@ -466,32 +342,12 @@ export function AppDetailView({
         </div>
       ) : null}
 
-      {/* Inline Error Inspector (only when user clicks a failed platform chip) */}
       {errorInspect ? (
-        <div
-          role="alert"
-          style={{
-            padding: '10px 12px',
-            borderRadius: 12,
-            backgroundColor: 'var(--ds-error-soft)',
-            border: '1px solid light-dark(rgba(185,28,46,0.22), rgba(255,107,122,0.28))',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            flexWrap: 'wrap',
-          }}
-        >
+        <div role="alert" className="ds-error-banner">
           <div style={{ minWidth: 0, flex: 1 }}>
             <div
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 6,
-                fontSize: 12.5,
-                fontWeight: 700,
-                color: 'var(--ds-error)',
-              }}
+              className="ds-row"
+              style={{ gap: 6, fontSize: 12.5, fontWeight: 700, color: 'var(--ds-error)' }}
             >
               <PlatformIcon platform={errorInspect.platform} size={13.5} />
               <span>{errorInspect.platform.toUpperCase()} build failed</span>
@@ -500,16 +356,15 @@ export function AppDetailView({
               {errorInspect.errorMessage || 'Check build logs in Chat.'}
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <div className="ds-row" style={{ gap: 6 }}>
             <button
               type="button"
-              className="ds-btn ds-primary-pill"
+              className="ds-btn ds-primary-pill ds-pill-sm"
               onClick={() => {
                 const p = errorInspect.platform
                 setErrorInspect(null)
                 launchPromptInChat(`Fix the ${p} build error for ${app.name}`, { autoSend: true })
               }}
-              style={{ minHeight: 30, padding: '0 12px', fontSize: 12 }}
             >
               Fix in Chat
             </button>
@@ -525,23 +380,9 @@ export function AppDetailView({
         </div>
       ) : null}
 
-      {/* Optional Search & Filters (only when >5 previews, matching Disposabl Exact) */}
       {showPreviewControls ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <div
-            style={{
-              flex: 1,
-              minWidth: 160,
-              display: 'flex',
-              alignItems: 'center',
-              gap: 7,
-              height: 32,
-              padding: '0 10px',
-              borderRadius: 9,
-              backgroundColor: 'var(--ds-surface)',
-              border: '1px solid var(--ds-border)',
-            }}
-          >
+        <div className="ds-row" style={{ flexWrap: 'wrap' }}>
+          <div className="ds-search-box is-sm">
             <Glyph name="search" size={13} color="var(--ds-ink-muted)" />
             <input
               type="search"
@@ -549,83 +390,41 @@ export function AppDetailView({
               placeholder="Filter branches…"
               value={previewSearch}
               onChange={(e) => setPreviewSearch(e.target.value)}
-              style={{
-                flex: 1,
-                border: 0,
-                outline: 'none',
-                backgroundColor: 'transparent',
-                color: 'var(--ds-ink)',
-                fontSize: 12.5,
-                fontFamily: 'var(--app-font)',
-              }}
+              className="ds-search-input"
+              style={{ fontSize: 12.5 }}
             />
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-            {(['all', 'open', 'archived'] as const).map((f) => {
-              const active = previewFilter === f
-              return (
-                <button
-                  key={f}
-                  type="button"
-                  className="ds-btn"
-                  aria-pressed={active}
-                  onClick={() => setPreviewFilter(f)}
-                  style={{
-                    height: 28,
-                    padding: '0 9px',
-                    borderRadius: 999,
-                    border: active ? '1px solid transparent' : '1px solid var(--ds-border)',
-                    backgroundColor: active ? 'var(--ds-inverse)' : 'transparent',
-                    color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    textTransform: 'capitalize',
-                  }}
-                >
-                  {f}
-                </button>
-              )
-            })}
+          <div className="ds-row" style={{ gap: 4 }}>
+            {(['all', 'open', 'archived'] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                className="ds-btn ds-filter-chip is-xs"
+                aria-pressed={previewFilter === f}
+                onClick={() => setPreviewFilter(f)}
+              >
+                {f}
+              </button>
+            ))}
           </div>
         </div>
       ) : null}
 
-      {/* UNIFIED PRODUCTION + PREVIEWS HAIRLINE LIST (Exact Disposabl craft — zero separate tabs, zero nested cards!) */}
       <section aria-label="Production and branch previews" className="ds-row-list">
-        {/* ROW 1: Production (main branch) */}
         <div className="ds-release-row" data-selected={prodSelected ? 'true' : undefined}>
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 10,
-              minHeight: 54,
-              padding: '10px 6px',
-              flexWrap: 'wrap',
-            }}
-          >
+          <div className="ds-release-head">
             <button
               type="button"
-              className="ds-btn"
+              className="ds-btn ds-release-btn"
               onClick={() => {
-                One.Haptics.selection()
-                if (embeddedInSplit && onSelectPreviewUrl) {
+                hapticSelection()
+                if (embeddedInSplit && onSelectPreviewUrl)
                   onSelectPreviewUrl(webDep?.url ?? null, null)
-                } else if (webDep?.url) {
-                  void One.Linking.open(webDep.url)
-                }
-              }}
-              style={{
-                flex: 1,
-                minWidth: 140,
-                justifyContent: 'flex-start',
-                gap: 10,
-                textAlign: 'left',
+                else if (webDep?.url) void openExternalUrl(webDep.url)
               }}
             >
               <PreviewStatusIcon status={prodRowStatus(app.deployments)} size={16} />
-              <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+              <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
                 <span
                   style={{
                     fontSize: 14,
@@ -636,36 +435,27 @@ export function AppDetailView({
                 >
                   Production
                 </span>
-                <span
-                  style={{
-                    fontSize: 11,
-                    fontFamily: 'var(--app-font-mono)',
-                    color: 'var(--ds-ink-muted)',
-                  }}
-                >
+                <span className="ds-mono" style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
                   main · {formatRelativeTime(app.lastActivityAt)}
                 </span>
               </div>
             </button>
-
-            {/* Compact Bare Platform Chips (NO ready sub-icons; Popover tooltip on loading/error!) */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
-              {visibleProdPlatforms.map((platform) => {
-                const dep = app.deployments.find((d) => d.platform === platform)
+            <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
+              {visibleProdPlatforms.map((plat) => {
+                const dep = app.deployments.find((d) => d.platform === plat)
                 return (
                   <PlatformStatusChip
-                    key={platform}
-                    platform={platform}
+                    key={plat}
+                    platform={plat}
                     deployment={dep}
-                    ariaLabel={`${platform} production${dep?.status ? ` (${dep.status})` : ''}`}
+                    ariaLabel={`${plat} production${dep?.status ? ` (${dep.status})` : ''}`}
                     onReadyPress={() =>
-                      handlePlatformClick(platform, dep, false, 'Production', app.deployments)
+                      handlePlatformClick(plat, dep, false, 'Production', app.deployments)
                     }
-                    onFixError={(failedDep) =>
-                      launchPromptInChat(
-                        `Fix the ${failedDep.platform} build error for ${app.name}`,
-                        { autoSend: true },
-                      )
+                    onFixError={(failed) =>
+                      launchPromptInChat(`Fix the ${failed.platform} build error for ${app.name}`, {
+                        autoSend: true,
+                      })
                     }
                   />
                 )
@@ -674,13 +464,11 @@ export function AppDetailView({
           </div>
         </div>
 
-        {/* ROWS 2..N: Preview Branches (non-main) unified in the EXACT SAME list */}
         {filteredPreviews.map((prev) => {
           const prevWeb = prev.deployments.find((d) => d.platform === 'web')
           const prevIos = prev.deployments.find((d) => d.platform === 'ios')
           const prevAndroid = prev.deployments.find((d) => d.platform === 'android')
           const title = humanizePreviewSlug(prev.previewSlug)
-          const rowStatus = previewRowStatus(prev)
           const isSelected = Boolean(
             embeddedInSplit && prevWeb?.url && selectedPreviewUrl === prevWeb.url,
           )
@@ -689,7 +477,9 @@ export function AppDetailView({
           const visiblePrevDeps = prev.deployments.filter(
             (d) => !(IS_STORE_MOBILE && d.platform === 'macos'),
           )
-          const hasMobileArtifact = IS_MACOS && Boolean(prevIos || prevAndroid)
+          const imgs = prev.proofUrls.filter(
+            (p) => !p.contentType?.startsWith('video/') && p.device !== 'video',
+          )
 
           return (
             <div
@@ -697,68 +487,35 @@ export function AppDetailView({
               className="ds-release-row"
               data-selected={isSelected ? 'true' : undefined}
             >
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'space-between',
-                  gap: 10,
-                  minHeight: 54,
-                  padding: '10px 6px',
-                  flexWrap: 'wrap',
-                }}
-              >
+              <div className="ds-release-head">
                 <button
                   type="button"
-                  className="ds-btn"
+                  className="ds-btn ds-release-btn"
                   aria-expanded={hasProof ? isExpanded : undefined}
                   onClick={() => {
-                    One.Haptics.selection()
-                    if (embeddedInSplit && onSelectPreviewUrl && prevWeb?.url) {
+                    hapticSelection()
+                    if (embeddedInSplit && onSelectPreviewUrl && prevWeb?.url)
                       onSelectPreviewUrl(prevWeb.url, title)
-                    }
-                    if (hasProof) {
-                      setExpandedPreviewId((curr) => (curr === prev._id ? null : prev._id))
-                    } else if (!embeddedInSplit && prevWeb?.url) {
-                      void One.Linking.open(prevWeb.url)
-                    }
-                  }}
-                  style={{
-                    flex: 1,
-                    minWidth: 140,
-                    justifyContent: 'flex-start',
-                    gap: 10,
-                    textAlign: 'left',
+                    if (hasProof) setExpandedPreviewId((c) => (c === prev._id ? null : prev._id))
+                    else if (!embeddedInSplit && prevWeb?.url) void openExternalUrl(prevWeb.url)
                   }}
                 >
-                  <PreviewStatusIcon status={rowStatus} size={16} />
-                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                  <PreviewStatusIcon status={previewRowStatus(prev)} size={16} />
+                  <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
                     <span
+                      className="ds-truncate"
                       style={{
                         fontSize: 13.5,
                         fontWeight: 600,
                         color: prev.status === 'archived' ? 'var(--ds-ink-muted)' : 'var(--ds-ink)',
-                        overflow: 'hidden',
-                        textOverflow: 'ellipsis',
-                        whiteSpace: 'nowrap',
                       }}
                     >
                       {title}
                     </span>
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        flexWrap: 'wrap',
-                      }}
-                    >
+                    <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
                       <span
-                        style={{
-                          fontSize: 11,
-                          fontFamily: 'var(--app-font-mono)',
-                          color: 'var(--ds-ink-muted)',
-                        }}
+                        className="ds-mono"
+                        style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
                       >
                         {prev.branchId ?? prev.previewSlug}
                       </span>
@@ -766,24 +523,13 @@ export function AppDetailView({
                         · {formatRelativeTime(prev._creationTime)}
                       </span>
                       {prev.proofUrls.length > 0 ? (
-                        <span
-                          style={{
-                            fontSize: 10.5,
-                            fontWeight: 600,
-                            padding: '1px 6px',
-                            borderRadius: 999,
-                            backgroundColor: 'var(--ds-emerald-soft)',
-                            color: 'var(--ds-emerald)',
-                          }}
-                        >
-                          Proof
-                        </span>
+                        <span className="ds-proof-pill">Proof</span>
                       ) : null}
                     </div>
                   </div>
                 </button>
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexShrink: 0 }}>
+                <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
                   {visiblePrevDeps.map((dep) => (
                     <PlatformStatusChip
                       key={dep._id}
@@ -793,15 +539,15 @@ export function AppDetailView({
                       onReadyPress={() =>
                         handlePlatformClick(dep.platform, dep, true, title, prev.deployments)
                       }
-                      onFixError={(failedDep) =>
+                      onFixError={(failed) =>
                         launchPromptInChat(
-                          `Fix the ${failedDep.platform} build error on preview ${prev.previewSlug} for ${app.name}`,
+                          `Fix the ${failed.platform} build error on preview ${prev.previewSlug} for ${app.name}`,
                           { autoSend: true },
                         )
                       }
                     />
                   ))}
-                  {hasMobileArtifact ? (
+                  {IS_MACOS && Boolean(prevIos || prevAndroid) ? (
                     <button
                       type="button"
                       className="ds-btn ds-chip-btn"
@@ -822,16 +568,8 @@ export function AppDetailView({
                 </div>
               </div>
 
-              {/* Expandable Proof Media & Verification Checks (clean inline drawer, zero nested boxes) */}
               {isExpanded && hasProof ? (
-                <div
-                  style={{
-                    padding: '2px 6px 14px 32px',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
+                <div className="ds-proof-drawer">
                   {prev.verification?.summary ? (
                     <p
                       style={{
@@ -844,9 +582,8 @@ export function AppDetailView({
                       {prev.verification.summary}
                     </p>
                   ) : null}
-
                   {prev.verification?.checks ? (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                    <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
                       {typeof prev.verification.checks.checkErrors === 'number' ? (
                         <span
                           className="ds-check-pill"
@@ -894,51 +631,33 @@ export function AppDetailView({
                       ) : null}
                     </div>
                   ) : null}
-
                   {prev.proofUrls.length > 0 ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <div className="ds-col">
                       {prev.proofUrls
                         .filter((p) => p.contentType?.startsWith('video/') || p.device === 'video')
                         .map((v) => (
                           <ProofVideo key={v.storageId} url={v.url} label={v.label} />
                         ))}
-                      {(() => {
-                        const imgs = prev.proofUrls.filter(
-                          (p) => !p.contentType?.startsWith('video/') && p.device !== 'video',
-                        )
-                        if (imgs.length === 0) return null
-                        return (
-                          <UI.MediaViewer
-                            items={imgs.map((p) => ({
-                              url: p.url,
-                              alt: p.label ?? `${app.name} ${p.device ?? 'preview'} proof`,
-                            }))}
-                          >
-                            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                              {imgs.map((p, i) => (
-                                <UI.MediaViewer.Thumbnail
-                                  key={p.storageId}
-                                  index={i}
-                                  style={{
-                                    width: 84,
-                                    height: 58,
-                                    borderRadius: 9,
-                                    overflow: 'hidden',
-                                    border: '1px solid var(--ds-border)',
-                                    padding: 0,
-                                  }}
-                                >
-                                  <img
-                                    src={p.url}
-                                    alt=""
-                                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                  />
-                                </UI.MediaViewer.Thumbnail>
-                              ))}
-                            </div>
-                          </UI.MediaViewer>
-                        )
-                      })()}
+                      {imgs.length > 0 ? (
+                        <MediaViewer
+                          items={imgs.map((p) => ({
+                            url: p.url,
+                            alt: p.label ?? `${app.name} ${p.device ?? 'preview'} proof`,
+                          }))}
+                        >
+                          <div className="ds-row" style={{ flexWrap: 'wrap' }}>
+                            {imgs.map((p, i) => (
+                              <MediaViewer.Thumbnail
+                                key={p.storageId}
+                                index={i}
+                                className="ds-proof-thumb"
+                              >
+                                <img src={p.url} alt="" />
+                              </MediaViewer.Thumbnail>
+                            ))}
+                          </div>
+                        </MediaViewer>
+                      ) : null}
                     </div>
                   ) : null}
                 </div>
@@ -948,49 +667,58 @@ export function AppDetailView({
         })}
       </section>
 
-      {/* Install, Nearby Signing & Share Modals */}
-      {IS_MACOS ? (
-        <NearbyInstallModal
-          open={nearbyModal.open}
-          onOpenChange={(open) => setNearbyModal((s) => ({ ...s, open }))}
-          app={app}
-          branchLabel={nearbyModal.branchLabel}
-          iosUrl={nearbyModal.iosUrl}
-          androidUrl={nearbyModal.androidUrl}
-          initialPlatform={nearbyModal.platform}
-        />
+      {IS_MACOS && nearbyModal.open ? (
+        <Suspense fallback={null}>
+          <NearbyInstallModal
+            open
+            onOpenChange={(open) => setNearbyModal((s) => ({ ...s, open }))}
+            app={app}
+            branchLabel={nearbyModal.branchLabel}
+            iosUrl={nearbyModal.iosUrl}
+            androidUrl={nearbyModal.androidUrl}
+            initialPlatform={nearbyModal.platform}
+          />
+        </Suspense>
+      ) : null}
+      {iosModal.open ? (
+        <Suspense fallback={null}>
+          <IosInstallModal
+            open
+            onOpenChange={(open) => setIosModal((s) => ({ ...s, open }))}
+            app={app}
+            downloadUrl={iosModal.url}
+            previewMode={iosModal.preview}
+          />
+        </Suspense>
+      ) : null}
+      {androidModal.open ? (
+        <Suspense fallback={null}>
+          <AndroidInstallModal
+            open
+            onOpenChange={(open) => setAndroidModal((s) => ({ ...s, open }))}
+            app={app}
+            downloadUrl={androidModal.url}
+            previewMode={androidModal.preview}
+          />
+        </Suspense>
+      ) : null}
+      {qrOpen ? (
+        <Suspense fallback={null}>
+          <QrShareModal open onOpenChange={setQrOpen} app={app} />
+        </Suspense>
       ) : null}
 
-      <IosInstallModal
-        open={iosModal.open}
-        onOpenChange={(open) => setIosModal((s) => ({ ...s, open }))}
-        app={app}
-        downloadUrl={iosModal.url}
-        previewMode={iosModal.preview}
-      />
-      <AndroidInstallModal
-        open={androidModal.open}
-        onOpenChange={(open) => setAndroidModal((s) => ({ ...s, open }))}
-        app={app}
-        downloadUrl={androidModal.url}
-        previewMode={androidModal.preview}
-      />
-      <QrShareModal open={qrOpen} onOpenChange={setQrOpen} app={app} />
-
-      {/* Delete Confirmation Dialog */}
       {deleteOpen ? (
-        <UI.Dialog.Root open onOpenChange={setDeleteOpen}>
-          <UI.Dialog.Backdrop className="ds-dialog-backdrop" />
-          <UI.Dialog.Viewport className="ds-dialog-viewport">
-            <UI.Dialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
-              <UI.Dialog.Title style={{ margin: 0, fontSize: 17, fontWeight: 700 }}>
+        <Dialog.Root open onOpenChange={setDeleteOpen}>
+          <Dialog.Backdrop className="ds-dialog-backdrop" />
+          <Dialog.Viewport className="ds-dialog-viewport">
+            <Dialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
+              <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
                 Delete {app.name}?
-              </UI.Dialog.Title>
-              <div style={{ fontSize: 13.5, color: 'var(--ds-ink-secondary)', lineHeight: 1.45 }}>
-                Removes {app.name} and all deployments.
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                <UI.Dialog.Close className="ds-btn ds-secondary-pill">Cancel</UI.Dialog.Close>
+              </Dialog.Title>
+              <div className="ds-modal-lead">Removes {app.name} and all deployments.</div>
+              <div className="ds-row" style={{ justifyContent: 'flex-end' }}>
+                <Dialog.Close className="ds-btn ds-secondary-pill">Cancel</Dialog.Close>
                 <button
                   type="button"
                   className="ds-btn ds-primary-pill"
@@ -1001,9 +729,9 @@ export function AppDetailView({
                   <span>{deleting ? 'Deleting…' : 'Delete'}</span>
                 </button>
               </div>
-            </UI.Dialog.Popup>
-          </UI.Dialog.Viewport>
-        </UI.Dialog.Root>
+            </Dialog.Popup>
+          </Dialog.Viewport>
+        </Dialog.Root>
       ) : null}
     </div>
   )

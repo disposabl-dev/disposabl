@@ -9,13 +9,21 @@ test('studio home renders hero composer, platform toggles, holiday recipes, and 
   })
 
   await expect(app.getByRole('textbox', { name: 'What do you want to build?' })).toExist()
+  await expect(app.getByRole('button', { name: 'Attach files' })).toExist()
+
+  // Open multi-select target platforms dropdown and toggle iOS
+  const platformTrigger = app.getByRole('button', { name: 'Select target platforms' })
+  await expect(platformTrigger).toExist()
+  await platformTrigger.tap()
+  await app.clock.advance(80)
   await expect(app.getByRole('group', { name: 'Target platforms' })).toExist()
 
-  // Toggle iOS platform target
   const iosBtn = app.getByRole('button', { name: 'iOS' })
   await expect(iosBtn).toExist()
   await iosBtn.tap()
   await iosBtn.tap()
+  await platformTrigger.tap()
+  await app.clock.advance(80)
 
   // Open Credits & Plans modal from the top bar credits pill
   const creditsPill = app.getByRole('button', { name: 'Plans and credits' })

@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
@@ -20,23 +20,7 @@ const jobStatusValidator = v.union(
   v.literal("skipped"),
 );
 
-export type PresentedDeployment = {
-  _id: Id<"deployments">;
-  _creationTime: number;
-  appId: Id<"apps">;
-  previewId?: Id<"previews">;
-  environment: "preview" | "production";
-  platform: Doc<"deployments">["platform"];
-  commitSha: string;
-  runCreatedAt?: number;
-  runId?: number;
-  status: Doc<"deployments">["state"]["kind"];
-  type: Doc<"deployments">["type"];
-  artifacts?: Array<{ fileId: string; name: string; url: string }>;
-  errorMessage?: string;
-  url?: string;
-  updatedAt: number;
-};
+export type PresentedDeployment = Infer<typeof presentedDeployment>;
 
 export function presentDeployment(d: Doc<"deployments">): PresentedDeployment {
   const { state, _id, _creationTime, appId, previewId, environment, platform, commitSha, type } = d;
@@ -84,7 +68,7 @@ const eventValidator = v.object({
 });
 
 const latestSuccessfulNative = (
-  ctx: QueryCtx,
+  ctx: Pick<QueryCtx, "db">,
   appId: Id<"apps">,
   env: "preview" | "production",
   previewId: Id<"previews"> | undefined,
@@ -105,7 +89,7 @@ const latestSuccessfulNative = (
     .first();
 
 async function latestTarget(
-  ctx: QueryCtx,
+  ctx: Pick<QueryCtx, "db">,
   appId: Id<"apps">,
   previewId: Id<"previews"> | undefined,
   platform: (typeof PLATFORMS)[number],
@@ -146,7 +130,7 @@ export const latestSuccessfulWebUrl = async (ctx: QueryCtx, appId: Id<"apps">, p
 };
 
 export async function latestDeployments(
-  ctx: QueryCtx,
+  ctx: Pick<QueryCtx, "db">,
   appId: Id<"apps">,
   previewId?: Id<"previews">,
   platforms?: ReadonlyArray<Doc<"deployments">["platform"]>,
@@ -176,6 +160,25 @@ export async function latestDeployments(
   );
   return rows.filter((r): r is PresentedDeployment => r !== null);
 }
+
+export async function syncAppDeployments(
+  ctx: { db: QueryCtx["db"] & { patch: (table: "apps", id: Id<"apps">, value: { latestDeployments: PresentedDeployment[] }) => Promise<void> } },
+  appId: Id<"apps">,
+) {
+  const app = await ctx.db.get("apps", appId);
+  if (!app) return;
+  const cached = await latestDeployments(ctx, appId, undefined, app.platforms);
+  await ctx.db.patch("apps", appId, { latestDeployments: cached });
+}
+
+export const syncAppCache = internalMutation({
+  args: { appId: v.id("apps") },
+  returns: v.null(),
+  handler: async (ctx, { appId }) => {
+    await syncAppDeployments(ctx, appId);
+    return null;
+  },
+});
 
 export const report = internalMutation({
   args: { event: eventValidator, retry: v.optional(v.number()) },
@@ -249,6 +252,7 @@ export const report = internalMutation({
           if (platform === "web") await syncPreviewForCreatedWeb(created.id, false);
         }
       }
+      if (!event.preview) await syncAppDeployments(ctx, app._id);
       return null;
     }
 
@@ -301,6 +305,7 @@ export const report = internalMutation({
       }
     }
 
+    if (!event.preview) await syncAppDeployments(ctx, app._id);
     return null;
   },
 });

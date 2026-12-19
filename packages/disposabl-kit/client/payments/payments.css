@@ -12,8 +12,8 @@
   gap: 10px;
   padding: 14px 16px;
   border-radius: 14px;
-  background-color: light-dark(#ffffff, #252528);
-  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.1));
+  background-color: light-dark(#ffffff, #0b0b0c);
+  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.12));
 }
 
 .payment-balance-top {
@@ -58,7 +58,7 @@
   font-weight: 600;
   padding: 3px 9px;
   border-radius: 999px;
-  background-color: light-dark(#f2f2f4, #303034);
+  background-color: light-dark(#f2f2f4, #141416);
   color: light-dark(#5c5c64, #a1a1aa);
 }
 
@@ -84,7 +84,7 @@
   border-radius: 12px;
   font-size: 13px;
   font-weight: 540;
-  background-color: light-dark(#f2f2f4, #303034);
+  background-color: light-dark(#f2f2f4, #141416);
   color: light-dark(#111113, #f4f4f6);
   border: 1px solid light-dark(rgba(17, 17, 19, 0.08), rgba(255, 255, 255, 0.08));
 }
@@ -116,8 +116,8 @@
   gap: 10px;
   padding: 15px 15px;
   border-radius: 14px;
-  background-color: light-dark(#ffffff, #252528);
-  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.1));
+  background-color: light-dark(#ffffff, #0b0b0c);
+  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.12));
 }
 
 .payment-tier-card.is-featured {
@@ -155,7 +155,7 @@
   font-weight: 620;
   padding: 2px 7px;
   border-radius: 999px;
-  background-color: light-dark(#f2f2f4, #303034);
+  background-color: light-dark(#f2f2f4, #141416);
   color: light-dark(#5c5c64, #a1a1aa);
 }
 
@@ -177,8 +177,8 @@
   flex-wrap: wrap;
   padding: 13px 15px;
   border-radius: 14px;
-  background-color: light-dark(#f7f7f8, #252528);
-  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.1));
+  background-color: light-dark(#f7f7f8, #0b0b0c);
+  border: 1px solid light-dark(rgba(17, 17, 19, 0.09), rgba(255, 255, 255, 0.12));
 }
 
 .payment-plan {
@@ -188,7 +188,7 @@
   gap: 12px;
   padding: 12px 14px;
   border-radius: 12px;
-  background-color: light-dark(#f2f2f4, #303034);
+  background-color: light-dark(#f2f2f4, #141416);
 }
 
 .payment-label {
@@ -265,7 +265,7 @@
 .test-store {
   padding: 20px;
   border-radius: 18px;
-  background-color: light-dark(#ffffff, #252528);
+  background-color: light-dark(#ffffff, #000000);
   color: light-dark(#111113, #f4f4f6);
 }
 

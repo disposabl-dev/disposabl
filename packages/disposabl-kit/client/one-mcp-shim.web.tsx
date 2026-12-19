@@ -37,6 +37,9 @@ export const Scroll = ({
 );
 
 export const SafeArea = { View: ({ children, style }: { children?: ReactNode; style?: CSSProperties }) => <div style={style}>{children}</div> };
+export const Glass = ({ children, style, className }: { children?: ReactNode; style?: CSSProperties; className?: string; variant?: string; fallback?: string }) => (
+  <div className={className} style={style}>{children}</div>
+);
 export const View = SafeArea.View;
 export const Text = ({ children, style }: { children?: ReactNode; style?: CSSProperties }) => <span style={style}>{children}</span>;
 export const Button = ({ children, onPress, onClick, style, disabled }: { children?: ReactNode; onPress?: () => void; onClick?: () => void; style?: CSSProperties; disabled?: boolean }) => (

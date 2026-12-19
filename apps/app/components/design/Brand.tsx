@@ -1,5 +1,5 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
+import { platform } from 'one'
+import { Glass } from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
 
 /**
@@ -158,7 +158,7 @@ export function DsGlass({
   interactive?: boolean
   variant?: 'regular' | 'clear'
 }) {
-  if (One.platform === 'android') {
+  if (platform === 'android') {
     return (
       <div
         className={className}
@@ -173,7 +173,7 @@ export function DsGlass({
     )
   }
   return (
-    <UI.Glass
+    <Glass
       variant={variant}
       interactive={interactive}
       className={className}
@@ -184,6 +184,6 @@ export function DsGlass({
       }}
     >
       {children}
-    </UI.Glass>
+    </Glass>
   )
 }

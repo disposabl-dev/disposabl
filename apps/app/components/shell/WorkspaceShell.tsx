@@ -1,24 +1,33 @@
 import '../theme.css'
-import { One, Slot, Tabs, useCommand, usePathname, useRouter } from 'one'
-import * as UI from 'one/ui'
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from 'react'
+import { platform, Slot, Tabs, useCommand, usePathname, useRouter } from 'one'
+import { Scroll, Sheet } from 'one/ui'
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useCallback,
+  useContext,
+  useMemo,
+  type ReactNode,
+} from 'react'
 import type { TabId } from '../../lib/types'
 import { useAppScheme } from '../../lib/useScheme'
-import { AppsListScreen } from '../apps/AppsListScreen'
-import { NewAppModal } from '../apps/InstallModals'
-import { ChatScreen } from '../chat/ChatScreen'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
 import { DuoRootProvider } from '../duo/DuoRootProvider'
-import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDuoLayout'
 import { GUIDE_STORIES } from '../guides/catalog'
-import { GuidesScreen } from '../guides/GuidesScreen'
-import { StoryPlayer } from '../guides/StoryPlayer'
-import { HomeScreen } from '../home/HomeScreen'
+import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
+
+const LazyStoryPlayer = lazy(() =>
+  import('../guides/StoryPlayer').then((m) => ({ default: m.StoryPlayer })),
+)
+const LazyNewAppModal = lazy(() =>
+  import('../apps/InstallModals').then((m) => ({ default: m.NewAppModal })),
+)
 
 const DuoStateContext = createContext<DuoLayoutState | null>(null)
 
@@ -92,17 +101,32 @@ function GuidesTabIcon({ color, size = 22, focused }: IconProps) {
 }
 
 function SharedOverlays() {
-  const { previewSheetOpen, setPreviewSheetOpen, toast } = useWorkspace()
+  const {
+    activeStoryId,
+    newAppOpen,
+    plansModalOpen,
+    previewSheetOpen,
+    setPreviewSheetOpen,
+    toast,
+  } = useWorkspace()
   return (
     <>
-      <StoryPlayer />
-      <NewAppModal />
-      <PlansModal />
+      {activeStoryId ? (
+        <Suspense fallback={null}>
+          <LazyStoryPlayer />
+        </Suspense>
+      ) : null}
+      {newAppOpen ? (
+        <Suspense fallback={null}>
+          <LazyNewAppModal />
+        </Suspense>
+      ) : null}
+      {plansModalOpen ? <PlansModal /> : null}
 
       {previewSheetOpen ? (
-        <UI.Sheet.Root open onOpenChange={setPreviewSheetOpen}>
-          <UI.Sheet.Backdrop className="ds-dialog-backdrop" />
-          <UI.Sheet.Popup
+        <Sheet.Root open onOpenChange={setPreviewSheetOpen}>
+          <Sheet.Backdrop className="ds-dialog-backdrop" />
+          <Sheet.Popup
             aria-label="Live app preview"
             style={{
               position: 'fixed',
@@ -121,8 +145,8 @@ function SharedOverlays() {
             }}
           >
             <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
-          </UI.Sheet.Popup>
-        </UI.Sheet.Root>
+          </Sheet.Popup>
+        </Sheet.Root>
       ) : null}
 
       {toast ? (
@@ -144,8 +168,8 @@ function SharedOverlays() {
 function NativeTabsBody() {
   const { chatActive, activeTab, selectApp } = useWorkspace()
   const { value: scheme } = useAppScheme()
-  const isIos = One.platform === 'ios'
-  const isAndroid = One.platform === 'android'
+  const isIos = platform === 'ios'
+  const isAndroid = platform === 'android'
 
   return (
     <>
@@ -157,7 +181,7 @@ function NativeTabsBody() {
                 tabBarActiveTintColor: scheme === 'dark' ? '#f4f4f6' : '#111113',
                 tabBarInactiveTintColor: scheme === 'dark' ? '#71717a' : '#8a8a93',
                 tabBarStyle: {
-                  backgroundColor: scheme === 'dark' ? '#1b1b1d' : '#f7f7f8',
+                  backgroundColor: scheme === 'dark' ? '#000000' : '#f7f7f8',
                 },
               }
             : null),
@@ -220,7 +244,7 @@ function DesktopSidebarBody() {
   const duo = useDuoState()
   const { activeTab, selectedAppSlug, selectApp, apps, connections, watchedGuides } = useWorkspace()
   const isWide = useWidthAtLeast(768)
-  const useSidebar = One.platform === 'macos' || isWide
+  const useSidebar = platform === 'macos' || isWide
 
   const unreadGuidesCount = useMemo(
     () =>
@@ -293,10 +317,12 @@ function DesktopSidebarBody() {
                 )
               }
               secondary={
-                <WorkspaceRightPanel
-                  onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
-                  compact={duo.posture === 'duo-tabletop'}
-                />
+                duo.isSplit ? (
+                  <WorkspaceRightPanel
+                    onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
+                    compact={duo.posture === 'duo-tabletop'}
+                  />
+                ) : null
               }
             />
           </div>
@@ -402,7 +428,7 @@ export function NativeTabsLayoutShell(props: {
   return (
     <DuoRootProvider>
       <RoutedWorkspaceHost
-        mode={One.platform === 'macos' ? 'sidebar' : 'native-tabs'}
+        mode={platform === 'macos' ? 'sidebar' : 'native-tabs'}
         actions={props.actions}
         onOpenSettings={props.onOpenSettings}
         onOpenLogin={props.onOpenLogin}
@@ -439,15 +465,13 @@ export function DesktopSidebarLayoutShell(props: {
  *   (and DuoContainer split when unfolded on iPhone Duo Book!).
  * - On macOS & Web (inside DesktopSidebarBody): renders the screen directly inside the sidebar shell.
  */
-export function TabPage({ tab }: { tab: TabId }) {
+export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { selectedAppSlug, selectApp, apps, setPreviewSheetOpen } = useWorkspace()
-  const isNativeTabs = One.platform === 'ios' || One.platform === 'android'
+  const { selectedAppSlug, selectApp, apps } = useWorkspace()
+  const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
-    tab === 'home' ? (
-      <HomeScreen />
-    ) : tab === 'chat' ? (
+    tab === 'chat' ? (
       <div
         style={{
           flex: 1,
@@ -458,21 +482,10 @@ export function TabPage({ tab }: { tab: TabId }) {
           flexDirection: 'column',
         }}
       >
-        <ChatScreen
-          compact={duo.isSplit}
-          onOpenSplit={
-            duo.isSplit
-              ? undefined
-              : duo.canToggleSplit
-                ? duo.openSplit
-                : () => setPreviewSheetOpen(true)
-          }
-        />
+        {children}
       </div>
-    ) : tab === 'apps' ? (
-      <AppsListScreen />
     ) : (
-      <GuidesScreen />
+      children
     )
 
   if (!isNativeTabs) {
@@ -528,9 +541,9 @@ export function TabPage({ tab }: { tab: TabId }) {
         {tab === 'chat' ? (
           screenNode
         ) : (
-          <UI.Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+          <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
             {screenNode}
-          </UI.Scroll>
+          </Scroll>
         )}
       </div>
     </div>

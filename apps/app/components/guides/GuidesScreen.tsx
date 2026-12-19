@@ -1,5 +1,5 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
+import { Scroll } from 'one/ui'
+import { hapticSelection } from '../../lib/native'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { GUIDE_STORIES } from './catalog'
@@ -39,7 +39,7 @@ export function GuidesScreen() {
 
       {/* Compact Story Tray */}
       <section aria-label="Quick guide stories">
-        <UI.Scroll
+        <Scroll
           axis="x"
           showsHorizontalScrollIndicator={false}
           style={{ width: '100%' }}
@@ -55,7 +55,7 @@ export function GuidesScreen() {
                 className="ds-btn"
                 aria-label={`Open ${story.title} story`}
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   openStory(story.id)
                 }}
                 style={{
@@ -130,7 +130,7 @@ export function GuidesScreen() {
               </button>
             )
           })}
-        </UI.Scroll>
+        </Scroll>
       </section>
 
       {/* Visual Icon-and-Title Tiles */}
@@ -143,7 +143,7 @@ export function GuidesScreen() {
               className="ds-btn"
               aria-label={`Play ${story.title} guide`}
               onClick={() => {
-                One.Haptics.selection()
+                hapticSelection()
                 openStory(story.id)
               }}
               style={{

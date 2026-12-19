@@ -1,6 +1,7 @@
-import { One, useSafeAreaInsets } from 'one'
-import * as UI from 'one/ui'
+import { platform, useSafeAreaInsets } from 'one'
+import { Menu } from 'one/ui'
 import { useEffect, useState } from 'react'
+import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
@@ -20,7 +21,7 @@ export function WorkspaceRightPanel({
       ? useSafeAreaInsets()
       : { top: 0, right: 0, bottom: 0, left: 0 }
   // Respect iPhone Duo right-edge vertical status bar, camera cutout, and floating tab rail.
-  const isDuoNative = One.platform === 'ios' && insets.right >= 12
+  const isDuoNative = platform === 'ios' && insets.right >= 12
   const trailingInset = isDuoNative ? Math.max(66, insets.right + 52) : Math.max(12, insets.right)
 
   const [mobileFrame, setMobileFrame] = useState(false)
@@ -70,7 +71,7 @@ export function WorkspaceRightPanel({
   const webDep = activeApp.deployments.find((d) => d.platform === 'web')
   const stageUrl = selectedPreview?.url ?? webDep?.url
   const stageLabel = selectedPreview?.label ?? null
-  const isDesktopWeb = One.platform === 'web' || One.platform === 'macos'
+  const isDesktopWeb = platform === 'web' || platform === 'macos'
 
   return (
     <section
@@ -103,8 +104,8 @@ export function WorkspaceRightPanel({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
-          <UI.Menu.Root>
-            <UI.Menu.Trigger
+          <Menu.Root>
+            <Menu.Trigger
               className="ds-btn"
               aria-label="Switch inspected app"
               style={{
@@ -129,8 +130,8 @@ export function WorkspaceRightPanel({
                 {activeApp.name}
               </span>
               <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
-            </UI.Menu.Trigger>
-            <UI.Menu.Popup
+            </Menu.Trigger>
+            <Menu.Popup
               sideOffset={6}
               align="start"
               style={{
@@ -144,10 +145,10 @@ export function WorkspaceRightPanel({
               }}
             >
               {apps.map((app) => (
-                <UI.Menu.Item
+                <Menu.Item
                   key={app._id}
                   onClick={() => {
-                    One.Haptics.selection()
+                    hapticSelection()
                     selectApp(app.slug, false)
                   }}
                   style={{
@@ -165,10 +166,10 @@ export function WorkspaceRightPanel({
                   {app.slug === activeApp.slug ? (
                     <Glyph name="check" size={13} color="var(--ds-ink)" />
                   ) : null}
-                </UI.Menu.Item>
+                </Menu.Item>
               ))}
-            </UI.Menu.Popup>
-          </UI.Menu.Root>
+            </Menu.Popup>
+          </Menu.Root>
 
           {stageLabel ? (
             <button
@@ -220,7 +221,7 @@ export function WorkspaceRightPanel({
                 className="ds-btn"
                 aria-pressed={!canvasMode}
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   setCanvasMode(false)
                 }}
                 style={{
@@ -242,7 +243,7 @@ export function WorkspaceRightPanel({
                 className="ds-btn"
                 aria-pressed={canvasMode}
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   setCanvasMode(true)
                 }}
                 style={{
@@ -271,7 +272,7 @@ export function WorkspaceRightPanel({
                 mobileFrame ? 'Switch to full width web preview' : 'Switch to 390px web preview'
               }
               onClick={() => {
-                One.Haptics.selection()
+                hapticSelection()
                 setMobileFrame((v) => !v)
               }}
               style={{
@@ -293,7 +294,7 @@ export function WorkspaceRightPanel({
             className="ds-btn ds-ghost-icon"
             aria-label="Reload preview"
             onClick={() => {
-              One.Haptics.selection()
+              hapticSelection()
               setReloadKey((k) => k + 1)
             }}
             style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
@@ -306,7 +307,7 @@ export function WorkspaceRightPanel({
               type="button"
               className="ds-btn ds-ghost-icon"
               aria-label={`Open ${activeApp.name} live site`}
-              onClick={() => void One.Linking.open(stageUrl)}
+              onClick={() => void openExternalUrl(stageUrl)}
               style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
             >
               <Glyph name="external" size={13.5} />

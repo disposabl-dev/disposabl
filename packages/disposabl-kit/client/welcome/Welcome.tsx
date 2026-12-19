@@ -197,7 +197,7 @@ export function Welcome({
       </div>
       <div className="welcome-footer">
         <Button className="welcome-continue" onClick={proceed}>
-          {spanish ? 'Comenzar' : 'Get Started'}
+          {spanish ? 'Continuar' : 'Continue'}
         </Button>
         <Button className="welcome-explore" onClick={onExplore}>
           {spanish ? 'Explorar demo' : 'Explore demo'}

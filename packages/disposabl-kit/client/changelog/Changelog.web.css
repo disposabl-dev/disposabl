@@ -1,12 +1,12 @@
 .changelog-page {
   color-scheme: light dark;
-  --cl-bg: var(--app-background, light-dark(#faf9f6, #0c1220));
-  --cl-fg: var(--app-foreground, light-dark(#101a32, #faf9f6));
-  --cl-muted: light-dark(#535a68, #a7b1c4);
-  --cl-subtle: light-dark(#6b7280, #808ba0);
-  --cl-line: light-dark(#e6e4de, #1e293b);
-  --cl-surface: light-dark(#ffffff, #121a2c);
-  --cl-surface-soft: var(--app-control, light-dark(#efeee9, #1b253a));
+  --cl-bg: var(--app-background, light-dark(#ffffff, #000000));
+  --cl-fg: var(--app-foreground, light-dark(#111113, #f4f4f6));
+  --cl-muted: light-dark(#5c5c64, #a1a1aa);
+  --cl-subtle: light-dark(#8a8a93, #71717a);
+  --cl-line: light-dark(rgba(17, 17, 19, 0.08), rgba(255, 255, 255, 0.1));
+  --cl-surface: light-dark(#ffffff, #0b0b0c);
+  --cl-surface-soft: var(--app-control, light-dark(#f2f2f4, #141416));
   background: var(--cl-bg);
   color: var(--cl-fg);
   min-height: 100dvh;

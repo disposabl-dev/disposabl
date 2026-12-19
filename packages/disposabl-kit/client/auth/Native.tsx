@@ -4,7 +4,7 @@ import { ConvexProvider, useConvexAuth, useMutation, useQuery } from 'convex/rea
 import type { FunctionReturnType } from 'convex/server'
 import { One } from 'one'
 import { Button, Dialog, SafeArea } from 'one/ui'
-import { CloseButton, Layout, mobile, Panel } from './Shell'
+import { CloseButton, DesktopWelcome, Layout, mobile, Panel } from './Shell'
 import {
   createContext,
   useContext,
@@ -299,8 +299,12 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const site = methods?.site
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
+  const [guest, setGuest] = useState(false)
   useEffect(() => {
-    if (mobile) setOpen(false)
+    if (signedIn) {
+      setGuest(false)
+      setOpen(false)
+    }
   }, [signedIn])
   const { action, dismiss } = useDialogClose(() => setOpen(false))
   if (methods?.enabled === false)
@@ -322,6 +326,12 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           onLogin={() => setOpen(true)}
           customChrome={customChrome}
         />
+      ) : DesktopWelcome && !signedIn && !guest ? (
+        <DesktopWelcome
+          onContinue={() => setOpen(true)}
+          onExplore={() => setGuest(true)}
+          paused={open}
+        />
       ) : (
         <Home
           signedIn={signedIn}
@@ -341,7 +351,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
                   color: 'var(--app-background)',
                 }}
               >
-                {signedIn ? 'Account' : 'Sign in'}
+                {signedIn ? 'Account' : 'Continue'}
               </Dialog.Trigger>
             </div>
           }

@@ -1,5 +1,5 @@
 import './ui.css'
-import * as UI from 'one/ui'
+import { Scroll } from 'one/ui'
 import type { CSSProperties, ReactNode } from 'react'
 
 export interface ScreenProps {
@@ -46,11 +46,11 @@ export function Screen({
 
   return (
     <div className="dsui-screen" style={style}>
-      <UI.Scroll style={{ flex: 1 }} contentStyle={safeContentStyle}>
+      <Scroll style={{ flex: 1 }} contentStyle={safeContentStyle}>
         <div className="dsui-screen-inner" style={{ maxWidth }}>
           {children}
         </div>
-      </UI.Scroll>
+      </Scroll>
     </div>
   )
 }
@@ -65,13 +65,13 @@ export function HScroll({
   style?: CSSProperties
 }) {
   return (
-    <UI.Scroll
+    <Scroll
       axis="x"
       showsHorizontalScrollIndicator={false}
       style={style}
       contentStyle={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap }}
     >
       {children}
-    </UI.Scroll>
+    </Scroll>
   )
 }

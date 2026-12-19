@@ -27,21 +27,25 @@ export function LivePreview({
       className="ds-workbench-stage"
       style={{
         width: '100%',
-        minHeight: compact ? 236 : flush ? 276 : 264,
+        minHeight: compact ? 236 : flush ? 264 : 264,
         borderRadius: flush ? 0 : 16,
         border: flush ? 'none' : '1px solid var(--ds-border)',
         borderBottom: '1px solid var(--ds-border)',
-        padding: flush ? '12px 14px 14px' : '12px 12px 12px',
+        padding: flush ? 0 : '12px 12px 12px',
       }}
     >
       {building && !url ? (
         <DisposablLoader label="Building preview" />
       ) : (
         <div
-          className="ds-web-frame"
+          className={flush ? undefined : 'ds-web-frame'}
           style={{
             width: '100%',
             minHeight: compact ? 210 : 244,
+            display: 'flex',
+            flexDirection: 'column',
+            backgroundColor: 'var(--ds-screen)',
+            overflow: 'hidden',
           }}
         >
           <DemoAppCanvas app={app} url={url} compact />

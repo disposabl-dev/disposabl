@@ -11,14 +11,22 @@ import schema, { github } from "../schema";
 import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
 
-export const presentedApp = schema.doc("apps").extend({ url: v.optional(v.string()) });
+export const presentedApp = schema
+  .doc("apps")
+  .omit("activePreviewCount", "latestDeployments")
+  .extend({ url: v.optional(v.string()) });
 export const getAppResult = v.union(v.object({ app: presentedApp, deployments: v.array(presentedDeployment) }), v.null());
 export const getOwnedApp = async (ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) => {
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
 };
-export const presentApp = (app: Doc<"apps">, fallbackSite?: string): Doc<"apps"> & { url?: string } =>
-  convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { ...app, url: appOrigin(app.slug) } : app;
+export const presentApp = (
+  app: Doc<"apps">,
+  fallbackSite?: string,
+): Omit<Doc<"apps">, "activePreviewCount" | "latestDeployments"> & { url?: string } => {
+  const { activePreviewCount: _c, latestDeployments: _d, ...rest } = app;
+  return convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { ...rest, url: appOrigin(app.slug) } : rest;
+};
 
 export function presentAppDeployments(app: Doc<"apps">, deployments: PresentedDeployment[]) {
   const presented = presentApp(app, deployments.find((d) => d.platform === "web" && d.status === "success")?.url);
@@ -26,7 +34,9 @@ export function presentAppDeployments(app: Doc<"apps">, deployments: PresentedDe
 }
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await getOwnedApp(ctx, userId, appId);
-  return app ? presentAppDeployments(app, await latestDeployments(ctx, appId, undefined, app.platforms)) : null;
+  if (!app) return null;
+  const deployments = app.latestDeployments ?? (await latestDeployments(ctx, appId, undefined, app.platforms));
+  return presentAppDeployments(app, deployments);
 }
 
 export const get = platform.internalQuery({
@@ -75,7 +85,16 @@ export const create = internalMutation({
   returns: v.id("apps"),
   handler: async (ctx, { target: t, ...app }) => {
     const { slug } = await availableSlug(ctx, t);
-    return ctx.db.insert("apps", { ...app, userId: t.userId, name: t.name, slug, githubOwner: t.github.owner, githubInstallationId: t.github.installationId });
+    return ctx.db.insert("apps", {
+      ...app,
+      userId: t.userId,
+      name: t.name,
+      slug,
+      githubOwner: t.github.owner,
+      githubInstallationId: t.github.installationId,
+      activePreviewCount: 0,
+      latestDeployments: [],
+    });
   },
 });
 export const getOwned = rawInternalQuery({

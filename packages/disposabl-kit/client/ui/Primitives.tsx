@@ -1,7 +1,15 @@
 import './ui.css'
-import { One } from 'one'
-import * as UI from 'one/ui'
+import {
+  Button as UiButton,
+  Dialog as UiDialog,
+  Input as UiInput,
+  Sheet as UiSheet,
+  Spinner,
+  Switch,
+  TextArea as UiTextArea,
+} from 'one/ui'
 import type { CSSProperties, ReactNode } from 'react'
+import { hapticSelection } from './haptic'
 
 const cx = (...parts: Array<string | false | undefined>) => parts.filter(Boolean).join(' ')
 type Base = { className?: string; style?: CSSProperties }
@@ -37,19 +45,19 @@ export function Button({
   onClick,
 }: ButtonProps) {
   return (
-    <UI.Button
+    <UiButton
       disabled={disabled || loading}
       aria-label={ariaLabel}
       className={cx('dsui-btn', `dsui-btn-${variant}`, size !== 'md' && `dsui-btn-${size}`, className)}
       style={style}
       onClick={() => {
-        if (haptic) One.Haptics.selection()
+        if (haptic) hapticSelection()
         onClick?.()
       }}
     >
-      {loading ? <UI.Spinner /> : null}
+      {loading ? <Spinner /> : null}
       {children}
-    </UI.Button>
+    </UiButton>
   )
 }
 
@@ -107,16 +115,16 @@ export function ListRow({
     </>
   )
   return onClick ? (
-    <UI.Button
+    <UiButton
       className={cx('dsui-row', className)}
       style={style}
       onClick={() => {
-        One.Haptics.selection()
+        hapticSelection()
         onClick()
       }}
     >
       {inner}
-    </UI.Button>
+    </UiButton>
   ) : (
     <div className={cx('dsui-row', className)} style={style}>
       {inner}
@@ -153,19 +161,19 @@ export function Segmented<T extends string>({
   return (
     <div className={cx('dsui-segmented', className)} role="group" aria-label={ariaLabel} style={style}>
       {options.map((opt) => (
-        <UI.Button
+        <UiButton
           key={opt.value}
           className="dsui-segmented-item"
           aria-pressed={value === opt.value}
           onClick={() => {
             if (value !== opt.value) {
-              One.Haptics.selection()
+              hapticSelection()
               onChange(opt.value)
             }
           }}
         >
           {opt.label}
-        </UI.Button>
+        </UiButton>
       ))}
     </div>
   )
@@ -200,11 +208,11 @@ export function Field({
 }
 
 export function Input({ className, ...props }: TextInputProps) {
-  return <UI.Input {...props} className={cx('dsui-input', className)} />
+  return <UiInput {...props} className={cx('dsui-input', className)} />
 }
 
 export function TextArea({ className, ...props }: TextInputProps) {
-  return <UI.TextArea {...props} className={cx('dsui-textarea', className)} />
+  return <UiTextArea {...props} className={cx('dsui-textarea', className)} />
 }
 
 export function SwitchRow({
@@ -225,17 +233,17 @@ export function SwitchRow({
       title={title}
       subtitle={subtitle}
       trailing={
-        <UI.Switch.Root
+        <Switch.Root
           checked={checked}
           disabled={disabled}
           aria-label={title}
           onCheckedChange={(next) => {
-            One.Haptics.selection()
+            hapticSelection()
             onCheckedChange(next)
           }}
         >
-          <UI.Switch.Thumb />
-        </UI.Switch.Root>
+          <Switch.Thumb />
+        </Switch.Root>
       }
     />
   )
@@ -278,23 +286,23 @@ export function Dialog({
   presentation?: 'card' | 'sheet' | 'cover' | 'adaptive'
 }) {
   return (
-    <UI.Dialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
-      <UI.Dialog.Backdrop className="dsui-overlay-backdrop" />
-      <UI.Dialog.Viewport className="dsui-overlay-viewport">
-        <UI.Dialog.Popup className="dsui-overlay-popup" aria-label={title}>
+    <UiDialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
+      <UiDialog.Backdrop className="dsui-overlay-backdrop" />
+      <UiDialog.Viewport className="dsui-overlay-viewport">
+        <UiDialog.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
-            <UI.Dialog.Title className="dsui-overlay-title">{title}</UI.Dialog.Title>
-            <UI.Dialog.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
+            <UiDialog.Title className="dsui-overlay-title">{title}</UiDialog.Title>
+            <UiDialog.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
               Close
-            </UI.Dialog.Close>
+            </UiDialog.Close>
           </div>
           {description ? (
-            <UI.Dialog.Description className="dsui-overlay-desc">{description}</UI.Dialog.Description>
+            <UiDialog.Description className="dsui-overlay-desc">{description}</UiDialog.Description>
           ) : null}
           {open ? children : null}
-        </UI.Dialog.Popup>
-      </UI.Dialog.Viewport>
-    </UI.Dialog.Root>
+        </UiDialog.Popup>
+      </UiDialog.Viewport>
+    </UiDialog.Root>
   )
 }
 
@@ -310,18 +318,18 @@ export function Sheet({
   children: ReactNode
 }) {
   return (
-    <UI.Sheet.Root open={open} onOpenChange={onOpenChange}>
-      <UI.Sheet.Viewport className="dsui-overlay-viewport">
-        <UI.Sheet.Popup className="dsui-overlay-popup" aria-label={title}>
+    <UiSheet.Root open={open} onOpenChange={onOpenChange}>
+      <UiSheet.Viewport className="dsui-overlay-viewport">
+        <UiSheet.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
-            <UI.Sheet.Title className="dsui-overlay-title">{title}</UI.Sheet.Title>
-            <UI.Sheet.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
+            <UiSheet.Title className="dsui-overlay-title">{title}</UiSheet.Title>
+            <UiSheet.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
               Close
-            </UI.Sheet.Close>
+            </UiSheet.Close>
           </div>
           {open ? children : null}
-        </UI.Sheet.Popup>
-      </UI.Sheet.Viewport>
-    </UI.Sheet.Root>
+        </UiSheet.Popup>
+      </UiSheet.Viewport>
+    </UiSheet.Root>
   )
 }

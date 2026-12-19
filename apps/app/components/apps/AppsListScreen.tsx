@@ -1,6 +1,6 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
+import { Input, Scroll } from 'one/ui'
 import { useMemo } from 'react'
+import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablLoader } from '../design/Brand'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
@@ -35,16 +35,16 @@ export function AppsListScreen() {
       loading={appsLoading}
       loadingSlot={<DisposablLoader label="Loading apps" />}
       selectedSlug={isSplit ? (activeApp?.slug ?? null) : null}
-      onSelectionFeedback={() => One.Haptics.selection()}
+      onSelectionFeedback={hapticSelection}
       onSelectApp={(app) => selectApp(app.slug, !isSplit)}
-      onOpenUrl={(url) => void One.Linking.open(url)}
+      onOpenUrl={(url) => void openExternalUrl(url)}
       onCreateApp={() => {
-        One.Haptics.impact('light')
+        hapticImpact('light')
         setNewAppOpen(true)
       }}
       onBuildInChat={() => launchPromptInChat('Build my first app', { autoSend: false })}
       renderSearchInput={({ value, onChange }) => (
-        <UI.Input
+        <Input
           aria-label="Search apps"
           placeholder="Search apps…"
           value={value}
@@ -60,7 +60,7 @@ export function AppsListScreen() {
         />
       )}
       renderFilterContainer={(children) => (
-        <UI.Scroll
+        <Scroll
           axis="x"
           showsHorizontalScrollIndicator={false}
           style={{ width: '100%' }}
@@ -73,7 +73,7 @@ export function AppsListScreen() {
           }}
         >
           {children}
-        </UI.Scroll>
+        </Scroll>
       )}
     />
   )

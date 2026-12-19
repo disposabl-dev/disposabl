@@ -1,10 +1,10 @@
-import { One } from 'one'
+import { openExternalUrl } from '../../lib/native'
 
 export function ProofVideo({ url, label }: { url: string; label?: string }) {
   return (
     <button
       type="button"
-      onClick={() => void One.Linking.open(url)}
+      onClick={() => void openExternalUrl(url)}
       style={{
         display: 'flex',
         alignItems: 'center',

@@ -1,5 +1,6 @@
-import { One, useCommand, useSafeAreaInsets } from 'one'
+import { platform, useCommand, useSafeAreaInsets } from 'one'
 import { useEffect, useState } from 'react'
+import { hapticImpact, hapticSelection, readStorage, writeStorage } from '../../lib/native'
 import { appHealth, type TabId } from '../../lib/types'
 import { useAppScheme } from '../../lib/useScheme'
 import { AppGlyphTile, DisposablInlineLoader, DisposablMark } from '../design/Brand'
@@ -8,7 +9,6 @@ import { useWidthAtLeast } from '../duo/useDuoLayout'
 import { useWorkspace } from './WorkspaceContext'
 
 const SIDEBAR_PREF_KEY = 'disposabl.sidebar.expanded'
-
 const NAV_TABS: ReadonlyArray<{ id: TabId; label: string; icon: GlyphName }> = [
   { id: 'home', label: 'Home', icon: 'home' },
   { id: 'chat', label: 'Chat', icon: 'chat' },
@@ -18,22 +18,17 @@ const NAV_TABS: ReadonlyArray<{ id: TabId; label: string; icon: GlyphName }> = [
 
 function readSavedSidebarState(): boolean | null {
   try {
-    const raw = One.Storage.getItem(SIDEBAR_PREF_KEY)
-    if (raw === '1') return true
-    if (raw === '0') return false
-  } catch {}
-  return null
+    const raw = readStorage(SIDEBAR_PREF_KEY)
+    return raw === '1' ? true : raw === '0' ? false : null
+  } catch {
+    return null
+  }
 }
 
-/**
- * macOS & Web Sidebar with proper persisted Expand / Collapse.
- * Top toggle button is always accessible in both expanded and collapsed states.
- */
 export function DesktopRail({
   duoActive,
   canToggleDuo,
   onToggleDuo,
-  unreadGuidesCount,
 }: {
   duoActive: boolean
   canToggleDuo: boolean
@@ -54,32 +49,26 @@ export function DesktopRail({
   } = useWorkspace()
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const wideDesktop = useWidthAtLeast(1040)
-  const [userPref, setUserPref] = useState<boolean | null>(() => readSavedSidebarState())
-  const expanded = userPref ?? (One.platform === 'macos' || wideDesktop)
+  const [userPref, setUserPref] = useState<boolean | null>(readSavedSidebarState)
+  const expanded = userPref ?? (platform === 'macos' || wideDesktop)
 
   const toggleSidebar = () => {
-    One.Haptics.selection()
+    hapticSelection()
     const next = !expanded
     setUserPref(next)
-    try {
-      One.Storage.setItem(SIDEBAR_PREF_KEY, next ? '1' : '0')
-    } catch {}
+    writeStorage(SIDEBAR_PREF_KEY, next ? '1' : '0')
   }
-
   useCommand('view.sidebar', toggleSidebar)
 
   useEffect(() => {
-    if (One.platform !== 'web' || typeof window === 'undefined') return
+    if (platform !== 'web' || typeof window === 'undefined') return
     const onKeyDown = (event: Event) => {
       const e = event as KeyboardEvent
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
         e.preventDefault()
         setUserPref((prev) => {
-          const current = prev ?? wideDesktop
-          const next = !current
-          try {
-            One.Storage.setItem(SIDEBAR_PREF_KEY, next ? '1' : '0')
-          } catch {}
+          const next = !(prev ?? wideDesktop)
+          writeStorage(SIDEBAR_PREF_KEY, next ? '1' : '0')
           return next
         })
       }
@@ -97,7 +86,6 @@ export function DesktopRail({
       data-expanded={expanded ? 'true' : undefined}
       aria-label="Workspace navigation"
     >
-      {/* Top Brand + Expand/Collapse Control */}
       <div
         style={{
           display: 'flex',
@@ -117,8 +105,7 @@ export function DesktopRail({
           style={{
             minHeight: 34,
             minWidth: expanded ? undefined : 40,
-            paddingLeft: expanded ? 6 : 0,
-            paddingRight: expanded ? 6 : 0,
+            paddingInline: expanded ? 6 : 0,
             gap: 8,
             borderRadius: 10,
           }}
@@ -142,7 +129,6 @@ export function DesktopRail({
             minWidth: expanded ? 28 : 34,
             minHeight: 28,
             borderRadius: 7,
-            backgroundColor: 'transparent',
             color: 'var(--ds-ink-muted)',
           }}
         >
@@ -150,39 +136,21 @@ export function DesktopRail({
         </button>
       </div>
 
-      {/* Subtle New App Row (Machined Restraint — Zero Heavy Dark Banner) */}
       <button
         type="button"
-        className="ds-btn ds-rail-tab"
+        className="ds-btn ds-rail-tab ds-rail-new"
         aria-label="Create new app"
         onClick={() => {
-          One.Haptics.impact('light')
+          hapticImpact('light')
           setNewAppOpen(true)
         }}
-        style={{
-          width: expanded ? '100%' : 36,
-          minHeight: 34,
-          border: '1px solid var(--ds-border-strong)',
-          backgroundColor: 'var(--ds-surface)',
-          color: 'var(--ds-ink)',
-          fontSize: 13,
-          fontWeight: 580,
-          marginBottom: 6,
-        }}
+        style={{ width: expanded ? '100%' : 36 }}
       >
         <Glyph name="plus" size={15} />
         {expanded ? <span>New App</span> : null}
       </button>
 
-      <nav
-        aria-label="Primary tabs"
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 3,
-          width: '100%',
-        }}
-      >
+      <nav aria-label="Primary tabs" className="ds-col" style={{ gap: 3, width: '100%' }}>
         {NAV_TABS.map((tab) => {
           const active = activeTab === tab.id
           return (
@@ -194,12 +162,9 @@ export function DesktopRail({
               aria-label={tab.label}
               aria-current={active ? 'page' : undefined}
               onClick={() => {
-                One.Haptics.selection()
-                if (tab.id === 'apps' && activeTab === 'apps') {
-                  selectApp(null, true)
-                } else {
-                  setActiveTab(tab.id)
-                }
+                hapticSelection()
+                if (tab.id === 'apps' && activeTab === 'apps') selectApp(null, true)
+                else setActiveTab(tab.id)
               }}
             >
               <span className="ds-badge-host">
@@ -213,12 +178,8 @@ export function DesktopRail({
               ) : null}
               {expanded && tab.id === 'apps' && apps.length > 0 ? (
                 <span
-                  style={{
-                    fontSize: 11.5,
-                    fontWeight: 650,
-                    color: 'var(--ds-ink-muted)',
-                    fontVariantNumeric: 'tabular-nums',
-                  }}
+                  className="ds-tabular"
+                  style={{ fontSize: 11.5, fontWeight: 650, color: 'var(--ds-ink-muted)' }}
                 >
                   {apps.length}
                 </span>
@@ -228,29 +189,9 @@ export function DesktopRail({
         })}
       </nav>
 
-      {/* Quick Apps Switcher when Expanded */}
       {expanded && sidebarApps.length > 0 ? (
-        <div
-          style={{
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 3,
-            marginTop: 12,
-            paddingTop: 12,
-            borderTop: '1px solid var(--ds-border)',
-            overflowY: 'auto',
-          }}
-        >
-          <span
-            style={{
-              fontSize: 11,
-              fontWeight: 700,
-              letterSpacing: '0.04em',
-              textTransform: 'uppercase',
-              color: 'var(--ds-ink-muted)',
-              padding: '0 8px 4px',
-            }}
-          >
+        <div className="ds-rail-section">
+          <span className="ds-eyebrow" style={{ fontSize: 11, padding: '0 8px 4px' }}>
             Recent
           </span>
           {sidebarApps.map((app) => {
@@ -263,22 +204,15 @@ export function DesktopRail({
                 className="ds-btn ds-rail-tab"
                 data-active={selected ? 'true' : undefined}
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   selectApp(app.slug, true)
                 }}
                 style={{ minHeight: 36, padding: '0 8px', gap: 9 }}
               >
                 <AppGlyphTile name={app.name} slug={app.slug} size={22} />
                 <span
-                  style={{
-                    flex: 1,
-                    textAlign: 'left',
-                    fontSize: 13,
-                    fontWeight: 550,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
+                  className="ds-truncate"
+                  style={{ flex: 1, textAlign: 'left', fontSize: 13, fontWeight: 550 }}
                 >
                   {app.name}
                 </span>
@@ -294,17 +228,7 @@ export function DesktopRail({
 
       <div style={{ flex: 1 }} />
 
-      {/* Quiet Monochrome Credits + Studio Utility Footer */}
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 3,
-          width: '100%',
-          paddingTop: 8,
-          borderTop: '1px solid var(--ds-border)',
-        }}
-      >
+      <div className="ds-rail-footer">
         {expanded ? (
           <button
             type="button"
@@ -320,26 +244,15 @@ export function DesktopRail({
               color: isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink)',
             }}
           >
-            <span
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-                minWidth: 0,
-              }}
-            >
+            <span className="ds-row" style={{ minWidth: 0 }}>
               <Glyph
                 name="credit"
                 size={15.5}
                 color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
               />
               <span
-                style={{
-                  fontSize: 13,
-                  fontWeight: 600,
-                  fontVariantNumeric: 'tabular-nums',
-                  whiteSpace: 'nowrap',
-                }}
+                className="ds-tabular"
+                style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}
               >
                 {credits !== null ? `${credits.toLocaleString()} cr` : '$5/mo'}
               </span>
@@ -392,7 +305,7 @@ export function DesktopRail({
             className="ds-btn ds-rail-tab"
             aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             onClick={() => {
-              One.Haptics.selection()
+              hapticSelection()
               setScheme(scheme === 'dark' ? 'light' : 'dark')
             }}
           >
@@ -417,13 +330,8 @@ export function DesktopRail({
   )
 }
 
-/**
- * Standard flush bottom tab bar for narrow mobile Web viewports (< 768px).
- * Native iOS uses real SwiftUI iOS.TabView; native Android uses Jetpack Compose NavigationBar.
- */
-export function WebFlushTabBar({ unreadGuidesCount }: { unreadGuidesCount: number }) {
-  const { activeTab, setActiveTab, apps, chatActive, selectApp } = useWorkspace()
-
+export function WebFlushTabBar(_props: { unreadGuidesCount: number }) {
+  const { activeTab, setActiveTab, chatActive, selectApp } = useWorkspace()
   return (
     <nav className="ds-web-tabbar" aria-label="Primary navigation">
       {NAV_TABS.map((tab) => {
@@ -437,12 +345,9 @@ export function WebFlushTabBar({ unreadGuidesCount }: { unreadGuidesCount: numbe
             aria-label={tab.label}
             aria-current={active ? 'page' : undefined}
             onClick={() => {
-              One.Haptics.selection()
-              if (tab.id === 'apps' && activeTab === 'apps') {
-                selectApp(null, true)
-              } else {
-                setActiveTab(tab.id)
-              }
+              hapticSelection()
+              if (tab.id === 'apps' && activeTab === 'apps') selectApp(null, true)
+              else setActiveTab(tab.id)
             }}
           >
             <span className="ds-badge-host">
@@ -459,10 +364,6 @@ export function WebFlushTabBar({ unreadGuidesCount }: { unreadGuidesCount: numbe
   )
 }
 
-/**
- * Minimal top bar for Desktop / macOS when the sidebar already carries branding & navigation.
- * Shows Back + app name on App Detail, or a borderless inline right-aligned strip only when needed.
- */
 export function DesktopTopBar({
   title,
   showBack,
@@ -474,76 +375,44 @@ export function DesktopTopBar({
 }) {
   const { activeTab, setActiveTab, chatActive, actions } = useWorkspace()
   const showBuilding = chatActive && activeTab !== 'chat'
+  const buildBtn = showBuilding ? (
+    <button
+      type="button"
+      className="ds-btn ds-secondary-pill ds-pill-sm"
+      aria-label="Open active build in Chat"
+      onClick={() => setActiveTab('chat')}
+      style={{ gap: 6 }}
+    >
+      <DisposablInlineLoader />
+      <span>Building</span>
+    </button>
+  ) : null
 
   if (showBack && onBack) {
     return (
-      <header
-        className="ds-topbar"
-        style={{
-          paddingLeft: 16,
-          paddingRight: 16,
-          minHeight: 48,
-        }}
-      >
+      <header className="ds-topbar" style={{ paddingInline: 16, minHeight: 48 }}>
         <div className="ds-topbar-left">
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
+            className="ds-btn ds-icon-circle-sm ds-icon-32"
             aria-label="Back"
             onClick={onBack}
-            style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
           >
             <Glyph name="back" size={16} />
           </button>
           <h1 className="ds-topbar-title">{title}</h1>
         </div>
         <div className="ds-topbar-right">
-          {showBuilding ? (
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill"
-              aria-label="Open active build in Chat"
-              onClick={() => setActiveTab('chat')}
-              style={{ minHeight: 32, padding: '0 10px', gap: 6, fontSize: 12 }}
-            >
-              <DisposablInlineLoader />
-              <span>Building</span>
-            </button>
-          ) : null}
+          {buildBtn}
           {actions}
         </div>
       </header>
     )
   }
-
   if (!showBuilding && !actions) return null
-
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'flex-end',
-        gap: 8,
-        paddingLeft: 16,
-        paddingRight: 16,
-        paddingTop: 10,
-        flexShrink: 0,
-      }}
-    >
-      {showBuilding ? (
-        <button
-          type="button"
-          className="ds-btn ds-secondary-pill"
-          aria-label="Open active build in Chat"
-          onClick={() => setActiveTab('chat')}
-          style={{ minHeight: 32, padding: '0 10px', gap: 6, fontSize: 12 }}
-        >
-          <DisposablInlineLoader />
-          <span>Building</span>
-        </button>
-      ) : null}
+    <div className="ds-desktop-float-bar">
+      {buildBtn}
       {actions}
     </div>
   )
@@ -586,19 +455,9 @@ export function TopChromeBar({
     typeof useSafeAreaInsets === 'function'
       ? useSafeAreaInsets()
       : { top: 0, right: 0, bottom: 0, left: 0 }
-
-  // iPadOS renders Apple's native floating tab pill centered at the top.
-  // Keep our top chrome borderless and flank left/right cleanly so the pill is unobstructed.
-  const isIpadTopTabs = One.platform === 'ios' && !duoActive && isRegularWidth
-
-  // iPhone Duo cover screen has a top-right camera cutout & right-edge vertical tab rail.
+  const isIpadTopTabs = platform === 'ios' && !duoActive && isRegularWidth
   const duoRightClearance =
-    One.platform === 'ios' && !duoActive && insets.right >= 12
-      ? Math.max(58, insets.right + 44)
-      : 16
-
-  // Only show split/preview toggle in top bar when desktop/wide split is toggleable OR on mobile Chat
-  // (avoid showing a desktop split icon on narrow iPhone Apps root, and avoid duplicating Chat's preview trigger).
+    platform === 'ios' && !duoActive && insets.right >= 12 ? Math.max(58, insets.right + 44) : 16
   const showPreviewToggle = canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat')
   const isLowCredits = credits !== null && credits <= 50
 
@@ -628,10 +487,9 @@ export function TopChromeBar({
           <>
             <button
               type="button"
-              className="ds-btn ds-icon-circle-sm"
+              className="ds-btn ds-icon-circle-sm ds-icon-34"
               aria-label="Back"
               onClick={onBack}
-              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
             >
               <Glyph name="back" size={16} />
             </button>
@@ -642,11 +500,7 @@ export function TopChromeBar({
         ) : (
           <>
             {showRailControls ? <DisposablMark size={24} /> : null}
-            {isIpadTopTabs ? (
-              <h1 className="ds-sr-only">{title}</h1>
-            ) : (
-              <h1 className="ds-topbar-title">{title}</h1>
-            )}
+            <h1 className={isIpadTopTabs ? 'ds-sr-only' : 'ds-topbar-title'}>{title}</h1>
           </>
         )}
       </div>
@@ -665,7 +519,6 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {/* Clean Credits / Plans Pill */}
         {showRailControls ? (
           <button
             type="button"
@@ -694,7 +547,7 @@ export function TopChromeBar({
         {showPreviewToggle ? (
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
+            className={`ds-btn ds-icon-circle-sm ds-icon-34${duoActive ? ' ds-modal-inv-icon' : ''}`}
             aria-label={
               canToggleDuo
                 ? duoActive
@@ -703,22 +556,10 @@ export function TopChromeBar({
                 : 'Open live app preview'
             }
             onClick={() => {
-              One.Haptics.selection()
+              hapticSelection()
               if (canToggleDuo) onToggleDuo()
               else setPreviewSheetOpen(true)
             }}
-            style={
-              duoActive
-                ? {
-                    width: 34,
-                    height: 34,
-                    minWidth: 34,
-                    minHeight: 34,
-                    backgroundColor: 'var(--ds-inverse)',
-                    color: 'var(--ds-inverse-ink)',
-                  }
-                : { width: 34, height: 34, minWidth: 34, minHeight: 34 }
-            }
           >
             <Glyph name="split" size={16} filled={duoActive} />
           </button>
@@ -727,13 +568,12 @@ export function TopChromeBar({
         {showRailControls && canToggleScheme && !onOpenSettings ? (
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
+            className="ds-btn ds-icon-circle-sm ds-icon-34"
             aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
             onClick={() => {
-              One.Haptics.selection()
+              hapticSelection()
               setScheme(scheme === 'dark' ? 'light' : 'dark')
             }}
-            style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
           >
             <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={16} />
           </button>
@@ -744,14 +584,10 @@ export function TopChromeBar({
         {showRailControls && onOpenSettings ? (
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
+            className="ds-btn ds-icon-circle-sm ds-icon-34"
             aria-label="Settings"
             onClick={onOpenSettings}
             style={{
-              width: 34,
-              height: 34,
-              minWidth: 34,
-              minHeight: 34,
               backgroundColor: 'var(--ds-surface)',
               border: '1px solid var(--ds-border)',
               borderRadius: 999,

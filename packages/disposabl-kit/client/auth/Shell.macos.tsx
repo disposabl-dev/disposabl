@@ -14,6 +14,7 @@ if (project.platforms?.includes('macos')) {
 
 // Leave the mobile screens and their assets out of the desktop bundle.
 export const mobile = undefined
+export { DesktopWelcome } from '../welcome/DesktopWelcome'
 
 export function CloseButton({ onClose }: { onClose: () => void; scheme?: string }) {
   return (

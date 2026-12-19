@@ -1,5 +1,5 @@
-import { One } from 'one'
 import { useState } from 'react'
+import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
@@ -29,12 +29,12 @@ export function FactorySetupCard({ compact = false }: { compact?: boolean }) {
 
   const handleConnect = async (provider: 'github' | 'convex') => {
     if (busyProvider) return
-    One.Haptics.impact('light')
+    hapticImpact('light')
     setBusyProvider(provider)
     try {
       const flow = await connectProvider(provider)
       if (flow?.url) {
-        await One.Linking.open(flow.url)
+        await openExternalUrl(flow.url)
       } else {
         showToast(`Couldn't start ${provider === 'github' ? 'GitHub' : 'Convex'} sign-in`, 'error')
       }
@@ -72,7 +72,7 @@ export function FactorySetupCard({ compact = false }: { compact?: boolean }) {
       done: creditsReady,
       actionLabel: 'Choose plan',
       onAction: () => {
-        One.Haptics.selection()
+        hapticSelection()
         openPlans()
       },
     },

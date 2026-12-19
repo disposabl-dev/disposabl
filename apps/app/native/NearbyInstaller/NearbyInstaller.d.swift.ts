@@ -2,10 +2,5 @@
 export declare const NearbyInstaller: {
   scanDevices(): Promise<string>
   pairAndroidWifi(address: string, code: string): Promise<string>
-  installToDevice(
-    platform: string,
-    deviceId: string,
-    artifactUrl: string,
-    signingIdentity: string,
-  ): Promise<string>
+  installToDevice(platform: string, deviceId: string, artifactUrl: string, signingIdentity: string): Promise<string>
 }

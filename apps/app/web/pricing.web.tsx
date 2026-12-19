@@ -16,7 +16,7 @@ export default function PricingPage() {
       <main
         style={{
           minHeight: '100vh',
-          backgroundColor: 'light-dark(#f7f7f8, #1b1b1d)',
+          backgroundColor: 'light-dark(#f7f7f8, #000000)',
           color: 'light-dark(#111113, #f4f4f6)',
           fontFamily: '-apple-system, BlinkMacSystemFont, system-ui, sans-serif',
           padding: '28px 20px 64px',
@@ -138,7 +138,7 @@ export default function PricingPage() {
                   style={{
                     padding: 24,
                     borderRadius: 24,
-                    backgroundColor: 'light-dark(#ffffff, #101312)',
+                    backgroundColor: 'light-dark(#ffffff, #0b0b0c)',
                     border: isPro
                       ? '1px solid light-dark(rgba(201,51,34,0.42), rgba(255,107,87,0.48))'
                       : '1px solid light-dark(rgba(21,37,32,0.1), rgba(242,240,234,0.12))',
@@ -232,7 +232,7 @@ export default function PricingPage() {
                 style={{
                   padding: 24,
                   borderRadius: 24,
-                  backgroundColor: 'light-dark(#ffffff, #101312)',
+                  backgroundColor: 'light-dark(#ffffff, #0b0b0c)',
                   border: '1px solid light-dark(rgba(21,37,32,0.1), rgba(242,240,234,0.12))',
                   display: 'flex',
                   flexDirection: 'column',

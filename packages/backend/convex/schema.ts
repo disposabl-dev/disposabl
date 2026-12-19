@@ -9,6 +9,7 @@ import {
   deploymentType,
   oauthProvider,
   platform,
+  presentedDeployment,
   previewState,
   previewVerification,
   proofItem,
@@ -119,6 +120,8 @@ export default defineSchema({
     convexProjectId: v.number(),
     convexSiteUrl: v.optional(v.string()),
     feedbackKeyHash: v.optional(v.string()),
+    activePreviewCount: v.optional(v.number()),
+    latestDeployments: v.optional(v.array(presentedDeployment)),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])

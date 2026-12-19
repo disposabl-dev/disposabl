@@ -178,6 +178,7 @@ describe("disposabl native state machines end-to-end", () => {
     const previewList1 = await authed.query(api.previews.index.list, { appId });
     expect(previewList1).toHaveLength(1);
     expect(previewList1[0]!.preview.status).toBe("pending");
+    expect((await t.run((ctx) => ctx.db.get("apps", appId)))?.activePreviewCount).toBe(1);
     expect(previewList1[0]!.deployments[0]!.status).toBe("pending");
     const previewId = previewList1[0]!.preview._id;
     const webDep1Id = previewList1[0]!.deployments[0]!._id;
@@ -299,6 +300,7 @@ describe("disposabl native state machines end-to-end", () => {
       },
     });
     expect((await t.run((ctx) => ctx.db.get("previews", previewId)))?.state.kind).toBe("archived");
+    expect((await t.run((ctx) => ctx.db.get("apps", appId)))?.activePreviewCount).toBe(0);
 
     // 6. Production run: native iOS upload + OTA in-flight preserves native download URL + timeout recovery
     const tProd = Date.now();
@@ -350,6 +352,12 @@ describe("disposabl native state machines end-to-end", () => {
         job: { platforms: ["ios"], createdAt: tProd + 500, type: "native", status: "success" },
       },
     });
+    const cachedApp = await t.run((ctx) => ctx.db.get("apps", appId));
+    expect(cachedApp?.latestDeployments?.find((d) => d.platform === "ios")?.status).toBe("success");
+    const appSummaries = await authed.query(api.apps.index.list, {});
+    expect(appSummaries).toHaveLength(1);
+    expect(appSummaries[0]!.activePreviewCount).toBe(0);
+    expect(appSummaries[0]!.deployments.find((d) => d.platform === "ios")?.status).toBe("success");
 
     // Next commit runs OTA for iOS while native iOS is skipped -> in-flight OTA still exposes native IPA URL!
     await t.mutation(internal.deployments.internal.report, {

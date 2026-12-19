@@ -1,5 +1,4 @@
 import { useAction, useMutation } from 'convex/react'
-import { One } from 'one'
 import { Button } from 'one/ui'
 import {
   createContext,
@@ -12,6 +11,7 @@ import {
 } from 'react'
 import { api } from '../../../backend/convex/_generated/api'
 import { isSubscription, plans, topups, type Product } from '../../payments'
+import { openExternalUrl, subscribeActive } from './native'
 import { openCheckout } from './open'
 import { TestStore, type TestOrder } from './TestStore'
 import type { NativeStore, Offer, StoreEvents } from './types'
@@ -149,10 +149,7 @@ function usePaymentPanelController({
 
   useEffect(() => {
     void refresh()
-    if (One.platform === 'web') return
-    return One.AppState.subscribe((state) => {
-      if (state === 'active') void refresh()
-    })
+    return subscribeActive(() => void refresh())
   }, [refresh])
 
   useEffect(() => {
@@ -281,7 +278,7 @@ function usePaymentPanelController({
 
   const openLegal = (path: string) => {
     const target = site ? new URL(path, site).href : `https://www.disposabl.dev${path}`
-    void One.Linking.open(target).catch(() => {})
+    void openExternalUrl(target).catch(() => {})
   }
 
   const showBalanceActions = !defaultExpanded || !!activePlan || failed

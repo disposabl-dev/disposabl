@@ -101,6 +101,8 @@ export function LivePreview({
     )
   }
 
+  const edgeToEdge = flush && !mobileFrame
+
   return (
     <div
       className="ds-workbench-stage"
@@ -110,7 +112,7 @@ export function LivePreview({
         borderRadius: flush ? 0 : 16,
         border: flush ? 'none' : '1px solid var(--ds-border)',
         borderBottom: '1px solid var(--ds-border)',
-        padding: flush ? '12px 16px 16px' : '12px 14px 14px',
+        padding: edgeToEdge ? 0 : flush ? '12px 16px 16px' : '12px 14px 14px',
         flexDirection: 'column',
       }}
     >
@@ -118,24 +120,26 @@ export function LivePreview({
         style={{
           width: mobileFrame ? 390 : '100%',
           maxWidth: '100%',
-          height: compact ? 276 : flush ? 410 : 304,
+          height: compact ? 276 : flush ? 440 : 304,
           display: 'flex',
           flexDirection: 'column',
-          gap: 7,
+          gap: edgeToEdge ? 0 : 7,
           marginInline: 'auto',
           transition: 'width 180ms ease',
         }}
       >
-        {/* Minimal Web URL Strip (No duplicate reload/open buttons — top toolbar owns those!) */}
+        {/* Minimal Web URL Strip (edge-to-edge hairline when flush) */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             gap: 7,
-            paddingInline: 2,
+            padding: edgeToEdge ? '8px 14px' : '0 2px',
+            borderBottom: edgeToEdge ? '1px solid var(--ds-border)' : 'none',
             fontSize: 11,
             fontFamily: 'var(--app-font-mono)',
             color: 'var(--ds-ink-muted)',
+            backgroundColor: 'var(--ds-bg)',
           }}
         >
           <PlatformIcon platform="web" size={12.5} />
@@ -150,7 +154,17 @@ export function LivePreview({
           </span>
         </div>
 
-        <div className="ds-web-frame" style={{ flex: 1, minHeight: 0 }}>
+        <div
+          className={edgeToEdge ? undefined : 'ds-web-frame'}
+          style={{
+            flex: 1,
+            minHeight: 0,
+            display: 'flex',
+            flexDirection: 'column',
+            backgroundColor: 'var(--ds-screen)',
+            overflow: 'hidden',
+          }}
+        >
           {canRenderIframe && url ? (
             <iframe
               key={`web-${url}-${reloadKey}`}

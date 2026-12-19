@@ -10,20 +10,26 @@ import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedAp
 
 const appSummary = v.object({ app: presentedApp, deployments: v.array(presentedDeployment), activePreviewCount: v.number(), lastActivityAt: v.number() });
 async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
-  const [deployments, pending, published] = await Promise.all([
-    latestDeployments(ctx, app._id, undefined, app.platforms),
-    ctx.db
-      .query("previews")
-      .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
-      .take(100),
-    ctx.db
-      .query("previews")
-      .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
-      .take(100),
+  const [deployments, activePreviewCount] = await Promise.all([
+    app.latestDeployments !== undefined
+      ? Promise.resolve(app.latestDeployments)
+      : latestDeployments(ctx, app._id, undefined, app.platforms),
+    app.activePreviewCount !== undefined
+      ? Promise.resolve(app.activePreviewCount)
+      : Promise.all([
+          ctx.db
+            .query("previews")
+            .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
+            .take(100),
+          ctx.db
+            .query("previews")
+            .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
+            .take(100),
+        ]).then(([pending, published]) => pending.length + published.length),
   ]);
   return {
     ...presentAppDeployments(app, deployments),
-    activePreviewCount: pending.length + published.length,
+    activePreviewCount,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
 }

@@ -121,8 +121,14 @@ export function WebAccountPage({
         <Head>
           <title>{`${pageTitles['/download']} · ${project.name}`}</title>
         </Head>
-        {!params ? null : !connection || !fileId ? (
-          <p role="status">Download unavailable.</p>
+        {!params ? (
+          <AccountDialog label="Download build">
+            <LogoLoading />
+          </AccountDialog>
+        ) : !connection || !fileId ? (
+          <AccountDialog label="Download build">
+            <p role="status">Download unavailable.</p>
+          </AccountDialog>
         ) : (
           <Download key={fileId} getFile={getFile} fileId={fileId} />
         )}

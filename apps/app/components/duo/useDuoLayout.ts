@@ -1,5 +1,5 @@
 import {
-  One,
+  platform,
   useHinge,
   useReservedRegions,
   useSizeClass,
@@ -115,7 +115,7 @@ export function useDuoLayout(): DuoLayoutState {
     const hingeOpen = hinge?.status === 'fullyOpen' || hinge?.status === 'partiallyOpen'
     const isUnfoldedDuo =
       (hingeOpen && currentWidth >= 720) ||
-      (One.platform === 'ios' &&
+      (platform === 'ios' &&
         sizeClass.horizontal === 'regular' &&
         currentWidth >= 820 &&
         currentWidth <= 1040 &&

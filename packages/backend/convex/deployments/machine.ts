@@ -1,6 +1,7 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v } from "convex/values";
 import type { GenericDatabaseReader } from "convex/server";
+import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import { GITHUB_ACTIONS_ISSUER } from "../constants";
 import schema from "../schema";
@@ -253,16 +254,22 @@ export const deployment = defineMachine(
         runCreatedAt: state.runCreatedAt,
         updatedAt: event.updatedAt,
       }),
-      timeoutPending: async (_ctx, { state }) => ({
-        kind: "failed",
-        ...runMeta(state),
-        errorMessage: "Timed out waiting for GitHub Actions job to start.",
-      }),
-      timeoutBuilding: async (_ctx, { state }) => ({
-        kind: "failed",
-        ...runMeta(state),
-        errorMessage: "Timed out waiting for GitHub Actions job to complete.",
-      }),
+      timeoutPending: async (ctx, { row, state }) => {
+        if (!row.previewId) await ctx.scheduler.runAfter(0, internal.deployments.internal.syncAppCache, { appId: row.appId });
+        return {
+          kind: "failed",
+          ...runMeta(state),
+          errorMessage: "Timed out waiting for GitHub Actions job to start.",
+        };
+      },
+      timeoutBuilding: async (ctx, { row, state }) => {
+        if (!row.previewId) await ctx.scheduler.runAfter(0, internal.deployments.internal.syncAppCache, { appId: row.appId });
+        return {
+          kind: "failed",
+          ...runMeta(state),
+          errorMessage: "Timed out waiting for GitHub Actions job to complete.",
+        };
+      },
     },
     links: {
       "preview.WEB_PUBLISHED": ({ db, row }) => latestPreviewWebTarget(db, row),

@@ -8,6 +8,7 @@ import type { PanelProps } from './Native'
 import { Layout as MobileLayout } from '../welcome/Mobile'
 
 export { mobile } from '../welcome/Mobile'
+export const DesktopWelcome = undefined
 
 // Android chooses status bar icons from the system theme, even with an in-app override.
 export function Layout() {
@@ -22,7 +23,7 @@ export function Layout() {
           inset: '0 0 auto',
           height: 'env(safe-area-inset-top, 0px)',
           pointerEvents: 'none',
-          backgroundColor: system === 'dark' ? '#000' : '#faf9f6',
+          backgroundColor: system === 'dark' ? '#000000' : '#ffffff',
         }}
       />
     </>

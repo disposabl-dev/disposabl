@@ -112,6 +112,17 @@ export const list = platform.internalQuery({
 export const findPreview = (ctx: QueryCtx, appId: Id<"apps">, slug: string) =>
   ctx.db.query("previews").withIndex("by_appId_and_previewSlug", (q) => q.eq("appId", appId).eq("previewSlug", slug)).unique();
 
+async function syncAppPreviewCount(
+  ctx: { db: QueryCtx["db"] & { patch: (table: "apps", id: Id<"apps">, value: { activePreviewCount: number }) => Promise<void> } },
+  appId: Id<"apps">,
+) {
+  const [pending, published] = await Promise.all([
+    ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).take(100),
+    ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).take(100),
+  ]);
+  await ctx.db.patch("apps", appId, { activePreviewCount: pending.length + published.length });
+}
+
 export const create = internalMutation({
   args: { appId: v.id("apps"), branchId: v.optional(v.string()), previewSlug: v.string() },
   returns: v.id("previews"),
@@ -121,6 +132,7 @@ export const create = internalMutation({
     if (existing) return existing._id;
     const hostname = previewHostname(app.slug, input.previewSlug);
     const created = await previewMachine.create(ctx, { ...input, hostname }, { type: "CREATE" });
+    await syncAppPreviewCount(ctx, input.appId);
     return created.id;
   },
 });
@@ -129,7 +141,9 @@ export const archive = internalMutation({
   args: { previewId: v.id("previews") },
   returns: v.boolean(),
   handler: async (ctx, { previewId }) => {
+    const previewDoc = await ctx.db.get("previews", previewId);
     const res = await previewMachine.trySend(ctx, previewId, { type: "ARCHIVE" });
+    if (res.status === "done" && previewDoc) await syncAppPreviewCount(ctx, previewDoc.appId);
     return res.status === "done";
   },
 });
@@ -175,6 +189,7 @@ export const attachProof = platform.internalMutation({
       if (!previewDoc) {
         const hostname = previewHostname(app.slug, slug);
         const created = await previewMachine.create(ctx, { appId, previewSlug: slug, hostname }, { type: "CREATE" });
+        await syncAppPreviewCount(ctx, appId);
         previewDoc = (await ctx.db.get("previews", created.id))!;
       }
     }

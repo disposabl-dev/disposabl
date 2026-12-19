@@ -1,5 +1,5 @@
-import { One } from 'one'
 import { useState } from 'react'
+import { hapticSelection, openExternalUrl } from '../../lib/native'
 import type { AppItem } from '../../lib/types'
 import { Glyph } from '../design/Icons'
 
@@ -117,7 +117,7 @@ export function DemoAppCanvas({
           <button
             type="button"
             className="ds-btn"
-            onClick={() => url && void One.Linking.open(url)}
+            onClick={() => url && void openExternalUrl(url)}
             style={{
               width: '100%',
               minHeight: compact ? 34 : 38,
@@ -133,7 +133,7 @@ export function DemoAppCanvas({
           <button
             type="button"
             className="ds-btn"
-            onClick={() => url && void One.Linking.open(url)}
+            onClick={() => url && void openExternalUrl(url)}
             style={{
               width: '100%',
               minHeight: compact ? 32 : 36,
@@ -162,7 +162,7 @@ export function DemoAppCanvas({
     : `${items.length - doneCount} cooking · ${doneCount} ready`
 
   const toggleItem = (id: string) => {
-    One.Haptics.selection()
+    hapticSelection()
     setItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
   }
 
@@ -305,7 +305,7 @@ export function DemoAppCanvas({
                 type="button"
                 className="ds-btn"
                 onClick={() => {
-                  One.Haptics.selection()
+                  hapticSelection()
                   setFilter(tab)
                 }}
                 style={{

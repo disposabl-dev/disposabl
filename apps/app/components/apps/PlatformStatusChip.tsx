@@ -1,6 +1,6 @@
-import { One } from 'one'
-import * as UI from 'one/ui'
+import { Popover } from 'one/ui'
 import { useState } from 'react'
+import { hapticSelection } from '../../lib/native'
 import type { AppDeployment, PlatformKey } from '../../lib/types'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
@@ -60,26 +60,26 @@ export function PlatformStatusChip({
   const label = PLATFORM_LABELS[platform] ?? platform
 
   return (
-    <UI.Popover.Root
+    <Popover.Root
       open={open}
       onOpenChange={(next) => {
-        if (next) One.Haptics.selection()
+        if (next) hapticSelection()
         setOpen(next)
       }}
     >
-      <UI.Popover.Trigger
+      <Popover.Trigger
         className="ds-btn ds-chip-btn"
         aria-label={ariaLabel}
         onClick={() => {
-          One.Haptics.selection()
+          hapticSelection()
           setOpen((v) => !v)
         }}
       >
         <PlatformStatusGlyph platform={platform} status={status} size={size} />
-      </UI.Popover.Trigger>
+      </Popover.Trigger>
       {open ? (
-        <UI.Popover.Viewport>
-          <UI.Popover.Popup
+        <Popover.Viewport>
+          <Popover.Popup
             side="top"
             align="end"
             sideOffset={8}
@@ -117,13 +117,13 @@ export function PlatformStatusChip({
                   {label} · {isPending ? (status === 'pending' ? 'Pending' : 'Building') : 'Failed'}
                 </span>
               </div>
-              <UI.Popover.Close
+              <Popover.Close
                 className="ds-btn ds-ghost-icon"
                 aria-label="Close status"
                 style={{ width: 24, height: 24, minWidth: 24, minHeight: 24 }}
               >
                 <Glyph name="close" size={12.5} />
-              </UI.Popover.Close>
+              </Popover.Close>
             </div>
 
             <p
@@ -154,18 +154,18 @@ export function PlatformStatusChip({
 
             {isError && deployment && onFixError ? (
               <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 2 }}>
-                <UI.Popover.Close
+                <Popover.Close
                   className="ds-btn ds-primary-pill"
                   onClick={() => onFixError(deployment)}
                   style={{ minHeight: 30, padding: '0 11px', fontSize: 12 }}
                 >
                   <span>Fix in Chat</span>
-                </UI.Popover.Close>
+                </Popover.Close>
               </div>
             ) : null}
-          </UI.Popover.Popup>
-        </UI.Popover.Viewport>
+          </Popover.Popup>
+        </Popover.Viewport>
       ) : null}
-    </UI.Popover.Root>
+    </Popover.Root>
   )
 }
