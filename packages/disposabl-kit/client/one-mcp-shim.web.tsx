@@ -4,6 +4,25 @@ let openLinkDelegate: ((url: string) => void) | null = null;
 export const setMcpOpenLinkDelegate = (fn: ((url: string) => void) | null) => { openLinkDelegate = fn; };
 export const platform = "web" as const;
 
+export function useUserScheme() {
+  const dark =
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-color-scheme: dark)").matches;
+  return { setting: "system" as const, value: (dark ? "dark" : "light") as "light" | "dark", set: (_: string) => {} };
+}
+
+export function useWindowSize() {
+  return {
+    width: typeof window !== "undefined" ? window.innerWidth : 800,
+    height: typeof window !== "undefined" ? window.innerHeight : 600,
+  };
+}
+
+export function useKeyboardValues() {
+  return { height: 0, progress: 0, visible: 0 };
+}
+
 export const One = {
   platform,
   Platform: { OS: platform },
