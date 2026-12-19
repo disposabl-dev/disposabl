@@ -107,7 +107,7 @@ async function main() {
   const project = JSON.parse(readFileSync(resolve("disposabl.json"), "utf8"));
   const packageName = project.androidId || project.id;
   const version = process.env.APP_VERSION || project.version || "1.2.0";
-  const versionCode = Number(process.env.APP_BUILD_NUMBER || 1000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
+  const versionCode = Number(process.env.APP_BUILD_NUMBER || 30000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
   const track = process.env.PLAY_TRACK || "internal";
   if (track === "production") {
     throw new Error("Refusing to auto-publish to Google Play production track. Use internal or alpha.");

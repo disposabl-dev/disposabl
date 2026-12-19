@@ -100,21 +100,10 @@ async function resolveAppStoreProfile(creds, bundleId, certSha1Hex) {
     creds,
     `/v1/bundleIds/${bundleRecord.id}/profiles?limit=50`,
   );
-  const now = Date.now();
-  for (const profile of profilesRes?.data ?? []) {
-    const attr = profile?.attributes;
-    if (
-      attr?.profileType === "IOS_APP_STORE" &&
-      attr?.profileState === "ACTIVE" &&
-      typeof attr?.profileContent === "string" &&
-      Date.parse(attr.expirationDate) > now
-    ) {
-      return Buffer.from(attr.profileContent, "base64");
-    }
-  }
-
-  // Auto-create an active IOS_APP_STORE profile matching the uploaded distribution cert.
-  const certsRes = await ascFetch(creds, `/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=50`);
+  const certsRes = await ascFetch(
+    creds,
+    `/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=50`,
+  );
   let matchedCertId = null;
   for (const cert of certsRes?.data ?? []) {
     const content = cert?.attributes?.certificateContent;
@@ -125,6 +114,25 @@ async function resolveAppStoreProfile(creds, bundleId, certSha1Hex) {
       break;
     }
   }
+  const now = Date.now();
+  for (const profile of profilesRes?.data ?? []) {
+    const attr = profile?.attributes;
+    if (
+      attr?.profileType === "IOS_APP_STORE" &&
+      attr?.profileState === "ACTIVE" &&
+      typeof attr?.profileContent === "string" &&
+      Date.parse(attr.expirationDate) > now
+    ) {
+      if (matchedCertId) {
+        const pCerts = await ascFetch(creds, `/v1/profiles/${profile.id}/certificates?limit=20`).catch(() => null);
+        const hasCert = (pCerts?.data ?? []).some((c) => c?.id === matchedCertId);
+        if (!hasCert) continue;
+      }
+      return Buffer.from(attr.profileContent, "base64");
+    }
+  }
+
+  // Auto-create an active IOS_APP_STORE profile matching the uploaded distribution cert.
   if (!matchedCertId) {
     throw new Error(
       `No active App Store profile found for ${bundleId}, and the uploaded P12 certificate (${certSha1Hex}) was not found in App Store Connect.`,
@@ -178,7 +186,7 @@ async function main() {
   const project = JSON.parse(readFileSync(resolve("disposabl.json"), "utf8"));
   const bundleId = project.id;
   const version = process.env.APP_VERSION || project.version || "1.2.0";
-  const buildNumber = process.env.APP_BUILD_NUMBER || String(1000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
+  const buildNumber = process.env.APP_BUILD_NUMBER || String(30000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
 
   const scratch = mkdtempSync(join(tmpdir(), "disposabl-testflight-"));
   const keychain = join(scratch, "signing.keychain-db");
@@ -272,17 +280,20 @@ for k, v in orig.items():
 
     writeFileSync(join(appDir, "embedded.mobileprovision"), profileBytes);
 
-    // Re-sign embedded frameworks/dylibs before signing the main .app bundle.
+    // Re-sign embedded frameworks/dylibs depth-first before signing the main .app bundle.
     const frameworksDir = join(appDir, "Frameworks");
     if (existsSync(frameworksDir)) {
       const items = runCapture("find", [
         frameworksDir,
-        "-maxdepth",
-        "2",
+        "-depth",
         "(",
+        "-type",
+        "f",
         "-name",
         "*.dylib",
         "-o",
+        "-type",
+        "d",
         "-name",
         "*.framework",
         ")",
@@ -291,7 +302,7 @@ for k, v in orig.items():
         .split("\n")
         .filter(Boolean);
       for (const item of items) {
-        run("codesign", ["--force", "--sign", identitySha1, "--keychain", keychain, "--timestamp=none", item]);
+        run("codesign", ["--force", "--sign", identitySha1, "--keychain", keychain, item]);
       }
     }
 
@@ -303,7 +314,6 @@ for k, v in orig.items():
       keychain,
       "--entitlements",
       entitlementsPath,
-      "--timestamp=none",
       appDir,
     ]);
     run("codesign", ["--verify", "--deep", "--strict", appDir]);

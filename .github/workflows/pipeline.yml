@@ -386,7 +386,7 @@ jobs:
             fi
           elif [[ "$PLATFORM" == android ]]; then
             app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
-            build_number=$((1000 + GITHUB_RUN_NUMBER))
+            build_number=$((30000 + GITHUB_RUN_NUMBER))
             echo "version=$app_version" >> "$GITHUB_OUTPUT"
             echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
@@ -417,7 +417,7 @@ jobs:
             fi
           else
             app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
-            build_number=$((1000 + GITHUB_RUN_NUMBER))
+            build_number=$((30000 + GITHUB_RUN_NUMBER))
             echo "version=$app_version" >> "$GITHUB_OUTPUT"
             echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             one build --target "$PLATFORM"
