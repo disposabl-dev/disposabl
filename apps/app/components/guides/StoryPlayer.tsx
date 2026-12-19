@@ -97,8 +97,8 @@ export function StoryPlayer() {
         if (!open) handleClose()
       }}
     >
-      <Dialog.Backdrop className="ds-story-backdrop" />
       <Dialog.Viewport className="ds-story-viewport">
+        <Dialog.Backdrop className="ds-story-backdrop" />
         <Dialog.Popup
           aria-label={`${story.title} guide`}
           className="ds-story-popup"

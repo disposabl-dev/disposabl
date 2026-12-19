@@ -31,14 +31,12 @@ function Headline({ text }: { text: string; paused?: boolean; reduced?: boolean 
 
 export function Welcome({
   onContinue,
-  onExplore,
   paused,
   spanish,
   language,
   haptics,
 }: {
   onContinue: () => void
-  onExplore: () => void
   paused?: boolean
   spanish: boolean
   language: (value: string) => void
@@ -107,14 +105,10 @@ export function Welcome({
       className={'welcome mobile-' + scheme}
     >
       <header className="welcome-header">
-        <Button
-          className="welcome-brand"
-          aria-label={spanish ? 'Inicio' : 'Home'}
-          onClick={onExplore}
-        >
+        <div className="welcome-brand">
           <AppLogo size={28} />
           <strong>{project.name}</strong>
-        </Button>
+        </div>
         <Menu.Root>
           <Menu.Trigger className="welcome-language">
             <svg
@@ -198,9 +192,6 @@ export function Welcome({
       <div className="welcome-footer">
         <Button className="welcome-continue" onClick={proceed}>
           {spanish ? 'Continuar' : 'Continue'}
-        </Button>
-        <Button className="welcome-explore" onClick={onExplore}>
-          {spanish ? 'Explorar demo' : 'Explore demo'}
         </Button>
       </div>
     </SafeArea.View>

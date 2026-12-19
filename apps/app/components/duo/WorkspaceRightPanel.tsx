@@ -1,5 +1,5 @@
 import { platform, useSafeAreaInsets } from 'one'
-import { Menu } from 'one/ui'
+import { Menu, Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
@@ -329,11 +329,9 @@ export function WorkspaceRightPanel({
       </div>
 
       {/* Live Web Preview Stage + Unified Releases & Previews List */}
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflowY: 'auto',
+      <Scroll
+        style={{ flex: 1, minHeight: 0 }}
+        contentStyle={{
           paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
           boxSizing: 'border-box',
         }}
@@ -360,7 +358,7 @@ export function WorkspaceRightPanel({
             setSelectedPreview(url ? { url, label: label ?? null } : null)
           }
         />
-      </div>
+      </Scroll>
     </section>
   )
 }

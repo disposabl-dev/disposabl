@@ -394,7 +394,7 @@ export function HomeScreen() {
                                 padding: '2px 8px 2px',
                               }}
                             >
-                              Agents &amp; APIs
+                              {'Agents & APIs'}
                             </span>
                             <div
                               style={{

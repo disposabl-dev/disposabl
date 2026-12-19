@@ -48,8 +48,8 @@ function ModalShell({
   if (!open) return null
   return (
     <Dialog.Root open onOpenChange={onOpenChange}>
-      <Dialog.Backdrop className="ds-dialog-backdrop" />
       <Dialog.Viewport className="ds-dialog-viewport">
+        <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup className="ds-dialog-popup" aria-label={ariaLabel}>
           <div className="ds-row-between">
             <div className="ds-row" style={{ gap: 10 }}>

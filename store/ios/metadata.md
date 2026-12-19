@@ -78,7 +78,7 @@ No confusing tiers or surprise overages:
 
 Thank you for reviewing Disposabl v1.2.0!
 
-1. **Instant Guest Exploration (No Login Wall)**: Tap **"Explore demo"** on the Welcome screen to inspect the full Studio interface, sample apps, Chat transcript, Live Preview, Playbook guides, and transparent Plans overview without creating an account.
+1. **Sign In**: Tap **"Continue"** on the Welcome screen and sign in with Sign in with Apple, Google, or email/password to access the full Studio interface, Chat, Live Preview, Playbook guides, and in-app Plans & Credits.
 2. **In-App Purchases (Guideline 3.1.1 & 3.1.2)**:
    - All mobile purchases use Apple StoreKit 2 exclusively:
      - `credits_500_monthly` (Auto-Renewable Subscription: Starter · $5/month · 750 credits/month)
@@ -93,4 +93,4 @@ Thank you for reviewing Disposabl v1.2.0!
 5. **In-App Account Deletion (Guideline 5.1.1(v))**:
    - Signed-in users can permanently delete their account and workspace data directly inside **Settings → Delete account**.
 6. **Export Compliance**: `ITSAppUsesNonExemptEncryption` is set to `false` (standard HTTPS/TLS only).
-7. **Demo Account**: Reviewers may sign in with Sign in with Apple / Google / Sandbox Apple ID or explore immediately via **"Explore demo"**.
+7. **Demo Account**: Reviewers may sign in with Sign in with Apple / Google / Sandbox Apple ID or email/password.

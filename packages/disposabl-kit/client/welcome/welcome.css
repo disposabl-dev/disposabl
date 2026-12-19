@@ -16,7 +16,6 @@
 .welcome-caption { position: absolute; left: 16px; right: 16px; bottom: 16px; color: #fff; font-size: 19px; line-height: 23px; font-weight: 700; }
 .welcome-footer { width: 100%; padding: 0 21px; max-width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; box-sizing: border-box; }
 .welcome-continue { width: 100%; min-height: 52px; border: 0; border-radius: 16px; background-color: var(--app-foreground); color: var(--button-text); font-size: 16.5px; font-weight: 650; font-family: var(--app-font); display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; }
-.welcome-explore { width: 100%; min-height: 40px; border: 0; border-radius: 14px; background-color: transparent; color: var(--app-foreground); opacity: 0.65; font-size: 14.5px; font-weight: 550; font-family: var(--app-font); display: flex; flex-direction: row; align-items: center; justify-content: center; }
 .welcome-brand, .welcome-continue { letter-spacing: -0.02em; }
 .welcome-title, .welcome-caption { letter-spacing: -0.03em; }
 .welcome-language { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; border: 1px solid var(--separator); border-radius: 999px; padding: 6px 11px; background-color: transparent; color: var(--app-foreground); opacity: 0.85; }

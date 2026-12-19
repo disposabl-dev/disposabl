@@ -158,8 +158,8 @@ export function NearbyInstallModal({
 
   return (
     <Dialog.Root open onOpenChange={onOpenChange}>
-      <Dialog.Backdrop className="ds-dialog-backdrop" />
       <Dialog.Viewport className="ds-dialog-viewport">
+        <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup
           className="ds-dialog-popup"
           aria-label={`Install ${app.name} to nearby device`}
@@ -224,7 +224,7 @@ export function NearbyInstallModal({
 
           <div className="ds-col">
             <div className="ds-row-between">
-              <span className="ds-eyebrow">Nearby · WiFi &amp; USB</span>
+              <span className="ds-eyebrow">{'Nearby · WiFi & USB'}</span>
               {scanning ? <DisposablInlineLoader /> : null}
             </div>
 
@@ -241,7 +241,7 @@ export function NearbyInstallModal({
                 }}
               >
                 <DisposablInlineLoader />
-                <span>Scanning WiFi &amp; USB…</span>
+                <span>{'Scanning WiFi & USB…'}</span>
               </div>
             ) : !filteredDevices.length ? (
               <div className="ds-nearby-empty">

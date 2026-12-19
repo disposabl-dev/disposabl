@@ -208,6 +208,9 @@
 .payment-buy,
 .payment-topup-btn,
 .payment-buy-coral {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 38px;
   padding: 0 15px;
   border-radius: 10px;
@@ -219,6 +222,9 @@
 }
 
 .payment-ghost {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-height: 34px;
   padding: 0 12px;
   border-radius: 9px;

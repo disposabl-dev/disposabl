@@ -145,7 +145,7 @@ export function DemoAppCanvas({
               fontWeight: 600,
             }}
           >
-            Garage &amp; Leaderboard
+            {'Garage & Leaderboard'}
           </button>
         </div>
       </div>

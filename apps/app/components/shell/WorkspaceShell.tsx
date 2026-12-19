@@ -1,6 +1,6 @@
 import '../theme.css'
 import { platform, Slot, Tabs, useCommand, usePathname, useRouter } from 'one'
-import { Scroll, Sheet } from 'one/ui'
+import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   createContext,
   lazy,
@@ -124,28 +124,25 @@ function SharedOverlays() {
       {plansModalOpen ? <PlansModal /> : null}
 
       {previewSheetOpen ? (
-        <Sheet.Root open onOpenChange={setPreviewSheetOpen}>
-          <Sheet.Backdrop className="ds-dialog-backdrop" />
-          <Sheet.Popup
-            aria-label="Live app preview"
-            style={{
-              position: 'fixed',
-              left: 0,
-              right: 0,
-              bottom: 0,
-              height: '86vh',
-              borderTopLeftRadius: 26,
-              borderTopRightRadius: 26,
-              backgroundColor: 'var(--ds-bg)',
-              borderTop: '1px solid var(--ds-border-strong)',
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              zIndex: 70,
-            }}
-          >
-            <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
-          </Sheet.Popup>
+        <Sheet.Root open onOpenChange={setPreviewSheetOpen} snapPoints={[0.92]}>
+          <Sheet.Viewport>
+            <Sheet.Backdrop className="ds-dialog-backdrop" />
+            <Sheet.Popup
+              aria-label="Live app preview"
+              style={{
+                flex: 1,
+                width: '100%',
+                backgroundColor: 'var(--ds-bg)',
+                display: 'flex',
+                flexDirection: 'column',
+                overflow: 'hidden',
+              }}
+            >
+              <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
+                <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
+              </SafeArea.View>
+            </Sheet.Popup>
+          </Sheet.Viewport>
         </Sheet.Root>
       ) : null}
 

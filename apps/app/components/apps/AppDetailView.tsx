@@ -710,8 +710,8 @@ export function AppDetailView({
 
       {deleteOpen ? (
         <Dialog.Root open onOpenChange={setDeleteOpen}>
-          <Dialog.Backdrop className="ds-dialog-backdrop" />
           <Dialog.Viewport className="ds-dialog-viewport">
+            <Dialog.Backdrop className="ds-dialog-backdrop" />
             <Dialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
               <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
                 Delete {app.name}?

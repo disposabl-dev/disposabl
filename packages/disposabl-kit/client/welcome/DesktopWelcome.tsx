@@ -19,16 +19,14 @@ const SLIDES = [
 ] as const
 
 /**
- * macOS & desktop native splash welcome screen with primary "Continue" login action
- * and subtle "Explore demo" fallback, matching Disposabl's pure-black/white aesthetic.
+ * macOS & desktop native splash welcome screen with primary "Continue" login action,
+ * matching Disposabl's pure-black/white aesthetic.
  */
 export function DesktopWelcome({
   onContinue,
-  onExplore,
   paused,
 }: {
   onContinue: () => void
-  onExplore: () => void
   paused?: boolean
 }) {
   const scheme = useSystemScheme()
@@ -57,10 +55,10 @@ export function DesktopWelcome({
       }}
     >
       <header className="welcome-header" style={{ maxWidth: 960, padding: 0 }}>
-        <Button className="welcome-brand" aria-label={project.name} onClick={onExplore}>
+        <div className="welcome-brand">
           <AppLogo size={26} />
           <strong>{project.name}</strong>
-        </Button>
+        </div>
       </header>
 
       <div className="welcome-stage">
@@ -109,9 +107,6 @@ export function DesktopWelcome({
           >
             <path d="M5 12h14M13 6l6 6-6 6" />
           </svg>
-        </Button>
-        <Button className="welcome-explore" onClick={onExplore}>
-          Explore demo
         </Button>
       </div>
     </div>

@@ -299,10 +299,8 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const site = methods?.site
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
-  const [guest, setGuest] = useState(false)
   useEffect(() => {
     if (signedIn) {
-      setGuest(false)
       setOpen(false)
     }
   }, [signedIn])
@@ -326,12 +324,8 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           onLogin={() => setOpen(true)}
           customChrome={customChrome}
         />
-      ) : DesktopWelcome && !signedIn && !guest ? (
-        <DesktopWelcome
-          onContinue={() => setOpen(true)}
-          onExplore={() => setGuest(true)}
-          paused={open}
-        />
+      ) : DesktopWelcome && !signedIn ? (
+        <DesktopWelcome onContinue={() => setOpen(true)} paused={open} />
       ) : (
         <Home
           signedIn={signedIn}

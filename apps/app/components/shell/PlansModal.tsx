@@ -22,14 +22,14 @@ export function PlansModal() {
 
   return (
     <Dialog.Root open onOpenChange={setPlansModalOpen}>
-      <Dialog.Backdrop className="ds-dialog-backdrop" />
       <Dialog.Viewport className="ds-dialog-viewport">
+        <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup className="ds-dialog-popup" aria-label="Plans and credits">
           <div className="ds-row-between">
             <div className="ds-row" style={{ gap: 10 }}>
               <Glyph name="credit" size={18} color="var(--ds-ink-secondary)" />
               <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
-                Plans &amp; Credits
+                {'Plans & Credits'}
               </Dialog.Title>
             </div>
             <Dialog.Close className="ds-btn ds-icon-circle-sm" aria-label="Close">

@@ -287,8 +287,8 @@ export function Dialog({
 }) {
   return (
     <UiDialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
-      <UiDialog.Backdrop className="dsui-overlay-backdrop" />
       <UiDialog.Viewport className="dsui-overlay-viewport">
+        <UiDialog.Backdrop className="dsui-overlay-backdrop" />
         <UiDialog.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
             <UiDialog.Title className="dsui-overlay-title">{title}</UiDialog.Title>

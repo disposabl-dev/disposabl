@@ -297,7 +297,6 @@ function MobileScreen({
   const [language, setLanguage] = usePreference('language', 'System')
   const [color, setColor] = usePreference('accent', 'Coral')
   const [feedback, setFeedback] = usePreference('haptics', 'on')
-  const [guest, setGuest] = useState(false)
   const [settings, setSettings] = useState(false)
   const [plansOpen, setPlansOpen] = useState(false)
   const [reporting, setReporting] = useState(false)
@@ -316,18 +315,15 @@ function MobileScreen({
     setPlansOpen(false)
     onLogin?.()
   }
-  const explore = () => setGuest(true)
   useEffect(() => {
     if (signedIn) {
-      setGuest(false)
       setSettings(false)
     }
   }, [signedIn])
-  if (onLogin && !guest && !signedIn)
+  if (onLogin && !signedIn)
     return (
       <Welcome
         onContinue={onLogin}
-        onExplore={explore}
         paused={paused}
         spanish={es}
         language={setLanguage}
@@ -371,7 +367,7 @@ function MobileScreen({
                           <div className="payment-price">$5/mo</div>
                         </div>
                         <div className="payment-caption">
-                          750 credits / month · Web, iOS, Android &amp; Mac
+                          {'750 credits / month · Web, iOS, Android & Mac'}
                         </div>
                       </div>
                       <div className="payment-tier-card is-featured">
@@ -383,7 +379,7 @@ function MobileScreen({
                           <div className="payment-price">$49/mo</div>
                         </div>
                         <div className="payment-caption">
-                          10,000 credits / month · Priority builds &amp; all platforms
+                          {'10,000 credits / month · Priority builds & all platforms'}
                         </div>
                       </div>
                     </div>
