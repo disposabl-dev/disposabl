@@ -344,6 +344,159 @@
       }
     },
     {
+      "path": "apps/secrets/listForUser",
+      "name": "apps_secrets_listForUser",
+      "command": [
+        "apps",
+        "secrets",
+        "list-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "listForUser"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "List encrypted secret metadata (names, targets, fingerprints, sync status) for an app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/secrets/removeForUser",
+      "name": "apps_secrets_removeForUser",
+      "command": [
+        "apps",
+        "secrets",
+        "remove-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "removeForUser"
+      ],
+      "method": "DELETE",
+      "kind": "action",
+      "destructive": true,
+      "description": "Delete an app-specific secret from Disposabl and optionally remove it from GitHub Actions and Convex.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "syncRemote": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "name"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/secrets/setForUser",
+      "name": "apps_secrets_setForUser",
+      "command": [
+        "apps",
+        "secrets",
+        "set-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "setForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Store an encrypted app-specific secret or env variable and sync it to GitHub Actions and/or Convex production.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "github",
+              "convex",
+              "both"
+            ]
+          },
+          "sync": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "value",
+          "target"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/secrets/syncAppForUser",
+      "name": "apps_secrets_syncAppForUser",
+      "command": [
+        "apps",
+        "secrets",
+        "sync-app-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "syncAppForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Sync all stored app secrets (and saved Apple/Google Play account store credentials) to an app's GitHub repo and Convex production deployment.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "includeStoreConnections": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "connections/list",
       "name": "connections_list",
       "command": [
@@ -361,6 +514,37 @@
       "inputSchema": {
         "type": "object",
         "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/stores/syncToAppForUser",
+      "name": "connections_stores_syncToAppForUser",
+      "command": [
+        "connections",
+        "stores",
+        "sync-to-app-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "syncToAppForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Sync your saved Apple TestFlight and Google Play Testing account credentials to an app's GitHub repository.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
         "additionalProperties": false
       }
     },

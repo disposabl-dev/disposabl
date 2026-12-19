@@ -939,6 +939,246 @@
       }
     },
     {
+      "path": "apps/secrets/listForUser",
+      "name": "apps_secrets_listForUser",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "_id": {
+              "type": "string",
+              "description": "ID of a document in \"appSecrets\""
+            },
+            "name": {
+              "type": "string"
+            },
+            "target": {
+              "enum": [
+                "github",
+                "convex",
+                "both"
+              ]
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "syncedGithubAt": {
+              "type": "number"
+            },
+            "syncedConvexAt": {
+              "type": "number"
+            },
+            "updatedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "_id",
+            "name",
+            "target",
+            "fingerprint",
+            "updatedAt"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "path": "apps/secrets/removeForUser",
+      "name": "apps_secrets_removeForUser",
+      "kind": "action",
+      "method": "DELETE",
+      "destructive": true,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "syncRemote": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/secrets/setForUser",
+      "name": "apps_secrets_setForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "value": {
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "github",
+              "convex",
+              "both"
+            ]
+          },
+          "sync": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "value",
+          "target"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "target": {
+            "enum": [
+              "github",
+              "convex",
+              "both"
+            ]
+          },
+          "fingerprint": {
+            "type": "string"
+          },
+          "syncedGithub": {
+            "type": "boolean"
+          },
+          "syncedConvex": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "target",
+          "fingerprint",
+          "syncedGithub",
+          "syncedConvex"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/secrets/syncAppForUser",
+      "name": "apps_secrets_syncAppForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "includeStoreConnections": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "githubSynced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "convexSynced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "storeSynced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "githubSynced",
+          "convexSynced",
+          "storeSynced"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "connections/list",
       "name": "connections_list",
       "kind": "query",
@@ -963,6 +1203,45 @@
             "play"
           ]
         }
+      }
+    },
+    {
+      "path": "connections/stores/syncToAppForUser",
+      "name": "connections_stores_syncToAppForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "synced": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "synced"
+        ],
+        "additionalProperties": false
       }
     },
     {

@@ -2,21 +2,25 @@
 import * as module0 from "./convex/agent/internal";
 import * as module1 from "./convex/apps/actions";
 import * as module2 from "./convex/apps/internal";
-import * as module3 from "./convex/connections/internal";
-import * as module4 from "./convex/devices/internal";
-import * as module5 from "./convex/feedback";
-import * as module6 from "./convex/payments";
-import * as module7 from "./convex/previews/internal";
-import * as module8 from "./convex/users";
+import * as module3 from "./convex/apps/secrets";
+import * as module4 from "./convex/connections/internal";
+import * as module5 from "./convex/connections/stores";
+import * as module6 from "./convex/devices/internal";
+import * as module7 from "./convex/feedback";
+import * as module8 from "./convex/payments";
+import * as module9 from "./convex/previews/internal";
+import * as module10 from "./convex/users";
 
 export default {
   "agent/internal": module0,
   "apps/actions": module1,
   "apps/internal": module2,
-  "connections/internal": module3,
-  "devices/internal": module4,
-  "feedback": module5,
-  "payments": module6,
-  "previews/internal": module7,
-  "users": module8,
+  "apps/secrets": module3,
+  "connections/internal": module4,
+  "connections/stores": module5,
+  "devices/internal": module6,
+  "feedback": module7,
+  "payments": module8,
+  "previews/internal": module9,
+  "users": module10,
 };
