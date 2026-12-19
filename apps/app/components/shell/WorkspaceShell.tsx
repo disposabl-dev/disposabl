@@ -303,6 +303,8 @@ function DesktopSidebarBody() {
     connections,
     watchedGuides,
     isAuthenticated,
+    launchPromptInChat,
+    setChatDraft,
     onOpenLogin,
   } = useWorkspace()
   const [enteredStudio, setEnteredStudio] = useState(() => {
@@ -314,23 +316,6 @@ function DesktopSidebarBody() {
   })
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
-
-  if (platform === 'web' && !isAuthenticated && !enteredStudio && pathname === '/') {
-    const canSignIn = canUseLiveConvex()
-    return (
-      <>
-        <LandingPage
-          canSignIn={canSignIn}
-          onOpenStudio={() => setEnteredStudio(true)}
-          onSignIn={() => {
-            if (onOpenLogin) onOpenLogin()
-            else router.push('/login')
-          }}
-        />
-        <SharedOverlays />
-      </>
-    )
-  }
 
   const unreadGuidesCount = useMemo(
     () =>
@@ -344,6 +329,33 @@ function DesktopSidebarBody() {
     () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
     [apps, selectedAppSlug],
   )
+
+  if (platform === 'web' && !isAuthenticated && !enteredStudio && pathname === '/') {
+    const canSignIn = canUseLiveConvex()
+    return (
+      <>
+        <LandingPage
+          canSignIn={canSignIn}
+          onOpenStudio={() => setEnteredStudio(true)}
+          onSignIn={() => {
+            if (onOpenLogin) onOpenLogin()
+            else router.push('/login')
+          }}
+          onSubmitPrompt={(prompt) => {
+            if (canSignIn) {
+              setChatDraft(prompt)
+              if (onOpenLogin) onOpenLogin()
+              else router.push('/login')
+            } else {
+              setEnteredStudio(true)
+              launchPromptInChat(prompt, { autoSend: true })
+            }
+          }}
+        />
+        <SharedOverlays />
+      </>
+    )
+  }
 
   const showDetailBack = !duo.isSplit && activeTab === 'apps' && Boolean(selectedApp)
   const topTitle = duo.isSplit

@@ -1,17 +1,21 @@
 .changelog-page {
   color-scheme: light dark;
-  --cl-bg: var(--app-background, light-dark(#ffffff, #000000));
+  --cl-bg: var(--app-background, light-dark(#f7f7f8, #000000));
   --cl-fg: var(--app-foreground, light-dark(#111113, #f4f4f6));
-  --cl-muted: light-dark(#5c5c64, #a1a1aa);
-  --cl-subtle: light-dark(#8a8a93, #71717a);
+  --cl-muted: light-dark(#52525b, #a1a1aa);
+  --cl-subtle: light-dark(#71717a, #71717a);
   --cl-line: light-dark(rgba(17, 17, 19, 0.08), rgba(255, 255, 255, 0.1));
-  --cl-surface: light-dark(#ffffff, #0b0b0c);
+  --cl-surface: light-dark(#ffffff, #0d0d10);
   --cl-surface-soft: var(--app-control, light-dark(#f2f2f4, #141416));
   background: var(--cl-bg);
   color: var(--cl-fg);
   min-height: 100dvh;
-  font: 15px/1.65 var(--app-font, system-ui);
+  font: 15px/1.65 var(--app-font, -apple-system, BlinkMacSystemFont, system-ui, sans-serif);
   overflow-wrap: anywhere;
+}
+.changelog-page.is-embedded {
+  min-height: auto;
+  background: transparent;
 }
 .changelog-shell {
   width: 100%; max-width: 50rem; margin: 0 auto; box-sizing: border-box;
@@ -29,18 +33,20 @@
   border-radius: 999px; border: 1px solid var(--cl-line); background: var(--cl-surface);
   color: var(--cl-fg); font: inherit; font-size: 13px; font-weight: 550; cursor: pointer; white-space: nowrap;
 }
-.changelog-copy-btn:hover, .changelog-switch:hover, .changelog-switch-on,
-.changelog-search-wrap:focus-within, .changelog-pill:hover { border-color: var(--cl-fg); }
+.changelog-copy-btn:hover, .changelog-switch:hover, .changelog-pill:hover {
+  background: var(--cl-surface-soft);
+}
 .changelog-hero { margin: 44px 0 28px; }
-.changelog-hero h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.75rem); font-weight: 720; line-height: 1.08; letter-spacing: -0.035em; }
-.changelog-subtitle { margin: 10px 0 0; color: var(--cl-muted); font-size: 16px; line-height: 1.5; }
+.changelog-hero.is-embedded { margin: 0 0 24px; }
+.changelog-hero h1 { margin: 0; font-size: clamp(2rem, 5vw, 2.75rem); font-weight: 760; line-height: 1.08; letter-spacing: -0.036em; }
+.changelog-subtitle { margin: 8px 0 0; color: var(--cl-muted); font-size: 15px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .changelog-controls { display: flex; flex-direction: column; gap: 12px; padding-bottom: 24px; border-bottom: 1px solid var(--cl-line); }
-.changelog-search-row { display: flex; align-items: center; gap: 12px; }
+.changelog-search-row { display: flex; flex-direction: row; align-items: center; gap: 12px; }
 .changelog-search-wrap, .changelog-switch {
-  display: inline-flex; align-items: center; height: 42px; padding: 0 12px 0 14px;
+  display: inline-flex; flex-direction: row; align-items: center; height: 42px; padding: 0 12px 0 14px;
   box-sizing: border-box; border-radius: 12px; border: 1px solid var(--cl-line); background: var(--cl-surface);
 }
-.changelog-search-wrap { position: relative; display: flex; flex: 1; min-width: 0; }
+.changelog-search-wrap { position: relative; display: flex; flex-direction: row; flex: 1; min-width: 0; }
 .changelog-switch {
   gap: 9px; color: var(--cl-muted); font: inherit; font-size: 13.5px; font-weight: 550;
   white-space: nowrap; flex-shrink: 0; cursor: pointer;
@@ -48,7 +54,7 @@
 .changelog-switch:hover, .changelog-switch-on, .changelog-pill:hover, .changelog-day-date:hover,
 .changelog-footer a:hover { color: var(--cl-fg); }
 .changelog-switch-track {
-  position: relative; display: inline-flex; align-items: center;
+  position: relative; display: inline-flex; flex-direction: row; align-items: center;
   width: 32px; height: 18px; padding: 2px; box-sizing: border-box; border-radius: 999px; background: var(--cl-line);
 }
 .changelog-switch-on .changelog-switch-track { background: var(--cl-fg); }
@@ -63,14 +69,14 @@
   background: transparent; color: var(--cl-muted); font-size: 18px; line-height: 1; cursor: pointer;
 }
 .changelog-search-clear:hover { background: var(--cl-surface-soft); color: var(--cl-fg); }
-.changelog-filters { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.changelog-filters { display: flex; flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
 .changelog-pill {
-  display: inline-flex; align-items: center; gap: 6px; height: 33px; padding: 0 13px;
+  display: inline-flex; flex-direction: row; align-items: center; gap: 6px; height: 33px; padding: 0 13px;
   box-sizing: border-box; border-radius: 999px; border: 1px solid var(--cl-line); background: transparent;
   color: var(--cl-muted); font: inherit; font-size: 13px; font-weight: 500; text-decoration: none;
   white-space: nowrap; flex-shrink: 0; cursor: pointer;
 }
-.changelog-pill-active { background: var(--cl-surface-soft); color: var(--cl-fg); border-color: var(--cl-fg); font-weight: 600; }
+.changelog-pill-active { background: var(--cl-surface-soft); color: var(--cl-fg); font-weight: 600; }
 .changelog-platform-icon { flex-shrink: 0; display: block; }
 .changelog-timeline, .changelog-day-body, .changelog-entry, .changelog-commit-list, .changelog-commit {
   display: flex; flex-direction: column;
@@ -78,18 +84,18 @@
 .changelog-day { display: grid; grid-template-columns: 156px minmax(0, 1fr); gap: 32px; padding: 36px 0; border-bottom: 1px solid var(--cl-line); }
 .changelog-day:last-child { border-bottom: 0; }
 .changelog-day-rail { position: relative; }
-.changelog-day-sticky { position: sticky; top: 24px; }
+.changelog-day-sticky { position: sticky; top: 84px; }
 .changelog-day-date {
-  display: inline-flex; align-items: center; gap: 9px; color: var(--cl-muted); text-decoration: none;
+  display: inline-flex; flex-direction: row; align-items: center; gap: 9px; min-height: 36px; color: var(--cl-muted); text-decoration: none;
   font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em;
 }
 .changelog-day-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cl-fg); flex-shrink: 0; }
 .changelog-day-body { gap: 28px; min-width: 0; }
 .changelog-entry { gap: 10px; }
 .changelog-entry-title { margin: 0; font-size: 19px; font-weight: 680; line-height: 1.3; letter-spacing: -0.02em; color: var(--cl-fg); }
-.changelog-entry-platforms { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.changelog-entry-platforms { display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 6px; }
 .changelog-chip {
-  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
+  display: inline-flex; flex-direction: row; align-items: center; gap: 5px; height: 24px; padding: 0 9px;
   border-radius: 999px; background: var(--cl-surface-soft); color: var(--cl-muted);
   font-size: 12px; font-weight: 550; line-height: 1;
 }
@@ -103,12 +109,11 @@
 .changelog-entry-md code { padding: 1px 5px; border-radius: 5px; background: var(--cl-surface-soft); font-size: 0.88em; }
 .changelog-entry-md a { color: var(--cl-fg); text-underline-offset: 2px; }
 .changelog-full-highlights {
-  display: flex; flex-direction: column; gap: 20px; padding: 16px 18px;
-  border-radius: 14px; border: 1px solid var(--cl-line); background: var(--cl-surface);
+  display: flex; flex-direction: column; gap: 28px;
 }
 .changelog-commit-list { list-style: none; margin: 0; padding: 0; gap: 12px; }
 .changelog-commit { gap: 4px; }
-.changelog-commit-row { display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px; line-height: 1.5; }
+.changelog-commit-row { display: flex; flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: 8px; line-height: 1.5; }
 .changelog-commit-hash { font-size: 12.5px; font-variant-numeric: tabular-nums; padding: 1px 6px; border-radius: 6px; background: var(--cl-surface-soft); color: var(--cl-muted); }
 .changelog-commit-type { font-size: 11.5px; font-weight: 650; text-transform: uppercase; letter-spacing: 0.04em; color: var(--cl-subtle); }
 .changelog-commit-scope { font-size: 12px; color: var(--cl-muted); }

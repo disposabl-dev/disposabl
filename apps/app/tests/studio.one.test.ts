@@ -1,6 +1,6 @@
 import { expect, open, test } from 'one/test'
 
-test('web landing page renders before login with direct button to open studio', async () => {
+test('web landing page renders prompt box, store download links, and button to open studio', async () => {
   const app = await open({
     path: '/',
     width: 1280,
@@ -8,7 +8,12 @@ test('web landing page renders before login with direct button to open studio', 
     appearance: 'dark',
   })
 
-  await expect(app.getByRole('heading', { name: 'Make your own software.' })).toExist()
+  await expect(app.getByRole('heading', { name: 'What do you want to build?' })).toExist()
+  await expect(app.getByRole('textbox', { name: 'Describe what you want to build' })).toExist()
+  await expect(app.getByRole('link', { name: 'App Store' })).toExist()
+  await expect(app.getByRole('link', { name: 'Google Play' })).toExist()
+  await expect(app.getByRole('link', { name: 'Mac App' })).toExist()
+
   const openStudioBtn = app.getByRole('button', { name: 'Open Studio' })
   await expect(openStudioBtn).toExist()
   await openStudioBtn.tap()
@@ -149,6 +154,31 @@ test('public SEO /downloads route renders cleanly', async () => {
     appearance: 'light',
   })
   await expect(downloads.getByRole('heading', { name: 'Build on every screen.' })).toExist()
+})
+
+test('public /changelog and /changelog-full share layout and developer platforms toggle', async () => {
+  const clean = await open({
+    path: '/changelog',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+  await expect(clean.getByRole('heading', { name: 'What’s new' })).toExist()
+  await expect(clean.getByRole('switch', { name: 'Developer' })).toExist()
+
+  const full = await open({
+    path: '/changelog-full',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+  await expect(full.getByRole('heading', { name: 'What’s new' })).toExist()
+  await expect(full.getByRole('button', { name: 'API' })).toExist()
+  await expect(full.getByRole('button', { name: 'MCP' })).toExist()
+  await expect(full.getByRole('button', { name: 'CLI' })).toExist()
+  await expect(full.getByRole('button', { name: 'SDK' })).toExist()
+  await expect(full.getByRole('button', { name: 'Claude Plugin' })).toExist()
+  await expect(full.getByRole('button', { name: 'Codex Plugin' })).toExist()
 })
 
 test('apps list filters by platform and opens pending status popover on tap', async () => {

@@ -53,14 +53,29 @@ function DayRail({ date, label }: { date: string; label: string }) {
 
 export interface ChangelogPageProps {
   defaultTechnical?: boolean
+  embedded?: boolean
   document: ChangelogDocument<ReactNode>
   fullDocument?: FullChangelogDocument<ReactNode> | null
   hasFullCommits?: boolean
   fullMarkdown?: string
 }
 
+const DEVELOPER_PLATFORM_OPTIONS: ReadonlyArray<{
+  platform: ChangelogDocument['platforms'][number]['platform']
+  label: string
+  technical: boolean
+}> = [
+  { platform: 'api', label: 'API', technical: true },
+  { platform: 'mcp', label: 'MCP', technical: true },
+  { platform: 'cli', label: 'CLI', technical: true },
+  { platform: 'typescript-sdk', label: 'SDK', technical: true },
+  { platform: 'claude-plugin', label: 'Claude Plugin', technical: true },
+  { platform: 'codex-plugin', label: 'Codex Plugin', technical: true },
+]
+
 export function ChangelogPage({
   defaultTechnical = false,
+  embedded = false,
   document,
   fullDocument,
   hasFullCommits = false,
@@ -70,7 +85,6 @@ export function ChangelogPage({
   const showTechnical = defaultTechnical
   const [query, setQuery] = useState('')
   const [selectedPlatform, setSelectedPlatform] = useState('')
-  const [selectedType, setSelectedType] = useState('')
   const [copied, setCopied] = useState(false)
 
   useEffect(() => {
@@ -80,10 +94,20 @@ export function ChangelogPage({
   }, [copied])
 
   const deferredQuery = useDeferredValue(query)
-  const visiblePlatforms = useMemo(
-    () => (showTechnical ? document.platforms : document.platforms.filter((o) => !o.technical)),
-    [showTechnical, document.platforms],
-  )
+  const visiblePlatforms = useMemo(() => {
+    const consumer = document.platforms.filter((o) => !o.technical)
+    if (!showTechnical) return consumer
+    const seen = new Set(consumer.map((o) => o.platform))
+    const developer = [
+      ...DEVELOPER_PLATFORM_OPTIONS,
+      ...document.platforms.filter((o) => o.technical),
+    ].filter((o) => {
+      if (seen.has(o.platform)) return false
+      seen.add(o.platform)
+      return true
+    })
+    return [...consumer, ...developer]
+  }, [showTechnical, document.platforms])
   const filteredCleanDays = useMemo(
     () => (showTechnical ? [] : filterChangelogDays(document.days, selectedPlatform, deferredQuery, false)),
     [showTechnical, document.days, selectedPlatform, deferredQuery],
@@ -91,10 +115,16 @@ export function ChangelogPage({
   const filteredFullDays = useMemo(
     () =>
       showTechnical && fullDocument
-        ? filterFullChangelogDays(fullDocument.days, selectedPlatform, selectedType, deferredQuery)
+        ? filterFullChangelogDays(fullDocument.days, selectedPlatform, '', deferredQuery)
         : [],
-    [showTechnical, fullDocument, selectedPlatform, selectedType, deferredQuery],
+    [showTechnical, fullDocument, selectedPlatform, deferredQuery],
   )
+  const totalCount = useMemo(() => {
+    if (showTechnical) {
+      return filteredFullDays.reduce((sum, d) => sum + d.commits.length + d.entries.length, 0)
+    }
+    return filteredCleanDays.reduce((sum, d) => sum + d.entries.length, 0)
+  }, [showTechnical, filteredFullDays, filteredCleanDays])
   const hasCleanUpdates = useMemo(
     () => document.days.some((d) => d.entries.some((e) => !e.technical)),
     [document.days],
@@ -105,7 +135,6 @@ export function ChangelogPage({
   const clearFilters = () => {
     setQuery('')
     setSelectedPlatform('')
-    setSelectedType('')
   }
 
   const copyMarkdown = async () => {
@@ -122,9 +151,9 @@ export function ChangelogPage({
 
   const appName = document.appName || fullDocument?.appName || project.name
 
-  return (
-    <main className="changelog-page" data-testid={showTechnical ? 'changelog-full-view' : 'changelog-view'}>
-      <div className="changelog-shell">
+  const inner = (
+    <>
+      {!embedded ? (
         <header className="changelog-topbar">
           <a href="/" className="changelog-home">
             <AppLogo size={26} />
@@ -144,102 +173,83 @@ export function ChangelogPage({
             </button>
           ) : null}
         </header>
+      ) : null}
 
-        <section className="changelog-hero">
-          <h1 data-testid="changelog-heading">{showTechnical ? 'Full changelog' : 'What’s new'}</h1>
-          <p className="changelog-subtitle">
-            {showTechnical
-              ? (fullDocument?.totalCommits ?? 0) > 0
-                ? `${fullDocument!.totalCommits} repository ${fullDocument!.totalCommits === 1 ? 'change' : 'changes'}${fullDocument!.latestHash ? ` · latest ${fullDocument!.latestHash}` : ''}.`
-                : `Developer updates and repository changes for ${appName}.`
-              : `Latest updates and improvements to ${appName}.`}
-          </p>
-        </section>
+      <section className={`changelog-hero${embedded ? ' is-embedded' : ''}`}>
+        <h1 data-testid="changelog-heading">What’s new</h1>
+        <p className="changelog-subtitle">
+          {totalCount} {totalCount === 1 ? 'change' : 'changes'}
+        </p>
+      </section>
 
-        {hasCleanUpdates || hasTechnicalData ? (
-          <section className="changelog-controls" aria-label="Filter updates" data-testid="changelog-controls">
-            <div className="changelog-search-row">
-              <div className="changelog-search-wrap">
-                <svg className="changelog-search-icon" width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx={11} cy={11} r={7.5} />
-                  <path d="m20 20-3.8-3.8" />
-                </svg>
-                <input
-                  type="search"
-                  className="changelog-search"
-                  value={query}
-                  onChange={(e) => setQuery(e.currentTarget.value)}
-                  placeholder={showTechnical ? 'Search commits, API, updates…' : 'Search updates…'}
-                  aria-label="Search updates"
-                  data-testid="changelog-search"
-                />
-                {query ? (
-                  <button type="button" className="changelog-search-clear" onClick={() => setQuery('')} aria-label="Clear search">×</button>
-                ) : null}
-              </div>
-
-              {hasTechnicalData ? (
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={showTechnical}
-                  className={showTechnical ? 'changelog-switch changelog-switch-on' : 'changelog-switch'}
-                  onClick={() => router.navigate(showTechnical ? '/changelog' : '/changelog-full')}
-                  data-testid="changelog-developer-toggle"
-                >
-                  <span className="changelog-switch-label">Developer</span>
-                  <span className="changelog-switch-track" aria-hidden="true"><span className="changelog-switch-thumb" /></span>
-                </button>
+      {hasCleanUpdates || hasTechnicalData ? (
+        <section className="changelog-controls" aria-label="Filter updates" data-testid="changelog-controls">
+          <div className="changelog-search-row">
+            <div className="changelog-search-wrap">
+              <svg className="changelog-search-icon" width={15} height={15} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx={11} cy={11} r={7.5} />
+                <path d="m20 20-3.8-3.8" />
+              </svg>
+              <input
+                type="search"
+                className="changelog-search"
+                value={query}
+                onChange={(e) => setQuery(e.currentTarget.value)}
+                placeholder="Search updates…"
+                aria-label="Search updates"
+                data-testid="changelog-search"
+              />
+              {query ? (
+                <button type="button" className="changelog-search-clear" onClick={() => setQuery('')} aria-label="Clear search">×</button>
               ) : null}
             </div>
 
-            {visiblePlatforms.length >= 2 || (showTechnical && (fullDocument?.types.length ?? 0) > 1) ? (
-              <div className="changelog-filters" role="group" aria-label="Filter updates" data-testid="changelog-filters">
-                <button
-                  type="button"
-                  className={!selectedPlatform && !selectedType ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
-                  aria-pressed={!selectedPlatform && !selectedType}
-                  onClick={() => { setSelectedPlatform(''); setSelectedType('') }}
-                  data-testid="changelog-filter-all"
-                >
-                  <span>All</span>
-                </button>
-                {visiblePlatforms.map((option) => {
-                  const active = selectedPlatform === option.platform
-                  return (
-                    <button
-                      key={option.platform}
-                      type="button"
-                      className={active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
-                      aria-pressed={active}
-                      onClick={() => { setSelectedPlatform((prev) => (prev === option.platform ? '' : option.platform)); setSelectedType('') }}
-                      data-testid={`changelog-filter-${option.platform}`}
-                    >
-                      <PlatformIcon platform={option.platform} size={14} />
-                      <span>{option.label}</span>
-                    </button>
-                  )
-                })}
-                {showTechnical && fullDocument
-                  ? fullDocument.types.map((type) => {
-                      const active = selectedType === type
-                      return (
-                        <button
-                          key={`type-${type}`}
-                          type="button"
-                          className={active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
-                          aria-pressed={active}
-                          onClick={() => { setSelectedType((prev) => (prev === type ? '' : type)); setSelectedPlatform('') }}
-                        >
-                          <span>{type}</span>
-                        </button>
-                      )
-                    })
-                  : null}
-              </div>
+            {hasTechnicalData ? (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showTechnical}
+                className={showTechnical ? 'changelog-switch changelog-switch-on' : 'changelog-switch'}
+                onClick={() => router.navigate(showTechnical ? '/changelog' : '/changelog-full')}
+                data-testid="changelog-developer-toggle"
+              >
+                <span className="changelog-switch-label">Developer</span>
+                <span className="changelog-switch-track" aria-hidden="true"><span className="changelog-switch-thumb" /></span>
+              </button>
             ) : null}
-          </section>
-        ) : null}
+          </div>
+
+          {visiblePlatforms.length >= 2 ? (
+            <div className="changelog-filters" role="group" aria-label="Platforms" data-testid="changelog-filters">
+              <button
+                type="button"
+                className={!selectedPlatform ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
+                aria-pressed={!selectedPlatform}
+                onClick={() => setSelectedPlatform('')}
+                data-testid="changelog-filter-all"
+              >
+                <span>All</span>
+              </button>
+              {visiblePlatforms.map((option) => {
+                const active = selectedPlatform === option.platform
+                return (
+                  <button
+                    key={option.platform}
+                    type="button"
+                    className={active ? 'changelog-pill changelog-pill-active' : 'changelog-pill'}
+                    aria-pressed={active}
+                    onClick={() => setSelectedPlatform((prev) => (prev === option.platform ? '' : option.platform))}
+                    data-testid={`changelog-filter-${option.platform}`}
+                  >
+                    <PlatformIcon platform={option.platform} size={14} />
+                    <span>{option.label}</span>
+                  </button>
+                )
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
 
         {!showTechnical ? (
           !hasCleanUpdates ? (
@@ -308,6 +318,7 @@ export function ChangelogPage({
           </section>
         )}
 
+      {!embedded ? (
         <footer className="changelog-footer">
           <nav aria-label="Footer links">
             <a href="/">Home</a>
@@ -322,7 +333,24 @@ export function ChangelogPage({
             ) : null}
           </nav>
         </footer>
+      ) : null}
+    </>
+  )
+
+  if (embedded) {
+    return (
+      <div
+        className="changelog-page is-embedded"
+        data-testid={showTechnical ? 'changelog-full-view' : 'changelog-view'}
+      >
+        {inner}
       </div>
+    )
+  }
+
+  return (
+    <main className="changelog-page" data-testid={showTechnical ? 'changelog-full-view' : 'changelog-view'}>
+      <div className="changelog-shell">{inner}</div>
     </main>
   )
 }
