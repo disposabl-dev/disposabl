@@ -473,7 +473,6 @@ function PublishModalInner({
                 padding: '6px 16px 0',
               }}
             >
-
               {supportsApple && supportsPlay ? (
                 <div role="tablist" aria-label="Choose app store" className="ds-pub-seg">
                   {(['apple', 'play'] as const).map((s) => {
