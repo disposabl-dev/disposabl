@@ -311,7 +311,7 @@ async function configureImpl(
     autoPublish: args.autoPublish ?? true,
     rolloutMode: args.rolloutMode ?? "full",
     playTrackSource: args.playTrackSource,
-    siteOrigin: env.CONVEX_SITE_URL,
+    siteOrigin: (env.PUBLISHING_WEBHOOK_ORIGIN || env.CONVEX_SITE_URL).replace(/\/+$/, ""),
     appleCreds: args.store === "apple" ? creds.apple : undefined,
     playServiceAccountJson: args.store === "play" ? creds.play?.serviceAccountJson : undefined,
   });

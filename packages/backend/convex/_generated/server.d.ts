@@ -59,6 +59,7 @@ type Env = {
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
   readonly PEACH_API_KEY: string | undefined;
+  readonly PUBLISHING_WEBHOOK_ORIGIN: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;

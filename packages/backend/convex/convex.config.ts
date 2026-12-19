@@ -25,6 +25,7 @@ const app = defineApp({
     ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv, BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
     GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
     CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, REVYL_API_KEY: opt, PEACH_API_KEY: opt,
+    PUBLISHING_WEBHOOK_ORIGIN: opt,
   },
 });
 installAuth(app, { auth, password, username, google, apple });
