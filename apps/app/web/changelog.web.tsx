@@ -1,4 +1,5 @@
 import { ChangelogPage } from '@disposabl/kit/client/changelog'
+import { PublicPageShell } from '../components/home/PublicPageShell'
 import {
   entryBodyMarkdown,
   formatFullChangelogMd,
@@ -77,13 +78,16 @@ export default function ChangelogRoute() {
         />
         {!isFull ? <link rel="alternate" type="text/markdown" href="/changelog-full.md" /> : null}
       </Head>
-      <ChangelogPage
-        defaultTechnical={isFull}
-        document={document}
-        fullDocument={fullDocument}
-        hasFullCommits={hasFullCommits}
-        fullMarkdown={fullMarkdown}
-      />
+      <PublicPageShell activePage="changelog">
+        <ChangelogPage
+          embedded
+          defaultTechnical={isFull}
+          document={document}
+          fullDocument={fullDocument}
+          hasFullCommits={hasFullCommits}
+          fullMarkdown={fullMarkdown}
+        />
+      </PublicPageShell>
     </>
   )
 }

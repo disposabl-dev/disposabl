@@ -1,5 +1,27 @@
 import { expect, open, test } from 'one/test'
 
+test('web landing page renders prompt box, store download links, and button to open studio', async () => {
+  const app = await open({
+    path: '/',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+
+  await expect(app.getByRole('heading', { name: 'What do you want to build?' })).toExist()
+  await expect(app.getByRole('textbox', { name: 'Describe what you want to build' })).toExist()
+  await expect(app.getByRole('link', { name: 'App Store' })).toExist()
+  await expect(app.getByRole('link', { name: 'Google Play' })).toExist()
+  await expect(app.getByRole('link', { name: 'Mac App' })).toExist()
+
+  const openStudioBtn = app.getByRole('button', { name: 'Open Studio' })
+  await expect(openStudioBtn).toExist()
+  await openStudioBtn.tap()
+  await app.clock.advance(80)
+
+  await expect(app.getByRole('textbox', { name: 'Chat message' })).toExist()
+})
+
 test('unified chat renders clean composer, attach, and plans modal', async () => {
   const app = await open({
     path: '/',
@@ -7,6 +29,9 @@ test('unified chat renders clean composer, attach, and plans modal', async () =>
     height: 844,
     appearance: 'light',
   })
+
+  await app.getByRole('button', { name: 'Open Studio' }).tap()
+  await app.clock.advance(80)
 
   await expect(app.getByRole('textbox', { name: 'Chat message' })).toExist()
   await expect(app.getByRole('button', { name: 'Attach files' })).toExist()
@@ -32,6 +57,9 @@ test('mobile bottom dock navigates between Chat, Apps, and Guides and New App op
     height: 844,
     appearance: 'dark',
   })
+
+  await app.getByRole('button', { name: 'Open Studio' }).tap()
+  await app.clock.advance(80)
 
   const nav = app.getByRole('navigation', { name: 'Primary navigation' })
   await expect(nav).toExist()
@@ -83,6 +111,9 @@ test('desktop sidebar expands, collapses, and opens split preview alongside chat
     appearance: 'dark',
   })
 
+  await desktop.getByRole('button', { name: 'Open Studio' }).tap()
+  await desktop.clock.advance(80)
+
   await expect(desktop.getByRole('textbox', { name: 'Chat message' })).toExist()
 
   const collapseBtn = desktop.getByRole('button', { name: 'Collapse sidebar' })
@@ -125,6 +156,31 @@ test('public SEO /downloads route renders cleanly', async () => {
   await expect(downloads.getByRole('heading', { name: 'Build on every screen.' })).toExist()
 })
 
+test('public /changelog and /changelog-full share layout and developer platforms toggle', async () => {
+  const clean = await open({
+    path: '/changelog',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+  await expect(clean.getByRole('heading', { name: 'What’s new' })).toExist()
+  await expect(clean.getByRole('switch', { name: 'Developer' })).toExist()
+
+  const full = await open({
+    path: '/changelog-full',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+  await expect(full.getByRole('heading', { name: 'What’s new' })).toExist()
+  await expect(full.getByRole('button', { name: 'API' })).toExist()
+  await expect(full.getByRole('button', { name: 'MCP' })).toExist()
+  await expect(full.getByRole('button', { name: 'CLI' })).toExist()
+  await expect(full.getByRole('button', { name: 'SDK' })).toExist()
+  await expect(full.getByRole('button', { name: 'Claude Plugin' })).toExist()
+  await expect(full.getByRole('button', { name: 'Codex Plugin' })).toExist()
+})
+
 test('apps list filters by platform and opens pending status popover on tap', async () => {
   const app = await open({
     path: '/apps',
@@ -141,6 +197,30 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await app.getByRole('button', { name: 'Android' }).tap()
   await app.clock.advance(80)
   await expect(app.getByText('Pocket Chef')).toExist()
+
+  // Verify Apps list always shows clickable platform icons and opens 3-option distribution modals
+  const iosQuickBtn = app.getByRole('button', { name: 'Install or open Pocket Chef on iOS' })
+  await expect(iosQuickBtn).toExist()
+  await iosQuickBtn.tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('TestFlight')).toExist()
+  await expect(app.getByText('Have a Mac? Install Disposabl app')).toExist()
+  await expect(app.getByText('AppDrop')).toExist()
+  await expect(app.getByRole('button', { name: 'Download IPA' })).toExist()
+  await app.getByRole('button', { name: 'Close' }).tap()
+  await app.clock.advance(80)
+
+  const androidQuickBtn = app.getByRole('button', {
+    name: 'Install or open Pocket Chef on Android',
+  })
+  await expect(androidQuickBtn).toExist()
+  await androidQuickBtn.tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Google Play')).toExist()
+  await expect(app.getByText('Direct Install APK or QR Code')).toExist()
+  await expect(app.getByRole('button', { name: 'Download APK' })).toExist()
+  await app.getByRole('button', { name: 'Close' }).tap()
+  await app.clock.advance(80)
 
   await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
   await app.clock.advance(80)

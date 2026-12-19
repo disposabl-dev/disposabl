@@ -1,6 +1,7 @@
 import { platform } from 'one'
 import { Dialog, MediaViewer, Menu } from 'one/ui'
 import { lazy, Suspense, useMemo, useState } from 'react'
+import { browserInstallUrl, devSurfaceCommand } from '../../lib/appDistribution'
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import {
   formatRelativeTime,
@@ -86,13 +87,21 @@ export function AppDetailView({
   const [expandedPreviewId, setExpandedPreviewId] = useState<string | null>(null)
   const [previewSearch, setPreviewSearch] = useState('')
   const [previewFilter, setPreviewFilter] = useState<'all' | 'open' | 'archived'>('all')
-  const [iosModal, setIosModal] = useState<{ open: boolean; url?: string; preview?: boolean }>({
+  const [iosModal, setIosModal] = useState<{
+    open: boolean
+    url?: string
+    preview?: boolean
+    branchLabel?: string
+    siblings?: AppDeployment[]
+  }>({
     open: false,
   })
   const [androidModal, setAndroidModal] = useState<{
     open: boolean
     url?: string
     preview?: boolean
+    branchLabel?: string
+    siblings?: AppDeployment[]
   }>({ open: false })
   const [nearbyModal, setNearbyModal] = useState<{
     open: boolean
@@ -156,36 +165,24 @@ export function AppDetailView({
       return
     }
     if (target === 'ios' || target === 'android') {
-      if (IS_MACOS) {
-        setNearbyModal({
-          open: true,
-          branchLabel,
-          iosUrl: target === 'ios' ? dep?.url : siblings?.find((d) => d.platform === 'ios')?.url,
-          androidUrl:
-            target === 'android' ? dep?.url : siblings?.find((d) => d.platform === 'android')?.url,
-          platform: target,
-        })
-      } else if (target === 'ios') setIosModal({ open: true, url: dep?.url, preview: isPreview })
-      else setAndroidModal({ open: true, url: dep?.url, preview: isPreview })
+      if (IS_STORE_MOBILE) {
+        void openExternalUrl(browserInstallUrl(app.slug, target))
+        return
+      }
+      if (target === 'ios')
+        setIosModal({ open: true, url: dep?.url, preview: isPreview, branchLabel, siblings })
+      else setAndroidModal({ open: true, url: dep?.url, preview: isPreview, branchLabel, siblings })
       return
     }
     if (target === 'macos') {
-      if (IS_STORE_MOBILE) showToast('Download Mac builds on disposabl.dev')
+      if (IS_STORE_MOBILE) void openExternalUrl(browserInstallUrl(app.slug, 'macos'))
       else if (dep?.url) void openExternalUrl(dep.url)
       else showToast('macOS build is packaging')
     }
   }
 
   const handleCopyDevCommand = async (key: PlatformKey) => {
-    const map: Record<string, string> = {
-      mcp: `https://${app.slug}.disposabl.dev/mcp`,
-      api: `https://${app.slug}.disposabl.dev/api`,
-      cli: `npx disposabl-cli ${app.slug}`,
-      sdk: `bun add @disposabl/${app.slug}`,
-      'claude-plugin': `claude mcp add ${app.slug} https://${app.slug}.disposabl.dev/mcp`,
-      'codex-plugin': `codex mcp add ${app.slug} https://${app.slug}.disposabl.dev/mcp`,
-    }
-    await copyText(map[key] ?? `https://${app.slug}.disposabl.dev`)
+    await copyText(devSurfaceCommand(app.slug, key))
     hapticSelection()
     showToast('Copied', 'success')
   }
@@ -731,6 +728,21 @@ export function AppDetailView({
             app={app}
             downloadUrl={iosModal.url}
             previewMode={iosModal.preview}
+            onOpenNearby={
+              IS_MACOS
+                ? () =>
+                    setNearbyModal({
+                      open: true,
+                      branchLabel: iosModal.branchLabel,
+                      iosUrl: iosModal.url ?? iosDep?.url,
+                      androidUrl:
+                        iosModal.siblings?.find((d) => d.platform === 'android')?.url ??
+                        androidDep?.url,
+                      platform: 'ios',
+                    })
+                : undefined
+            }
+            onOpenPublish={(store) => setPublishModal({ open: true, store })}
           />
         </Suspense>
       ) : null}
@@ -742,6 +754,21 @@ export function AppDetailView({
             app={app}
             downloadUrl={androidModal.url}
             previewMode={androidModal.preview}
+            onOpenNearby={
+              IS_MACOS
+                ? () =>
+                    setNearbyModal({
+                      open: true,
+                      branchLabel: androidModal.branchLabel,
+                      iosUrl:
+                        androidModal.siblings?.find((d) => d.platform === 'ios')?.url ??
+                        iosDep?.url,
+                      androidUrl: androidModal.url ?? androidDep?.url,
+                      platform: 'android',
+                    })
+                : undefined
+            }
+            onOpenPublish={(store) => setPublishModal({ open: true, store })}
           />
         </Suspense>
       ) : null}

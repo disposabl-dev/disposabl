@@ -1,0 +1,8 @@
+html,
+body {
+  margin: 0;
+  padding: 0;
+  color-scheme: light dark;
+  background-color: light-dark(#f7f7f8, #000000);
+  color: light-dark(#111113, #f4f4f6);
+}

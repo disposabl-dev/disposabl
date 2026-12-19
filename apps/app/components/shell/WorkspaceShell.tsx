@@ -8,23 +8,35 @@ import {
   useCallback,
   useContext,
   useMemo,
+  useState,
   type ReactNode,
 } from 'react'
-import type { TabId } from '../../lib/types'
+import type { StoreKind } from '../../lib/publishingData'
+import type { AppItem, TabId } from '../../lib/types'
+import { readInitialRoute } from '../../lib/urlSync'
 import { useAppScheme } from '../../lib/useScheme'
+import { canUseLiveConvex } from '../../lib/workspaceData'
+import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
+import { NewAppSheet } from '../apps/NewAppSheet'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
 import { DuoRootProvider } from '../duo/DuoRootProvider'
 import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDuoLayout'
-import { GUIDE_STORIES } from '../guides/catalog'
 import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
-import { NewAppSheet } from '../apps/NewAppSheet'
+import { GUIDE_STORIES } from '../guides/catalog'
+import { LandingPage } from '../home/LandingPage'
 import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
 
 const LazyStoryPlayer = lazy(() =>
   import('../guides/StoryPlayer').then((m) => ({ default: m.StoryPlayer })),
+)
+const LazyNearbyInstallModal = lazy(() =>
+  import('../apps/NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
+)
+const LazyPublishModal = lazy(() =>
+  import('../apps/PublishModal').then((m) => ({ default: m.PublishModal })),
 )
 
 const DuoStateContext = createContext<DuoLayoutState | null>(null)
@@ -90,10 +102,31 @@ function SharedOverlays() {
     activeStoryId,
     newAppSheetOpen,
     plansModalOpen,
+    installSheet,
+    closeInstallSheet,
     previewSheetOpen,
     setPreviewSheetOpen,
     toast,
   } = useWorkspace()
+  const [nearbySheet, setNearbySheet] = useState<{
+    app: AppItem
+    platform: 'ios' | 'android'
+    branchLabel?: string
+    iosUrl?: string
+    androidUrl?: string
+  } | null>(null)
+  const [publishSheet, setPublishSheet] = useState<{ app: AppItem; store: StoreKind } | null>(null)
+
+  const handleOpenNearbyFromInstall = () => {
+    if (!installSheet) return
+    const { app, platform: plat, downloadUrl, branchLabel } = installSheet
+    const iosUrl =
+      plat === 'ios' ? downloadUrl : app.deployments.find((d) => d.platform === 'ios')?.url
+    const androidUrl =
+      plat === 'android' ? downloadUrl : app.deployments.find((d) => d.platform === 'android')?.url
+    setNearbySheet({ app, platform: plat, branchLabel, iosUrl, androidUrl })
+  }
+
   return (
     <>
       {activeStoryId ? (
@@ -103,6 +136,63 @@ function SharedOverlays() {
       ) : null}
       {newAppSheetOpen ? <NewAppSheet /> : null}
       {plansModalOpen ? <PlansModal /> : null}
+
+      {installSheet?.platform === 'ios' ? (
+        <IosInstallModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeInstallSheet()
+          }}
+          app={installSheet.app}
+          downloadUrl={installSheet.downloadUrl}
+          previewMode={installSheet.preview}
+          onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
+          onOpenPublish={(store) => setPublishSheet({ app: installSheet.app, store })}
+        />
+      ) : null}
+
+      {installSheet?.platform === 'android' ? (
+        <AndroidInstallModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeInstallSheet()
+          }}
+          app={installSheet.app}
+          downloadUrl={installSheet.downloadUrl}
+          previewMode={installSheet.preview}
+          onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
+          onOpenPublish={(store) => setPublishSheet({ app: installSheet.app, store })}
+        />
+      ) : null}
+
+      {platform === 'macos' && nearbySheet ? (
+        <Suspense fallback={null}>
+          <LazyNearbyInstallModal
+            open
+            onOpenChange={(open) => {
+              if (!open) setNearbySheet(null)
+            }}
+            app={nearbySheet.app}
+            branchLabel={nearbySheet.branchLabel}
+            iosUrl={nearbySheet.iosUrl}
+            androidUrl={nearbySheet.androidUrl}
+            initialPlatform={nearbySheet.platform}
+          />
+        </Suspense>
+      ) : null}
+
+      {publishSheet ? (
+        <Suspense fallback={null}>
+          <LazyPublishModal
+            open
+            onOpenChange={(open) => {
+              if (!open) setPublishSheet(null)
+            }}
+            app={publishSheet.app}
+            initialStore={publishSheet.store}
+          />
+        </Suspense>
+      ) : null}
 
       {previewSheetOpen ? (
         <Sheet.Root open onOpenChange={setPreviewSheetOpen} snapPoints={[0.92]}>
@@ -203,7 +293,27 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
 
 function DesktopSidebarBody() {
   const duo = useDuoState()
-  const { activeTab, selectedAppSlug, selectApp, apps, connections, watchedGuides } = useWorkspace()
+  const pathname = usePathname()
+  const router = useRouter()
+  const {
+    activeTab,
+    selectedAppSlug,
+    selectApp,
+    apps,
+    connections,
+    watchedGuides,
+    isAuthenticated,
+    launchPromptInChat,
+    setChatDraft,
+    onOpenLogin,
+  } = useWorkspace()
+  const [enteredStudio, setEnteredStudio] = useState(() => {
+    if (platform !== 'web') return true
+    const initial = readInitialRoute()
+    return Boolean(
+      initial.hasExplicitTab || initial.appSlug || initial.installTarget || pathname !== '/',
+    )
+  })
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
 
@@ -219,6 +329,33 @@ function DesktopSidebarBody() {
     () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
     [apps, selectedAppSlug],
   )
+
+  if (platform === 'web' && !isAuthenticated && !enteredStudio && pathname === '/') {
+    const canSignIn = canUseLiveConvex()
+    return (
+      <>
+        <LandingPage
+          canSignIn={canSignIn}
+          onOpenStudio={() => setEnteredStudio(true)}
+          onSignIn={() => {
+            if (onOpenLogin) onOpenLogin()
+            else router.push('/login')
+          }}
+          onSubmitPrompt={(prompt) => {
+            if (canSignIn) {
+              setChatDraft(prompt)
+              if (onOpenLogin) onOpenLogin()
+              else router.push('/login')
+            } else {
+              setEnteredStudio(true)
+              launchPromptInChat(prompt, { autoSend: true })
+            }
+          }}
+        />
+        <SharedOverlays />
+      </>
+    )
+  }
 
   const showDetailBack = !duo.isSplit && activeTab === 'apps' && Boolean(selectedApp)
   const topTitle = duo.isSplit

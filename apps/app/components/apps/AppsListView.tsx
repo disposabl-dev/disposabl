@@ -1,6 +1,7 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
 import type { ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
+import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import {
   formatRelativeTime,
   type DeploymentStatus,
@@ -8,7 +9,7 @@ import {
   type PlatformKey,
 } from '../../lib/types'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
-import { Glyph, PlatformIcon } from '../design/Icons'
+import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 
 const PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
@@ -176,6 +177,7 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
   compact?: boolean
   selectedSlug?: string | null
   onSelectApp?: (app: T) => void
+  onPlatformClick?: (app: T, platform: PlatformKey) => void
   onOpenUrl?: (url: string) => void
   onCreateApp?: () => void
   onBuildInChat?: () => void
@@ -194,6 +196,8 @@ export function AppsListView<T extends AppsListViewItem>({
   compact: compactProp,
   selectedSlug,
   onSelectApp,
+  onPlatformClick,
+  onOpenUrl,
   onCreateApp,
   onBuildInChat,
   onSelectionFeedback,
@@ -392,27 +396,44 @@ export function AppsListView<T extends AppsListViewItem>({
           {filteredApps.map((app) => {
             const issue = itemIssue(app.deployments)
             const selected = selectedSlug === app.slug
+            const rowPlatforms = orderedAppPlatforms(app.platforms, app.deployments)
+            const handlePlatPress = (plat: PlatformKey) => {
+              onSelectionFeedback?.()
+              if (onPlatformClick) {
+                onPlatformClick(app, plat)
+                return
+              }
+              const dep = app.deployments?.find((d) => d.platform === plat)
+              const url = dep?.url ?? (plat === 'web' ? app.url : undefined)
+              if (url && (onOpenUrl || mcp?.openLink)) {
+                ;(onOpenUrl ?? mcp!.openLink)(url)
+              } else {
+                handleSelectApp?.(app)
+              }
+            }
             return (
-              <button
+              <div
                 key={app._id}
-                type="button"
-                className="ds-btn ds-app-row"
-                aria-label={`Open ${app.name} details`}
-                onClick={() => {
-                  onSelectionFeedback?.()
-                  handleSelectApp?.(app)
-                }}
+                className="ds-app-row"
                 style={
                   selected
                     ? {
-                        padding: '11px 8px',
+                        padding: '10px 8px',
                         borderRadius: 10,
                         backgroundColor: 'var(--ds-selected)',
                       }
-                    : { padding: '11px 8px' }
+                    : { padding: '10px 8px' }
                 }
               >
-                <div className="ds-row" style={{ gap: 12, minWidth: 0 }}>
+                <button
+                  type="button"
+                  className="ds-btn ds-app-row-main"
+                  aria-label={`Open ${app.name} details`}
+                  onClick={() => {
+                    onSelectionFeedback?.()
+                    handleSelectApp?.(app)
+                  }}
+                >
                   {renderCover ? (
                     renderCover(app)
                   ) : (
@@ -420,6 +441,7 @@ export function AppsListView<T extends AppsListViewItem>({
                   )}
                   <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
                     <span
+                      className="ds-truncate"
                       style={{
                         fontSize: 14.5,
                         fontWeight: 640,
@@ -433,15 +455,50 @@ export function AppsListView<T extends AppsListViewItem>({
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>
                   </div>
-                </div>
-                <div className="ds-row" style={{ flexShrink: 0 }}>
-                  {issue === 'building' ? <DisposablInlineLoader /> : null}
-                  {issue === 'error' ? (
-                    <Glyph name="alert" size={14.5} color="var(--ds-error)" />
+                </button>
+
+                <div className="ds-app-row-trailing">
+                  <div
+                    role="group"
+                    aria-label={`${app.name} platforms`}
+                    className="ds-app-row-platforms"
+                  >
+                    {rowPlatforms.map((plat) => {
+                      const dep = app.deployments?.find((d) => d.platform === plat)
+                      const platLabel = PLATFORM_DISPLAY_NAMES[plat] ?? plat
+                      return (
+                        <button
+                          key={plat}
+                          type="button"
+                          className="ds-btn ds-app-plat-btn"
+                          aria-label={`Install or open ${app.name} on ${platLabel}`}
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            handlePlatPress(plat)
+                          }}
+                        >
+                          <PlatformStatusGlyph platform={plat} status={dep?.status} size={22} />
+                        </button>
+                      )
+                    })}
+                  </div>
+                  {issue === 'building' && rowPlatforms.length === 0 ? (
+                    <DisposablInlineLoader />
                   ) : null}
-                  <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
+                  <button
+                    type="button"
+                    className="ds-btn ds-ghost-icon"
+                    aria-label={`View ${app.name} releases`}
+                    onClick={() => {
+                      onSelectionFeedback?.()
+                      handleSelectApp?.(app)
+                    }}
+                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                  >
+                    <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
+                  </button>
                 </div>
-              </button>
+              </div>
             )
           })}
         </div>

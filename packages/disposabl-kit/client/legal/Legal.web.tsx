@@ -22,7 +22,25 @@ export function LegalAgreement() {
   )
 }
 
-function LegalPage({ title, children }: { title: string; children: ReactNode }) {
+function LegalPage({
+  title,
+  embedded = false,
+  children,
+}: {
+  title: string
+  embedded?: boolean
+  children: ReactNode
+}) {
+  if (embedded) {
+    return (
+      <div className="legal-page is-embedded">
+        <article>
+          <h1>{title}</h1>
+          {children}
+        </article>
+      </div>
+    )
+  }
   return (
     <main className="legal-page">
       <article>
@@ -41,9 +59,9 @@ function LegalPage({ title, children }: { title: string; children: ReactNode }) 
   )
 }
 
-export function PrivacyPolicy() {
+export function PrivacyPolicy({ embedded = false }: { embedded?: boolean } = {}) {
   return (
-    <LegalPage title="Privacy Policy">
+    <LegalPage title="Privacy Policy" embedded={embedded}>
       <p>
         This page explains how {project.name} handles information when you create an account, build
         apps with AI, subscribe to a plan, upload files, or connect external services.
@@ -84,9 +102,9 @@ export function PrivacyPolicy() {
   )
 }
 
-export function TermsOfUse() {
+export function TermsOfUse({ embedded = false }: { embedded?: boolean } = {}) {
   return (
-    <LegalPage title="Terms of Use">
+    <LegalPage title="Terms of Use" embedded={embedded}>
       <p>
         These terms apply when you use {project.name}. By using the service, you agree to these
         terms and our Privacy Policy.

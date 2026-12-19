@@ -1,11 +1,18 @@
 import type { TabId } from './types'
 
+export type InstallQueryTarget = 'ios' | 'android'
+
 export function isEmbeddedFrame(): boolean {
   return false
 }
 
-export function readInitialRoute(): { tab: TabId; appSlug: string | null } {
-  return { tab: 'chat', appSlug: null }
+export function readInitialRoute(): {
+  tab: TabId
+  hasExplicitTab: boolean
+  appSlug: string | null
+  installTarget: InstallQueryTarget | null
+} {
+  return { tab: 'chat', hasExplicitTab: false, appSlug: null, installTarget: null }
 }
 
 export function syncRouteUrl(_tab: TabId, _appSlug: string | null) {

@@ -408,9 +408,10 @@ body {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
   width: 100%;
-  min-height: 54px;
+  min-height: 56px;
   padding: 10px 8px;
   box-sizing: border-box;
   border-bottom: 1px solid var(--ds-border);
@@ -420,6 +421,74 @@ body {
 
 .ds-app-row:hover {
   background-color: var(--ds-hover);
+}
+
+.ds-app-row-main {
+  flex: 1 1 180px;
+  min-width: 0;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  text-align: left;
+  padding: 2px 0;
+}
+
+.ds-app-row-trailing {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex: 0 0 100%;
+  padding-left: 49px;
+  box-sizing: border-box;
+}
+
+@media (min-width: 640px) {
+  .ds-app-row {
+    flex-wrap: nowrap;
+  }
+  .ds-app-row-trailing {
+    flex: 0 1 auto;
+    justify-content: flex-end;
+    padding-left: 0;
+  }
+}
+
+.ds-app-row-platforms {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+@media (min-width: 640px) {
+  .ds-app-row-platforms {
+    justify-content: flex-end;
+  }
+}
+
+.ds-app-plat-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  min-height: 34px;
+  border-radius: 9px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-ink);
+  transition:
+    background-color 120ms ease,
+    border-color 120ms ease;
+}
+
+.ds-app-plat-btn:hover {
+  background-color: var(--ds-selected);
+  border-color: var(--ds-border-strong);
 }
 
 /* macOS & Web Collapsible Studio Rail + Flush Mobile Web Tab Bar */
@@ -1628,6 +1697,11 @@ body {
   background-color: var(--ds-emerald-soft);
   color: var(--ds-emerald);
 }
+.ds-modal-badge.is-muted {
+  background-color: var(--ds-surface);
+  color: var(--ds-ink-secondary);
+  border: 1px solid var(--ds-border);
+}
 .ds-modal-qr {
   display: inline-flex;
   align-items: center;
@@ -2017,8 +2091,8 @@ body {
   font-size: 12.5px;
 }
 .ds-filter-chip {
-  min-height: 30px;
-  padding: 0 10px;
+  min-height: 34px;
+  padding: 0 11px;
   border-radius: 999px;
   border: 1px solid var(--ds-border);
   background-color: var(--ds-surface);

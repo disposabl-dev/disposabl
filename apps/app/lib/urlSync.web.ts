@@ -1,4 +1,5 @@
 import type { TabId } from './types'
+import type { InstallQueryTarget } from './urlSync'
 
 const VALID_TABS = new Set<TabId>(['chat', 'apps', 'guides'])
 const DRAFT_KEY = 'disposabl.pending_prompt.v1'
@@ -12,16 +13,27 @@ export function isEmbeddedFrame(): boolean {
   }
 }
 
-export function readInitialRoute(): { tab: TabId; appSlug: string | null } {
-  if (typeof window === 'undefined') return { tab: 'chat', appSlug: null }
+export function readInitialRoute(): {
+  tab: TabId
+  hasExplicitTab: boolean
+  appSlug: string | null
+  installTarget: InstallQueryTarget | null
+} {
+  if (typeof window === 'undefined') {
+    return { tab: 'chat', hasExplicitTab: false, appSlug: null, installTarget: null }
+  }
   try {
     const params = new URLSearchParams(window.location.search)
     const rawTab = params.get('tab') as TabId | null
-    const tab = rawTab && VALID_TABS.has(rawTab) ? rawTab : 'chat'
+    const hasExplicitTab = Boolean(rawTab && VALID_TABS.has(rawTab))
+    const tab = hasExplicitTab ? (rawTab as TabId) : 'chat'
     const appSlug = params.get('app') || null
-    return { tab, appSlug }
+    const rawInstall = params.get('install')
+    const installTarget: InstallQueryTarget | null =
+      rawInstall === 'ios' || rawInstall === 'android' ? rawInstall : null
+    return { tab, hasExplicitTab, appSlug, installTarget }
   } catch {
-    return { tab: 'chat', appSlug: null }
+    return { tab: 'chat', hasExplicitTab: false, appSlug: null, installTarget: null }
   }
 }
 
@@ -30,6 +42,7 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null) {
   try {
     const url = new URL(window.location.href)
     if (url.pathname !== '/') return
+    url.searchParams.delete('install')
     if (tab === 'chat' && !appSlug) {
       url.searchParams.delete('tab')
       url.searchParams.delete('app')

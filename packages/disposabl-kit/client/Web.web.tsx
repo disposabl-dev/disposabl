@@ -1,3 +1,4 @@
+import './WebStatic.web.css'
 import { Head, MetaTheme, SchemeProvider, Slot } from 'one'
 import { type ComponentType, type ReactNode } from 'react'
 import { authenticationEnabled, project } from '../features'
@@ -30,7 +31,7 @@ export function WebLayout({ auth }: { auth: AuthApi }) {
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={SEO_TITLE} />
         <meta name="twitter:description" content={SEO_DESCRIPTION} />
-        <MetaTheme lightColor="#f7f5f0" darkColor="#000000" />
+        <MetaTheme lightColor="#f7f7f8" darkColor="#000000" />
       </head>
       <body>
         <SchemeProvider>

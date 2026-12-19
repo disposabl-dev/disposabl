@@ -2,6 +2,17 @@
 
 ## 2026-12-20
 
+### Landing page, clickable app platform icons, and simpler app distribution
+Platforms: Web, Mac, iOS, Android
+
+Getting started and sharing your apps is now clearer and faster across every screen.
+
+- New website landing page with an interactive prompt box, App Store, Google Play, and Mac download links, and one-click navigation straight into the Studio workspace.
+- Unified layout across the landing page, downloads, pricing, changelog, and legal pages, with a cleaner What’s new view and Developer platform filter toggle.
+- Every app row now shows clickable icons for all of its platforms so you can open or install builds directly from the list.
+- Clearer iOS and Android install dialogs on web, mobile web, and Mac show all distribution options side by side — TestFlight ($99/year, Recommended), Disposabl for Mac, AppDrop, Google Play ($25 one-time), and direct IPA or APK downloads with QR codes.
+- Native mobile apps open the full distribution sheet directly in your browser.
+
 ### Publish straight to the App Store and Google Play
 Platforms: iOS, Android, Mac, Web
 

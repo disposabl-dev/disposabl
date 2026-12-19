@@ -11,7 +11,8 @@ import { useAppScheme } from '../../lib/useScheme'
 export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boolean }) {
   const { value: scheme } = useAppScheme()
   const isDark = dark ?? scheme === 'dark'
-  const ink = isDark ? '#FFFFFF' : '#111113'
+  const ink =
+    platform === 'web' && dark === undefined ? 'currentColor' : isDark ? '#FFFFFF' : '#111113'
 
   return (
     <svg
