@@ -2,6 +2,15 @@
 
 ## 2026-12-20
 
+### Annotate live previews and switch themes or screen sizes
+Platforms: Web, Mac
+
+Point directly at anything in your live app preview to guide design improvements faster.
+
+- Turn on Annotate in the preview toolbar to click an element or circle a region, add a quick note, and send it straight into chat.
+- Switch between Light, Dark, and System appearance right in the preview bar to inspect both modes side by side.
+- Cycle between Desktop, Phone, and Tablet preview widths with a single click.
+
 ### Landing page, clickable app platform icons, and simpler app distribution
 Platforms: Web, Mac, iOS, Android
 

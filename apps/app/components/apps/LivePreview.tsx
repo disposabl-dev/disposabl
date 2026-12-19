@@ -1,6 +1,7 @@
 import type { AppItem } from '../../lib/types'
 import { DisposablLoader } from '../design/Brand'
 import { DemoAppCanvas } from './DemoAppCanvas'
+import type { PreviewAppearance, PreviewViewportPreset } from './previewAnnotation'
 
 export function LivePreview({
   app,
@@ -13,6 +14,12 @@ export function LivePreview({
   url?: string
   building?: boolean
   mobileFrame?: boolean
+  viewportPreset?: PreviewViewportPreset
+  appearance?: PreviewAppearance
+  annotateMode?: boolean
+  onSendAnnotation?: (prompt: string) => void
+  onDraftAnnotation?: (prompt: string) => void
+  onExitAnnotate?: () => void
   canvasMode?: boolean
   chatActive?: boolean
   reloadKey?: number

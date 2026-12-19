@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
+import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -15,7 +16,16 @@ export function WorkspaceRightPanel({
   onClose?: () => void
   compact?: boolean
 }) {
-  const { apps, activeApp, selectApp, isDemo, chatActive, startNewApp } = useWorkspace()
+  const {
+    apps,
+    activeApp,
+    selectApp,
+    isDemo,
+    chatActive,
+    startNewApp,
+    launchPromptInChat,
+    showToast,
+  } = useWorkspace()
   const insets =
     typeof useSafeAreaInsets === 'function'
       ? useSafeAreaInsets()
@@ -24,7 +34,9 @@ export function WorkspaceRightPanel({
   const isDuoNative = platform === 'ios' && insets.right >= 12
   const trailingInset = isDuoNative ? Math.max(66, insets.right + 52) : Math.max(12, insets.right)
 
-  const [mobileFrame, setMobileFrame] = useState(false)
+  const [viewportPreset, setViewportPreset] = useState<PreviewViewportPreset>('desktop')
+  const [appearance, setAppearance] = useState<PreviewAppearance>('system')
+  const [annotateMode, setAnnotateMode] = useState(false)
   const [canvasMode, setCanvasMode] = useState(false)
   const [reloadKey, setReloadKey] = useState(0)
   const [selectedPreview, setSelectedPreview] = useState<{
@@ -34,12 +46,25 @@ export function WorkspaceRightPanel({
 
   useEffect(() => {
     setSelectedPreview(null)
+    setAnnotateMode(false)
   }, [activeApp?.slug])
 
   // Automatically return to Web preview when the sandbox stops running.
   useEffect(() => {
     if (!chatActive && canvasMode) setCanvasMode(false)
   }, [chatActive, canvasMode])
+
+  const cycleViewportPreset = () => {
+    hapticSelection()
+    setViewportPreset((cur) =>
+      cur === 'desktop' ? 'mobile' : cur === 'mobile' ? 'tablet' : 'desktop',
+    )
+  }
+
+  const cycleAppearance = () => {
+    hapticSelection()
+    setAppearance((cur) => (cur === 'system' ? 'dark' : cur === 'dark' ? 'light' : 'system'))
+  }
 
   if (!activeApp) {
     return (
@@ -259,29 +284,82 @@ export function WorkspaceRightPanel({
             </div>
           ) : null}
 
-          {/* Responsive Web Width Toggle (Desktop / Mobile Web) */}
+          {/* Interactive Design Annotate / Element Picker (Web & macOS) */}
           {isDesktopWeb && !canvasMode ? (
             <button
               type="button"
               className="ds-btn ds-ghost-icon"
               aria-label={
-                mobileFrame ? 'Switch to full width web preview' : 'Switch to 390px web preview'
+                annotateMode ? 'Exit design annotation mode' : 'Annotate preview for agent'
               }
+              aria-pressed={annotateMode}
               onClick={() => {
                 hapticSelection()
-                setMobileFrame((v) => !v)
+                setAnnotateMode((v) => !v)
               }}
               style={{
                 width: 28,
                 height: 28,
                 minWidth: 28,
                 minHeight: 28,
-                ...(mobileFrame
+                ...(annotateMode
+                  ? { backgroundColor: 'var(--ds-coral-soft)', color: 'var(--ds-coral)' }
+                  : null),
+              }}
+            >
+              <Glyph name="crosshair" size={14} />
+            </button>
+          ) : null}
+
+          {/* Appearance Override Toggle (System -> Dark -> Light) */}
+          {isDesktopWeb && !canvasMode ? (
+            <button
+              type="button"
+              className="ds-btn ds-ghost-icon"
+              aria-label={`Preview theme: ${appearance} (click to switch)`}
+              aria-pressed={appearance !== 'system'}
+              onClick={cycleAppearance}
+              style={{
+                width: 28,
+                height: 28,
+                minWidth: 28,
+                minHeight: 28,
+                ...(appearance !== 'system'
                   ? { backgroundColor: 'var(--ds-selected)', color: 'var(--ds-ink)' }
                   : null),
               }}
             >
-              <Glyph name={mobileFrame ? 'laptop' : 'phone'} size={14} />
+              <Glyph name={appearance === 'light' ? 'sun' : 'moon'} size={13.5} />
+            </button>
+          ) : null}
+
+          {/* Responsive Web Viewport Preset Toggle (Desktop -> Mobile 390px -> Tablet 768px) */}
+          {isDesktopWeb && !canvasMode ? (
+            <button
+              type="button"
+              className="ds-btn ds-ghost-icon"
+              aria-label={`Preview viewport: ${viewportPreset} (click to cycle)`}
+              onClick={cycleViewportPreset}
+              style={{
+                width: 28,
+                height: 28,
+                minWidth: 28,
+                minHeight: 28,
+                ...(viewportPreset !== 'desktop'
+                  ? { backgroundColor: 'var(--ds-selected)', color: 'var(--ds-ink)' }
+                  : null),
+              }}
+            >
+              <Glyph
+                name={
+                  viewportPreset === 'mobile'
+                    ? 'phone'
+                    : viewportPreset === 'tablet'
+                      ? 'tablet'
+                      : 'laptop'
+                }
+                size={14}
+              />
             </button>
           ) : null}
 
@@ -336,7 +414,18 @@ export function WorkspaceRightPanel({
           app={activeApp}
           url={stageUrl}
           building={webDep?.status === 'building' || webDep?.status === 'pending'}
-          mobileFrame={mobileFrame}
+          viewportPreset={viewportPreset}
+          appearance={appearance}
+          annotateMode={annotateMode}
+          onSendAnnotation={(prompt) => {
+            launchPromptInChat(prompt, { autoSend: true })
+            showToast('Sent design annotation to Chat', 'success')
+          }}
+          onDraftAnnotation={(prompt) => {
+            launchPromptInChat(prompt, { autoSend: false })
+            showToast('Added annotation to Chat draft', 'neutral')
+          }}
+          onExitAnnotate={() => setAnnotateMode(false)}
           canvasMode={canvasMode}
           chatActive={chatActive}
           reloadKey={reloadKey}

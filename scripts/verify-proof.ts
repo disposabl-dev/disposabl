@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 /**
- * Generate a Before / After Verification Proof (with inline PR video) for any Disposabl app or PR.
- * Usage: bun scripts/verify-proof.ts [--base <ref>] [--slots <list>|--all] [--no-peach] [--no-verify]
- *   [--no-video] [--video <path>] [--routes <list>] [--viewport mobile|desktop|WxH]
+ * Generate a Before / After Verification Proof (with inline PR video) or fast Agent Design Hill-Climb Contact Sheet.
+ * Usage: bun scripts/verify-proof.ts [--sheet] [--base <ref>] [--slots <list>|--all] [--no-peach] [--no-verify]
+ *   [--no-video] [--no-trim] [--video <path>] [--routes <list>] [--viewport mobile|tablet|desktop|WxH]
+ *   [--viewports mobile,desktop] [--themes dark,light] [--steps <file.json|json>] [--max-seconds <n>]
  *   [--preview-url <url>] [--pr <number>] [--summary <text>] [--out <dir>] [--attach-preview <appId:slug>] [--post-pr]
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -13,17 +14,71 @@ const MARKER = '<!-- disposabl-verify-proof -->'
 const PEACH_URL = 'http://127.0.0.1:7670'
 const DEFAULT_SLOTS = 'ios-17-pro,and-pixel-10,ios-duo-book'
 const MAX_GITHUB_VIDEO_BYTES = 9.5 * 1024 * 1024
+const ACTIVITY_SCORE = 0.0003
+const LEAD_SECONDS = 0.35
+const HOLD_SECONDS = 0.45
 const H264_ARGS = ['-c:v', 'libx264', '-preset', 'fast', '-crf', '23', '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-movflags', '+faststart', '-an']
+
+export interface DesignIssue {
+  severity: 'P0' | 'P1'
+  kind: 'horizontal-overflow' | 'clipped-text' | 'small-touch-target' | 'broken-image' | 'blank-screen' | 'console-error'
+  tile: string
+  route: string
+  viewport: string
+  theme: 'dark' | 'light'
+  selector?: string
+  detail: string
+}
+
+export interface TileAudit {
+  tile: string
+  route: string
+  viewport: string
+  theme: 'dark' | 'light'
+  file: string
+  horizontalOverflowPx: number
+  clippedCount: number
+  smallTouchCount: number
+  brokenImages: number
+  blankScreen: boolean
+  consoleErrors: string[]
+  issues: DesignIssue[]
+}
+
+export interface DesignAuditSummary {
+  score: number
+  pass: boolean
+  tilesAudited: number
+  p0Count: number
+  p1Count: number
+  horizontalOverflows: number
+  clippedTextCount: number
+  smallTouchTargets: number
+  brokenImages: number
+  blankScreens: number
+  consoleErrors: number
+  issues: DesignIssue[]
+}
+
+export type ScriptStep =
+  | { action: 'goto'; url: string }
+  | { action: 'click'; selector?: string; text?: string; x?: number; y?: number }
+  | { action: 'type'; selector?: string; text: string; clear?: boolean }
+  | { action: 'scroll'; y?: number }
+  | { action: 'theme'; value: 'dark' | 'light' }
+  | { action: 'wait'; ms?: number }
+  | { action: 'snap'; label?: string }
 
 interface CheckMetrics {
   checkErrors: number; verifyPassed: number; verifyFailed: number; overflows: number
   slowFramePct: number | null; consoleErrors: number | null
   propertyTestsPassed: number | null; propertyTestsFailed: number | null
+  designScore: number | null; designIssues: number | null
 }
 interface ProofImage { file: string; device: string; label: string; stage: 'before' | 'after'; url?: string; storageId?: string }
-interface ProofVideo { file: string; label: string; bytes: number; durationSec: number | null; url?: string; gifUrl?: string; storageId?: string }
-interface StageResult { ref: string; commitSha: string; checks: CheckMetrics; images: ProofImage[]; videoFile: string | null }
-interface ViewportConfig { label: string; width: number; height: number; scale: number; mobile: boolean }
+interface ProofVideo { file: string; label: string; bytes: number; durationSec: number | null; trimmed?: boolean; posterFile?: string | null; videoSheetFile?: string | null; url?: string; gifUrl?: string; storageId?: string }
+interface StageResult { ref: string; commitSha: string; checks: CheckMetrics; images: ProofImage[]; videoFile: string | null; designAudit: DesignAuditSummary | null }
+export interface ViewportConfig { label: string; width: number; height: number; scale: number; mobile: boolean }
 
 const getFlag = (argv: string[], name: string) => { const i = argv.indexOf(name); return i >= 0 && argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[i + 1] : undefined }
 const runCmd = (cmd: string[], cwd: string, timeoutMs = 180_000) => {
@@ -47,14 +102,93 @@ function parseJsonSafe(raw: string): Record<string, unknown> | null {
     return null
   }
 }
-function parseViewport(raw?: string): ViewportConfig {
+
+export function parseViewport(raw?: string): ViewportConfig {
   if (raw === 'desktop') return { label: 'desktop', width: 1280, height: 800, scale: 1, mobile: false }
+  if (raw === 'tablet') return { label: 'tablet', width: 768, height: 1024, scale: 2, mobile: true }
   const m = raw?.match(/^(\d{3,4})x(\d{3,4})$/i)
   if (m) {
-    const width = Math.max(320, Math.min(1920, +m[1])), height = Math.max(480, Math.min(1200, +m[2])), mobile = width <= 600
+    const width = Math.max(320, Math.min(1920, +m[1])), height = Math.max(480, Math.min(1400, +m[2])), mobile = width <= 600
     return { label: `${width}x${height}`, width, height, scale: mobile ? 2 : 1, mobile }
   }
   return { label: 'mobile', width: 390, height: 844, scale: 2, mobile: true }
+}
+
+export function parseStepsInput(raw: string | undefined, cwd: string): ScriptStep[] | null {
+  if (!raw?.trim()) return null
+  const trimmed = raw.trim()
+  let text = trimmed
+  if (!trimmed.startsWith('[')) {
+    const filePath = resolve(cwd, trimmed)
+    if (!existsSync(filePath)) return null
+    text = readFileSync(filePath, 'utf8')
+  }
+  try {
+    const parsed = JSON.parse(text) as unknown
+    if (!Array.isArray(parsed)) return null
+    return parsed.filter((s): s is ScriptStep => Boolean(s && typeof s === 'object' && typeof (s as { action?: unknown }).action === 'string'))
+  } catch { return null }
+}
+
+/** Parse per-frame `[seconds, score]` pairs from ffmpeg `select='gte(scene,0)',metadata=print` output. */
+export function parseSceneScores(log: string): Array<readonly [number, number]> {
+  const scores: Array<readonly [number, number]> = []
+  let seconds = 0
+  for (const line of log.split('\n')) {
+    const time = /pts_time:([\d.]+)/.exec(line)
+    if (time) seconds = Number(time[1])
+    const score = /lavfi\.scene_score=([\d.]+)/.exec(line)
+    if (score) scores.push([seconds, Number(score[1])])
+  }
+  return scores
+}
+
+/** Keep visible motion + cursor lead + brief hold after each change; cut long static dead air. */
+export function keptDeadAirSegments(
+  scores: ReadonlyArray<readonly [number, number]>,
+  opts: { threshold?: number; leadSec?: number; holdSec?: number } = {},
+): Array<readonly [number, number]> {
+  const threshold = opts.threshold ?? ACTIVITY_SCORE
+  const leadSec = opts.leadSec ?? LEAD_SECONDS
+  const holdSec = opts.holdSec ?? HOLD_SECONDS
+  const kept: Array<[number, number]> = []
+  for (const [seconds, score] of scores) {
+    if (score < threshold) continue
+    const start = Math.max(0, Number((seconds - leadSec).toFixed(3)))
+    const end = Number((seconds + holdSec).toFixed(3))
+    const last = kept.at(-1)
+    if (last && start <= last[1] + 0.08) last[1] = Math.max(last[1], end)
+    else kept.push([start, end])
+  }
+  return kept
+}
+
+export function summarizeDesignAudit(tiles: TileAudit[]): DesignAuditSummary {
+  const issues = tiles.flatMap((t) => t.issues)
+  const p0Count = issues.filter((i) => i.severity === 'P0').length
+  const p1Count = issues.filter((i) => i.severity === 'P1').length
+  const horizontalOverflows = tiles.filter((t) => t.horizontalOverflowPx > 2).length
+  const clippedTextCount = tiles.reduce((s, t) => s + t.clippedCount, 0)
+  const smallTouchTargets = tiles.reduce((s, t) => s + t.smallTouchCount, 0)
+  const brokenImages = tiles.reduce((s, t) => s + t.brokenImages, 0)
+  const blankScreens = tiles.filter((t) => t.blankScreen).length
+  const consoleErrors = tiles.reduce((s, t) => s + t.consoleErrors.length, 0)
+  const penalty = p0Count * 22 + p1Count * 6
+  const score = Math.max(0, Math.min(100, 100 - penalty))
+  return {
+    score,
+    pass: p0Count === 0,
+    tilesAudited: tiles.length,
+    p0Count,
+    p1Count,
+    horizontalOverflows,
+    clippedTextCount,
+    smallTouchTargets,
+    brokenImages,
+    blankScreens,
+    consoleErrors,
+    issues: issues.slice(0, 60),
+  }
 }
 
 function countDiagnostics(json: Record<string, unknown> | null, ok: boolean, out: string): number {
@@ -114,16 +248,60 @@ function probeVideoDuration(videoPath: string, cwd: string): number | null {
   return r.ok && Number.isFinite(n) && n > 0 ? Number(n.toFixed(1)) : null
 }
 
-function normalizeForGitHub(inputPath: string, outputPath: string, cwd: string): boolean {
+function normalizeForGitHub(inputPath: string, outputPath: string, cwd: string, maxBytes = MAX_GITHUB_VIDEO_BYTES): boolean {
   const ffmpeg = Bun.which('ffmpeg')
   if (!ffmpeg || !existsSync(inputPath)) return false
   for (const { crf, maxH } of [{ crf: 23, maxH: 1080 }, { crf: 28, maxH: 840 }, { crf: 32, maxH: 680 }]) {
     const r = runCmd([ffmpeg, '-y', '-i', inputPath, '-vf', `scale=-2:'min(${maxH},ih)',scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p`, '-r', '30', '-c:v', 'libx264', '-preset', 'fast', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-color_range', 'tv', '-movflags', '+faststart', '-an', outputPath], cwd, 120_000)
     if (!r.ok || !existsSync(outputPath)) return false
     const sz = statSync(outputPath).size
-    if (sz > 0 && sz <= MAX_GITHUB_VIDEO_BYTES) return true
+    if (sz > 0 && sz <= maxBytes) return true
   }
   return existsSync(outputPath) && statSync(outputPath).size > 0
+}
+
+/** Trim static dead air from a UI recording using per-frame ffmpeg scene scores (T3 Code whats-new-clip pattern). */
+function trimDeadAir(inputPath: string, outputPath: string, cwd: string, maxSeconds?: number): boolean {
+  const ffmpeg = Bun.which('ffmpeg')
+  if (!ffmpeg || !existsSync(inputPath)) return false
+  const totalDur = probeVideoDuration(inputPath, cwd)
+  if (!totalDur || totalDur < 2.2) return false
+  const probe = runCmd([ffmpeg, '-hide_banner', '-i', inputPath, '-vf', `scale=640:-2,select='gte(scene,0)',metadata=print:file=-`, '-f', 'null', '-'], cwd, 60_000)
+  if (!probe.ok) return false
+  const segments = keptDeadAirSegments(parseSceneScores(`${probe.stdout}\n${probe.stderr}`))
+  if (!segments.length) return false
+  const clamped = segments
+    .map(([s, e]) => [Math.max(0, s), Math.min(totalDur, e)] as const)
+    .filter(([s, e]) => e - s >= 0.12)
+  if (!clamped.length) return false
+  const keptDur = clamped.reduce((acc, [s, e]) => acc + (e - s), 0)
+  if (keptDur >= totalDur - 0.35 && (!maxSeconds || totalDur <= maxSeconds)) return false
+  const parts = clamped.map(([s, e], i) => `[0:v]trim=start=${s.toFixed(3)}:end=${e.toFixed(3)},setpts=PTS-STARTPTS[v${i}]`)
+  const concat = `${clamped.map((_, i) => `[v${i}]`).join('')}concat=n=${clamped.length}:v=1:a=0,format=yuv420p[v]`
+  const args = [ffmpeg, '-y', '-i', inputPath, '-filter_complex', `${parts.join(';')};${concat}`, '-map', '[v]', ...(maxSeconds ? ['-t', String(maxSeconds)] : []), ...H264_ARGS, outputPath]
+  const res = runCmd(args, cwd, 120_000)
+  return res.ok && existsSync(outputPath) && statSync(outputPath).size > 0
+}
+
+/** Extract a sharp mid-clip poster + a 6-frame contact sheet from the proof video so agents inspect the full motion arc in one read. */
+function extractVideoArtifacts(videoPath: string, outDir: string, cwd: string): { posterFile: string | null; videoSheetFile: string | null } {
+  const ffmpeg = Bun.which('ffmpeg')
+  if (!ffmpeg || !existsSync(videoPath)) return { posterFile: null, videoSheetFile: null }
+  const dur = probeVideoDuration(videoPath, cwd) ?? 4
+  const posterPath = join(outDir, 'poster.png')
+  const sheetPath = join(outDir, 'video-sheet.png')
+  const mid = Math.max(0.2, Math.min(dur - 0.2, dur * 0.45))
+  const pRes = runCmd([ffmpeg, '-y', '-ss', mid.toFixed(2), '-i', videoPath, '-frames:v', '1', '-update', '1', posterPath], cwd, 30_000)
+  const fpsVal = Math.max(0.2, 6 / Math.max(1, dur))
+  const sRes = runCmd([
+    ffmpeg, '-y', '-i', videoPath,
+    '-vf', `fps=${fpsVal.toFixed(3)},scale=480:-2,tile=3x2:padding=8:color=0x161b22`,
+    '-frames:v', '1', '-update', '1', sheetPath,
+  ], cwd, 45_000)
+  return {
+    posterFile: pRes.ok && existsSync(posterPath) && statSync(posterPath).size > 0 ? posterPath : null,
+    videoSheetFile: sRes.ok && existsSync(sheetPath) && statSync(sheetPath).size > 0 ? sheetPath : null,
+  }
 }
 
 class CdpSession {
@@ -218,8 +396,136 @@ async function waitForAppReady(cdp: CdpSession, maxMs = 10_000) {
   }
 }
 
-async function smoothScrollStep(cdp: CdpSession) {
-  await cdp.eval(`(async()=>{const all=[document.scrollingElement,...document.querySelectorAll('*')].filter(Boolean);let el=null,best=0;for(const e of all){const d=e.scrollHeight-e.clientHeight;if(d>120&&d>best&&(e===document.scrollingElement||/(auto|scroll)/.test(getComputedStyle(e).overflowY))){el=e;best=d}}if(!el)return;const max=Math.min(best,640),steps=18;const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;for(let i=1;i<=steps;i++){el.scrollTop=Math.round(max*ease(i/steps));await new Promise(r=>setTimeout(r,32))}await new Promise(r=>setTimeout(r,280));for(let i=steps-1;i>=0;i--){el.scrollTop=Math.round(max*ease(i/steps));await new Promise(r=>setTimeout(r,26))}})()`).catch(() => null)
+/** Inject a lightweight gliding agent cursor + expanding click ring so proof videos show exact interactions. */
+async function ensureRecordingCursor(cdp: CdpSession) {
+  await cdp.eval(`(() => {
+    if (window.__dsCursor) return true;
+    const style = document.createElement('style');
+    style.id = '__ds-cursor-style';
+    style.textContent = \`
+      #__ds-cursor { position:fixed; left:0; top:0; width:22px; height:22px; pointer-events:none; z-index:2147483647;
+        transform:translate(-40px,-40px); transition:transform 260ms cubic-bezier(.22,1,.36,1), opacity 220ms ease; opacity:0; }
+      #__ds-cursor::before { content:''; position:absolute; inset:0; border-radius:999px;
+        background:rgba(255,107,87,0.92); border:2px solid #ffffff; box-shadow:0 3px 10px rgba(0,0,0,0.35); }
+      .__ds-ring { position:fixed; width:28px; height:28px; margin:-14px 0 0 -14px; border-radius:999px;
+        border:2.5px solid #ff6b57; pointer-events:none; z-index:2147483646;
+        animation:__ds-ring 420ms ease-out forwards; }
+      @keyframes __ds-ring { from { transform:scale(0.6); opacity:0.95; } to { transform:scale(2.1); opacity:0; } }
+    \`;
+    document.head?.appendChild(style);
+    const dot = document.createElement('div');
+    dot.id = '__ds-cursor';
+    document.body?.appendChild(dot);
+    window.__dsCursor = {
+      move(x, y) { dot.style.opacity = '1'; dot.style.transform = \`translate(\${Math.round(x - 11)}px,\${Math.round(y - 11)}px)\`; },
+      click(x, y) {
+        this.move(x, y);
+        const r = document.createElement('div'); r.className = '__ds-ring';
+        r.style.left = Math.round(x) + 'px'; r.style.top = Math.round(y) + 'px';
+        document.body?.appendChild(r); setTimeout(() => r.remove(), 450);
+      },
+      hide() { dot.style.opacity = '0'; }
+    };
+    return true;
+  })()`).catch(() => null)
+}
+
+async function glideAndClick(cdp: CdpSession, x: number, y: number) {
+  await ensureRecordingCursor(cdp)
+  await cdp.eval(`window.__dsCursor?.move(${Math.round(x)}, ${Math.round(y)})`).catch(() => null)
+  await Bun.sleep(280)
+  await cdp.eval(`window.__dsCursor?.click(${Math.round(x)}, ${Math.round(y)})`).catch(() => null)
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 })
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(x), y: Math.round(y), button: 'left', clickCount: 1 })
+  await Bun.sleep(220)
+}
+
+/** Run live DOM design & layout audit inside the browser page for agent hill-climbing. */
+async function runDomDesignAudit(
+  cdp: CdpSession,
+  meta: { tile: string; route: string; viewport: ViewportConfig; theme: 'dark' | 'light'; file: string; consoleErrors: string[] },
+): Promise<TileAudit> {
+  const raw = await cdp.eval<{
+    horizontalOverflowPx: number
+    clipped: Array<{ selector: string; text: string; dx: number; dy: number }>
+    smallTargets: Array<{ selector: string; text: string; w: number; h: number }>
+    brokenImages: Array<{ selector: string; src: string }>
+    blankScreen: boolean
+  }>(`(() => {
+    const sel = (el) => {
+      if (!el) return '';
+      if (el.id) return '#' + el.id;
+      const aria = el.getAttribute?.('aria-label');
+      if (aria) return el.tagName.toLowerCase() + '[aria-label="' + aria.slice(0, 32).replace(/"/g, '') + '"]';
+      const cls = typeof el.className === 'string' ? el.className.trim().split(/\\s+/).slice(0, 2).join('.') : '';
+      return el.tagName.toLowerCase() + (cls ? '.' + cls : '');
+    };
+    const doc = document.documentElement;
+    const horizontalOverflowPx = Math.max(0, Math.round((doc?.scrollWidth || 0) - window.innerWidth));
+    const clipped = [];
+    const smallTargets = [];
+    const brokenImages = [];
+    const isMobile = window.innerWidth <= 600;
+    for (const el of document.querySelectorAll('h1,h2,h3,h4,p,span,button,a,label,[role="tab"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      const cs = getComputedStyle(el);
+      if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+      const txt = (el.textContent || '').trim().replace(/\\s+/g, ' ');
+      if (txt.length >= 2 && (cs.overflowX === 'hidden' || cs.overflowY === 'hidden' || cs.textOverflow === 'ellipsis')) {
+        const dx = Math.round(el.scrollWidth - el.clientWidth);
+        const dy = Math.round(el.scrollHeight - el.clientHeight);
+        if ((dx > 6 && cs.textOverflow !== 'ellipsis') || dy > 6) {
+          if (clipped.length < 8) clipped.push({ selector: sel(el), text: txt.slice(0, 40), dx, dy });
+        }
+      }
+    }
+    if (isMobile) {
+      for (const el of document.querySelectorAll('button,a,[role="button"],[role="tab"],input,select')) {
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0 || r.bottom < 0 || r.top > window.innerHeight) continue;
+        const cs = getComputedStyle(el);
+        if (cs.visibility === 'hidden' || cs.display === 'none' || Number(cs.opacity) === 0) continue;
+        if (r.width < 32 || r.height < 32) {
+          if (smallTargets.length < 6) smallTargets.push({ selector: sel(el), text: (el.getAttribute('aria-label') || el.textContent || '').trim().slice(0, 32), w: Math.round(r.width), h: Math.round(r.height) });
+        }
+      }
+    }
+    for (const img of document.querySelectorAll('img')) {
+      const r = img.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      if (img.complete && img.naturalWidth === 0) {
+        if (brokenImages.length < 6) brokenImages.push({ selector: sel(img), src: (img.getAttribute('src') || '').slice(0, 60) });
+      }
+    }
+    const textLen = (document.body?.innerText || '').trim().length;
+    const hasVisual = !!document.querySelector('canvas,svg,img,video');
+    return { horizontalOverflowPx, clipped, smallTargets, brokenImages, blankScreen: textLen === 0 && !hasVisual };
+  })()`).catch(() => null)
+
+  const issues: DesignIssue[] = []
+  const base = { tile: meta.tile, route: meta.route, viewport: meta.viewport.label, theme: meta.theme }
+  if (raw?.blankScreen) issues.push({ ...base, severity: 'P0', kind: 'blank-screen', detail: 'Rendered viewport appears blank (no text or visual media).' })
+  if ((raw?.horizontalOverflowPx ?? 0) > 2) issues.push({ ...base, severity: 'P0', kind: 'horizontal-overflow', detail: `Page overflows horizontally by ${raw!.horizontalOverflowPx}px at ${meta.viewport.width}px viewport.` })
+  for (const img of raw?.brokenImages ?? []) issues.push({ ...base, severity: 'P0', kind: 'broken-image', selector: img.selector, detail: `Broken image (${img.src || 'empty src'}).` })
+  for (const err of meta.consoleErrors) issues.push({ ...base, severity: 'P0', kind: 'console-error', detail: err.slice(0, 180) })
+  for (const c of raw?.clipped ?? []) issues.push({ ...base, severity: 'P1', kind: 'clipped-text', selector: c.selector, detail: `Clipped text "${c.text}" (dx=${c.dx}px, dy=${c.dy}px).` })
+  for (const s of raw?.smallTargets ?? []) issues.push({ ...base, severity: 'P1', kind: 'small-touch-target', selector: s.selector, detail: `Touch target "${s.text || s.selector}" is ${s.w}x${s.h}px (<32px on mobile).` })
+
+  return {
+    tile: meta.tile, route: meta.route, viewport: meta.viewport.label, theme: meta.theme, file: meta.file,
+    horizontalOverflowPx: raw?.horizontalOverflowPx ?? 0,
+    clippedCount: raw?.clipped.length ?? 0,
+    smallTouchCount: raw?.smallTargets.length ?? 0,
+    brokenImages: raw?.brokenImages.length ?? 0,
+    blankScreen: raw?.blankScreen ?? false,
+    consoleErrors: [...meta.consoleErrors],
+    issues,
+  }
+}
+
+async function smoothScrollStep(cdp: CdpSession, targetY?: number) {
+  await cdp.eval(`(async()=>{const all=[document.scrollingElement,...document.querySelectorAll('*')].filter(Boolean);let el=null,best=0;for(const e of all){const d=e.scrollHeight-e.clientHeight;if(d>120&&d>best&&(e===document.scrollingElement||/(auto|scroll)/.test(getComputedStyle(e).overflowY))){el=e;best=d}}if(!el)return;const max=${typeof targetY === 'number' ? `Math.min(best,${Math.max(0, Math.round(targetY))})` : 'Math.min(best,640)'},steps=18;const ease=t=>t<.5?2*t*t:1-Math.pow(-2*t+2,2)/2;for(let i=1;i<=steps;i++){el.scrollTop=Math.round(max*ease(i/steps));await new Promise(r=>setTimeout(r,30))}await new Promise(r=>setTimeout(r,260));${typeof targetY === 'number' ? '' : 'for(let i=steps-1;i>=0;i--){el.scrollTop=Math.round(max*ease(i/steps));await new Promise(r=>setTimeout(r,24))}'}})()`).catch(() => null)
 }
 
 async function discoverSafeNavClicks(cdp: CdpSession): Promise<Array<{ label: string; x: number; y: number }>> {
@@ -227,31 +533,49 @@ async function discoverSafeNavClicks(cdp: CdpSession): Promise<Array<{ label: st
   return Array.isArray(items) ? items : []
 }
 
+async function resolveClickTarget(cdp: CdpSession, step: Extract<ScriptStep, { action: 'click' }>): Promise<{ x: number; y: number } | null> {
+  if (typeof step.x === 'number' && typeof step.y === 'number') return { x: step.x, y: step.y }
+  if (step.selector) {
+    return cdp.eval<{ x: number; y: number } | null>(`(() => { const el = document.querySelector(${JSON.stringify(step.selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`)
+  }
+  if (step.text) {
+    return cdp.eval<{ x: number; y: number } | null>(`(() => { const needle = ${JSON.stringify(step.text.toLowerCase())}; for (const el of document.querySelectorAll('button,a,[role="button"],[role="tab"],label')) { const t = (el.getAttribute('aria-label') || el.textContent || '').trim().toLowerCase(); if (!t.includes(needle)) continue; const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; } return null; })()`)
+  }
+  return null
+}
+
 async function recordWebWalkthrough(opts: {
   repoRoot: string; outDir: string; stage: 'before' | 'after'; viewport: ViewportConfig
-  routes: string[] | null; baseUrl: string; captureScreenshots: boolean
-}): Promise<{ videoFile: string | null; images: ProofImage[]; consoleErrors: number | null }> {
-  const { repoRoot, outDir, stage, viewport, routes, captureScreenshots } = opts
+  routes: string[] | null; steps: ScriptStep[] | null; baseUrl: string; captureScreenshots: boolean
+}): Promise<{ videoFile: string | null; images: ProofImage[]; consoleErrors: number | null; designAudit: DesignAuditSummary | null }> {
+  const { repoRoot, outDir, stage, viewport, routes, steps, captureScreenshots } = opts
   const chromeBin = findChromeBinary(), ffmpeg = Bun.which('ffmpeg')
-  if (!chromeBin || !ffmpeg) return { videoFile: null, images: [], consoleErrors: null }
+  if (!chromeBin || !ffmpeg) return { videoFile: null, images: [], consoleErrors: null, designAudit: null }
   const baseUrl = opts.baseUrl.replace(/\/+$/, '')
   const framesDir = join(tmpdir(), `disposabl-frames-${stage}-${Date.now()}`), shotDir = join(outDir, stage)
   mkdirSync(framesDir, { recursive: true })
   if (captureScreenshots) mkdirSync(shotDir, { recursive: true })
 
-  const images: ProofImage[] = [], frames: Array<{ file: string; tsMs: number }> = []
+  const images: ProofImage[] = [], frames: Array<{ file: string; tsMs: number }> = [], tileAudits: TileAudit[] = []
   let consoleErrorCount = 0
+  let stepErrors: string[] = []
   const videoOut = join(outDir, `${stage}-raw.mp4`)
 
   try {
     await withChromeCdp(chromeBin, viewport, async (cdp) => {
-      cdp.on('Runtime.exceptionThrown', () => { consoleErrorCount++ })
+      cdp.on('Runtime.exceptionThrown', (p) => {
+        consoleErrorCount++
+        const msg = String((p.exceptionDetails as { text?: string } | undefined)?.text ?? 'Uncaught exception')
+        stepErrors.push(msg)
+      })
       cdp.on('Runtime.consoleAPICalled', (p) => {
         if (p.type !== 'error') return
-        const txt = (Array.isArray(p.args) ? p.args : []).map((a: any) => String(a?.value ?? a?.description ?? '')).join(' ')
-        if (!/favicon\.ico|404 \(Not Found\)/i.test(txt)) consoleErrorCount++
+        const txt = (Array.isArray(p.args) ? p.args : []).map((a: unknown) => String((a as { value?: unknown; description?: unknown })?.value ?? (a as { description?: unknown })?.description ?? '')).join(' ')
+        if (!/favicon\.ico|404 \(Not Found\)/i.test(txt)) { consoleErrorCount++; stepErrors.push(txt) }
       })
       let seq = 0
+      let currentRoute = routes?.[0] ?? '/'
+      let currentTheme: 'dark' | 'light' = 'dark'
       const pushFrame = (b64: string, tsSec?: number) => {
         const file = join(framesDir, `frame-${String(seq++).padStart(5, '0')}.jpg`)
         writeFileSync(file, Buffer.from(b64, 'base64'))
@@ -260,10 +584,15 @@ async function recordWebWalkthrough(opts: {
       const captureKeyFrame = async (slug?: string) => {
         try {
           pushFrame((await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'jpeg', quality: 92 })).data)
-          if (captureScreenshots && slug) {
+          if (slug) {
             const pngPath = join(shotDir, `${slug}.png`)
-            writeFileSync(pngPath, Buffer.from((await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
-            images.push({ file: pngPath, device: slug, label: `${stage.toUpperCase()} · ${slug}`, stage })
+            if (captureScreenshots) {
+              writeFileSync(pngPath, Buffer.from((await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' })).data, 'base64'))
+              images.push({ file: pngPath, device: slug, label: `${stage.toUpperCase()} · ${slug}`, stage })
+            }
+            const audit = await runDomDesignAudit(cdp, { tile: slug, route: currentRoute, viewport, theme: currentTheme, file: pngPath, consoleErrors: stepErrors })
+            tileAudits.push(audit)
+            stepErrors = []
           }
         } catch { /* ignore */ }
       }
@@ -271,34 +600,76 @@ async function recordWebWalkthrough(opts: {
         if (typeof p.sessionId === 'number') void cdp.send('Page.screencastFrameAck', { sessionId: p.sessionId }).catch(() => null)
         if (typeof p.data === 'string') pushFrame(p.data, (p.metadata as { timestamp?: number } | undefined)?.timestamp)
       })
-      const setTheme = (value: 'dark' | 'light') => cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+      const setTheme = async (value: 'dark' | 'light') => {
+        currentTheme = value
+        await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] })
+      }
 
       await setTheme('dark')
-      await cdp.send('Page.navigate', { url: `${baseUrl}${routes?.[0] ?? '/'}` })
+      await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
       await waitForAppReady(cdp)
+      await ensureRecordingCursor(cdp)
       await cdp.send('Page.startScreencast', { format: 'jpeg', quality: 90, everyNthFrame: 1 })
-      await captureKeyFrame(`${viewport.label}-dark`); await Bun.sleep(950); await smoothScrollStep(cdp); await Bun.sleep(350)
+      await captureKeyFrame(`${viewport.label}-dark`)
 
-      if (routes && routes.length > 1) {
-        for (const r of routes.slice(1, 4)) {
-          const slug = `${viewport.label}-${r.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'view'}`
-          await cdp.send('Page.navigate', { url: `${baseUrl}${r.startsWith('/') ? r : `/${r}`}` })
-          await waitForAppReady(cdp, 6_000); await captureKeyFrame(slug); await Bun.sleep(900); await smoothScrollStep(cdp); await Bun.sleep(300)
+      if (steps?.length) {
+        let snapIndex = 1
+        for (const step of steps) {
+          if (step.action === 'goto') {
+            currentRoute = step.url.startsWith('/') ? step.url : `/${step.url}`
+            await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
+            await waitForAppReady(cdp, 6_000)
+            await ensureRecordingCursor(cdp)
+          } else if (step.action === 'click') {
+            const pt = await resolveClickTarget(cdp, step)
+            if (pt) await glideAndClick(cdp, pt.x, pt.y)
+            await Bun.sleep(450)
+          } else if (step.action === 'type') {
+            if (step.selector) {
+              const pt = await resolveClickTarget(cdp, { action: 'click', selector: step.selector })
+              if (pt) await glideAndClick(cdp, pt.x, pt.y)
+            }
+            if (step.clear) await cdp.eval(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true })); } })()`)
+            await cdp.send('Input.insertText', { text: step.text })
+            await Bun.sleep(350)
+          } else if (step.action === 'scroll') {
+            await smoothScrollStep(cdp, step.y)
+          } else if (step.action === 'theme') {
+            await setTheme(step.value)
+            await Bun.sleep(450)
+          } else if (step.action === 'wait') {
+            await Bun.sleep(Math.min(5_000, Math.max(50, step.ms ?? 400)))
+          } else if (step.action === 'snap') {
+            const slug = `${viewport.label}-${(step.label || `step-${snapIndex++}`).toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
+            await captureKeyFrame(slug)
+          }
         }
+        await captureKeyFrame(`${viewport.label}-final-${currentTheme}`)
       } else {
-        for (const tab of await discoverSafeNavClicks(cdp)) {
-          await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: tab.x, y: tab.y, button: 'left', clickCount: 1 })
-          await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: tab.x, y: tab.y, button: 'left', clickCount: 1 })
-          await Bun.sleep(750)
-          await captureKeyFrame(`${viewport.label}-${tab.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tab'}`)
-          await smoothScrollStep(cdp); await Bun.sleep(350)
+        await Bun.sleep(750); await smoothScrollStep(cdp); await Bun.sleep(300)
+        if (routes && routes.length > 1) {
+          for (const r of routes.slice(1, 4)) {
+            currentRoute = r.startsWith('/') ? r : `/${r}`
+            const slug = `${viewport.label}-${r.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'view'}`
+            await cdp.send('Page.navigate', { url: `${baseUrl}${currentRoute}` })
+            await waitForAppReady(cdp, 6_000); await ensureRecordingCursor(cdp)
+            await captureKeyFrame(slug); await Bun.sleep(750); await smoothScrollStep(cdp); await Bun.sleep(280)
+          }
+        } else {
+          for (const tab of await discoverSafeNavClicks(cdp)) {
+            await glideAndClick(cdp, tab.x, tab.y)
+            await Bun.sleep(650)
+            await captureKeyFrame(`${viewport.label}-${tab.label.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'tab'}`)
+            await smoothScrollStep(cdp); await Bun.sleep(300)
+          }
         }
+        await setTheme('light'); await Bun.sleep(450); await captureKeyFrame(`${viewport.label}-light`); await Bun.sleep(700)
       }
-      await setTheme('light'); await Bun.sleep(500); await captureKeyFrame(`${viewport.label}-light`); await Bun.sleep(900)
       await cdp.send('Page.stopScreencast').catch(() => null)
     })
 
-    if (frames.length < 2) return { videoFile: null, images, consoleErrors: consoleErrorCount }
+    const designAudit = tileAudits.length ? summarizeDesignAudit(tileAudits) : null
+    if (frames.length < 2) return { videoFile: null, images, consoleErrors: consoleErrorCount, designAudit }
     const concatLines = ['ffconcat version 1.0']
     for (let i = 0; i < frames.length; i++) {
       const dur = i < frames.length - 1 ? Math.max(0.016, Math.min(2.0, (frames[i + 1].tsMs - frames[i].tsMs) / 1000)) : 0.45
@@ -308,14 +679,140 @@ async function recordWebWalkthrough(opts: {
     const concatFile = join(framesDir, 'concat.txt')
     writeFileSync(concatFile, `${concatLines.join('\n')}\n`)
     const enc = runCmd([ffmpeg, '-y', '-f', 'concat', '-safe', '0', '-i', concatFile, '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p', '-fps_mode', 'cfr', '-r', '30', ...H264_ARGS, videoOut], repoRoot, 120_000)
-    return { videoFile: enc.ok && existsSync(videoOut) && statSync(videoOut).size > 0 ? videoOut : null, images, consoleErrors: consoleErrorCount }
+    return { videoFile: enc.ok && existsSync(videoOut) && statSync(videoOut).size > 0 ? videoOut : null, images, consoleErrors: consoleErrorCount, designAudit }
   } catch (err) {
     console.warn(`[verify-proof] Web video recording skipped (${stage}):`, err instanceof Error ? err.message : err)
-    return { videoFile: null, images, consoleErrors: null }
+    return { videoFile: null, images, consoleErrors: null, designAudit: null }
   } finally { rmSync(framesDir, { recursive: true, force: true }) }
 }
 
 const escDrawtext = (s: string) => s.replace(/[\\:']/g, (c) => `\\${c}`)
+
+/** Build a crisp labeled contact sheet PNG via headless Chrome (zero drawtext/freetype fragility), with ffmpeg fallback. */
+async function buildContactSheet(
+  tiles: Array<{ file: string; label: string; ok: boolean; issueSummary?: string }>,
+  outPath: string,
+  cwd: string,
+): Promise<boolean> {
+  const valid = tiles.filter((t) => existsSync(t.file))
+  if (!valid.length) return false
+  const cols = valid.length <= 2 ? valid.length : valid.length <= 4 ? 2 : 3
+  const rows = Math.ceil(valid.length / cols)
+  const cellW = 460, cellH = 540, gap = 16, pad = 20
+  const sheetW = cols * cellW + (cols - 1) * gap + pad * 2
+  const sheetH = rows * (cellH + 44) + (rows - 1) * gap + pad * 2
+
+  const chromeBin = findChromeBinary()
+  if (chromeBin) {
+    try {
+      const escHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] ?? c)
+      const cards = valid.map((t) => {
+        const b64 = readFileSync(t.file).toString('base64')
+        const badgeColor = t.ok ? '#34d399' : '#fbbf24'
+        const badgeBg = t.ok ? 'rgba(52,211,153,0.14)' : 'rgba(251,191,36,0.16)'
+        return `<div class="card"><div class="hdr"><span class="lbl">${escHtml(t.label)}</span><span class="pill" style="color:${badgeColor};background:${badgeBg}">${escHtml(t.issueSummary ?? (t.ok ? 'OK' : 'WARN'))}</span></div><div class="frame"><img src="data:image/png;base64,${b64}" /></div></div>`
+      }).join('')
+      const html = `<!doctype html><html><head><meta charset="utf-8"><style>
+        *{box-sizing:border-box;margin:0;padding:0}
+        body{background:#0b0e14;color:#e6edf3;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,system-ui,sans-serif;padding:${pad}px;width:${sheetW}px;height:${sheetH}px;overflow:hidden}
+        .grid{display:grid;grid-template-columns:repeat(${cols},${cellW}px);gap:${gap}px}
+        .card{background:#121721;border:1px solid #262f3f;border-radius:12px;overflow:hidden;display:flex;flex-direction:column}
+        .hdr{height:44px;padding:0 12px;display:flex;align-items:center;justify-content:space-between;gap:8px;border-bottom:1px solid #262f3f;background:#161b26}
+        .lbl{font-size:12px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .pill{font-size:11px;font-weight:700;padding:3px 8px;border-radius:999px;flex-shrink:0}
+        .frame{width:${cellW}px;height:${cellH}px;background:#080a0f;display:flex;align-items:center;justify-content:center;padding:8px}
+        .frame img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+      </style></head><body><div class="grid">${cards}</div></body></html>`
+      const htmlFile = join(tmpdir(), `disposabl-sheet-${Date.now()}.html`)
+      writeFileSync(htmlFile, html)
+      try {
+        await withChromeCdp(chromeBin, { label: 'sheet', width: Math.min(1920, sheetW), height: Math.min(2400, sheetH), scale: 1, mobile: false }, async (cdp) => {
+          await cdp.send('Emulation.setDeviceMetricsOverride', { width: sheetW, height: sheetH, deviceScaleFactor: 1, mobile: false })
+          await cdp.send('Page.navigate', { url: `file://${htmlFile}` })
+          await Bun.sleep(450)
+          const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: true })
+          writeFileSync(outPath, Buffer.from(shot.data, 'base64'))
+        })
+        if (existsSync(outPath) && statSync(outPath).size > 0) return true
+      } finally { rmSync(htmlFile, { force: true }) }
+    } catch { /* fall through to ffmpeg */ }
+  }
+
+  const ffmpeg = Bun.which('ffmpeg')
+  if (!ffmpeg) return false
+  const inputs = valid.flatMap((t) => ['-i', t.file])
+  const parts: string[] = []
+  valid.forEach((_, i) => {
+    parts.push(`[${i}:v]scale=${cellW - 16}:${cellH - 16}:force_original_aspect_ratio=decrease,pad=${cellW}:${cellH}:(ow-iw)/2:(oh-ih)/2:color=#121721[c${i}]`)
+  })
+  const totalCells = cols * rows
+  for (let i = valid.length; i < totalCells; i++) parts.push(`color=c=#0b0e14:s=${cellW}x${cellH}:d=1[c${i}]`)
+  const rowNames: string[] = []
+  for (let r = 0; r < rows; r++) {
+    const rowInputs = Array.from({ length: cols }, (_, c) => `[c${r * cols + c}]`).join('')
+    parts.push(cols > 1 ? `${rowInputs}hstack=inputs=${cols}[r${r}]` : `${rowInputs}copy[r${r}]`)
+    rowNames.push(`[r${r}]`)
+  }
+  parts.push(rows > 1 ? `${rowNames.join('')}vstack=inputs=${rows},format=rgb24[out]` : `${rowNames[0]}format=rgb24[out]`)
+  const res = runCmd([ffmpeg, '-y', ...inputs, '-filter_complex', parts.join(';'), '-map', '[out]', '-frames:v', '1', '-update', '1', outPath], cwd, 60_000)
+  return res.ok && existsSync(outPath) && statSync(outPath).size > 0
+}
+
+/** Fast Agent Design Hill-Climb probe: capture routes x viewports x themes + DOM design audit + labeled contact sheet. */
+async function runDesignSheetProbe(opts: {
+  repoRoot: string; outDir: string; stage: 'before' | 'after'; baseUrl: string
+  routes: string[]; viewports: ViewportConfig[]; themes: Array<'dark' | 'light'>
+}): Promise<{ tiles: TileAudit[]; audit: DesignAuditSummary; sheetPath: string | null }> {
+  const { repoRoot, outDir, stage, baseUrl, routes, viewports, themes } = opts
+  const chromeBin = findChromeBinary()
+  if (!chromeBin) throw new Error('Chrome/Chromium binary not found; cannot capture contact sheet.')
+  const shotDir = join(outDir, 'sheet', stage)
+  mkdirSync(shotDir, { recursive: true })
+
+  const tiles: TileAudit[] = []
+  const cleanUrl = baseUrl.replace(/\/+$/, '')
+
+  for (const vp of viewports) {
+    await withChromeCdp(chromeBin, vp, async (cdp) => {
+      let currentErrors: string[] = []
+      cdp.on('Runtime.exceptionThrown', (p) => currentErrors.push(String((p.exceptionDetails as { text?: string } | undefined)?.text ?? 'Uncaught exception')))
+      cdp.on('Runtime.consoleAPICalled', (p) => {
+        if (p.type !== 'error') return
+        const txt = (Array.isArray(p.args) ? p.args : []).map((a: unknown) => String((a as { value?: unknown; description?: unknown })?.value ?? (a as { description?: unknown })?.description ?? '')).join(' ')
+        if (!/favicon\.ico|404 \(Not Found\)/i.test(txt)) currentErrors.push(txt)
+      })
+      for (const route of routes) {
+        const normRoute = route.startsWith('/') ? route : `/${route}`
+        for (const theme of themes) {
+          currentErrors = []
+          await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: theme }] })
+          await cdp.send('Page.navigate', { url: `${cleanUrl}${normRoute}` })
+          await waitForAppReady(cdp, 8_000)
+          const routeSlug = normRoute.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'
+          const tileName = `${vp.label}-${routeSlug}-${theme}`
+          const pngPath = join(shotDir, `${tileName}.png`)
+          const shot = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png' })
+          writeFileSync(pngPath, Buffer.from(shot.data, 'base64'))
+          tiles.push(await runDomDesignAudit(cdp, { tile: tileName, route: normRoute, viewport: vp, theme, file: pngPath, consoleErrors: currentErrors }))
+        }
+      }
+    })
+  }
+
+  const audit = summarizeDesignAudit(tiles)
+  const sheetPath = join(outDir, stage === 'after' ? 'sheet.png' : 'sheet-before.png')
+  const built = await buildContactSheet(
+    tiles.map((t) => ({
+      file: t.file,
+      label: `${t.viewport} · ${t.route} · ${t.theme}`,
+      ok: t.issues.length === 0,
+      issueSummary: t.issues.length ? `${t.issues.length} issue${t.issues.length === 1 ? '' : 's'}` : 'OK',
+    })),
+    sheetPath,
+    repoRoot,
+  )
+  return { tiles, audit, sheetPath: built ? sheetPath : null }
+}
 
 function runFfmpegCompose(ffmpeg: string, inputs: string[], filterWithText: string, filterPlain: string, dur: number, outFile: string, cwd: string): boolean {
   for (const filter of [filterWithText, filterPlain]) {
@@ -326,57 +823,92 @@ function runFfmpegCompose(ffmpeg: string, inputs: string[], filterWithText: stri
 }
 
 async function composeProofVideo(opts: {
-  repoRoot: string; outDir: string; after: StageResult; before: StageResult | null; viewport: ViewportConfig; customVideoPath?: string
+  repoRoot: string; outDir: string; after: StageResult; before: StageResult | null; viewport: ViewportConfig
+  customVideoPath?: string; shouldTrim: boolean; maxSeconds?: number; maxBytes?: number
 }): Promise<ProofVideo | null> {
-  const { repoRoot, outDir, after, before, viewport, customVideoPath } = opts
+  const { repoRoot, outDir, after, before, viewport, customVideoPath, shouldTrim, maxSeconds, maxBytes } = opts
   const finalPath = join(outDir, 'proof.mp4'), ffmpeg = Bun.which('ffmpeg')
   if (!ffmpeg) return null
 
-  const finalize = (rawPath: string, label: string): ProofVideo | null => {
+  const finalize = (rawPath: string, label: string, trimmed = false): ProofVideo | null => {
     if (!existsSync(rawPath) || statSync(rawPath).size === 0) return null
-    if (statSync(rawPath).size <= MAX_GITHUB_VIDEO_BYTES) writeFileSync(finalPath, readFileSync(rawPath))
-    else if (!normalizeForGitHub(rawPath, finalPath, repoRoot)) return null
+    const byteLimit = maxBytes ?? MAX_GITHUB_VIDEO_BYTES
+    if (statSync(rawPath).size <= byteLimit) writeFileSync(finalPath, readFileSync(rawPath))
+    else if (!normalizeForGitHub(rawPath, finalPath, repoRoot, byteLimit)) return null
     if (rawPath !== finalPath) rmSync(rawPath, { force: true })
-    return existsSync(finalPath) && statSync(finalPath).size > 0
-      ? { file: finalPath, label, bytes: statSync(finalPath).size, durationSec: probeVideoDuration(finalPath, repoRoot) }
-      : null
+    if (!existsSync(finalPath) || statSync(finalPath).size === 0) return null
+    const { posterFile, videoSheetFile } = extractVideoArtifacts(finalPath, outDir, repoRoot)
+    return {
+      file: finalPath, label, bytes: statSync(finalPath).size,
+      durationSec: probeVideoDuration(finalPath, repoRoot), trimmed, posterFile, videoSheetFile,
+    }
   }
 
   if (customVideoPath) {
     const resolved = resolve(repoRoot, customVideoPath)
     if (!existsSync(resolved)) { console.warn(`[verify-proof] Custom --video not found: ${resolved}`); return null }
-    return normalizeForGitHub(resolved, finalPath, repoRoot) ? { file: finalPath, label: basename(resolved), bytes: statSync(finalPath).size, durationSec: probeVideoDuration(finalPath, repoRoot) } : null
+    const candidate = join(outDir, 'custom-trimmed.mp4')
+    const trimmed = shouldTrim && trimDeadAir(resolved, candidate, repoRoot, maxSeconds)
+    const src = trimmed ? candidate : resolved
+    const ok = normalizeForGitHub(src, finalPath, repoRoot, maxBytes ?? MAX_GITHUB_VIDEO_BYTES)
+    rmSync(candidate, { force: true })
+    if (!ok) return null
+    const { posterFile, videoSheetFile } = extractVideoArtifacts(finalPath, outDir, repoRoot)
+    return { file: finalPath, label: basename(resolved), bytes: statSync(finalPath).size, durationSec: probeVideoDuration(finalPath, repoRoot), trimmed, posterFile, videoSheetFile }
+  }
+
+  let beforeVid = before?.videoFile ?? null
+  let afterVid = after.videoFile
+  let didTrim = false
+  if (shouldTrim) {
+    if (beforeVid && existsSync(beforeVid)) {
+      const tb = join(outDir, 'before-trimmed.mp4')
+      if (trimDeadAir(beforeVid, tb, repoRoot, maxSeconds)) { beforeVid = tb; didTrim = true }
+    }
+    if (afterVid && existsSync(afterVid)) {
+      const ta = join(outDir, 'after-trimmed.mp4')
+      if (trimDeadAir(afterVid, ta, repoRoot, maxSeconds)) { afterVid = ta; didTrim = true }
+    }
   }
 
   const rawComposed = join(outDir, 'proof-composed.mp4')
   const aspect = viewport.width / viewport.height
 
-  if (before?.videoFile && after.videoFile && existsSync(before.videoFile) && existsSync(after.videoFile)) {
-    const targetH = viewport.mobile ? 900 : 540, paneW = Math.round((targetH * aspect) / 2) * 2, totalW = paneW * 2 + 2
-    const bDur = probeVideoDuration(before.videoFile, repoRoot) ?? 6, aDur = probeVideoDuration(after.videoFile, repoRoot) ?? 6
-    const maxDur = Math.max(bDur, aDur), padB = Math.max(0, +(maxDur - bDur).toFixed(2)), padA = Math.max(0, +(maxDur - aDur).toFixed(2))
-    const left = `[0:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30${padB > 0.05 ? `,tpad=stop_mode=clone:stop_duration=${padB}` : ''}[left]`
-    const right = `[1:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30${padA > 0.05 ? `,tpad=stop_mode=clone:stop_duration=${padA}` : ''}[right]`
-    const base = `${left};${right};color=c=#30363d:s=2x${targetH}:r=30:d=${maxDur.toFixed(2)}[div];[left][div][right]hstack=inputs=3[side]`
-    const bLbl = escDrawtext(`BEFORE  ${before.ref} (${before.commitSha})`), aLbl = escDrawtext(`AFTER  ${after.ref} (${after.commitSha})`)
-    const hdr = `color=c=#0d1117:s=${totalW}x44:r=30:d=${maxDur.toFixed(2)},drawbox=x=${paneW}:y=0:w=2:h=44:color=#30363d:t=fill,drawbox=x=0:y=43:w=${totalW}:h=1:color=#30363d:t=fill,drawtext=text='${bLbl}':fontcolor=#c9d1d9:fontsize=15:x=(${paneW}-text_w)/2:y=(44-text_h)/2,drawtext=text='${aLbl}':fontcolor=#34d399:fontsize=15:x=${paneW + 2}+(${paneW}-text_w)/2:y=(44-text_h)/2[hdr]`
-    if (runFfmpegCompose(ffmpeg, ['-i', before.videoFile, '-i', after.videoFile], `${base};${hdr};[hdr][side]vstack=inputs=2,format=yuv420p[v]`, `${base};[side]format=yuv420p[v]`, maxDur, rawComposed, repoRoot)) {
-      return finalize(rawComposed, `Before (${before.ref}) vs After (${after.ref})`)
+  try {
+    if (before && beforeVid && afterVid && existsSync(beforeVid) && existsSync(afterVid)) {
+      const targetH = viewport.mobile ? 900 : 540, paneW = Math.round((targetH * aspect) / 2) * 2, totalW = paneW * 2 + 2
+      const bDur = probeVideoDuration(beforeVid, repoRoot) ?? 6, aDur = probeVideoDuration(afterVid, repoRoot) ?? 6
+      const maxDur = maxSeconds ? Math.min(maxSeconds, Math.max(bDur, aDur)) : Math.max(bDur, aDur)
+      const padB = Math.max(0, +(maxDur - bDur).toFixed(2)), padA = Math.max(0, +(maxDur - aDur).toFixed(2))
+      const left = `[0:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30${padB > 0.05 ? `,tpad=stop_mode=clone:stop_duration=${padB}` : ''}[left]`
+      const right = `[1:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30${padA > 0.05 ? `,tpad=stop_mode=clone:stop_duration=${padA}` : ''}[right]`
+      const base = `${left};${right};color=c=#30363d:s=2x${targetH}:r=30:d=${maxDur.toFixed(2)}[div];[left][div][right]hstack=inputs=3[side]`
+      const bLbl = escDrawtext(`BEFORE  ${before.ref} (${before.commitSha})`), aLbl = escDrawtext(`AFTER  ${after.ref} (${after.commitSha})`)
+      const hdr = `color=c=#0d1117:s=${totalW}x44:r=30:d=${maxDur.toFixed(2)},drawbox=x=${paneW}:y=0:w=2:h=44:color=#30363d:t=fill,drawbox=x=0:y=43:w=${totalW}:h=1:color=#30363d:t=fill,drawtext=text='${bLbl}':fontcolor=#c9d1d9:fontsize=15:x=(${paneW}-text_w)/2:y=(44-text_h)/2,drawtext=text='${aLbl}':fontcolor=#34d399:fontsize=15:x=${paneW + 2}+(${paneW}-text_w)/2:y=(44-text_h)/2[hdr]`
+      if (runFfmpegCompose(ffmpeg, ['-i', beforeVid, '-i', afterVid], `${base};${hdr};[hdr][side]vstack=inputs=2,format=yuv420p[v]`, `${base};[side]format=yuv420p[v]`, maxDur, rawComposed, repoRoot)) {
+        return finalize(rawComposed, `Before (${before.ref}) vs After (${after.ref})`, didTrim)
+      }
     }
-  }
 
-  if (after.videoFile && existsSync(after.videoFile)) {
-    const targetH = viewport.mobile ? 900 : 720, paneW = Math.round((targetH * aspect) / 2) * 2
-    const dur = probeVideoDuration(after.videoFile, repoRoot) ?? 6
-    const aLbl = escDrawtext(`AFTER  ${after.ref} (${after.commitSha})`)
-    const main = `[0:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30[main]`
-    const hdr = `color=c=#0d1117:s=${paneW}x44:r=30:d=${dur.toFixed(2)},drawbox=x=0:y=43:w=${paneW}:h=1:color=#30363d:t=fill,drawtext=text='${aLbl}':fontcolor=#34d399:fontsize=15:x=(${paneW}-text_w)/2:y=(44-text_h)/2[hdr]`
-    if (runFfmpegCompose(ffmpeg, ['-i', after.videoFile], `${main};${hdr};[hdr][main]vstack=inputs=2,format=yuv420p[v]`, `${main};[main]format=yuv420p[v]`, dur, rawComposed, repoRoot)) {
-      return finalize(rawComposed, `After (${after.ref})`)
+    if (afterVid && existsSync(afterVid)) {
+      const targetH = viewport.mobile ? 900 : 720, paneW = Math.round((targetH * aspect) / 2) * 2
+      const dur = maxSeconds ? Math.min(maxSeconds, probeVideoDuration(afterVid, repoRoot) ?? 6) : (probeVideoDuration(afterVid, repoRoot) ?? 6)
+      const aLbl = escDrawtext(`AFTER  ${after.ref} (${after.commitSha})`)
+      const main = `[0:v]scale=${paneW}:${targetH}:force_original_aspect_ratio=decrease,pad=${paneW}:${targetH}:(ow-iw)/2:(oh-ih)/2:color=#0d1117,fps=30[main]`
+      const hdr = `color=c=#0d1117:s=${paneW}x44:r=30:d=${dur.toFixed(2)},drawbox=x=0:y=43:w=${paneW}:h=1:color=#30363d:t=fill,drawtext=text='${aLbl}':fontcolor=#34d399:fontsize=15:x=(${paneW}-text_w)/2:y=(44-text_h)/2[hdr]`
+      if (runFfmpegCompose(ffmpeg, ['-i', afterVid], `${main};${hdr};[hdr][main]vstack=inputs=2,format=yuv420p[v]`, `${main};[main]format=yuv420p[v]`, dur, rawComposed, repoRoot)) {
+        return finalize(rawComposed, `After (${after.ref})`, didTrim)
+      }
+      if (normalizeForGitHub(afterVid, finalPath, repoRoot, maxBytes ?? MAX_GITHUB_VIDEO_BYTES)) {
+        const { posterFile, videoSheetFile } = extractVideoArtifacts(finalPath, outDir, repoRoot)
+        return { file: finalPath, label: `After (${after.ref})`, bytes: statSync(finalPath).size, durationSec: probeVideoDuration(finalPath, repoRoot), trimmed: didTrim, posterFile, videoSheetFile }
+      }
     }
-    if (normalizeForGitHub(after.videoFile, finalPath, repoRoot)) return { file: finalPath, label: `After (${after.ref})`, bytes: statSync(finalPath).size, durationSec: probeVideoDuration(finalPath, repoRoot) }
+    return null
+  } finally {
+    rmSync(join(outDir, 'before-trimmed.mp4'), { force: true })
+    rmSync(join(outDir, 'after-trimmed.mp4'), { force: true })
   }
-  return null
 }
 
 async function peachApi<T = Record<string, unknown>>(path: string, body?: unknown, timeoutMs = 60_000): Promise<T | null> {
@@ -421,9 +953,9 @@ async function capturePeachCanvas(repoRoot: string, outDir: string, stage: 'befo
 
 async function runStage(opts: {
   repoRoot: string; outDir: string; stage: 'before' | 'after'; ref: string; slots: string
-  viewport: ViewportConfig; routes: string[] | null; previewUrl?: string; skipVerify: boolean; skipPeach: boolean; skipVideo: boolean
+  viewport: ViewportConfig; routes: string[] | null; steps: ScriptStep[] | null; previewUrl?: string; skipVerify: boolean; skipPeach: boolean; skipVideo: boolean
 }): Promise<StageResult> {
-  const { repoRoot, outDir, stage, ref, slots, viewport, routes, previewUrl, skipVerify, skipPeach, skipVideo } = opts
+  const { repoRoot, outDir, stage, ref, slots, viewport, routes, steps, previewUrl, skipVerify, skipPeach, skipVideo } = opts
   const appDir = join(repoRoot, 'apps/app')
   const shaRes = runCmd(['git', 'rev-parse', '--short', 'HEAD'], repoRoot, 10_000)
   const unitTests = findTestFiles(repoRoot)
@@ -445,7 +977,7 @@ async function runStage(opts: {
       : Promise.resolve({ propertyTestsPassed: null as number | null, propertyTestsFailed: null as number | null }),
   ])
 
-  let images: ProofImage[] = [], videoFile: string | null = null, consoleErrors: number | null = null
+  let images: ProofImage[] = [], videoFile: string | null = null, consoleErrors: number | null = null, designAudit: DesignAuditSummary | null = null
   const needDev = (!skipPeach || (!skipVideo && !(stage === 'after' && previewUrl))) && existsSync(appDir)
   const dev = needDev ? await startLocalOneDev(appDir) : null
   try {
@@ -457,8 +989,9 @@ async function runStage(opts: {
       const targetUrl = (stage === 'after' ? previewUrl : undefined) ?? dev?.url
       if (targetUrl) {
         console.log(`[verify-proof] Recording ${stage} walkthrough video (${viewport.label})...`)
-        const web = await recordWebWalkthrough({ repoRoot, outDir, stage, viewport, routes, baseUrl: targetUrl, captureScreenshots: images.length === 0 })
+        const web = await recordWebWalkthrough({ repoRoot, outDir, stage, viewport, routes, steps, baseUrl: targetUrl, captureScreenshots: images.length === 0 })
         videoFile = web.videoFile
+        designAudit = web.designAudit
         if (!images.length && web.images.length) images = web.images
         if (consoleErrors === null && web.consoleErrors !== null) consoleErrors = web.consoleErrors
       }
@@ -467,8 +1000,13 @@ async function runStage(opts: {
 
   return {
     ref, commitSha: shaRes.ok ? shaRes.stdout.trim() : ref,
-    checks: { checkErrors: countDiagnostics(parseJsonSafe(checkRes.stdout), checkRes.ok, `${checkRes.stdout}\n${checkRes.stderr}`), ...verifyMetrics, consoleErrors, ...unitTestMetrics },
-    images, videoFile,
+    checks: {
+      checkErrors: countDiagnostics(parseJsonSafe(checkRes.stdout), checkRes.ok, `${checkRes.stdout}\n${checkRes.stderr}`),
+      ...verifyMetrics, consoleErrors, ...unitTestMetrics,
+      designScore: designAudit?.score ?? null,
+      designIssues: designAudit ? designAudit.issues.length : null,
+    },
+    images, videoFile, designAudit,
   }
 }
 
@@ -482,14 +1020,14 @@ const relMediaPath = (outDir: string, file: string) => { const r = relative(outD
 function buildMarkdown(opts: { outDir: string; after: StageResult; before: StageResult | null; video: ProofVideo | null; summary?: string; previewUrl?: string; useLocalAttachPaths: boolean }): string {
   const { outDir, after, before, video, summary, previewUrl, useLocalAttachPaths } = opts
   const failed = after.checks.checkErrors > 0 || after.checks.verifyFailed > 0 || (after.checks.propertyTestsFailed ?? 0) > 0
-  const warn = after.checks.overflows > 0 || (after.checks.consoleErrors ?? 0) > 0
+  const warn = after.checks.overflows > 0 || (after.checks.consoleErrors ?? 0) > 0 || (after.designAudit?.p0Count ?? 0) > 0
   const lines = [MARKER, `### 🎬 Verification Proof — ${failed ? '❌ Checks Failed' : warn ? '⚠️ Passed with Warnings' : '✅ All Checks Passing'}`, '']
   if (summary?.trim()) lines.push(`> ${summary.trim().replace(/\n/g, '\n> ')}`, '')
 
   const meta = [
     before ? `**Branch:** \`${after.ref}\` (\`${after.commitSha}\`) ← \`${before.ref}\` (\`${before.commitSha}\`)` : `**Branch:** \`${after.ref}\` (\`${after.commitSha}\`)`,
     ...(previewUrl?.trim() ? [`**Preview:** [Open Web Preview](${previewUrl.trim()})`] : []),
-    ...(video ? [`**Video:** ${video.label} (${[video.durationSec ? `${video.durationSec}s` : null, `${(video.bytes / 1048576).toFixed(1)} MB`].filter(Boolean).join(' · ')})`] : []),
+    ...(video ? [`**Video:** ${video.label} (${[video.durationSec ? `${video.durationSec}s` : null, `${(video.bytes / 1048576).toFixed(1)} MB`, video.trimmed ? 'dead-air trimmed' : null].filter(Boolean).join(' · ')})`] : []),
   ]
   lines.push(meta.join(' · '), '')
 
@@ -504,6 +1042,7 @@ function buildMarkdown(opts: { outDir: string; after: StageResult; before: Stage
     `${after.checks.checkErrors === 0 ? '✅' : '❌'} \`one check\` ${after.checks.checkErrors} errors`,
     `${after.checks.verifyFailed === 0 ? '✅' : '❌'} \`one verify\` ${after.checks.verifyPassed} pass / ${after.checks.verifyFailed} fail`,
     `${after.checks.overflows === 0 ? '✅' : '⚠️'} ${after.checks.overflows} overflows`,
+    ...(after.checks.designScore !== null ? [`${after.checks.designScore >= 90 ? '✅' : '⚠️'} design audit ${after.checks.designScore}/100`] : []),
     ...(after.checks.slowFramePct !== null ? [`⚡ ${after.checks.slowFramePct}% slow frames`] : []),
     ...(after.checks.consoleErrors !== null ? [`${after.checks.consoleErrors === 0 ? '✅' : '⚠️'} ${after.checks.consoleErrors} console errors`] : []),
     ...(after.checks.propertyTestsPassed !== null ? [`${(after.checks.propertyTestsFailed ?? 0) === 0 ? '✅' : '❌'} ${after.checks.propertyTestsPassed} unit tests`] : []),
@@ -514,6 +1053,7 @@ function buildMarkdown(opts: { outDir: string; after: StageResult; before: Stage
     ['`one check` errors', String(before?.checks.checkErrors ?? ''), before ? String(after.checks.checkErrors) : after.checks.checkErrors === 0 ? '✅ 0' : `❌ ${after.checks.checkErrors}`, fmtDelta(before?.checks.checkErrors ?? null, after.checks.checkErrors)],
     ['`one verify` tests', before ? `${before.checks.verifyPassed} pass / ${before.checks.verifyFailed} fail` : '', `${after.checks.verifyPassed} pass / ${after.checks.verifyFailed} fail`, fmtDelta(before?.checks.verifyFailed ?? null, after.checks.verifyFailed)],
     ['Layout overflows', String(before?.checks.overflows ?? ''), before ? String(after.checks.overflows) : after.checks.overflows === 0 ? '✅ 0' : `⚠️ ${after.checks.overflows}`, fmtDelta(before?.checks.overflows ?? null, after.checks.overflows)],
+    ...(before?.checks.designScore != null || after.checks.designScore != null ? [['DOM design score', `${before?.checks.designScore ?? '—'}/100`, `${after.checks.designScore ?? '—'}/100`, fmtDelta(before?.checks.designScore ?? null, after.checks.designScore, false)] as [string, string, string, string]] : []),
     ...(before?.checks.slowFramePct != null || after.checks.slowFramePct != null ? [['Slow frames (>16ms)', `${before?.checks.slowFramePct ?? '—'}%`, `${after.checks.slowFramePct ?? '—'}%`, fmtDelta(before?.checks.slowFramePct ?? null, after.checks.slowFramePct, true, '%')] as [string, string, string, string]] : []),
     ...(before?.checks.consoleErrors != null || after.checks.consoleErrors != null ? [['Console errors', String(before?.checks.consoleErrors ?? '—'), String(after.checks.consoleErrors ?? '—'), fmtDelta(before?.checks.consoleErrors ?? null, after.checks.consoleErrors)] as [string, string, string, string]] : []),
     ...(before?.checks.propertyTestsPassed != null || after.checks.propertyTestsPassed != null ? [['Unit / property tests', `${before?.checks.propertyTestsPassed ?? 0} pass / ${before?.checks.propertyTestsFailed ?? 0} fail`, `${after.checks.propertyTestsPassed ?? 0} pass / ${after.checks.propertyTestsFailed ?? 0} fail`, fmtDelta(before?.checks.propertyTestsFailed ?? null, after.checks.propertyTestsFailed)] as [string, string, string, string]] : []),
@@ -525,6 +1065,10 @@ function buildMarkdown(opts: { outDir: string; after: StageResult; before: Stage
   ]
   if (video) lines.push('<details>', '<summary>📊 Detailed Check Metrics</summary>', '', ...metricLines, '', '</details>', '')
   else lines.push(...metricLines, '')
+
+  if (after.designAudit?.issues.length) {
+    lines.push('<details>', `<summary>🎯 Agent Design Audit Findings (${after.designAudit.issues.length})</summary>`, '', ...after.designAudit.issues.slice(0, 15).map((i) => `- **${i.severity}** \`${i.tile}\` (${i.kind})${i.selector ? ` \`${i.selector}\`` : ''}: ${i.detail}`), '', '</details>', '')
+  }
 
   const devices = [...new Set([...(before?.images.map((i) => i.device) ?? []), ...after.images.map((i) => i.device)])]
   if (devices.length) {
@@ -629,7 +1173,7 @@ function postOrUpdatePrComment(opts: { repoRoot: string; outDir: string; reportP
   console[r.ok ? 'log' : 'warn'](`[verify-proof] ${r.ok ? `Posted PR #${num} verification comment.` : `Failed to post PR comment: ${r.stderr}`}`)
 }
 
-async function runBeforeWorktree(repoRoot: string, baseRef: string, stageOpts: Omit<Parameters<typeof runStage>[0], 'repoRoot' | 'stage' | 'ref' | 'previewUrl'>): Promise<StageResult | null> {
+async function withBaseWorktree<T>(repoRoot: string, baseRef: string, fn: (wtDir: string) => Promise<T>): Promise<T | null> {
   if (!runCmd(['git', 'rev-parse', '--verify', baseRef], repoRoot, 10_000).ok) return null
   const wtDir = join(tmpdir(), `disposabl-verify-before-${Date.now()}`)
   if (!runCmd(['git', 'worktree', 'add', '--detach', wtDir, baseRef], repoRoot, 30_000).ok) return null
@@ -638,36 +1182,123 @@ async function runBeforeWorktree(repoRoot: string, baseRef: string, stageOpts: O
       const src = join(repoRoot, rel), dst = join(wtDir, rel)
       if (existsSync(src) && !existsSync(dst)) { mkdirSync(resolve(dst, '..'), { recursive: true }); symlinkSync(src, dst, 'dir') }
     }
-    return await runStage({ ...stageOpts, repoRoot: wtDir, stage: 'before', ref: baseRef })
+    return await fn(wtDir)
   } finally {
     runCmd(['git', 'worktree', 'remove', '--force', wtDir], repoRoot, 20_000)
     rmSync(wtDir, { recursive: true, force: true })
   }
 }
 
+async function runSheetMode(opts: {
+  repoRoot: string; outDir: string; baseRef?: string; previewUrl?: string
+  routes: string[]; viewports: ViewportConfig[]; themes: Array<'dark' | 'light'>
+}) {
+  const { repoRoot, outDir, baseRef, previewUrl, routes, viewports, themes } = opts
+  mkdirSync(outDir, { recursive: true })
+  rmSync(join(outDir, 'sheet'), { recursive: true, force: true })
+  const appDir = join(repoRoot, 'apps/app')
+  const dev = previewUrl ? null : await startLocalOneDev(appDir)
+  const targetUrl = previewUrl ?? dev?.url
+  if (!targetUrl) throw new Error('Could not start local One dev server for --sheet probe.')
+  let afterProbe: Awaited<ReturnType<typeof runDesignSheetProbe>>
+  try {
+    console.log(`[verify-proof] Probing contact sheet (${routes.join(', ')} × ${viewports.map((v) => v.label).join(', ')} × ${themes.join(', ')})...`)
+    afterProbe = await runDesignSheetProbe({ repoRoot, outDir, stage: 'after', baseUrl: targetUrl, routes, viewports, themes })
+  } finally { dev?.stop() }
+
+  let beforeProbe: Awaited<ReturnType<typeof runDesignSheetProbe>> | null = null
+  let diffSheetPath: string | null = null
+  if (baseRef) {
+    beforeProbe = await withBaseWorktree(repoRoot, baseRef, async (wtDir) => {
+      const bDev = await startLocalOneDev(join(wtDir, 'apps/app'))
+      if (!bDev) return null
+      try {
+        return await runDesignSheetProbe({ repoRoot, outDir, stage: 'before', baseUrl: bDev.url, routes, viewports, themes })
+      } finally { bDev.stop() }
+    })
+    if (beforeProbe && afterProbe.tiles.length) {
+      const paired = afterProbe.tiles.flatMap((a) => {
+        const b = beforeProbe!.tiles.find((x) => x.tile === a.tile)
+        return [
+          ...(b ? [{ file: b.file, label: `BEFORE · ${b.tile}`, ok: b.issues.length === 0 }] : []),
+          { file: a.file, label: `AFTER · ${a.tile} ${a.issues.length ? `(${a.issues.length})` : 'OK'}`, ok: a.issues.length === 0 },
+        ]
+      })
+      const candidate = join(outDir, 'sheet-diff.png')
+      if (await buildContactSheet(paired, candidate, repoRoot)) diffSheetPath = candidate
+    }
+  }
+
+  const hillclimb = {
+    mode: 'sheet',
+    generatedAt: new Date().toISOString(),
+    routes,
+    viewports: viewports.map((v) => v.label),
+    themes,
+    sheetPath: afterProbe.sheetPath,
+    beforeSheetPath: beforeProbe?.sheetPath ?? null,
+    diffSheetPath,
+    audit: afterProbe.audit,
+    beforeAudit: beforeProbe?.audit ?? null,
+    tiles: afterProbe.tiles.map((t) => ({ tile: t.tile, file: t.file, route: t.route, viewport: t.viewport, theme: t.theme, horizontalOverflowPx: t.horizontalOverflowPx, clippedCount: t.clippedCount, smallTouchCount: t.smallTouchCount, brokenImages: t.brokenImages, blankScreen: t.blankScreen, consoleErrors: t.consoleErrors })),
+  }
+  writeFileSync(join(outDir, 'hillclimb.json'), JSON.stringify(hillclimb, null, 2))
+  console.log(`\n[verify-proof] Design Hill-Climb Probe — Score ${afterProbe.audit.score}/100 (${afterProbe.audit.p0Count} P0, ${afterProbe.audit.p1Count} P1)`)
+  if (afterProbe.sheetPath) console.log(`  Contact sheet: ${afterProbe.sheetPath}`)
+  if (diffSheetPath) console.log(`  Before/After sheet: ${diffSheetPath}`)
+  console.log(`  Diagnostics JSON: ${join(outDir, 'hillclimb.json')}`)
+  for (const issue of afterProbe.audit.issues.slice(0, 12)) {
+    console.log(`  [${issue.severity}] ${issue.tile} (${issue.kind})${issue.selector ? ` ${issue.selector}` : ''}: ${issue.detail}`)
+  }
+  if (!afterProbe.audit.pass) process.exitCode = 1
+}
+
 async function main() {
   const argv = process.argv.slice(2), repoRoot = resolve(process.cwd()), outDir = resolve(repoRoot, getFlag(argv, '--out') ?? '.verify')
   const baseRef = getFlag(argv, '--base'), slots = argv.includes('--all') ? 'all' : (getFlag(argv, '--slots') ?? DEFAULT_SLOTS)
-  const viewport = parseViewport(getFlag(argv, '--viewport')), routesRaw = getFlag(argv, '--routes')
+  const viewportFlag = getFlag(argv, '--viewport')
+  const viewport = parseViewport(viewportFlag), routesRaw = getFlag(argv, '--routes')
   const routes = routesRaw ? routesRaw.split(',').map((r) => r.trim()).filter(Boolean) : null
+  const steps = parseStepsInput(getFlag(argv, '--steps'), repoRoot)
   const customVideoPath = getFlag(argv, '--video'), previewUrl = getFlag(argv, '--preview-url'), explicitPr = getFlag(argv, '--pr')
   const skipPeach = argv.includes('--no-peach'), skipVerify = argv.includes('--no-verify'), skipVideo = argv.includes('--no-video')
+  const shouldTrim = !argv.includes('--no-trim')
+  const maxSecondsRaw = Number(getFlag(argv, '--max-seconds'))
+  const maxSeconds = Number.isFinite(maxSecondsRaw) && maxSecondsRaw > 0 ? maxSecondsRaw : undefined
+  const maxBytesRaw = Number(getFlag(argv, '--max-bytes'))
+  const maxBytes = Number.isFinite(maxBytesRaw) && maxBytesRaw > 0 ? maxBytesRaw : undefined
   const summary = getFlag(argv, '--summary'), attachTarget = getFlag(argv, '--attach-preview')
+
+  if (argv.includes('--sheet')) {
+    const viewportsRaw = getFlag(argv, '--viewports')
+    const viewports = viewportsRaw
+      ? viewportsRaw.split(',').map((v) => parseViewport(v.trim()))
+      : viewportFlag
+        ? [viewport]
+        : [parseViewport('mobile'), parseViewport('desktop')]
+    const themesRaw = getFlag(argv, '--themes')
+    const themes = (themesRaw ? themesRaw.split(',').map((t) => t.trim()) : ['dark', 'light']).filter((t): t is 'dark' | 'light' => t === 'dark' || t === 'light')
+    await runSheetMode({ repoRoot, outDir, baseRef, previewUrl, routes: routes ?? ['/'], viewports, themes: themes.length ? themes : ['dark', 'light'] })
+    return
+  }
 
   mkdirSync(outDir, { recursive: true }); rmSync(join(outDir, 'before'), { recursive: true, force: true }); rmSync(join(outDir, 'after'), { recursive: true, force: true })
   const branchRes = runCmd(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], repoRoot, 10_000)
   const currentRef = branchRes.ok && branchRes.stdout.trim() !== 'HEAD' ? branchRes.stdout.trim() : (process.env.GITHUB_HEAD_REF || 'HEAD')
-  const commonStage = { outDir, slots, viewport, routes, skipVerify, skipPeach, skipVideo: skipVideo || Boolean(customVideoPath) }
+  const commonStage = { outDir, slots, viewport, routes, steps, skipVerify, skipPeach, skipVideo: skipVideo || Boolean(customVideoPath) }
 
   let after: StageResult, before: StageResult | null = null
   if (baseRef && skipPeach) {
-    ;[after, before] = await Promise.all([runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl }), runBeforeWorktree(repoRoot, baseRef, commonStage)])
+    ;[after, before] = await Promise.all([
+      runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl }),
+      withBaseWorktree(repoRoot, baseRef, (wtDir) => runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef })),
+    ])
   } else {
     after = await runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl })
-    if (baseRef) before = await runBeforeWorktree(repoRoot, baseRef, commonStage)
+    if (baseRef) before = await withBaseWorktree(repoRoot, baseRef, (wtDir) => runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef }))
   }
 
-  const video = !skipVideo || customVideoPath ? await composeProofVideo({ repoRoot, outDir, after, before, viewport, customVideoPath }) : null
+  const video = !skipVideo || customVideoPath ? await composeProofVideo({ repoRoot, outDir, after, before, viewport, customVideoPath, shouldTrim, maxSeconds, maxBytes }) : null
   for (const f of ['before-raw.mp4', 'after-raw.mp4', 'before-peach.mp4', 'after-peach.mp4']) rmSync(join(outDir, f), { force: true })
   if (attachTarget) await attachToPreview(attachTarget, after, before, video, summary, repoRoot)
 
@@ -680,4 +1311,4 @@ async function main() {
   if (after.checks.checkErrors > 0 || after.checks.verifyFailed > 0 || (after.checks.propertyTestsFailed ?? 0) > 0) process.exitCode = 1
 }
 
-await main()
+if (import.meta.main) await main()
