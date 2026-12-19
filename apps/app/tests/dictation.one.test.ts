@@ -8,6 +8,9 @@ test('unified chat composer shows dictation button and handles unavailable speec
     appearance: 'dark',
   })
 
+  await app.getByRole('button', { name: 'Open Studio' }).tap()
+  await app.clock.advance(80)
+
   const mic = app.getByRole('button', { name: 'Dictate message' })
   await expect(mic).toExist()
 

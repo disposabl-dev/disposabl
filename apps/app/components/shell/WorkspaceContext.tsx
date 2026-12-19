@@ -9,9 +9,35 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import { hapticSelection, readStorage, writeStorage } from '../../lib/native'
-import type { AppItem, AppPreviewItem, ConnectionsState, PlatformKey, TabId } from '../../lib/types'
-import { loadDraftPrompt, readInitialRoute, saveDraftPrompt, syncRouteUrl } from '../../lib/urlSync'
+import { platform as runtimePlatform } from 'one'
+import {
+  browserInstallUrl,
+  devSurfaceCommand,
+  findPlatformDeployment,
+  isDevSurfacePlatform,
+} from '../../lib/appDistribution'
+import {
+  copyText,
+  hapticSelection,
+  openExternalUrl,
+  readStorage,
+  writeStorage,
+} from '../../lib/native'
+import type {
+  AppDeployment,
+  AppItem,
+  AppPreviewItem,
+  ConnectionsState,
+  PlatformKey,
+  TabId,
+} from '../../lib/types'
+import {
+  loadDraftPrompt,
+  readInitialRoute,
+  saveDraftPrompt,
+  syncRouteUrl,
+  type InstallQueryTarget,
+} from '../../lib/urlSync'
 import {
   canUseLiveConvex,
   useConvexAuth,
@@ -23,6 +49,14 @@ import {
 } from '../../lib/workspaceData'
 
 const WATCHED_GUIDES_KEY = 'disposabl.guides.watched.v1'
+
+export type InstallSheetRequest = {
+  app: AppItem
+  platform: 'ios' | 'android'
+  downloadUrl?: string
+  preview?: boolean
+  branchLabel?: string
+}
 
 export type ToastNotice = {
   id: number
@@ -85,6 +119,14 @@ export type WorkspaceContextValue = {
   plansModalOpen: boolean
   setPlansModalOpen: (open: boolean) => void
   openPlans: () => void
+  installSheet: InstallSheetRequest | null
+  openInstallSheet: (req: InstallSheetRequest) => void
+  closeInstallSheet: () => void
+  openAppPlatform: (
+    app: AppItem,
+    target: PlatformKey,
+    opts?: { dep?: AppDeployment; isPreview?: boolean; branchLabel?: string },
+  ) => void
   actions?: ReactNode
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -153,6 +195,11 @@ function WorkspaceProviderInner({
   }, [])
   const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
   const [plansModalOpen, setPlansModalOpen] = useState(false)
+  const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
+  const [pendingInstallTarget, setPendingInstallTarget] = useState<{
+    slug: string
+    target: InstallQueryTarget
+  } | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
     try {
@@ -174,6 +221,9 @@ function WorkspaceProviderInner({
       onNavigateTab?.(initial.tab)
     }
     if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
+    if (initial.appSlug && initial.installTarget) {
+      setPendingInstallTarget({ slug: initial.appSlug, target: initial.installTarget })
+    }
     const saved = loadDraftPrompt()
     if (saved) setChatDraftState(saved)
   }, [onNavigateTab, setActiveTabState, setSelectedAppSlug])
@@ -312,6 +362,66 @@ function WorkspaceProviderInner({
     return apps[0] ?? null
   }, [apps, selectedAppSlug])
 
+  const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
+
+  const openAppPlatform = useCallback(
+    (
+      app: AppItem,
+      target: PlatformKey,
+      opts?: { dep?: AppDeployment; isPreview?: boolean; branchLabel?: string },
+    ) => {
+      hapticSelection()
+      const dep = opts?.dep ?? findPlatformDeployment(app.deployments, target)
+      const isStoreMobile = runtimePlatform === 'ios' || runtimePlatform === 'android'
+      if (target === 'web') {
+        const url = dep?.url ?? `https://${app.slug}.disposabl.xyz`
+        void openExternalUrl(url)
+        return
+      }
+      if (target === 'ios' || target === 'android') {
+        if (isStoreMobile) {
+          void openExternalUrl(browserInstallUrl(app.slug, target))
+          return
+        }
+        setInstallSheet({
+          app,
+          platform: target,
+          downloadUrl: dep?.url,
+          preview: opts?.isPreview,
+          branchLabel: opts?.branchLabel,
+        })
+        return
+      }
+      if (target === 'macos') {
+        if (isStoreMobile) {
+          void openExternalUrl(browserInstallUrl(app.slug, 'macos'))
+          return
+        }
+        if (dep?.url) void openExternalUrl(dep.url)
+        else showToast('macOS build is packaging')
+        return
+      }
+      if (isDevSurfacePlatform(target)) {
+        void copyText(devSurfaceCommand(app.slug, target))
+        showToast('Copied', 'success')
+      }
+    },
+    [showToast],
+  )
+
+  useEffect(() => {
+    if (!pendingInstallTarget || !apps.length) return
+    const match = apps.find((a) => a.slug === pendingInstallTarget.slug)
+    if (!match) return
+    const target = pendingInstallTarget.target
+    setPendingInstallTarget(null)
+    if (runtimePlatform !== 'ios' && runtimePlatform !== 'android') {
+      const dep = findPlatformDeployment(match.deployments, target)
+      setInstallSheet({ app: match, platform: target, downloadUrl: dep?.url })
+      syncRouteUrl('apps', match.slug)
+    }
+  }, [apps, pendingInstallTarget])
+
   const draftValue = useMemo(() => ({ chatDraft, setChatDraft }), [chatDraft, setChatDraft])
 
   const value = useMemo<WorkspaceContextValue>(
@@ -356,6 +466,10 @@ function WorkspaceProviderInner({
       plansModalOpen,
       setPlansModalOpen,
       openPlans,
+      installSheet,
+      openInstallSheet: setInstallSheet,
+      closeInstallSheet,
+      openAppPlatform,
       actions,
       onOpenSettings,
       onOpenLogin,
@@ -371,6 +485,7 @@ function WorkspaceProviderInner({
       apps,
       appsLoading,
       chatActive,
+      closeInstallSheet,
       connectProvider,
       connections,
       connectionsLoaded,
@@ -379,6 +494,7 @@ function WorkspaceProviderInner({
       deleteApp,
       effectiveTab,
       generateUploadUrl,
+      installSheet,
       isAuthenticated,
       isDemo,
       isSplit,
@@ -387,6 +503,7 @@ function WorkspaceProviderInner({
       newAppSheetOpen,
       onOpenLogin,
       onOpenSettings,
+      openAppPlatform,
       openCheckout,
       refreshBalance,
       openPlans,
