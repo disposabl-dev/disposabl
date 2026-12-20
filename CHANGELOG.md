@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-21
+
+### Cleaner built-in app design and expanded native controls
+Platforms: iOS, Android, Mac, Web
+
+Apps built with Disposabl now draw from a richer library of native controls and calmer visual defaults from the first screen.
+
+- Added native dropdown menus, filter chips, pickers, grouped lists, search fields, tabs, banners, and confirmation dialogs across iPhone, Android, Mac, and web.
+- Guided the builder to match each screen's design to its purpose, keeping everyday tools calm and native while giving landing pages clear visual focus.
+
 ## 2026-12-20
 
 ### Native iOS Liquid Glass, Android Material 3, and macOS apps by default
