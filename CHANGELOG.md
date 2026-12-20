@@ -2,6 +2,15 @@
 
 ## 2026-12-20
 
+### Interactive API reference, built-in docs, and blog publishing
+Platforms: Web, API
+
+Browse and test every endpoint directly in your browser, and publish fast documentation and blog articles just by writing Markdown.
+
+- Explore endpoints, schemas, and copy-ready code examples in a visual API reference that matches your app's light and dark design.
+- Drop Markdown pages into your documentation or blog folders to publish fast, searchable, AI-ready guides, articles, and feeds automatically.
+- Keep unused documentation and blog addresses cleanly hidden until you add your first page.
+
 ### Search, buy, and connect custom domains for your apps
 Platforms: Web, Mac, iOS, Android, CLI, MCP, API
 

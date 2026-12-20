@@ -1,5 +1,7 @@
 import '../design/tokens.css'
 import './public-site.css'
+import { hasBlog, hasDocs } from '@disposabl/kit/content'
+import { apiEnabled } from '@disposabl/kit/features'
 import { Link } from 'one'
 import type { ReactNode } from 'react'
 import { DisposablMark } from '../design/Brand'
@@ -51,6 +53,21 @@ export function PublicPageShell({
               >
                 Changelog
               </a>
+              {hasDocs ? (
+                <a href="/docs" className="ds-pub-nav-link">
+                  Docs
+                </a>
+              ) : null}
+              {hasBlog ? (
+                <a href="/blog" className="ds-pub-nav-link">
+                  Blog
+                </a>
+              ) : null}
+              {apiEnabled ? (
+                <a href="/openapi" className="ds-pub-nav-link">
+                  API
+                </a>
+              ) : null}
             </div>
 
             {canSignIn && onSignIn ? (
@@ -87,6 +104,21 @@ export function PublicPageShell({
             <a href="/changelog" className="ds-pub-nav-link">
               Changelog
             </a>
+            {hasDocs ? (
+              <a href="/docs" className="ds-pub-nav-link">
+                Docs
+              </a>
+            ) : null}
+            {hasBlog ? (
+              <a href="/blog" className="ds-pub-nav-link">
+                Blog
+              </a>
+            ) : null}
+            {apiEnabled ? (
+              <a href="/openapi" className="ds-pub-nav-link">
+                API
+              </a>
+            ) : null}
             <a href="/legal/privacy" className="ds-pub-nav-link">
               Privacy
             </a>

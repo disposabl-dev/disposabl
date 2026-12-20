@@ -13,7 +13,8 @@
     "web",
     "android",
     "ios",
-    "macos"
+    "macos",
+    "api"
   ],
   "updates": {
     "runtimeVersion": "3.0"

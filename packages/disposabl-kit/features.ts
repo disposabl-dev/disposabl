@@ -4,6 +4,9 @@ export { project }
 
 const features: readonly string[] =
   'features' in project && Array.isArray(project.features) ? project.features : []
+const platforms: readonly string[] =
+  'platforms' in project && Array.isArray(project.platforms) ? project.platforms : []
+export const apiEnabled = platforms.includes('api')
 export const paymentsEnabled = features.includes('payments')
 export const billingEnabled = paymentsEnabled || features.includes('billing')
 export const authenticationEnabled = paymentsEnabled || features.includes('authentication')
