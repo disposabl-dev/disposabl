@@ -6,8 +6,8 @@
 
 Every screen in Disposabl now leads with one clear next action and cleaner visual hierarchy.
 
-- Redesigned Guides with crisp light-and-dark illustrations and a full-screen walkthrough view, removing duplicate rows.
-- Simplified App details with a single primary action, cleaner Apps list filters, and jargon-free radio choices for installing on iPhone and Android (plus system Share support).
+- Redesigned Guides with crisp light-and-dark illustrations in a cleaner, single-grid layout and a full-screen walkthrough view.
+- Simplified App details with a single primary action, cleaner Apps list filters, and clear, jargon-free choices for installing on iPhone and Android (plus system Share support).
 - Added confirmation alerts before deleting an app or canceling an App Store review, unified starter ideas across New app and Chat, and spelled out credits clearly across every plan card.
 
 ### Calmer navigation, simpler chat, and private account controls

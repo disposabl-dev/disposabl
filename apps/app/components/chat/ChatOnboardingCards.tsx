@@ -465,9 +465,9 @@ export function ChatBillingCard({
           )
         })}
 
-        {topups.map((pack) => {
+        {topups.map((pack, idx) => {
           const isLoading = pendingProductId === pack.id
-          const onlyTopup = upgradePlans.length === 0
+          const onlyTopup = upgradePlans.length === 0 && idx === 0
           return (
             <div key={pack.id} className={`ds-gate-plan${onlyTopup ? ' is-featured' : ''}`}>
               <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>

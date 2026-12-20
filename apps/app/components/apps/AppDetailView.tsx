@@ -227,7 +227,7 @@ export function AppDetailView({
               style={{ minHeight: 38, padding: '0 14px', borderRadius: 999, fontSize: 13.5 }}
             >
               <Glyph name="chat" size={14} />
-              <span>Edit in chat</span>
+              <span>Edit in Chat</span>
             </button>
             <Menu.Root>
               <Menu.Trigger
@@ -455,6 +455,9 @@ export function AppDetailView({
                     <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
                   </Menu.Item>
                 ) : null}
+                <Menu.Separator
+                  style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                />
                 <Menu.Item
                   className="ds-menu-item is-danger"
                   onClick={() => {
@@ -818,7 +821,7 @@ export function AppDetailView({
                           <div className="ds-row" style={{ flexWrap: 'wrap' }}>
                             {imgs.map((p, i) => (
                               <MediaViewer.Thumbnail
-                                key={p.storageId}
+                                key={p.storageId || `${p.url}-${i}`}
                                 index={i}
                                 className="ds-proof-thumb"
                               >
@@ -867,7 +870,10 @@ export function AppDetailView({
                 className="ds-btn ds-primary-pill"
                 disabled={deleting}
                 onClick={() => void handleDelete()}
-                style={{ backgroundColor: 'var(--ds-error)', color: '#ffffff' }}
+                style={{
+                  backgroundColor: 'var(--ds-error)',
+                  color: 'light-dark(#ffffff, #190709)',
+                }}
               >
                 <span>{deleting ? 'Deleting…' : 'Delete'}</span>
               </button>

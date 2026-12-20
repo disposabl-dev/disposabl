@@ -119,9 +119,14 @@ function SharedOverlays() {
     if (!installSheet) return
     const { app, platform: plat, downloadUrl, branchLabel, siblings } = installSheet
     const pool = siblings ?? app.deployments
-    const iosUrl = plat === 'ios' ? downloadUrl : pool.find((d) => d.platform === 'ios')?.url
+    const iosUrl =
+      plat === 'ios'
+        ? (downloadUrl ?? pool.find((d) => d.platform === 'ios')?.url)
+        : pool.find((d) => d.platform === 'ios')?.url
     const androidUrl =
-      plat === 'android' ? downloadUrl : pool.find((d) => d.platform === 'android')?.url
+      plat === 'android'
+        ? (downloadUrl ?? pool.find((d) => d.platform === 'android')?.url)
+        : pool.find((d) => d.platform === 'android')?.url
     openNearbySheet({ app, platform: plat, branchLabel, iosUrl, androidUrl })
   }
 

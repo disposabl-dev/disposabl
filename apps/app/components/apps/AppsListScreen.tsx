@@ -87,11 +87,11 @@ export function AppsListScreen() {
             <Menu.Trigger
               className="ds-btn ds-filter-chip"
               aria-label="More platform filters"
-              aria-pressed={Boolean(activeExtra)}
+              data-active={activeExtra ? 'true' : undefined}
             >
               {activeExtra ? <PlatformIcon platform={activeExtra.id} size={13.5} /> : null}
               <span>{activeExtra ? activeExtra.label : 'More'}</span>
-              <Glyph name="chevron-down" size={11} color="var(--ds-ink-muted)" />
+              <Glyph name="chevron-down" size={11} />
             </Menu.Trigger>
             <Menu.Popup align="start" sideOffset={6} className="ds-menu-popup">
               <Menu.RadioGroup

@@ -264,6 +264,11 @@ export function AppsListView<T extends AppsListViewItem>({
       .sort((a, b) => (b.lastActivityAt ?? b._creationTime) - (a.lastActivityAt ?? a._creationTime))
   }, [apps, platformFilter, query])
 
+  const availableExtraFilters = useMemo(
+    () => EXTRA_PLATFORM_FILTERS.filter((f) => apps.some((a) => a.platforms.includes(f.id))),
+    [apps],
+  )
+
   if (mcp && mcpDetail) {
     return (
       <InlineAppDetail
@@ -275,11 +280,6 @@ export function AppsListView<T extends AppsListViewItem>({
       />
     )
   }
-
-  const availableExtraFilters = useMemo(
-    () => EXTRA_PLATFORM_FILTERS.filter((f) => apps.some((a) => a.platforms.includes(f.id))),
-    [apps],
-  )
 
   const filterChips = (
     <>
@@ -459,6 +459,10 @@ export function AppsListView<T extends AppsListViewItem>({
               <div
                 key={app._id}
                 className="ds-app-row"
+                onClick={() => {
+                  onSelectionFeedback?.()
+                  handleSelectApp?.(app)
+                }}
                 style={
                   selected
                     ? {
@@ -473,7 +477,8 @@ export function AppsListView<T extends AppsListViewItem>({
                   type="button"
                   className="ds-btn ds-app-row-main"
                   aria-label={`Open ${app.name} details`}
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation()
                     onSelectionFeedback?.()
                     handleSelectApp?.(app)
                   }}

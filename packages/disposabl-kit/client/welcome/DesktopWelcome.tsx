@@ -11,11 +11,11 @@ import studio from './pulse-studio.jpg'
 import scout from './codebase-scout.jpg'
 
 const SLIDES = [
-  [chef, 'Pocket Chef', 'Make your own software'],
-  [drift, 'Neon Drift', 'Build games for every screen'],
-  [inbox, 'Inbox Zero', 'Run AI agents on autopilot'],
-  [studio, 'Pulse Studio', 'Craft apps that feel native'],
-  [scout, 'Codebase Scout', 'Ship apps, games & AI agents'],
+  [chef, 'Pocket Chef'],
+  [drift, 'Neon Drift'],
+  [inbox, 'Inbox Zero'],
+  [studio, 'Pulse Studio'],
+  [scout, 'Codebase Scout'],
 ] as const
 
 /**

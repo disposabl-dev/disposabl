@@ -131,14 +131,16 @@ export function StoryPlayer() {
             <Dialog.Title className="ds-story-title ds-truncate">{story.title}</Dialog.Title>
           </div>
           <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
-            <button
-              type="button"
-              className="ds-btn ds-story-ctrl"
-              aria-label={paused ? 'Resume guide' : 'Pause guide'}
-              onClick={() => handleTogglePause()}
-            >
-              <Glyph name={paused ? 'play' : 'pause'} size={15} />
-            </button>
+            {!reducedMotion ? (
+              <button
+                type="button"
+                className="ds-btn ds-story-ctrl"
+                aria-label={paused ? 'Resume guide' : 'Pause guide'}
+                onClick={() => handleTogglePause()}
+              >
+                <Glyph name={paused ? 'play' : 'pause'} size={15} />
+              </button>
+            ) : null}
             <Dialog.Close className="ds-btn ds-story-ctrl" aria-label="Close guide">
               <Glyph name="close" size={17} />
             </Dialog.Close>
@@ -147,17 +149,18 @@ export function StoryPlayer() {
       </div>
 
       <div className="ds-story-stage">
-        <GuideArtwork kind={slide.art} size="hero" />
-      </div>
-
-      <div className="ds-story-tap" style={{ zIndex: 2 }}>
-        <button
-          type="button"
-          aria-label="Previous slide"
-          onClick={handlePrev}
-          style={{ flex: 3 }}
-        />
-        <button type="button" aria-label="Next slide" onClick={handleNext} style={{ flex: 7 }} />
+        <div style={{ pointerEvents: 'none', width: '100%' }}>
+          <GuideArtwork kind={slide.art} size="hero" />
+        </div>
+        <div className="ds-story-tap">
+          <button
+            type="button"
+            aria-label="Previous slide"
+            onClick={handlePrev}
+            style={{ flex: 3 }}
+          />
+          <button type="button" aria-label="Next slide" onClick={handleNext} style={{ flex: 7 }} />
+        </div>
       </div>
 
       <div className="ds-story-foot" style={{ zIndex: 4 }}>
@@ -179,10 +182,17 @@ export function StoryPlayer() {
               <span>Try in Chat</span>
             </button>
           ) : (
-            <button type="button" className="ds-btn ds-story-next" onClick={handleNext}>
-              <span>{slideIndex + 1 < story.slides.length ? 'Next' : 'Done'}</span>
-              <Glyph name="chevron-right" size={16} />
-            </button>
+            (() => {
+              const hasMoreSlides = slideIndex + 1 < story.slides.length
+              const hasNextStory = storyIndex + 1 < GUIDE_STORIES.length
+              const label = hasMoreSlides ? 'Next' : hasNextStory ? 'Next guide' : 'Done'
+              return (
+                <button type="button" className="ds-btn ds-story-next" onClick={handleNext}>
+                  <span>{label}</span>
+                  {hasMoreSlides || hasNextStory ? <Glyph name="chevron-right" size={16} /> : null}
+                </button>
+              )
+            })()
           )}
         </div>
       </div>

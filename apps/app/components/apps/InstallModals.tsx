@@ -1,6 +1,6 @@
 import { One, platform } from 'one'
 import { Dialog, Tabs } from 'one/ui'
-import { useMemo, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   browserInstallUrl,
   resolveBinaryArtifactUrl,
@@ -78,25 +78,30 @@ function ModalShell({
 function InstallChoiceCard({
   selected,
   onSelect,
+  onKeyDown,
+  radioRef,
   title,
   badge,
   subtitle,
-  children,
 }: {
   selected: boolean
   onSelect: () => void
+  onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void
+  radioRef: (el: HTMLButtonElement | null) => void
   title: string
   badge: string
   subtitle: string
-  children?: ReactNode
 }) {
   return (
     <div className={`ds-install-choice${selected ? ' is-selected' : ''}`}>
       <button
+        ref={radioRef}
         type="button"
         role="radio"
         aria-checked={selected}
+        tabIndex={selected ? 0 : -1}
         className="ds-btn ds-install-choice-head"
+        onKeyDown={onKeyDown}
         onClick={() => {
           hapticSelection()
           onSelect()
@@ -113,7 +118,6 @@ function InstallChoiceCard({
           </span>
         </div>
       </button>
-      {selected && children ? <div className="ds-install-choice-body">{children}</div> : null}
     </div>
   )
 }
@@ -147,6 +151,33 @@ function MobileInstallModal({
   const [choice, setChoice] = useState<InstallChoiceId>(() =>
     IS_MACOS && onOpenNearby ? 'mac' : 'direct',
   )
+  const radioRefs = useRef<Partial<Record<InstallChoiceId, HTMLButtonElement | null>>>({})
+  const availableChoices: readonly InstallChoiceId[] = previewMode
+    ? ['direct', 'mac']
+    : ['direct', 'mac', 'store']
+  const effectiveChoice: InstallChoiceId = previewMode && choice === 'store' ? 'direct' : choice
+
+  const handleRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const idx = availableChoices.indexOf(effectiveChoice)
+    if (idx < 0) return
+    let nextIdx = -1
+    if (event.key === 'ArrowDown' || event.key === 'ArrowRight') {
+      nextIdx = (idx + 1) % availableChoices.length
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowLeft') {
+      nextIdx = (idx - 1 + availableChoices.length) % availableChoices.length
+    } else if (event.key === 'Home') {
+      nextIdx = 0
+    } else if (event.key === 'End') {
+      nextIdx = availableChoices.length - 1
+    }
+    if (nextIdx >= 0) {
+      event.preventDefault()
+      const nextId = availableChoices[nextIdx]!
+      hapticSelection()
+      setChoice(nextId)
+      radioRefs.current[nextId]?.focus()
+    }
+  }
 
   if (IS_STORE_MOBILE) {
     return (
@@ -200,11 +231,11 @@ function MobileInstallModal({
 
   const handlePrimaryAction = () => {
     hapticSelection()
-    if (choice === 'direct') {
+    if (effectiveChoice === 'direct') {
       void openExternalUrl(isIos ? APPDROP_URL : binaryUrl)
       return
     }
-    if (choice === 'mac') {
+    if (effectiveChoice === 'mac') {
       handleMacOption()
       return
     }
@@ -213,11 +244,11 @@ function MobileInstallModal({
   }
 
   const primaryLabel =
-    choice === 'direct'
+    effectiveChoice === 'direct'
       ? isIos
         ? 'Open AppDrop'
         : 'Download for Android'
-      : choice === 'mac'
+      : effectiveChoice === 'mac'
         ? IS_MACOS && onOpenNearby
           ? 'Install to nearby device'
           : 'Get Disposabl for Mac'
@@ -245,8 +276,12 @@ function MobileInstallModal({
 
       <div role="radiogroup" aria-label="Install method" className="ds-col" style={{ gap: 8 }}>
         <InstallChoiceCard
-          selected={choice === 'direct'}
+          selected={effectiveChoice === 'direct'}
           onSelect={() => setChoice('direct')}
+          onKeyDown={handleRadioKeyDown}
+          radioRef={(el) => {
+            radioRefs.current.direct = el
+          }}
           title={isIos ? 'No Mac needed' : 'Direct install'}
           badge="Free"
           subtitle={
@@ -254,47 +289,15 @@ function MobileInstallModal({
               ? 'Download the app package and install straight from your browser with AppDrop.'
               : 'Scan with your phone camera or download directly — no store account required.'
           }
-        >
-          <div className="ds-row" style={{ gap: 14, flexWrap: 'wrap', alignItems: 'center' }}>
-            <QrVectorView value={binaryUrl} size={112} />
-            <div className="ds-col" style={{ flex: 1, minWidth: 150, gap: 8 }}>
-              <span style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}>
-                {isIos
-                  ? 'Download the build file or copy its link to upload in AppDrop.'
-                  : 'Scan this QR code on your Android phone to install right away.'}
-              </span>
-              <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {isIos ? (
-                  <button
-                    type="button"
-                    className="ds-btn ds-secondary-pill ds-pill-sm"
-                    onClick={() => void openExternalUrl(binaryUrl)}
-                  >
-                    <Glyph name="download" size={13} />
-                    <span>Download build</span>
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                  aria-label="Copy install link"
-                  onClick={() => {
-                    void copyText(binaryUrl)
-                    hapticSelection()
-                    showToast('Install link copied', 'success')
-                  }}
-                >
-                  <Glyph name="copy" size={13} />
-                  <span>Copy link</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </InstallChoiceCard>
+        />
 
         <InstallChoiceCard
-          selected={choice === 'mac'}
+          selected={effectiveChoice === 'mac'}
           onSelect={() => setChoice('mac')}
+          onKeyDown={handleRadioKeyDown}
+          radioRef={(el) => {
+            radioRefs.current.mac = el
+          }}
           title="With your Mac"
           badge="Free"
           subtitle={
@@ -306,8 +309,12 @@ function MobileInstallModal({
 
         {!previewMode ? (
           <InstallChoiceCard
-            selected={choice === 'store'}
+            selected={effectiveChoice === 'store'}
             onSelect={() => setChoice('store')}
+            onKeyDown={handleRadioKeyDown}
+            radioRef={(el) => {
+              radioRefs.current.store = el
+            }}
             title={isIos ? 'App Store & TestFlight' : 'Google Play'}
             badge={isIos ? '$99/yr' : '$25 once'}
             subtitle={
@@ -318,6 +325,47 @@ function MobileInstallModal({
           />
         ) : null}
       </div>
+
+      {effectiveChoice === 'direct' ? (
+        <div
+          className="ds-modal-hero"
+          style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}
+        >
+          <QrVectorView value={binaryUrl} size={108} />
+          <div className="ds-col" style={{ flex: 1, minWidth: 150, gap: 8 }}>
+            <span style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}>
+              {isIos
+                ? 'Download the build file or copy its link to upload in AppDrop.'
+                : 'Scan this QR code on your Android phone to install right away.'}
+            </span>
+            <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {isIos ? (
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  onClick={() => void openExternalUrl(binaryUrl)}
+                >
+                  <Glyph name="download" size={13} />
+                  <span>Download build</span>
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                aria-label="Copy install link"
+                onClick={() => {
+                  void copyText(binaryUrl)
+                  hapticSelection()
+                  showToast('Install link copied', 'success')
+                }}
+              >
+                <Glyph name="copy" size={13} />
+                <span>Copy link</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
 
       <button
         type="button"
@@ -354,23 +402,76 @@ export function QrShareModal({
   const targetUrl = useMemo(() => {
     if (effectiveTarget === 'web') {
       const dep = app.deployments.find((d) => d.platform === 'web' && d.url)
-      return dep?.url || `https://${app.slug}.disposabl.xyz`
+      return dep?.url || `https://${app.slug}.disposabl.dev`
     }
     return resolveBinaryArtifactUrl(app, effectiveTarget)
   }, [app, effectiveTarget])
 
   const handleNativeShare = async () => {
     hapticSelection()
+    const items: Array<{ type: 'text' | 'url'; value: string }> = []
+    if (app.name.trim()) items.push({ type: 'text', value: app.name.trim() })
+    items.push({ type: 'url', value: targetUrl })
     try {
-      await One.Share.share([
-        { type: 'text', value: app.name },
-        { type: 'url', value: targetUrl },
-      ])
-    } catch {
-      await copyText(targetUrl)
-      showToast('Link copied', 'success')
+      await One.Share.share(items)
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : ''
+      if (code === 'E_SHARE_BUSY') return
+      try {
+        await copyText(targetUrl)
+        showToast('Link copied', 'success')
+      } catch {
+        showToast('Could not copy link', 'error')
+      }
     }
   }
+
+  const shareBody = (
+    <div className="ds-col" style={{ alignItems: 'center', gap: 14, paddingBlock: 6 }}>
+      <QrVectorView value={targetUrl} size={168} />
+      <div
+        className="ds-truncate"
+        style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)', maxWidth: '100%' }}
+      >
+        {targetUrl}
+      </div>
+      <div className="ds-row" style={{ gap: 8, width: '100%' }}>
+        <button
+          type="button"
+          className="ds-btn ds-coral-pill"
+          style={{ flex: 1, minHeight: 42 }}
+          onClick={() => void handleNativeShare()}
+        >
+          <Glyph name="share" size={14} />
+          <span>Share</span>
+        </button>
+        <button
+          type="button"
+          className="ds-btn ds-secondary-pill"
+          style={{ minHeight: 42 }}
+          onClick={() => {
+            void copyText(targetUrl)
+            hapticSelection()
+            showToast('Link copied', 'success')
+          }}
+        >
+          <Glyph name="copy" size={14} />
+          <span>Copy</span>
+        </button>
+        <button
+          type="button"
+          className="ds-btn ds-icon-circle-sm"
+          aria-label="Open link"
+          onClick={() => void openExternalUrl(targetUrl)}
+        >
+          <Glyph name="external" size={15} />
+        </button>
+      </div>
+    </div>
+  )
 
   return (
     <ModalShell
@@ -386,6 +487,7 @@ export function QrShareModal({
             hapticSelection()
             setTarget(next as 'web' | 'ios' | 'android')
           }}
+          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
         >
           <Tabs.List aria-label="Choose link platform" className="ds-modal-seg">
             {(
@@ -401,50 +503,11 @@ export function QrShareModal({
               </Tabs.Tab>
             ))}
           </Tabs.List>
+          <Tabs.Panel value={target}>{shareBody}</Tabs.Panel>
         </Tabs.Root>
-      ) : null}
-
-      <div className="ds-col" style={{ alignItems: 'center', gap: 14, paddingBlock: 6 }}>
-        <QrVectorView value={targetUrl} size={168} />
-        <div
-          className="ds-truncate"
-          style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)', maxWidth: '100%' }}
-        >
-          {targetUrl}
-        </div>
-        <div className="ds-row" style={{ gap: 8, width: '100%' }}>
-          <button
-            type="button"
-            className="ds-btn ds-coral-pill"
-            style={{ flex: 1, minHeight: 42 }}
-            onClick={() => void handleNativeShare()}
-          >
-            <Glyph name="share" size={14} />
-            <span>Share</span>
-          </button>
-          <button
-            type="button"
-            className="ds-btn ds-secondary-pill"
-            style={{ minHeight: 42 }}
-            onClick={() => {
-              void copyText(targetUrl)
-              hapticSelection()
-              showToast('Link copied', 'success')
-            }}
-          >
-            <Glyph name="copy" size={14} />
-            <span>Copy</span>
-          </button>
-          <button
-            type="button"
-            className="ds-btn ds-icon-circle-sm"
-            aria-label="Open link"
-            onClick={() => void openExternalUrl(targetUrl)}
-          >
-            <Glyph name="external" size={15} />
-          </button>
-        </div>
-      </div>
+      ) : (
+        shareBody
+      )}
     </ModalShell>
   )
 }

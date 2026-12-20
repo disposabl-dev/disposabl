@@ -107,6 +107,8 @@ export function NewAppSheet() {
     try {
       const uploaded =
         filesToSend.length > 0 ? await uploadPendingAttachments(filesToSend, generateUploadUrl) : []
+      // Clear ref before closing so unmount cleanup never revokes demo-mode attachment preview URIs.
+      pendingFilesRef.current = []
       setPrompt('')
       setPendingFiles([])
       setNewAppSheetOpen(false)
