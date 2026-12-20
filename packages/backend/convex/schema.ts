@@ -4,9 +4,12 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
   agentThreadState,
+  appDomainState,
   connectionFlowState,
   deploymentState,
   deploymentType,
+  domainRoutingMode,
+  domainSource,
   oauthProvider,
   platform,
   presentedDeployment,
@@ -140,6 +143,33 @@ export default defineSchema({
     syncedConvexAt: v.optional(v.number()),
     updatedAt: v.number(),
   }).index("by_appId_and_name", ["appId", "name"]),
+
+  appDomains: defineTable({
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    hostname: v.string(),
+    apexDomain: v.string(),
+    isApex: v.boolean(),
+    routingMode: domainRoutingMode,
+    source: domainSource,
+    isPrimary: v.boolean(),
+    verificationToken: v.string(),
+    state: appDomainState,
+    createdAt: v.number(),
+    updatedAt: v.number(),
+  })
+    .index("by_userId", ["userId"])
+    .index("by_hostname", ["hostname"])
+    .index("by_appId_and_hostname", ["appId", "hostname"])
+    .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
+
+  domainSearchRateLimits: defineTable({
+    userId: v.id("users"),
+    windowTimestamps: v.array(v.number()),
+    dayKey: v.string(),
+    dayCount: v.number(),
+    updatedAt: v.number(),
+  }).index("by_userId", ["userId"]),
 
   previews: defineTable({
     appId: v.id("apps"),

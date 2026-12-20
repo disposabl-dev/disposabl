@@ -22,6 +22,7 @@ import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
 import { PublishSummaryRow } from './PublishSummaryRow'
+import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
 
 const QrShareModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
@@ -78,6 +79,7 @@ export function AppDetailView({
     launchPromptInChat,
     openInstallSheet,
     openPublishSheet,
+    openDomainsSheet,
     openNearbySheet,
     showToast,
   } = useWorkspace()
@@ -240,6 +242,18 @@ export function AppDetailView({
                 <Glyph name="more" size={16} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openDomainsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'globe' }}>
+                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Custom domains</span>
+                </Menu.Item>
                 {hasMobileStores ? (
                   <Menu.Item
                     className="ds-menu-item"
@@ -401,6 +415,18 @@ export function AppDetailView({
                 <Glyph name="more" size={15} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openDomainsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'globe' }}>
+                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Custom domains</span>
+                </Menu.Item>
                 {canInstallNearby ? (
                   <Menu.Item
                     className="ds-menu-item"
@@ -608,6 +634,16 @@ export function AppDetailView({
           }}
         />
       ) : null}
+
+      <DomainsSummaryRow
+        app={app}
+        isDemo={isDemo}
+        isAuthenticated={isAuthenticated}
+        onOpenDomains={() => {
+          hapticSelection()
+          openDomainsSheet({ app })
+        }}
+      />
 
       <section aria-label="Production and branch previews" className="ds-row-list">
         <div className="ds-release-row" data-selected={prodSelected ? 'true' : undefined}>

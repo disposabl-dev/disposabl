@@ -65,6 +65,10 @@ export type PublishSheetRequest = {
   store: StoreKind
 }
 
+export type DomainsSheetRequest = {
+  app: AppItem
+}
+
 export type NearbySheetRequest = {
   app: AppItem
   platform: 'ios' | 'android'
@@ -143,6 +147,9 @@ export type WorkspaceContextValue = {
   publishSheet: PublishSheetRequest | null
   openPublishSheet: (req: PublishSheetRequest) => void
   closePublishSheet: () => void
+  domainsSheet: DomainsSheetRequest | null
+  openDomainsSheet: (req: DomainsSheetRequest) => void
+  closeDomainsSheet: () => void
   nearbySheet: NearbySheetRequest | null
   openNearbySheet: (req: NearbySheetRequest) => void
   closeNearbySheet: () => void
@@ -221,6 +228,7 @@ function WorkspaceProviderInner({
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
+  const [domainsSheet, setDomainsSheet] = useState<DomainsSheetRequest | null>(null)
   const [nearbySheet, setNearbySheet] = useState<NearbySheetRequest | null>(null)
   const [pendingInstallTarget, setPendingInstallTarget] = useState<{
     slug: string
@@ -402,6 +410,7 @@ function WorkspaceProviderInner({
 
   const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
   const closePublishSheet = useCallback(() => setPublishSheet(null), [])
+  const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
   const closeNearbySheet = useCallback(() => setNearbySheet(null), [])
 
   const openAppPlatform = useCallback(
@@ -515,6 +524,9 @@ function WorkspaceProviderInner({
       publishSheet,
       openPublishSheet: setPublishSheet,
       closePublishSheet,
+      domainsSheet,
+      openDomainsSheet: setDomainsSheet,
+      closeDomainsSheet,
       nearbySheet,
       openNearbySheet: setNearbySheet,
       closeNearbySheet,
@@ -537,6 +549,7 @@ function WorkspaceProviderInner({
       closeInstallSheet,
       closeNearbySheet,
       closePublishSheet,
+      closeDomainsSheet,
       connectProvider,
       connections,
       connectionsLoaded,
@@ -566,6 +579,7 @@ function WorkspaceProviderInner({
       plansModalOpen,
       previewSheetOpen,
       publishSheet,
+      domainsSheet,
       reportContent,
       selectApp,
       selectedAppSlug,

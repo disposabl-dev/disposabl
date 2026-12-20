@@ -28,6 +28,7 @@ import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
+import { DomainsModal } from '../domains/DomainsModal'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
 import { DuoRootProvider } from '../duo/DuoRootProvider'
@@ -118,6 +119,8 @@ function SharedOverlays() {
     publishSheet,
     openPublishSheet,
     closePublishSheet,
+    domainsSheet,
+    closeDomainsSheet,
     nearbySheet,
     openNearbySheet,
     closeNearbySheet,
@@ -206,6 +209,16 @@ function SharedOverlays() {
             initialStore={publishSheet.store}
           />
         </Suspense>
+      ) : null}
+
+      {domainsSheet ? (
+        <DomainsModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeDomainsSheet()
+          }}
+          app={domainsSheet.app}
+        />
       ) : null}
 
       {previewSheetOpen ? (

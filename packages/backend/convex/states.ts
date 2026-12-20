@@ -172,3 +172,97 @@ export const presentedPreview = v.object({
   proofs: v.optional(v.array(proofItem)),
   verification: v.optional(previewVerification),
 });
+
+export const domainRoutingMode = v.union(v.literal("convex"), v.literal("gateway"));
+export const domainSource = v.union(v.literal("purchased"), v.literal("external"));
+export const domainDnsRecordType = v.union(
+  v.literal("CNAME"),
+  v.literal("A"),
+  v.literal("ALIAS"),
+  v.literal("TXT"),
+);
+export const domainDnsRecordPurpose = v.union(
+  v.literal("routing"),
+  v.literal("verification"),
+  v.literal("ssl"),
+);
+
+export const domainDnsRecord = v.object({
+  type: domainDnsRecordType,
+  host: v.string(),
+  name: v.string(),
+  value: v.string(),
+  purpose: domainDnsRecordPurpose,
+  verified: v.boolean(),
+  observed: v.optional(v.string()),
+});
+
+export const convexDomainSyncStatus = v.union(
+  v.literal("synced"),
+  v.literal("pending_verification"),
+  v.literal("pro_plan_required"),
+  v.literal("not_connected"),
+  v.literal("error"),
+);
+
+export const appDomainState = v.union(
+  v.object({
+    kind: v.literal("pending_dns"),
+    dnsRecords: v.array(domainDnsRecord),
+    convexSyncStatus: convexDomainSyncStatus,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- Convex Pro plan guidance is optional across every domain state
+    convexPlanNote: v.optional(v.string()),
+    statusSummary: v.string(),
+    lastCheckedAt: v.number(),
+    nextCheckAt: v.number(),
+    checkoutUrl: v.optional(v.string()),
+  }),
+  v.object({
+    kind: v.literal("active"),
+    dnsRecords: v.array(domainDnsRecord),
+    convexSyncStatus: convexDomainSyncStatus,
+    convexPlanNote: v.optional(v.string()),
+    statusSummary: v.string(),
+    verifiedAt: v.number(),
+    lastCheckedAt: v.number(),
+    convexVerifiedAt: v.optional(v.number()),
+  }),
+  v.object({
+    kind: v.literal("error"),
+    errorMessage: v.string(),
+    dnsRecords: v.array(domainDnsRecord),
+    convexSyncStatus: convexDomainSyncStatus,
+    convexPlanNote: v.optional(v.string()),
+    failedAt: v.number(),
+    lastCheckedAt: v.number(),
+    checkoutUrl: v.optional(v.string()),
+  }),
+);
+
+export const presentedAppDomain = v.object({
+  _id: v.id("appDomains"),
+  appId: v.id("apps"),
+  hostname: v.string(),
+  apexDomain: v.string(),
+  isApex: v.boolean(),
+  url: v.string(),
+  routingMode: domainRoutingMode,
+  source: domainSource,
+  isPrimary: v.boolean(),
+  status: v.union(
+    v.literal("pending_dns"),
+    v.literal("active"),
+    v.literal("error"),
+  ),
+  statusSummary: v.string(),
+  convexSyncStatus: convexDomainSyncStatus,
+  convexPlanNote: v.optional(v.string()),
+  dnsRecords: v.array(domainDnsRecord),
+  errorMessage: v.optional(v.string()),
+  checkoutUrl: v.optional(v.string()),
+  verifiedAt: v.optional(v.number()),
+  convexVerifiedAt: v.optional(v.number()),
+  lastCheckedAt: v.optional(v.number()),
+  createdAt: v.number(),
+  updatedAt: v.number(),
+});

@@ -525,6 +525,7 @@ describe("disposabl native state machines end-to-end", () => {
     const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
       "agentThread",
+      "appDomain",
       "connectionFlow",
       "deployment",
       "desktopRequest",
