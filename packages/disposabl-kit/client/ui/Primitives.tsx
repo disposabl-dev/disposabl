@@ -2,18 +2,23 @@ import './ui.css'
 import {
   Button as UiButton,
   Dialog as UiDialog,
+  Glass as UiGlass,
   Input as UiInput,
   Sheet as UiSheet,
-  Spinner,
   Switch,
   TextArea as UiTextArea,
 } from 'one/ui'
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { hapticSelection } from './haptic'
+import { ModalClose } from './ModalClose'
+import type { BaseUiProps, GlassCardProps } from './types'
+
+export { Button } from './Button'
+export { Segmented } from './Segmented'
+export type { ButtonProps, GlassCardProps, SegmentedOption, SegmentedProps } from './types'
 
 const cx = (...parts: Array<string | false | undefined>) => parts.filter(Boolean).join(' ')
-type Base = { className?: string; style?: CSSProperties }
-type TextInputProps = Base & {
+type TextInputProps = BaseUiProps & {
   value: string
   onValueChange: (next: string) => void
   placeholder?: string
@@ -21,47 +26,33 @@ type TextInputProps = Base & {
   'aria-label'?: string
 }
 
-export interface ButtonProps extends Base {
-  children: ReactNode
-  variant?: 'primary' | 'secondary' | 'ghost' | 'destructive'
-  size?: 'sm' | 'md' | 'lg'
-  disabled?: boolean
-  loading?: boolean
-  haptic?: boolean
-  'aria-label'?: string
-  onClick?: () => void
-}
-
-export function Button({
+/**
+ * Cross-platform Liquid Glass / native material surface:
+ * SwiftUI Liquid Glass on iOS 26+, NSGlassEffectView on macOS,
+ * Material 3 surfaceContainer on Android, and frosted blur on Web.
+ */
+export function GlassCard({
   children,
-  variant = 'primary',
-  size = 'md',
-  disabled,
-  loading,
-  haptic = true,
+  variant = 'regular',
+  interactive,
+  tint,
   className,
   style,
-  'aria-label': ariaLabel,
-  onClick,
-}: ButtonProps) {
+}: GlassCardProps) {
   return (
-    <UiButton
-      disabled={disabled || loading}
-      aria-label={ariaLabel}
-      className={cx('dsui-btn', `dsui-btn-${variant}`, size !== 'md' && `dsui-btn-${size}`, className)}
+    <UiGlass
+      variant={variant}
+      interactive={interactive}
+      tint={tint}
+      className={cx('dsui-glass-card', className)}
       style={style}
-      onClick={() => {
-        if (haptic) hapticSelection()
-        onClick?.()
-      }}
     >
-      {loading ? <Spinner /> : null}
       {children}
-    </UiButton>
+    </UiGlass>
   )
 }
 
-export function Card({ children, className, style }: Base & { children: ReactNode }) {
+export function Card({ children, className, style }: BaseUiProps & { children: ReactNode }) {
   return (
     <div className={cx('dsui-card', className)} style={style}>
       {children}
@@ -75,7 +66,7 @@ export function Section({
   children,
   className,
   style,
-}: Base & { title?: string; action?: ReactNode; children: ReactNode }) {
+}: BaseUiProps & { title?: string; action?: ReactNode; children: ReactNode }) {
   return (
     <section className={cx('dsui-section', className)} style={style}>
       {title || action ? (
@@ -97,7 +88,7 @@ export function ListRow({
   onClick,
   className,
   style,
-}: Base & {
+}: BaseUiProps & {
   title: ReactNode
   subtitle?: ReactNode
   leading?: ReactNode
@@ -137,45 +128,14 @@ export function Badge({
   tone = 'neutral',
   className,
   style,
-}: Base & { children: ReactNode; tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger' }) {
+}: BaseUiProps & {
+  children: ReactNode
+  tone?: 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+}) {
   return (
     <span className={cx('dsui-badge', `dsui-badge-${tone}`, className)} style={style}>
       {children}
     </span>
-  )
-}
-
-export function Segmented<T extends string>({
-  value,
-  options,
-  onChange,
-  'aria-label': ariaLabel = 'Options',
-  className,
-  style,
-}: Base & {
-  value: T
-  options: ReadonlyArray<{ value: T; label: string }>
-  onChange: (value: T) => void
-  'aria-label'?: string
-}) {
-  return (
-    <div className={cx('dsui-segmented', className)} role="group" aria-label={ariaLabel} style={style}>
-      {options.map((opt) => (
-        <UiButton
-          key={opt.value}
-          className="dsui-segmented-item"
-          aria-pressed={value === opt.value}
-          onClick={() => {
-            if (value !== opt.value) {
-              hapticSelection()
-              onChange(opt.value)
-            }
-          }}
-        >
-          {opt.label}
-        </UiButton>
-      ))}
-    </div>
   )
 }
 
@@ -287,14 +247,15 @@ export function Dialog({
 }) {
   return (
     <UiDialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
-      <UiDialog.Viewport className="dsui-overlay-viewport">
-        <UiDialog.Backdrop className="dsui-overlay-backdrop" />
+      <UiDialog.Backdrop className="dsui-overlay-backdrop" />
+      <UiDialog.Viewport
+        className="dsui-overlay-viewport"
+        nativeSheet={{ presentationDragIndicator: 'visible' }}
+      >
         <UiDialog.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
             <UiDialog.Title className="dsui-overlay-title">{title}</UiDialog.Title>
-            <UiDialog.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
-              Close
-            </UiDialog.Close>
+            <ModalClose onClose={() => onOpenChange(false)} />
           </div>
           {description ? (
             <UiDialog.Description className="dsui-overlay-desc">{description}</UiDialog.Description>
@@ -310,22 +271,27 @@ export function Sheet({
   open,
   onOpenChange,
   title,
+  snapPoints,
   children,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   title: string
+  snapPoints?: ReadonlyArray<number>
   children: ReactNode
 }) {
   return (
-    <UiSheet.Root open={open} onOpenChange={onOpenChange}>
+    <UiSheet.Root
+      open={open}
+      onOpenChange={onOpenChange}
+      snapPoints={snapPoints ? [...snapPoints] : undefined}
+    >
       <UiSheet.Viewport className="dsui-overlay-viewport">
+        <UiSheet.Backdrop className="dsui-overlay-backdrop" />
         <UiSheet.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
             <UiSheet.Title className="dsui-overlay-title">{title}</UiSheet.Title>
-            <UiSheet.Close className="dsui-btn dsui-btn-ghost dsui-btn-sm" aria-label="Close">
-              Close
-            </UiSheet.Close>
+            <ModalClose onClose={() => onOpenChange(false)} />
           </div>
           {open ? children : null}
         </UiSheet.Popup>

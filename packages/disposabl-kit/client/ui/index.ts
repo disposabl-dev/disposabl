@@ -7,6 +7,7 @@ export {
   Dialog,
   EmptyState,
   Field,
+  GlassCard,
   Input,
   ListRow,
   Section,
@@ -15,4 +16,4 @@ export {
   SwitchRow,
   TextArea,
 } from './Primitives'
-export type { ButtonProps } from './Primitives'
+export type { ButtonProps, GlassCardProps, SegmentedOption, SegmentedProps } from './Primitives'

@@ -2,6 +2,14 @@
 
 ## 2026-12-20
 
+### Native iOS Liquid Glass, Android Material 3, and macOS apps by default
+Platforms: iOS, Android, Mac, Web
+
+Apps built with Disposabl now ship true platform-native navigation, controls, and cleaner visual hierarchy on every device.
+
+- Shared controls now render SwiftUI Liquid Glass on iOS, Material 3 Jetpack Compose on Android, and AppKit controls on macOS automatically.
+- Generated apps default to native tab bars, navigation headers, and calm scannable typography without cluttered banners or web-styled chrome.
+
 ### Interactive API reference, built-in docs, and blog publishing
 Platforms: Web, API
 
