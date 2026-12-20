@@ -11,11 +11,11 @@ import studio from './pulse-studio.jpg'
 import scout from './codebase-scout.jpg'
 
 const SLIDES = [
-  [chef, 'Pocket Chef', 'Make your own software'],
-  [drift, 'Neon Drift', 'Build games for every screen'],
-  [inbox, 'Inbox Zero', 'Run AI agents on autopilot'],
-  [studio, 'Pulse Studio', 'Craft apps that feel native'],
-  [scout, 'Codebase Scout', 'Ship apps, games & AI agents'],
+  [chef, 'Pocket Chef'],
+  [drift, 'Neon Drift'],
+  [inbox, 'Inbox Zero'],
+  [studio, 'Pulse Studio'],
+  [scout, 'Codebase Scout'],
 ] as const
 
 /**
@@ -40,7 +40,8 @@ export function DesktopWelcome({
     return () => clearInterval(timer)
   }, [paused, reduced])
 
-  const [image, name, headline] = SLIDES[index]!
+  const [image, name] = SLIDES[index]!
+  const headline = 'Describe it. Build it everywhere.'
   const cardWidth = Math.round(Math.min(Math.max(width * 0.56, 420), 680))
   const cardHeight = Math.round(Math.min(Math.max(height * 0.48, 240), cardWidth * 0.58))
 
@@ -79,8 +80,8 @@ export function DesktopWelcome({
                 width: i === index ? 18 : 6,
                 height: 6,
                 borderRadius: 999,
-                backgroundColor: 'var(--app-foreground)',
-                opacity: i === index ? 0.9 : 0.25,
+                backgroundColor: i === index ? 'var(--accent-cta)' : 'var(--app-foreground)',
+                opacity: i === index ? 1 : 0.22,
               }}
             />
           ))}

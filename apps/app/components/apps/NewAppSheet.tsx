@@ -1,17 +1,15 @@
 import { platform, useWindowSize } from 'one'
 import { SafeArea, Scroll, Sheet, TextArea } from 'one/ui'
-import { useEffect, useState } from 'react'
-import {
-  pickPendingAttachments,
-  uploadPendingAttachments,
-  type PendingAttachment,
-} from '../../lib/attachments'
-import { hapticImpact, hapticSelection } from '../../lib/native'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { uploadPendingAttachments, type PendingAttachment } from '../../lib/attachments'
+import { hapticImpact, hapticSelection, revokePreviewUri } from '../../lib/native'
+import { STARTER_IDEAS } from '../../lib/starters'
 import type { PlatformKey } from '../../lib/types'
 import { joinSpeech, useDictation } from '../../lib/useDictation'
+import { AttachTrigger } from '../chat/AttachTrigger'
 import { DictationButton } from '../chat/DictationControls'
 import { DisposablInlineLoader } from '../design/Brand'
-import { Glyph, PlatformIcon, type GlyphName } from '../design/Icons'
+import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 const CORE_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
@@ -43,52 +41,12 @@ const PLATFORM_NAMES: Record<PlatformKey, string> = {
   'codex-plugin': 'Codex',
 }
 
-const QUICK_IDEAS: ReadonlyArray<{
-  id: string
-  title: string
-  icon: GlyphName
-  targets: PlatformKey[]
-  prompt: string
-}> = [
-  {
-    id: 'secret-santa',
-    title: 'Secret Santa',
-    icon: 'gift',
-    targets: ['web', 'ios', 'android'],
-    prompt:
-      'Build a Secret Santa holiday exchange app where friends join via link, add wishlists, set budgets, and draw matches secretly.',
-  },
-  {
-    id: 'holiday-arcade',
-    title: 'Holiday Arcade',
-    icon: 'flame',
-    targets: ['web', 'ios', 'android'],
-    prompt:
-      'Build a smooth 60 FPS snowy downhill arcade game with touch controls, ghost replays, and a family leaderboard.',
-  },
-  {
-    id: 'holiday-menu',
-    title: 'Holiday Menu',
-    icon: 'meal',
-    targets: ['web', 'ios', 'android'],
-    prompt:
-      'Build a calm Christmas dinner planner where family members claim dishes, share recipes, and track oven prep timers with a smart grocery list.',
-  },
-  {
-    id: 'expense-agent',
-    title: 'Expense Agent',
-    icon: 'terminal',
-    targets: ['web', 'mcp', 'claude-plugin'],
-    prompt:
-      'Build a shared trip & receipt expense agent with a clean web dashboard, MCP server, and Claude plugin that logs and splits bills automatically.',
-  },
-]
-
 export function NewAppSheet() {
   const {
     newAppSheetOpen,
     setNewAppSheetOpen,
     setActiveTab,
+    isDemo,
     sendChatMessage,
     generateUploadUrl,
     showToast,
@@ -98,8 +56,16 @@ export function NewAppSheet() {
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
   const [showMorePlatforms, setShowMorePlatforms] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
+  const pendingFilesRef = useRef<PendingAttachment[]>([])
+  pendingFilesRef.current = pendingFiles
   const [sending, setSending] = useState(false)
   const voice = useDictation(setPrompt)
+
+  useEffect(() => {
+    return () => {
+      for (const att of pendingFilesRef.current) revokePreviewUri(att.uri)
+    }
+  }, [])
 
   useEffect(() => {
     if (voice.error) {
@@ -107,6 +73,10 @@ export function NewAppSheet() {
       voice.dismiss()
     }
   }, [voice.error, voice.dismiss, showToast])
+
+  const handleAddFiles = useCallback((items: PendingAttachment[]) => {
+    setPendingFiles((prev) => [...prev, ...items].slice(0, 5))
+  }, [])
 
   if (!newAppSheetOpen) return null
 
@@ -119,16 +89,6 @@ export function NewAppSheet() {
           : prev
         : [...prev, key],
     )
-  }
-
-  const handlePickFiles = async () => {
-    hapticSelection()
-    try {
-      const next = await pickPendingAttachments(pendingFiles.length, 5)
-      if (next.length) setPendingFiles((prev) => [...prev, ...next].slice(0, 5))
-    } catch {
-      showToast('File picker unavailable', 'error')
-    }
   }
 
   const handleCreate = async () => {
@@ -147,11 +107,16 @@ export function NewAppSheet() {
     try {
       const uploaded =
         filesToSend.length > 0 ? await uploadPendingAttachments(filesToSend, generateUploadUrl) : []
+      // Clear ref before closing so unmount cleanup never revokes demo-mode attachment preview URIs.
+      pendingFilesRef.current = []
       setPrompt('')
       setPendingFiles([])
       setNewAppSheetOpen(false)
       setActiveTab('chat')
       const result = await sendChatMessage(fullMessage, uploaded)
+      if (!isDemo) {
+        for (const att of filesToSend) revokePreviewUri(att.uri)
+      }
       if (result?.steered) showToast('Queued — steering active build')
     } catch {
       showToast('Could not start build', 'error')
@@ -190,13 +155,12 @@ export function NewAppSheet() {
               <Sheet.Close className="ds-btn ds-sheet-close" aria-label="Close">
                 <Glyph name="close" size={18} />
               </Sheet.Close>
-              <strong className="ds-sheet-title">New App</strong>
+              <strong className="ds-sheet-title">New app</strong>
               <span style={{ width: 38 }} aria-hidden="true" />
             </header>
 
             <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
               <div className="ds-new-app-body">
-                {/* Clean, borderless 5-line prompt box (no lines, no blue focus) */}
                 <div className="ds-new-app-composer">
                   {pendingFiles.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -219,7 +183,10 @@ export function NewAppSheet() {
                             type="button"
                             className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
                             aria-label={`Remove ${att.filename}`}
-                            onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== att.id))}
+                            onClick={() => {
+                              revokePreviewUri(att.uri)
+                              setPendingFiles((p) => p.filter((x) => x.id !== att.id))
+                            }}
                           >
                             <Glyph name="close" size={11} />
                           </button>
@@ -241,52 +208,24 @@ export function NewAppSheet() {
                   />
 
                   <div className="ds-row-between">
-                    <button
-                      type="button"
-                      className="ds-btn ds-chat-attach-btn"
-                      aria-label="Attach files"
+                    <AttachTrigger
+                      count={pendingFiles.length}
                       disabled={sending}
-                      onClick={() => void handlePickFiles()}
-                    >
-                      <span className="ds-badge-host">
-                        <Glyph name="plus" size={17} />
-                        {pendingFiles.length > 0 ? (
-                          <span
-                            className="ds-super-badge"
-                            style={{
-                              backgroundColor: 'var(--ds-inverse)',
-                              color: 'var(--ds-inverse-ink)',
-                            }}
-                          >
-                            {pendingFiles.length}
-                          </span>
-                        ) : null}
-                      </span>
-                    </button>
-
-                    <div className="ds-row" style={{ gap: 6 }}>
-                      <DictationButton
-                        phase={voice.phase}
-                        disabled={sending}
-                        size={34}
-                        onPress={() => void voice.toggle()}
-                      />
-                      <button
-                        type="button"
-                        className={`ds-btn ds-chat-send-btn${canSubmit ? ' is-ready' : ''}`}
-                        aria-label="Send prompt"
-                        disabled={!canSubmit}
-                        onClick={() => void handleCreate()}
-                      >
-                        {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15} />}
-                      </button>
-                    </div>
+                      onAdd={handleAddFiles}
+                      onError={(msg) => showToast(msg, 'error')}
+                    />
+                    <DictationButton
+                      phase={voice.phase}
+                      disabled={sending}
+                      quietActive={canSubmit}
+                      size={38}
+                      onPress={() => void voice.toggle()}
+                    />
                   </div>
                 </div>
 
-                {/* Simple 1-tap starter ideas */}
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
-                  {QUICK_IDEAS.map((idea) => (
+                  {STARTER_IDEAS.map((idea) => (
                     <button
                       key={idea.id}
                       type="button"
@@ -294,16 +233,15 @@ export function NewAppSheet() {
                       onClick={() => {
                         hapticSelection()
                         setPrompt(idea.prompt)
-                        setTargets(idea.targets)
+                        setTargets(['web', 'ios', 'android'])
                       }}
                     >
                       <Glyph name={idea.icon} size={13} />
-                      <span>{idea.title}</span>
+                      <span>{idea.label}</span>
                     </button>
                   ))}
                 </div>
 
-                {/* Simple, clean pill platform selector */}
                 <div className="ds-col" style={{ gap: 10 }}>
                   <div className="ds-row-between">
                     <span className="ds-eyebrow">Platforms</span>
@@ -316,14 +254,14 @@ export function NewAppSheet() {
                         setShowMorePlatforms((v) => !v)
                       }}
                       style={{
-                        fontSize: 12,
+                        fontSize: 12.5,
                         fontWeight: 560,
                         color: 'var(--ds-ink-muted)',
-                        minHeight: 26,
-                        padding: '0 6px',
+                        minHeight: 32,
+                        padding: '0 8px',
                       }}
                     >
-                      <span>{showMorePlatforms ? 'Less' : 'More'}</span>
+                      <span>{showMorePlatforms ? 'Fewer' : 'Developer targets'}</span>
                     </button>
                   </div>
 
@@ -371,7 +309,7 @@ export function NewAppSheet() {
             <div className="ds-sheet-footer">
               <button
                 type="button"
-                className="ds-btn ds-primary-pill ds-sheet-cta"
+                className="ds-btn ds-coral-pill ds-sheet-cta"
                 disabled={!canSubmit}
                 onClick={() => void handleCreate()}
               >

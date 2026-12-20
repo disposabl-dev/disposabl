@@ -1,8 +1,12 @@
 import { platform } from 'one'
-import { Dialog, MediaViewer, Menu } from 'one/ui'
+import { AlertDialog, MediaViewer, Menu } from 'one/ui'
 import { lazy, Suspense, useMemo, useState } from 'react'
-import { browserInstallUrl, devSurfaceCommand } from '../../lib/appDistribution'
-import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
+import {
+  browserInstallUrl,
+  devSurfaceCommand,
+  PLATFORM_DISPLAY_NAMES,
+} from '../../lib/appDistribution'
+import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
 import {
   formatRelativeTime,
   humanizePreviewSlug,
@@ -11,27 +15,17 @@ import {
   type AppPreviewItem,
   type PlatformKey,
 } from '../../lib/types'
+import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
 import { PublishSummaryRow } from './PublishSummaryRow'
-import type { StoreKind } from '../../lib/publishingData'
 
-const AndroidInstallModal = lazy(() =>
-  import('./InstallModals').then((m) => ({ default: m.AndroidInstallModal })),
-)
-const IosInstallModal = lazy(() =>
-  import('./InstallModals').then((m) => ({ default: m.IosInstallModal })),
-)
 const QrShareModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
 )
-const NearbyInstallModal = lazy(() =>
-  import('./NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
-)
-const PublishModal = lazy(() => import('./PublishModal').then((m) => ({ default: m.PublishModal })))
 
 const IS_STORE_MOBILE = platform === 'ios' || platform === 'android'
 const IS_MACOS = platform === 'macos'
@@ -82,38 +76,14 @@ export function AppDetailView({
     deleteApp,
     selectApp,
     launchPromptInChat,
+    openInstallSheet,
+    openPublishSheet,
+    openNearbySheet,
     showToast,
   } = useWorkspace()
   const [expandedPreviewId, setExpandedPreviewId] = useState<string | null>(null)
   const [previewSearch, setPreviewSearch] = useState('')
   const [previewFilter, setPreviewFilter] = useState<'all' | 'open' | 'archived'>('all')
-  const [iosModal, setIosModal] = useState<{
-    open: boolean
-    url?: string
-    preview?: boolean
-    branchLabel?: string
-    siblings?: AppDeployment[]
-  }>({
-    open: false,
-  })
-  const [androidModal, setAndroidModal] = useState<{
-    open: boolean
-    url?: string
-    preview?: boolean
-    branchLabel?: string
-    siblings?: AppDeployment[]
-  }>({ open: false })
-  const [nearbyModal, setNearbyModal] = useState<{
-    open: boolean
-    branchLabel?: string
-    iosUrl?: string
-    androidUrl?: string
-    platform?: 'ios' | 'android'
-  }>({ open: false })
-  const [publishModal, setPublishModal] = useState<{ open: boolean; store: StoreKind }>({
-    open: false,
-    store: 'apple',
-  })
   const [qrOpen, setQrOpen] = useState(false)
   const [devOpen, setDevOpen] = useState(false)
   const [errorInspect, setErrorInspect] = useState<AppDeployment | null>(null)
@@ -169,9 +139,14 @@ export function AppDetailView({
         void openExternalUrl(browserInstallUrl(app.slug, target))
         return
       }
-      if (target === 'ios')
-        setIosModal({ open: true, url: dep?.url, preview: isPreview, branchLabel, siblings })
-      else setAndroidModal({ open: true, url: dep?.url, preview: isPreview, branchLabel, siblings })
+      openInstallSheet({
+        app,
+        platform: target,
+        downloadUrl: dep?.url,
+        preview: isPreview,
+        branchLabel,
+        siblings,
+      })
       return
     }
     if (target === 'macos') {
@@ -210,9 +185,154 @@ export function AppDetailView({
   const prodSelected = Boolean(
     embeddedInSplit && (!selectedPreviewUrl || (webDep?.url && selectedPreviewUrl === webDep.url)),
   )
+  const primaryLiveUrl = webDep?.status === 'success' ? webDep.url : undefined
+  const platformSummary = visibleProdPlatforms
+    .map((k) => PLATFORM_DISPLAY_NAMES[k] ?? k)
+    .join(' · ')
 
   return (
     <div className={`ds-app-detail-container ds-detail-wrap${embeddedInSplit ? ' is-split' : ''}`}>
+      {!embeddedInSplit ? (
+        <header className="ds-detail-hero">
+          <div className="ds-row" style={{ gap: 14, minWidth: 0, flex: 1 }}>
+            <AppGlyphTile name={app.name} slug={app.slug} size={56} />
+            <div className="ds-col" style={{ minWidth: 0, gap: 3 }}>
+              <h2 className="ds-detail-hero-title ds-truncate">{app.name}</h2>
+              <span className="ds-detail-hero-meta ds-truncate">
+                {platformSummary ? `${platformSummary} · ` : ''}
+                {formatRelativeTime(app.lastActivityAt)}
+              </span>
+            </div>
+          </div>
+          <div className="ds-row" style={{ gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
+            {primaryLiveUrl ? (
+              <button
+                type="button"
+                className="ds-btn ds-coral-pill"
+                aria-label={`Open ${app.name}`}
+                onClick={() => {
+                  hapticSelection()
+                  void openExternalUrl(primaryLiveUrl)
+                }}
+              >
+                <span>Open</span>
+                <Glyph name="external" size={13.5} />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className={`ds-btn ${primaryLiveUrl ? 'ds-secondary-pill' : 'ds-coral-pill'}`}
+              aria-label={`Edit ${app.name} in Chat`}
+              onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
+              style={{ minHeight: 38, padding: '0 14px', borderRadius: 999, fontSize: 13.5 }}
+            >
+              <Glyph name="chat" size={14} />
+              <span>Edit in Chat</span>
+            </button>
+            <Menu.Root>
+              <Menu.Trigger
+                className="ds-btn ds-icon-circle-sm"
+                aria-label={`More actions for ${app.name}`}
+              >
+                <Glyph name="more" size={16} />
+              </Menu.Trigger>
+              <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                {hasMobileStores ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      openPublishSheet({
+                        app,
+                        store: app.platforms.includes('ios') ? 'apple' : 'play',
+                      })
+                    }}
+                  >
+                    <Menu.ItemIcon ios={{ name: 'square.and.arrow.up' }}>
+                      <Glyph name="share" size={14} color="var(--ds-ink-secondary)" />
+                    </Menu.ItemIcon>
+                    <span>Publish to stores</span>
+                  </Menu.Item>
+                ) : null}
+                {canInstallNearby ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      openNearbySheet({
+                        app,
+                        iosUrl: iosDep?.url,
+                        androidUrl: androidDep?.url,
+                        platform: app.platforms.includes('ios') ? 'ios' : 'android',
+                      })
+                    }}
+                  >
+                    <Menu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
+                      <Glyph name="device-install" size={14} color="var(--ds-ink-secondary)" />
+                    </Menu.ItemIcon>
+                    <span>Install nearby</span>
+                  </Menu.Item>
+                ) : null}
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
+                    hapticSelection()
+                    showToast('Link copied', 'success')
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'doc.on.doc' }}>
+                    <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Copy link</span>
+                </Menu.Item>
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    setQrOpen(true)
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'qrcode' }}>
+                    <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Share QR code</span>
+                </Menu.Item>
+                {devSurfaces.length > 0 ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      setDevOpen((v) => !v)
+                    }}
+                  >
+                    <Menu.ItemIcon ios={{ name: 'terminal' }}>
+                      <PlatformIcon platform="mcp" size={14} />
+                    </Menu.ItemIcon>
+                    <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
+                  </Menu.Item>
+                ) : null}
+                <Menu.Separator
+                  style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                />
+                <Menu.Item
+                  className="ds-menu-item is-danger"
+                  onClick={() => {
+                    hapticNotification('warning')
+                    setDeleteOpen(true)
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'trash' }}>
+                    <Glyph name="trash" size={14} color="var(--ds-error)" />
+                  </Menu.ItemIcon>
+                  <span>Delete app</span>
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Root>
+          </div>
+        </header>
+      ) : null}
+
       {!embeddedInSplit ? (
         <LivePreview
           app={app}
@@ -228,120 +348,132 @@ export function AppDetailView({
           {activeAppPreviews.length > 0 ? (
             <span
               className="ds-tabular"
-              style={{ fontSize: 11, fontWeight: 600, color: 'var(--ds-ink-muted)' }}
+              style={{ fontSize: 12, fontWeight: 600, color: 'var(--ds-ink-muted)' }}
             >
               · {1 + activeAppPreviews.length}
             </span>
           ) : null}
         </div>
 
-        <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-          {hasMobileStores ? (
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill"
-              aria-label={`Publish ${app.name} to app stores`}
-              onClick={() => {
-                hapticSelection()
-                setPublishModal({
-                  open: true,
-                  store: app.platforms.includes('ios') ? 'apple' : 'play',
-                })
-              }}
-              style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
-            >
-              <Glyph name="share" size={13} />
-              <span>Publish</span>
-            </button>
-          ) : null}
-
-          {!(embeddedInSplit && activeTab === 'chat') ? (
-            <button
-              type="button"
-              className="ds-btn ds-primary-pill"
-              aria-label={`Edit ${app.name} in Chat`}
-              onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
-              style={{ minHeight: 30, padding: '0 11px', fontSize: 12.5, borderRadius: 9 }}
-            >
-              <Glyph name="chat" size={13.5} />
-              <span>Chat</span>
-            </button>
-          ) : null}
-
-          {canInstallNearby ? (
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill"
-              aria-label={`Install ${app.name} to nearby device`}
-              onClick={() =>
-                setNearbyModal({
-                  open: true,
-                  iosUrl: iosDep?.url,
-                  androidUrl: androidDep?.url,
-                  platform: app.platforms.includes('ios') ? 'ios' : 'android',
-                })
-              }
-              style={{ minHeight: 30, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
-            >
-              <Glyph name="device-install" size={13.5} />
-              <span>Install</span>
-            </button>
-          ) : null}
-
-          <Menu.Root>
-            <Menu.Trigger
-              className="ds-btn ds-ghost-icon ds-icon-30"
-              aria-label={`More actions for ${app.name}`}
-            >
-              <Glyph name="more" size={15} />
-            </Menu.Trigger>
-            <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
-              <Menu.Item
-                className="ds-menu-item"
-                onClick={() => {
-                  void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
-                  hapticSelection()
-                  showToast('Link copied', 'success')
-                }}
-              >
-                <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
-                <span>Copy link</span>
-              </Menu.Item>
-              <Menu.Item
-                className="ds-menu-item"
+        {embeddedInSplit ? (
+          <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+            {hasMobileStores ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill"
+                aria-label={`Publish ${app.name} to app stores`}
                 onClick={() => {
                   hapticSelection()
-                  setQrOpen(true)
+                  openPublishSheet({
+                    app,
+                    store: app.platforms.includes('ios') ? 'apple' : 'play',
+                  })
                 }}
+                style={{ minHeight: 32, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
               >
-                <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
-                <span>Share QR code</span>
-              </Menu.Item>
-              {devSurfaces.length > 0 ? (
+                <Glyph name="share" size={13} />
+                <span>Publish</span>
+              </button>
+            ) : null}
+
+            {activeTab !== 'chat' ? (
+              <button
+                type="button"
+                className="ds-btn ds-primary-pill"
+                aria-label={`Edit ${app.name} in Chat`}
+                onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
+                style={{ minHeight: 32, padding: '0 11px', fontSize: 12.5, borderRadius: 9 }}
+              >
+                <Glyph name="chat" size={13.5} />
+                <span>Chat</span>
+              </button>
+            ) : null}
+
+            <Menu.Root>
+              <Menu.Trigger
+                className="ds-btn ds-ghost-icon"
+                aria-label={`More actions for ${app.name}`}
+                style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+              >
+                <Glyph name="more" size={15} />
+              </Menu.Trigger>
+              <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                {canInstallNearby ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() =>
+                      openNearbySheet({
+                        app,
+                        iosUrl: iosDep?.url,
+                        androidUrl: androidDep?.url,
+                        platform: app.platforms.includes('ios') ? 'ios' : 'android',
+                      })
+                    }
+                  >
+                    <Menu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
+                      <Glyph name="device-install" size={14} color="var(--ds-ink-secondary)" />
+                    </Menu.ItemIcon>
+                    <span>Install nearby</span>
+                  </Menu.Item>
+                ) : null}
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
+                    hapticSelection()
+                    showToast('Link copied', 'success')
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'doc.on.doc' }}>
+                    <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Copy link</span>
+                </Menu.Item>
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
                     hapticSelection()
-                    setDevOpen((v) => !v)
+                    setQrOpen(true)
                   }}
                 >
-                  <PlatformIcon platform="mcp" size={14} />
-                  <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
+                  <Menu.ItemIcon ios={{ name: 'qrcode' }}>
+                    <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>Share QR code</span>
                 </Menu.Item>
-              ) : null}
-              <Menu.Item
-                className="ds-menu-item is-danger"
-                onClick={() => {
-                  hapticSelection()
-                  setDeleteOpen(true)
-                }}
-              >
-                <Glyph name="trash" size={14} color="var(--ds-error)" />
-                <span>Delete app</span>
-              </Menu.Item>
-            </Menu.Popup>
-          </Menu.Root>
-        </div>
+                {devSurfaces.length > 0 ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      setDevOpen((v) => !v)
+                    }}
+                  >
+                    <Menu.ItemIcon ios={{ name: 'terminal' }}>
+                      <PlatformIcon platform="mcp" size={14} />
+                    </Menu.ItemIcon>
+                    <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
+                  </Menu.Item>
+                ) : null}
+                <Menu.Separator
+                  style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                />
+                <Menu.Item
+                  className="ds-menu-item is-danger"
+                  onClick={() => {
+                    hapticNotification('warning')
+                    setDeleteOpen(true)
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'trash' }}>
+                    <Glyph name="trash" size={14} color="var(--ds-error)" />
+                  </Menu.ItemIcon>
+                  <span>Delete app</span>
+                </Menu.Item>
+              </Menu.Popup>
+            </Menu.Root>
+          </div>
+        ) : null}
       </div>
 
       {devOpen && devSurfaces.length > 0 ? (
@@ -438,15 +570,21 @@ export function AppDetailView({
             />
           </div>
           <div className="ds-row" style={{ gap: 4 }}>
-            {(['all', 'open', 'archived'] as const).map((f) => (
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'open', label: 'Open' },
+                { id: 'archived', label: 'Archived' },
+              ] as const
+            ).map((f) => (
               <button
-                key={f}
+                key={f.id}
                 type="button"
                 className="ds-btn ds-filter-chip is-xs"
-                aria-pressed={previewFilter === f}
-                onClick={() => setPreviewFilter(f)}
+                aria-pressed={previewFilter === f.id}
+                onClick={() => setPreviewFilter(f.id)}
               >
-                {f}
+                {f.label}
               </button>
             ))}
           </div>
@@ -460,8 +598,8 @@ export function AppDetailView({
           isAuthenticated={isAuthenticated}
           onOpenPublish={(initialStore) => {
             hapticSelection()
-            setPublishModal({
-              open: true,
+            openPublishSheet({
+              app,
               store: initialStore ?? (app.platforms.includes('ios') ? 'apple' : 'play'),
             })
           }}
@@ -611,8 +749,8 @@ export function AppDetailView({
                       className="ds-btn ds-chip-btn"
                       aria-label={`Install ${title} to nearby device`}
                       onClick={() =>
-                        setNearbyModal({
-                          open: true,
+                        openNearbySheet({
+                          app,
                           branchLabel: title,
                           iosUrl: prevIos?.url,
                           androidUrl: prevAndroid?.url,
@@ -674,7 +812,8 @@ export function AppDetailView({
                         ))}
                       {imgs.length > 0 ? (
                         <MediaViewer
-                          items={imgs.map((p) => ({
+                          items={imgs.map((p, i) => ({
+                            id: p.storageId || `${p.url}-${i}`,
                             url: p.url,
                             alt: p.label ?? `${app.name} ${p.device ?? 'preview'} proof`,
                           }))}
@@ -682,7 +821,7 @@ export function AppDetailView({
                           <div className="ds-row" style={{ flexWrap: 'wrap' }}>
                             {imgs.map((p, i) => (
                               <MediaViewer.Thumbnail
-                                key={p.storageId}
+                                key={p.storageId || `${p.url}-${i}`}
                                 index={i}
                                 className="ds-proof-thumb"
                               >
@@ -701,112 +840,47 @@ export function AppDetailView({
         })}
       </section>
 
-      {IS_MACOS && nearbyModal.open ? (
-        <Suspense fallback={null}>
-          <NearbyInstallModal
-            open
-            onOpenChange={(open) => setNearbyModal((s) => ({ ...s, open }))}
-            app={app}
-            branchLabel={nearbyModal.branchLabel}
-            iosUrl={nearbyModal.iosUrl}
-            androidUrl={nearbyModal.androidUrl}
-            initialPlatform={nearbyModal.platform}
-          />
-        </Suspense>
-      ) : null}
-      {iosModal.open ? (
-        <Suspense fallback={null}>
-          <IosInstallModal
-            open
-            onOpenChange={(open) => setIosModal((s) => ({ ...s, open }))}
-            app={app}
-            downloadUrl={iosModal.url}
-            previewMode={iosModal.preview}
-            onOpenNearby={
-              IS_MACOS
-                ? () =>
-                    setNearbyModal({
-                      open: true,
-                      branchLabel: iosModal.branchLabel,
-                      iosUrl: iosModal.url ?? iosDep?.url,
-                      androidUrl:
-                        iosModal.siblings?.find((d) => d.platform === 'android')?.url ??
-                        androidDep?.url,
-                      platform: 'ios',
-                    })
-                : undefined
-            }
-            onOpenPublish={(store) => setPublishModal({ open: true, store })}
-          />
-        </Suspense>
-      ) : null}
-      {androidModal.open ? (
-        <Suspense fallback={null}>
-          <AndroidInstallModal
-            open
-            onOpenChange={(open) => setAndroidModal((s) => ({ ...s, open }))}
-            app={app}
-            downloadUrl={androidModal.url}
-            previewMode={androidModal.preview}
-            onOpenNearby={
-              IS_MACOS
-                ? () =>
-                    setNearbyModal({
-                      open: true,
-                      branchLabel: androidModal.branchLabel,
-                      iosUrl:
-                        androidModal.siblings?.find((d) => d.platform === 'ios')?.url ??
-                        iosDep?.url,
-                      androidUrl: androidModal.url ?? androidDep?.url,
-                      platform: 'android',
-                    })
-                : undefined
-            }
-            onOpenPublish={(store) => setPublishModal({ open: true, store })}
-          />
-        </Suspense>
-      ) : null}
       {qrOpen ? (
         <Suspense fallback={null}>
           <QrShareModal open onOpenChange={setQrOpen} app={app} />
         </Suspense>
       ) : null}
-      {publishModal.open ? (
-        <Suspense fallback={null}>
-          <PublishModal
-            open
-            onOpenChange={(open) => setPublishModal((s) => ({ ...s, open }))}
-            app={app}
-            initialStore={publishModal.store}
-          />
-        </Suspense>
-      ) : null}
 
-      {deleteOpen ? (
-        <Dialog.Root open onOpenChange={setDeleteOpen}>
-          <Dialog.Viewport className="ds-dialog-viewport">
-            <Dialog.Backdrop className="ds-dialog-backdrop" />
-            <Dialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
-              <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
-                Delete {app.name}?
-              </Dialog.Title>
-              <div className="ds-modal-lead">Removes {app.name} and all deployments.</div>
-              <div className="ds-row" style={{ justifyContent: 'flex-end' }}>
-                <Dialog.Close className="ds-btn ds-secondary-pill">Cancel</Dialog.Close>
-                <button
-                  type="button"
-                  className="ds-btn ds-primary-pill"
-                  disabled={deleting}
-                  onClick={() => void handleDelete()}
-                  style={{ backgroundColor: 'var(--ds-error)', color: '#ffffff' }}
-                >
-                  <span>{deleting ? 'Deleting…' : 'Delete'}</span>
-                </button>
-              </div>
-            </Dialog.Popup>
-          </Dialog.Viewport>
-        </Dialog.Root>
-      ) : null}
+      <AlertDialog.Root
+        open={deleteOpen}
+        onOpenChange={(next) => {
+          if (!deleting) setDeleteOpen(next)
+        }}
+      >
+        <AlertDialog.Viewport className="ds-dialog-viewport">
+          <AlertDialog.Backdrop forceRender className="ds-dialog-backdrop" />
+          <AlertDialog.Popup className="ds-dialog-popup" aria-label={`Confirm delete ${app.name}`}>
+            <AlertDialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
+              Delete {app.name}?
+            </AlertDialog.Title>
+            <AlertDialog.Description className="ds-modal-lead">
+              This permanently removes {app.name} and its deployments.
+            </AlertDialog.Description>
+            <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+              <AlertDialog.Close cancel className="ds-btn ds-secondary-pill" disabled={deleting}>
+                Cancel
+              </AlertDialog.Close>
+              <button
+                type="button"
+                className="ds-btn ds-primary-pill"
+                disabled={deleting}
+                onClick={() => void handleDelete()}
+                style={{
+                  backgroundColor: 'var(--ds-error)',
+                  color: 'light-dark(#ffffff, #190709)',
+                }}
+              >
+                <span>{deleting ? 'Deleting…' : 'Delete'}</span>
+              </button>
+            </div>
+          </AlertDialog.Popup>
+        </AlertDialog.Viewport>
+      </AlertDialog.Root>
     </div>
   )
 }

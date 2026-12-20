@@ -1,142 +1,127 @@
 import type { AppItem, ConnectionsState } from '../../lib/types'
 import type { GlyphName } from '../design/Icons'
 
+export type GuideArtKind = 'build' | 'split' | 'voice' | 'code' | 'stores' | 'credits'
+
 export type GuideSlide = {
   id: string
-  eyebrow: string
+  category: string
   headline: string
   caption: string
-  gradient: string
-  accent: string
+  art: GuideArtKind
   tryPrompt?: string
 }
 
 export type GuideStory = {
   id: string
-  shortLabel: string
   title: string
+  summary: string
   icon: GlyphName
-  gradient: string
-  accent: string
+  art: GuideArtKind
   slides: GuideSlide[]
   isCompleted: (apps: AppItem[], connections: ConnectionsState) => boolean
 }
 
-// 100% App Store & Google Play compliant editorial guides — bespoke tactile surfaces,
-// zero stock AI imagery, highlighting holiday craft, iPhone Duo, voice, code ownership,
-// official TestFlight & Google Play testing, and simple transparent credits.
 export const GUIDE_STORIES: readonly GuideStory[] = [
   {
-    id: 'holidays',
-    shortLabel: 'Holidays',
-    title: 'Holiday Apps',
-    icon: 'gift',
-    gradient: 'linear-gradient(155deg, #2b1210 0%, #5e1d19 52%, #181312 100%)',
-    accent: '#ff6b57',
+    id: 'first-app',
+    title: 'First App',
+    summary: 'Turn one plain sentence into live web and native apps.',
+    icon: 'apps',
+    art: 'build',
     isCompleted: (apps) => apps.length > 0,
     slides: [
       {
-        id: 'holidays-1',
-        eyebrow: 'Holiday Craft',
-        headline: 'Apps for family & friends',
-        caption: 'Secret Santa, dinner planners, or trivia—built in minutes.',
-        gradient: 'linear-gradient(155deg, #2b1210 0%, #5e1d19 52%, #181312 100%)',
-        accent: '#ff6b57',
+        id: 'first-app-1',
+        category: 'Start building',
+        headline: 'Describe it once',
+        caption: 'Ask for a planner, tracker, or game in plain English — no setup required.',
+        art: 'build',
       },
       {
-        id: 'holidays-2',
-        eyebrow: 'Share',
-        headline: 'One link, every phone',
-        caption: 'Live web app, QR share, and native builds ready.',
-        gradient: 'linear-gradient(155deg, #0d241b 0%, #144d38 52%, #0e1412 100%)',
-        accent: '#34d399',
+        id: 'first-app-2',
+        category: 'Share anywhere',
+        headline: 'One link, every screen',
+        caption: 'Open on the web right away, or install natively on iPhone, Android, and Mac.',
+        art: 'build',
         tryPrompt:
-          'Build a Secret Santa holiday gift exchange app with private match reveals, wishlists, and a $30 budget tracker',
+          'Build a calm weekly dinner planner with a shared grocery checklist, cooking timers, and pure black dark mode',
       },
     ],
   },
   {
     id: 'duo',
-    shortLabel: 'Duo',
-    title: 'iPhone Duo',
+    title: 'Side-by-Side',
+    summary: 'Chat on the left while your live app updates on the right.',
     icon: 'split',
-    gradient: 'linear-gradient(155deg, #161822 0%, #2a243d 52%, #111116 100%)',
-    accent: '#a78bfa',
+    art: 'split',
     isCompleted: () => false,
     slides: [
       {
         id: 'duo-1',
-        eyebrow: 'Book Mode',
+        category: 'Split workspace',
         headline: 'Chat left, preview right',
-        caption: 'Unfold iPhone Duo to build and preview side by side.',
-        gradient: 'linear-gradient(155deg, #161822 0%, #2a243d 52%, #111116 100%)',
-        accent: '#a78bfa',
+        caption: 'Open Split preview on desktop or unfold a dual-screen phone to steer live.',
+        art: 'split',
       },
       {
         id: 'duo-2',
-        eyebrow: 'Tabletop',
-        headline: 'Preview above, speak below',
-        caption: 'Half-fold to watch live builds while steering changes below.',
-        gradient: 'linear-gradient(155deg, #101d2e 0%, #1d3a5c 52%, #0e131b 100%)',
-        accent: '#60a5fa',
+        category: 'Visual feedback',
+        headline: 'Circle what to change',
+        caption: 'Use Annotate in the preview menu to highlight any spot and send a quick note.',
+        art: 'split',
       },
     ],
   },
   {
     id: 'voice',
-    shortLabel: 'Voice',
     title: 'Voice Build',
+    summary: 'Speak your next feature hands-free from any device.',
     icon: 'mic',
-    gradient: 'linear-gradient(155deg, #0e241f 0%, #174b3e 52%, #0d1413 100%)',
-    accent: '#34d399',
+    art: 'voice',
     isCompleted: () => false,
     slides: [
       {
         id: 'voice-1',
-        eyebrow: 'Voice',
+        category: 'Dictation',
         headline: 'Speak your next idea',
-        caption: 'Tap the mic to dictate features on any device.',
-        gradient: 'linear-gradient(155deg, #0e241f 0%, #174b3e 52%, #0d1413 100%)',
-        accent: '#34d399',
+        caption: 'Tap the microphone in Chat to dictate tweaks while walking or testing on phone.',
+        art: 'voice',
         tryPrompt:
-          'Build a cozy holiday trivia game for family night with team scores and sound effects',
+          'Build a daily habit tracker with gentle streak rings, quick check-ins, and calm haptics',
       },
     ],
   },
   {
     id: 'connect',
-    shortLabel: 'Own Code',
-    title: 'Own Code',
+    title: 'Own Your Code',
+    summary: 'Every commit, branch, and deployment stays in your account.',
     icon: 'github',
-    gradient: 'linear-gradient(155deg, #18181b 0%, #2b2c34 52%, #0f1013 100%)',
-    accent: '#e4e4e7',
+    art: 'code',
     isCompleted: (_apps, connections) => Boolean(connections.github && connections.convex),
     slides: [
       {
         id: 'connect-1',
-        eyebrow: 'GitHub',
+        category: 'Full ownership',
         headline: 'Every line in your repo',
-        caption: 'All commits, branches, and builds belong to your account.',
-        gradient: 'linear-gradient(155deg, #18181b 0%, #2b2c34 52%, #0f1013 100%)',
-        accent: '#e4e4e7',
+        caption: 'Your source code, branches, and history live directly in your GitHub account.',
+        art: 'code',
       },
       {
         id: 'connect-2',
-        eyebrow: 'Convex',
-        headline: 'Realtime data & auth',
-        caption: 'Sync, storage, and instant cloud previews—zero server setup.',
-        gradient: 'linear-gradient(155deg, #2b1d0f 0%, #5c3a18 52%, #17120d 100%)',
-        accent: '#f59e0b',
+        category: 'Cloud ready',
+        headline: 'Realtime data & sign-in',
+        caption: 'Sync, file storage, and instant previews are wired up automatically.',
+        art: 'code',
       },
     ],
   },
   {
     id: 'stores',
-    shortLabel: 'Ship',
-    title: 'TestFlight & Play',
+    title: 'App Stores',
+    summary: 'Ship signed releases to TestFlight, App Store, and Google Play.',
     icon: 'shield',
-    gradient: 'linear-gradient(155deg, #0f1d33 0%, #1b3a66 52%, #0d121c 100%)',
-    accent: '#60a5fa',
+    art: 'stores',
     isCompleted: (apps) =>
       apps.some((a) =>
         a.deployments.some(
@@ -146,38 +131,34 @@ export const GUIDE_STORIES: readonly GuideStory[] = [
     slides: [
       {
         id: 'stores-1',
-        eyebrow: 'Stores',
-        headline: 'Auto TestFlight & Play',
-        caption: 'Merge to main to ship signed builds to stores.',
-        gradient: 'linear-gradient(155deg, #0f1d33 0%, #1b3a66 52%, #0d121c 100%)',
-        accent: '#60a5fa',
+        category: 'Store publishing',
+        headline: 'TestFlight & Google Play',
+        caption: 'Connect your store account once to track builds, reviews, and phased rollouts.',
+        art: 'stores',
       },
       {
         id: 'stores-2',
-        eyebrow: 'OTA',
-        headline: 'Instant UI updates',
-        caption: 'Refresh layout and flows on installed builds in seconds.',
-        gradient: 'linear-gradient(155deg, #10241b 0%, #1b4d37 52%, #0e1411 100%)',
-        accent: '#34d399',
+        category: 'Fast updates',
+        headline: 'Refresh apps in seconds',
+        caption: 'Push UI improvements straight to installed builds without waiting on a rebuild.',
+        art: 'stores',
       },
     ],
   },
   {
     id: 'credits',
-    shortLabel: 'Credits',
     title: 'Simple Credits',
+    summary: '$5 Starter or $49 Pro, plus $5 top-ups whenever you need more.',
     icon: 'credit',
-    gradient: 'linear-gradient(155deg, #271710 0%, #4f2a19 52%, #15110f 100%)',
-    accent: '#fb923c',
+    art: 'credits',
     isCompleted: () => false,
     slides: [
       {
         id: 'credits-1',
-        eyebrow: 'Credits',
+        category: 'Transparent pricing',
         headline: '$5 Starter · $49 Pro',
-        caption: '750 or 10,000 monthly credits, plus $5 top-ups anytime.',
-        gradient: 'linear-gradient(155deg, #271710 0%, #4f2a19 52%, #15110f 100%)',
-        accent: '#fb923c',
+        caption: '750 or 10,000 monthly credits, plus $5 packs for 500 extra credits anytime.',
+        art: 'credits',
       },
     ],
   },

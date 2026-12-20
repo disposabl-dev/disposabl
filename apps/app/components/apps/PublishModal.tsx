@@ -1,6 +1,6 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { platform } from 'one'
-import { Input, SafeArea, Scroll, Sheet, Switch, TextArea } from 'one/ui'
+import { AlertDialog, Input, SafeArea, Scroll, Sheet, Switch, Tabs, TextArea } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
@@ -104,6 +104,7 @@ function PublishModalInner({
   const [store, setStore] = useState<StoreKind>(defaultStore)
   const [showSetup, setShowSetup] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [replacePrompt, setReplacePrompt] = useState(false)
 
@@ -354,9 +355,11 @@ function PublishModalInner({
     setError(null)
     try {
       await actions.cancel(latestRelease.id)
+      setConfirmCancel(false)
       showToast('Review submission canceled', 'neutral')
     } catch (err) {
       setError(errorText(err))
+      setConfirmCancel(false)
     } finally {
       setBusy(null)
     }
@@ -474,831 +477,882 @@ function PublishModalInner({
                 padding: '6px 16px 0',
               }}
             >
-              {supportsApple && supportsPlay ? (
-                <div role="tablist" aria-label="Choose app store" className="ds-publish-seg">
-                  {(['apple', 'play'] as const).map((s) => {
-                    const rel = (details?.releases ?? []).find((r) => r.store === s)
-                    const tone = rel ? statusMeta(rel.status).tone : 'neutral'
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        role="tab"
-                        aria-selected={store === s}
-                        className="ds-btn ds-modal-seg-tab"
-                        onClick={() => {
-                          hapticSelection()
-                          setStore(s)
-                        }}
-                      >
-                        <PlatformIcon platform={s === 'apple' ? 'ios' : 'google-play'} size={15} />
-                        <span>{s === 'apple' ? 'App Store' : 'Google Play'}</span>
-                        {rel ? (
-                          <span className={`ds-publish-dot is-${tone}`} aria-hidden="true" />
-                        ) : null}
-                      </button>
-                    )
-                  })}
-                </div>
-              ) : null}
-
-              <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
-                <Scroll style={{ flex: 1 }} keyboardDismissMode="interactive">
-                  <div
-                    className="ds-col"
-                    style={{
-                      gap: 14,
-                      paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
-                    }}
-                  >
-                    {error ? (
-                      <div
-                        role="alert"
-                        className="ds-modal-alert"
-                        style={{ flexDirection: 'column', alignItems: 'stretch' }}
-                      >
-                        <span style={{ overflowWrap: 'anywhere' }}>{error}</span>
-                        {replacePrompt ? (
-                          <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
-                            <button
-                              type="button"
-                              className="ds-btn ds-primary-pill ds-pill-sm"
-                              disabled={busy !== null}
-                              onClick={() => void handlePublish(true)}
-                            >
-                              <span>Replace in-review release</span>
-                            </button>
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-
-                    {showSetup || !activeConfig ? (
-                      <div className="ds-col" style={{ gap: 12 }}>
-                        {/* Step 1: Account-level credentials */}
-                        <div className="ds-publish-card">
-                          <div className="ds-row-between">
-                            <div className="ds-row" style={{ gap: 8 }}>
-                              <PlatformIcon
-                                platform={store === 'apple' ? 'ios' : 'google-play'}
-                                size={16}
-                              />
-                              <span style={{ fontSize: 13.5, fontWeight: 650 }}>
-                                {store === 'apple'
-                                  ? 'Apple Developer Account'
-                                  : 'Google Play Account'}
-                              </span>
-                            </div>
-                            {accountConnected ? (
-                              <div className="ds-row" style={{ gap: 6 }}>
-                                <span className="ds-publish-pill is-emerald">Connected</span>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  onClick={() => setShowChangeAccount((v) => !v)}
-                                >
-                                  <span>{showChangeAccount ? 'Hide' : 'Update'}</span>
-                                </button>
-                              </div>
-                            ) : (
-                              <span className="ds-publish-pill is-amber">Required</span>
-                            )}
-                          </div>
-
-                          {accountConnected && !showChangeAccount ? (
-                            <div
-                              className="ds-mono"
-                              style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
-                            >
-                              {store === 'apple'
-                                ? `Issuer ${details?.connections.apple?.issuerId ?? ''}`
-                                : (details?.connections.play?.clientEmail ?? '')}
-                            </div>
-                          ) : store === 'apple' ? (
-                            <div className="ds-col" style={{ gap: 8 }}>
-                              <Input
-                                aria-label="Apple Issuer ID"
-                                placeholder="Issuer ID (UUID)"
-                                value={appleIssuerId}
-                                onValueChange={setAppleIssuerId}
-                                className="ds-publish-input"
-                              />
-                              <Input
-                                aria-label="Apple Key ID"
-                                placeholder="Key ID (e.g. ABC1234567)"
-                                value={appleKeyId}
-                                onValueChange={setAppleKeyId}
-                                className="ds-publish-input"
-                              />
-                              <TextArea
-                                aria-label="App Store Connect .p8 Private Key"
-                                placeholder="Paste AuthKey_XXXX.p8 PEM contents"
-                                value={applePrivateKey}
-                                onValueChange={setApplePrivateKey}
-                                className="ds-publish-textarea ds-mono"
-                              />
-                              <div className="ds-row-between">
-                                <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                                  App Manager or Admin key recommended
-                                </span>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-primary-pill ds-pill-sm"
-                                  disabled={
-                                    busy !== null ||
-                                    !appleIssuerId.trim() ||
-                                    !appleKeyId.trim() ||
-                                    !applePrivateKey.trim()
-                                  }
-                                  onClick={() => void handleConnectApple()}
-                                >
-                                  <span>
-                                    {busy === 'connect-apple' ? 'Verifying…' : 'Verify & Save'}
-                                  </span>
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="ds-col" style={{ gap: 8 }}>
-                              <TextArea
-                                aria-label="Google Play Service Account JSON"
-                                placeholder="Paste Google Play Service Account JSON"
-                                value={playJson}
-                                onValueChange={setPlayJson}
-                                className="ds-publish-textarea ds-mono"
-                              />
-                              <div className="ds-row-between">
-                                <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                                  Needs Release to production permission
-                                </span>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-primary-pill ds-pill-sm"
-                                  disabled={busy !== null || !playJson.trim()}
-                                  onClick={() => void handleConnectPlay()}
-                                >
-                                  <span>
-                                    {busy === 'connect-play' ? 'Saving…' : 'Save Account'}
-                                  </span>
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Step 2: App-specific store binding */}
-                        <div className="ds-publish-card">
-                          <span style={{ fontSize: 13.5, fontWeight: 650 }}>
-                            {store === 'apple' ? 'Link App Store App' : 'Link Google Play App'}
-                          </span>
-
-                          {store === 'apple' && discoveredAppleApps.length > 0 ? (
-                            <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                              {discoveredAppleApps.slice(0, 6).map((a) => (
-                                <button
-                                  key={a.id}
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  onClick={() => setIdentifier(a.bundleId)}
-                                >
-                                  <span>{a.name || a.bundleId}</span>
-                                </button>
-                              ))}
-                            </div>
-                          ) : null}
-
-                          <Input
-                            aria-label={
-                              store === 'apple' ? 'iOS Bundle ID' : 'Android Package Name'
-                            }
-                            placeholder="com.yourname.app"
-                            value={identifier}
-                            onValueChange={setIdentifier}
-                            className="ds-publish-input ds-mono"
+              <Tabs.Root
+                value={store}
+                onValueChange={(next) => {
+                  hapticSelection()
+                  setStore(next as StoreKind)
+                }}
+                style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, gap: 12 }}
+              >
+                {supportsApple && supportsPlay ? (
+                  <Tabs.List aria-label="Choose app store" className="ds-publish-seg">
+                    {(['apple', 'play'] as const).map((s) => {
+                      const rel = (details?.releases ?? []).find((r) => r.store === s)
+                      const tone = rel ? statusMeta(rel.status).tone : 'neutral'
+                      return (
+                        <Tabs.Tab key={s} value={s} className="ds-btn ds-modal-seg-tab">
+                          <PlatformIcon
+                            platform={s === 'apple' ? 'ios' : 'google-play'}
+                            size={15}
                           />
-
-                          <div className="ds-row-between" style={{ gap: 10 }}>
-                            <div className="ds-col" style={{ gap: 1 }}>
-                              <span style={{ fontSize: 13, fontWeight: 560 }}>
-                                Auto-publish after approval
-                              </span>
-                              <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                                {store === 'apple'
-                                  ? 'Goes live immediately when Apple approves'
-                                  : 'Keep Managed Publishing OFF in Play Console'}
-                              </span>
-                            </div>
-                            <Switch.Root
-                              checked={autoPublish}
-                              onCheckedChange={setAutoPublish}
-                              aria-label="Auto-publish after approval"
-                              className={
-                                platform === 'ios' || platform === 'android'
-                                  ? undefined
-                                  : 'ds-publish-switch'
-                              }
-                            >
-                              <Switch.Thumb />
-                            </Switch.Root>
-                          </div>
-
-                          <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
-                            {activeConfig ? (
-                              <button
-                                type="button"
-                                className="ds-btn ds-secondary-pill ds-pill-sm"
-                                onClick={() => setShowSetup(false)}
-                              >
-                                <span>Done</span>
-                              </button>
-                            ) : null}
-                            <button
-                              type="button"
-                              className="ds-btn ds-primary-pill"
-                              disabled={busy !== null || !accountConnected || !identifier.trim()}
-                              onClick={() => void handleConfigureApp()}
-                            >
-                              <span>
-                                {busy === 'configure'
-                                  ? 'Connecting…'
-                                  : activeConfig
-                                    ? 'Save Settings'
-                                    : store === 'apple'
-                                      ? 'Connect App Store'
-                                      : 'Connect Google Play'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="ds-col" style={{ gap: 12 }}>
-                        {/* Current Status Card */}
-                        <div className="ds-publish-card">
-                          <div className="ds-row-between" style={{ gap: 8 }}>
-                            <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
-                              <div className="ds-row" style={{ gap: 7, flexWrap: 'wrap' }}>
-                                <span style={{ fontSize: 14, fontWeight: 650 }}>
-                                  {latestRelease
-                                    ? `v${latestRelease.versionName} (${latestRelease.buildNumber})`
-                                    : activeConfig.lastLiveVersionName
-                                      ? `Live v${activeConfig.lastLiveVersionName}`
-                                      : activeConfig.identifier}
-                                </span>
-                                {releaseStatusInfo ? (
-                                  <span className={`ds-publish-pill is-${releaseStatusInfo.tone}`}>
-                                    {latestRelease?.status === 'rolling_out' &&
-                                    latestRelease.rolloutPercent
-                                      ? `${latestRelease.rolloutPaused ? 'Paused' : 'Rolling out'} ${latestRelease.rolloutPercent}%`
-                                      : releaseStatusInfo.label}
-                                  </span>
-                                ) : (
-                                  <span className="ds-publish-pill is-neutral">Ready</span>
-                                )}
-                              </div>
-                              <span
-                                className="ds-mono"
-                                style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                              >
-                                {activeConfig.identifier}
-                                {store === 'apple' && activeConfig.webhookActive
-                                  ? ' · live webhook'
-                                  : ''}
-                                {store === 'play' && activeConfig.playReportingAvailable
-                                  ? ' · live check'
-                                  : ''}
-                              </span>
-                            </div>
-
-                            <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-                              {latestRelease ? (
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-ghost-icon"
-                                  aria-label="Refresh store status"
-                                  disabled={busy !== null}
-                                  onClick={() => void handleSync()}
-                                >
-                                  <Glyph name="refresh" size={14} />
-                                </button>
-                              ) : null}
-                              <button
-                                type="button"
-                                className="ds-btn ds-ghost-icon"
-                                aria-label="Open store console"
-                                onClick={() =>
-                                  void openExternalUrl(
-                                    latestRelease?.consoleUrl || activeConfig.consoleUrl,
-                                  )
-                                }
-                              >
-                                <Glyph name="external" size={14} />
-                              </button>
-                            </div>
-                          </div>
-
-                          {latestRelease &&
-                          (latestRelease.status === 'submitted' ||
-                            latestRelease.status === 'reviewing' ||
-                            latestRelease.status === 'additional_review') ? (
-                            <div className="ds-publish-callout is-amber">
-                              <Glyph name="clock" size={14} color="var(--ds-amber)" />
-                              <span style={{ flex: 1 }}>
-                                {latestRelease.status === 'additional_review'
-                                  ? 'Store requested additional info — changes are not live.'
-                                  : 'Review in progress — changes are not live yet.'}
-                              </span>
-                              {store === 'apple' && latestRelease.reviewSubmissionId ? (
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  disabled={busy !== null}
-                                  onClick={() => void handleCancel()}
-                                >
-                                  <span>Cancel</span>
-                                </button>
-                              ) : null}
-                            </div>
+                          <span>{s === 'apple' ? 'App Store' : 'Google Play'}</span>
+                          {rel ? (
+                            <span className={`ds-publish-dot is-${tone}`} aria-hidden="true" />
                           ) : null}
-
-                          {latestRelease?.status === 'approved' ? (
-                            <div className="ds-publish-callout is-emerald">
-                              <Glyph name="check" size={14} color="var(--ds-emerald)" />
-                              <span style={{ flex: 1 }}>
-                                {store === 'play' && activeConfig.playManagedPublishingDetected
-                                  ? 'Approved — publish in Play Console (Managed Publishing is ON).'
-                                  : 'Approved by store — ready to push live.'}
-                              </span>
-                              {store === 'apple' ? (
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-primary-pill ds-pill-sm"
-                                  disabled={busy !== null}
-                                  onClick={() => void handleGoLive()}
-                                >
-                                  <span>{busy === 'go-live' ? 'Releasing…' : 'Go Live'}</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  onClick={() =>
-                                    void openExternalUrl(
-                                      latestRelease.consoleUrl || activeConfig.consoleUrl,
-                                    )
-                                  }
-                                >
-                                  <span>Open Console</span>
-                                </button>
-                              )}
-                            </div>
-                          ) : null}
-
-                          {latestRelease?.status === 'rolling_out' ? (
-                            <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                        </Tabs.Tab>
+                      )
+                    })}
+                  </Tabs.List>
+                ) : null}
+                <Tabs.Panel
+                  value={store}
+                  style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}
+                >
+                  <Scroll style={{ flex: 1 }} keyboardDismissMode="interactive">
+                    <div
+                      className="ds-col"
+                      style={{
+                        gap: 14,
+                        paddingBottom: 'calc(24px + env(safe-area-inset-bottom, 0px))',
+                      }}
+                    >
+                      {error ? (
+                        <div
+                          role="alert"
+                          className="ds-modal-alert"
+                          style={{ flexDirection: 'column', alignItems: 'stretch' }}
+                        >
+                          <span style={{ overflowWrap: 'anywhere' }}>{error}</span>
+                          {replacePrompt ? (
+                            <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
                               <button
                                 type="button"
                                 className="ds-btn ds-primary-pill ds-pill-sm"
                                 disabled={busy !== null}
-                                onClick={() => void handleRolloutAction('complete')}
+                                onClick={() => void handlePublish(true)}
                               >
-                                <span>Release to 100%</span>
+                                <span>Replace in-review release</span>
                               </button>
-                              {store === 'play' && (latestRelease.rolloutPercent ?? 10) < 50 ? (
+                            </div>
+                          ) : null}
+                        </div>
+                      ) : null}
+
+                      {showSetup || !activeConfig ? (
+                        <div className="ds-col" style={{ gap: 12 }}>
+                          {/* Step 1: Account-level credentials */}
+                          <div className="ds-publish-card">
+                            <div className="ds-row-between">
+                              <div className="ds-row" style={{ gap: 8 }}>
+                                <PlatformIcon
+                                  platform={store === 'apple' ? 'ios' : 'google-play'}
+                                  size={16}
+                                />
+                                <span style={{ fontSize: 13.5, fontWeight: 650 }}>
+                                  {store === 'apple'
+                                    ? 'Apple Developer Account'
+                                    : 'Google Play Account'}
+                                </span>
+                              </div>
+                              {accountConnected ? (
+                                <div className="ds-row" style={{ gap: 6 }}>
+                                  <span className="ds-publish-pill is-emerald">Connected</span>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    onClick={() => setShowChangeAccount((v) => !v)}
+                                  >
+                                    <span>{showChangeAccount ? 'Hide' : 'Update'}</span>
+                                  </button>
+                                </div>
+                              ) : (
+                                <span className="ds-publish-pill is-amber">Required</span>
+                              )}
+                            </div>
+
+                            {accountConnected && !showChangeAccount ? (
+                              <div
+                                className="ds-mono"
+                                style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
+                              >
+                                {store === 'apple'
+                                  ? `Issuer ${details?.connections.apple?.issuerId ?? ''}`
+                                  : (details?.connections.play?.clientEmail ?? '')}
+                              </div>
+                            ) : store === 'apple' ? (
+                              <div className="ds-col" style={{ gap: 8 }}>
+                                <Input
+                                  aria-label="Apple Issuer ID"
+                                  placeholder="Issuer ID (UUID)"
+                                  value={appleIssuerId}
+                                  onValueChange={setAppleIssuerId}
+                                  className="ds-publish-input"
+                                />
+                                <Input
+                                  aria-label="Apple Key ID"
+                                  placeholder="Key ID (e.g. ABC1234567)"
+                                  value={appleKeyId}
+                                  onValueChange={setAppleKeyId}
+                                  className="ds-publish-input"
+                                />
+                                <TextArea
+                                  aria-label="App Store Connect .p8 Private Key"
+                                  placeholder="Paste AuthKey_XXXX.p8 PEM contents"
+                                  value={applePrivateKey}
+                                  onValueChange={setApplePrivateKey}
+                                  className="ds-publish-textarea ds-mono"
+                                />
+                                <div className="ds-row-between">
+                                  <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                                    App Manager or Admin key recommended
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-primary-pill ds-pill-sm"
+                                    disabled={
+                                      busy !== null ||
+                                      !appleIssuerId.trim() ||
+                                      !appleKeyId.trim() ||
+                                      !applePrivateKey.trim()
+                                    }
+                                    onClick={() => void handleConnectApple()}
+                                  >
+                                    <span>
+                                      {busy === 'connect-apple' ? 'Verifying…' : 'Verify & Save'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="ds-col" style={{ gap: 8 }}>
+                                <TextArea
+                                  aria-label="Google Play Service Account JSON"
+                                  placeholder="Paste Google Play Service Account JSON"
+                                  value={playJson}
+                                  onValueChange={setPlayJson}
+                                  className="ds-publish-textarea ds-mono"
+                                />
+                                <div className="ds-row-between">
+                                  <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                                    Needs Release to production permission
+                                  </span>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-primary-pill ds-pill-sm"
+                                    disabled={busy !== null || !playJson.trim()}
+                                    onClick={() => void handleConnectPlay()}
+                                  >
+                                    <span>
+                                      {busy === 'connect-play' ? 'Saving…' : 'Save Account'}
+                                    </span>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Step 2: App-specific store binding */}
+                          <div className="ds-publish-card">
+                            <span style={{ fontSize: 13.5, fontWeight: 650 }}>
+                              {store === 'apple' ? 'Link App Store App' : 'Link Google Play App'}
+                            </span>
+
+                            {store === 'apple' && discoveredAppleApps.length > 0 ? (
+                              <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                {discoveredAppleApps.slice(0, 6).map((a) => (
+                                  <button
+                                    key={a.id}
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    onClick={() => setIdentifier(a.bundleId)}
+                                  >
+                                    <span>{a.name || a.bundleId}</span>
+                                  </button>
+                                ))}
+                              </div>
+                            ) : null}
+
+                            <Input
+                              aria-label={
+                                store === 'apple' ? 'iOS Bundle ID' : 'Android Package Name'
+                              }
+                              placeholder="com.yourname.app"
+                              value={identifier}
+                              onValueChange={setIdentifier}
+                              className="ds-publish-input ds-mono"
+                            />
+
+                            <div className="ds-row-between" style={{ gap: 10 }}>
+                              <div className="ds-col" style={{ gap: 1 }}>
+                                <span style={{ fontSize: 13, fontWeight: 560 }}>
+                                  Auto-publish after approval
+                                </span>
+                                <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                                  {store === 'apple'
+                                    ? 'Goes live immediately when Apple approves'
+                                    : 'Keep Managed Publishing OFF in Play Console'}
+                                </span>
+                              </div>
+                              <Switch.Root
+                                checked={autoPublish}
+                                onCheckedChange={setAutoPublish}
+                                aria-label="Auto-publish after approval"
+                                className={
+                                  platform === 'ios' || platform === 'android'
+                                    ? undefined
+                                    : 'ds-publish-switch'
+                                }
+                              >
+                                <Switch.Thumb />
+                              </Switch.Root>
+                            </div>
+
+                            <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                              {activeConfig ? (
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                                  onClick={() => setShowSetup(false)}
+                                >
+                                  <span>Done</span>
+                                </button>
+                              ) : null}
+                              <button
+                                type="button"
+                                className="ds-btn ds-primary-pill"
+                                disabled={busy !== null || !accountConnected || !identifier.trim()}
+                                onClick={() => void handleConfigureApp()}
+                              >
+                                <span>
+                                  {busy === 'configure'
+                                    ? 'Connecting…'
+                                    : activeConfig
+                                      ? 'Save Settings'
+                                      : store === 'apple'
+                                        ? 'Connect App Store'
+                                        : 'Connect Google Play'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="ds-col" style={{ gap: 12 }}>
+                          {/* Current Status Card */}
+                          <div className="ds-publish-card">
+                            <div className="ds-row-between" style={{ gap: 8 }}>
+                              <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                                <div className="ds-row" style={{ gap: 7, flexWrap: 'wrap' }}>
+                                  <span style={{ fontSize: 14, fontWeight: 650 }}>
+                                    {latestRelease
+                                      ? `v${latestRelease.versionName} (${latestRelease.buildNumber})`
+                                      : activeConfig.lastLiveVersionName
+                                        ? `Live v${activeConfig.lastLiveVersionName}`
+                                        : activeConfig.identifier}
+                                  </span>
+                                  {releaseStatusInfo ? (
+                                    <span
+                                      className={`ds-publish-pill is-${releaseStatusInfo.tone}`}
+                                    >
+                                      {latestRelease?.status === 'rolling_out' &&
+                                      latestRelease.rolloutPercent
+                                        ? `${latestRelease.rolloutPaused ? 'Paused' : 'Rolling out'} ${latestRelease.rolloutPercent}%`
+                                        : releaseStatusInfo.label}
+                                    </span>
+                                  ) : (
+                                    <span className="ds-publish-pill is-neutral">Ready</span>
+                                  )}
+                                </div>
+                                <span
+                                  className="ds-mono"
+                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                                >
+                                  {activeConfig.identifier}
+                                  {store === 'apple' && activeConfig.webhookActive
+                                    ? ' · live webhook'
+                                    : ''}
+                                  {store === 'play' && activeConfig.playReportingAvailable
+                                    ? ' · live check'
+                                    : ''}
+                                </span>
+                              </div>
+
+                              <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+                                {latestRelease ? (
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-ghost-icon"
+                                    aria-label="Refresh store status"
+                                    disabled={busy !== null}
+                                    onClick={() => void handleSync()}
+                                  >
+                                    <Glyph name="refresh" size={14} />
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-ghost-icon"
+                                  aria-label="Open store console"
+                                  onClick={() =>
+                                    void openExternalUrl(
+                                      latestRelease?.consoleUrl || activeConfig.consoleUrl,
+                                    )
+                                  }
+                                >
+                                  <Glyph name="external" size={14} />
+                                </button>
+                              </div>
+                            </div>
+
+                            {latestRelease &&
+                            (latestRelease.status === 'submitted' ||
+                              latestRelease.status === 'reviewing' ||
+                              latestRelease.status === 'additional_review') ? (
+                              <div className="ds-publish-callout is-amber">
+                                <Glyph name="clock" size={14} color="var(--ds-amber)" />
+                                <span style={{ flex: 1 }}>
+                                  {latestRelease.status === 'additional_review'
+                                    ? 'Store requested additional info — changes are not live.'
+                                    : 'Review in progress — changes are not live yet.'}
+                                </span>
+                                {store === 'apple' && latestRelease.reviewSubmissionId ? (
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    disabled={busy !== null}
+                                    onClick={() => {
+                                      hapticNotification('warning')
+                                      setConfirmCancel(true)
+                                    }}
+                                  >
+                                    <span>Cancel</span>
+                                  </button>
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            {latestRelease?.status === 'approved' ? (
+                              <div className="ds-publish-callout is-emerald">
+                                <Glyph name="check" size={14} color="var(--ds-emerald)" />
+                                <span style={{ flex: 1 }}>
+                                  {store === 'play' && activeConfig.playManagedPublishingDetected
+                                    ? 'Approved — publish in Play Console (Managed Publishing is ON).'
+                                    : 'Approved by store — ready to push live.'}
+                                </span>
+                                {store === 'apple' ? (
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-primary-pill ds-pill-sm"
+                                    disabled={busy !== null}
+                                    onClick={() => void handleGoLive()}
+                                  >
+                                    <span>{busy === 'go-live' ? 'Releasing…' : 'Go Live'}</span>
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    onClick={() =>
+                                      void openExternalUrl(
+                                        latestRelease.consoleUrl || activeConfig.consoleUrl,
+                                      )
+                                    }
+                                  >
+                                    <span>Open Console</span>
+                                  </button>
+                                )}
+                              </div>
+                            ) : null}
+
+                            {latestRelease?.status === 'rolling_out' ? (
+                              <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-primary-pill ds-pill-sm"
+                                  disabled={busy !== null}
+                                  onClick={() => void handleRolloutAction('complete')}
+                                >
+                                  <span>Release to 100%</span>
+                                </button>
+                                {store === 'play' && (latestRelease.rolloutPercent ?? 10) < 50 ? (
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    disabled={busy !== null}
+                                    onClick={() => void handleRolloutAction('expand', 50)}
+                                  >
+                                    <span>50%</span>
+                                  </button>
+                                ) : null}
                                 <button
                                   type="button"
                                   className="ds-btn ds-secondary-pill ds-pill-sm"
                                   disabled={busy !== null}
-                                  onClick={() => void handleRolloutAction('expand', 50)}
+                                  onClick={() =>
+                                    void handleRolloutAction(
+                                      latestRelease.rolloutPaused ? 'resume' : 'pause',
+                                    )
+                                  }
                                 >
-                                  <span>50%</span>
+                                  <span>{latestRelease.rolloutPaused ? 'Resume' : 'Pause'}</span>
                                 </button>
-                              ) : null}
+                              </div>
+                            ) : null}
+
+                            {latestRelease?.lastComment ||
+                            latestRelease?.status === 'rejected' ||
+                            latestRelease?.status === 'additional_review' ? (
+                              <div
+                                className="ds-publish-callout is-error"
+                                style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
+                              >
+                                <span
+                                  style={{
+                                    fontSize: 12.5,
+                                    lineHeight: 1.45,
+                                    overflowWrap: 'anywhere',
+                                  }}
+                                >
+                                  {latestRelease?.lastComment ||
+                                    'Open the store console to view reviewer feedback, then paste it below to fix in Chat.'}
+                                </span>
+                                <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-primary-pill ds-pill-sm"
+                                    onClick={handleFixInChat}
+                                  >
+                                    <span>Fix in Chat</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    onClick={() => setShowCommentBox((v) => !v)}
+                                  >
+                                    <span>{showCommentBox ? 'Hide note' : 'Paste note'}</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+
+                            {showCommentBox && latestRelease ? (
+                              <div className="ds-col" style={{ gap: 8 }}>
+                                <TextArea
+                                  aria-label="Store reviewer feedback"
+                                  placeholder="Paste Resolution Center or Play Console policy note…"
+                                  value={commentDraft}
+                                  onValueChange={setCommentDraft}
+                                  className="ds-publish-textarea"
+                                />
+                                <div
+                                  className="ds-row"
+                                  style={{ justifyContent: 'flex-end', gap: 6 }}
+                                >
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                                    disabled={busy !== null || !commentDraft.trim()}
+                                    onClick={() => void handleSaveComment('additional_review')}
+                                  >
+                                    <span>Save as Needs Info</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="ds-btn ds-primary-pill ds-pill-sm"
+                                    disabled={busy !== null || !commentDraft.trim()}
+                                    onClick={() => void handleSaveComment('rejected')}
+                                  >
+                                    <span>Save Note</span>
+                                  </button>
+                                </div>
+                              </div>
+                            ) : null}
+                          </div>
+
+                          {/* Publish Build Card */}
+                          <div className="ds-publish-card">
+                            <div className="ds-row-between">
+                              <span style={{ fontSize: 13.5, fontWeight: 650 }}>
+                                {store === 'apple'
+                                  ? 'Publish from TestFlight'
+                                  : 'Promote from Play Testing'}
+                              </span>
                               <button
                                 type="button"
-                                className="ds-btn ds-secondary-pill ds-pill-sm"
-                                disabled={busy !== null}
-                                onClick={() =>
-                                  void handleRolloutAction(
-                                    latestRelease.rolloutPaused ? 'resume' : 'pause',
-                                  )
-                                }
+                                className="ds-btn ds-ghost-icon"
+                                aria-label="Reload store builds"
+                                disabled={buildsLoading}
+                                onClick={() => void loadBuilds()}
                               >
-                                <span>{latestRelease.rolloutPaused ? 'Resume' : 'Pause'}</span>
+                                <Glyph name="refresh" size={14} />
                               </button>
+                            </div>
+
+                            {buildsLoading ? (
+                              <div className="ds-skeleton" style={{ height: 42, width: '100%' }} />
+                            ) : builds.length > 0 ? (
+                              <div className="ds-col" style={{ gap: 6 }}>
+                                {builds.slice(0, 5).map((b) => {
+                                  const selected = b.id === selectedBuildId
+                                  return (
+                                    <button
+                                      key={b.id}
+                                      type="button"
+                                      aria-pressed={selected}
+                                      className={`ds-btn ds-publish-build-row${selected ? ' is-selected' : ''}`}
+                                      onClick={() => {
+                                        hapticSelection()
+                                        setSelectedBuildId(b.id)
+                                        setManualVersion(b.versionName)
+                                        setManualBuild(b.buildNumber)
+                                      }}
+                                    >
+                                      <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
+                                        <span style={{ fontSize: 13, fontWeight: 620 }}>
+                                          v{b.versionName}
+                                        </span>
+                                        <span
+                                          className="ds-mono"
+                                          style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
+                                        >
+                                          #{b.buildNumber} · {b.track}
+                                        </span>
+                                      </div>
+                                      <span
+                                        className={`ds-publish-pill ${b.ready ? 'is-emerald' : 'is-amber'}`}
+                                      >
+                                        {b.ready ? 'Ready' : b.state}
+                                      </span>
+                                    </button>
+                                  )
+                                })}
+                              </div>
+                            ) : (
+                              <div className="ds-row" style={{ gap: 8 }}>
+                                <Input
+                                  aria-label="Version name"
+                                  placeholder="1.2.0"
+                                  value={manualVersion}
+                                  onValueChange={setManualVersion}
+                                  className="ds-publish-input"
+                                />
+                                <Input
+                                  aria-label="Build number"
+                                  placeholder={store === 'apple' ? 'Build #' : 'Version code'}
+                                  value={manualBuild}
+                                  onValueChange={setManualBuild}
+                                  className="ds-publish-input ds-mono"
+                                />
+                              </div>
+                            )}
+
+                            <div className="ds-col" style={{ gap: 4 }}>
+                              <div className="ds-row-between">
+                                <span
+                                  style={{
+                                    fontSize: 12,
+                                    color: 'var(--ds-ink-secondary)',
+                                    fontWeight: 560,
+                                  }}
+                                >
+                                  What’s New
+                                </span>
+                                <span
+                                  className="ds-tabular"
+                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                                >
+                                  {whatsNew.length}/{maxNotes}
+                                </span>
+                              </div>
+                              <TextArea
+                                aria-label="What's New release notes"
+                                placeholder="Bug fixes and improvements…"
+                                value={whatsNew}
+                                onValueChange={(next) => setWhatsNew(next.slice(0, maxNotes))}
+                                className="ds-publish-textarea"
+                              />
+                            </div>
+
+                            {store === 'apple' ? (
+                              <div className="ds-col" style={{ gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="ds-btn"
+                                  style={{
+                                    alignSelf: 'flex-start',
+                                    fontSize: 12,
+                                    color: 'var(--ds-ink-muted)',
+                                    gap: 4,
+                                  }}
+                                  onClick={() => setShowReviewNotes((v) => !v)}
+                                >
+                                  <Glyph
+                                    name={showReviewNotes ? 'chevron-down' : 'chevron-right'}
+                                    size={13}
+                                  />
+                                  <span>Reviewer notes (optional)</span>
+                                </button>
+                                {showReviewNotes ? (
+                                  <TextArea
+                                    aria-label="App Review notes"
+                                    placeholder="Demo credentials or notes for Apple reviewers"
+                                    value={reviewNotes}
+                                    onValueChange={setReviewNotes}
+                                    className="ds-publish-textarea"
+                                  />
+                                ) : null}
+                              </div>
+                            ) : null}
+
+                            <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                              <div className="ds-row" style={{ gap: 6 }}>
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-modal-pill-toggle"
+                                  aria-pressed={rolloutMode === 'full'}
+                                  onClick={() => {
+                                    hapticSelection()
+                                    setRolloutMode('full')
+                                  }}
+                                >
+                                  <span>100%</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-modal-pill-toggle"
+                                  aria-pressed={rolloutMode !== 'full'}
+                                  onClick={() => {
+                                    hapticSelection()
+                                    setRolloutMode(store === 'apple' ? 'phased' : 'staged_10')
+                                  }}
+                                >
+                                  <span>{store === 'apple' ? '7-day phased' : '10% rollout'}</span>
+                                </button>
+                              </div>
+
+                              <button
+                                type="button"
+                                className="ds-btn ds-primary-pill"
+                                disabled={
+                                  busy !== null ||
+                                  (selectedBuild ? !selectedBuild.ready : !manualBuild.trim())
+                                }
+                                onClick={() => void handlePublish(false)}
+                              >
+                                <span>
+                                  {busy === 'publish'
+                                    ? 'Publishing…'
+                                    : store === 'apple'
+                                      ? 'Publish to App Store'
+                                      : 'Publish to Google Play'}
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Google Play Optional Notification Email Card */}
+                          {store === 'play' && activeConfig.notificationEmail ? (
+                            <div className="ds-publish-card">
+                              <div className="ds-row-between" style={{ gap: 8 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 620 }}>
+                                  Play Console notifications (optional)
+                                </span>
+                                {activeConfig.lastEmailReceivedAt ? (
+                                  <span className="ds-publish-pill is-emerald">
+                                    Active · {formatRelativeTime(activeConfig.lastEmailReceivedAt)}
+                                  </span>
+                                ) : (
+                                  <span className="ds-publish-pill is-neutral">Optional</span>
+                                )}
+                              </div>
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  color: 'var(--ds-ink-muted)',
+                                  lineHeight: 1.4,
+                                }}
+                              >
+                                {
+                                  'In Play Console → Users and permissions → Email recipients → Add email recipient (no Google account needed). Enable Publishing updates & Policy to auto-log live, rejection, and policy emails.'
+                                }
+                              </span>
+                              <div className="ds-row-between" style={{ gap: 8 }}>
+                                <span
+                                  className="ds-mono ds-truncate"
+                                  style={{ fontSize: 11.5, color: 'var(--ds-ink)' }}
+                                >
+                                  {activeConfig.notificationEmail}
+                                </span>
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                                  onClick={() => {
+                                    void copyText(activeConfig.notificationEmail!)
+                                    hapticSelection()
+                                    showToast('Notification email copied', 'success')
+                                  }}
+                                >
+                                  <Glyph name="copy" size={12} />
+                                  <span>Copy</span>
+                                </button>
+                              </div>
                             </div>
                           ) : null}
 
-                          {latestRelease?.lastComment ||
-                          latestRelease?.status === 'rejected' ||
-                          latestRelease?.status === 'additional_review' ? (
-                            <div
-                              className="ds-publish-callout is-error"
-                              style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
-                            >
+                          {/* Status Log / Timeline */}
+                          {storeEvents.length > 0 ? (
+                            <div className="ds-publish-card">
                               <span
                                 style={{
                                   fontSize: 12.5,
-                                  lineHeight: 1.45,
-                                  overflowWrap: 'anywhere',
-                                }}
-                              >
-                                {latestRelease?.lastComment ||
-                                  'Open the store console to view reviewer feedback, then paste it below to fix in Chat.'}
-                              </span>
-                              <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-primary-pill ds-pill-sm"
-                                  onClick={handleFixInChat}
-                                >
-                                  <span>Fix in Chat</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  onClick={() => setShowCommentBox((v) => !v)}
-                                >
-                                  <span>{showCommentBox ? 'Hide note' : 'Paste note'}</span>
-                                </button>
-                              </div>
-                            </div>
-                          ) : null}
-
-                          {showCommentBox && latestRelease ? (
-                            <div className="ds-col" style={{ gap: 8 }}>
-                              <TextArea
-                                aria-label="Store reviewer feedback"
-                                placeholder="Paste Resolution Center or Play Console policy note…"
-                                value={commentDraft}
-                                onValueChange={setCommentDraft}
-                                className="ds-publish-textarea"
-                              />
-                              <div
-                                className="ds-row"
-                                style={{ justifyContent: 'flex-end', gap: 6 }}
-                              >
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                                  disabled={busy !== null || !commentDraft.trim()}
-                                  onClick={() => void handleSaveComment('additional_review')}
-                                >
-                                  <span>Save as Needs Info</span>
-                                </button>
-                                <button
-                                  type="button"
-                                  className="ds-btn ds-primary-pill ds-pill-sm"
-                                  disabled={busy !== null || !commentDraft.trim()}
-                                  onClick={() => void handleSaveComment('rejected')}
-                                >
-                                  <span>Save Note</span>
-                                </button>
-                              </div>
-                            </div>
-                          ) : null}
-                        </div>
-
-                        {/* Publish Build Card */}
-                        <div className="ds-publish-card">
-                          <div className="ds-row-between">
-                            <span style={{ fontSize: 13.5, fontWeight: 650 }}>
-                              {store === 'apple'
-                                ? 'Publish from TestFlight'
-                                : 'Promote from Play Testing'}
-                            </span>
-                            <button
-                              type="button"
-                              className="ds-btn ds-ghost-icon"
-                              aria-label="Reload store builds"
-                              disabled={buildsLoading}
-                              onClick={() => void loadBuilds()}
-                            >
-                              <Glyph name="refresh" size={14} />
-                            </button>
-                          </div>
-
-                          {buildsLoading ? (
-                            <div className="ds-skeleton" style={{ height: 42, width: '100%' }} />
-                          ) : builds.length > 0 ? (
-                            <div className="ds-col" style={{ gap: 6 }}>
-                              {builds.slice(0, 5).map((b) => {
-                                const selected = b.id === selectedBuildId
-                                return (
-                                  <button
-                                    key={b.id}
-                                    type="button"
-                                    aria-pressed={selected}
-                                    className={`ds-btn ds-publish-build-row${selected ? ' is-selected' : ''}`}
-                                    onClick={() => {
-                                      hapticSelection()
-                                      setSelectedBuildId(b.id)
-                                      setManualVersion(b.versionName)
-                                      setManualBuild(b.buildNumber)
-                                    }}
-                                  >
-                                    <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-                                      <span style={{ fontSize: 13, fontWeight: 620 }}>
-                                        v{b.versionName}
-                                      </span>
-                                      <span
-                                        className="ds-mono"
-                                        style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
-                                      >
-                                        #{b.buildNumber} · {b.track}
-                                      </span>
-                                    </div>
-                                    <span
-                                      className={`ds-publish-pill ${b.ready ? 'is-emerald' : 'is-amber'}`}
-                                    >
-                                      {b.ready ? 'Ready' : b.state}
-                                    </span>
-                                  </button>
-                                )
-                              })}
-                            </div>
-                          ) : (
-                            <div className="ds-row" style={{ gap: 8 }}>
-                              <Input
-                                aria-label="Version name"
-                                placeholder="1.2.0"
-                                value={manualVersion}
-                                onValueChange={setManualVersion}
-                                className="ds-publish-input"
-                              />
-                              <Input
-                                aria-label="Build number"
-                                placeholder={store === 'apple' ? 'Build #' : 'Version code'}
-                                value={manualBuild}
-                                onValueChange={setManualBuild}
-                                className="ds-publish-input ds-mono"
-                              />
-                            </div>
-                          )}
-
-                          <div className="ds-col" style={{ gap: 4 }}>
-                            <div className="ds-row-between">
-                              <span
-                                style={{
-                                  fontSize: 12,
+                                  fontWeight: 650,
                                   color: 'var(--ds-ink-secondary)',
-                                  fontWeight: 560,
                                 }}
                               >
-                                What’s New
+                                Status log
                               </span>
-                              <span
-                                className="ds-tabular"
-                                style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                              >
-                                {whatsNew.length}/{maxNotes}
-                              </span>
-                            </div>
-                            <TextArea
-                              aria-label="What's New release notes"
-                              placeholder="Bug fixes and improvements…"
-                              value={whatsNew}
-                              onValueChange={(next) => setWhatsNew(next.slice(0, maxNotes))}
-                              className="ds-publish-textarea"
-                            />
-                          </div>
-
-                          {store === 'apple' ? (
-                            <div className="ds-col" style={{ gap: 6 }}>
-                              <button
-                                type="button"
-                                className="ds-btn"
-                                style={{
-                                  alignSelf: 'flex-start',
-                                  fontSize: 12,
-                                  color: 'var(--ds-ink-muted)',
-                                  gap: 4,
-                                }}
-                                onClick={() => setShowReviewNotes((v) => !v)}
-                              >
-                                <Glyph
-                                  name={showReviewNotes ? 'chevron-down' : 'chevron-right'}
-                                  size={13}
-                                />
-                                <span>Reviewer notes (optional)</span>
-                              </button>
-                              {showReviewNotes ? (
-                                <TextArea
-                                  aria-label="App Review notes"
-                                  placeholder="Demo credentials or notes for Apple reviewers"
-                                  value={reviewNotes}
-                                  onValueChange={setReviewNotes}
-                                  className="ds-publish-textarea"
-                                />
-                              ) : null}
+                              <div className="ds-col" style={{ gap: 10 }}>
+                                {storeEvents.slice(0, 12).map((ev) => {
+                                  const info = statusMeta(ev.toStatus)
+                                  return (
+                                    <div key={ev.id} className="ds-publish-event">
+                                      <span
+                                        className={`ds-publish-dot is-${info.tone}`}
+                                        style={{ marginTop: 5 }}
+                                      />
+                                      <div
+                                        className="ds-col"
+                                        style={{ gap: 2, minWidth: 0, flex: 1 }}
+                                      >
+                                        <div className="ds-row-between" style={{ gap: 8 }}>
+                                          <span style={{ fontSize: 12.5, fontWeight: 580 }}>
+                                            {ev.title}
+                                          </span>
+                                          <span
+                                            className="ds-tabular"
+                                            style={{
+                                              fontSize: 11,
+                                              color: 'var(--ds-ink-muted)',
+                                              flexShrink: 0,
+                                            }}
+                                          >
+                                            {formatRelativeTime(ev.ts)}
+                                          </span>
+                                        </div>
+                                        <span
+                                          style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                                        >
+                                          {sourceLabel(ev.source)}
+                                          {ev.rawStoreStatus ? ` · ${ev.rawStoreStatus}` : ''}
+                                        </span>
+                                        {ev.comment ? (
+                                          <span
+                                            style={{
+                                              fontSize: 12,
+                                              color: 'var(--ds-ink-secondary)',
+                                              lineHeight: 1.4,
+                                              marginTop: 2,
+                                              overflowWrap: 'anywhere',
+                                            }}
+                                          >
+                                            {ev.comment}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                  )
+                                })}
+                              </div>
                             </div>
                           ) : null}
 
-                          <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-                            <div className="ds-row" style={{ gap: 6 }}>
-                              <button
-                                type="button"
-                                className="ds-btn ds-modal-pill-toggle"
-                                aria-pressed={rolloutMode === 'full'}
-                                onClick={() => {
-                                  hapticSelection()
-                                  setRolloutMode('full')
-                                }}
-                              >
-                                <span>100%</span>
-                              </button>
-                              <button
-                                type="button"
-                                className="ds-btn ds-modal-pill-toggle"
-                                aria-pressed={rolloutMode !== 'full'}
-                                onClick={() => {
-                                  hapticSelection()
-                                  setRolloutMode(store === 'apple' ? 'phased' : 'staged_10')
-                                }}
-                              >
-                                <span>{store === 'apple' ? '7-day phased' : '10% rollout'}</span>
-                              </button>
-                            </div>
-
-                            <button
-                              type="button"
-                              className="ds-btn ds-primary-pill"
-                              disabled={
-                                busy !== null ||
-                                (selectedBuild ? !selectedBuild.ready : !manualBuild.trim())
-                              }
-                              onClick={() => void handlePublish(false)}
-                            >
-                              <span>
-                                {busy === 'publish'
-                                  ? 'Publishing…'
-                                  : store === 'apple'
-                                    ? 'Publish to App Store'
-                                    : 'Publish to Google Play'}
-                              </span>
-                            </button>
-                          </div>
-                        </div>
-
-                        {/* Google Play Optional Notification Email Card */}
-                        {store === 'play' && activeConfig.notificationEmail ? (
-                          <div className="ds-publish-card">
-                            <div className="ds-row-between" style={{ gap: 8 }}>
-                              <span style={{ fontSize: 12.5, fontWeight: 620 }}>
-                                Play Console notifications (optional)
-                              </span>
-                              {activeConfig.lastEmailReceivedAt ? (
-                                <span className="ds-publish-pill is-emerald">
-                                  Active · {formatRelativeTime(activeConfig.lastEmailReceivedAt)}
-                                </span>
-                              ) : (
-                                <span className="ds-publish-pill is-neutral">Optional</span>
-                              )}
-                            </div>
-                            <span
-                              style={{
-                                fontSize: 11.5,
-                                color: 'var(--ds-ink-muted)',
-                                lineHeight: 1.4,
-                              }}
-                            >
-                              {
-                                'In Play Console → Users and permissions → Email recipients → Add email recipient (no Google account needed). Enable Publishing updates & Policy to auto-log live, rejection, and policy emails.'
-                              }
-                            </span>
-                            <div className="ds-row-between" style={{ gap: 8 }}>
+                          {/* Recent Received Store Emails (when any exist) */}
+                          {storeInbox.length > 0 ? (
+                            <div className="ds-publish-card">
                               <span
-                                className="ds-mono ds-truncate"
-                                style={{ fontSize: 11.5, color: 'var(--ds-ink)' }}
-                              >
-                                {activeConfig.notificationEmail}
-                              </span>
-                              <button
-                                type="button"
-                                className="ds-btn ds-secondary-pill ds-pill-sm"
-                                onClick={() => {
-                                  void copyText(activeConfig.notificationEmail!)
-                                  hapticSelection()
-                                  showToast('Notification email copied', 'success')
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: 620,
+                                  color: 'var(--ds-ink-muted)',
                                 }}
                               >
-                                <Glyph name="copy" size={12} />
-                                <span>Copy</span>
-                              </button>
-                            </div>
-                          </div>
-                        ) : null}
-
-                        {/* Status Log / Timeline */}
-                        {storeEvents.length > 0 ? (
-                          <div className="ds-publish-card">
-                            <span
-                              style={{
-                                fontSize: 12.5,
-                                fontWeight: 650,
-                                color: 'var(--ds-ink-secondary)',
-                              }}
-                            >
-                              Status log
-                            </span>
-                            <div className="ds-col" style={{ gap: 10 }}>
-                              {storeEvents.slice(0, 12).map((ev) => {
-                                const info = statusMeta(ev.toStatus)
-                                return (
-                                  <div key={ev.id} className="ds-publish-event">
+                                Recent store emails
+                              </span>
+                              {storeInbox.slice(0, 3).map((m) => (
+                                <div key={m.id} className="ds-col" style={{ gap: 1 }}>
+                                  <div className="ds-row-between" style={{ gap: 8 }}>
                                     <span
-                                      className={`ds-publish-dot is-${info.tone}`}
-                                      style={{ marginTop: 5 }}
-                                    />
-                                    <div
-                                      className="ds-col"
-                                      style={{ gap: 2, minWidth: 0, flex: 1 }}
+                                      className="ds-truncate"
+                                      style={{ fontSize: 12, fontWeight: 560 }}
                                     >
-                                      <div className="ds-row-between" style={{ gap: 8 }}>
-                                        <span style={{ fontSize: 12.5, fontWeight: 580 }}>
-                                          {ev.title}
-                                        </span>
-                                        <span
-                                          className="ds-tabular"
-                                          style={{
-                                            fontSize: 11,
-                                            color: 'var(--ds-ink-muted)',
-                                            flexShrink: 0,
-                                          }}
-                                        >
-                                          {formatRelativeTime(ev.ts)}
-                                        </span>
-                                      </div>
-                                      <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
-                                        {sourceLabel(ev.source)}
-                                        {ev.rawStoreStatus ? ` · ${ev.rawStoreStatus}` : ''}
-                                      </span>
-                                      {ev.comment ? (
-                                        <span
-                                          style={{
-                                            fontSize: 12,
-                                            color: 'var(--ds-ink-secondary)',
-                                            lineHeight: 1.4,
-                                            marginTop: 2,
-                                            overflowWrap: 'anywhere',
-                                          }}
-                                        >
-                                          {ev.comment}
-                                        </span>
-                                      ) : null}
-                                    </div>
+                                      {m.subject}
+                                    </span>
+                                    <span
+                                      className="ds-tabular"
+                                      style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                                    >
+                                      {formatRelativeTime(m.receivedAt)}
+                                    </span>
                                   </div>
-                                )
-                              })}
-                            </div>
-                          </div>
-                        ) : null}
-
-                        {/* Recent Received Store Emails (when any exist) */}
-                        {storeInbox.length > 0 ? (
-                          <div className="ds-publish-card">
-                            <span
-                              style={{
-                                fontSize: 12,
-                                fontWeight: 620,
-                                color: 'var(--ds-ink-muted)',
-                              }}
-                            >
-                              Recent store emails
-                            </span>
-                            {storeInbox.slice(0, 3).map((m) => (
-                              <div key={m.id} className="ds-col" style={{ gap: 1 }}>
-                                <div className="ds-row-between" style={{ gap: 8 }}>
                                   <span
                                     className="ds-truncate"
-                                    style={{ fontSize: 12, fontWeight: 560 }}
-                                  >
-                                    {m.subject}
-                                  </span>
-                                  <span
-                                    className="ds-tabular"
                                     style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
                                   >
-                                    {formatRelativeTime(m.receivedAt)}
+                                    {m.snippet}
                                   </span>
                                 </div>
-                                <span
-                                  className="ds-truncate"
-                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                                >
-                                  {m.snippet}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-                  </div>
-                </Scroll>
-              </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+                    </div>
+                  </Scroll>
+                </Tabs.Panel>
+              </Tabs.Root>
             </div>
           </SafeArea.View>
+          <AlertDialog.Root
+            open={confirmCancel}
+            onOpenChange={(next) => {
+              if (busy !== 'cancel') setConfirmCancel(next)
+            }}
+          >
+            <AlertDialog.Viewport className="ds-dialog-viewport">
+              <AlertDialog.Backdrop forceRender className="ds-dialog-backdrop" />
+              <AlertDialog.Popup className="ds-dialog-popup" aria-label="Cancel store review">
+                <AlertDialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
+                  Cancel review submission?
+                </AlertDialog.Title>
+                <AlertDialog.Description className="ds-modal-lead">
+                  This withdraws the current build from App Store review. You can submit again at
+                  any time.
+                </AlertDialog.Description>
+                <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  <AlertDialog.Close
+                    cancel
+                    className="ds-btn ds-secondary-pill"
+                    disabled={busy === 'cancel'}
+                  >
+                    Keep in review
+                  </AlertDialog.Close>
+                  <button
+                    type="button"
+                    className="ds-btn ds-primary-pill"
+                    disabled={busy === 'cancel'}
+                    onClick={() => void handleCancel()}
+                    style={{
+                      backgroundColor: 'var(--ds-error)',
+                      color: 'light-dark(#ffffff, #190709)',
+                    }}
+                  >
+                    <span>{busy === 'cancel' ? 'Canceling…' : 'Cancel review'}</span>
+                  </button>
+                </div>
+              </AlertDialog.Popup>
+            </AlertDialog.Viewport>
+          </AlertDialog.Root>
         </Sheet.Popup>
       </Sheet.Viewport>
     </Sheet.Root>

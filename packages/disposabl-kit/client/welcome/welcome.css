@@ -15,13 +15,13 @@
 .welcome-fade { position: absolute; left: 0; right: 0; bottom: 0; height: 104px; }
 .welcome-caption { position: absolute; left: 16px; right: 16px; bottom: 16px; color: #fff; font-size: 19px; line-height: 23px; font-weight: 700; }
 .welcome-footer { width: 100%; padding: 0 21px; max-width: 440px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 8px; box-sizing: border-box; }
-.welcome-continue { width: 100%; min-height: 52px; border: 0; border-radius: 16px; background-color: var(--app-foreground); color: var(--button-text); font-size: 16.5px; font-weight: 650; font-family: var(--app-font); display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; }
+.welcome-continue { width: 100%; min-height: 52px; border: 0; border-radius: 16px; background-color: var(--accent-cta); color: var(--accent-cta-ink); font-size: 16.5px; font-weight: 650; font-family: var(--app-font); display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; }
 .welcome-brand, .welcome-continue { letter-spacing: -0.02em; }
 .welcome-title, .welcome-caption { letter-spacing: -0.03em; }
 .welcome-language { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; border: 1px solid var(--separator); border-radius: 999px; padding: 6px 11px; background-color: transparent; color: var(--app-foreground); opacity: 0.85; }
 .welcome-language span { font-size: 12.5px; font-weight: 580; }
-.mobile-light { color-scheme: light; --app-background: #f8f7f5; --app-foreground: #101a32; --button-text: #ffffff; --surface: #ffffff; --separator: rgba(16, 26, 50, 0.085); --sheet: #f8f7f5; --bubble: #f2f0eb; }
-.mobile-dark { color-scheme: dark; --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; --surface: #111113; --separator: rgba(248, 245, 239, 0.11); --sheet: #000000; --bubble: #1c1d21; }
+.mobile-light { color-scheme: light; --app-background: #f8f7f5; --app-foreground: #101a32; --button-text: #ffffff; --accent-cta: #be2e21; --accent-cta-ink: #ffffff; --surface: #ffffff; --separator: rgba(16, 26, 50, 0.085); --sheet: #f8f7f5; --bubble: #f2f0eb; }
+.mobile-dark { color-scheme: dark; --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; --accent-cta: #ff6b57; --accent-cta-ink: #0b0d12; --surface: #111113; --separator: rgba(248, 245, 239, 0.11); --sheet: #000000; --bubble: #1c1d21; }
 .mobile-shell, .welcome, .settings-sheet { --app-font: system-ui; }
 .mobile-shell { flex: 1; display: flex; flex-direction: column; background-color: var(--app-background); color: var(--app-foreground); font-family: var(--app-font); }
 .mobile-heading, .settings-header { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }

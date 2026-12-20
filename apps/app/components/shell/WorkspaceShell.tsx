@@ -12,7 +12,6 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { StoreKind } from '../../lib/publishingData'
 import type { AppItem, TabId } from '../../lib/types'
 import { readInitialRoute } from '../../lib/urlSync'
 import { useAppScheme } from '../../lib/useScheme'
@@ -105,27 +104,30 @@ function SharedOverlays() {
     plansModalOpen,
     installSheet,
     closeInstallSheet,
+    publishSheet,
+    openPublishSheet,
+    closePublishSheet,
+    nearbySheet,
+    openNearbySheet,
+    closeNearbySheet,
     previewSheetOpen,
     setPreviewSheetOpen,
     toast,
   } = useWorkspace()
-  const [nearbySheet, setNearbySheet] = useState<{
-    app: AppItem
-    platform: 'ios' | 'android'
-    branchLabel?: string
-    iosUrl?: string
-    androidUrl?: string
-  } | null>(null)
-  const [publishSheet, setPublishSheet] = useState<{ app: AppItem; store: StoreKind } | null>(null)
 
   const handleOpenNearbyFromInstall = () => {
     if (!installSheet) return
-    const { app, platform: plat, downloadUrl, branchLabel } = installSheet
+    const { app, platform: plat, downloadUrl, branchLabel, siblings } = installSheet
+    const pool = siblings ?? app.deployments
     const iosUrl =
-      plat === 'ios' ? downloadUrl : app.deployments.find((d) => d.platform === 'ios')?.url
+      plat === 'ios'
+        ? (downloadUrl ?? pool.find((d) => d.platform === 'ios')?.url)
+        : pool.find((d) => d.platform === 'ios')?.url
     const androidUrl =
-      plat === 'android' ? downloadUrl : app.deployments.find((d) => d.platform === 'android')?.url
-    setNearbySheet({ app, platform: plat, branchLabel, iosUrl, androidUrl })
+      plat === 'android'
+        ? (downloadUrl ?? pool.find((d) => d.platform === 'android')?.url)
+        : pool.find((d) => d.platform === 'android')?.url
+    openNearbySheet({ app, platform: plat, branchLabel, iosUrl, androidUrl })
   }
 
   return (
@@ -148,7 +150,7 @@ function SharedOverlays() {
           downloadUrl={installSheet.downloadUrl}
           previewMode={installSheet.preview}
           onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-          onOpenPublish={(store) => setPublishSheet({ app: installSheet.app, store })}
+          onOpenPublish={(store) => openPublishSheet({ app: installSheet.app, store })}
         />
       ) : null}
 
@@ -162,7 +164,7 @@ function SharedOverlays() {
           downloadUrl={installSheet.downloadUrl}
           previewMode={installSheet.preview}
           onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-          onOpenPublish={(store) => setPublishSheet({ app: installSheet.app, store })}
+          onOpenPublish={(store) => openPublishSheet({ app: installSheet.app, store })}
         />
       ) : null}
 
@@ -171,7 +173,7 @@ function SharedOverlays() {
           <LazyNearbyInstallModal
             open
             onOpenChange={(open) => {
-              if (!open) setNearbySheet(null)
+              if (!open) closeNearbySheet()
             }}
             app={nearbySheet.app}
             branchLabel={nearbySheet.branchLabel}
@@ -187,7 +189,7 @@ function SharedOverlays() {
           <LazyPublishModal
             open
             onOpenChange={(open) => {
-              if (!open) setPublishSheet(null)
+              if (!open) closePublishSheet()
             }}
             app={publishSheet.app}
             initialStore={publishSheet.store}

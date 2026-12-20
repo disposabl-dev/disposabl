@@ -452,7 +452,7 @@ export function ChatBillingCard({
                 type="button"
                 className={
                   isFeatured || upgradePlans.length === 1
-                    ? 'ds-btn ds-primary-pill ds-pill-sm'
+                    ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
                 disabled={busy}
@@ -465,9 +465,9 @@ export function ChatBillingCard({
           )
         })}
 
-        {topups.map((pack) => {
+        {topups.map((pack, idx) => {
           const isLoading = pendingProductId === pack.id
-          const onlyTopup = upgradePlans.length === 0
+          const onlyTopup = upgradePlans.length === 0 && idx === 0
           return (
             <div key={pack.id} className={`ds-gate-plan${onlyTopup ? ' is-featured' : ''}`}>
               <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
@@ -480,7 +480,7 @@ export function ChatBillingCard({
                 type="button"
                 className={
                   onlyTopup
-                    ? 'ds-btn ds-primary-pill ds-pill-sm'
+                    ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
                 disabled={busy}

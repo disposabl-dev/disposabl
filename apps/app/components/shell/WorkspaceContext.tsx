@@ -23,6 +23,7 @@ import {
   readStorage,
   writeStorage,
 } from '../../lib/native'
+import type { StoreKind } from '../../lib/publishingData'
 import type {
   AppDeployment,
   AppItem,
@@ -56,6 +57,20 @@ export type InstallSheetRequest = {
   downloadUrl?: string
   preview?: boolean
   branchLabel?: string
+  siblings?: AppDeployment[]
+}
+
+export type PublishSheetRequest = {
+  app: AppItem
+  store: StoreKind
+}
+
+export type NearbySheetRequest = {
+  app: AppItem
+  platform: 'ios' | 'android'
+  branchLabel?: string
+  iosUrl?: string
+  androidUrl?: string
 }
 
 export type ToastNotice = {
@@ -122,6 +137,12 @@ export type WorkspaceContextValue = {
   installSheet: InstallSheetRequest | null
   openInstallSheet: (req: InstallSheetRequest) => void
   closeInstallSheet: () => void
+  publishSheet: PublishSheetRequest | null
+  openPublishSheet: (req: PublishSheetRequest) => void
+  closePublishSheet: () => void
+  nearbySheet: NearbySheetRequest | null
+  openNearbySheet: (req: NearbySheetRequest) => void
+  closeNearbySheet: () => void
   openAppPlatform: (
     app: AppItem,
     target: PlatformKey,
@@ -196,6 +217,8 @@ function WorkspaceProviderInner({
   const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
+  const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
+  const [nearbySheet, setNearbySheet] = useState<NearbySheetRequest | null>(null)
   const [pendingInstallTarget, setPendingInstallTarget] = useState<{
     slug: string
     target: InstallQueryTarget
@@ -365,6 +388,8 @@ function WorkspaceProviderInner({
   }, [apps, selectedAppSlug])
 
   const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
+  const closePublishSheet = useCallback(() => setPublishSheet(null), [])
+  const closeNearbySheet = useCallback(() => setNearbySheet(null), [])
 
   const openAppPlatform = useCallback(
     (
@@ -471,6 +496,12 @@ function WorkspaceProviderInner({
       installSheet,
       openInstallSheet: setInstallSheet,
       closeInstallSheet,
+      publishSheet,
+      openPublishSheet: setPublishSheet,
+      closePublishSheet,
+      nearbySheet,
+      openNearbySheet: setNearbySheet,
+      closeNearbySheet,
       openAppPlatform,
       actions,
       onOpenSettings,
@@ -488,6 +519,8 @@ function WorkspaceProviderInner({
       appsLoading,
       chatActive,
       closeInstallSheet,
+      closeNearbySheet,
+      closePublishSheet,
       connectProvider,
       connections,
       connectionsLoaded,
@@ -502,6 +535,7 @@ function WorkspaceProviderInner({
       isSplit,
       launchPromptInChat,
       markGuideWatched,
+      nearbySheet,
       newAppSheetOpen,
       onOpenLogin,
       onOpenSettings,
@@ -512,6 +546,7 @@ function WorkspaceProviderInner({
       openStory,
       plansModalOpen,
       previewSheetOpen,
+      publishSheet,
       reportContent,
       selectApp,
       selectedAppSlug,

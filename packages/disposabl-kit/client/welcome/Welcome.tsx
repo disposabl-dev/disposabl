@@ -18,11 +18,11 @@ import studio from './pulse-studio.jpg'
 import scout from './codebase-scout.jpg'
 
 const examples = [
-  [chef, 'Pocket Chef', 'Make your own software', 'Crea tu propio software'],
-  [drift, 'Neon Drift', 'Build games for every screen', 'Crea juegos para todos'],
-  [inbox, 'Inbox Zero', 'Run AI agents on autopilot', 'Automatiza tareas con IA'],
-  [studio, 'Pulse Studio', 'Craft apps that feel native', 'Diseña apps nativas'],
-  [scout, 'Codebase Scout', 'Ship apps, games & AI agents', 'Lanza apps, juegos y agentes'],
+  [chef, 'Pocket Chef'],
+  [drift, 'Neon Drift'],
+  [inbox, 'Inbox Zero'],
+  [studio, 'Pulse Studio'],
+  [scout, 'Codebase Scout'],
 ] as const
 
 function Headline({ text }: { text: string; paused?: boolean; reduced?: boolean }) {
@@ -59,11 +59,13 @@ export function Welcome({
   const cardWidth = Math.round(Math.min(width * 0.765, phone ? 360 : 680))
   const cardHeight = Math.max(
     100,
-    Math.round(Math.min(height * 0.52, height - 248, cardWidth * (phone ? 1.48 : 0.57))),
+    Math.round(Math.min(height * 0.5, height - 272, cardWidth * (phone ? 1.48 : 0.57))),
   )
   const gap = phone ? 15 : 22
   const stride = cardWidth + gap
-  const headline = examples[index]![spanish ? 3 : 2]
+  const headline = spanish
+    ? 'Descríbelo. Créalo en todas partes.'
+    : 'Describe it. Build it everywhere.'
 
   // Keep the selected card centered when the screen rotates or motion is interrupted.
   useLayoutEffect(() => {
@@ -144,7 +146,7 @@ export function Welcome({
         </Menu.Root>
       </header>
       <div className="welcome-stage">
-        <Headline key={headline} text={headline} paused={suspended} reduced={reduced} />
+        <Headline text={headline} paused={suspended} reduced={reduced} />
         <div style={{ height: cardHeight, width: '100%' }}>
           <Scroll
             ref={scroll}
@@ -187,6 +189,23 @@ export function Welcome({
               ))}
             </div>
           </Scroll>
+        </div>
+        <div
+          style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          aria-hidden="true"
+        >
+          {examples.map(([, name], i) => (
+            <span
+              key={name}
+              style={{
+                width: i === index ? 18 : 6,
+                height: 6,
+                borderRadius: 999,
+                backgroundColor: i === index ? 'var(--accent-cta)' : 'var(--app-foreground)',
+                opacity: i === index ? 1 : 0.22,
+              }}
+            />
+          ))}
         </div>
       </div>
       <div className="welcome-footer">
