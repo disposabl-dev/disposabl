@@ -74,7 +74,9 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
     return (
       <div className="feedback-form">
         <h2>Thanks for reporting</h2>
-        <p className="feedback-note" role="status">Your report has been queued. Reference: {reportId}</p>
+        <p className="feedback-note" role="status">
+          Thank you. We’ve received your note and will look into it.
+        </p>
         <div className="feedback-row feedback-end">
           <Button className="feedback-btn feedback-primary" onClick={onClose}>Done</Button>
         </div>

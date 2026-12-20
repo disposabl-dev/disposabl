@@ -4,3 +4,6 @@ body {
 textarea {
   resize: none;
 }
+.ds-publish-switch {
+  cursor: pointer;
+}

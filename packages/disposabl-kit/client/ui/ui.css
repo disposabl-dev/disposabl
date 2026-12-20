@@ -1,12 +1,12 @@
 :root {
   color-scheme: light dark;
-  --ui-bg: var(--app-background, light-dark(#faf9f6, #000000));
+  --ui-bg: var(--app-background, light-dark(#f8f7f5, #000000));
   --ui-surface: light-dark(#ffffff, #111113);
-  --ui-surface-muted: light-dark(#f2f0eb, #1c1c1e);
+  --ui-surface-muted: light-dark(#f2f0eb, #17181b);
   --ui-ink: var(--app-foreground, light-dark(#101a32, #f8f5ef));
-  --ui-ink-muted: light-dark(#55606e, #9ca3af);
-  --ui-border: light-dark(rgba(16, 26, 50, 0.1), rgba(255, 255, 255, 0.12));
-  --ui-border-strong: light-dark(rgba(16, 26, 50, 0.2), rgba(255, 255, 255, 0.22));
+  --ui-ink-muted: light-dark(#55606e, #8f96a4);
+  --ui-border: light-dark(rgba(16, 26, 50, 0.085), rgba(248, 245, 239, 0.095));
+  --ui-border-strong: light-dark(rgba(16, 26, 50, 0.16), rgba(248, 245, 239, 0.17));
   --ui-accent: light-dark(#101a32, #f8f5ef);
   --ui-accent-ink: light-dark(#ffffff, #0b0d12);
   --ui-success: light-dark(#146c43, #34d399);
@@ -43,7 +43,7 @@
 .dsui-card { gap: 12px; padding: 16px; border-radius: 16px; background-color: var(--ui-surface); border: 1px solid var(--ui-border); min-width: 0; }
 .dsui-section { gap: 10px; min-width: 0; }
 .dsui-section-head, .dsui-overlay-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
-.dsui-section-title { margin: 0; font-size: 13px; font-weight: 650; letter-spacing: 0.02em; text-transform: uppercase; color: var(--ui-ink-muted); }
+.dsui-section-title { margin: 0; font-size: 13px; font-weight: 620; letter-spacing: -0.01em; color: var(--ui-ink-muted); }
 .dsui-row {
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 10px 14px;
   border-radius: var(--ui-radius); background-color: var(--ui-surface); border: 1px solid var(--ui-border);

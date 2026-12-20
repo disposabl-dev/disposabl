@@ -1,6 +1,6 @@
-# Disposabl Design Standard (v3.0 — Final)
+# Disposabl Design Standard (v3.1 — Canonical)
 
-> **Source of Truth:** Synthesizes the real approved design language from `disposabl-exact` (`brand.contract`, `app.contract`, `workspace.contract`, `app-detail.contract`, `split-panel.contract`, `devices-stage.contract`, `disposabl-taste-brand`, `disposabl-product-craft`), upgraded with our icon-first sub/super-badge grammar, WCAG AA+ verified light/pure-black dark tokens, new **Home**, **Chat** (native tab), and **Instagram-Style Guides** screens, and first-class **One 3.9.1** multi-platform & **iPhone Duo** hinge-aware split-screen architecture.
+> **Source of Truth:** Unifies Disposabl's warm editorial alabaster/cream light mode (`#F8F7F5` / `#F8F5EF`), midnight navy ink (`#101A32`), pure OLED black dark mode (`#000000`), coral spark (`#BE2E21` / `#FF6B57`), WCAG AA+ verified contrast tokens in `apps/app/components/design/tokens.css`, strict Apple Liquid Glass vs. Android Material 3 Expressive parity, and our 3-tab Studio (`Chat`, `Apps`, `Guides`) with adaptive iPhone Duo and desktop split workspaces on **One 3.14.0**.
 
 ---
 
@@ -106,15 +106,14 @@
 
 ---
 
-## 4. Navigation, Preserve Continue/Login/Settings & 4 Core Tabs
+## 4. Navigation, Preserve Continue/Login/Settings & 3 Core Tabs
 
-- **Single-Mount Workspace inside `apps/app/components/Home.tsx`:**
-  - Keeps `Welcome` (Continue / Guest Explore), `Login` (`Dialog.Root` / `WebAuthOverlay` / `/device` / `/connect`), `Settings` (`Sheet.Root`), `/changelog`, `/legal/*`, and `/download` 100% intact.
-  - `packages/disposabl-kit`: adds minimal backwards-compatible `customChrome` support in `Mobile.tsx`/`Native.tsx` (passing `onOpenSettings` + `onOpenLogin`) and mounts `<SchemeProvider>` in `Web.web.tsx` & `Shell.macos.tsx`.
-- **4 Primary Tabs (`Home`, `Chat`, `Apps`, `Guides`):**
-  - **Mobile (`< 768px`):** Inline top header (Brand mark + active context + Split/Preview toggle + Settings/Account avatar) + floating `DsGlass` 4-icon bottom pill (`width: min(304px, calc(100% - 24px))`, auto-hides when keyboard opens).
-  - **Desktop / macOS (`>= 768px`, non-Duo):** Collapsible left `WorkspaceSidebar` (`68px` compact icon rail ↔ `248px` expanded sidebar with Brand, App Switcher, 4 Nav Tabs, Theme `ModeToggle`, Account/Settings) + minimal `50px` top toolbar with Split toggle & `{actions}`.
-  - **Web URL Sync:** Non-destructive `?tab=home|chat|apps|guides&app=<slug>` via `history.replaceState` in `urlSync.web.ts`.
+- **Single-Mount Workspace inside `apps/app/components/shell/WorkspaceShell.tsx`:**
+  - Keeps `Welcome` (Continue), `Login` (`Dialog.Root` / `WebAuthOverlay` / `/device` / `/connect`), `Settings` (`Sheet.Root`), `/changelog`, `/legal/*`, `/pricing`, and `/downloads` 100% intact.
+- **3 Primary Tabs (`Chat`, `Apps`, `Guides`):**
+  - **Mobile (`< 768px`):** Native bottom tabs (`Chat`, `Apps`, `Guides`) + calm top chrome.
+  - **Desktop / macOS (`>= 768px`, non-Duo):** Collapsible left rail + adaptive split workspace.
+  - **Web URL Sync:** Non-destructive `?tab=chat|apps|guides&app=<slug>` via `history.replaceState` in `urlSync.web.ts`.
 
 ---
 

@@ -1,4 +1,5 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
+import { platform } from 'one'
 import { Input, SafeArea, Scroll, Sheet, Switch, TextArea } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
@@ -413,7 +414,7 @@ function PublishModalInner({
       <Sheet.Viewport>
         <Sheet.Backdrop className="ds-sheet-backdrop" />
         <Sheet.Popup
-          className="ds-sheet-popup ds-pub-sheet"
+          className="ds-sheet-popup ds-publish-sheet"
           aria-label={`Publish ${app.name} to app stores`}
         >
           <SafeArea.View
@@ -474,7 +475,7 @@ function PublishModalInner({
               }}
             >
               {supportsApple && supportsPlay ? (
-                <div role="tablist" aria-label="Choose app store" className="ds-pub-seg">
+                <div role="tablist" aria-label="Choose app store" className="ds-publish-seg">
                   {(['apple', 'play'] as const).map((s) => {
                     const rel = (details?.releases ?? []).find((r) => r.store === s)
                     const tone = rel ? statusMeta(rel.status).tone : 'neutral'
@@ -493,7 +494,7 @@ function PublishModalInner({
                         <PlatformIcon platform={s === 'apple' ? 'ios' : 'google-play'} size={15} />
                         <span>{s === 'apple' ? 'App Store' : 'Google Play'}</span>
                         {rel ? (
-                          <span className={`ds-pub-dot is-${tone}`} aria-hidden="true" />
+                          <span className={`ds-publish-dot is-${tone}`} aria-hidden="true" />
                         ) : null}
                       </button>
                     )
@@ -535,7 +536,7 @@ function PublishModalInner({
                     {showSetup || !activeConfig ? (
                       <div className="ds-col" style={{ gap: 12 }}>
                         {/* Step 1: Account-level credentials */}
-                        <div className="ds-pub-card">
+                        <div className="ds-publish-card">
                           <div className="ds-row-between">
                             <div className="ds-row" style={{ gap: 8 }}>
                               <PlatformIcon
@@ -550,7 +551,7 @@ function PublishModalInner({
                             </div>
                             {accountConnected ? (
                               <div className="ds-row" style={{ gap: 6 }}>
-                                <span className="ds-pub-pill is-emerald">Connected</span>
+                                <span className="ds-publish-pill is-emerald">Connected</span>
                                 <button
                                   type="button"
                                   className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -560,7 +561,7 @@ function PublishModalInner({
                                 </button>
                               </div>
                             ) : (
-                              <span className="ds-pub-pill is-amber">Required</span>
+                              <span className="ds-publish-pill is-amber">Required</span>
                             )}
                           </div>
 
@@ -580,21 +581,21 @@ function PublishModalInner({
                                 placeholder="Issuer ID (UUID)"
                                 value={appleIssuerId}
                                 onValueChange={setAppleIssuerId}
-                                className="ds-pub-input"
+                                className="ds-publish-input"
                               />
                               <Input
                                 aria-label="Apple Key ID"
                                 placeholder="Key ID (e.g. ABC1234567)"
                                 value={appleKeyId}
                                 onValueChange={setAppleKeyId}
-                                className="ds-pub-input"
+                                className="ds-publish-input"
                               />
                               <TextArea
                                 aria-label="App Store Connect .p8 Private Key"
                                 placeholder="Paste AuthKey_XXXX.p8 PEM contents"
                                 value={applePrivateKey}
                                 onValueChange={setApplePrivateKey}
-                                className="ds-pub-textarea ds-mono"
+                                className="ds-publish-textarea ds-mono"
                               />
                               <div className="ds-row-between">
                                 <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
@@ -624,7 +625,7 @@ function PublishModalInner({
                                 placeholder="Paste Google Play Service Account JSON"
                                 value={playJson}
                                 onValueChange={setPlayJson}
-                                className="ds-pub-textarea ds-mono"
+                                className="ds-publish-textarea ds-mono"
                               />
                               <div className="ds-row-between">
                                 <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
@@ -646,7 +647,7 @@ function PublishModalInner({
                         </div>
 
                         {/* Step 2: App-specific store binding */}
-                        <div className="ds-pub-card">
+                        <div className="ds-publish-card">
                           <span style={{ fontSize: 13.5, fontWeight: 650 }}>
                             {store === 'apple' ? 'Link App Store App' : 'Link Google Play App'}
                           </span>
@@ -670,12 +671,10 @@ function PublishModalInner({
                             aria-label={
                               store === 'apple' ? 'iOS Bundle ID' : 'Android Package Name'
                             }
-                            placeholder={
-                              store === 'apple' ? 'dev.disposabl.mobile' : 'com.yastai.disposabl'
-                            }
+                            placeholder="com.yourname.app"
                             value={identifier}
                             onValueChange={setIdentifier}
-                            className="ds-pub-input ds-mono"
+                            className="ds-publish-input ds-mono"
                           />
 
                           <div className="ds-row-between" style={{ gap: 10 }}>
@@ -693,9 +692,13 @@ function PublishModalInner({
                               checked={autoPublish}
                               onCheckedChange={setAutoPublish}
                               aria-label="Auto-publish after approval"
-                              className="ds-pub-switch"
+                              className={
+                                platform === 'ios' || platform === 'android'
+                                  ? undefined
+                                  : 'ds-publish-switch'
+                              }
                             >
-                              <Switch.Thumb className="ds-pub-switch-thumb" />
+                              <Switch.Thumb />
                             </Switch.Root>
                           </div>
 
@@ -731,7 +734,7 @@ function PublishModalInner({
                     ) : (
                       <div className="ds-col" style={{ gap: 12 }}>
                         {/* Current Status Card */}
-                        <div className="ds-pub-card">
+                        <div className="ds-publish-card">
                           <div className="ds-row-between" style={{ gap: 8 }}>
                             <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                               <div className="ds-row" style={{ gap: 7, flexWrap: 'wrap' }}>
@@ -743,14 +746,14 @@ function PublishModalInner({
                                       : activeConfig.identifier}
                                 </span>
                                 {releaseStatusInfo ? (
-                                  <span className={`ds-pub-pill is-${releaseStatusInfo.tone}`}>
+                                  <span className={`ds-publish-pill is-${releaseStatusInfo.tone}`}>
                                     {latestRelease?.status === 'rolling_out' &&
                                     latestRelease.rolloutPercent
                                       ? `${latestRelease.rolloutPaused ? 'Paused' : 'Rolling out'} ${latestRelease.rolloutPercent}%`
                                       : releaseStatusInfo.label}
                                   </span>
                                 ) : (
-                                  <span className="ds-pub-pill is-neutral">Ready</span>
+                                  <span className="ds-publish-pill is-neutral">Ready</span>
                                 )}
                               </div>
                               <span
@@ -798,7 +801,7 @@ function PublishModalInner({
                           (latestRelease.status === 'submitted' ||
                             latestRelease.status === 'reviewing' ||
                             latestRelease.status === 'additional_review') ? (
-                            <div className="ds-pub-callout is-amber">
+                            <div className="ds-publish-callout is-amber">
                               <Glyph name="clock" size={14} color="var(--ds-amber)" />
                               <span style={{ flex: 1 }}>
                                 {latestRelease.status === 'additional_review'
@@ -819,7 +822,7 @@ function PublishModalInner({
                           ) : null}
 
                           {latestRelease?.status === 'approved' ? (
-                            <div className="ds-pub-callout is-emerald">
+                            <div className="ds-publish-callout is-emerald">
                               <Glyph name="check" size={14} color="var(--ds-emerald)" />
                               <span style={{ flex: 1 }}>
                                 {store === 'play' && activeConfig.playManagedPublishingDetected
@@ -890,7 +893,7 @@ function PublishModalInner({
                           latestRelease?.status === 'rejected' ||
                           latestRelease?.status === 'additional_review' ? (
                             <div
-                              className="ds-pub-callout is-error"
+                              className="ds-publish-callout is-error"
                               style={{ flexDirection: 'column', alignItems: 'stretch', gap: 8 }}
                             >
                               <span
@@ -929,7 +932,7 @@ function PublishModalInner({
                                 placeholder="Paste Resolution Center or Play Console policy note…"
                                 value={commentDraft}
                                 onValueChange={setCommentDraft}
-                                className="ds-pub-textarea"
+                                className="ds-publish-textarea"
                               />
                               <div
                                 className="ds-row"
@@ -957,7 +960,7 @@ function PublishModalInner({
                         </div>
 
                         {/* Publish Build Card */}
-                        <div className="ds-pub-card">
+                        <div className="ds-publish-card">
                           <div className="ds-row-between">
                             <span style={{ fontSize: 13.5, fontWeight: 650 }}>
                               {store === 'apple'
@@ -985,7 +988,8 @@ function PublishModalInner({
                                   <button
                                     key={b.id}
                                     type="button"
-                                    className={`ds-btn ds-pub-build-row${selected ? ' is-selected' : ''}`}
+                                    aria-pressed={selected}
+                                    className={`ds-btn ds-publish-build-row${selected ? ' is-selected' : ''}`}
                                     onClick={() => {
                                       hapticSelection()
                                       setSelectedBuildId(b.id)
@@ -1005,7 +1009,7 @@ function PublishModalInner({
                                       </span>
                                     </div>
                                     <span
-                                      className={`ds-pub-pill ${b.ready ? 'is-emerald' : 'is-amber'}`}
+                                      className={`ds-publish-pill ${b.ready ? 'is-emerald' : 'is-amber'}`}
                                     >
                                       {b.ready ? 'Ready' : b.state}
                                     </span>
@@ -1020,14 +1024,14 @@ function PublishModalInner({
                                 placeholder="1.2.0"
                                 value={manualVersion}
                                 onValueChange={setManualVersion}
-                                className="ds-pub-input"
+                                className="ds-publish-input"
                               />
                               <Input
                                 aria-label="Build number"
                                 placeholder={store === 'apple' ? 'Build #' : 'Version code'}
                                 value={manualBuild}
                                 onValueChange={setManualBuild}
-                                className="ds-pub-input ds-mono"
+                                className="ds-publish-input ds-mono"
                               />
                             </div>
                           )}
@@ -1055,7 +1059,7 @@ function PublishModalInner({
                               placeholder="Bug fixes and improvements…"
                               value={whatsNew}
                               onValueChange={(next) => setWhatsNew(next.slice(0, maxNotes))}
-                              className="ds-pub-textarea"
+                              className="ds-publish-textarea"
                             />
                           </div>
 
@@ -1084,7 +1088,7 @@ function PublishModalInner({
                                   placeholder="Demo credentials or notes for Apple reviewers"
                                   value={reviewNotes}
                                   onValueChange={setReviewNotes}
-                                  className="ds-pub-textarea"
+                                  className="ds-publish-textarea"
                                 />
                               ) : null}
                             </div>
@@ -1138,17 +1142,17 @@ function PublishModalInner({
 
                         {/* Google Play Optional Notification Email Card */}
                         {store === 'play' && activeConfig.notificationEmail ? (
-                          <div className="ds-pub-card">
+                          <div className="ds-publish-card">
                             <div className="ds-row-between" style={{ gap: 8 }}>
                               <span style={{ fontSize: 12.5, fontWeight: 620 }}>
                                 Play Console notifications (optional)
                               </span>
                               {activeConfig.lastEmailReceivedAt ? (
-                                <span className="ds-pub-pill is-emerald">
+                                <span className="ds-publish-pill is-emerald">
                                   Active · {formatRelativeTime(activeConfig.lastEmailReceivedAt)}
                                 </span>
                               ) : (
-                                <span className="ds-pub-pill is-neutral">Optional</span>
+                                <span className="ds-publish-pill is-neutral">Optional</span>
                               )}
                             </div>
                             <span
@@ -1187,7 +1191,7 @@ function PublishModalInner({
 
                         {/* Status Log / Timeline */}
                         {storeEvents.length > 0 ? (
-                          <div className="ds-pub-card">
+                          <div className="ds-publish-card">
                             <span
                               style={{
                                 fontSize: 12.5,
@@ -1201,9 +1205,9 @@ function PublishModalInner({
                               {storeEvents.slice(0, 12).map((ev) => {
                                 const info = statusMeta(ev.toStatus)
                                 return (
-                                  <div key={ev.id} className="ds-pub-event">
+                                  <div key={ev.id} className="ds-publish-event">
                                     <span
-                                      className={`ds-pub-dot is-${info.tone}`}
+                                      className={`ds-publish-dot is-${info.tone}`}
                                       style={{ marginTop: 5 }}
                                     />
                                     <div
@@ -1252,7 +1256,7 @@ function PublishModalInner({
 
                         {/* Recent Received Store Emails (when any exist) */}
                         {storeInbox.length > 0 ? (
-                          <div className="ds-pub-card">
+                          <div className="ds-publish-card">
                             <span
                               style={{
                                 fontSize: 12,

@@ -2,6 +2,15 @@
 
 ## 2026-12-20
 
+### Editorial website redesign and restored brand palette
+Platforms: Web, Mac, iOS, Android
+
+Disposabl now feels calmer, sharper, and unmistakably cohesive across both warm light mode and pure black dark mode.
+
+- Refreshed the home page with a live interactive desktop and iPhone preview right beneath the prompt composer.
+- Simplified pricing, downloads, and What’s new pages with clearer hierarchy, higher text contrast, and fewer competing buttons.
+- Removed technical clutter from preview status labels, billing cards, and feedback confirmations.
+
 ### Annotate live previews and switch themes or screen sizes
 Platforms: Web, Mac
 

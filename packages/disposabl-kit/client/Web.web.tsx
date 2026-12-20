@@ -6,13 +6,13 @@ import { WebAuthMenu, WebAuthProvider } from './auth/Provider.web'
 import type { AuthApi } from './auth/client'
 import type { FeedbackApi } from './feedback/Feedback'
 
-const SEO_TITLE = `${project.name} — Build Native iOS, iPhone Duo, Android, Mac & Web Apps`
+const SEO_TITLE = `${project.name} — Describe it. Build it everywhere.`
 const SEO_DESCRIPTION =
-  'Turn any idea into a real native app or holiday game for iPhone, iPhone Duo, Android, macOS, and the web. Speak or type a prompt, preview live, and ship with simple credit plans.'
+  'Turn a plain sentence into a native app, game, or agent for iPhone, Android, Mac, and the web. Preview live and ship everywhere with simple credit plans.'
 
 export function WebLayout({ auth }: { auth: AuthApi }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <link rel="icon" href="/app-icon.png" />
@@ -21,7 +21,7 @@ export function WebLayout({ auth }: { auth: AuthApi }) {
         <meta name="description" content={SEO_DESCRIPTION} />
         <meta
           name="keywords"
-          content="AI app builder, native mobile app maker, iPhone Duo app builder, holiday app maker, Christmas games creator, build iOS Android apps with AI, Disposabl"
+          content="AI app builder, native mobile app maker, iOS app builder, Android app builder, macOS app builder, build native apps with AI, Disposabl"
         />
         <meta property="og:type" content="website" />
         <meta property="og:site_name" content={project.name} />
@@ -31,7 +31,7 @@ export function WebLayout({ auth }: { auth: AuthApi }) {
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={SEO_TITLE} />
         <meta name="twitter:description" content={SEO_DESCRIPTION} />
-        <MetaTheme lightColor="#f7f7f8" darkColor="#000000" />
+        <MetaTheme lightColor="#f8f5ef" darkColor="#000000" />
       </head>
       <body>
         <SchemeProvider>

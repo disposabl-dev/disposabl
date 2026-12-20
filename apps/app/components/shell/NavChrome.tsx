@@ -184,9 +184,7 @@ export function DesktopRail({
             >
               <span className="ds-badge-host">
                 <Glyph name={tab.icon} size={18} filled={active} />
-                {tab.id === 'chat' && chatActive ? (
-                  <span className="ds-dot-badge ds-pulse" />
-                ) : null}
+                {tab.id === 'chat' && chatActive ? <span className="ds-dot-badge" /> : null}
               </span>
               {expanded ? (
                 <span style={{ flex: 1, textAlign: 'left', lineHeight: 1.2 }}>{tab.label}</span>
@@ -378,7 +376,7 @@ export function WebFlushTabBar(_props: { unreadGuidesCount: number }) {
             <span className="ds-badge-host">
               <Glyph name={tab.icon} size={19} filled={active} />
               {tab.id === 'chat' && chatActive && !active ? (
-                <span className="ds-dot-badge ds-pulse" />
+                <span className="ds-dot-badge" />
               ) : null}
             </span>
             <span className="ds-web-tab-label">{tab.label}</span>

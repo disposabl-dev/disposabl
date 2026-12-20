@@ -20,8 +20,8 @@
 .welcome-title, .welcome-caption { letter-spacing: -0.03em; }
 .welcome-language { display: inline-flex; flex-direction: row; align-items: center; gap: 5px; border: 1px solid var(--separator); border-radius: 999px; padding: 6px 11px; background-color: transparent; color: var(--app-foreground); opacity: 0.85; }
 .welcome-language span { font-size: 12.5px; font-weight: 580; }
-.mobile-light { color-scheme: light; --app-background: #ffffff; --app-foreground: #111113; --button-text: #ffffff; --surface: #f7f7f8; --separator: rgba(17, 17, 19, 0.08); --sheet: #ffffff; --bubble: #f2f2f4; }
-.mobile-dark { color-scheme: dark; --app-background: #000000; --app-foreground: #f4f4f6; --button-text: #000000; --surface: #0b0b0c; --separator: rgba(255, 255, 255, 0.12); --sheet: #000000; --bubble: #141416; }
+.mobile-light { color-scheme: light; --app-background: #f8f7f5; --app-foreground: #101a32; --button-text: #ffffff; --surface: #ffffff; --separator: rgba(16, 26, 50, 0.085); --sheet: #f8f7f5; --bubble: #f2f0eb; }
+.mobile-dark { color-scheme: dark; --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; --surface: #111113; --separator: rgba(248, 245, 239, 0.11); --sheet: #000000; --bubble: #1c1d21; }
 .mobile-shell, .welcome, .settings-sheet { --app-font: system-ui; }
 .mobile-shell { flex: 1; display: flex; flex-direction: column; background-color: var(--app-background); color: var(--app-foreground); font-family: var(--app-font); }
 .mobile-heading, .settings-header { display: flex; flex-direction: row; align-items: center; justify-content: space-between; }
@@ -50,5 +50,5 @@
 .mobile-agreement span, .mobile-agreement button { font-size: 12px; line-height: 17px; color: var(--app-foreground); opacity: 0.72; }
 .mobile-agreement button { border: 0; padding: 10px 2px; background-color: transparent; text-decoration: underline; }
 .mobile-inline { display: flex; flex-direction: row; align-items: center; gap: 4px; }
-@media (prefers-color-scheme: light) { .welcome-theme { --app-background: #faf9f6; --app-foreground: #101a32; --button-text: #f8f5ef; } }
-@media (prefers-color-scheme: dark) { .welcome-theme { --app-background: #000; --app-foreground: #f8f5ef; --button-text: #101a32; } }
+@media (prefers-color-scheme: light) { .welcome-theme { --app-background: #f8f5ef; --app-foreground: #101a32; --button-text: #ffffff; } }
+@media (prefers-color-scheme: dark) { .welcome-theme { --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; } }

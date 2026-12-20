@@ -236,10 +236,10 @@ function NativeTabsBody() {
           headerShown: false,
           ...(isAndroid
             ? {
-                tabBarActiveTintColor: scheme === 'dark' ? '#f4f4f6' : '#111113',
-                tabBarInactiveTintColor: scheme === 'dark' ? '#71717a' : '#8a8a93',
+                tabBarActiveTintColor: scheme === 'dark' ? '#f8f5ef' : '#101a32',
+                tabBarInactiveTintColor: scheme === 'dark' ? '#8f96a4' : '#55606e',
                 tabBarStyle: {
-                  backgroundColor: scheme === 'dark' ? '#000000' : '#f7f7f8',
+                  backgroundColor: scheme === 'dark' ? '#000000' : '#f8f7f5',
                 },
               }
             : null),

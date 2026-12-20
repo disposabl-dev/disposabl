@@ -193,7 +193,7 @@ export function LivePreview({
         >
           <PlatformIcon platform="ios" size={13} />
           <PlatformIcon platform="android" size={13} />
-          <span>10-Device Peach Canvas</span>
+          <span>Devices</span>
         </div>
         <div
           style={{
@@ -204,8 +204,8 @@ export function LivePreview({
           }}
         >
           {chatActive
-            ? 'Live sandbox active — streaming 4 iOS, 4 Android, and 2 iPhone Duo devices.'
-            : 'Device canvas wakes automatically while a build runs in Chat.'}
+            ? 'Live device previews are running across iPhone, Android, and iPad.'
+            : 'Device previews wake automatically while a build runs in Chat.'}
         </div>
         {onExitCanvas ? (
           <button

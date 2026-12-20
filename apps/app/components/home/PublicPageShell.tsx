@@ -1,3 +1,4 @@
+import '../design/tokens.css'
 import './public-site.css'
 import { Link } from 'one'
 import type { ReactNode } from 'react'
@@ -53,18 +54,18 @@ export function PublicPageShell({
             </div>
 
             {canSignIn && onSignIn ? (
-              <button type="button" className="ds-pub-pill-secondary" onClick={onSignIn}>
-                <span>Sign in</span>
+              <button type="button" className="ds-pub-nav-btn" onClick={onSignIn}>
+                Sign in
               </button>
             ) : null}
 
             {onOpenStudio ? (
-              <button type="button" className="ds-pub-pill-primary" onClick={onOpenStudio}>
-                <span>Open Studio</span>
+              <button type="button" className="ds-pub-studio-btn" onClick={onOpenStudio}>
+                Open Studio
               </button>
             ) : (
-              <Link href="/?tab=chat" className="ds-pub-pill-primary">
-                <span>Open Studio</span>
+              <Link href="/?tab=chat" className="ds-pub-studio-btn">
+                Open Studio
               </Link>
             )}
           </nav>
@@ -75,13 +76,13 @@ export function PublicPageShell({
 
       <footer className="ds-pub-footer">
         <div className="ds-pub-footer-inner">
-          <span style={{ fontSize: 13, color: 'light-dark(#71717a, #71717a)' }}>Disposabl</span>
+          <span className="ds-pub-footer-brand">Disposabl</span>
           <div className="ds-pub-footer-links">
+            <Link href="/downloads" className="ds-pub-nav-link">
+              Get the apps
+            </Link>
             <Link href="/pricing" className="ds-pub-nav-link">
               Pricing
-            </Link>
-            <Link href="/downloads" className="ds-pub-nav-link">
-              Downloads
             </Link>
             <a href="/changelog" className="ds-pub-nav-link">
               Changelog

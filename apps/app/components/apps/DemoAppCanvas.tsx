@@ -40,6 +40,8 @@ export function DemoAppCanvas({
   )
   const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all')
 
+  const [driftMode, setDriftMode] = useState<'ready' | 'race' | 'garage'>('ready')
+
   if (isDrift) {
     return (
       <div
@@ -61,35 +63,42 @@ export function DemoAppCanvas({
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
           <div
             style={{
-              fontSize: 10,
-              fontWeight: 700,
-              letterSpacing: '0.14em',
-              textTransform: 'uppercase',
+              fontSize: 12,
+              fontWeight: 620,
+              letterSpacing: '-0.01em',
               color: 'var(--ds-coral)',
             }}
           >
-            Arcade · Midnight Run
+            {driftMode === 'race'
+              ? 'Lap 2 · 00:48.32'
+              : driftMode === 'garage'
+                ? 'Top lap · 01:12.40'
+                : 'Midnight run'}
           </div>
           <div
             style={{
               fontFamily: 'var(--app-font-display)',
               fontSize: compact ? 20 : 25,
-              fontWeight: 800,
+              fontWeight: 780,
               letterSpacing: '-0.03em',
               lineHeight: 1.08,
             }}
           >
-            NEON DRIFT
+            Neon Drift
           </div>
           <div
             style={{
-              fontSize: compact ? 11.5 : 12.5,
+              fontSize: compact ? 12 : 13,
               lineHeight: 1.45,
               color: 'var(--ds-ink-secondary)',
               maxWidth: 260,
             }}
           >
-            Beat your ghost laps through rain-slick city streets at 60 FPS.
+            {driftMode === 'race'
+              ? 'Ghost pace ahead by 0.4s — tap boost on the final hairpin.'
+              : driftMode === 'garage'
+                ? 'Midnight GT · Street Spec · 3 unlocked tracks.'
+                : 'Beat your ghost laps through rain-slick city streets at 60 FPS.'}
           </div>
 
           {/* Crisp Heat Meter Bars */}
@@ -104,7 +113,10 @@ export function DemoAppCanvas({
                   width: compact ? 10 : 14,
                   height: h,
                   borderRadius: 2,
-                  backgroundColor: i < 5 ? 'var(--ds-coral)' : 'var(--ds-border-strong)',
+                  backgroundColor:
+                    i < (driftMode === 'race' ? 7 : 5)
+                      ? 'var(--ds-coral)'
+                      : 'var(--ds-border-strong)',
                 }}
               />
             ))}
@@ -117,7 +129,11 @@ export function DemoAppCanvas({
           <button
             type="button"
             className="ds-btn"
-            onClick={() => url && void openExternalUrl(url)}
+            onClick={() => {
+              hapticSelection()
+              if (url) void openExternalUrl(url)
+              else setDriftMode((m) => (m === 'race' ? 'ready' : 'race'))
+            }}
             style={{
               width: '100%',
               minHeight: compact ? 34 : 38,
@@ -128,12 +144,16 @@ export function DemoAppCanvas({
               fontWeight: 650,
             }}
           >
-            Play as Guest
+            {driftMode === 'race' ? 'Reset lap' : 'Play as Guest'}
           </button>
           <button
             type="button"
             className="ds-btn"
-            onClick={() => url && void openExternalUrl(url)}
+            onClick={() => {
+              hapticSelection()
+              if (url) void openExternalUrl(url)
+              else setDriftMode((m) => (m === 'garage' ? 'ready' : 'garage'))
+            }}
             style={{
               width: '100%',
               minHeight: compact ? 32 : 36,
@@ -145,7 +165,7 @@ export function DemoAppCanvas({
               fontWeight: 600,
             }}
           >
-            {'Garage & Leaderboard'}
+            {driftMode === 'garage' ? 'Back to race' : 'Garage & Leaderboard'}
           </button>
         </div>
       </div>
@@ -268,9 +288,7 @@ export function DemoAppCanvas({
                       fontWeight: 580,
                       color: item.done ? 'var(--ds-ink-muted)' : 'var(--ds-ink)',
                       textDecoration: item.done ? 'line-through' : 'none',
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
+                      overflowWrap: 'anywhere',
                     }}
                   >
                     {item.title}

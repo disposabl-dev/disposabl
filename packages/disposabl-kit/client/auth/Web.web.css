@@ -35,7 +35,8 @@ body:has(.auth-overlay[data-open]) { overflow: hidden; }
 .auth-dialog .auth-body .auth-primary:disabled { opacity: 1; background: light-dark(#e8e9ed, #262626); color: light-dark(#686d77, #909090); cursor: default; }
 .auth-dialog .auth-body .auth-link { min-height: 44px; font-size: 13px; font-weight: 500; text-underline-offset: 2px; }
 .auth-dialog .auth-switch { margin: -3px 0 -6px; }
-.auth-dialog .auth-body .auth-agreement { color: var(--auth-muted); font-size: 12px; line-height: 17px; text-align: center; }
+.auth-dialog .auth-body .auth-agreement { color: var(--auth-muted); font-size: 12.5px; line-height: 18px; text-align: center; }
+.auth-dialog .auth-body .auth-agreement a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 2px; }
 .auth-dialog button:enabled:hover, .auth-dialog a:hover, .auth-menu a:hover { opacity: 0.82; }
 .auth-dialog :focus-visible, .auth-dialog .auth-secret:has(input:focus-visible) { outline: 2px solid #5583d6; outline-offset: 2px; }
 .auth-dialog .auth-secret input:focus-visible { outline: none; }
