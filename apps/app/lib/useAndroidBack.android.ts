@@ -1,12 +1,14 @@
 import { addAndroidBackHandler } from 'one/android/back'
-import { useEffect } from 'react'
+import { useEffect, useRef } from 'react'
 
 export function useAndroidBack(enabled: boolean, onBack: () => void): void {
+  const onBackRef = useRef(onBack)
+  onBackRef.current = onBack
+
   useEffect(() => {
     if (!enabled) return
     return addAndroidBackHandler(() => {
-      onBack()
-      return true
+      onBackRef.current()
     })
-  }, [enabled, onBack])
+  }, [enabled])
 }

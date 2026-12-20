@@ -3,13 +3,7 @@ import { DisposablLoader } from '../design/Brand'
 import { DemoAppCanvas } from './DemoAppCanvas'
 import type { PreviewAppearance, PreviewViewportPreset } from './previewAnnotation'
 
-export function LivePreview({
-  app,
-  url,
-  building,
-  compact = false,
-  flush = false,
-}: {
+export type LivePreviewProps = {
   app: AppItem
   url?: string
   building?: boolean
@@ -28,7 +22,15 @@ export function LivePreview({
   isDemo?: boolean
   compact?: boolean
   flush?: boolean
-}) {
+}
+
+export function LivePreview({
+  app,
+  url,
+  building,
+  compact = false,
+  flush = false,
+}: LivePreviewProps) {
   return (
     <div
       className="ds-workbench-stage"

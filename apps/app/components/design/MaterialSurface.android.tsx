@@ -1,10 +1,12 @@
+import { useSystemScheme } from 'one'
 import { Android } from 'one/android'
 import type { ComponentProps, ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
 
 /**
  * Pure Material 3 Expressive tonal surface for Android (ZERO Liquid Glass, ZERO drop shadows).
- * Re-reads dynamic wallpaper color roles whenever the app color scheme changes.
+ * Uses live wallpaper-derived `Android.Color.dynamic.*` when app polarity matches OS polarity,
+ * and falls back to verified scheme-matched M3 tonal tokens when the user overrides Appearance in-app.
  */
 export function MaterialSurface({
   children,
@@ -17,8 +19,9 @@ export function MaterialSurface({
   style?: ComponentProps<'div'>['style']
   level?: 'low' | 'container' | 'high'
 }) {
-  // Subscribe to scheme changes so dynamic Material You color snapshots stay fresh.
   const { value: scheme } = useAppScheme()
+  const systemScheme = useSystemScheme()
+  const matchesSystem = scheme === systemScheme
   const fallback =
     level === 'high'
       ? scheme === 'dark'
@@ -31,12 +34,13 @@ export function MaterialSurface({
         : scheme === 'dark'
           ? '#1c1d21'
           : '#efedf1'
-  const dynamicBg =
-    level === 'high'
+  const dynamicBg = matchesSystem
+    ? level === 'high'
       ? Android.Color.dynamic.surfaceContainerHigh
       : level === 'low'
         ? Android.Color.dynamic.surfaceContainerLow
         : Android.Color.dynamic.surfaceContainer
+    : undefined
 
   return (
     <div

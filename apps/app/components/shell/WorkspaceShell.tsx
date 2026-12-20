@@ -1,5 +1,14 @@
 import '../theme.css'
-import { platform, Slot, Tabs, useCommand, usePathname, useRouter, useSearchParams } from 'one'
+import {
+  platform,
+  Slot,
+  Tabs,
+  useCommand,
+  usePathname,
+  useRouter,
+  useSearchParams,
+  useSystemScheme,
+} from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   createContext,
@@ -231,9 +240,10 @@ function SharedOverlays() {
 function NativeTabsBody() {
   const { chatActive, activeTab, selectApp } = useWorkspace()
   const { value: scheme } = useAppScheme()
+  const systemScheme = useSystemScheme()
   const isIos = platform === 'ios'
   const isAndroid = platform === 'android'
-  const androidColors = isAndroid ? getAndroidTabBarColors(scheme) : null
+  const androidColors = isAndroid ? getAndroidTabBarColors(scheme, systemScheme) : null
 
   return (
     <>
@@ -288,14 +298,14 @@ function NativeTabsBody() {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, startNewApp, onOpenSettings } = useWorkspace()
+  const { setActiveTab, startNewApp, focusAppsSearch, onOpenSettings } = useWorkspace()
   useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
   useCommand('nav.chat', () => setActiveTab('chat'))
   useCommand('nav.apps', () => setActiveTab('apps'))
   useCommand('nav.guides', () => setActiveTab('guides'))
-  useCommand('apps.search', () => setActiveTab('apps'))
-  useCommand('nav.settings', () => onOpenSettings?.())
+  useCommand('apps.search', focusAppsSearch)
+  useCommand('nav.settings', () => onOpenSettings?.(), { enabled: Boolean(onOpenSettings) })
   return null
 }
 
@@ -596,7 +606,7 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { selectedAppSlug, selectApp, apps } = useWorkspace()
+  const { activeTab, selectedAppSlug, selectApp, apps } = useWorkspace()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -625,7 +635,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     ? (apps.find((a) => a.slug === selectedAppSlug) ?? null)
     : null
   const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
-  useAndroidBack(showDetailBack, () => selectApp(null, true))
+  useAndroidBack(showDetailBack && activeTab === 'apps', () => selectApp(null, false))
   const title = duo.isSplit
     ? 'Disposabl'
     : showDetailBack
@@ -654,7 +664,8 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         canToggleDuo={duo.canToggleSplit}
         onToggleDuo={duo.toggleSplit}
         showBack={showDetailBack}
-        onBack={() => selectApp(null, true)}
+        onBack={() => selectApp(null, false)}
+        noSafeTop={duo.posture === 'duo-tabletop'}
         showRailControls
       />
       <div

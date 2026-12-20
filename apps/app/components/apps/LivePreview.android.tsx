@@ -1,42 +1,42 @@
 import { Android } from 'one/android'
 import { useEffect, useRef, useState, type ComponentRef } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
-import type { AppItem } from '../../lib/types'
 import { DisposablInlineLoader, DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { MaterialSurface } from '../design/MaterialSurface'
 import { DemoAppCanvas } from './DemoAppCanvas'
+import type { LivePreviewProps } from './LivePreview'
+
+function isHttpUrl(value?: string): value is string {
+  return Boolean(value && /^https?:\/\//i.test(value.trim()))
+}
 
 export function LivePreview({
   app,
   url,
   building,
   reloadKey = 0,
-  onReload,
   isDemo = false,
   compact = false,
   flush = false,
-}: {
-  app: AppItem
-  url?: string
-  building?: boolean
-  mobileFrame?: boolean
-  canvasMode?: boolean
-  chatActive?: boolean
-  reloadKey?: number
-  onReload?: () => void
-  onExitCanvas?: () => void
-  isDemo?: boolean
-  compact?: boolean
-  flush?: boolean
-}) {
-  const canRenderLive = Boolean(url && !isDemo)
-  const cleanHost = url ? url.replace(/^https?:\/\//, '') : `${app.slug}.disposabl.dev`
+}: LivePreviewProps) {
+  const safeUrl = isHttpUrl(url) ? url.trim() : undefined
+  const canRenderLive = Boolean(safeUrl && !isDemo)
+  const cleanHost = safeUrl ? safeUrl.replace(/^https?:\/\//i, '') : `${app.slug}.disposabl.dev`
   const webViewRef = useRef<ComponentRef<typeof Android.WebView>>(null)
+  const prevReloadKeyRef = useRef(reloadKey)
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
-    if (reloadKey > 0) webViewRef.current?.reload()
+    setLoading(false)
+    prevReloadKeyRef.current = reloadKey
+  }, [safeUrl, canRenderLive])
+
+  useEffect(() => {
+    if (reloadKey !== prevReloadKeyRef.current) {
+      prevReloadKeyRef.current = reloadKey
+      webViewRef.current?.reload()
+    }
   }, [reloadKey])
 
   return (
@@ -47,15 +47,19 @@ export function LivePreview({
         minHeight: compact ? 300 : flush ? 380 : 360,
         borderRadius: flush ? 0 : 20,
         border: flush ? 'none' : '1px solid var(--ds-border)',
+        borderBottom: '1px solid var(--ds-border)',
         overflow: 'hidden',
         display: 'flex',
         flexDirection: 'column',
+        alignItems: 'stretch',
       }}
     >
       <div
         className="ds-row-between"
         style={{
-          padding: '8px 12px',
+          width: '100%',
+          boxSizing: 'border-box',
+          padding: flush ? '7px 14px' : '6px 8px 6px 12px',
           borderBottom: '1px solid var(--ds-border)',
           gap: 8,
         }}
@@ -70,8 +74,8 @@ export function LivePreview({
           </span>
           {loading ? <DisposablInlineLoader /> : null}
         </div>
-        {canRenderLive && url ? (
-          <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+        {!flush && canRenderLive && safeUrl ? (
+          <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
             <button
               type="button"
               className="ds-btn ds-ghost-icon"
@@ -79,11 +83,10 @@ export function LivePreview({
               onClick={() => {
                 hapticSelection()
                 webViewRef.current?.reload()
-                onReload?.()
               }}
-              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
+              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
             >
-              <Glyph name="refresh" size={14} />
+              <Glyph name="refresh" size={15} />
             </button>
             <button
               type="button"
@@ -91,17 +94,17 @@ export function LivePreview({
               aria-label={`Open ${app.name} in browser`}
               onClick={() => {
                 hapticSelection()
-                void openExternalUrl(url)
+                void openExternalUrl(safeUrl)
               }}
-              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
+              style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
             >
-              <Glyph name="external" size={14} />
+              <Glyph name="external" size={15} />
             </button>
           </div>
         ) : null}
       </div>
 
-      {building && !url ? (
+      {building && !safeUrl ? (
         <div
           style={{
             flex: 1,
@@ -113,11 +116,11 @@ export function LivePreview({
         >
           <DisposablLoader label="Building live preview" />
         </div>
-      ) : canRenderLive && url ? (
+      ) : canRenderLive && safeUrl ? (
         <Android.WebView
-          key={url}
+          key={safeUrl}
           ref={webViewRef}
-          source={{ uri: url }}
+          source={{ uri: safeUrl }}
           onLoadStart={() => setLoading(true)}
           onLoadEnd={() => setLoading(false)}
           onError={() => setLoading(false)}
@@ -138,7 +141,7 @@ export function LivePreview({
             overflow: 'hidden',
           }}
         >
-          <DemoAppCanvas app={app} url={url} compact />
+          <DemoAppCanvas app={app} url={safeUrl} compact />
         </div>
       )}
     </MaterialSurface>

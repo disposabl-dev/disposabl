@@ -173,7 +173,13 @@ export function DsGlass({
       className={className}
       style={{
         colorScheme: 'inherit',
-        ...(platform === 'web' ? { backgroundColor: 'var(--ds-glass-bg)' } : null),
+        ...(platform === 'web'
+          ? {
+              backgroundColor: 'var(--ds-glass-bg)',
+              border: '1px solid var(--ds-border-strong)',
+              boxShadow: 'var(--ds-shadow-sm)',
+            }
+          : null),
         ...style,
       }}
     >

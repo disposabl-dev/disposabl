@@ -2,13 +2,13 @@
 
 ## 2026-12-20
 
-### True native materials, live in-app previews, and foldable support
+### Native previews, Liquid Glass, Material You, and Mac shortcuts
 
-Disposabl now feels deeply native on every device — iOS, Android, and Mac.
+Disposabl feels at home on iPhone, Android, and Mac.
 
-- Enabled live in-app web previews and inline verification videos on iPhone and Android instead of placeholder cards.
-- Adopted Apple Liquid Glass on floating Chat controls for iPhone and Mac, and dynamic Material You tonal surfaces with Android Back navigation, keyboard lift, rich markdown, and foldable split support on Android.
-- Added Mac keyboard shortcuts (`⌘K` to find an app, `⌘,` for Settings), removed the duplicate Mac account button, and added direct feedback access in Mac Account settings.
+- Preview your live apps and watch verification videos right inside the iPhone and Android apps.
+- Float Chat controls in Liquid Glass on iPhone and Mac, and match your Android wallpaper with Material You surfaces, hardware Back navigation, and foldable split layouts.
+- Find apps faster on Mac with Command-K, open Settings with Command-Comma, and send feedback directly from your Mac account panel.
 
 ### Clearer app details, simpler install choices, and refreshed guides
 

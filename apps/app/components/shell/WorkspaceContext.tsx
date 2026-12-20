@@ -85,6 +85,8 @@ export type WorkspaceContextValue = {
   isSplit: boolean
   selectedAppSlug: string | null
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
+  appsSearchFocusNonce: number
+  focusAppsSearch: () => void
   activeApp: AppItem | null
   activeAppPreviews: AppPreviewItem[]
   apps: AppItem[]
@@ -224,6 +226,7 @@ function WorkspaceProviderInner({
     target: InstallQueryTarget
   } | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
+  const [appsSearchFocusNonce, setAppsSearchFocusNonce] = useState(0)
   const [watchedGuides, setWatchedGuides] = useState<string[]>([])
 
   const didInitRef = useRef(false)
@@ -301,6 +304,11 @@ function WorkspaceProviderInner({
     },
     [effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
   )
+
+  const focusAppsSearch = useCallback(() => {
+    selectApp(null, true)
+    setAppsSearchFocusNonce((n) => n + 1)
+  }, [selectApp])
 
   const setChatDraft = useCallback((next: string | ((prev: string) => string)) => {
     setChatDraftState((prev) => {
@@ -458,6 +466,8 @@ function WorkspaceProviderInner({
       isSplit: Boolean(isSplit),
       selectedAppSlug,
       selectApp,
+      appsSearchFocusNonce,
+      focusAppsSearch,
       activeApp,
       activeAppPreviews,
       apps,
@@ -517,6 +527,7 @@ function WorkspaceProviderInner({
       activeStoryId,
       apps,
       appsLoading,
+      appsSearchFocusNonce,
       chatActive,
       closeInstallSheet,
       closeNearbySheet,
@@ -528,6 +539,7 @@ function WorkspaceProviderInner({
       credits,
       deleteApp,
       effectiveTab,
+      focusAppsSearch,
       generateUploadUrl,
       installSheet,
       isAuthenticated,

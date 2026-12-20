@@ -25,13 +25,17 @@ export function useWidthAtLeast(minWidth: number): boolean {
  * so Pixel Fold / Galaxy Z Fold unfold cleanly into Book and Tabletop Duo postures.
  */
 export function useDuoLayout(): DuoLayoutState {
-  const { width } = useWindowValues()
+  const { width, height } = useWindowValues()
   const currentWidth = useSyncExternalStore(
     width.subscribe,
     () => width.snapshot(),
     () => 0,
   )
-  const canToggleSplit = currentWidth >= 840
+  const currentHeight = useSyncExternalStore(
+    height.subscribe,
+    () => height.snapshot(),
+    () => 0,
+  )
   const spanning = typeof useSpanning === 'function' ? useSpanning() : false
   const segments = typeof useWindowSegments === 'function' ? useWindowSegments() : []
   const regions =
@@ -40,6 +44,9 @@ export function useDuoLayout(): DuoLayoutState {
     typeof useSizeClass === 'function'
       ? useSizeClass()
       : { horizontal: 'compact' as const, vertical: 'regular' as const }
+  const isRegularTabletOrFoldable =
+    currentWidth >= 840 || (sizeClass.horizontal === 'regular' && sizeClass.vertical === 'regular')
+  const canToggleSplit = isRegularTabletOrFoldable
 
   const [manualSplit, setManualSplit] = useState(false)
 
@@ -91,7 +98,35 @@ export function useDuoLayout(): DuoLayoutState {
       }
     }
 
-    if ((canToggleSplit || sizeClass.horizontal === 'regular') && manualSplit) {
+    // Flat unfolded Android foldable (e.g. Pixel Fold / Galaxy Z Fold) where a vertical fold
+    // division exists in the window even when inactive in flat posture.
+    if (
+      division &&
+      sizeClass.horizontal === 'regular' &&
+      sizeClass.vertical === 'regular' &&
+      currentWidth >= 600 &&
+      division.frame.height >= division.frame.width &&
+      (currentHeight === 0 || currentWidth >= currentHeight * 0.85)
+    ) {
+      const gap = Math.max(1, division.frame.width || 1)
+      const leftWidth =
+        division.frame.x > 240 ? division.frame.x : Math.floor((currentWidth - gap) / 2)
+      return {
+        posture: 'duo-book',
+        isSplit: true,
+        isPhysicalDuo: true,
+        canToggleSplit: false,
+        toggleSplit,
+        openSplit,
+        closeSplit,
+        leftWidthPx: leftWidth,
+        hingeGapPx: gap,
+        topHeightPx: null,
+        duoBookDockBounds: { left: 0, width: leftWidth },
+      }
+    }
+
+    if (canToggleSplit && manualSplit) {
       return {
         posture: 'wide-split',
         isSplit: true,
@@ -111,7 +146,7 @@ export function useDuoLayout(): DuoLayoutState {
       posture: 'single',
       isSplit: false,
       isPhysicalDuo: false,
-      canToggleSplit: canToggleSplit || sizeClass.horizontal === 'regular',
+      canToggleSplit,
       toggleSplit,
       openSplit,
       closeSplit,
@@ -123,11 +158,14 @@ export function useDuoLayout(): DuoLayoutState {
   }, [
     canToggleSplit,
     closeSplit,
+    currentHeight,
+    currentWidth,
     manualSplit,
     openSplit,
     regions,
     segments,
     sizeClass.horizontal,
+    sizeClass.vertical,
     spanning,
     toggleSplit,
   ])

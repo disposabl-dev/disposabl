@@ -101,7 +101,9 @@ export function WorkspaceRightPanel({
           justifyContent: 'space-between',
           gap: 8,
           minHeight: 48,
-          paddingTop: Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
+          paddingTop: compact
+            ? Math.max(6, insets.top)
+            : Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
           paddingBottom: 6,
           paddingLeft: 14,
           paddingRight: trailingInset,

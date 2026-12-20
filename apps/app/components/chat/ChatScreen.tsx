@@ -277,7 +277,7 @@ function ChatComposer({
           }
         : platform === 'android'
           ? {
-              translateY: Values.multiply(Values.max(0, keyboardHeight), -1),
+              translateY: Values.multiply(Values.max(0, Values.subtract(keyboardHeight, 80)), -1),
             }
           : undefined,
     [keyboardHeight],
@@ -291,7 +291,7 @@ function ChatComposer({
     ? 'ds-chat-composer-outer is-compact'
     : `ds-chat-composer-outer ds-chat-composer-wrap${platform === 'ios' ? ' is-ios-lift' : ''}`
   const isNativeComposer = platform === 'ios' || platform === 'android' || platform === 'macos'
-  const composerRadius = platform === 'android' ? 28 : 24
+  const composerRadius = platform === 'android' ? 28 : expanded ? 22 : 28
 
   const composerBody = (
     <>
@@ -429,7 +429,7 @@ function ChatComposer({
     <div className={outerClass} style={{ position: 'relative' }} motion={composerMotion}>
       {showScrollBottom ? (
         <div className="ds-chat-scroll-bottom-wrap">
-          <DsGlass interactive style={{ borderRadius: 999 }}>
+          <DsGlass interactive style={{ borderRadius: 999, pointerEvents: 'auto' }}>
             <button
               type="button"
               className="ds-btn ds-chat-scroll-bottom is-glass"

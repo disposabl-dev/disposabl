@@ -1,15 +1,23 @@
 import { Android } from 'one/android'
 
-export function getAndroidTabBarColors(scheme: 'light' | 'dark'): {
+export function getAndroidTabBarColors(
+  scheme: 'light' | 'dark',
+  systemScheme: 'light' | 'dark',
+): {
   activeTint: string
   inactiveTint: string
   background: string
 } {
+  const matchesSystem = scheme === systemScheme
   return {
-    activeTint: Android.Color.dynamic.onSurface ?? (scheme === 'dark' ? '#f8f5ef' : '#101a32'),
+    activeTint:
+      (matchesSystem ? Android.Color.dynamic.onSurface : undefined) ??
+      (scheme === 'dark' ? '#f8f5ef' : '#101a32'),
     inactiveTint:
-      Android.Color.dynamic.onSurfaceVariant ?? (scheme === 'dark' ? '#8f96a4' : '#55606e'),
+      (matchesSystem ? Android.Color.dynamic.onSurfaceVariant : undefined) ??
+      (scheme === 'dark' ? '#8f96a4' : '#55606e'),
     background:
-      Android.Color.dynamic.surfaceContainer ?? (scheme === 'dark' ? '#111113' : '#f2f0eb'),
+      (matchesSystem ? Android.Color.dynamic.surfaceContainer : undefined) ??
+      (scheme === 'dark' ? '#1c1d21' : '#efedf1'),
   }
 }

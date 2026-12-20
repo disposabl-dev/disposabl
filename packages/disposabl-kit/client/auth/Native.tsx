@@ -389,18 +389,11 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
                   reporting && feedback ? (
                     <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
                   ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <Account api={api} desktop={!mobile} />
-                      {!mobile && feedback ? (
-                        <Button
-                          className="auth-link"
-                          onClick={() => setReporting(true)}
-                          style={{ alignSelf: 'center', fontSize: 13 }}
-                        >
-                          Send feedback
-                        </Button>
-                      ) : null}
-                    </div>
+                    <Account
+                      api={api}
+                      desktop={!mobile}
+                      onFeedback={!mobile && feedback ? () => setReporting(true) : undefined}
+                    />
                   )
                 ) : mobile ? (
                   <>
