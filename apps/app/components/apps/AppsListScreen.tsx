@@ -33,8 +33,8 @@ export function AppsListScreen() {
   useEffect(() => {
     if (!pendingAppsSearchFocus) return
     if (!isSplit && selectedApp) return
-    consumeAppsSearchFocus()
     const timer = setTimeout(() => {
+      consumeAppsSearchFocus()
       searchInputRef.current?.focus?.()
     }, 0)
     return () => clearTimeout(timer)

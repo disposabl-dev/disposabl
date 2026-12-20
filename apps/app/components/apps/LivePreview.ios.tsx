@@ -32,6 +32,7 @@ export function LivePreview({
 
   useEffect(() => {
     setLoading(false)
+    setReloadState((s) => (s.url === safeUrl && s.rev === 0 ? s : { url: safeUrl, rev: 0 }))
     prevReloadKeyRef.current = reloadKey
   }, [safeUrl, canRenderLive])
 
