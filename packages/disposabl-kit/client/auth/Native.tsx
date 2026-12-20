@@ -300,12 +300,16 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const site = methods?.site
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
+  const [reporting, setReporting] = useState(false)
   useEffect(() => {
     if (signedIn) {
       setOpen(false)
     }
   }, [signedIn])
-  const { action, dismiss } = useDialogClose(() => setOpen(false))
+  const { action, dismiss } = useDialogClose(() => {
+    setReporting(false)
+    setOpen(false)
+  })
   if (methods?.enabled === false)
     return <OfflineHome home={Home} feedback={feedback} customChrome={customChrome} />
   return (
@@ -333,24 +337,29 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           signedIn={signedIn}
           userLabel={account?.label}
           onOpenLogin={() => setOpen(true)}
-          onOpenSettings={() => setOpen(true)}
+          onOpenSettings={() => {
+            setReporting(false)
+            setOpen(true)
+          }}
           actions={
-            <div style={{ display: 'flex', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-              <Dialog.Trigger
-                style={{
-                  minHeight: 36,
-                  padding: '0 14px',
-                  border: 0,
-                  fontSize: 13,
-                  fontWeight: 600,
-                  borderRadius: 999,
-                  backgroundColor: 'var(--app-foreground)',
-                  color: 'var(--app-background)',
-                }}
-              >
-                {signedIn ? 'Account' : 'Continue'}
-              </Dialog.Trigger>
-            </div>
+            customChrome && signedIn ? undefined : (
+              <div style={{ display: 'flex', flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+                <Dialog.Trigger
+                  style={{
+                    minHeight: 36,
+                    padding: '0 14px',
+                    border: 0,
+                    fontSize: 13,
+                    fontWeight: 600,
+                    borderRadius: 999,
+                    backgroundColor: 'var(--app-foreground)',
+                    color: 'var(--app-background)',
+                  }}
+                >
+                  {signedIn ? 'Account' : 'Continue'}
+                </Dialog.Trigger>
+              </div>
+            )
           }
         />
       )}
@@ -377,7 +386,15 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
               </div>
               <div style={{ paddingInline: 6 }}>
                 {signedIn && !loading ? (
-                  <Account api={api} desktop={!mobile} />
+                  reporting && feedback ? (
+                    <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
+                  ) : (
+                    <Account
+                      api={api}
+                      desktop={!mobile}
+                      onFeedback={!mobile && feedback ? () => setReporting(true) : undefined}
+                    />
+                  )
                 ) : mobile ? (
                   <>
                     <MobileSignIn api={api} loading={loading} config={methods} />

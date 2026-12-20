@@ -1,6 +1,6 @@
 import { platform } from 'one'
 import { ContextMenu, Input, Menu, Scroll } from 'one/ui'
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
@@ -16,6 +16,8 @@ export function AppsListScreen() {
     isSplit,
     selectedAppSlug,
     selectApp,
+    pendingAppsSearchFocus,
+    consumeAppsSearchFocus,
     openAppPlatform,
     openPublishSheet,
     launchPromptInChat,
@@ -26,6 +28,17 @@ export function AppsListScreen() {
     () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
     [apps, selectedAppSlug],
   )
+  const searchInputRef = useRef<{ focus?: () => void } | null>(null)
+
+  useEffect(() => {
+    if (!pendingAppsSearchFocus) return
+    if (!isSplit && selectedApp) return
+    const timer = setTimeout(() => {
+      consumeAppsSearchFocus()
+      searchInputRef.current?.focus?.()
+    }, 0)
+    return () => clearTimeout(timer)
+  }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
 
   if (!isSplit && selectedApp) {
     return <AppDetailView app={selectedApp} />
@@ -49,6 +62,9 @@ export function AppsListScreen() {
       }}
       renderSearchInput={({ value, onChange }) => (
         <Input
+          ref={(el) => {
+            searchInputRef.current = el as unknown as { focus?: () => void } | null
+          }}
           aria-label="Search apps"
           placeholder="Search apps…"
           value={value}

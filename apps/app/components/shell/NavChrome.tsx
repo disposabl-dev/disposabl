@@ -351,13 +351,20 @@ export function DesktopTopBar({
         <div className="ds-topbar-left">
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm"
-            aria-label="Back"
+            className="ds-btn"
+            aria-label={`Back to ${title}`}
             onClick={onBack}
+            style={{
+              minHeight: platform === 'ios' || platform === 'android' ? 44 : 36,
+              padding: '0 10px 0 4px',
+              borderRadius: 999,
+              gap: 6,
+              color: 'var(--ds-ink)',
+            }}
           >
             <Glyph name="back" size={16} />
+            <span className="ds-topbar-title">{title}</span>
           </button>
-          <h1 className="ds-topbar-title">{title}</h1>
         </div>
         <div className="ds-topbar-right">{actions}</div>
       </header>
@@ -436,19 +443,24 @@ export function TopChromeBar({
     >
       <div className="ds-topbar-left">
         {showBack && onBack ? (
-          <>
-            <button
-              type="button"
-              className="ds-btn ds-icon-circle-sm"
-              aria-label="Back"
-              onClick={onBack}
-            >
-              <Glyph name="back" size={16} />
-            </button>
-            <h1 className="ds-topbar-title" style={isIpadTopTabs ? { maxWidth: 180 } : undefined}>
+          <button
+            type="button"
+            className="ds-btn"
+            aria-label={`Back to ${title}`}
+            onClick={onBack}
+            style={{
+              minHeight: platform === 'ios' || platform === 'android' ? 44 : 36,
+              padding: '0 10px 0 4px',
+              borderRadius: 999,
+              gap: 6,
+              color: 'var(--ds-ink)',
+            }}
+          >
+            <Glyph name="back" size={16} />
+            <span className="ds-topbar-title" style={isIpadTopTabs ? { maxWidth: 180 } : undefined}>
               {title}
-            </h1>
-          </>
+            </span>
+          </button>
         ) : (
           <h1 className={isIpadTopTabs ? 'ds-sr-only' : 'ds-topbar-title'}>{title}</h1>
         )}

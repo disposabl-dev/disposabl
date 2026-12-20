@@ -293,7 +293,15 @@ export function AuthForm({ api, social, ...props }: Props & { api: AuthApi; soci
   )
 }
 
-export function Account({ api, desktop = false }: { api: AuthApi; desktop?: boolean }) {
+export function Account({
+  api,
+  desktop = false,
+  onFeedback,
+}: {
+  api: AuthApi
+  desktop?: boolean
+  onFeedback?: () => void
+}) {
   const account = useQuery(api.account)
   const { signOut } = useAuthActions()
   const changePassword = useMutation(api.changePassword)
@@ -426,6 +434,11 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
               }}
             >
               Change password
+            </Button>
+          )}
+          {onFeedback && (
+            <Button className="auth-social" disabled={pending} onClick={onFeedback}>
+              Send feedback
             </Button>
           )}
           <Button className="auth-social" disabled={pending} onClick={leave}>

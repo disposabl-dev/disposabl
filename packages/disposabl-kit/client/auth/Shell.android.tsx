@@ -23,7 +23,7 @@ export function Layout() {
           inset: '0 0 auto',
           height: 'env(safe-area-inset-top, 0px)',
           pointerEvents: 'none',
-          backgroundColor: system === 'dark' ? '#000000' : '#ffffff',
+          backgroundColor: system === 'dark' ? '#000000' : '#f8f7f5',
         }}
       />
     </>
@@ -51,6 +51,7 @@ export function Panel(props: PanelProps) {
 
 function Sheet({ children, scheme, dismiss }: PanelProps) {
   const keyboard = useKeyboardValues()
+  const system = useSystemScheme()
   useEffect(() => addAndroidBackHandler(dismiss), [dismiss])
   const { height } = useWindowSize()
   const reduced = useReducedMotion()
@@ -58,6 +59,8 @@ function Sheet({ children, scheme, dismiss }: PanelProps) {
   useEffect(() => {
     if (!reduced) void y.setSource(Values.timing(0, { duration: 285, easing: [0.16, 1, 0.3, 1] }))
   }, [y, reduced])
+  const dynamicSheetBg = scheme === system ? Android.Color.dynamic.surfaceContainerLow : undefined
+  const fallbackSheetBg = scheme === 'dark' ? '#141518' : '#f2f0eb'
   return (
     <Focus.Scope
       contain
@@ -91,9 +94,10 @@ function Sheet({ children, scheme, dismiss }: PanelProps) {
           minHeight: 0,
           flexShrink: 1,
           overflowY: 'auto',
-          backgroundColor: 'var(--app-background)',
+          backgroundColor: dynamicSheetBg ?? fallbackSheetBg,
           borderTopLeftRadius: 28,
           borderTopRightRadius: 28,
+          boxShadow: 'none',
         }}
       >
         {children}

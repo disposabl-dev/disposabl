@@ -2,6 +2,14 @@
 
 ## 2026-12-20
 
+### Native previews, Liquid Glass, Material You, and Mac shortcuts
+
+Disposabl feels at home on iPhone, Android, and Mac.
+
+- Preview your live apps and watch verification videos right inside the iPhone and Android apps.
+- Float Chat controls in Liquid Glass on iPhone and Mac, and match your Android wallpaper with Material You surfaces, hardware Back navigation, and foldable split layouts.
+- Find apps faster on Mac with Command-K, open Settings with Command-Comma, and send feedback directly from your Mac account panel.
+
 ### Clearer app details, simpler install choices, and refreshed guides
 
 Every screen in Disposabl now leads with one clear next action and cleaner visual hierarchy.

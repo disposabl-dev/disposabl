@@ -1,5 +1,14 @@
 import '../theme.css'
-import { platform, Slot, Tabs, useCommand, usePathname, useRouter, useSearchParams } from 'one'
+import {
+  platform,
+  Slot,
+  Tabs,
+  useCommand,
+  usePathname,
+  useRouter,
+  useSearchParams,
+  useSystemScheme,
+} from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   createContext,
@@ -14,6 +23,7 @@ import {
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
 import { readInitialRoute } from '../../lib/urlSync'
+import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
@@ -25,6 +35,7 @@ import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDu
 import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { GUIDE_STORIES } from '../guides/catalog'
 import { LandingPage } from '../home/LandingPage'
+import { getAndroidTabBarColors } from './androidTabBar'
 import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
@@ -229,20 +240,22 @@ function SharedOverlays() {
 function NativeTabsBody() {
   const { chatActive, activeTab, selectApp } = useWorkspace()
   const { value: scheme } = useAppScheme()
+  const systemScheme = useSystemScheme()
   const isIos = platform === 'ios'
   const isAndroid = platform === 'android'
+  const androidColors = isAndroid ? getAndroidTabBarColors(scheme, systemScheme) : null
 
   return (
     <>
       <Tabs
         screenOptions={{
           headerShown: false,
-          ...(isAndroid
+          ...(isAndroid && androidColors
             ? {
-                tabBarActiveTintColor: scheme === 'dark' ? '#f8f5ef' : '#101a32',
-                tabBarInactiveTintColor: scheme === 'dark' ? '#8f96a4' : '#55606e',
+                tabBarActiveTintColor: androidColors.activeTint,
+                tabBarInactiveTintColor: androidColors.inactiveTint,
                 tabBarStyle: {
-                  backgroundColor: scheme === 'dark' ? '#000000' : '#f8f7f5',
+                  backgroundColor: androidColors.background,
                 },
               }
             : null),
@@ -285,12 +298,14 @@ function NativeTabsBody() {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, startNewApp } = useWorkspace()
+  const { setActiveTab, startNewApp, focusAppsSearch, onOpenSettings } = useWorkspace()
   useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
   useCommand('nav.chat', () => setActiveTab('chat'))
   useCommand('nav.apps', () => setActiveTab('apps'))
   useCommand('nav.guides', () => setActiveTab('guides'))
+  useCommand('apps.search', focusAppsSearch)
+  useCommand('nav.settings', () => onOpenSettings?.(), { enabled: Boolean(onOpenSettings) })
   return null
 }
 
@@ -381,8 +396,8 @@ function DesktopSidebarBody() {
   const showDetailBack = !duo.isSplit && activeTab === 'apps' && Boolean(selectedApp)
   const topTitle = duo.isSplit
     ? 'Disposabl'
-    : showDetailBack && selectedApp
-      ? selectedApp.name
+    : showDetailBack
+      ? 'Apps'
       : activeTab === 'chat'
         ? 'Disposabl'
         : activeTab === 'apps'
@@ -591,7 +606,7 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { selectedAppSlug, selectApp, apps } = useWorkspace()
+  const { activeTab, selectedAppSlug, selectApp, apps } = useWorkspace()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -620,10 +635,11 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     ? (apps.find((a) => a.slug === selectedAppSlug) ?? null)
     : null
   const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
+  useAndroidBack(showDetailBack && activeTab === 'apps', () => selectApp(null, false))
   const title = duo.isSplit
     ? 'Disposabl'
-    : showDetailBack && selectedApp
-      ? selectedApp.name
+    : showDetailBack
+      ? 'Apps'
       : tab === 'chat'
         ? 'Chat'
         : tab === 'apps'
@@ -648,7 +664,8 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         canToggleDuo={duo.canToggleSplit}
         onToggleDuo={duo.toggleSplit}
         showBack={showDetailBack}
-        onBack={() => selectApp(null, true)}
+        onBack={() => selectApp(null, false)}
+        noSafeTop={duo.posture === 'duo-tabletop'}
         showRailControls
       />
       <div
@@ -681,6 +698,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
           <WorkspaceRightPanel
             onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
             compact={duo.posture === 'duo-tabletop'}
+            safeTop={duo.posture !== 'duo-book' || platform === 'android'}
           />
         }
       />
