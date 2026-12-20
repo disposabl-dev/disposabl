@@ -1,6 +1,7 @@
 import { platform } from 'one'
 import { Glass } from 'one/ui'
 import type { ComponentProps, ReactNode } from 'react'
+import { MaterialSurface } from './MaterialSurface'
 import { useAppScheme } from '../../lib/useScheme'
 
 /**
@@ -140,9 +141,10 @@ export function AppGlyphTile({
 }
 
 /**
- * Cross-platform glass surface that enforces `colorScheme: 'inherit'` so
- * Web Light/Dark overrides stay synced inside UI.Glass, and uses crisp
- * Material 3 tonal fill on Android (zero glass shadows per brand law).
+ * Cross-platform floating chrome surface:
+ * - iOS & macOS: genuine untinted Apple Liquid Glass (`UI.Glass`) with zero opaque fill override.
+ * - Android: pure Material 3 Expressive tonal container (`Android.Color.dynamic.*`), ZERO glass, ZERO shadow.
+ * - Web: translucent frosted surface synced to light/dark theme tokens.
  */
 export function DsGlass({
   children,
@@ -159,16 +161,9 @@ export function DsGlass({
 }) {
   if (platform === 'android') {
     return (
-      <div
-        className={className}
-        style={{
-          backgroundColor: 'var(--ds-surface-m3)',
-          boxShadow: 'none',
-          ...style,
-        }}
-      >
+      <MaterialSurface level="high" className={className} style={style}>
         {children}
-      </div>
+      </MaterialSurface>
     )
   }
   return (
@@ -178,7 +173,7 @@ export function DsGlass({
       className={className}
       style={{
         colorScheme: 'inherit',
-        backgroundColor: 'var(--ds-glass-bg)',
+        ...(platform === 'web' ? { backgroundColor: 'var(--ds-glass-bg)' } : null),
         ...style,
       }}
     >

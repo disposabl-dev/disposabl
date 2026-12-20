@@ -1,5 +1,5 @@
 import { One, platform, useKeyboardValues, type VirtualListHandle } from 'one'
-import { ContextMenu, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
+import { ContextMenu, EdgeFade, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
 import { Values } from 'one/values'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -28,6 +28,7 @@ import {
   DisposablInlineLoader,
   DisposablLoader,
   DisposablMark,
+  DsGlass,
 } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
@@ -274,7 +275,11 @@ function ChatComposer({
         ? {
             translateY: Values.multiply(Values.max(0, Values.subtract(keyboardHeight, 96)), -1),
           }
-        : undefined,
+        : platform === 'android'
+          ? {
+              translateY: Values.multiply(Values.max(0, keyboardHeight), -1),
+            }
+          : undefined,
     [keyboardHeight],
   )
   const liveDraft =
@@ -285,155 +290,173 @@ function ChatComposer({
   const outerClass = compact
     ? 'ds-chat-composer-outer is-compact'
     : `ds-chat-composer-outer ds-chat-composer-wrap${platform === 'ios' ? ' is-ios-lift' : ''}`
+  const isNativeComposer = platform === 'ios' || platform === 'android' || platform === 'macos'
+  const composerRadius = platform === 'android' ? 28 : 24
+
+  const composerBody = (
+    <>
+      {pendingFiles.length > 0 ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '2px 4px 0' }}>
+          {pendingFiles.map((att) => (
+            <div
+              key={att.id}
+              className={`ds-chat-pending-item${att.kind === 'image' ? ' is-img' : ''}`}
+            >
+              {att.kind === 'image' ? (
+                <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
+              ) : (
+                <>
+                  <Glyph name="attach" size={13} />
+                  <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
+                    {att.filename}
+                  </span>
+                </>
+              )}
+              <button
+                type="button"
+                className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
+                aria-label={`Remove ${att.filename}`}
+                onClick={() => {
+                  revokePreviewUri(att.uri)
+                  setPendingFiles((p) => p.filter((x) => x.id !== att.id))
+                }}
+              >
+                <Glyph name="close" size={11} />
+              </button>
+            </div>
+          ))}
+        </div>
+      ) : null}
+
+      <div className={`ds-chat-composer-inner${expanded ? ' is-expanded' : ''}`}>
+        <AttachTrigger
+          count={pendingFiles.length}
+          disabled={sending}
+          onAdd={handleAddFiles}
+          onError={(msg) => showToast(msg, 'error')}
+        />
+
+        <TextArea
+          aria-label="Chat message"
+          rows={expanded ? 3 : 1}
+          placeholder={
+            voice.phase === 'listening'
+              ? 'Listening…'
+              : chatActive
+                ? 'Steer build or add instructions…'
+                : isFirstScreen
+                  ? 'Describe an app, game, or agent…'
+                  : 'Message Disposabl…'
+          }
+          value={liveDraft}
+          onValueChange={setChatDraft}
+          onPaste={(event) => {
+            const files = event.clipboardData?.files
+            if (!files?.length || pendingFiles.length >= 5) return
+            const added: PendingAttachment[] = []
+            for (const file of files) {
+              if (pendingFiles.length + added.length >= 5) break
+              const pasted = file as unknown as { name?: string; type?: string }
+              const mediaType = pasted.type || 'application/octet-stream'
+              const uri = fileToPreviewUri(file)
+              if (!uri) continue
+              added.push({
+                id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+                filename:
+                  pasted.name || (mediaType.startsWith('image/') ? 'Pasted image' : 'Pasted file'),
+                mediaType,
+                uri,
+                kind: inferAttachmentKind(mediaType, pasted.name),
+              })
+            }
+            if (added.length) {
+              const plainText =
+                typeof event.clipboardData?.getData === 'function'
+                  ? event.clipboardData.getData('text/plain')
+                  : ''
+              if (!plainText.trim()) event.preventDefault()
+              handleAddFiles(added)
+            }
+          }}
+          onFocus={() => {
+            setFocused(true)
+            onFocusInput?.()
+          }}
+          onBlur={() => setFocused(false)}
+          className={`ds-chat-textarea ds-cc-input${expanded ? ' is-expanded' : ''}`}
+        />
+
+        <div className="ds-cc-trailing">
+          <DictationButton
+            phase={voice.phase}
+            disabled={sending}
+            quietActive={hasContent}
+            size={38}
+            onPress={() => void voice.toggle()}
+          />
+
+          {chatActive ? (
+            <button
+              type="button"
+              className="ds-btn ds-chat-send-btn is-stop"
+              aria-label="Stop response"
+              onClick={() => {
+                hapticImpact('light')
+                void stopChatMessage()
+              }}
+            >
+              <Glyph name="stop" size={13} />
+            </button>
+          ) : null}
+
+          {showSendBtn ? (
+            <button
+              type="button"
+              className={`ds-btn ds-chat-send-btn${hasContent ? ' is-ready' : ''}`}
+              aria-label="Send message"
+              disabled={sending || !hasContent}
+              onClick={() => void handleSend()}
+            >
+              {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </>
+  )
 
   return (
     <div className={outerClass} style={{ position: 'relative' }} motion={composerMotion}>
       {showScrollBottom ? (
         <div className="ds-chat-scroll-bottom-wrap">
-          <button
-            type="button"
-            className="ds-btn ds-chat-scroll-bottom"
-            aria-label="Scroll to bottom"
-            onClick={() => {
-              hapticSelection()
-              onScrollBottom()
-            }}
-          >
-            <Glyph name="arrow-down" size={16} />
-          </button>
+          <DsGlass interactive style={{ borderRadius: 999 }}>
+            <button
+              type="button"
+              className="ds-btn ds-chat-scroll-bottom is-glass"
+              aria-label="Scroll to bottom"
+              onClick={() => {
+                hapticSelection()
+                onScrollBottom()
+              }}
+            >
+              <Glyph name="arrow-down" size={16} />
+            </button>
+          </DsGlass>
         </div>
       ) : null}
 
-      <div className={`ds-chat-composer-card${expanded ? ' is-expanded' : ''}`}>
-        {pendingFiles.length > 0 ? (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, padding: '2px 4px 0' }}>
-            {pendingFiles.map((att) => (
-              <div
-                key={att.id}
-                className={`ds-chat-pending-item${att.kind === 'image' ? ' is-img' : ''}`}
-              >
-                {att.kind === 'image' ? (
-                  <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
-                ) : (
-                  <>
-                    <Glyph name="attach" size={13} />
-                    <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
-                      {att.filename}
-                    </span>
-                  </>
-                )}
-                <button
-                  type="button"
-                  className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
-                  aria-label={`Remove ${att.filename}`}
-                  onClick={() => {
-                    revokePreviewUri(att.uri)
-                    setPendingFiles((p) => p.filter((x) => x.id !== att.id))
-                  }}
-                >
-                  <Glyph name="close" size={11} />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
-        <div className={`ds-chat-composer-inner${expanded ? ' is-expanded' : ''}`}>
-          <AttachTrigger
-            count={pendingFiles.length}
-            disabled={sending}
-            onAdd={handleAddFiles}
-            onError={(msg) => showToast(msg, 'error')}
-          />
-
-          <TextArea
-            aria-label="Chat message"
-            rows={expanded ? 3 : 1}
-            placeholder={
-              voice.phase === 'listening'
-                ? 'Listening…'
-                : chatActive
-                  ? 'Steer build or add instructions…'
-                  : isFirstScreen
-                    ? 'Describe an app, game, or agent…'
-                    : 'Message Disposabl…'
-            }
-            value={liveDraft}
-            onValueChange={setChatDraft}
-            onPaste={(event) => {
-              const files = event.clipboardData?.files
-              if (!files?.length || pendingFiles.length >= 5) return
-              const added: PendingAttachment[] = []
-              for (const file of files) {
-                if (pendingFiles.length + added.length >= 5) break
-                const pasted = file as unknown as { name?: string; type?: string }
-                const mediaType = pasted.type || 'application/octet-stream'
-                const uri = fileToPreviewUri(file)
-                if (!uri) continue
-                added.push({
-                  id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  filename:
-                    pasted.name ||
-                    (mediaType.startsWith('image/') ? 'Pasted image' : 'Pasted file'),
-                  mediaType,
-                  uri,
-                  kind: inferAttachmentKind(mediaType, pasted.name),
-                })
-              }
-              if (added.length) {
-                const plainText =
-                  typeof event.clipboardData?.getData === 'function'
-                    ? event.clipboardData.getData('text/plain')
-                    : ''
-                if (!plainText.trim()) event.preventDefault()
-                handleAddFiles(added)
-              }
-            }}
-            onFocus={() => {
-              setFocused(true)
-              onFocusInput?.()
-            }}
-            onBlur={() => setFocused(false)}
-            className={`ds-chat-textarea ds-cc-input${expanded ? ' is-expanded' : ''}`}
-          />
-
-          <div className="ds-cc-trailing">
-            <DictationButton
-              phase={voice.phase}
-              disabled={sending}
-              quietActive={hasContent}
-              size={38}
-              onPress={() => void voice.toggle()}
-            />
-
-            {chatActive ? (
-              <button
-                type="button"
-                className="ds-btn ds-chat-send-btn is-stop"
-                aria-label="Stop response"
-                onClick={() => {
-                  hapticImpact('light')
-                  void stopChatMessage()
-                }}
-              >
-                <Glyph name="stop" size={13} />
-              </button>
-            ) : null}
-
-            {showSendBtn ? (
-              <button
-                type="button"
-                className={`ds-btn ds-chat-send-btn${hasContent ? ' is-ready' : ''}`}
-                aria-label="Send message"
-                disabled={sending || !hasContent}
-                onClick={() => void handleSend()}
-              >
-                {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
-              </button>
-            ) : null}
-          </div>
+      {isNativeComposer ? (
+        <DsGlass
+          className={`ds-chat-composer-card is-glass${expanded ? ' is-expanded' : ''}`}
+          style={{ borderRadius: composerRadius }}
+        >
+          {composerBody}
+        </DsGlass>
+      ) : (
+        <div className={`ds-chat-composer-card${expanded ? ' is-expanded' : ''}`}>
+          {composerBody}
         </div>
-      </div>
+      )}
     </div>
   )
 }
@@ -743,22 +766,24 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
   const headerNode = hasMoreMessages ? (
     <div className="ds-chat-earlier">
-      <button
-        type="button"
-        className="ds-btn ds-secondary-pill ds-chat-earlier-btn"
-        aria-label="Load earlier messages"
-        disabled={loadingEarlier}
-        onClick={() => {
-          hapticSelection()
-          loadEarlierMessages()
-        }}
-      >
-        {loadingEarlier ? <DisposablInlineLoader /> : <Glyph name="history" size={14} />}
-        <span>
-          Load earlier messages
-          {remainingEarlierCount > 0 ? ` (${remainingEarlierCount})` : ''}
-        </span>
-      </button>
+      <DsGlass interactive style={{ borderRadius: 999 }}>
+        <button
+          type="button"
+          className="ds-btn ds-chat-earlier-btn is-glass"
+          aria-label="Load earlier messages"
+          disabled={loadingEarlier}
+          onClick={() => {
+            hapticSelection()
+            loadEarlierMessages()
+          }}
+        >
+          {loadingEarlier ? <DisposablInlineLoader /> : <Glyph name="history" size={14} />}
+          <span>
+            Load earlier messages
+            {remainingEarlierCount > 0 ? ` (${remainingEarlierCount})` : ''}
+          </span>
+        </button>
+      </DsGlass>
     </div>
   ) : null
 
@@ -785,29 +810,35 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       ) : isFirstScreen ? (
         <FirstScreenHero onSelectRecipe={setChatDraft} />
       ) : (
-        <VirtualList
-          ref={listRef}
-          items={messages}
-          itemKey={(m) => m.key}
-          estimatedRowHeight={116}
-          followEnd
-          keyboardDismissMode="interactive"
-          onScroll={(e) => {
-            const away = e.followingEnd === false
-            setShowScrollBottom((prev) => (prev === away ? prev : away))
-          }}
-          prefetchItem={(m) =>
-            m.role === 'assistant' && m.text ? { markdown: m.text } : undefined
-          }
-          renderItem={renderMessage}
-          header={headerNode}
-          footer={footerNode}
-          style={{ flex: 1, minHeight: 0, width: '100%' }}
-          contentStyle={{
-            padding: compact ? '14px 14px 18px' : '16px 16px 22px',
-            boxSizing: 'border-box',
-          }}
-        />
+        <EdgeFade top={16} style={{ flex: 1, minHeight: 0, width: '100%' }}>
+          <VirtualList
+            ref={listRef}
+            items={messages}
+            itemKey={(m) => m.key}
+            estimatedRowHeight={116}
+            followEnd
+            keyboardDismissMode="interactive"
+            onScroll={(e) => {
+              const away = e.followingEnd === false
+              setShowScrollBottom((prev) => (prev === away ? prev : away))
+            }}
+            prefetchItem={(m) =>
+              m.role === 'assistant' && m.text ? { markdown: m.text } : undefined
+            }
+            renderItem={renderMessage}
+            header={headerNode}
+            footer={footerNode}
+            style={{ flex: 1, minHeight: 0, width: '100%' }}
+            contentStyle={{
+              padding: compact
+                ? '16px 14px 18px'
+                : platform === 'android'
+                  ? '22px 16px 24px'
+                  : '18px 16px 22px',
+              boxSizing: 'border-box',
+            }}
+          />
+        </EdgeFade>
       )}
 
       <ChatComposer

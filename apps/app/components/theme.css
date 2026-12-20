@@ -897,13 +897,6 @@ body {
   border-radius: 0;
 }
 
-.ds-install-choice-body {
-  padding: 0 14px 14px 44px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
 .ds-radio-dot {
   width: 18px;
   height: 18px;
@@ -1184,6 +1177,15 @@ body {
   padding-top: 2px;
   padding-bottom: 10px;
 }
+.ds-chat-composer-card.is-glass {
+  background-color: transparent;
+  box-shadow: none;
+}
+.ds-chat-scroll-bottom.is-glass {
+  background-color: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
 .ds-chat-earlier-btn {
   min-height: 38px;
   padding: 0 14px;
@@ -1193,6 +1195,11 @@ body {
   gap: 7px;
   color: var(--ds-ink-secondary);
   font-variant-numeric: tabular-nums;
+}
+.ds-chat-earlier-btn.is-glass {
+  background-color: transparent;
+  border: 0;
+  color: var(--ds-ink);
 }
 .ds-chat-msg-wrap {
   width: 100%;

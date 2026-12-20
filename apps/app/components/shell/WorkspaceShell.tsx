@@ -14,6 +14,7 @@ import {
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
 import { readInitialRoute } from '../../lib/urlSync'
+import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
@@ -25,6 +26,7 @@ import { useDuoLayout, useWidthAtLeast, type DuoLayoutState } from '../duo/useDu
 import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { GUIDE_STORIES } from '../guides/catalog'
 import { LandingPage } from '../home/LandingPage'
+import { getAndroidTabBarColors } from './androidTabBar'
 import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
@@ -231,18 +233,19 @@ function NativeTabsBody() {
   const { value: scheme } = useAppScheme()
   const isIos = platform === 'ios'
   const isAndroid = platform === 'android'
+  const androidColors = isAndroid ? getAndroidTabBarColors(scheme) : null
 
   return (
     <>
       <Tabs
         screenOptions={{
           headerShown: false,
-          ...(isAndroid
+          ...(isAndroid && androidColors
             ? {
-                tabBarActiveTintColor: scheme === 'dark' ? '#f8f5ef' : '#101a32',
-                tabBarInactiveTintColor: scheme === 'dark' ? '#8f96a4' : '#55606e',
+                tabBarActiveTintColor: androidColors.activeTint,
+                tabBarInactiveTintColor: androidColors.inactiveTint,
                 tabBarStyle: {
-                  backgroundColor: scheme === 'dark' ? '#000000' : '#f8f7f5',
+                  backgroundColor: androidColors.background,
                 },
               }
             : null),
@@ -285,12 +288,14 @@ function NativeTabsBody() {
 }
 
 function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }) {
-  const { setActiveTab, startNewApp } = useWorkspace()
+  const { setActiveTab, startNewApp, onOpenSettings } = useWorkspace()
   useCommand('app.new', startNewApp)
   useCommand('view.split', onToggleSplit)
   useCommand('nav.chat', () => setActiveTab('chat'))
   useCommand('nav.apps', () => setActiveTab('apps'))
   useCommand('nav.guides', () => setActiveTab('guides'))
+  useCommand('apps.search', () => setActiveTab('apps'))
+  useCommand('nav.settings', () => onOpenSettings?.())
   return null
 }
 
@@ -381,8 +386,8 @@ function DesktopSidebarBody() {
   const showDetailBack = !duo.isSplit && activeTab === 'apps' && Boolean(selectedApp)
   const topTitle = duo.isSplit
     ? 'Disposabl'
-    : showDetailBack && selectedApp
-      ? selectedApp.name
+    : showDetailBack
+      ? 'Apps'
       : activeTab === 'chat'
         ? 'Disposabl'
         : activeTab === 'apps'
@@ -620,10 +625,11 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     ? (apps.find((a) => a.slug === selectedAppSlug) ?? null)
     : null
   const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
+  useAndroidBack(showDetailBack, () => selectApp(null, true))
   const title = duo.isSplit
     ? 'Disposabl'
-    : showDetailBack && selectedApp
-      ? selectedApp.name
+    : showDetailBack
+      ? 'Apps'
       : tab === 'chat'
         ? 'Chat'
         : tab === 'apps'
