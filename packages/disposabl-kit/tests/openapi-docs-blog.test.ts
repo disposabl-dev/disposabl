@@ -19,9 +19,11 @@ import {
   writeStaticDocsAndOpenApi,
 } from "../scripts/docs-build";
 import { buildOpenApiSpec } from "../scripts/openapi-build";
-import { resolveBlogStaticRoute } from "../server/lib/blog";
-import { resolveDocsStaticRoute } from "../server/lib/docs";
-import { resolveOpenApiStaticRoute } from "../server/lib/openapi";
+import {
+  resolveBlogStaticRoute,
+  resolveDocsStaticRoute,
+  resolveOpenApiStaticRoute,
+} from "../server/lib/content";
 
 function makeTempProject(manifest: Record<string, unknown>) {
   const dir = mkdtempSync(join(tmpdir(), "disposabl-content-test-"));

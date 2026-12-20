@@ -2,7 +2,7 @@ import '../docs/Docs.web.css'
 import './Blog.web.css'
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { project } from '../../features'
-import { AppLogo } from '../AppLogo'
+import { ContentTopbar, SearchIcon } from '../content/Topbar.web'
 import type { BlogIndexDocument, BlogPostData } from './types'
 
 export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }) {
@@ -25,43 +25,37 @@ export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }
   }, [doc.posts, deferredQuery, selectedTag])
 
   const featured =
-    !query && !selectedTag
-      ? filteredPosts.find((p) => p.featured) ?? filteredPosts[0] ?? null
-      : null
+    !query && !selectedTag ? filteredPosts.find((p) => p.featured) ?? filteredPosts[0] ?? null : null
   const remaining = featured ? filteredPosts.filter((p) => p.slug !== featured.slug) : filteredPosts
   const appName = doc.appName || project.name
 
   return (
-    <div className="blog-page" data-testid="blog-index-view">
-      <header className="blog-topbar">
-        <div className="blog-topbar-inner">
-          <div className="blog-topbar-left">
-            <a href="/" className="blog-brand">
-              <AppLogo size={24} />
-              <span>{appName}</span>
-            </a>
-            <span className="blog-pill-badge">Blog</span>
-          </div>
-          <div className="blog-topbar-actions">
+    <div className="kit-content-page" data-testid="blog-index-view">
+      <ContentTopbar
+        appName={appName}
+        badge="Blog"
+        narrow
+        actions={
+          <>
             {doc.hasDocs ? (
-              <a href="/docs" className="blog-nav-link blog-hide-mobile">
+              <a href="/docs" className="kc-nav-link kc-hide-mobile">
                 Docs
               </a>
             ) : null}
             {doc.hasOpenApi ? (
-              <a href="/openapi" className="blog-nav-link blog-hide-mobile">
+              <a href="/openapi" className="kc-nav-link kc-hide-mobile">
                 API
               </a>
             ) : null}
-            <a href="/blog/rss.xml" className="blog-btn">
+            <a href="/blog/rss.xml" className="kc-btn">
               RSS
             </a>
-            <a href="/blog.md" className="blog-btn blog-hide-mobile">
+            <a href="/blog.md" className="kc-btn kc-hide-mobile">
               Markdown
             </a>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <main className="blog-shell">
         <section className="blog-hero">
@@ -91,10 +85,7 @@ export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }
           </div>
 
           <div className="blog-search-box">
-            <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx={11} cy={11} r={7} />
-              <path d="m20 20-3.5-3.5" />
-            </svg>
+            <SearchIcon />
             <input
               type="search"
               value={query}
@@ -107,10 +98,7 @@ export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }
         </section>
 
         {featured ? (
-          <a
-            href={featured.href}
-            className={`blog-featured${featured.cover ? ' blog-featured-with-cover' : ''}`}
-          >
+          <a href={featured.href} className={`blog-featured${featured.cover ? ' blog-featured-with-cover' : ''}`}>
             <div>
               <div className="blog-meta-row">
                 <time dateTime={featured.date}>{featured.dateLabel}</time>
@@ -201,39 +189,33 @@ export function BlogPostPage({
     }
   }
 
-  const brandName = appName || project.name
-
   return (
-    <div className="blog-page" data-testid="blog-post-view">
-      <header className="blog-topbar">
-        <div className="blog-topbar-inner">
-          <div className="blog-topbar-left">
-            <a href="/" className="blog-brand">
-              <AppLogo size={24} />
-              <span>{brandName}</span>
-            </a>
-            <span className="blog-pill-badge">Blog</span>
-          </div>
-          <div className="blog-topbar-actions">
+    <div className="kit-content-page" data-testid="blog-post-view">
+      <ContentTopbar
+        appName={appName || project.name}
+        badge="Blog"
+        narrow
+        actions={
+          <>
             {hasDocs ? (
-              <a href="/docs" className="blog-nav-link blog-hide-mobile">
+              <a href="/docs" className="kc-nav-link kc-hide-mobile">
                 Docs
               </a>
             ) : null}
             {hasOpenApi ? (
-              <a href="/openapi" className="blog-nav-link blog-hide-mobile">
+              <a href="/openapi" className="kc-nav-link kc-hide-mobile">
                 API
               </a>
             ) : null}
-            <a href={post.mdHref} className="blog-btn blog-hide-mobile">
+            <a href={post.mdHref} className="kc-btn kc-hide-mobile">
               View .md
             </a>
-            <button type="button" className="blog-btn" onClick={() => void copyMarkdown()}>
+            <button type="button" className="kc-btn" onClick={() => void copyMarkdown()}>
               {copied ? 'Copied' : 'Copy for LLM'}
             </button>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <main className="blog-article-shell">
         <a href="/blog" className="blog-back">
@@ -264,7 +246,7 @@ export function BlogPostPage({
             ) : (
               <span />
             )}
-            <a href="/llms.txt" className="blog-btn">
+            <a href="/llms.txt" className="kc-btn">
               llms.txt
             </a>
           </div>

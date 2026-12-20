@@ -1,7 +1,7 @@
 import './Docs.web.css'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { project } from '../../features'
-import { AppLogo } from '../AppLogo'
+import { ContentTopbar, SearchIcon } from '../content/Topbar.web'
 import type { DocPageData, DocSearchEntry, DocsSiteMetadata } from './types'
 
 export interface DocsPageProps {
@@ -69,30 +69,25 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
       .then((entries) => {
         if (Array.isArray(entries)) setSearchIndex(entries as DocSearchEntry[])
       })
-      .catch(() => {
-        // Ignore offline/unavailable search index.
-      })
+      .catch(() => {})
   }, [searchOpen, searchIndex.length])
 
   const hits = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
     if (!q) return searchIndex.slice(0, 8)
     return searchIndex
-      .filter((entry) => {
-        return (
-          entry.title.toLowerCase().includes(q) ||
-          entry.section.toLowerCase().includes(q) ||
-          entry.description.toLowerCase().includes(q) ||
-          entry.excerpt.toLowerCase().includes(q) ||
-          entry.headings.some((h) => h.toLowerCase().includes(q))
-        )
-      })
+      .filter(
+        (e) =>
+          e.title.toLowerCase().includes(q) ||
+          e.section.toLowerCase().includes(q) ||
+          e.description.toLowerCase().includes(q) ||
+          e.excerpt.toLowerCase().includes(q) ||
+          e.headings.some((h) => h.toLowerCase().includes(q)),
+      )
       .slice(0, 12)
   }, [searchIndex, searchQuery])
 
-  useEffect(() => {
-    setActiveHit(0)
-  }, [searchQuery])
+  useEffect(() => setActiveHit(0), [searchQuery])
 
   const copyMarkdown = async () => {
     try {
@@ -111,27 +106,13 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
   )
 
   return (
-    <div className="docs-page" data-testid="docs-view">
-      <header className="docs-topbar">
-        <div className="docs-topbar-inner">
-          <div className="docs-topbar-left">
-            <button
-              type="button"
-              className="docs-menu-btn"
-              aria-label="Toggle documentation navigation"
-              onClick={() => setDrawerOpen((v) => !v)}
-            >
-              <svg width={18} height={18} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.85} strokeLinecap="round">
-                <path d="M4 7h16M4 12h16M4 17h16" />
-              </svg>
-            </button>
-            <a href="/" className="docs-brand">
-              <AppLogo size={24} />
-              <span>{appName}</span>
-            </a>
-            <span className="docs-pill-badge docs-hide-mobile">Docs</span>
-          </div>
-
+    <div className="kit-content-page" data-testid="docs-view">
+      <ContentTopbar
+        appName={appName}
+        badge="Docs"
+        onMenuToggle={() => setDrawerOpen((v) => !v)}
+        menuLabel="Toggle documentation navigation"
+        center={
           <button
             type="button"
             className="docs-search-trigger"
@@ -140,26 +121,23 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
             data-testid="docs-search-trigger"
           >
             <span className="docs-search-trigger-left">
-              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx={11} cy={11} r={7} />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
-              <span className="docs-hide-mobile">Search docs…</span>
+              <SearchIcon />
+              <span className="kc-hide-mobile">Search docs…</span>
             </span>
-            <span className="docs-kbd docs-hide-mobile">⌘K</span>
+            <span className="kc-kbd kc-hide-mobile">⌘K</span>
           </button>
-
-          <div className="docs-topbar-right">
+        }
+        actions={
+          <>
             {site.hasOpenApi ? (
-              <a href="/openapi" className="docs-top-link oa-hide-mobile docs-hide-mobile">
+              <a href="/openapi" className="kc-nav-link kc-hide-mobile">
                 API Reference
               </a>
             ) : null}
-
             <div className="docs-llm-wrap" ref={llmMenuRef}>
               <button
                 type="button"
-                className="docs-btn"
+                className="kc-btn"
                 aria-expanded={llmMenuOpen}
                 aria-haspopup="menu"
                 onClick={() => setLlmMenuOpen((v) => !v)}
@@ -190,42 +168,27 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
                     <span className="docs-llm-item-sub">Full docs in one Markdown file</span>
                   </a>
                   <div className="docs-llm-sep" />
-                  <a
-                    href={`https://chatgpt.com/?q=${aiPrompt}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="docs-llm-item"
-                    role="menuitem"
-                  >
+                  <a href={`https://chatgpt.com/?q=${aiPrompt}`} target="_blank" rel="noreferrer" className="docs-llm-item" role="menuitem">
                     <span className="docs-llm-item-title">Open in ChatGPT</span>
                     <span className="docs-llm-item-sub">Ask questions about this page</span>
                   </a>
-                  <a
-                    href={`https://claude.ai/new?q=${aiPrompt}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="docs-llm-item"
-                    role="menuitem"
-                  >
+                  <a href={`https://claude.ai/new?q=${aiPrompt}`} target="_blank" rel="noreferrer" className="docs-llm-item" role="menuitem">
                     <span className="docs-llm-item-title">Open in Claude</span>
                     <span className="docs-llm-item-sub">Ask questions about this page</span>
                   </a>
                 </div>
               ) : null}
             </div>
-          </div>
-        </div>
-      </header>
+          </>
+        }
+      />
 
       <div className="docs-layout">
         {drawerOpen ? (
-          <div className="docs-drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
+          <div className="kc-drawer-backdrop" onClick={() => setDrawerOpen(false)} aria-hidden="true" />
         ) : null}
 
-        <aside
-          className={`docs-sidebar${drawerOpen ? ' docs-sidebar-open' : ''}`}
-          aria-label="Documentation sidebar"
-        >
+        <aside className={`docs-sidebar${drawerOpen ? ' docs-sidebar-open' : ''}`} aria-label="Documentation sidebar">
           <nav aria-label="Documentation sections">
             {site.sections.map((section) => (
               <div key={section.id} className="docs-nav-section">
@@ -279,12 +242,7 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
               <h1 className="docs-title" data-testid="docs-heading">
                 {page.title}
               </h1>
-              <button
-                type="button"
-                className="docs-btn"
-                onClick={() => void copyMarkdown()}
-                data-testid="docs-copy-markdown"
-              >
+              <button type="button" className="kc-btn" onClick={() => void copyMarkdown()} data-testid="docs-copy-markdown">
                 {copied ? 'Copied' : 'Copy Markdown'}
               </button>
             </div>
@@ -329,7 +287,6 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
               </ul>
             </>
           ) : null}
-
           <div className="docs-toc-meta">
             <a href={page.mdHref} className="docs-toc-meta-link">
               View Markdown ({page.mdHref})
@@ -354,10 +311,7 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
         >
           <div className="docs-modal" onClick={(e) => e.stopPropagation()}>
             <div className="docs-modal-input-row">
-              <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx={11} cy={11} r={7} />
-                <path d="m20 20-3.5-3.5" />
-              </svg>
+              <SearchIcon size={16} />
               <input
                 ref={searchInputRef}
                 type="search"
@@ -378,9 +332,8 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
                 aria-label="Search documentation"
                 className="docs-modal-input"
               />
-              <span className="docs-kbd">Esc</span>
+              <span className="kc-kbd">Esc</span>
             </div>
-
             <div className="docs-modal-results">
               {hits.length > 0 ? (
                 hits.map((hit, idx) => (

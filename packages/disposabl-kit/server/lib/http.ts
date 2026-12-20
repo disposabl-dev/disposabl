@@ -4,11 +4,14 @@ import { cliConfig } from "../../cli.generated";
 import { apiEnabled, authenticationEnabled } from "../../features";
 import { changelogPaths, legalPaths, openApiPaths, webPaths } from "../../routes";
 import { mobileReturn } from "../auth/providers";
-import { resolveBlogStaticRoute } from "./blog";
 import { resolveChangelogStaticRoute } from "./changelog";
-import { resolveDocsStaticRoute } from "./docs";
+import {
+  resolveBlogStaticRoute,
+  resolveDocsStaticRoute,
+  resolveOpenApiStaticRoute,
+  type StaticAssetServe,
+} from "./content";
 import { createInstallHandler } from "./install";
-import { resolveOpenApiStaticRoute } from "./openapi";
 
 const BODY_CACHE_MAX = 32;
 const ASSET_META_TTL_MS = 15_000;
@@ -129,75 +132,46 @@ export function createHttpRouter(
     http.route({ pathPrefix: `${base}/`, method: "GET", handler });
   }
 
+  const publicServe =
+    (ctx: { runQuery: Parameters<Parameters<typeof httpActionGeneric>[0]>[0]["runQuery"] }, request: Request): StaticAssetServe =>
+    (assetPath, contentType, opts) =>
+      serveStaticAsset(ctx, request, assetPath, {
+        contentType,
+        publicCache: true,
+        varyAccept: opts?.varyAccept,
+        cors: opts?.cors,
+      });
+
   if (apiEnabled) {
-    const openApiHandler = httpActionGeneric(async (ctx, request) =>
-      resolveOpenApiStaticRoute(
-        new URL(request.url).pathname,
-        request.headers.get("Accept"),
-        (assetPath, contentType, opts) =>
-          serveStaticAsset(ctx, request, assetPath, {
-            contentType,
-            publicCache: true,
-            varyAccept: opts?.varyAccept,
-            cors: opts?.cors,
-          }),
-      ),
+    const handler = httpActionGeneric((ctx, req) =>
+      resolveOpenApiStaticRoute(new URL(req.url).pathname, req.headers.get("Accept"), publicServe(ctx, req)),
     );
-    http.route({ path: "/openapi", method: "GET", handler: openApiHandler });
-    http.route({ path: "/openapi.html", method: "GET", handler: openApiHandler });
-    http.route({ path: "/openapi.json", method: "GET", handler: openApiHandler });
-    http.route({ path: "/openapi.md", method: "GET", handler: openApiHandler });
+    for (const path of ["/openapi", "/openapi.html", "/openapi.json", "/openapi.md"] as const) {
+      http.route({ path, method: "GET", handler });
+    }
   }
 
-  const docsHandler = httpActionGeneric(async (ctx, request) =>
-    resolveDocsStaticRoute(
-      new URL(request.url).pathname,
-      request.headers.get("Accept"),
-      (assetPath, contentType, opts) =>
-        serveStaticAsset(ctx, request, assetPath, {
-          contentType,
-          publicCache: true,
-          varyAccept: opts?.varyAccept,
-          cors: opts?.cors,
-        }),
-    ),
-  );
-  http.route({ path: "/docs", method: "GET", handler: docsHandler });
-  http.route({ path: "/docs.html", method: "GET", handler: docsHandler });
-  http.route({ path: "/docs.md", method: "GET", handler: docsHandler });
-  http.route({ pathPrefix: "/docs/", method: "GET", handler: docsHandler });
-
-  const blogHandler = httpActionGeneric(async (ctx, request) =>
-    resolveBlogStaticRoute(
-      new URL(request.url).pathname,
-      request.headers.get("Accept"),
-      (assetPath, contentType, opts) =>
-        serveStaticAsset(ctx, request, assetPath, {
-          contentType,
-          publicCache: true,
-          varyAccept: opts?.varyAccept,
-          cors: opts?.cors,
-        }),
-    ),
-  );
-  http.route({ path: "/blog", method: "GET", handler: blogHandler });
-  http.route({ path: "/blog.html", method: "GET", handler: blogHandler });
-  http.route({ path: "/blog.md", method: "GET", handler: blogHandler });
-  http.route({ path: "/blog.json", method: "GET", handler: blogHandler });
-  http.route({ pathPrefix: "/blog/", method: "GET", handler: blogHandler });
+  for (const [base, resolver, extra] of [
+    ["/docs", resolveDocsStaticRoute, [] as const],
+    ["/blog", resolveBlogStaticRoute, ["/blog.json"] as const],
+  ] as const) {
+    const handler = httpActionGeneric((ctx, req) =>
+      resolver(new URL(req.url).pathname, req.headers.get("Accept"), publicServe(ctx, req)),
+    );
+    for (const path of [base, `${base}.html`, `${base}.md`, ...extra]) {
+      http.route({ path, method: "GET", handler });
+    }
+    http.route({ pathPrefix: `${base}/`, method: "GET", handler });
+  }
 
   for (const llmPath of ["/llms.txt", "/llms-full.txt"] as const) {
     http.route({
       path: llmPath,
       method: "GET",
-      handler: httpActionGeneric(async (ctx, request) => {
-        const res = await serveStaticAsset(ctx, request, llmPath, {
-          contentType: "text/plain; charset=utf-8",
-          publicCache: true,
-          cors: true,
-        });
-        return res ?? new Response("Not Found", { status: 404 });
-      }),
+      handler: httpActionGeneric(async (ctx, req) =>
+        (await publicServe(ctx, req)(llmPath, "text/plain; charset=utf-8", { cors: true })) ??
+        new Response("Not Found", { status: 404 }),
+      ),
     });
   }
 
