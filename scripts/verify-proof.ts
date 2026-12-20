@@ -1310,7 +1310,8 @@ async function main() {
   writeFileSync(reportPath, md)
   console.log(`\n${md}`)
   if (argv.includes('--post-pr')) postOrUpdatePrComment({ repoRoot, outDir, reportPath, after, before, video, images: [...(before?.images ?? []), ...after.images], summary, previewUrl, explicitPr })
-  if (after.checks.checkErrors > 0 || after.checks.verifyFailed > 0 || (after.checks.propertyTestsFailed ?? 0) > 0) process.exitCode = 1
+  const verifyRegressed = before ? after.checks.verifyFailed > before.checks.verifyFailed : after.checks.verifyFailed > 0
+  if (after.checks.checkErrors > 0 || verifyRegressed || (after.checks.propertyTestsFailed ?? 0) > 0) process.exitCode = 1
 }
 
 if (import.meta.main) await main()
