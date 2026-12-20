@@ -1,3 +1,7 @@
+---
+draft: true
+---
+
 # Disposabl Design Standard (v3.1 — Canonical)
 
 > **Source of Truth:** Unifies Disposabl's warm editorial alabaster/cream light mode (`#F8F7F5` / `#F8F5EF`), midnight navy ink (`#101A32`), pure OLED black dark mode (`#000000`), coral spark (`#BE2E21` / `#FF6B57`), WCAG AA+ verified contrast tokens in `apps/app/components/design/tokens.css`, strict Apple Liquid Glass vs. Android Material 3 Expressive parity, and our 3-tab Studio (`Chat`, `Apps`, `Guides`) with adaptive iPhone Duo and desktop split workspaces on **One 3.14.0**.

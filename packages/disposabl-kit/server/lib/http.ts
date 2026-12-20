@@ -1,17 +1,20 @@
 import { registerStaticRoutes } from "@convex-dev/static-hosting";
 import { httpActionGeneric, httpRouter, type HttpRouter } from "convex/server";
 import { cliConfig } from "../../cli.generated";
-import { authenticationEnabled } from "../../features";
-import { changelogPaths, legalPaths, webPaths } from "../../routes";
+import { apiEnabled, authenticationEnabled } from "../../features";
+import { changelogPaths, legalPaths, openApiPaths, webPaths } from "../../routes";
 import { mobileReturn } from "../auth/providers";
+import { resolveBlogStaticRoute } from "./blog";
 import { resolveChangelogStaticRoute } from "./changelog";
+import { resolveDocsStaticRoute } from "./docs";
 import { createInstallHandler } from "./install";
+import { resolveOpenApiStaticRoute } from "./openapi";
 
 const BODY_CACHE_MAX = 32;
 const ASSET_META_TTL_MS = 15_000;
 const bodyCache = new Map<string, string>();
 const assetMetaCache = new Map<string, { etag?: string; storageUrl: string; expiresAt: number }>();
-const PUBLIC_STATIC_PATHS = new Set<string>([...legalPaths, ...changelogPaths]);
+const PUBLIC_STATIC_PATHS = new Set<string>([...legalPaths, ...changelogPaths, ...openApiPaths]);
 
 function etagMatches(ifNoneMatch: string | null, etag?: string): boolean {
   if (!ifNoneMatch || !etag) return false;
@@ -48,7 +51,7 @@ export function createHttpRouter(
     ctx: { runQuery: Parameters<Parameters<typeof httpActionGeneric>[0]>[0]["runQuery"] },
     request: Request,
     assetPath: string,
-    opts: { contentType?: string; publicCache?: boolean; varyAccept?: boolean } = {},
+    opts: { contentType?: string; publicCache?: boolean; varyAccept?: boolean; cors?: boolean } = {},
   ): Promise<Response | null> => {
     const now = Date.now();
     let asset = assetMetaCache.get(assetPath);
@@ -71,6 +74,7 @@ export function createHttpRouter(
     const headers: Record<string, string> = {
       "Content-Type": contentType,
       ...(isHtml ? { "Content-Security-Policy": "frame-ancestors 'none'", "Referrer-Policy": "no-referrer" } : {}),
+      ...(opts.cors ? { "Access-Control-Allow-Origin": "*" } : {}),
       "Cache-Control": opts.publicCache
         ? "public, max-age=60, stale-while-revalidate=300"
         : "public, max-age=0, must-revalidate",
@@ -125,9 +129,81 @@ export function createHttpRouter(
     http.route({ pathPrefix: `${base}/`, method: "GET", handler });
   }
 
-  const changelogPathSet = new Set(changelogPaths);
+  if (apiEnabled) {
+    const openApiHandler = httpActionGeneric(async (ctx, request) =>
+      resolveOpenApiStaticRoute(
+        new URL(request.url).pathname,
+        request.headers.get("Accept"),
+        (assetPath, contentType, opts) =>
+          serveStaticAsset(ctx, request, assetPath, {
+            contentType,
+            publicCache: true,
+            varyAccept: opts?.varyAccept,
+            cors: opts?.cors,
+          }),
+      ),
+    );
+    http.route({ path: "/openapi", method: "GET", handler: openApiHandler });
+    http.route({ path: "/openapi.html", method: "GET", handler: openApiHandler });
+    http.route({ path: "/openapi.json", method: "GET", handler: openApiHandler });
+    http.route({ path: "/openapi.md", method: "GET", handler: openApiHandler });
+  }
+
+  const docsHandler = httpActionGeneric(async (ctx, request) =>
+    resolveDocsStaticRoute(
+      new URL(request.url).pathname,
+      request.headers.get("Accept"),
+      (assetPath, contentType, opts) =>
+        serveStaticAsset(ctx, request, assetPath, {
+          contentType,
+          publicCache: true,
+          varyAccept: opts?.varyAccept,
+          cors: opts?.cors,
+        }),
+    ),
+  );
+  http.route({ path: "/docs", method: "GET", handler: docsHandler });
+  http.route({ path: "/docs.html", method: "GET", handler: docsHandler });
+  http.route({ path: "/docs.md", method: "GET", handler: docsHandler });
+  http.route({ pathPrefix: "/docs/", method: "GET", handler: docsHandler });
+
+  const blogHandler = httpActionGeneric(async (ctx, request) =>
+    resolveBlogStaticRoute(
+      new URL(request.url).pathname,
+      request.headers.get("Accept"),
+      (assetPath, contentType, opts) =>
+        serveStaticAsset(ctx, request, assetPath, {
+          contentType,
+          publicCache: true,
+          varyAccept: opts?.varyAccept,
+          cors: opts?.cors,
+        }),
+    ),
+  );
+  http.route({ path: "/blog", method: "GET", handler: blogHandler });
+  http.route({ path: "/blog.html", method: "GET", handler: blogHandler });
+  http.route({ path: "/blog.md", method: "GET", handler: blogHandler });
+  http.route({ path: "/blog.json", method: "GET", handler: blogHandler });
+  http.route({ pathPrefix: "/blog/", method: "GET", handler: blogHandler });
+
+  for (const llmPath of ["/llms.txt", "/llms-full.txt"] as const) {
+    http.route({
+      path: llmPath,
+      method: "GET",
+      handler: httpActionGeneric(async (ctx, request) => {
+        const res = await serveStaticAsset(ctx, request, llmPath, {
+          contentType: "text/plain; charset=utf-8",
+          publicCache: true,
+          cors: true,
+        });
+        return res ?? new Response("Not Found", { status: 404 });
+      }),
+    });
+  }
+
+  const customPathSet = new Set([...changelogPaths, ...openApiPaths]);
   for (const path of [...webPaths, ...pages]) {
-    if (changelogPathSet.has(path)) continue;
+    if (customPathSet.has(path)) continue;
     http.route({ path, method: "GET", handler: webPage });
     http.route({ path: path + ".html", method: "GET", handler: webPage });
   }

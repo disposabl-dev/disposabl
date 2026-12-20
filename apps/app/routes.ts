@@ -1,5 +1,8 @@
 import type { RouteConfig } from 'one/routes'
-import { accountPaths, changelogPaths, legalPaths } from '@disposabl/kit/routes'
+import { accountPaths, changelogPaths, legalPaths, openApiPaths } from '@disposabl/kit/routes'
+import { discoverContentPaths } from '../../packages/disposabl-kit/scripts/docs-build'
+
+const { docsPaths, blogPaths } = discoverContentPaths()
 
 export default [
   { kind: 'dir', prefix: '', directory: './routes' },
@@ -25,6 +28,21 @@ export default [
         kind: 'route' as const,
         path: path.slice(1),
         file: './web/legal.web.tsx',
+      })),
+      ...openApiPaths.map((path) => ({
+        kind: 'route' as const,
+        path: path.slice(1),
+        file: './web/openapi.web.tsx',
+      })),
+      ...docsPaths.map((path) => ({
+        kind: 'route' as const,
+        path: path.slice(1),
+        file: './web/docs.web.tsx',
+      })),
+      ...blogPaths.map((path) => ({
+        kind: 'route' as const,
+        path: path.slice(1),
+        file: './web/blog.web.tsx',
       })),
       { kind: 'route' as const, path: 'pricing', file: './web/pricing.web.tsx' },
       { kind: 'route' as const, path: 'downloads', file: './web/downloads.web.tsx' },

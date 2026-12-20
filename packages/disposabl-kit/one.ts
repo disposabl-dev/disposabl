@@ -24,7 +24,16 @@ const kitImports = {
   },
 };
 
-const supported = ["web", "android", "ios", "macos"] as const;
+const nativeTargets = ["web", "android", "ios", "macos"] as const;
+const supported = [
+  ...nativeTargets,
+  "api",
+  "mcp",
+  "cli",
+  "sdk",
+  "claude-plugin",
+  "codex-plugin",
+] as const;
 
 type Project = {
   name: string;
@@ -56,7 +65,7 @@ export function resolveApp({
     }
   }
 
-  const targets = supported.filter((p) => p === "web" || platforms.includes(p));
+  const targets = nativeTargets.filter((p) => p === "web" || platforms.includes(p));
   const apple = targets.includes("ios") || targets.includes("macos");
   const android = targets.includes("android");
   const desktop =

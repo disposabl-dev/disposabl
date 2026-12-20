@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { exposed } from "../server/lib/functions";
+import { buildOpenApiSpec } from "./openapi-build";
 import { verifyMcpUiEntries } from "./verify-mcp-apps";
 import {
   detectBreakingChanges,
@@ -12,7 +13,7 @@ import {
   type PlatformContract,
 } from "./platform-contract";
 
-type Project = { name?: string; scheme?: string; features?: string[] };
+type Project = { name?: string; version?: string; scheme?: string; features?: string[]; platforms?: string[] };
 type CliPackage = {
   name?: string;
   private?: boolean;
@@ -82,6 +83,15 @@ if (existsSync(contractPath)) {
 
 writeAtomic(contractPath, JSON.stringify(contract, null, 2) + "\n");
 
+const projectPath = resolve(backend, "../../disposabl.json");
+const project: Project = existsSync(projectPath) ? readJson(projectPath) : {};
+const openApiPath = resolve(backend, "openapi.generated.json");
+const openApiSpec = buildOpenApiSpec(exposedOps, {
+  name: project.name || "App",
+  version: project.version || "1.0.0",
+});
+writeAtomic(openApiPath, JSON.stringify(openApiSpec, null, 2) + "\n");
+
 if (!hasCli) {
   writeAtomic(
     cliGeneratedPath,
@@ -96,8 +106,6 @@ if (!hasCli) {
   process.exit(0);
 }
 
-const projectPath = resolve(backend, "../../disposabl.json");
-const project: Project = existsSync(projectPath) ? readJson(projectPath) : {};
 const pkgPath = join(cliDir, "package.json");
 const pkg: CliPackage = existsSync(pkgPath) ? readJson(pkgPath) : {};
 const bin =

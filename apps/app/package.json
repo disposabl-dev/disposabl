@@ -6,7 +6,7 @@
     "lint": "one check --no-types",
     "format": "bun fmt",
     "dev": "bun --watch ../../scripts/dev.ts",
-    "build": "one export && bun ../../packages/disposabl-kit/scripts/changelog.ts && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
+    "build": "one export && bun ../../packages/disposabl-kit/scripts/changelog.ts && bun ../../packages/disposabl-kit/scripts/static-docs.ts && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
     "build:mcp-apps": "bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts"
   },
   "prettier": {
