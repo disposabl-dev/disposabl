@@ -135,25 +135,27 @@
   display: inline-flex;
   flex-direction: row;
   align-items: center;
-  width: 32px;
-  height: 18px;
+  width: 34px;
+  height: 20px;
   padding: 2px;
   box-sizing: border-box;
   border-radius: 999px;
-  background: var(--cl-line);
+  background: light-dark(rgba(16, 26, 50, 0.22), rgba(248, 245, 239, 0.24));
+  transition: background-color 140ms ease;
 }
 .changelog-switch-on .changelog-switch-track {
   background: var(--cl-fg);
 }
 .changelog-switch-thumb {
-  width: 14px;
-  height: 14px;
+  width: 16px;
+  height: 16px;
   border-radius: 50%;
-  background: var(--cl-surface);
+  background: light-dark(#ffffff, #f8f5ef);
   transform: translateX(0);
   transition: transform 140ms ease;
 }
 .changelog-switch-on .changelog-switch-thumb {
+  background: var(--cl-bg);
   transform: translateX(14px);
 }
 .changelog-search-icon {

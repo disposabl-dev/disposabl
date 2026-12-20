@@ -628,7 +628,7 @@ body {
 }
 
 .ds-recipe-card:hover {
-  border-color: light-dark(rgba(17, 17, 19, 0.24), rgba(255, 255, 255, 0.24));
+  border-color: light-dark(rgba(16, 26, 50, 0.24), rgba(248, 245, 239, 0.24));
   background-color: var(--ds-hover);
 }
 
@@ -836,7 +836,6 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .ds-spin,
   .ds-spin-linear,
-  .ds-pulse,
   .ds-skeleton,
   .ds-dictation-dot,
   .ds-dictation-active {
@@ -2356,7 +2355,7 @@ body {
   text-align: left;
 }
 .ds-publish-build-row.is-selected {
-  border-color: var(--ds-border-strong);
+  border: 1.5px solid var(--ds-ink);
   background-color: var(--ds-selected);
 }
 .ds-publish-input {
@@ -2391,6 +2390,41 @@ body {
   line-height: 1.45;
   font-family: var(--app-font);
   box-sizing: border-box;
+}
+/* Web & macOS UI.Switch styling (iOS & Android pass no className so native switches render untouched) */
+.ds-publish-switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  border-radius: 999px;
+  background-color: var(--ds-surface-3);
+  border: 1px solid var(--ds-border-strong);
+  padding: 2px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+.ds-publish-switch[data-checked],
+.ds-publish-switch[aria-checked='true'] {
+  background-color: var(--ds-emerald);
+  border-color: transparent;
+}
+.ds-publish-switch > span {
+  display: block;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  transform: translateX(0);
+  transition: transform 150ms ease;
+}
+.ds-publish-switch[data-checked] > span,
+.ds-publish-switch[aria-checked='true'] > span {
+  transform: translateX(18px);
 }
 .ds-publish-event {
   display: flex;

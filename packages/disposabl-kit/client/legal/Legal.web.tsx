@@ -87,8 +87,8 @@ export function PrivacyPolicy({ embedded = false }: { embedded?: boolean } = {})
       <h2>AI prompts, files, and connected services</h2>
       <p>
         Prompts, uploaded files, and generated projects are stored in your workspace so we can build
-        and preview your apps. Connected services operate strictly under the permissions you
-        explicitly authorize.
+        and preview your apps. Connected services such as GitHub operate strictly under the
+        permissions you explicitly authorize.
       </p>
       <h2>Account deletion and your choices</h2>
       <p>

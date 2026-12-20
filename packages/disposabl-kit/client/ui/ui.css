@@ -7,7 +7,7 @@
   --ui-ink-muted: light-dark(#55606e, #8f96a4);
   --ui-border: light-dark(rgba(16, 26, 50, 0.085), rgba(248, 245, 239, 0.095));
   --ui-border-strong: light-dark(rgba(16, 26, 50, 0.16), rgba(248, 245, 239, 0.17));
-  --ui-accent: light-dark(#be2e21, #ff6b57);
+  --ui-accent: light-dark(#101a32, #f8f5ef);
   --ui-accent-ink: light-dark(#ffffff, #0b0d12);
   --ui-success: light-dark(#146c43, #34d399);
   --ui-success-soft: light-dark(#e3f1e8, #12261c);

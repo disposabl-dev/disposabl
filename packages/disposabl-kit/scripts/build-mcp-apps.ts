@@ -118,9 +118,12 @@ export async function buildMcpApps(options?: {
   if (targets.size === 0) return [];
   mkdirSync(outDir, { recursive: true });
 
-  const sharedThemeCss = existsSync(themeCssPath)
-    ? sanitizeCssForMcpIframe(readFileSync(themeCssPath, "utf8"))
+  const tokensCssPath = join(appDir, "components/design/tokens.css");
+  const rawTokensCss = existsSync(tokensCssPath) ? readFileSync(tokensCssPath, "utf8") : "";
+  const rawThemeCss = existsSync(themeCssPath)
+    ? readFileSync(themeCssPath, "utf8").replace(/^\s*@import\s+['"][^'"]+tokens\.css['"];?\s*$/gm, "")
     : "";
+  const sharedThemeCss = sanitizeCssForMcpIframe([rawTokensCss, rawThemeCss].filter(Boolean).join("\n"));
   const baseKitCss = existsSync(kitCssPath) ? readFileSync(kitCssPath, "utf8") : "";
 
   return Promise.all(

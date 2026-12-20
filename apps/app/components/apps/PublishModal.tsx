@@ -1,4 +1,5 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
+import { platform } from 'one'
 import { Input, SafeArea, Scroll, Sheet, Switch, TextArea } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
@@ -670,9 +671,7 @@ function PublishModalInner({
                             aria-label={
                               store === 'apple' ? 'iOS Bundle ID' : 'Android Package Name'
                             }
-                            placeholder={
-                              store === 'apple' ? 'com.yourname.app' : 'com.yourname.app'
-                            }
+                            placeholder="com.yourname.app"
                             value={identifier}
                             onValueChange={setIdentifier}
                             className="ds-publish-input ds-mono"
@@ -693,6 +692,11 @@ function PublishModalInner({
                               checked={autoPublish}
                               onCheckedChange={setAutoPublish}
                               aria-label="Auto-publish after approval"
+                              className={
+                                platform === 'ios' || platform === 'android'
+                                  ? undefined
+                                  : 'ds-publish-switch'
+                              }
                             >
                               <Switch.Thumb />
                             </Switch.Root>
@@ -984,6 +988,7 @@ function PublishModalInner({
                                   <button
                                     key={b.id}
                                     type="button"
+                                    aria-pressed={selected}
                                     className={`ds-btn ds-publish-build-row${selected ? ' is-selected' : ''}`}
                                     onClick={() => {
                                       hapticSelection()

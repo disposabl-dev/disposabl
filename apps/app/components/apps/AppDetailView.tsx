@@ -376,13 +376,22 @@ export function AppDetailView({
             >
               <PlatformIcon platform={errorInspect.platform} size={13.5} />
               <span>
-                {errorInspect.platform === 'ios'
-                  ? 'iOS'
-                  : errorInspect.platform === 'macos'
-                    ? 'Mac'
-                    : errorInspect.platform === 'android'
-                      ? 'Android'
-                      : 'Web'}{' '}
+                {(
+                  {
+                    web: 'Web',
+                    ios: 'iOS',
+                    android: 'Android',
+                    macos: 'Mac',
+                    windows: 'Windows',
+                    linux: 'Linux',
+                    api: 'API',
+                    mcp: 'MCP',
+                    cli: 'CLI',
+                    sdk: 'SDK',
+                    'claude-plugin': 'Claude plugin',
+                    'codex-plugin': 'Codex plugin',
+                  } as Record<string, string>
+                )[errorInspect.platform] ?? errorInspect.platform}{' '}
                 build failed
               </span>
             </div>
@@ -636,7 +645,9 @@ export function AppDetailView({
                       {(() => {
                         const issues =
                           (prev.verification.checks.checkErrors ?? 0) +
-                          (prev.verification.checks.overflows ?? 0)
+                          (prev.verification.checks.overflows ?? 0) +
+                          (prev.verification.checks.verifyFailed ?? 0) +
+                          (prev.verification.checks.consoleErrors ?? 0)
                         return (
                           <span
                             className="ds-check-pill"
