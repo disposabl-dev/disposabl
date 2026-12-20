@@ -99,7 +99,7 @@ test('mobile bottom dock navigates between Chat, Apps, and Guides and New App op
   await app.clock.advance(80)
   await expect(app.getByRole('textbox', { name: 'Describe your app' })).toExist()
   await expect(app.getByRole('group', { name: 'Target platforms' })).toExist()
-  await expect(app.getByRole('button', { name: 'Secret Santa' })).toExist()
+  await expect(app.getByRole('button', { name: 'Dinner timer & grocery list' })).toExist()
   await expect(app.getByRole('button', { name: 'Start building' })).toExist()
 })
 
@@ -198,29 +198,30 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await app.clock.advance(80)
   await expect(app.getByText('Pocket Chef')).toExist()
 
-  // Verify Apps list always shows clickable platform icons and opens 3-option distribution modals
+  // Verify Apps list shows clickable platform icons and opens clean 3-choice install modals
   const iosQuickBtn = app.getByRole('button', { name: 'Install or open Pocket Chef on iOS' })
   await expect(iosQuickBtn).toExist()
   await iosQuickBtn.tap()
-  await app.clock.advance(80)
-  await expect(app.getByText('TestFlight')).toExist()
-  await expect(app.getByText('Have a Mac? Install Disposabl app')).toExist()
-  await expect(app.getByText('AppDrop')).toExist()
-  await expect(app.getByRole('button', { name: 'Download IPA' })).toExist()
+  await app.clock.advance(350)
+  await expect(app.getByText('No Mac needed')).toExist()
+  await expect(app.getByText('With your Mac')).toExist()
+  await expect(app.getByText('App Store & TestFlight')).toExist()
+  await expect(app.getByRole('button', { name: 'Open AppDrop' })).toExist()
   await app.getByRole('button', { name: 'Close' }).tap()
-  await app.clock.advance(80)
+  await app.clock.advance(350)
 
   const androidQuickBtn = app.getByRole('button', {
     name: 'Install or open Pocket Chef on Android',
   })
   await expect(androidQuickBtn).toExist()
   await androidQuickBtn.tap()
-  await app.clock.advance(80)
+  await app.clock.advance(350)
+  await expect(app.getByText('Direct install')).toExist()
+  await expect(app.getByText('With your Mac')).toExist()
   await expect(app.getByText('Google Play')).toExist()
-  await expect(app.getByText('Direct Install APK or QR Code')).toExist()
-  await expect(app.getByRole('button', { name: 'Download APK' })).toExist()
+  await expect(app.getByRole('button', { name: 'Download for Android' })).toExist()
   await app.getByRole('button', { name: 'Close' }).tap()
-  await app.clock.advance(80)
+  await app.clock.advance(350)
 
   await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
   await app.clock.advance(80)

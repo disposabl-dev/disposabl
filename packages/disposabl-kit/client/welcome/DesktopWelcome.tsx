@@ -40,7 +40,8 @@ export function DesktopWelcome({
     return () => clearInterval(timer)
   }, [paused, reduced])
 
-  const [image, name, headline] = SLIDES[index]!
+  const [image, name] = SLIDES[index]!
+  const headline = 'Describe it. Build it everywhere.'
   const cardWidth = Math.round(Math.min(Math.max(width * 0.56, 420), 680))
   const cardHeight = Math.round(Math.min(Math.max(height * 0.48, 240), cardWidth * 0.58))
 
@@ -79,8 +80,8 @@ export function DesktopWelcome({
                 width: i === index ? 18 : 6,
                 height: 6,
                 borderRadius: 999,
-                backgroundColor: 'var(--app-foreground)',
-                opacity: i === index ? 0.9 : 0.25,
+                backgroundColor: i === index ? 'var(--accent-cta)' : 'var(--app-foreground)',
+                opacity: i === index ? 1 : 0.22,
               }}
             />
           ))}

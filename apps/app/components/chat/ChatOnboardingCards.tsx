@@ -452,7 +452,7 @@ export function ChatBillingCard({
                 type="button"
                 className={
                   isFeatured || upgradePlans.length === 1
-                    ? 'ds-btn ds-primary-pill ds-pill-sm'
+                    ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
                 disabled={busy}
@@ -480,7 +480,7 @@ export function ChatBillingCard({
                 type="button"
                 className={
                   onlyTopup
-                    ? 'ds-btn ds-primary-pill ds-pill-sm'
+                    ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
                 disabled={busy}

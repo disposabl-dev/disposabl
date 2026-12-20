@@ -411,7 +411,7 @@ function usePaymentPanelController({
                     <div className="payment-price">{priceLabel(plan)}</div>
                   </div>
                   <div className="payment-caption">
-                    {plan.credits.toLocaleString()} {es ? 'cr/mes' : 'cr/mo'}
+                    {plan.credits.toLocaleString()} {es ? 'créditos / mes' : 'credits / mo'}
                   </div>
                   <Button
                     className={
@@ -444,7 +444,9 @@ function usePaymentPanelController({
               <div key={pack.id} className="payment-topup-card">
                 <div className="payment-label">
                   <strong>{es ? 'Recarga' : 'Top-Up'}</strong>
-                  <span className="payment-caption">{pack.credits.toLocaleString()} cr</span>
+                  <span className="payment-caption">
+                    {pack.credits.toLocaleString()} {es ? 'créditos' : 'credits'}
+                  </span>
                 </div>
                 <Button
                   className="payment-topup-btn"

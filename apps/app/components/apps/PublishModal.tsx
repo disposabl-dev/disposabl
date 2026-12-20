@@ -1,6 +1,6 @@
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { platform } from 'one'
-import { Input, SafeArea, Scroll, Sheet, Switch, TextArea } from 'one/ui'
+import { AlertDialog, Input, SafeArea, Scroll, Sheet, Switch, Tabs, TextArea } from 'one/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
@@ -104,6 +104,7 @@ function PublishModalInner({
   const [store, setStore] = useState<StoreKind>(defaultStore)
   const [showSetup, setShowSetup] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
+  const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [replacePrompt, setReplacePrompt] = useState(false)
 
@@ -475,31 +476,32 @@ function PublishModalInner({
               }}
             >
               {supportsApple && supportsPlay ? (
-                <div role="tablist" aria-label="Choose app store" className="ds-publish-seg">
-                  {(['apple', 'play'] as const).map((s) => {
-                    const rel = (details?.releases ?? []).find((r) => r.store === s)
-                    const tone = rel ? statusMeta(rel.status).tone : 'neutral'
-                    return (
-                      <button
-                        key={s}
-                        type="button"
-                        role="tab"
-                        aria-selected={store === s}
-                        className="ds-btn ds-modal-seg-tab"
-                        onClick={() => {
-                          hapticSelection()
-                          setStore(s)
-                        }}
-                      >
-                        <PlatformIcon platform={s === 'apple' ? 'ios' : 'google-play'} size={15} />
-                        <span>{s === 'apple' ? 'App Store' : 'Google Play'}</span>
-                        {rel ? (
-                          <span className={`ds-publish-dot is-${tone}`} aria-hidden="true" />
-                        ) : null}
-                      </button>
-                    )
-                  })}
-                </div>
+                <Tabs.Root
+                  value={store}
+                  onValueChange={(next) => {
+                    hapticSelection()
+                    setStore(next as StoreKind)
+                  }}
+                >
+                  <Tabs.List aria-label="Choose app store" className="ds-publish-seg">
+                    {(['apple', 'play'] as const).map((s) => {
+                      const rel = (details?.releases ?? []).find((r) => r.store === s)
+                      const tone = rel ? statusMeta(rel.status).tone : 'neutral'
+                      return (
+                        <Tabs.Tab key={s} value={s} className="ds-btn ds-modal-seg-tab">
+                          <PlatformIcon
+                            platform={s === 'apple' ? 'ios' : 'google-play'}
+                            size={15}
+                          />
+                          <span>{s === 'apple' ? 'App Store' : 'Google Play'}</span>
+                          {rel ? (
+                            <span className={`ds-publish-dot is-${tone}`} aria-hidden="true" />
+                          ) : null}
+                        </Tabs.Tab>
+                      )
+                    })}
+                  </Tabs.List>
+                </Tabs.Root>
               ) : null}
 
               <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
@@ -813,7 +815,10 @@ function PublishModalInner({
                                   type="button"
                                   className="ds-btn ds-secondary-pill ds-pill-sm"
                                   disabled={busy !== null}
-                                  onClick={() => void handleCancel()}
+                                  onClick={() => {
+                                    hapticNotification('warning')
+                                    setConfirmCancel(true)
+                                  }}
                                 >
                                   <span>Cancel</span>
                                 </button>
@@ -1299,6 +1304,46 @@ function PublishModalInner({
               </div>
             </div>
           </SafeArea.View>
+          <AlertDialog.Root
+            open={confirmCancel}
+            onOpenChange={(next) => {
+              if (busy !== 'cancel') setConfirmCancel(next)
+            }}
+          >
+            <AlertDialog.Viewport className="ds-dialog-viewport">
+              <AlertDialog.Backdrop forceRender className="ds-dialog-backdrop" />
+              <AlertDialog.Popup className="ds-dialog-popup" aria-label="Cancel store review">
+                <AlertDialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
+                  Cancel review submission?
+                </AlertDialog.Title>
+                <AlertDialog.Description className="ds-modal-lead">
+                  This withdraws the current build from App Store review. You can submit again at
+                  any time.
+                </AlertDialog.Description>
+                <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 8 }}>
+                  <AlertDialog.Close
+                    cancel
+                    className="ds-btn ds-secondary-pill"
+                    disabled={busy === 'cancel'}
+                  >
+                    Keep in review
+                  </AlertDialog.Close>
+                  <button
+                    type="button"
+                    className="ds-btn ds-primary-pill"
+                    disabled={busy === 'cancel'}
+                    onClick={() => {
+                      setConfirmCancel(false)
+                      void handleCancel()
+                    }}
+                    style={{ backgroundColor: 'var(--ds-error)', color: '#ffffff' }}
+                  >
+                    <span>{busy === 'cancel' ? 'Canceling…' : 'Cancel review'}</span>
+                  </button>
+                </div>
+              </AlertDialog.Popup>
+            </AlertDialog.Viewport>
+          </AlertDialog.Root>
         </Sheet.Popup>
       </Sheet.Viewport>
     </Sheet.Root>

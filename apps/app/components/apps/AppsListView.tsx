@@ -11,12 +11,15 @@ import {
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
 
-const PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey | 'all'; label: string }> = [
+const CORE_PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey | 'all'; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'web', label: 'Web' },
   { id: 'ios', label: 'iOS' },
   { id: 'android', label: 'Android' },
   { id: 'macos', label: 'Mac' },
+]
+
+export const EXTRA_PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey; label: string }> = [
   { id: 'mcp', label: 'MCP' },
   { id: 'api', label: 'API' },
   { id: 'cli', label: 'CLI' },
@@ -187,6 +190,12 @@ export type AppsListViewProps<T extends AppsListViewItem = AppsListViewItem> = {
   renderCover?: (app: T) => ReactNode
   renderSearchInput?: (props: { value: string; onChange: (value: string) => void }) => ReactNode
   renderFilterContainer?: (children: ReactNode) => ReactNode
+  renderExtraFilter?: (props: {
+    value: PlatformKey | 'all'
+    options: ReadonlyArray<{ id: PlatformKey; label: string }>
+    onChange: (next: PlatformKey | 'all') => void
+  }) => ReactNode
+  renderRowWrapper?: (app: T, row: ReactNode) => ReactNode
 }
 
 export function AppsListView<T extends AppsListViewItem>({
@@ -204,6 +213,8 @@ export function AppsListView<T extends AppsListViewItem>({
   renderCover,
   renderSearchInput,
   renderFilterContainer,
+  renderExtraFilter,
+  renderRowWrapper,
 }: AppsListViewProps<T>) {
   const mcp = useMcpApp<AppsListViewItem[] | AppDetailPayload>()
   const [mcpApps, setMcpApps] = useState<AppsListViewItem[] | null>(null)
@@ -265,21 +276,54 @@ export function AppsListView<T extends AppsListViewItem>({
     )
   }
 
-  const filterChips = PLATFORM_FILTERS.map((f) => (
-    <button
-      key={f.id}
-      type="button"
-      className="ds-btn ds-filter-chip"
-      aria-pressed={platformFilter === f.id}
-      onClick={() => {
-        onSelectionFeedback?.()
-        setPlatformFilter(f.id)
-      }}
-    >
-      {f.id !== 'all' ? <PlatformIcon platform={f.id} size={13.5} /> : null}
-      <span>{f.label}</span>
-    </button>
-  ))
+  const availableExtraFilters = useMemo(
+    () => EXTRA_PLATFORM_FILTERS.filter((f) => apps.some((a) => a.platforms.includes(f.id))),
+    [apps],
+  )
+
+  const filterChips = (
+    <>
+      {CORE_PLATFORM_FILTERS.map((f) => (
+        <button
+          key={f.id}
+          type="button"
+          className="ds-btn ds-filter-chip"
+          aria-pressed={platformFilter === f.id}
+          onClick={() => {
+            onSelectionFeedback?.()
+            setPlatformFilter(f.id)
+          }}
+        >
+          {f.id !== 'all' ? <PlatformIcon platform={f.id} size={13.5} /> : null}
+          <span>{f.label}</span>
+        </button>
+      ))}
+      {availableExtraFilters.length > 0 && renderExtraFilter
+        ? renderExtraFilter({
+            value: platformFilter,
+            options: availableExtraFilters,
+            onChange: (next) => {
+              onSelectionFeedback?.()
+              setPlatformFilter(next)
+            },
+          })
+        : availableExtraFilters.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              className="ds-btn ds-filter-chip"
+              aria-pressed={platformFilter === f.id}
+              onClick={() => {
+                onSelectionFeedback?.()
+                setPlatformFilter(f.id)
+              }}
+            >
+              <PlatformIcon platform={f.id} size={13.5} />
+              <span>{f.label}</span>
+            </button>
+          ))}
+    </>
+  )
 
   return (
     <main
@@ -379,7 +423,7 @@ export function AppsListView<T extends AppsListViewItem>({
               {onCreateApp ? (
                 <button type="button" className="ds-btn ds-primary-pill" onClick={onCreateApp}>
                   <Glyph name="plus" size={14} />
-                  <span>New App</span>
+                  <span>New app</span>
                 </button>
               ) : null}
               {onBuildInChat ? (
@@ -411,18 +455,18 @@ export function AppsListView<T extends AppsListViewItem>({
                 handleSelectApp?.(app)
               }
             }
-            return (
+            const rowNode = (
               <div
                 key={app._id}
                 className="ds-app-row"
                 style={
                   selected
                     ? {
-                        padding: '10px 8px',
-                        borderRadius: 10,
+                        padding: '12px 10px',
+                        borderRadius: 12,
                         backgroundColor: 'var(--ds-selected)',
                       }
-                    : { padding: '10px 8px' }
+                    : { padding: '12px 6px' }
                 }
               >
                 <button
@@ -437,13 +481,13 @@ export function AppsListView<T extends AppsListViewItem>({
                   {renderCover ? (
                     renderCover(app)
                   ) : (
-                    <AppGlyphTile name={app.name} slug={app.slug} size={38} />
+                    <AppGlyphTile name={app.name} slug={app.slug} size={40} />
                   )}
                   <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
                     <span
                       className="ds-truncate"
                       style={{
-                        fontSize: 14.5,
+                        fontSize: 15,
                         fontWeight: 640,
                         letterSpacing: '-0.015em',
                         color: 'var(--ds-ink)',
@@ -451,7 +495,7 @@ export function AppsListView<T extends AppsListViewItem>({
                     >
                       {app.name}
                     </span>
-                    <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>
                   </div>
@@ -485,21 +529,23 @@ export function AppsListView<T extends AppsListViewItem>({
                   {issue === 'building' && rowPlatforms.length === 0 ? (
                     <DisposablInlineLoader />
                   ) : null}
-                  <button
-                    type="button"
-                    className="ds-btn ds-ghost-icon"
-                    aria-label={`View ${app.name} releases`}
-                    onClick={() => {
-                      onSelectionFeedback?.()
-                      handleSelectApp?.(app)
+                  <span
+                    aria-hidden="true"
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: 20,
+                      color: 'var(--ds-ink-muted)',
+                      flexShrink: 0,
                     }}
-                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
                   >
-                    <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
-                  </button>
+                    <Glyph name="chevron-right" size={14} />
+                  </span>
                 </div>
               </div>
             )
+            return renderRowWrapper ? renderRowWrapper(app, rowNode) : rowNode
           })}
         </div>
       )}

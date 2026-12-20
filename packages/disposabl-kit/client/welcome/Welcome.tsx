@@ -63,7 +63,9 @@ export function Welcome({
   )
   const gap = phone ? 15 : 22
   const stride = cardWidth + gap
-  const headline = examples[index]![spanish ? 3 : 2]
+  const headline = spanish
+    ? 'Descríbelo. Créalo en todas partes.'
+    : 'Describe it. Build it everywhere.'
 
   // Keep the selected card centered when the screen rotates or motion is interrupted.
   useLayoutEffect(() => {
@@ -144,7 +146,7 @@ export function Welcome({
         </Menu.Root>
       </header>
       <div className="welcome-stage">
-        <Headline key={headline} text={headline} paused={suspended} reduced={reduced} />
+        <Headline text={headline} paused={suspended} reduced={reduced} />
         <div style={{ height: cardHeight, width: '100%' }}>
           <Scroll
             ref={scroll}
@@ -187,6 +189,23 @@ export function Welcome({
               ))}
             </div>
           </Scroll>
+        </div>
+        <div
+          style={{ display: 'flex', flexDirection: 'row', alignItems: 'center', gap: 6 }}
+          aria-hidden="true"
+        >
+          {examples.map(([, name], i) => (
+            <span
+              key={name}
+              style={{
+                width: i === index ? 18 : 6,
+                height: 6,
+                borderRadius: 999,
+                backgroundColor: i === index ? 'var(--accent-cta)' : 'var(--app-foreground)',
+                opacity: i === index ? 1 : 0.22,
+              }}
+            />
+          ))}
         </div>
       </div>
       <div className="welcome-footer">

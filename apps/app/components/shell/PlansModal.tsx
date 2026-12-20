@@ -21,8 +21,8 @@ export function PlansModal() {
   }
 
   return (
-    <Dialog.Root open onOpenChange={setPlansModalOpen}>
-      <Dialog.Viewport className="ds-dialog-viewport">
+    <Dialog.Root open presentation="adaptive" onOpenChange={setPlansModalOpen}>
+      <Dialog.Viewport>
         <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup className="ds-dialog-popup" aria-label="Plans and credits">
           <div className="ds-row-between">
@@ -67,7 +67,7 @@ export function PlansModal() {
                         className="ds-tabular"
                         style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink-secondary)' }}
                       >
-                        {plan.credits.toLocaleString()} cr/mo
+                        {plan.credits.toLocaleString()} credits / mo
                       </div>
                     </div>
                   )
@@ -82,7 +82,7 @@ export function PlansModal() {
                       className="ds-tabular"
                       style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink-secondary)' }}
                     >
-                      {pack.credits.toLocaleString()} cr
+                      {pack.credits.toLocaleString()} credits
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}>
@@ -101,9 +101,9 @@ export function PlansModal() {
 
               <button
                 type="button"
-                className="ds-btn ds-primary-pill"
+                className="ds-btn ds-coral-pill"
                 onClick={handleSignIn}
-                style={{ width: '100%', minHeight: 42, marginTop: 4, borderRadius: 12 }}
+                style={{ width: '100%', minHeight: 44, marginTop: 4 }}
               >
                 <span>Sign in</span>
               </button>
