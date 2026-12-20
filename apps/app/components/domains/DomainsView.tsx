@@ -105,10 +105,9 @@ function isDomainItem(v: unknown): v is AppDomainItem {
   )
 }
 
-function dotTone(status: AppDomainItem['status']): 'emerald' | 'amber' | 'blue' | 'error' {
+function dotTone(status: AppDomainItem['status']): 'emerald' | 'amber' | 'error' {
   if (status === 'active') return 'emerald'
   if (status === 'pending_dns') return 'amber'
-  if (status === 'purchasing') return 'blue'
   return 'error'
 }
 
@@ -117,7 +116,6 @@ function shortMeta(dom: AppDomainItem): string {
   if (dom.isPrimary) parts.push('Primary')
   parts.push(routingLabel(dom.routingMode))
   if (dom.status === 'pending_dns') parts.push('DNS pending')
-  else if (dom.status === 'purchasing') parts.push('Registering')
   else if (dom.status === 'error') parts.push('Action needed')
   return parts.join(' · ')
 }

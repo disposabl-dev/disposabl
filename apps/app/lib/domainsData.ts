@@ -1,6 +1,6 @@
 export type DomainRoutingMode = 'convex' | 'gateway'
 export type DomainSource = 'purchased' | 'external'
-export type DomainStatus = 'purchasing' | 'pending_dns' | 'active' | 'error'
+export type DomainStatus = 'pending_dns' | 'active' | 'error'
 export type ConvexSyncStatus =
   'synced' | 'pending_verification' | 'pro_plan_required' | 'not_connected' | 'error'
 
@@ -51,7 +51,6 @@ export type AppDomainsListPayload = {
   appSlug: string
   defaultUrl: string
   convexConnected: boolean
-  registrarReady: boolean
   domains: AppDomainItem[]
   rateLimit: DomainRateLimit
 }
@@ -64,7 +63,7 @@ export type DomainSearchOption = {
   renewalPriceCents: number | null
   currency: 'USD'
   premium: boolean
-  source: 'porkbun' | 'rdap' | 'dns'
+  source: 'live' | 'rdap' | 'dns'
   purchasable: boolean
 }
 
@@ -72,9 +71,8 @@ export type DomainSearchResponse = {
   query: string
   results: DomainSearchOption[]
   rateLimit: DomainRateLimit
-  pricingSource: 'porkbun_live' | 'fallback'
-  availabilitySource: 'porkbun' | 'rdap'
-  registrarReady: boolean
+  pricingSource: 'live' | 'fallback'
+  availabilitySource: 'live' | 'rdap'
 }
 
 export type DomainBuyResponse = {
@@ -116,8 +114,6 @@ export function domainStatusMeta(status: DomainStatus): {
       return { label: 'Active', tone: 'emerald' }
     case 'pending_dns':
       return { label: 'DNS pending', tone: 'amber' }
-    case 'purchasing':
-      return { label: 'Purchasing', tone: 'blue' }
     case 'error':
       return { label: 'Needs fix', tone: 'error' }
   }
@@ -271,7 +267,6 @@ export function getDemoDomainsPayload(appId: string, appSlug: string): AppDomain
     appSlug,
     defaultUrl: `https://${appSlug}.disposabl.xyz`,
     convexConnected: true,
-    registrarReady: true,
     domains: [...(demoDomainsByApp.get(appId) ?? [])],
     rateLimit: {
       remaining: demoSearchRemaining,
@@ -311,7 +306,7 @@ export function demoSearchDomains(query: string): DomainSearchResponse {
       renewalPriceCents: entry.renewCents,
       currency: 'USD',
       premium: false,
-      source: 'rdap',
+      source: 'live',
       purchasable: available === 'available',
     }
   })
@@ -326,9 +321,8 @@ export function demoSearchDomains(query: string): DomainSearchResponse {
       dailyLimit: 60,
       resetAt: Date.now() + 600_000,
     },
-    pricingSource: 'porkbun_live',
-    availabilitySource: 'rdap',
-    registrarReady: true,
+    pricingSource: 'live',
+    availabilitySource: 'live',
   }
 }
 

@@ -7,7 +7,7 @@ Platforms: Web, Mac, iOS, Android, CLI, MCP, API
 
 Give any Disposabl app its own custom web address without leaving your workspace.
 
-- Search available domains with live annual registration and renewal prices, then buy and connect a domain automatically in one step.
+- Search available domains with live annual registration and renewal prices, then reserve and connect a domain with a direct checkout link.
 - Connect a domain you already own for free with clear setup records and live status checks, or sync natively when your hosting plan supports custom domains.
 - Refresh verification status anytime from the Domains panel, command line, or connected coding assistants.
 

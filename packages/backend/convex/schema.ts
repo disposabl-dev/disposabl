@@ -163,12 +163,6 @@ export default defineSchema({
     .index("by_appId_and_hostname", ["appId", "hostname"])
     .index("by_state_nextCheckAt", ["state.kind", "state.nextCheckAt"]),
 
-  domainPricingCache: defineTable({
-    key: v.string(),
-    pricesJson: v.string(),
-    fetchedAt: v.number(),
-  }).index("by_key", ["key"]),
-
   domainSearchRateLimits: defineTable({
     userId: v.id("users"),
     windowTimestamps: v.array(v.number()),

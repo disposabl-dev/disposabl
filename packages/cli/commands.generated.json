@@ -637,7 +637,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Buy an available domain and automatically configure DNS and connect it to an app in one seamless step.",
+      "description": "Reserve and connect an available domain to an app and return a direct checkout URL to complete registration.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -747,7 +747,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Refresh custom domain status by revalidating Convex custom domains and checking live DNS & SSL records.",
+      "description": "Refresh custom domain status by revalidating Convex custom domains and checking live DNS records.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -783,7 +783,7 @@
       "method": "DELETE",
       "kind": "action",
       "destructive": true,
-      "description": "Disconnect and remove a custom domain from an app and from Convex / edge routing.",
+      "description": "Disconnect and remove a custom domain from an app and from Convex.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -817,7 +817,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Search domain availability and annual registration/renewal prices across popular TLDs (rate limited per user).",
+      "description": "Search domain availability and annual registration/renewal prices across popular TLDs (keyless, rate limited per user).",
       "inputSchema": {
         "type": "object",
         "properties": {

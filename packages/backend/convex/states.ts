@@ -207,20 +207,14 @@ export const convexDomainSyncStatus = v.union(
 
 export const appDomainState = v.union(
   v.object({
-    kind: v.literal("purchasing"),
-    startedAt: v.number(),
-    registrar: v.string(),
-    priceCents: v.optional(v.number()),
-  }),
-  v.object({
     kind: v.literal("pending_dns"),
     dnsRecords: v.array(domainDnsRecord),
     convexSyncStatus: convexDomainSyncStatus,
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- Convex Pro plan guidance is optional across every domain state
     convexPlanNote: v.optional(v.string()),
     statusSummary: v.string(),
     lastCheckedAt: v.number(),
     nextCheckAt: v.number(),
-    cloudflareHostnameId: v.optional(v.string()),
     checkoutUrl: v.optional(v.string()),
   }),
   v.object({
@@ -232,7 +226,6 @@ export const appDomainState = v.union(
     verifiedAt: v.number(),
     lastCheckedAt: v.number(),
     convexVerifiedAt: v.optional(v.number()),
-    cloudflareHostnameId: v.optional(v.string()),
   }),
   v.object({
     kind: v.literal("error"),
@@ -242,7 +235,6 @@ export const appDomainState = v.union(
     convexPlanNote: v.optional(v.string()),
     failedAt: v.number(),
     lastCheckedAt: v.number(),
-    cloudflareHostnameId: v.optional(v.string()),
     checkoutUrl: v.optional(v.string()),
   }),
 );
@@ -258,7 +250,6 @@ export const presentedAppDomain = v.object({
   source: domainSource,
   isPrimary: v.boolean(),
   status: v.union(
-    v.literal("purchasing"),
     v.literal("pending_dns"),
     v.literal("active"),
     v.literal("error"),

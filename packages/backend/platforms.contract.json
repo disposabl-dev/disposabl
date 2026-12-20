@@ -1451,7 +1451,6 @@
               },
               "status": {
                 "enum": [
-                  "purchasing",
                   "pending_dns",
                   "active",
                   "error"
@@ -1670,7 +1669,6 @@
           },
           "status": {
             "enum": [
-              "purchasing",
               "pending_dns",
               "active",
               "error"
@@ -1821,9 +1819,6 @@
               "convexConnected": {
                 "type": "boolean"
               },
-              "registrarReady": {
-                "type": "boolean"
-              },
               "domains": {
                 "type": "array",
                 "items": {
@@ -1866,7 +1861,6 @@
                     },
                     "status": {
                       "enum": [
-                        "purchasing",
                         "pending_dns",
                         "active",
                         "error"
@@ -2010,7 +2004,6 @@
               "appSlug",
               "defaultUrl",
               "convexConnected",
-              "registrarReady",
               "domains",
               "rateLimit"
             ],
@@ -2101,7 +2094,6 @@
                 },
                 "status": {
                   "enum": [
-                    "purchasing",
                     "pending_dns",
                     "active",
                     "error"
@@ -2397,7 +2389,7 @@
                 },
                 "source": {
                   "enum": [
-                    "porkbun",
+                    "live",
                     "rdap",
                     "dns"
                   ]
@@ -2450,18 +2442,15 @@
           },
           "pricingSource": {
             "enum": [
-              "porkbun_live",
+              "live",
               "fallback"
             ]
           },
           "availabilitySource": {
             "enum": [
-              "porkbun",
+              "live",
               "rdap"
             ]
-          },
-          "registrarReady": {
-            "type": "boolean"
           }
         },
         "required": [
@@ -2469,8 +2458,7 @@
           "results",
           "rateLimit",
           "pricingSource",
-          "availabilitySource",
-          "registrarReady"
+          "availabilitySource"
         ],
         "additionalProperties": false
       }
@@ -2543,7 +2531,6 @@
           },
           "status": {
             "enum": [
-              "purchasing",
               "pending_dns",
               "active",
               "error"

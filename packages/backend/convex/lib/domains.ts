@@ -20,7 +20,7 @@ export type DomainSearchOption = {
   renewalPriceCents: number | null;
   currency: "USD";
   premium: boolean;
-  source: "porkbun" | "rdap" | "dns";
+  source: "live" | "rdap" | "dns";
   purchasable: boolean;
 };
 
@@ -32,22 +32,22 @@ const TWO_PART_TLDS = new Set(["co.uk", "org.uk", "com.au", "net.au", "co.nz", "
 export const POPULAR_TLDS = ["com", "app", "dev", "ai", "io", "xyz", "co", "org"] as const;
 
 export const DEFAULT_TLD_PRICES_CENTS: Record<string, TldPriceEntry> = {
-  com: { regCents: 1108, renewCents: 1108 },
-  app: { regCents: 1408, renewCents: 1408 },
-  dev: { regCents: 1208, renewCents: 1208 },
-  ai: { regCents: 7408, renewCents: 7408 },
-  io: { regCents: 3908, renewCents: 3908 },
-  xyz: { regCents: 208, renewCents: 1308 },
-  co: { regCents: 1108, renewCents: 2508 },
-  org: { regCents: 1074, renewCents: 1074 },
-  net: { regCents: 1252, renewCents: 1252 },
-  sh: { regCents: 4408, renewCents: 4408 },
-  me: { regCents: 608, renewCents: 1708 },
-  gg: { regCents: 6908, renewCents: 6908 },
-  so: { regCents: 6808, renewCents: 6808 },
-  page: { regCents: 1108, renewCents: 1108 },
-  tools: { regCents: 2908, renewCents: 2908 },
-  studio: { regCents: 1908, renewCents: 2408 },
+  com: { regCents: 1125, renewCents: 1125 },
+  app: { regCents: 1400, renewCents: 1400 },
+  dev: { regCents: 1300, renewCents: 1300 },
+  ai: { regCents: 7000, renewCents: 7000 },
+  io: { regCents: 3900, renewCents: 3900 },
+  xyz: { regCents: 200, renewCents: 1300 },
+  co: { regCents: 1200, renewCents: 2500 },
+  org: { regCents: 1100, renewCents: 1100 },
+  net: { regCents: 1250, renewCents: 1250 },
+  sh: { regCents: 4400, renewCents: 4400 },
+  me: { regCents: 600, renewCents: 1700 },
+  gg: { regCents: 6900, renewCents: 6900 },
+  so: { regCents: 6800, renewCents: 6800 },
+  page: { regCents: 1100, renewCents: 1100 },
+  tools: { regCents: 2900, renewCents: 2900 },
+  studio: { regCents: 1900, renewCents: 2400 },
 };
 
 const RDAP_SERVERS: Record<string, (domain: string) => string> = {
@@ -165,35 +165,61 @@ export function generateVerificationToken(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function parsePorkbunPricingPayload(payload: unknown): Record<string, TldPriceEntry> {
-  if (typeof payload !== "object" || payload === null) return {};
-  const pricing = (payload as { pricing?: Record<string, { registration?: string; renewal?: string }> }).pricing;
-  if (!pricing || typeof pricing !== "object") return {};
-  const out: Record<string, TldPriceEntry> = {};
-  for (const [tld, row] of Object.entries(pricing)) {
-    const reg = Number.parseFloat(row?.registration ?? "");
-    const renew = Number.parseFloat(row?.renewal ?? "");
-    if (Number.isFinite(reg) && reg > 0) {
-      out[tld.toLowerCase()] = {
-        regCents: Math.round(reg * 100),
-        renewCents: Number.isFinite(renew) && renew > 0 ? Math.round(renew * 100) : Math.round(reg * 100),
-      };
-    }
-  }
-  return out;
-}
+export type KeylessDomainLookup = {
+  available: DomainAvailability;
+  priceCents: number | null;
+  renewalPriceCents: number | null;
+  premium: boolean;
+};
 
-export async function fetchPorkbunPublicPricing(): Promise<Record<string, TldPriceEntry> | null> {
+/**
+ * Keyless live domain availability & pricing lookup (zero API keys required).
+ * Falls back cleanly to direct RDAP + default TLD prices if unreachable.
+ */
+export async function lookupDomainsKeyless(
+  domains: readonly string[],
+): Promise<Map<string, KeylessDomainLookup> | null> {
+  if (domains.length === 0) return new Map();
   try {
-    const res = await fetch("https://api.porkbun.com/api/json/v3/pricing/get", {
+    const res = await fetch("https://api.vercel.com/v1/registrar/domains/search", {
       method: "POST",
-      headers: { Accept: "application/json" },
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({ domains: [...domains] }),
       signal: AbortSignal.timeout(5500),
     });
     if (!res.ok) return null;
-    const data = await res.json().catch(() => null);
-    const parsed = parsePorkbunPricingPayload(data);
-    return Object.keys(parsed).length > 0 ? parsed : null;
+    const data = (await res.json().catch(() => null)) as {
+      results?: Array<{
+        domain?: string;
+        available?: boolean;
+        price?: number;
+        renewalPrice?: number;
+        premium?: boolean;
+      }>;
+    } | null;
+    if (!Array.isArray(data?.results)) return null;
+    const map = new Map<string, KeylessDomainLookup>();
+    for (const row of data.results) {
+      if (typeof row?.domain !== "string") continue;
+      const premium = row.premium === true;
+      const available: DomainAvailability =
+        row.available === true ? (premium ? "premium" : "available") : row.available === false ? "taken" : "unknown";
+      const priceCents =
+        typeof row.price === "number" && Number.isFinite(row.price) && row.price > 0
+          ? Math.round(row.price * 100)
+          : null;
+      const renewalPriceCents =
+        typeof row.renewalPrice === "number" && Number.isFinite(row.renewalPrice) && row.renewalPrice > 0
+          ? Math.round(row.renewalPrice * 100)
+          : priceCents;
+      map.set(row.domain.toLowerCase(), {
+        available,
+        priceCents,
+        renewalPriceCents,
+        premium,
+      });
+    }
+    return map.size > 0 ? map : null;
   } catch {
     return null;
   }
@@ -251,52 +277,6 @@ export async function checkAvailabilityViaRdap(
   return { available: "unknown", source: "dns" };
 }
 
-export async function checkAvailabilityViaPorkbun(
-  domain: string,
-  apiKey: string,
-  secretApiKey: string,
-): Promise<{
-  available: DomainAvailability;
-  priceCents: number | null;
-  renewalPriceCents: number | null;
-  premium: boolean;
-} | null> {
-  try {
-    const res = await fetch(`https://api.porkbun.com/api/json/v3/domain/checkDomain/${encodeURIComponent(domain)}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ apikey: apiKey, secretapikey: secretApiKey }),
-      signal: AbortSignal.timeout(6000),
-    });
-    if (!res.ok) return null;
-    const data = (await res.json().catch(() => null)) as {
-      status?: string;
-      response?: {
-        avail?: string;
-        price?: string;
-        regularPrice?: string;
-        premium?: string;
-        additional?: { renewal?: { price?: string } };
-      };
-    } | null;
-    if (data?.status !== "SUCCESS" || !data.response) return null;
-    const availStr = (data.response.avail ?? "").toLowerCase();
-    const premium = (data.response.premium ?? "").toLowerCase() === "yes";
-    const reg = Number.parseFloat(data.response.price ?? data.response.regularPrice ?? "");
-    const renew = Number.parseFloat(data.response.additional?.renewal?.price ?? data.response.regularPrice ?? "");
-    const available: DomainAvailability =
-      availStr === "yes" ? (premium ? "premium" : "available") : availStr === "no" ? "taken" : "unknown";
-    return {
-      available,
-      priceCents: Number.isFinite(reg) && reg > 0 ? Math.round(reg * 100) : null,
-      renewalPriceCents: Number.isFinite(renew) && renew > 0 ? Math.round(renew * 100) : Number.isFinite(reg) && reg > 0 ? Math.round(reg * 100) : null,
-      premium,
-    };
-  } catch {
-    return null;
-  }
-}
-
 export function buildRequiredDnsRecords(input: {
   hostname: string;
   apexDomain: string;
@@ -306,8 +286,6 @@ export function buildRequiredDnsRecords(input: {
   appSlug: string;
   convexDeploymentName?: string | null;
   verificationToken: string;
-  gatewayTarget?: string;
-  cloudflareDcv?: { name: string; value: string } | null;
 }): DnsRecord[] {
   const host = input.isApex ? "@" : input.subdomain;
   if (input.routingMode === "convex" && input.convexDeploymentName) {
@@ -323,8 +301,8 @@ export function buildRequiredDnsRecords(input: {
       },
     ];
   }
-  const target = (input.gatewayTarget?.trim() || appHostname(input.appSlug)).replace(/\.+$/, "");
-  const records: DnsRecord[] = [
+  const target = appHostname(input.appSlug).replace(/\.+$/, "");
+  return [
     {
       type: input.isApex ? "ALIAS" : "CNAME",
       host,
@@ -342,20 +320,6 @@ export function buildRequiredDnsRecords(input: {
       verified: false,
     },
   ];
-  if (input.cloudflareDcv?.name && input.cloudflareDcv?.value) {
-    const rel = input.cloudflareDcv.name.endsWith(`.${input.apexDomain}`)
-      ? input.cloudflareDcv.name.slice(0, -(input.apexDomain.length + 1))
-      : input.cloudflareDcv.name;
-    records.push({
-      type: "TXT",
-      host: rel || "@",
-      name: input.cloudflareDcv.name,
-      value: input.cloudflareDcv.value,
-      purpose: "ssl",
-      verified: false,
-    });
-  }
-  return records;
 }
 
 export async function verifyLiveDnsRecords(records: readonly DnsRecord[]): Promise<{
@@ -377,7 +341,6 @@ export async function verifyLiveDnsRecords(records: readonly DnsRecord[]): Promi
       if (cnameMatch) {
         return { ...rec, verified: true, observed: cnames[0] };
       }
-      // Apex ALIAS / CNAME flattening resolves directly to A records matching the target's A records
       if (rec.type === "ALIAS") {
         const [domainIps, targetIps] = await Promise.all([
           queryDnsOverHttps(rec.name, "A"),
@@ -411,140 +374,6 @@ export async function verifyLiveDnsRecords(records: readonly DnsRecord[]): Promi
   };
 }
 
-export async function createCloudflareCustomHostname(
-  zoneId: string,
-  apiToken: string,
-  hostname: string,
-): Promise<{ id: string; status: string; sslStatus: string; dcv?: { name: string; value: string } | null } | null> {
-  try {
-    const res = await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/custom_hostnames`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${apiToken}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ hostname, ssl: { method: "txt", type: "dv" } }),
-      signal: AbortSignal.timeout(6000),
-    });
-    const data = (await res.json().catch(() => null)) as {
-      success?: boolean;
-      result?: {
-        id?: string;
-        status?: string;
-        ssl?: { status?: string; validation_records?: Array<{ txt_name?: string; txt_value?: string }> };
-      };
-    } | null;
-    if (!res.ok || !data?.success || !data.result?.id) return null;
-    const vr = data.result.ssl?.validation_records?.[0];
-    return {
-      id: data.result.id,
-      status: data.result.status ?? "pending",
-      sslStatus: data.result.ssl?.status ?? "pending_validation",
-      dcv: vr?.txt_name && vr?.txt_value ? { name: vr.txt_name, value: vr.txt_value } : null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export async function getCloudflareCustomHostname(
-  zoneId: string,
-  apiToken: string,
-  hostnameId: string,
-): Promise<{ status: string; sslStatus: string; active: boolean } | null> {
-  try {
-    const res = await fetch(
-      `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(hostnameId)}`,
-      {
-        headers: { Authorization: `Bearer ${apiToken}` },
-        signal: AbortSignal.timeout(5000),
-      },
-    );
-    const data = (await res.json().catch(() => null)) as {
-      success?: boolean;
-      result?: { status?: string; ssl?: { status?: string } };
-    } | null;
-    if (!res.ok || !data?.success || !data.result) return null;
-    const status = data.result.status ?? "pending";
-    const sslStatus = data.result.ssl?.status ?? "pending";
-    return { status, sslStatus, active: status === "active" && sslStatus === "active" };
-  } catch {
-    return null;
-  }
-}
-
-export async function deleteCloudflareCustomHostname(
-  zoneId: string,
-  apiToken: string,
-  hostnameId: string,
-): Promise<boolean> {
-  try {
-    const res = await fetch(
-      `https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/custom_hostnames/${encodeURIComponent(hostnameId)}`,
-      {
-        method: "DELETE",
-        headers: { Authorization: `Bearer ${apiToken}` },
-        signal: AbortSignal.timeout(5000),
-      },
-    );
-    return res.ok || res.status === 404;
-  } catch {
-    return false;
-  }
-}
-
-export async function buyPorkbunDomainAndConfigureDns(input: {
-  domain: string;
-  costCents: number;
-  apiKey: string;
-  secretApiKey: string;
-  dnsRecords: readonly DnsRecord[];
-}): Promise<{ ok: true; dnsConfigured: boolean } | { ok: false; reason: string }> {
-  const createRes = await fetch(
-    `https://api.porkbun.com/api/json/v3/domain/create/${encodeURIComponent(input.domain)}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        apikey: input.apiKey,
-        secretapikey: input.secretApiKey,
-        cost: input.costCents,
-        agreeToTerms: "yes",
-      }),
-      signal: AbortSignal.timeout(15000),
-    },
-  ).catch(() => null);
-  if (!createRes) return { ok: false, reason: "Porkbun registrar API is unreachable." };
-  const createBody = (await createRes.json().catch(() => null)) as { status?: string; message?: string } | null;
-  if (!createRes.ok || createBody?.status !== "SUCCESS") {
-    return {
-      ok: false,
-      reason: createBody?.message || `Registrar rejected purchase (HTTP ${createRes.status}).`,
-    };
-  }
-
-  let allDnsOk = true;
-  for (const rec of input.dnsRecords) {
-    const name = rec.host === "@" ? "" : rec.host;
-    const dnsRes = await fetch(
-      `https://api.porkbun.com/api/json/v3/dns/create/${encodeURIComponent(input.domain)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          apikey: input.apiKey,
-          secretapikey: input.secretApiKey,
-          name,
-          type: rec.type,
-          content: rec.value,
-          ttl: "600",
-        }),
-        signal: AbortSignal.timeout(8000),
-      },
-    ).catch(() => null);
-    if (!dnsRes?.ok) allDnsOk = false;
-  }
-
-  return { ok: true, dnsConfigured: allDnsOk };
-}
-
 export function registrarCheckoutUrl(domain: string): string {
-  return `https://porkbun.com/checkout/search?q=${encodeURIComponent(domain)}`;
+  return `https://vercel.com/domains/search?q=${encodeURIComponent(domain)}`;
 }

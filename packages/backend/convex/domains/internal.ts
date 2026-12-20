@@ -1,7 +1,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
-import { env, internalAction, type ActionCtx, type QueryCtx } from "../_generated/server";
+import { internalAction, type ActionCtx, type QueryCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
 import { getConnections } from "../connections/internal";
 import { internalMutation, internalQuery, platform } from "../functions";
@@ -19,15 +19,10 @@ import { ensure } from "../lib/core";
 import {
   buildRequiredDnsRecords,
   buildSearchCandidates,
-  buyPorkbunDomainAndConfigureDns,
-  checkAvailabilityViaPorkbun,
   checkAvailabilityViaRdap,
-  createCloudflareCustomHostname,
   DEFAULT_TLD_PRICES_CENTS,
-  deleteCloudflareCustomHostname,
-  fetchPorkbunPublicPricing,
   generateVerificationToken,
-  getCloudflareCustomHostname,
+  lookupDomainsKeyless,
   normalizeDomain,
   parseDomainParts,
   registrarCheckoutUrl,
@@ -36,7 +31,6 @@ import {
   type DomainAvailability,
   type DomainSearchOption,
   type RoutingMode,
-  type TldPriceEntry,
 } from "../lib/domains";
 import { appDomain as appDomainMachine } from "../machines";
 import {
@@ -50,7 +44,6 @@ import {
 export const SEARCH_WINDOW_MS = 10 * 60 * 1000;
 export const SEARCH_WINDOW_LIMIT = 12;
 export const SEARCH_DAILY_LIMIT = 60;
-const PRICING_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const DEFAULT_MAX_PURCHASE_CENTS = 2500;
 
 export type PresentedAppDomain = Infer<typeof presentedAppDomain>;
@@ -68,7 +61,7 @@ export const domainSearchOptionValidator = v.object({
   renewalPriceCents: v.union(v.number(), v.null()),
   currency: v.literal("USD"),
   premium: v.boolean(),
-  source: v.union(v.literal("porkbun"), v.literal("rdap"), v.literal("dns")),
+  source: v.union(v.literal("live"), v.literal("rdap"), v.literal("dns")),
   purchasable: v.boolean(),
 });
 
@@ -84,9 +77,8 @@ export const searchResultValidator = v.object({
   query: v.string(),
   results: v.array(domainSearchOptionValidator),
   rateLimit: rateLimitValidator,
-  pricingSource: v.union(v.literal("porkbun_live"), v.literal("fallback")),
-  availabilitySource: v.union(v.literal("porkbun"), v.literal("rdap")),
-  registrarReady: v.boolean(),
+  pricingSource: v.union(v.literal("live"), v.literal("fallback")),
+  availabilitySource: v.union(v.literal("live"), v.literal("rdap")),
 });
 
 export const convexDomainItemValidator = v.object({
@@ -121,7 +113,6 @@ export const listResultValidator = v.object({
   appSlug: v.string(),
   defaultUrl: v.string(),
   convexConnected: v.boolean(),
-  registrarReady: v.boolean(),
   domains: v.array(presentedAppDomain),
   rateLimit: rateLimitValidator,
 });
@@ -141,15 +132,6 @@ export function presentDomain(doc: Doc<"appDomains">): PresentedAppDomain {
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
   };
-  if (s.kind === "purchasing") {
-    return {
-      ...base,
-      status: "purchasing",
-      statusSummary: `Registering via ${s.registrar}…`,
-      convexSyncStatus: "not_connected",
-      dnsRecords: [],
-    };
-  }
   if (s.kind === "pending_dns") {
     return {
       ...base,
@@ -210,11 +192,6 @@ function summarizeRateLimit(
   };
 }
 
-function hasRegistrarKeys(): boolean {
-  if (env.DOMAIN_REGISTRAR_MODE === "mock") return true;
-  return Boolean(env.PORKBUN_API_KEY?.trim() && env.PORKBUN_SECRET_API_KEY?.trim());
-}
-
 export async function listAppDomainsView(
   ctx: QueryCtx,
   userId: Id<"users">,
@@ -235,40 +212,10 @@ export async function listAppDomainsView(
     appSlug: app.slug,
     defaultUrl: `https://${app.slug}.disposabl.xyz`,
     convexConnected: Boolean(conns?.convex),
-    registrarReady: hasRegistrarKeys(),
     domains: sorted,
     rateLimit: summarizeRateLimit(rateRow, Date.now()),
   };
 }
-
-export const getPricingCache = internalQuery({
-  args: {},
-  returns: v.union(v.object({ pricesJson: v.string(), fetchedAt: v.number() }), v.null()),
-  handler: async (ctx) => {
-    const row = await ctx.db
-      .query("domainPricingCache")
-      .withIndex("by_key", (q) => q.eq("key", "porkbun"))
-      .unique();
-    return row ? { pricesJson: row.pricesJson, fetchedAt: row.fetchedAt } : null;
-  },
-});
-
-export const savePricingCache = internalMutation({
-  args: { pricesJson: v.string(), fetchedAt: v.number() },
-  returns: v.null(),
-  handler: async (ctx, { pricesJson, fetchedAt }) => {
-    const existing = await ctx.db
-      .query("domainPricingCache")
-      .withIndex("by_key", (q) => q.eq("key", "porkbun"))
-      .unique();
-    if (existing) {
-      await ctx.db.patch("domainPricingCache", existing._id, { pricesJson, fetchedAt });
-    } else {
-      await ctx.db.insert("domainPricingCache", { key: "porkbun", pricesJson, fetchedAt });
-    }
-    return null;
-  },
-});
 
 export const consumeSearchQuota = internalMutation({
   args: { userId: v.id("users") },
@@ -340,13 +287,7 @@ export const getByHostname = internalQuery({
       source: domainSource,
       isPrimary: v.boolean(),
       verificationToken: v.string(),
-      stateKind: v.union(
-        v.literal("purchasing"),
-        v.literal("pending_dns"),
-        v.literal("active"),
-        v.literal("error"),
-      ),
-      cloudflareHostnameId: v.optional(v.string()),
+      stateKind: v.union(v.literal("pending_dns"), v.literal("active"), v.literal("error")),
     }),
     v.null(),
   ),
@@ -356,10 +297,6 @@ export const getByHostname = internalQuery({
       .withIndex("by_hostname", (q) => q.eq("hostname", hostname))
       .first();
     if (!row) return null;
-    const cfId =
-      row.state.kind === "pending_dns" || row.state.kind === "active" || row.state.kind === "error"
-        ? row.state.cloudflareHostnameId
-        : undefined;
     return {
       _id: row._id,
       userId: row.userId,
@@ -372,7 +309,6 @@ export const getByHostname = internalQuery({
       isPrimary: row.isPrimary,
       verificationToken: row.verificationToken,
       stateKind: row.state.kind,
-      cloudflareHostnameId: cfId,
     };
   },
 });
@@ -389,13 +325,7 @@ export const listRawForApp = internalQuery({
       source: domainSource,
       isPrimary: v.boolean(),
       verificationToken: v.string(),
-      stateKind: v.union(
-        v.literal("purchasing"),
-        v.literal("pending_dns"),
-        v.literal("active"),
-        v.literal("error"),
-      ),
-      cloudflareHostnameId: v.optional(v.string()),
+      stateKind: v.union(v.literal("pending_dns"), v.literal("active"), v.literal("error")),
       checkoutUrl: v.optional(v.string()),
       convexSyncStatus: convexDomainSyncStatus,
       convexPlanNote: v.optional(v.string()),
@@ -415,15 +345,10 @@ export const listRawForApp = internalQuery({
       isPrimary: row.isPrimary,
       verificationToken: row.verificationToken,
       stateKind: row.state.kind,
-      cloudflareHostnameId:
-        row.state.kind === "pending_dns" || row.state.kind === "active" || row.state.kind === "error"
-          ? row.state.cloudflareHostnameId
-          : undefined,
       checkoutUrl:
         row.state.kind === "pending_dns" || row.state.kind === "error" ? row.state.checkoutUrl : undefined,
-      convexSyncStatus:
-        row.state.kind === "purchasing" ? "not_connected" : row.state.convexSyncStatus,
-      convexPlanNote: row.state.kind === "purchasing" ? undefined : row.state.convexPlanNote,
+      convexSyncStatus: row.state.convexSyncStatus,
+      convexPlanNote: row.state.convexPlanNote,
     }));
   },
 });
@@ -448,22 +373,11 @@ export const createDomainRecord = internalMutation({
     routingMode: domainRoutingMode,
     source: domainSource,
     verificationToken: v.string(),
-    initialMode: v.union(
-      v.object({
-        kind: v.literal("purchasing"),
-        registrar: v.string(),
-        priceCents: v.optional(v.number()),
-      }),
-      v.object({
-        kind: v.literal("pending_dns"),
-        dnsRecords: v.array(domainDnsRecord),
-        convexSyncStatus: convexDomainSyncStatus,
-        convexPlanNote: v.optional(v.string()),
-        statusSummary: v.string(),
-        cloudflareHostnameId: v.optional(v.string()),
-        checkoutUrl: v.optional(v.string()),
-      }),
-    ),
+    dnsRecords: v.array(domainDnsRecord),
+    convexSyncStatus: convexDomainSyncStatus,
+    convexPlanNote: v.optional(v.string()),
+    statusSummary: v.string(),
+    checkoutUrl: v.optional(v.string()),
   },
   returns: v.id("appDomains"),
   handler: async (ctx, args) => {
@@ -484,36 +398,31 @@ export const createDomainRecord = internalMutation({
       .collect();
     const isPrimary = existingForApp.length === 0;
     const now = Date.now();
-    const base = {
-      userId: args.userId,
-      appId: args.appId,
-      hostname: args.hostname,
-      apexDomain: args.apexDomain,
-      isApex: args.isApex,
-      routingMode: args.routingMode,
-      source: args.source,
-      isPrimary,
-      verificationToken: args.verificationToken,
-      createdAt: now,
-      updatedAt: now,
-    };
-    const created =
-      args.initialMode.kind === "purchasing"
-        ? await appDomainMachine.create(ctx, base, {
-            type: "START_PURCHASE",
-            registrar: args.initialMode.registrar,
-            priceCents: args.initialMode.priceCents,
-          })
-        : await appDomainMachine.create(ctx, base, {
-            type: "START_CONNECT",
-            routingMode: args.routingMode,
-            dnsRecords: args.initialMode.dnsRecords,
-            convexSyncStatus: args.initialMode.convexSyncStatus,
-            convexPlanNote: args.initialMode.convexPlanNote,
-            statusSummary: args.initialMode.statusSummary,
-            cloudflareHostnameId: args.initialMode.cloudflareHostnameId,
-            checkoutUrl: args.initialMode.checkoutUrl,
-          });
+    const created = await appDomainMachine.create(
+      ctx,
+      {
+        userId: args.userId,
+        appId: args.appId,
+        hostname: args.hostname,
+        apexDomain: args.apexDomain,
+        isApex: args.isApex,
+        routingMode: args.routingMode,
+        source: args.source,
+        isPrimary,
+        verificationToken: args.verificationToken,
+        createdAt: now,
+        updatedAt: now,
+      },
+      {
+        type: "START_CONNECT",
+        routingMode: args.routingMode,
+        dnsRecords: args.dnsRecords,
+        convexSyncStatus: args.convexSyncStatus,
+        convexPlanNote: args.convexPlanNote,
+        statusSummary: args.statusSummary,
+        checkoutUrl: args.checkoutUrl,
+      },
+    );
     return created.id;
   },
 });
@@ -524,7 +433,6 @@ export const transitionDomainState = internalMutation({
     domainId: v.id("appDomains"),
     routingMode: v.optional(domainRoutingMode),
     convexPlanNote: v.optional(v.string()),
-    cloudflareHostnameId: v.optional(v.string()),
     next: v.union(
       v.object({
         kind: v.literal("pending_dns"),
@@ -550,7 +458,7 @@ export const transitionDomainState = internalMutation({
     ),
   },
   returns: presentedAppDomain,
-  handler: async (ctx, { userId, domainId, routingMode, convexPlanNote, cloudflareHostnameId, next }) => {
+  handler: async (ctx, { userId, domainId, routingMode, convexPlanNote, next }) => {
     const doc = await ctx.db.get("appDomains", domainId);
     ensure(doc && doc.userId === userId, "Domain not found.", 404);
     if (next.kind === "pending_dns") {
@@ -561,7 +469,6 @@ export const transitionDomainState = internalMutation({
         convexSyncStatus: next.convexSyncStatus,
         convexPlanNote,
         statusSummary: next.statusSummary,
-        cloudflareHostnameId,
         checkoutUrl: next.checkoutUrl,
       });
     } else if (next.kind === "active") {
@@ -573,7 +480,6 @@ export const transitionDomainState = internalMutation({
         convexPlanNote,
         statusSummary: next.statusSummary,
         convexVerifiedAt: next.convexVerifiedAt,
-        cloudflareHostnameId,
       });
     } else {
       await appDomainMachine.send(ctx, domainId, {
@@ -583,7 +489,6 @@ export const transitionDomainState = internalMutation({
         dnsRecords: next.dnsRecords,
         convexSyncStatus: next.convexSyncStatus,
         convexPlanNote,
-        cloudflareHostnameId,
         checkoutUrl: next.checkoutUrl,
       });
     }
@@ -602,8 +507,7 @@ export type RawDomainForApp = {
   source: Infer<typeof domainSource>;
   isPrimary: boolean;
   verificationToken: string;
-  stateKind: "purchasing" | "pending_dns" | "active" | "error";
-  cloudflareHostnameId?: string;
+  stateKind: "pending_dns" | "active" | "error";
   checkoutUrl?: string;
   convexSyncStatus: Infer<typeof convexDomainSyncStatus>;
   convexPlanNote?: string;
@@ -639,34 +543,6 @@ export const listDuePending = internalQuery({
   },
 });
 
-async function loadPricingCatalog(
-  ctx: ActionCtx,
-): Promise<{ prices: Record<string, TldPriceEntry>; pricingSource: "porkbun_live" | "fallback" }> {
-  const now = Date.now();
-  const cached = await ctx.runQuery(internal.domains.internal.getPricingCache, {});
-  if (cached && now - cached.fetchedAt < PRICING_CACHE_TTL_MS) {
-    try {
-      const parsed = JSON.parse(cached.pricesJson) as Record<string, TldPriceEntry>;
-      if (parsed && typeof parsed === "object" && Object.keys(parsed).length > 0) {
-        return { prices: { ...DEFAULT_TLD_PRICES_CENTS, ...parsed }, pricingSource: "porkbun_live" };
-      }
-    } catch {
-      /* ignore corrupt cache */
-    }
-  }
-  const live = await fetchPorkbunPublicPricing();
-  if (live) {
-    await ctx
-      .runMutation(internal.domains.internal.savePricingCache, {
-        pricesJson: JSON.stringify(live),
-        fetchedAt: now,
-      })
-      .catch(() => {});
-    return { prices: { ...DEFAULT_TLD_PRICES_CENTS, ...live }, pricingSource: "porkbun_live" };
-  }
-  return { prices: DEFAULT_TLD_PRICES_CENTS, pricingSource: "fallback" };
-}
-
 async function resolveConvexContext(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -694,14 +570,11 @@ async function provisionRoutingForHostname(input: {
   routingMode: RoutingMode;
   convexSyncStatus: Infer<typeof convexDomainSyncStatus>;
   convexPlanNote?: string;
-  cloudflareHostnameId?: string;
   dnsRecords: DnsRecord[];
 }> {
   let routingMode: RoutingMode = input.preferredRouting ?? "convex";
   let convexSyncStatus: Infer<typeof convexDomainSyncStatus> = "not_connected";
   let convexPlanNote: string | undefined;
-  let cloudflareHostnameId: string | undefined;
-  let cloudflareDcv: { name: string; value: string } | null = null;
 
   if (routingMode === "convex") {
     if (input.convexToken && input.convexDeploymentName) {
@@ -732,18 +605,6 @@ async function provisionRoutingForHostname(input: {
     convexPlanNote = "Routed free via Disposabl Edge (no Convex Pro plan required).";
   }
 
-  if (routingMode === "gateway" && env.CLOUDFLARE_ZONE_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim()) {
-    const cf = await createCloudflareCustomHostname(
-      env.CLOUDFLARE_ZONE_ID.trim(),
-      env.CLOUDFLARE_API_TOKEN.trim(),
-      input.hostname,
-    );
-    if (cf) {
-      cloudflareHostnameId = cf.id;
-      cloudflareDcv = cf.dcv ?? null;
-    }
-  }
-
   const dnsRecords = buildRequiredDnsRecords({
     hostname: input.hostname,
     apexDomain: input.apexDomain,
@@ -753,11 +614,9 @@ async function provisionRoutingForHostname(input: {
     appSlug: input.appSlug,
     convexDeploymentName: input.convexDeploymentName,
     verificationToken: input.verificationToken,
-    gatewayTarget: env.DOMAIN_GATEWAY_TARGET,
-    cloudflareDcv,
   });
 
-  return { routingMode, convexSyncStatus, convexPlanNote, cloudflareHostnameId, dnsRecords };
+  return { routingMode, convexSyncStatus, convexPlanNote, dnsRecords };
 }
 
 export async function searchDomainsImpl(
@@ -768,30 +627,26 @@ export async function searchDomainsImpl(
 ): Promise<Infer<typeof searchResultValidator>> {
   const candidates = buildSearchCandidates(queryText, tlds);
   const rateLimit = await ctx.runMutation(internal.domains.internal.consumeSearchQuota, { userId });
-  const { prices, pricingSource } = await loadPricingCatalog(ctx);
-  const porkbunKey = env.PORKBUN_API_KEY?.trim();
-  const porkbunSecret = env.PORKBUN_SECRET_API_KEY?.trim();
-  const usePorkbunCheck = Boolean(porkbunKey && porkbunSecret && env.DOMAIN_REGISTRAR_MODE !== "mock");
-  const registrarReady = hasRegistrarKeys();
+  const liveMap = await lookupDomainsKeyless(candidates.map((c) => c.domain));
 
+  let usedLive = false;
   const results: DomainSearchOption[] = await Promise.all(
     candidates.map(async ({ domain, tld }): Promise<DomainSearchOption> => {
-      const catalog = prices[tld] ?? DEFAULT_TLD_PRICES_CENTS[tld] ?? null;
-      if (usePorkbunCheck && porkbunKey && porkbunSecret) {
-        const pb = await checkAvailabilityViaPorkbun(domain, porkbunKey, porkbunSecret);
-        if (pb) {
-          return {
-            domain,
-            tld,
-            available: pb.available,
-            priceCents: pb.priceCents ?? catalog?.regCents ?? null,
-            renewalPriceCents: pb.renewalPriceCents ?? catalog?.renewCents ?? null,
-            currency: "USD",
-            premium: pb.premium,
-            source: "porkbun",
-            purchasable: pb.available === "available" || pb.available === "premium",
-          };
-        }
+      const fallbackPrice = DEFAULT_TLD_PRICES_CENTS[tld] ?? null;
+      const live = liveMap?.get(domain.toLowerCase());
+      if (live) {
+        usedLive = true;
+        return {
+          domain,
+          tld,
+          available: live.available,
+          priceCents: live.priceCents ?? fallbackPrice?.regCents ?? null,
+          renewalPriceCents: live.renewalPriceCents ?? fallbackPrice?.renewCents ?? null,
+          currency: "USD",
+          premium: live.premium,
+          source: "live",
+          purchasable: live.available === "available" || live.available === "premium",
+        };
       }
 
       const rdap = await checkAvailabilityViaRdap(domain, tld);
@@ -800,8 +655,8 @@ export async function searchDomainsImpl(
         domain,
         tld,
         available,
-        priceCents: catalog?.regCents ?? null,
-        renewalPriceCents: catalog?.renewCents ?? null,
+        priceCents: fallbackPrice?.regCents ?? null,
+        renewalPriceCents: fallbackPrice?.renewCents ?? null,
         currency: "USD",
         premium: false,
         source: rdap.source,
@@ -814,9 +669,8 @@ export async function searchDomainsImpl(
     query: queryText.trim(),
     results,
     rateLimit,
-    pricingSource,
-    availabilitySource: usePorkbunCheck ? "porkbun" : "rdap",
-    registrarReady,
+    pricingSource: usedLive ? "live" : "fallback",
+    availabilitySource: usedLive ? "live" : "rdap",
   };
 }
 
@@ -871,14 +725,10 @@ export async function connectDomainImpl(
     routingMode: prov.routingMode,
     source: "external",
     verificationToken,
-    initialMode: {
-      kind: "pending_dns",
-      dnsRecords: liveDns.records,
-      convexSyncStatus: prov.convexSyncStatus,
-      convexPlanNote: prov.convexPlanNote,
-      statusSummary: initialSummary,
-      cloudflareHostnameId: prov.cloudflareHostnameId,
-    },
+    dnsRecords: liveDns.records,
+    convexSyncStatus: prov.convexSyncStatus,
+    convexPlanNote: prov.convexPlanNote,
+    statusSummary: initialSummary,
   });
 
   if (prov.routingMode === "gateway" && liveDns.allVerified) {
@@ -887,7 +737,6 @@ export async function connectDomainImpl(
       domainId,
       routingMode: "gateway",
       convexPlanNote: prov.convexPlanNote,
-      cloudflareHostnameId: prov.cloudflareHostnameId,
       next: {
         kind: "active",
         dnsRecords: liveDns.records,
@@ -942,30 +791,20 @@ export async function buyDomainImpl(
     throw new ConvexError(`"${hostname}" is already connected to an app.`);
   }
 
-  const { prices } = await loadPricingCatalog(ctx);
-  const catalogPrice = prices[parts.tld]?.regCents ?? DEFAULT_TLD_PRICES_CENTS[parts.tld]?.regCents ?? null;
-  const porkbunKey = env.PORKBUN_API_KEY?.trim();
-  const porkbunSecret = env.PORKBUN_SECRET_API_KEY?.trim();
-  const isMockRegistrar = env.DOMAIN_REGISTRAR_MODE === "mock";
+  const fallbackPrice = DEFAULT_TLD_PRICES_CENTS[parts.tld]?.regCents ?? null;
+  const liveMap = await lookupDomainsKeyless([apexDomain]);
+  const live = liveMap?.get(apexDomain.toLowerCase());
 
-  let availability: DomainAvailability = "unknown";
-  let priceCents = catalogPrice;
+  let availability: DomainAvailability = live?.available ?? "unknown";
+  const priceCents = live?.priceCents ?? fallbackPrice;
 
-  if (!isMockRegistrar && porkbunKey && porkbunSecret) {
-    const pb = await checkAvailabilityViaPorkbun(apexDomain, porkbunKey, porkbunSecret);
-    if (pb) {
-      availability = pb.available;
-      priceCents = pb.priceCents ?? priceCents;
-    }
-  } else if (!isMockRegistrar) {
+  if (!live) {
     const rdap = await checkAvailabilityViaRdap(apexDomain, parts.tld);
     availability = rdap.available;
-  } else {
-    availability = "available";
   }
 
   if (availability === "taken") {
-    throw new ConvexError(`"${apexDomain}" is already registered. If you own it, use Connect Existing instead.`);
+    throw new ConvexError(`"${apexDomain}" is already registered. If you own it, connect it directly instead.`);
   }
 
   const ceiling = maxPriceCents ?? DEFAULT_MAX_PURCHASE_CENTS;
@@ -989,7 +828,7 @@ export async function buyDomainImpl(
     convexDeploymentName: deploymentName,
   });
 
-  const registrarName = isMockRegistrar ? "Disposabl Sandbox Registrar" : "Porkbun";
+  const checkoutUrl = registrarCheckoutUrl(apexDomain);
   const domainId: Id<"appDomains"> = await ctx.runMutation(internal.domains.internal.createDomainRecord, {
     userId,
     appId,
@@ -999,113 +838,16 @@ export async function buyDomainImpl(
     routingMode: prov.routingMode,
     source: "purchased",
     verificationToken,
-    initialMode: {
-      kind: "purchasing",
-      registrar: registrarName,
-      ...(priceCents !== null ? { priceCents } : {}),
-    },
-  });
-
-  if (isMockRegistrar) {
-    const verifiedRecords = prov.dnsRecords.map((r) => ({ ...r, verified: true, observed: r.value }));
-    const domain = await ctx.runMutation(internal.domains.internal.transitionDomainState, {
-      userId,
-      domainId,
-      routingMode: prov.routingMode,
-      convexPlanNote: prov.convexPlanNote,
-      cloudflareHostnameId: prov.cloudflareHostnameId,
-      next: {
-        kind: "active",
-        dnsRecords: verifiedRecords,
-        convexSyncStatus: prov.routingMode === "convex" ? "synced" : prov.convexSyncStatus,
-        statusSummary:
-          prov.routingMode === "convex"
-            ? "Purchased & active via Convex Custom Domain"
-            : "Purchased & active via Free Disposabl Edge",
-        convexVerifiedAt: prov.routingMode === "convex" ? Date.now() : undefined,
-      },
-    });
-    return {
-      domain,
-      purchased: true,
-      dnsAutoConfigured: true,
-      checkoutRequired: false,
-      priceCents,
-      message: `Purchased ${apexDomain} and automatically connected ${hostname} to ${app.name}.`,
-    };
-  }
-
-  if (porkbunKey && porkbunSecret && priceCents !== null) {
-    const bought = await buyPorkbunDomainAndConfigureDns({
-      domain: apexDomain,
-      costCents: priceCents,
-      apiKey: porkbunKey,
-      secretApiKey: porkbunSecret,
-      dnsRecords: prov.dnsRecords,
-    });
-    if (!bought.ok) {
-      await ctx.runMutation(internal.domains.internal.transitionDomainState, {
-        userId,
-        domainId,
-        routingMode: prov.routingMode,
-        convexPlanNote: prov.convexPlanNote,
-        cloudflareHostnameId: prov.cloudflareHostnameId,
-        next: {
-          kind: "error",
-          errorMessage: bought.reason,
-          dnsRecords: prov.dnsRecords,
-          convexSyncStatus: prov.convexSyncStatus,
-          checkoutUrl: registrarCheckoutUrl(apexDomain),
-        },
-      });
-      throw new ConvexError(`Could not register ${apexDomain}: ${bought.reason}`);
-    }
-    if (prov.routingMode === "convex" && token && deploymentName) {
-      await validateConvexCustomDomains(token, deploymentName).catch(() => null);
-    }
-    const domain = await ctx.runMutation(internal.domains.internal.transitionDomainState, {
-      userId,
-      domainId,
-      routingMode: prov.routingMode,
-      convexPlanNote: prov.convexPlanNote,
-      cloudflareHostnameId: prov.cloudflareHostnameId,
-      next: {
-        kind: "pending_dns",
-        dnsRecords: prov.dnsRecords,
-        convexSyncStatus: prov.convexSyncStatus,
-        statusSummary: bought.dnsConfigured
-          ? "Purchased & DNS auto-configured · Propagating"
-          : "Purchased · Finish DNS verification and Refresh",
-      },
-    });
-    return {
-      domain,
-      purchased: true,
-      dnsAutoConfigured: bought.dnsConfigured,
-      checkoutRequired: false,
-      priceCents,
-      message: bought.dnsConfigured
-        ? `Purchased ${apexDomain}, configured DNS automatically, and connected to ${app.name}.`
-        : `Purchased ${apexDomain} and connected to ${app.name}. Click Refresh after DNS propagates.`,
-    };
-  }
-
-  // Registrar API keys not configured on this deployment: reserve & pre-connect domain + return 1-click checkout URL
-  const checkoutUrl = registrarCheckoutUrl(apexDomain);
-  const domain = await ctx.runMutation(internal.domains.internal.transitionDomainState, {
-    userId,
-    domainId,
-    routingMode: prov.routingMode,
+    dnsRecords: prov.dnsRecords,
+    convexSyncStatus: prov.convexSyncStatus,
     convexPlanNote: prov.convexPlanNote,
-    cloudflareHostnameId: prov.cloudflareHostnameId,
-    next: {
-      kind: "pending_dns",
-      dnsRecords: prov.dnsRecords,
-      convexSyncStatus: prov.convexSyncStatus,
-      statusSummary: "Connected · Complete registrar checkout & apply DNS records",
-      checkoutUrl,
-    },
+    statusSummary: "Connected · Complete checkout & add DNS records",
+    checkoutUrl,
   });
+
+  const domain = await ctx.runQuery(internal.domains.internal.getPresentedById, { userId, domainId });
+  ensure(domain, "Could not load created domain.", 500);
+
   return {
     domain,
     purchased: false,
@@ -1113,7 +855,7 @@ export async function buyDomainImpl(
     checkoutRequired: true,
     checkoutUrl,
     priceCents,
-    message: `Reserved ${hostname} on ${app.name}. Complete domain registration at Porkbun (or configure PORKBUN_API_KEY for 1-click automated purchase & DNS).`,
+    message: `Connected ${hostname} to ${app.name}. Open checkout to register ${apexDomain}, then add the DNS records below and click Refresh.`,
   };
 }
 
@@ -1136,7 +878,6 @@ export async function refreshDomainsImpl(
   let globalConvexPlanNote: string | undefined;
 
   if (token && deploymentName) {
-    // Always trigger Convex DNS revalidation when refreshing so Convex custom domain statuses are fresh!
     const val = await validateConvexCustomDomains(token, deploymentName);
     if (!val.ok && val.proPlanRequired) {
       globalConvexPlanNote = "Convex custom domains require Convex Pro. Free Disposabl Edge Routing stays active.";
@@ -1179,7 +920,6 @@ export async function refreshDomainsImpl(
           "Convex native custom domains require Convex Pro. Staying on Free Disposabl Edge Routing.";
       }
     } else if (routingMode === "convex" && !convexEntry && token && deploymentName && !globalConvexPlanNote) {
-      // Ensure it still exists on Convex
       const recreated = await createConvexCustomDomain(token, deploymentName, row.hostname, "convexSite");
       if (recreated.ok) {
         await validateConvexCustomDomains(token, deploymentName).catch(() => null);
@@ -1205,7 +945,6 @@ export async function refreshDomainsImpl(
       appSlug: app.slug,
       convexDeploymentName: deploymentName,
       verificationToken: row.verificationToken,
-      gatewayTarget: env.DOMAIN_GATEWAY_TARGET,
     });
     const liveDns = await verifyLiveDnsRecords(baseRecords);
 
@@ -1243,31 +982,17 @@ export async function refreshDomainsImpl(
       continue;
     }
 
-    // Free Disposabl Edge Routing verification (Cloudflare for SaaS + live DoH)
-    let cfStatus: { status: string; sslStatus: string; active: boolean } | null = null;
-    if (row.cloudflareHostnameId && env.CLOUDFLARE_ZONE_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim()) {
-      cfStatus = await getCloudflareCustomHostname(
-        env.CLOUDFLARE_ZONE_ID.trim(),
-        env.CLOUDFLARE_API_TOKEN.trim(),
-        row.cloudflareHostnameId,
-      );
-    }
-
-    const isVerified = cfStatus ? cfStatus.active && liveDns.ownershipVerified : liveDns.allVerified;
-    if (isVerified) {
+    if (liveDns.allVerified) {
       await ctx.runMutation(internal.domains.internal.transitionDomainState, {
         userId,
         domainId: row._id,
         routingMode: "gateway",
         convexPlanNote: convexPlanNote ?? globalConvexPlanNote,
-        cloudflareHostnameId: row.cloudflareHostnameId,
         next: {
           kind: "active",
           dnsRecords: liveDns.records,
           convexSyncStatus,
-          statusSummary: cfStatus?.active
-            ? "Active via Free Disposabl Edge (HTTPS)"
-            : "Active via Free Disposabl Edge",
+          statusSummary: "Active via Free Disposabl Edge",
         },
       });
     } else {
@@ -1276,15 +1001,12 @@ export async function refreshDomainsImpl(
           ? "Routing pointed · Add TXT verification record"
           : !liveDns.routingVerified && liveDns.ownershipVerified
             ? "Ownership verified · Add CNAME/ALIAS record"
-            : cfStatus && liveDns.allVerified
-              ? `DNS verified · Provisioning edge SSL (${cfStatus.sslStatus})`
-              : "Waiting for DNS · Add CNAME/ALIAS and TXT records";
+            : "Waiting for DNS · Add CNAME/ALIAS and TXT records";
       await ctx.runMutation(internal.domains.internal.transitionDomainState, {
         userId,
         domainId: row._id,
         routingMode: "gateway",
         convexPlanNote: convexPlanNote ?? globalConvexPlanNote,
-        cloudflareHostnameId: row.cloudflareHostnameId,
         next: {
           kind: "pending_dns",
           dnsRecords: liveDns.records,
@@ -1334,13 +1056,6 @@ export async function removeDomainImpl(
       await deleteConvexCustomDomain(token, deploymentName, target.hostname, "convexSite").catch(() => null);
     }
   }
-  if (target.cloudflareHostnameId && env.CLOUDFLARE_ZONE_ID?.trim() && env.CLOUDFLARE_API_TOKEN?.trim()) {
-    await deleteCloudflareCustomHostname(
-      env.CLOUDFLARE_ZONE_ID.trim(),
-      env.CLOUDFLARE_API_TOKEN.trim(),
-      target.cloudflareHostnameId,
-    ).catch(() => null);
-  }
 
   const removed = await ctx.runMutation(internal.domains.internal.purgeDomainRecord, {
     userId,
@@ -1387,7 +1102,7 @@ export const search = platform.internalAction({
   platforms: true,
   ui: "components/domains/DomainsView",
   description:
-    "Search domain availability and annual registration/renewal prices across popular TLDs (rate limited per user).",
+    "Search domain availability and annual registration/renewal prices across popular TLDs (keyless, rate limited per user).",
   args: {
     userId: v.id("users"),
     query: v.string(),
@@ -1417,7 +1132,7 @@ export const buy = platform.internalAction({
   platforms: true,
   ui: "components/domains/DomainsView",
   description:
-    "Buy an available domain and automatically configure DNS and connect it to an app in one seamless step.",
+    "Reserve and connect an available domain to an app and return a direct checkout URL to complete registration.",
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
@@ -1434,7 +1149,7 @@ export const refresh = platform.internalAction({
   platforms: true,
   ui: "components/domains/DomainsView",
   description:
-    "Refresh custom domain status by revalidating Convex custom domains and checking live DNS & SSL records.",
+    "Refresh custom domain status by revalidating Convex custom domains and checking live DNS records.",
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
@@ -1471,7 +1186,7 @@ export const setPrimary = platform.internalMutation({
 export const remove = platform.internalAction({
   platforms: true,
   destructive: true,
-  description: "Disconnect and remove a custom domain from an app and from Convex / edge routing.",
+  description: "Disconnect and remove a custom domain from an app and from Convex.",
   args: { userId: v.id("users"), appId: v.id("apps"), domainId: v.id("appDomains") },
   returns: v.object({ removed: v.boolean(), hostname: v.optional(v.string()) }),
   handler: (ctx, { userId, appId, domainId }) => removeDomainImpl(ctx, userId, appId, domainId),

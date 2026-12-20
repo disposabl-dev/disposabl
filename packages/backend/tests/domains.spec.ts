@@ -13,7 +13,6 @@ import {
   buildSearchCandidates,
   normalizeDomain,
   parseDomainParts,
-  parsePorkbunPricingPayload,
 } from "../convex/lib/domains";
 import schema from "../convex/schema";
 
@@ -120,20 +119,10 @@ describe("domain utilities", () => {
     });
   });
 
-  test("builds prioritized search candidates and parses Porkbun public pricing", () => {
+  test("builds prioritized search candidates", () => {
     const cands = buildSearchCandidates("Pocket Chef.dev");
     expect(cands[0]).toEqual({ domain: "pocket-chef.dev", tld: "dev" });
     expect(cands.length).toBeGreaterThanOrEqual(6);
-
-    const prices = parsePorkbunPricingPayload({
-      status: "SUCCESS",
-      pricing: {
-        com: { registration: "11.08", renewal: "11.08" },
-        xyz: { registration: "2.08", renewal: "13.08" },
-      },
-    });
-    expect(prices.com).toEqual({ regCents: 1108, renewCents: 1108 });
-    expect(prices.xyz).toEqual({ regCents: 208, renewCents: 1308 });
   });
 
   test("builds distinct DNS records for Convex native vs Free Disposabl Edge", () => {
@@ -178,54 +167,39 @@ describe("domain utilities", () => {
 });
 
 describe("domains backend workflows", () => {
-  const prevEnv: Record<string, string | undefined> = {};
+  let prevEncKey: string | undefined;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
-    for (const key of [
-      "CONNECTIONS_ENCRYPTION_KEY",
-      "PORKBUN_API_KEY",
-      "PORKBUN_SECRET_API_KEY",
-      "DOMAIN_REGISTRAR_MODE",
-      "CLOUDFLARE_ZONE_ID",
-      "CLOUDFLARE_API_TOKEN",
-    ]) {
-      prevEnv[key] = process.env[key];
-      delete process.env[key];
-    }
+    prevEncKey = process.env.CONNECTIONS_ENCRYPTION_KEY;
     process.env.CONNECTIONS_ENCRYPTION_KEY = TEST_ENC_KEY;
   });
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
-    for (const [key, val] of Object.entries(prevEnv)) {
-      if (val === undefined) delete process.env[key];
-      else process.env[key] = val;
-    }
+    if (prevEncKey === undefined) delete process.env.CONNECTIONS_ENCRYPTION_KEY;
+    else process.env.CONNECTIONS_ENCRYPTION_KEY = prevEncKey;
   });
 
-  test("free domain search returns live pricing + RDAP availability and enforces per-user rate limit", async () => {
+  test("keyless domain search returns live availability + pricing and enforces per-user rate limit", async () => {
     const t = setupTest();
     const { userId } = await seedUserAndApp(t);
 
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("api.porkbun.com/api/json/v3/pricing/get")) {
+      if (url.includes("/v1/registrar/domains/search")) {
         return new Response(
           JSON.stringify({
-            status: "SUCCESS",
-            pricing: {
-              com: { registration: "10.99", renewal: "10.99" },
-              app: { registration: "14.00", renewal: "14.00" },
-              dev: { registration: "12.00", renewal: "12.00" },
-            },
+            results: [
+              { domain: "pocketchef.com", available: false },
+              { domain: "pocketchef.app", available: true, price: 14, renewalPrice: 14, premium: false },
+              { domain: "pocketchef.dev", available: true, price: 13, renewalPrice: 13, premium: false },
+            ],
           }),
           { status: 200 },
         );
       }
-      if (url.includes("pocketchef.com")) return new Response("{}", { status: 200 });
-      if (url.includes("rdap")) return new Response("Not Found", { status: 404 });
       return new Response(JSON.stringify({ Answer: [] }), { status: 200 });
     }) as typeof fetch;
 
@@ -234,16 +208,17 @@ describe("domains backend workflows", () => {
       query: "pocketchef",
       tlds: ["com", "app", "dev"],
     });
-    expect(first.pricingSource).toBe("porkbun_live");
-    expect(first.availabilitySource).toBe("rdap");
+    expect(first.pricingSource).toBe("live");
+    expect(first.availabilitySource).toBe("live");
     expect(first.rateLimit.remaining).toBe(SEARCH_WINDOW_LIMIT - 1);
     expect(first.results.find((r) => r.domain === "pocketchef.com")).toMatchObject({
       available: "taken",
-      priceCents: 1099,
+      source: "live",
     });
     expect(first.results.find((r) => r.domain === "pocketchef.app")).toMatchObject({
       available: "available",
       priceCents: 1400,
+      source: "live",
     });
 
     for (let i = 1; i < SEARCH_WINDOW_LIMIT; i++) {
@@ -261,6 +236,35 @@ describe("domains backend workflows", () => {
         tlds: ["app"],
       }),
     ).rejects.toThrow(/rate limit reached/i);
+  });
+
+  test("falls back to keyless RDAP + default pricing if live search endpoint is unavailable", async () => {
+    const t = setupTest();
+    const { userId } = await seedUserAndApp(t);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/v1/registrar/domains/search")) {
+        return new Response("Unavailable", { status: 503 });
+      }
+      if (url.includes("pocketchef.com")) return new Response("{}", { status: 200 });
+      if (url.includes("rdap")) return new Response("Not Found", { status: 404 });
+      return new Response(JSON.stringify({ Answer: [] }), { status: 200 });
+    }) as typeof fetch;
+
+    const res = await t.action(internal.domains.internal.search, {
+      userId,
+      query: "pocketchef",
+      tlds: ["com", "app"],
+    });
+    expect(res.pricingSource).toBe("fallback");
+    expect(res.availabilitySource).toBe("rdap");
+    expect(res.results.find((r) => r.domain === "pocketchef.com")?.available).toBe("taken");
+    expect(res.results.find((r) => r.domain === "pocketchef.app")).toMatchObject({
+      available: "available",
+      priceCents: 1400,
+      source: "rdap",
+    });
   });
 
   test("connects via Convex Custom Domains on Pro and refreshes via validate_custom_domains", async () => {
@@ -314,7 +318,6 @@ describe("domains backend workflows", () => {
     expect(connected.isPrimary).toBe(true);
     expect(connected.dnsRecords[0]?.value).toBe("cool-chef-123.convex.site");
 
-    // Simulate DNS propagation and Convex verification
     convexVerified = true;
     const refreshed = await t.action(internal.domains.internal.refresh, {
       userId,
@@ -372,19 +375,16 @@ describe("domains backend workflows", () => {
       appId,
       domain: "menu.myfreeapp.com",
     });
-    // Zero gating: automatically switched to free gateway mode
     expect(connected.routingMode).toBe("gateway");
     expect(connected.convexSyncStatus).toBe("pro_plan_required");
     expect(connected.status).toBe("pending_dns");
     expect(connected.dnsRecords).toHaveLength(2);
 
-    // Gateway should NOT route unverified pending domain yet
     const beforeResolve = await t.query(api.gateway.index.resolve, {
       hostname: "menu.myfreeapp.com",
     });
     expect(beforeResolve).toBeNull();
 
-    // Point DNS + TXT record and refresh
     verificationTxt = connected.dnsRecords.find((r) => r.type === "TXT")?.value ?? "";
     dnsReady = true;
     const refreshed = await t.action(internal.domains.internal.refresh, {
@@ -394,54 +394,29 @@ describe("domains backend workflows", () => {
     });
     expect(refreshed.domains[0]?.status).toBe("active");
 
-    // Gateway now resolves custom domain directly to the app's Convex site origin!
     const afterResolve = await t.query(api.gateway.index.resolve, {
       hostname: "menu.myfreeapp.com",
     });
     expect(afterResolve).toEqual({ origin: "https://cool-chef-123.convex.site" });
   });
 
-  test("buys a domain via Porkbun and automatically configures DNS and connects it to the app", async () => {
+  test("reserves an available domain with checkout URL and pre-configured DNS instructions (zero env vars)", async () => {
     const t = setupTest();
     const { userId, appId } = await seedUserAndApp(t);
-    process.env.PORKBUN_API_KEY = "pk1_sb_test";
-    process.env.PORKBUN_SECRET_API_KEY = "sk1_sb_test";
 
-    const dnsCreated: Array<{ name: string; type: string; content: string }> = [];
-
-    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url.includes("/pricing/get")) {
-        return new Response(
-          JSON.stringify({ status: "SUCCESS", pricing: { app: { registration: "14.08", renewal: "14.08" } } }),
-          { status: 200 },
-        );
-      }
-      if (url.includes("/domain/checkDomain/")) {
+      if (url.includes("/v1/registrar/domains/search")) {
         return new Response(
           JSON.stringify({
-            status: "SUCCESS",
-            response: { avail: "yes", price: "14.08", regularPrice: "14.08", premium: "no" },
+            results: [{ domain: "mynewchef.app", available: true, price: 14, renewalPrice: 14, premium: false }],
           }),
           { status: 200 },
         );
       }
-      if (url.includes("/domain/create/")) {
-        return new Response(JSON.stringify({ status: "SUCCESS" }), { status: 200 });
-      }
-      if (url.includes("/dns/create/")) {
-        const body = JSON.parse(String(init?.body ?? "{}")) as {
-          name: string;
-          type: string;
-          content: string;
-        };
-        dnsCreated.push(body);
-        return new Response(JSON.stringify({ status: "SUCCESS", id: "1" }), { status: 200 });
-      }
       return new Response(JSON.stringify({ Answer: [] }), { status: 200 });
     }) as typeof fetch;
 
-    // Guardrail: rejects when maxPriceCents is below actual cost
     await expect(
       t.action(internal.domains.internal.buy, {
         userId,
@@ -451,19 +426,19 @@ describe("domains backend workflows", () => {
       }),
     ).rejects.toThrow(/exceeds maxPriceCents/i);
 
-    // Succeeds and auto-configures DNS + connects
     const bought = await t.action(internal.domains.internal.buy, {
       userId,
       appId,
       domain: "mynewchef.app",
       maxPriceCents: 2000,
     });
-    expect(bought.purchased).toBe(true);
-    expect(bought.dnsAutoConfigured).toBe(true);
+    expect(bought.checkoutRequired).toBe(true);
+    expect(bought.checkoutUrl).toContain("mynewchef.app");
+    expect(bought.priceCents).toBe(1400);
     expect(bought.domain.hostname).toBe("mynewchef.app");
     expect(bought.domain.source).toBe("purchased");
-    expect(dnsCreated.length).toBe(2);
-    expect(dnsCreated.some((r) => r.type === "ALIAS" && r.content === "pocket-chef.disposabl.xyz")).toBe(true);
-    expect(dnsCreated.some((r) => r.type === "TXT" && r.name === "_disposabl")).toBe(true);
+    expect(bought.domain.status).toBe("pending_dns");
+    expect(bought.domain.dnsRecords.some((r) => r.type === "ALIAS" && r.value === "pocket-chef.disposabl.xyz")).toBe(true);
+    expect(bought.domain.dnsRecords.some((r) => r.type === "TXT" && r.host === "_disposabl")).toBe(true);
   });
 });

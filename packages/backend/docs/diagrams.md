@@ -445,19 +445,13 @@ From `skipped`:
 
 ## appDomain
 
-A custom domain attached to a Disposabl app, progressing from registrar purchase or external connection through DNS and Convex verification to active HTTPS routing.
+A custom domain attached to a Disposabl app, progressing from DNS setup through Convex or Free Disposabl Edge verification to active HTTPS routing.
 
 ```mermaid
 stateDiagram-v2
   direction LR
-  state "purchasing" as purchasing
-  purchasing : startedAt, registrar, priceCents?
-  note right of purchasing
-Domain purchase and automated DNS setup
-are in progress with the registrar.
-  end note
   state "pending_dns" as pending_dns
-  pending_dns : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, lastCheckedAt, nextCheckAt, cloudflareHostnameId?, checkoutUrl?
+  pending_dns : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, lastCheckedAt, nextCheckAt, checkoutUrl?
   note right of pending_dns
 Domain is connected to the app and
 waiting for DNS records, ownership
@@ -465,67 +459,54 @@ verification, or Convex custom domain
 validation.
   end note
   state "active" as active
-  active : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, verifiedAt, lastCheckedAt, convexVerifiedAt?, cloudflareHostnameId?
+  active : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, verifiedAt, lastCheckedAt, convexVerifiedAt?
   note right of active
 Domain DNS and ownership checks passed
 and HTTPS traffic is actively routed to
 the app.
   end note
   state "error" as error
-  error : errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, failedAt, lastCheckedAt, cloudflareHostnameId?, checkoutUrl?
+  error : errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, failedAt, lastCheckedAt, checkoutUrl?
   note right of error
 Domain setup encountered a recoverable
 error and can be retried or refreshed.
   end note
-  [*] --> purchasing : START_PURCHASE(registrar, priceCents?) (server) / startPurchase
-  [*] --> pending_dns : START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server) / enterPendingDns
-  purchasing --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server) / enterPendingDns
-  purchasing --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server) / enterActive
-  purchasing --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server) / enterError
-  purchasing --> purchasing : SET_PRIMARY(isPrimary) (server) / setPrimaryPurchasing
-  pending_dns --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server) / enterPendingDns
-  pending_dns --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server) / enterActive
-  pending_dns --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server) / enterError
+  [*] --> pending_dns : START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
+  pending_dns --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
+  pending_dns --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / enterActive
+  pending_dns --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
   pending_dns --> pending_dns : SET_PRIMARY(isPrimary) (server) / setPrimaryPending
-  active --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server) / refreshActive
-  active --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server) / enterPendingDns
-  active --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server) / enterError
+  active --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / refreshActive
+  active --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
+  active --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
   active --> active : SET_PRIMARY(isPrimary) (server) / setPrimaryActive
-  error --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server) / enterPendingDns
-  error --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server) / enterActive
-  error --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server) / enterError
+  error --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
+  error --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / enterActive
+  error --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
   error --> error : SET_PRIMARY(isPrimary) (server) / setPrimaryError
 ```
 
 How a row is born:
 
-- `START_PURCHASE(registrar, priceCents?) (server)` → `purchasing`. Starts buying a domain through a registrar before automatically configuring DNS and routing.
-- `START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server)` → `pending_dns`. Connects an existing domain and records the DNS entries required for verification.
-
-From `purchasing`:
-
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server)` → `error`. Records a recoverable registrar, Convex, or DNS verification error.
-- `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this purchasing domain is marked as primary.
+- `START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Connects a custom domain and records the DNS entries required for verification.
 
 From `pending_dns`:
 
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server)` stays put. Refreshes DNS verification diagnostics while remaining in pending DNS verification.
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server)` → `error`. Records a recoverable registrar, Convex, or DNS verification error.
+- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` stays put. Refreshes DNS verification diagnostics while remaining in pending DNS verification.
+- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
+- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` → `error`. Records a recoverable Convex or DNS verification error.
 - `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this pending domain is marked as primary.
 
 From `active`:
 
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server)` stays put. Refreshes verification timestamps, routing mode, and Convex custom domain sync details on an active domain.
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server)` → `error`. Records a recoverable registrar, Convex, or DNS verification error.
+- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` stays put. Refreshes verification timestamps, routing mode, and Convex custom domain sync details on an active domain.
+- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
+- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` → `error`. Records a recoverable Convex or DNS verification error.
 - `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this active domain is marked as primary.
 
 From `error`:
 
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, cloudflareHostnameId?, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?, cloudflareHostnameId?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, cloudflareHostnameId?, checkoutUrl?) (server)` stays put. Updates the error message and DNS diagnostics while remaining in the error state.
+- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
+- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
+- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` stays put. Updates the error message and DNS diagnostics while remaining in the error state.
 - `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this errored domain is marked as primary.

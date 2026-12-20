@@ -46,15 +46,11 @@ type Env = {
   readonly B2_SECRET_ACCESS_KEY: string | undefined;
   readonly BOAT_API_KEY: string;
   readonly BOAT_WEBHOOK_SECRET: string | undefined;
-  readonly CLOUDFLARE_API_TOKEN: string | undefined;
-  readonly CLOUDFLARE_ZONE_ID: string | undefined;
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;
   readonly DISPOSABL_FEEDBACK_KEY: string | undefined;
   readonly DISPOSABL_FEEDBACK_URL: string | undefined;
-  readonly DOMAIN_GATEWAY_TARGET: string | undefined;
-  readonly DOMAIN_REGISTRAR_MODE: string | undefined;
   readonly FEEDBACK_GITHUB_REPO: string | undefined;
   readonly GITHUB_APP_PRIVATE_KEY: string | undefined;
   readonly GITHUB_CLIENT_ID: string | undefined;
@@ -63,8 +59,6 @@ type Env = {
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
   readonly PEACH_API_KEY: string | undefined;
-  readonly PORKBUN_API_KEY: string | undefined;
-  readonly PORKBUN_SECRET_API_KEY: string | undefined;
   readonly PUBLISHING_WEBHOOK_ORIGIN: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
