@@ -4,6 +4,7 @@ import type { FunctionReference } from 'convex/server'
 import { platform as onePlatform, usePathname } from 'one'
 import { Button, Dialog, TextArea } from 'one/ui'
 import { useState } from 'react'
+import { Segmented } from '../ui'
 import { pickFiles, type PickedFile } from './picker'
 
 const MAX_FILES = 5
@@ -73,9 +74,9 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
   if (reportId) {
     return (
       <div className="feedback-form">
-        <h2>Thanks for reporting</h2>
+        <h2>Note received</h2>
         <p className="feedback-note" role="status">
-          Thank you. We’ve received your note and will look into it.
+          We’ll review your report and follow up if needed.
         </p>
         <div className="feedback-row feedback-end">
           <Button className="feedback-btn feedback-primary" onClick={onClose}>Done</Button>
@@ -87,13 +88,15 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
   return (
     <div className="feedback-form">
       <h2>Report a bug or feedback</h2>
-      <div className="feedback-segment" role="group" aria-label="Report type">
-        {(['bug', 'feedback'] as const).map((item) => (
-          <Button key={item} className={kind === item ? 'feedback-active' : undefined} aria-pressed={kind === item} onClick={() => setKind(item)}>
-            {item === 'bug' ? 'Bug' : 'Feedback'}
-          </Button>
-        ))}
-      </div>
+      <Segmented
+        aria-label="Report type"
+        value={kind}
+        options={[
+          { value: 'bug', label: 'Bug' },
+          { value: 'feedback', label: 'Feedback' },
+        ]}
+        onChange={setKind}
+      />
       <TextArea
         className="feedback-input"
         rows={5}
@@ -111,7 +114,11 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
         {files.map((file) => (
           <div key={file.id} className="feedback-chip">
             <span>{file.name}</span>
-            <Button aria-label={`Remove ${file.name}`} disabled={busy} onClick={() => setFiles((p) => p.filter((x) => x.id !== file.id))}>×</Button>
+            <Button aria-label={`Remove ${file.name}`} disabled={busy} onClick={() => setFiles((p) => p.filter((x) => x.id !== file.id))}>
+              <svg width={14} height={14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.65} strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6 6 18" />
+              </svg>
+            </Button>
           </div>
         ))}
       </div>

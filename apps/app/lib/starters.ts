@@ -16,15 +16,15 @@ export const STARTER_IDEAS: readonly StarterIdea[] = [
     summary: 'Sync oven timers and check off ingredients together',
     icon: 'meal',
     prompt:
-      'Build a dinner timer and grocery checklist app with step timings, calm light and pure black dark mode, and one-tap checkoffs.',
+      'Build a dinner timer and shared grocery checklist with step timers, one-tap checkoffs, and light and dark themes.',
   },
   {
     id: 'habit-pulse',
     label: 'Daily habit tracker',
-    summary: 'Gentle streaks, daily rings, and instant offline check-ins',
+    summary: 'Streaks, daily progress rings, and offline check-ins',
     icon: 'flame',
     prompt:
-      'Build a daily habit tracker with streaks, a calm progress ring, gentle reminders, and pure black dark mode.',
+      'Build a daily habit tracker with streaks, a daily progress ring, reminders, and offline check-ins.',
   },
   {
     id: 'trip-split',
@@ -32,6 +32,6 @@ export const STARTER_IDEAS: readonly StarterIdea[] = [
     summary: 'Log shared receipts and settle balances in one tap',
     icon: 'receipt',
     prompt:
-      'Build a shared trip expense splitter with instant receipt totals, per-person balances, and a clean shareable summary.',
+      'Build a shared trip expense splitter with receipt totals, per-person balances, and a shareable settlement summary.',
   },
 ]

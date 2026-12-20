@@ -14,6 +14,7 @@ import { ModalClose } from './ModalClose'
 import type { BaseUiProps, GlassCardProps } from './types'
 
 export { Button } from './Button'
+export { ModalClose } from './ModalClose'
 export { Segmented } from './Segmented'
 export type { ButtonProps, GlassCardProps, SegmentedOption, SegmentedProps } from './types'
 

@@ -6,8 +6,7 @@
 .mcp-consent h1 {
   font-size: 20px;
   line-height: 1.25;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  font-weight: 600;
   margin: 0;
 }
 .mcp-consent p {
@@ -23,37 +22,24 @@
   justify-content: center;
   padding: 28px 0;
 }
-.mcp-loading .app-logo {
-  animation: mcp-pulse 1.2s ease-in-out infinite;
-}
-@keyframes mcp-pulse {
-  0%,
-  100% {
-    opacity: 0.4;
-    transform: scale(0.94);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1.04);
-  }
-}
 .mcp-scopes {
   margin-top: 16px;
   text-align: left;
   border-top: 1px solid var(--auth-line);
   border-bottom: 1px solid var(--auth-line);
-  padding: 10px 0;
+  padding: 12px 0;
 }
 .mcp-scopes summary {
   cursor: pointer;
   color: var(--auth-muted);
   font-size: 13px;
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
   user-select: none;
 }
 .mcp-scopes ul {
   margin: 8px 0 0;
-  padding: 0 0 0 18px;
+  padding: 0 0 0 16px;
   color: var(--auth-muted);
   font-size: 13px;
 }
@@ -67,19 +53,19 @@
 .mcp-consent footer {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   margin-top: 20px;
 }
 .mcp-consent button {
   flex: 1 0 auto;
   background: var(--app-background);
   border: 1px solid var(--auth-line);
-  border-radius: 12px;
+  border-radius: 8px;
   min-height: 44px;
-  padding: 10px 16px;
+  padding: 8px 16px;
   color: inherit;
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
 }
 .mcp-consent button.primary {
@@ -88,5 +74,5 @@
   border-color: transparent;
 }
 .mcp-consent [role='alert'] {
-  color: light-dark(#b42318, #fda29b);
+  color: var(--ds-error, light-dark(#b91c2e, #ff6b7a));
 }

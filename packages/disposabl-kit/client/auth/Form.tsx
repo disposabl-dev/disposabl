@@ -293,6 +293,13 @@ export function AuthForm({ api, social, ...props }: Props & { api: AuthApi; soci
   )
 }
 
+function maskIdentity(value: string) {
+  const at = value.indexOf('@')
+  if (at > 1) return `${value[0]}••••${value.slice(at)}`
+  if (value.length > 3) return `${value.slice(0, 2)}••••`
+  return '••••'
+}
+
 export function Account({
   api,
   desktop = false,
@@ -384,15 +391,7 @@ export function Account({
         <div className="auth-identity-row">
           <p>
             Signed in as{' '}
-            <strong
-              style={
-                revealIdentity
-                  ? { transition: 'filter 180ms ease' }
-                  : { filter: 'blur(6px)', transition: 'filter 180ms ease' }
-              }
-            >
-              {account.label}
-            </strong>
+            <strong>{revealIdentity ? account.label : maskIdentity(account.label)}</strong>
           </p>
           <Button
             className="auth-identity-toggle"

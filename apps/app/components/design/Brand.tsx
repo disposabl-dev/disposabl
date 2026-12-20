@@ -68,7 +68,7 @@ function SpinBrand({ size, mark, label }: { size: number; mark: number; label?: 
         <circle cx={34} cy={34} r={30} stroke={trackColor} strokeWidth={thin ? 2.5 : 6} />
         <path
           d="M34 4 A30 30 0 0 1 64 34"
-          stroke="#FF6B57"
+          stroke="var(--ds-coral)"
           strokeWidth={thin ? 2.75 : 6.5}
           strokeLinecap="round"
         />
@@ -87,18 +87,17 @@ export function DisposablInlineLoader() {
 }
 
 const TILE_PALETTES = [
-  { bg: '#132038', fg: '#f8f5ef', accent: '#ff6b57' },
-  { bg: '#163529', fg: '#ecfdf5', accent: '#34d399' },
-  { bg: '#3b1d16', fg: '#fff5f2', accent: '#ff8a65' },
-  { bg: '#1e2540', fg: '#eff6ff', accent: '#60a5fa' },
-  { bg: '#2f2414', fg: '#fefce8', accent: '#fbbf24' },
-  { bg: '#271a38', fg: '#faf5ff', accent: '#c084fc' },
+  { bg: 'light-dark(#e9e5dc, #1b1d21)', fg: 'light-dark(#101a32, #f8f5ef)' },
+  { bg: 'light-dark(#e4eae5, #16201b)', fg: 'light-dark(#143828, #d9efe3)' },
+  { bg: 'light-dark(#efe3df, #241918)', fg: 'light-dark(#5f1d17, #f8dbd6)' },
+  { bg: 'light-dark(#e4e8f0, #181e2a)', fg: 'light-dark(#1a2d52, #dce6f8)' },
+  { bg: 'light-dark(#eee8da, #221e16)', fg: 'light-dark(#4e3610, #f4e6c4)' },
 ] as const
 
 export function AppGlyphTile({
   name,
   slug,
-  size = 42,
+  size = 40,
 }: {
   name: string
   slug: string
@@ -112,8 +111,8 @@ export function AppGlyphTile({
     words.length >= 2
       ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
       : (name.trim().slice(0, 2) || 'AP').toUpperCase()
-  const radius = Math.round(size * 0.27)
-  const fontSize = Math.max(11, Math.round(size * 0.36))
+  const radius = Math.max(6, Math.round(size * 0.25))
+  const fontSize = Math.max(11, Math.round(size * 0.35))
 
   return (
     <div
@@ -123,16 +122,15 @@ export function AppGlyphTile({
         height: size,
         borderRadius: radius,
         backgroundColor: palette.bg,
-        backgroundImage: `linear-gradient(135deg, ${palette.bg} 0%, ${palette.bg} 56%, ${palette.accent}55 100%)`,
         color: palette.fg,
-        border: '1px solid rgba(255, 255, 255, 0.14)',
+        border: '1px solid var(--ds-border)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
         fontSize,
-        fontWeight: 750,
-        letterSpacing: '-0.03em',
+        fontWeight: 600,
+        letterSpacing: 0,
       }}
     >
       {initials}

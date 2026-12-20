@@ -5,44 +5,108 @@ import { Glyph } from '../design/Icons'
 
 export type PreviewFrameMode = 'ios' | 'web' | 'both'
 
-type ChefItem = { id: string; title: string; meta: string; done: boolean }
+export type DemoChecklistItem = { id: string; title: string; meta: string; done: boolean }
 
-const CHEF_ITEMS: readonly ChefItem[] = [
+export const INITIAL_CHEF_ITEMS: readonly DemoChecklistItem[] = [
   { id: 'c1', title: 'Garlic herb chicken', meta: '35m · Oven 400°F', done: false },
   { id: 'c2', title: 'Sourdough stuffing', meta: '25m · Prep', done: false },
   { id: 'c3', title: 'Charred broccolini', meta: '12m · Stovetop', done: false },
   { id: 'c4', title: 'Brown butter tart', meta: 'Ready', done: true },
 ]
 
-const INBOX_ITEMS: readonly ChefItem[] = [
+export const INITIAL_INBOX_ITEMS: readonly DemoChecklistItem[] = [
   { id: 'i1', title: 'App Store Connect · Build 42', meta: 'TestFlight Ready', done: false },
   { id: 'i2', title: 'Design review · Holiday kit', meta: '2m ago', done: false },
   { id: 'i3', title: 'Convex · Production deploy', meta: '14m ago', done: true },
 ]
 
+export type DriftLapState = {
+  mode: 'ready' | 'race' | 'garage'
+  lap: number
+  bestMs: number
+  deltaMs: number
+}
+
+export const INITIAL_DRIFT_STATE: DriftLapState = {
+  mode: 'ready',
+  lap: 1,
+  bestMs: 72400,
+  deltaMs: -420,
+}
+
+function formatLapTime(ms: number): string {
+  const mins = Math.floor(ms / 60000)
+  const secs = Math.floor((ms % 60000) / 1000)
+  const hundredths = Math.floor((ms % 1000) / 10)
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(hundredths).padStart(2, '0')}`
+}
+
 /**
- * Interactive high-craft live preview for demo apps inside the machined iOS & Web frames.
- * Real user apps render their live deployed iframe / URL directly.
+ * Interactive preview for demo apps inside Web & iPhone frames.
+ * Accepts optional controlled state so Web & iPhone stay synced live on the landing hero.
  */
 export function DemoAppCanvas({
   app,
   compact = false,
   url,
+  items: controlledItems,
+  onToggleItem,
+  filter: controlledFilter,
+  onFilterChange,
+  driftState: controlledDrift,
+  onDriftChange,
 }: {
   app: AppItem
   compact?: boolean
   url?: string
+  items?: readonly DemoChecklistItem[]
+  onToggleItem?: (id: string) => void
+  filter?: 'all' | 'open' | 'done'
+  onFilterChange?: (next: 'all' | 'open' | 'done') => void
+  driftState?: DriftLapState
+  onDriftChange?: (next: DriftLapState) => void
 }) {
   const isDrift = app.slug === 'neon-drift'
   const isInbox = app.slug === 'inbox-zero'
-  const [items, setItems] = useState<ChefItem[]>(() =>
-    isInbox ? INBOX_ITEMS.map((x) => ({ ...x })) : CHEF_ITEMS.map((x) => ({ ...x })),
+  const [localItems, setLocalItems] = useState<DemoChecklistItem[]>(() =>
+    isInbox
+      ? INITIAL_INBOX_ITEMS.map((x) => ({ ...x }))
+      : INITIAL_CHEF_ITEMS.map((x) => ({ ...x })),
   )
-  const [filter, setFilter] = useState<'all' | 'open' | 'done'>('all')
+  const [localFilter, setLocalFilter] = useState<'all' | 'open' | 'done'>('all')
+  const [localDrift, setLocalDrift] = useState<DriftLapState>(INITIAL_DRIFT_STATE)
 
-  const [driftMode, setDriftMode] = useState<'ready' | 'race' | 'garage'>('ready')
+  const items = controlledItems ?? localItems
+  const filter = controlledFilter ?? localFilter
+  const drift = controlledDrift ?? localDrift
+
+  const updateDrift = (next: DriftLapState) => {
+    if (onDriftChange) onDriftChange(next)
+    else setLocalDrift(next)
+  }
+
+  const updateFilter = (next: 'all' | 'open' | 'done') => {
+    if (onFilterChange) onFilterChange(next)
+    else setLocalFilter(next)
+  }
+
+  const toggleItem = (id: string) => {
+    hapticSelection()
+    if (onToggleItem) {
+      onToggleItem(id)
+    } else {
+      setLocalItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
+    }
+  }
 
   if (isDrift) {
+    const sectors = [
+      { label: 'Sector 1', time: '00:22.18', pct: drift.mode === 'race' ? 100 : 88 },
+      { label: 'Sector 2', time: '00:26.14', pct: drift.mode === 'race' ? 92 : 76 },
+      { label: 'Sector 3', time: '00:24.08', pct: drift.mode === 'race' ? 78 : 64 },
+    ]
+    const currentMs = drift.mode === 'race' ? drift.bestMs + drift.deltaMs : drift.bestMs
+
     return (
       <div
         style={{
@@ -50,101 +114,150 @@ export function DemoAppCanvas({
           minHeight: 0,
           backgroundColor: 'var(--ds-screen)',
           color: 'var(--ds-ink)',
-          padding: compact ? '22px 16px 18px' : '28px 24px 22px',
+          padding: compact ? 16 : 24,
           display: 'flex',
           flexDirection: 'column',
-          alignItems: 'center',
           justifyContent: 'space-between',
-          textAlign: 'center',
-          gap: 14,
+          gap: 16,
           boxSizing: 'border-box',
         }}
       >
-        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8 }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div
             style={{
-              fontSize: 12,
-              fontWeight: 620,
-              letterSpacing: '-0.01em',
-              color: 'var(--ds-coral)',
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              gap: 8,
             }}
           >
-            {driftMode === 'race'
-              ? 'Lap 2 · 00:48.32'
-              : driftMode === 'garage'
-                ? 'Top lap · 01:12.40'
-                : 'Midnight run'}
-          </div>
-          <div
-            style={{
-              fontFamily: 'var(--app-font-display)',
-              fontSize: compact ? 20 : 25,
-              fontWeight: 780,
-              letterSpacing: '-0.03em',
-              lineHeight: 1.08,
-            }}
-          >
-            Neon Drift
-          </div>
-          <div
-            style={{
-              fontSize: compact ? 12 : 13,
-              lineHeight: 1.45,
-              color: 'var(--ds-ink-secondary)',
-              maxWidth: 260,
-            }}
-          >
-            {driftMode === 'race'
-              ? 'Ghost pace ahead by 0.4s — tap boost on the final hairpin.'
-              : driftMode === 'garage'
-                ? 'Midnight GT · Street Spec · 3 unlocked tracks.'
-                : 'Beat your ghost laps through rain-slick city streets at 60 FPS.'}
+            <div>
+              <div
+                style={{
+                  fontFamily: 'var(--app-font-display)',
+                  fontSize: compact ? 18 : 20,
+                  fontWeight: 600,
+                  lineHeight: 1.2,
+                }}
+              >
+                Neon Drift
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--ds-ink-muted)', marginTop: 4 }}>
+                {drift.mode === 'garage'
+                  ? 'Midnight GT · Street Spec'
+                  : `Lap ${drift.lap} · Rain Circuit`}
+              </div>
+            </div>
+            <span
+              style={{
+                fontFamily: 'var(--app-font-mono)',
+                fontSize: 12,
+                fontWeight: 500,
+                fontVariantNumeric: 'tabular-nums',
+                color: drift.mode === 'race' ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
+              }}
+            >
+              {drift.mode === 'race' ? '-0.42s' : '60 fps'}
+            </span>
           </div>
 
-          {/* Crisp Heat Meter Bars */}
+          {/* Primary Telemetry Figure */}
           <div
-            aria-hidden="true"
-            style={{ display: 'flex', alignItems: 'flex-end', gap: 4, marginTop: 6 }}
+            style={{
+              padding: compact ? 12 : 16,
+              borderRadius: 12,
+              backgroundColor: 'var(--ds-screen-card)',
+              border: '1px solid var(--ds-border)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 12,
+            }}
           >
-            {[8, 10, 12, 14, 16, 18, 14, 10].map((h, i) => (
+            <div
+              style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}
+            >
+              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                {drift.mode === 'race' ? 'Live split' : 'Best lap'}
+              </span>
               <span
-                key={i}
                 style={{
-                  width: compact ? 10 : 14,
-                  height: h,
-                  borderRadius: 2,
-                  backgroundColor:
-                    i < (driftMode === 'race' ? 7 : 5)
-                      ? 'var(--ds-coral)'
-                      : 'var(--ds-border-strong)',
+                  fontFamily: 'var(--app-font-mono)',
+                  fontSize: compact ? 22 : 28,
+                  fontWeight: 500,
+                  lineHeight: 1,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: 'var(--ds-ink)',
                 }}
-              />
-            ))}
+              >
+                {formatLapTime(currentMs)}
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {sectors.map((sec) => (
+                <div key={sec.label} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      fontSize: 11,
+                      color: 'var(--ds-ink-muted)',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    <span>{sec.label}</span>
+                    <span style={{ fontFamily: 'var(--app-font-mono)' }}>{sec.time}</span>
+                  </div>
+                  <div
+                    style={{
+                      width: '100%',
+                      height: 4,
+                      borderRadius: 4,
+                      backgroundColor: 'var(--ds-border)',
+                      overflow: 'hidden',
+                    }}
+                  >
+                    <div
+                      style={{
+                        width: `${sec.pct}%`,
+                        height: '100%',
+                        borderRadius: 4,
+                        backgroundColor:
+                          sec.label === 'Sector 1' ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
+                      }}
+                    />
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        <div
-          style={{ width: '100%', maxWidth: 230, display: 'flex', flexDirection: 'column', gap: 7 }}
-        >
+        <div style={{ display: 'flex', flexDirection: 'row', gap: 8 }}>
           <button
             type="button"
             className="ds-btn"
             onClick={() => {
               hapticSelection()
               if (url) void openExternalUrl(url)
-              else setDriftMode((m) => (m === 'race' ? 'ready' : 'race'))
+              else
+                updateDrift(
+                  drift.mode === 'race'
+                    ? { ...drift, mode: 'ready', lap: drift.lap + 1, bestMs: drift.bestMs - 180 }
+                    : { ...drift, mode: 'race' },
+                )
             }}
             style={{
-              width: '100%',
-              minHeight: compact ? 34 : 38,
-              borderRadius: 10,
+              flex: 1,
+              minHeight: 36,
+              borderRadius: 8,
               backgroundColor: 'var(--ds-inverse)',
               color: 'var(--ds-inverse-ink)',
-              fontSize: 12.5,
-              fontWeight: 650,
+              fontSize: 13,
+              fontWeight: 500,
             }}
           >
-            {driftMode === 'race' ? 'Reset lap' : 'Play as Guest'}
+            {drift.mode === 'race' ? 'Finish lap' : 'Run ghost lap'}
           </button>
           <button
             type="button"
@@ -152,20 +265,24 @@ export function DemoAppCanvas({
             onClick={() => {
               hapticSelection()
               if (url) void openExternalUrl(url)
-              else setDriftMode((m) => (m === 'garage' ? 'ready' : 'garage'))
+              else
+                updateDrift({
+                  ...drift,
+                  mode: drift.mode === 'garage' ? 'ready' : 'garage',
+                })
             }}
             style={{
-              width: '100%',
-              minHeight: compact ? 32 : 36,
-              borderRadius: 10,
+              minHeight: 36,
+              padding: '0 12px',
+              borderRadius: 8,
               backgroundColor: 'var(--ds-screen-card)',
               border: '1px solid var(--ds-border-strong)',
               color: 'var(--ds-ink)',
-              fontSize: 12,
-              fontWeight: 600,
+              fontSize: 13,
+              fontWeight: 500,
             }}
           >
-            {driftMode === 'garage' ? 'Back to race' : 'Garage & Leaderboard'}
+            {drift.mode === 'garage' ? 'Track' : 'Garage'}
           </button>
         </div>
       </div>
@@ -173,18 +290,15 @@ export function DemoAppCanvas({
   }
 
   const doneCount = items.filter((i) => i.done).length
+  const remainingCount = items.length - doneCount
   const visible = items.filter((i) =>
     filter === 'open' ? !i.done : filter === 'done' ? i.done : true,
   )
   const heading = isInbox ? 'Inbox' : app.name
   const subtitle = isInbox
-    ? `${items.length - doneCount} to triage`
-    : `${items.length - doneCount} cooking · ${doneCount} ready`
-
-  const toggleItem = (id: string) => {
-    hapticSelection()
-    setItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
-  }
+    ? `${remainingCount} to triage`
+    : `${remainingCount} cooking · ${doneCount} ready`
+  const nextUp = items.find((i) => !i.done)
 
   return (
     <div
@@ -193,18 +307,16 @@ export function DemoAppCanvas({
         minHeight: 0,
         backgroundColor: 'var(--ds-screen)',
         color: 'var(--ds-ink)',
-        padding: compact ? '16px 13px 12px' : '20px 20px 14px',
+        padding: compact ? 16 : 20,
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'space-between',
-        gap: 10,
+        gap: 12,
         boxSizing: 'border-box',
         overflow: 'hidden',
       }}
     >
-      <div
-        style={{ display: 'flex', flexDirection: 'column', gap: compact ? 8 : 10, minHeight: 0 }}
-      >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 12, minHeight: 0, flex: 1 }}>
         {/* Crisp Header */}
         <div
           style={{
@@ -218,22 +330,22 @@ export function DemoAppCanvas({
             <div
               style={{
                 fontFamily: 'var(--app-font-display)',
-                fontSize: compact ? 17 : 20,
-                fontWeight: 750,
-                letterSpacing: '-0.03em',
-                lineHeight: 1.15,
+                fontSize: compact ? 18 : 20,
+                fontWeight: 600,
+                lineHeight: 1.2,
               }}
             >
               {heading}
             </div>
-            <div style={{ fontSize: 11, color: 'var(--ds-ink-muted)', marginTop: 2 }}>
+            <div style={{ fontSize: 12, color: 'var(--ds-ink-muted)', marginTop: 4 }}>
               {subtitle}
             </div>
           </div>
           <span
             style={{
-              fontSize: 11,
-              fontWeight: 650,
+              fontFamily: 'var(--app-font-mono)',
+              fontSize: 12,
+              fontWeight: 500,
               fontVariantNumeric: 'tabular-nums',
               color: 'var(--ds-ink-secondary)',
             }}
@@ -242,75 +354,144 @@ export function DemoAppCanvas({
           </span>
         </div>
 
-        {/* Tactile Interactive Rows */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 6, overflow: 'hidden' }}>
-          {visible.slice(0, compact ? 3 : 4).map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="ds-btn"
-              onClick={() => toggleItem(item.id)}
-              style={{
-                width: '100%',
-                justifyContent: 'space-between',
-                padding: compact ? '8px 10px' : '10px 12px',
-                borderRadius: 11,
-                backgroundColor: 'var(--ds-screen-card)',
-                border: '1px solid var(--ds-border)',
-                textAlign: 'left',
-                gap: 9,
-              }}
-            >
-              <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-                <span
-                  aria-hidden="true"
-                  style={{
-                    width: 16,
-                    height: 16,
-                    borderRadius: 999,
-                    flexShrink: 0,
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    backgroundColor: item.done ? 'var(--ds-inverse)' : 'transparent',
-                    border: item.done
-                      ? '1px solid transparent'
-                      : '1.5px solid var(--ds-border-strong)',
-                    color: 'var(--ds-inverse-ink)',
-                  }}
-                >
-                  {item.done ? <Glyph name="check" size={10} /> : null}
-                </span>
-                <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+        {/* Desktop Web splits checklist + live timer summary; Phone stays single-column */}
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: compact ? '1fr' : 'minmax(0, 1.35fr) minmax(0, 0.85fr)',
+            gap: 12,
+            minHeight: 0,
+            alignItems: 'start',
+          }}
+        >
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, overflow: 'hidden' }}>
+            {visible.slice(0, compact ? 3 : 4).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="ds-btn"
+                onClick={() => toggleItem(item.id)}
+                style={{
+                  width: '100%',
+                  justifyContent: 'space-between',
+                  padding: compact ? '8px 12px' : '12px',
+                  borderRadius: 10,
+                  backgroundColor: 'var(--ds-screen-card)',
+                  border: '1px solid var(--ds-border)',
+                  textAlign: 'left',
+                  gap: 8,
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                   <span
+                    aria-hidden="true"
                     style={{
-                      fontSize: compact ? 11.5 : 12.5,
-                      fontWeight: 580,
-                      color: item.done ? 'var(--ds-ink-muted)' : 'var(--ds-ink)',
-                      textDecoration: item.done ? 'line-through' : 'none',
-                      overflowWrap: 'anywhere',
+                      width: 16,
+                      height: 16,
+                      borderRadius: 999,
+                      flexShrink: 0,
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      backgroundColor: item.done ? 'var(--ds-inverse)' : 'transparent',
+                      border: item.done
+                        ? '1px solid transparent'
+                        : '1.5px solid var(--ds-border-strong)',
+                      color: 'var(--ds-inverse-ink)',
                     }}
                   >
-                    {item.title}
+                    {item.done ? <Glyph name="check" size={11} /> : null}
                   </span>
-                  <span style={{ fontSize: 10, color: 'var(--ds-ink-muted)' }}>{item.meta}</span>
+                  <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 500,
+                        color: item.done ? 'var(--ds-ink-muted)' : 'var(--ds-ink)',
+                        textDecoration: item.done ? 'line-through' : 'none',
+                        overflowWrap: 'anywhere',
+                      }}
+                    >
+                      {item.title}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: 11,
+                        color: 'var(--ds-ink-muted)',
+                        fontVariantNumeric: 'tabular-nums',
+                      }}
+                    >
+                      {item.meta}
+                    </span>
+                  </div>
                 </div>
+                <Glyph name="chevron-right" size={12} color="var(--ds-ink-muted)" />
+              </button>
+            ))}
+          </div>
+
+          {!compact ? (
+            <div
+              style={{
+                padding: 16,
+                borderRadius: 12,
+                backgroundColor: 'var(--ds-screen-card)',
+                border: '1px solid var(--ds-border)',
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 12,
+              }}
+            >
+              <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                {nextUp ? (isInbox ? 'Next item' : 'Active timer') : 'Status'}
+              </span>
+              <div
+                style={{
+                  fontFamily: 'var(--app-font-mono)',
+                  fontSize: 28,
+                  fontWeight: 500,
+                  lineHeight: 1,
+                  fontVariantNumeric: 'tabular-nums',
+                  color: nextUp ? 'var(--ds-ink)' : 'var(--ds-emerald)',
+                }}
+              >
+                {nextUp ? (isInbox ? `${remainingCount} open` : '34:50') : 'Done'}
               </div>
-              <Glyph name="chevron-right" size={12} color="var(--ds-ink-muted)" />
-            </button>
-          ))}
+              <div style={{ fontSize: 13, color: 'var(--ds-ink-secondary)', lineHeight: 1.4 }}>
+                {nextUp ? nextUp.title : 'All dishes are ready to serve'}
+              </div>
+              <div
+                style={{
+                  width: '100%',
+                  height: 4,
+                  borderRadius: 4,
+                  backgroundColor: 'var(--ds-border)',
+                  overflow: 'hidden',
+                }}
+              >
+                <div
+                  style={{
+                    width: `${Math.round((doneCount / Math.max(1, items.length)) * 100)}%`,
+                    height: '100%',
+                    borderRadius: 4,
+                    backgroundColor: 'var(--ds-coral)',
+                  }}
+                />
+              </div>
+            </div>
+          ) : null}
         </div>
       </div>
 
-      {/* Floating Bottom Control Pill (Machined Monochrome) */}
-      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 2 }}>
+      {/* Bottom Filter Control (concentric 10px / 6px) */}
+      <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
         <div
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            gap: 3,
-            padding: 3,
-            borderRadius: 999,
+            gap: 4,
+            padding: 4,
+            borderRadius: 10,
             backgroundColor: 'var(--ds-surface-2)',
             border: '1px solid var(--ds-border)',
           }}
@@ -324,16 +505,16 @@ export function DemoAppCanvas({
                 className="ds-btn"
                 onClick={() => {
                   hapticSelection()
-                  setFilter(tab)
+                  updateFilter(tab)
                 }}
                 style={{
-                  minHeight: 24,
-                  padding: '0 10px',
-                  borderRadius: 999,
+                  minHeight: 28,
+                  padding: '0 12px',
+                  borderRadius: 6,
                   backgroundColor: active ? 'var(--ds-inverse)' : 'transparent',
                   color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
-                  fontSize: 10.5,
-                  fontWeight: 620,
+                  fontSize: 12,
+                  fontWeight: 500,
                   textTransform: 'capitalize',
                 }}
               >

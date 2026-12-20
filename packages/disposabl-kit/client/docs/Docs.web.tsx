@@ -122,7 +122,7 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
           >
             <span className="docs-search-trigger-left">
               <SearchIcon />
-              <span className="kc-hide-mobile">Search docs…</span>
+              <span className="kc-hide-mobile">Search docs</span>
             </span>
             <span className="kc-kbd kc-hide-mobile">⌘K</span>
           </button>
@@ -328,7 +328,7 @@ export function DocsPage({ site, page, initialSearchIndex = [] }: DocsPageProps)
                     window.location.href = hits[activeHit]!.href
                   }
                 }}
-                placeholder="Search documentation…"
+                placeholder="Search documentation"
                 aria-label="Search documentation"
                 className="docs-modal-input"
               />

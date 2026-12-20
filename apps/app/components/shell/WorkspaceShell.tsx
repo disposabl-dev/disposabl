@@ -300,7 +300,6 @@ function NativeTabsBody() {
             tabBarIcon: isIos
               ? { type: 'sfSymbol', name: 'bubble.left.and.bubble.right' }
               : ChatTabIcon,
-            tabBarBadge: chatActive && activeTab !== 'chat' ? '•' : undefined,
           }}
         />
         <Tabs.Screen
@@ -441,7 +440,7 @@ function DesktopSidebarBody() {
     return (
       <>
         <DesktopCommandBindings onToggleSplit={duo.toggleSplit} />
-        <div className="ds-root">
+        <div className="ds-root ds-desktop-surface">
           <DesktopRail
             duoActive={duo.isSplit}
             canToggleDuo={duo.canToggleSplit}
@@ -477,9 +476,18 @@ function DesktopSidebarBody() {
                     }}
                   >
                     <DesktopTopBar
-                      title={topTitle}
+                      title={
+                        showDetailBack
+                          ? 'Apps'
+                          : activeTab === 'chat'
+                            ? 'Chat'
+                            : activeTab === 'apps'
+                              ? 'Apps'
+                              : 'Guides'
+                      }
                       showBack={showDetailBack}
                       onBack={() => selectApp(null, true)}
+                      splitPaneHeader
                     />
                     <div
                       style={{

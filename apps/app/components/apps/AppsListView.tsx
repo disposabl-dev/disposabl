@@ -1,4 +1,5 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
+import { platform as currentPlatform } from 'one'
 import type { ReactNode } from 'react'
 import { useEffect, useMemo, useState } from 'react'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
@@ -10,23 +11,7 @@ import {
 } from '../../lib/types'
 import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
 import { Glyph, PlatformIcon, PlatformStatusGlyph } from '../design/Icons'
-
-const CORE_PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey | 'all'; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'web', label: 'Web' },
-  { id: 'ios', label: 'iOS' },
-  { id: 'android', label: 'Android' },
-  { id: 'macos', label: 'Mac' },
-]
-
-export const EXTRA_PLATFORM_FILTERS: ReadonlyArray<{ id: PlatformKey; label: string }> = [
-  { id: 'mcp', label: 'MCP' },
-  { id: 'api', label: 'API' },
-  { id: 'cli', label: 'CLI' },
-  { id: 'sdk', label: 'SDK' },
-  { id: 'claude-plugin', label: 'Claude' },
-  { id: 'codex-plugin', label: 'Codex' },
-]
+import { DEV_PLATFORM_OPTIONS, PlatformFilterDropdown } from '../design/PlatformSelector'
 
 export type AppsListDeploymentSummary = {
   _id?: string
@@ -265,7 +250,7 @@ export function AppsListView<T extends AppsListViewItem>({
   }, [apps, platformFilter, query])
 
   const availableExtraFilters = useMemo(
-    () => EXTRA_PLATFORM_FILTERS.filter((f) => apps.some((a) => a.platforms.includes(f.id))),
+    () => DEV_PLATFORM_OPTIONS.filter((f) => apps.some((a) => a.platforms.includes(f.key))),
     [apps],
   )
 
@@ -281,53 +266,9 @@ export function AppsListView<T extends AppsListViewItem>({
     )
   }
 
-  const filterChips = (
-    <>
-      {CORE_PLATFORM_FILTERS.map((f) => (
-        <button
-          key={f.id}
-          type="button"
-          className="ds-btn ds-filter-chip"
-          aria-pressed={platformFilter === f.id}
-          onClick={() => {
-            onSelectionFeedback?.()
-            setPlatformFilter(f.id)
-          }}
-        >
-          {f.id !== 'all' ? <PlatformIcon platform={f.id} size={13.5} /> : null}
-          <span>{f.label}</span>
-        </button>
-      ))}
-      {availableExtraFilters.length > 0 && renderExtraFilter
-        ? renderExtraFilter({
-            value: platformFilter,
-            options: availableExtraFilters,
-            onChange: (next) => {
-              onSelectionFeedback?.()
-              setPlatformFilter(next)
-            },
-          })
-        : availableExtraFilters.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              className="ds-btn ds-filter-chip"
-              aria-pressed={platformFilter === f.id}
-              onClick={() => {
-                onSelectionFeedback?.()
-                setPlatformFilter(f.id)
-              }}
-            >
-              <PlatformIcon platform={f.id} size={13.5} />
-              <span>{f.label}</span>
-            </button>
-          ))}
-    </>
-  )
-
   return (
     <main
-      className={`ds-apps-grid-container ds-apps-page${compact ? ' is-compact' : ' ds-scroll-pad'}`}
+      className={`ds-apps-grid-container ds-apps-page${compact ? ' is-compact' : ` ds-scroll-pad${currentPlatform === 'android' ? ' is-android' : ''}`}`}
     >
       {mcp?.error ? (
         <div role="alert" className="ds-modal-alert">
@@ -335,16 +276,16 @@ export function AppsListView<T extends AppsListViewItem>({
         </div>
       ) : null}
 
-      <div className="ds-row">
+      <div className="ds-row" style={{ gap: 8 }}>
         <div className="ds-search-box">
-          <Glyph name="search" size={15} color="var(--ds-ink-muted)" />
+          <Glyph name="search" size={16} color="var(--ds-ink-muted)" />
           {renderSearchInput ? (
             renderSearchInput({ value: query, onChange: setQuery })
           ) : (
             <input
               type="text"
               aria-label="Search apps"
-              placeholder="Search apps…"
+              placeholder="Search apps"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               className="ds-search-input"
@@ -356,12 +297,26 @@ export function AppsListView<T extends AppsListViewItem>({
               className="ds-btn"
               aria-label="Clear search"
               onClick={() => setQuery('')}
-              style={{ width: 24, height: 24, color: 'var(--ds-ink-muted)' }}
+              style={{ width: 28, height: 28, color: 'var(--ds-ink-muted)' }}
             >
               <Glyph name="close" size={14} />
             </button>
+          ) : currentPlatform === 'macos' || currentPlatform === 'web' ? (
+            <kbd className="ds-kbd ds-search-kbd" aria-hidden="true">
+              ⌘K
+            </kbd>
           ) : null}
         </div>
+
+        <PlatformFilterDropdown
+          value={platformFilter}
+          extraOptions={availableExtraFilters}
+          onChange={(next) => {
+            onSelectionFeedback?.()
+            setPlatformFilter(next)
+          }}
+        />
+
         {onCreateApp ? (
           <button
             type="button"
@@ -369,25 +324,10 @@ export function AppsListView<T extends AppsListViewItem>({
             aria-label="Create new app"
             onClick={onCreateApp}
           >
-            <Glyph name="plus" size={17} />
+            <Glyph name="plus" size={16} />
           </button>
         ) : null}
       </div>
-
-      {renderFilterContainer ? (
-        <div role="group" aria-label="Filter by platform">
-          {renderFilterContainer(filterChips)}
-        </div>
-      ) : (
-        <div
-          role="group"
-          aria-label="Filter by platform"
-          className="ds-row"
-          style={{ gap: 6, overflowX: 'auto', paddingBottom: 2 }}
-        >
-          {filterChips}
-        </div>
-      )}
 
       {loading ? (
         <div className="ds-row-list" role="status" aria-label="Loading apps">
@@ -493,8 +433,7 @@ export function AppsListView<T extends AppsListViewItem>({
                       className="ds-truncate"
                       style={{
                         fontSize: 15,
-                        fontWeight: 640,
-                        letterSpacing: '-0.015em',
+                        fontWeight: 500,
                         color: 'var(--ds-ink)',
                       }}
                     >
@@ -534,17 +473,7 @@ export function AppsListView<T extends AppsListViewItem>({
                   {issue === 'building' && rowPlatforms.length === 0 ? (
                     <DisposablInlineLoader />
                   ) : null}
-                  <span
-                    aria-hidden="true"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      width: 20,
-                      color: 'var(--ds-ink-muted)',
-                      flexShrink: 0,
-                    }}
-                  >
+                  <span aria-hidden="true" className="ds-app-row-chevron">
                     <Glyph name="chevron-right" size={14} />
                   </span>
                 </div>

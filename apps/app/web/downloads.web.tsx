@@ -15,11 +15,11 @@ export default function DownloadsPage() {
       </Head>
       <PublicPageShell activePage="downloads">
         <section className="ds-pub-hero">
-          <h1 className="ds-pub-h1">Build on every screen.</h1>
+          <h1 className="ds-pub-h1">Disposabl on every device</h1>
           <p className="ds-pub-subtitle">
-            Install Disposabl on iPhone, Android, or Mac, or open it right in your browser.
+            Install on iPhone, Android, or Mac, or open the studio in your browser
           </p>
-          <div style={{ paddingTop: 6 }}>
+          <div className="ds-pub-hero-cta">
             <Link href="/?tab=chat" className="ds-pub-accent-cta">
               Open in browser
             </Link>
@@ -36,8 +36,8 @@ export default function DownloadsPage() {
               className="ds-pub-download-row"
             >
               <div className="ds-pub-download-info">
-                <PlatformIcon platform={item.key} size={26} />
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <PlatformIcon platform={item.key} size={24} monochrome />
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                   <span className="ds-pub-download-title">{item.name}</span>
                   <span className="ds-pub-download-sub">{item.subtitle}</span>
                 </div>

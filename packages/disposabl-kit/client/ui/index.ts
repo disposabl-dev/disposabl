@@ -10,6 +10,7 @@ export {
   GlassCard,
   Input,
   ListRow,
+  ModalClose,
   Section,
   Segmented,
   Sheet,

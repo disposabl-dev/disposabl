@@ -1,5 +1,6 @@
+import { ModalClose } from '@disposabl/kit/client/ui'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import { Dialog, Scroll } from 'one/ui'
+import { Dialog, SafeArea, Scroll } from 'one/ui'
 import { useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
@@ -47,47 +48,58 @@ function DomainsSheetFrame({
           aria-label={`Custom domains for ${app.name}`}
           style={{
             maxWidth: 540,
+            height: 'min(680px, 86vh)',
             maxHeight: '86vh',
+            padding: 0,
+            gap: 0,
+            overflow: 'hidden',
           }}
         >
-          <div className="ds-row-between">
-            <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
-              <Glyph name="globe" size={17} color="var(--ds-ink-secondary)" />
-              <div className="ds-col" style={{ minWidth: 0, gap: 1 }}>
-                <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
-                  Domains
-                </Dialog.Title>
-                <span
-                  className="ds-truncate"
-                  style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)', maxWidth: 200 }}
-                >
-                  {app.name}
-                </span>
+          <SafeArea.View
+            edges={['left', 'right', 'bottom']}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div className="ds-row-between" style={{ padding: '16px 20px 12px', flexShrink: 0 }}>
+              <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
+                <Glyph name="globe" size={16} color="var(--ds-ink-secondary)" />
+                <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
+                  <Dialog.Title className="ds-modal-title">Domains</Dialog.Title>
+                  <span
+                    className="ds-truncate"
+                    style={{ fontSize: 12, color: 'var(--ds-ink-muted)', maxWidth: 220 }}
+                  >
+                    {app.name}
+                  </span>
+                </div>
+              </div>
+              <div className="ds-row" style={{ gap: 8 }}>
+                {(payload?.domains.length ?? 0) > 0 ? (
+                  <button
+                    type="button"
+                    className="ds-btn ds-icon-circle-sm"
+                    aria-label="Refresh all domains"
+                    disabled={refreshing}
+                    onClick={onRefreshAll}
+                  >
+                    <Glyph name="refresh" size={16} />
+                  </button>
+                ) : null}
+                <ModalClose onClose={() => onOpenChange(false)} label="Close domains" />
               </div>
             </div>
-            <div className="ds-row" style={{ gap: 6 }}>
-              {(payload?.domains.length ?? 0) > 0 ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-icon-circle-sm"
-                  aria-label="Refresh all domains"
-                  disabled={refreshing}
-                  onClick={onRefreshAll}
-                >
-                  <Glyph name="refresh" size={15} />
-                </button>
-              ) : null}
-              <Dialog.Close className="ds-btn ds-icon-circle-sm" aria-label="Close domains">
-                <Glyph name="close" size={16} />
-              </Dialog.Close>
-            </div>
-          </div>
 
-          <Scroll style={{ maxHeight: '66vh' }} keyboardDismissMode="interactive">
-            <div className="ds-col" style={{ paddingBottom: 8, gap: 12 }}>
-              {children}
-            </div>
-          </Scroll>
+            <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
+              <div className="ds-col" style={{ padding: '0 20px 20px', gap: 12 }}>
+                {children}
+              </div>
+            </Scroll>
+          </SafeArea.View>
         </Dialog.Popup>
       </Dialog.Viewport>
     </Dialog.Root>

@@ -16,10 +16,8 @@ export default function PricingPage() {
       </Head>
       <PublicPageShell activePage="pricing">
         <section className="ds-pub-hero">
-          <h1 className="ds-pub-h1">Simple credits. Every platform.</h1>
-          <p className="ds-pub-subtitle">
-            One balance works across iPhone, Android, Mac, and the web.
-          </p>
+          <h1 className="ds-pub-h1">Simple credit plans</h1>
+          <p className="ds-pub-subtitle">One balance across iPhone, Android, Mac, and the web</p>
         </section>
 
         <section className="ds-pub-pricing-grid" aria-label="Monthly plans">
@@ -39,14 +37,14 @@ export default function PricingPage() {
 
                 <p className="ds-pub-plan-detail">
                   {plan.credits.toLocaleString()} credits every month for building, previewing, and
-                  shipping apps.
+                  shipping apps
                 </p>
 
                 <Link
-                  href="/sign-in"
+                  href="/login"
                   className={isPro ? 'ds-pub-accent-cta' : 'ds-pub-secondary-cta'}
                 >
-                  Start {plan.name}
+                  Choose {plan.name}
                 </Link>
               </div>
             )
@@ -58,10 +56,10 @@ export default function PricingPage() {
             <div className="ds-pub-topup-copy">
               <span className="ds-pub-topup-title">Need extra credits?</span>
               <span className="ds-pub-topup-sub">
-                Add {topup.credits.toLocaleString()} non-expiring credits once for ${topup.dollars}.
+                Add {topup.credits.toLocaleString()} non-expiring credits once for ${topup.dollars}
               </span>
             </div>
-            <Link href="/sign-in" className="ds-pub-secondary-cta">
+            <Link href="/login" className="ds-pub-secondary-cta">
               Buy {topup.credits.toLocaleString()} credits
             </Link>
           </section>

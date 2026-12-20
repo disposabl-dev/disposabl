@@ -74,11 +74,11 @@ export function TestStore({ order, es, busy, error, close, confirm }: Props) {
             {busy ? (es ? 'Procesando…' : 'Processing…') : action}
           </Button>
           {!end && (
-            <Button disabled={busy} onClick={() => close(true)}>
+            <Button className="payment-ghost" disabled={busy} onClick={() => close(true)}>
               {es ? 'Simular rechazo' : 'Simulate decline'}
             </Button>
           )}
-          <Button disabled={busy} onClick={() => close()}>
+          <Button className="payment-ghost" disabled={busy} onClick={() => close()}>
             {es ? 'Cancelar' : 'Cancel'}
           </Button>
         </Dialog.Popup>

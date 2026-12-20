@@ -1,16 +1,18 @@
 .kit-content-page {
   color-scheme: light dark;
-  --kc-bg: var(--app-background, light-dark(#ffffff, #000000));
-  --kc-fg: var(--app-foreground, light-dark(#111113, #f4f4f6));
-  --kc-muted: var(--ds-ink-secondary, light-dark(#5c5c64, #a1a1aa));
-  --kc-subtle: var(--ds-ink-muted, light-dark(#8a8a93, #71717a));
-  --kc-line: var(--ds-border, light-dark(rgba(17, 17, 19, 0.085), rgba(255, 255, 255, 0.11)));
-  --kc-line-strong: var(--ds-border-strong, light-dark(rgba(17, 17, 19, 0.16), rgba(255, 255, 255, 0.2)));
-  --kc-surface: var(--ds-surface, light-dark(#ffffff, #0b0b0c));
-  --kc-surface-soft: var(--app-control, light-dark(#f4f4f6, #141416));
-  --kc-surface-code: light-dark(#fafafa, #0d0d0f);
-  --kc-inverse: var(--ds-inverse, light-dark(#141416, #f4f4f6));
-  --kc-inverse-ink: var(--ds-inverse-ink, light-dark(#ffffff, #000000));
+  --kc-bg: var(--ds-bg-editorial, var(--app-background, light-dark(#f8f5ef, #0b0c0e)));
+  --kc-fg: var(--ds-ink, var(--app-foreground, light-dark(#101a32, #f8f5ef)));
+  --kc-muted: var(--ds-ink-secondary, light-dark(#3b4658, #b4bac6));
+  --kc-subtle: var(--ds-ink-muted, light-dark(#55606e, #8f96a4));
+  --kc-line: var(--ds-border, light-dark(rgba(16, 26, 50, 0.08), rgba(248, 245, 239, 0.09)));
+  --kc-line-strong: var(--ds-border-strong, light-dark(rgba(16, 26, 50, 0.15), rgba(248, 245, 239, 0.16)));
+  --kc-surface: var(--ds-surface, light-dark(#ffffff, #141518));
+  --kc-surface-soft: var(--ds-surface-2, var(--app-control, light-dark(#f2f0eb, #1b1d21)));
+  --kc-surface-code: light-dark(#f7f5f0, #111214);
+  --kc-inverse: var(--ds-inverse, light-dark(#101a32, #f8f5ef));
+  --kc-inverse-ink: var(--ds-inverse-ink, light-dark(#f8f5ef, #0b0d12));
+  --kc-focus: var(--ds-focus, light-dark(#1d63b8, #7cc0ff));
+  --kc-ease: var(--ds-ease, cubic-bezier(0.22, 1, 0.36, 1));
   --kc-get-fg: light-dark(#146c43, #34d399);
   --kc-get-bg: light-dark(#e9f5ee, #0f261b);
   --kc-post-fg: light-dark(#1d4ed8, #60a5fa);
@@ -37,11 +39,16 @@
   box-sizing: border-box;
 }
 
+.kit-content-page :focus-visible {
+  outline: 2px solid var(--kc-focus);
+  outline-offset: 2px;
+}
+
 .kc-topbar {
   position: sticky;
   top: 0;
   z-index: 40;
-  min-height: 58px;
+  min-height: 56px;
   border-bottom: 1px solid var(--kc-line);
   background: var(--kc-bg);
   padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
@@ -49,7 +56,7 @@
 
 .kc-topbar-inner {
   max-width: 1440px;
-  min-height: 42px;
+  min-height: 40px;
   margin: 0 auto;
   display: flex;
   align-items: center;
@@ -73,13 +80,12 @@
 .kc-brand {
   display: inline-flex;
   align-items: center;
-  gap: 9px;
+  gap: 8px;
   min-height: 36px;
   color: var(--kc-fg);
   text-decoration: none;
   font-size: 15px;
-  font-weight: 680;
-  letter-spacing: -0.02em;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -88,14 +94,15 @@
 .kc-badge {
   display: inline-flex;
   align-items: center;
-  height: 22px;
+  height: 24px;
   padding: 0 8px;
-  border-radius: 999px;
+  border-radius: 6px;
   background: var(--kc-surface-soft);
   border: 1px solid var(--kc-line);
   color: var(--kc-muted);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -103,13 +110,14 @@
   display: inline-flex;
   align-items: center;
   height: 32px;
-  padding: 0 11px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: 8px;
   color: var(--kc-muted);
   text-decoration: none;
   font-size: 13px;
-  font-weight: 560;
+  font-weight: 500;
   white-space: nowrap;
+  transition: color 140ms var(--kc-ease), background-color 140ms var(--kc-ease);
 }
 
 .kc-nav-link:hover {
@@ -121,19 +129,20 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   height: 32px;
   padding: 0 12px;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 1px solid var(--kc-line);
   background: var(--kc-surface);
   color: var(--kc-fg);
   font: inherit;
-  font-size: 12.5px;
-  font-weight: 580;
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  transition: border-color 140ms var(--kc-ease), background-color 140ms var(--kc-ease);
 }
 
 .kc-btn:hover {

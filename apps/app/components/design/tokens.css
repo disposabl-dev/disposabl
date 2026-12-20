@@ -1,4 +1,7 @@
-/* Canonical Disposabl Brand Tokens — Single Source of Truth (Light Alabaster/Cream <-> Pure #000000 OLED Dark) */
+/* Canonical Disposabl Brand Tokens — Single Source of Truth
+ * Light: Warm Alabaster/Cream (#f8f7f5 / #f8f5ef) + Midnight Ink (#101a32) + Vermilion Coral (#be2e21)
+ * Dark: Pure OLED Black (#000000) on mobile; stepped warm-graphite surfaces on macOS & Web desktop.
+ */
 :root {
   color-scheme: light dark;
   --app-logo-dark-filter: none;
@@ -8,16 +11,22 @@
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Inter', 'Segoe UI', Roboto, system-ui,
     sans-serif;
   --app-font-display:
-    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', system-ui, sans-serif;
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Inter', 'Segoe UI', Roboto, system-ui,
+    sans-serif;
   --app-font-mono: 'SF Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   --app-radius: 12px;
+
+  /* Motion (single ease-out curve across every surface) */
+  --ds-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ds-dur-fast: 140ms;
+  --ds-dur-med: 200ms;
 
   /* @disposabl/kit compatibility */
   --app-background: light-dark(#f8f7f5, #000000);
   --app-foreground: light-dark(#101a32, #f8f5ef);
   --app-control: light-dark(#f2f0eb, #17181b);
 
-  /* Surfaces (Warm Alabaster & Editorial Cream <-> Pure #000000 OLED Black) */
+  /* Surfaces (Warm Alabaster & Editorial Cream <-> Pure #000000 OLED Dark on mobile) */
   --ds-bg: light-dark(#f8f7f5, #000000);
   --ds-bg-editorial: light-dark(#f8f5ef, #000000);
   --ds-canvas: light-dark(#f0ede6, #000000);
@@ -33,23 +42,23 @@
   --ds-selected: light-dark(#eae7df, #1e2024);
   --ds-hover: light-dark(#efece5, #16171a);
 
-  /* Conversation Surfaces (Warm Tonal Light <-> Tonal Obsidian Dark) */
+  /* Conversation Surfaces */
   --ds-bubble-user: light-dark(#edeae3, #1c1d21);
   --ds-bubble-user-ink: light-dark(#101a32, #f8f5ef);
-  --ds-bubble-m3: light-dark(#e7ebf4, #1e222b);
+  --ds-bubble-m3: light-dark(#edeae3, #1c1d21);
   --ds-inverse: light-dark(#101a32, #f8f5ef);
   --ds-inverse-ink: light-dark(#f8f5ef, #0b0d12);
 
-  /* Glass, Hairlines & Focus (WCAG 1.4.11 >= 3:1 Controls) */
-  --ds-glass-bg: light-dark(rgba(255, 255, 255, 0.78), rgba(22, 23, 27, 0.76));
-  --ds-glass-border: light-dark(rgba(16, 26, 50, 0.10), rgba(248, 245, 239, 0.14));
-  --ds-border: light-dark(rgba(16, 26, 50, 0.085), rgba(248, 245, 239, 0.095));
-  --ds-border-strong: light-dark(rgba(16, 26, 50, 0.16), rgba(248, 245, 239, 0.17));
+  /* Glass, Hairlines & Focus (quiet 8% hairlines) */
+  --ds-glass-bg: light-dark(rgba(255, 255, 255, 0.82), rgba(22, 23, 27, 0.8));
+  --ds-glass-border: light-dark(rgba(16, 26, 50, 0.09), rgba(248, 245, 239, 0.12));
+  --ds-border: light-dark(rgba(16, 26, 50, 0.08), rgba(248, 245, 239, 0.09));
+  --ds-border-strong: light-dark(rgba(16, 26, 50, 0.15), rgba(248, 245, 239, 0.16));
   --ds-control-border: light-dark(#7c8491, #6b707d);
   --ds-focus: light-dark(#1d63b8, #7cc0ff);
   --ds-cutout: var(--ds-bg);
 
-  /* Ink Hierarchy (WCAG AA+ Verified >= 4.5:1 across both modes) */
+  /* Ink Hierarchy (3 crisp roles, WCAG AA+ >= 4.5:1) */
   --ds-ink: light-dark(#101a32, #f8f5ef);
   --ds-ink-secondary: light-dark(#3b4658, #b4bac6);
   --ds-ink-muted: light-dark(#55606e, #8f96a4);
@@ -76,28 +85,16 @@
   --ds-neutral-soft: light-dark(#eae7df, #1e2025);
   --ds-ota: light-dark(#146c43, #34d399);
 
-  /* Navy-tinted Optical Elevation (Zero glowing shadows in OLED dark mode) */
-  --ds-shadow-sm:
-    0 1px 2px light-dark(rgba(16, 26, 50, 0.05), transparent),
-    0 4px 12px light-dark(rgba(16, 26, 50, 0.05), transparent);
+  /* Quiet Neutral Elevation (Zero shadows in dark mode) */
+  --ds-shadow-sm: 0 1px 2px light-dark(rgba(16, 26, 50, 0.05), transparent);
   --ds-shadow-md:
-    0 2px 6px light-dark(rgba(16, 26, 50, 0.06), transparent),
-    0 16px 38px light-dark(rgba(16, 26, 50, 0.09), transparent);
+    0 1px 3px light-dark(rgba(16, 26, 50, 0.05), transparent),
+    0 8px 24px light-dark(rgba(16, 26, 50, 0.06), transparent);
   --ds-shadow-lg:
-    0 8px 24px light-dark(rgba(16, 26, 50, 0.08), transparent),
-    0 28px 64px light-dark(rgba(16, 26, 50, 0.13), transparent);
+    0 4px 12px light-dark(rgba(16, 26, 50, 0.06), transparent),
+    0 16px 40px light-dark(rgba(16, 26, 50, 0.09), transparent);
 
-  /* Story Ring Gradient */
-  --ds-story-ring: conic-gradient(
-    from 215deg,
-    #ff6b57 0deg,
-    #e88b48 115deg,
-    #146c43 225deg,
-    #34d399 295deg,
-    #ff6b57 360deg
-  );
-
-  /* Spacing Scale (4 / 8 / 12 / 16 / 24 / 32 / 48) */
+  /* Spacing Scale (strict 4px grid) */
   --ds-s1: 4px;
   --ds-s2: 8px;
   --ds-s3: 12px;
@@ -107,13 +104,34 @@
   --ds-s7: 48px;
 
   /* Concentric Radii */
+  --ds-r-xs: 6px;
   --ds-r-sm: 8px;
   --ds-r-tile: 12px;
   --ds-r-md: 16px;
-  --ds-r-lg: 22px;
+  --ds-r-lg: 20px;
   --ds-r-m3: 28px;
   --ds-r-xl: 24px;
   --ds-r-pill: 999px;
+}
+
+/* Stepped dark surfaces on macOS & Web desktop (mobile stays pure #000000 OLED) */
+.ds-desktop-surface,
+.ds-pub-site {
+  --app-background: light-dark(#f8f7f5, #0b0c0e);
+  --ds-bg: light-dark(#f8f7f5, #0b0c0e);
+  --ds-bg-editorial: light-dark(#f8f5ef, #0b0c0e);
+  --ds-sidebar: light-dark(#f2f0eb, #111214);
+  --ds-canvas: light-dark(#f0ede6, #07080a);
+  --ds-screen: light-dark(#ffffff, #111214);
+  --ds-screen-card: light-dark(#f7f5f0, #16181c);
+  --ds-surface: light-dark(#ffffff, #141518);
+  --ds-surface-2: light-dark(#f2f0eb, #1b1d21);
+  --ds-surface-3: light-dark(#e9e6df, #23262c);
+  --ds-elevated: light-dark(#ffffff, #181a1e);
+  --ds-selected: light-dark(#eae7df, #202227);
+  --ds-hover: light-dark(#efece5, #181a1e);
+  --ds-bubble-user: light-dark(#edeae3, #1b1d21);
+  --ds-cutout: var(--ds-bg);
 }
 
 html.t_light,

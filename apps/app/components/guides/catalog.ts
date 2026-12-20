@@ -85,7 +85,7 @@ export const GUIDE_STORIES: readonly GuideStory[] = [
         id: 'voice-1',
         category: 'Dictation',
         headline: 'Speak your next idea',
-        caption: 'Tap the microphone in Chat to dictate tweaks while walking or testing on phone.',
+        caption: 'Use the microphone in Chat to dictate tweaks hands-free from any device.',
         art: 'voice',
         tryPrompt:
           'Build a daily habit tracker with gentle streak rings, quick check-ins, and calm haptics',
