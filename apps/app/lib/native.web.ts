@@ -67,3 +67,12 @@ export function pickDocuments(opts: { type: string[]; multiple?: boolean }): Pro
     input.click()
   })
 }
+
+export function fileToPreviewUri(file: unknown): string {
+  const f = file as { uri?: string } | null
+  if (typeof f?.uri === 'string' && f.uri) return f.uri
+  if (typeof URL !== 'undefined' && typeof Blob !== 'undefined' && file instanceof Blob) {
+    return URL.createObjectURL(file)
+  }
+  return ''
+}

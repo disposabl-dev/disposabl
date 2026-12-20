@@ -50,5 +50,8 @@
 .mobile-agreement span, .mobile-agreement button { font-size: 12px; line-height: 17px; color: var(--app-foreground); opacity: 0.72; }
 .mobile-agreement button { border: 0; padding: 10px 2px; background-color: transparent; text-decoration: underline; }
 .mobile-inline { display: flex; flex-direction: row; align-items: center; gap: 4px; }
+.settings-alert-viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
+.settings-alert-backdrop { position: fixed; inset: 0; background-color: light-dark(rgba(16, 26, 50, 0.36), rgba(0, 0, 0, 0.72)); }
+.settings-alert-popup { position: relative; z-index: 81; width: min(360px, 100%); padding: 22px; border-radius: 22px; background-color: var(--surface); color: var(--app-foreground); border: 1px solid var(--separator); display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; font-family: var(--app-font); }
 @media (prefers-color-scheme: light) { .welcome-theme { --app-background: #f8f5ef; --app-foreground: #101a32; --button-text: #ffffff; } }
 @media (prefers-color-scheme: dark) { .welcome-theme { --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; } }

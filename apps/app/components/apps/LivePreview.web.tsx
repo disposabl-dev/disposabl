@@ -318,11 +318,11 @@ export function LivePreview({
       className="ds-workbench-stage"
       style={{
         width: '100%',
-        minHeight: compact ? 300 : flush ? 440 : 330,
+        minHeight: compact ? 320 : flush ? 520 : 340,
         borderRadius: flush ? 0 : 16,
         border: flush ? 'none' : '1px solid var(--ds-border)',
         borderBottom: '1px solid var(--ds-border)',
-        padding: edgeToEdge ? 0 : flush ? '12px 16px 16px' : '12px 14px 14px',
+        padding: edgeToEdge ? 0 : flush ? '14px 18px 18px' : '12px 14px 14px',
         flexDirection: 'column',
       }}
     >
@@ -330,7 +330,7 @@ export function LivePreview({
         style={{
           width: frameWidth,
           maxWidth: '100%',
-          height: compact ? 276 : flush ? 440 : 304,
+          height: compact ? 300 : flush ? 520 : 320,
           display: 'flex',
           flexDirection: 'column',
           gap: edgeToEdge ? 0 : 7,

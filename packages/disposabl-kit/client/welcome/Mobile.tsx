@@ -10,7 +10,7 @@ import {
   getUserScheme,
   setUserScheme,
 } from 'one'
-import { Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
+import { AlertDialog, Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
 import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
 import { api as backendApi } from '../../../backend/convex/_generated/api'
 import { paymentsEnabled } from '../../features'
@@ -176,13 +176,26 @@ function Profile({
   open: () => void
 }) {
   const account = useQuery(api.account, signedIn ? {} : 'skip')
+  const [revealIdentity, setRevealIdentity] = useState(false)
   const label = signedIn
     ? (account?.label ?? (es ? 'Cuenta' : 'Account'))
     : es
       ? 'Registrarse / Iniciar sesión'
       : 'Sign up / Sign in'
+  const showBlurred = Boolean(signedIn && account?.label && !revealIdentity)
   return (
-    <Button className="settings-profile" aria-label={label} onClick={open}>
+    <Button
+      className="settings-profile"
+      aria-label={signedIn && showBlurred ? (es ? 'Mostrar cuenta' : 'Reveal account') : label}
+      onClick={() => {
+        if (signedIn && account?.label && !revealIdentity) {
+          One.Haptics.selection()
+          setRevealIdentity(true)
+          return
+        }
+        open()
+      }}
+    >
       <div className="settings-avatar" aria-hidden="true">
         {account ? (
           <strong>{account.label.slice(0, 2).toUpperCase()}</strong>
@@ -190,7 +203,22 @@ function Profile({
           <Icon name="person" size={30} />
         )}
       </div>
-      <strong className="settings-label">{label}</strong>
+      <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, textAlign: 'left' }}>
+        <strong
+          style={
+            showBlurred
+              ? { filter: 'blur(6px)', transition: 'filter 180ms ease' }
+              : { transition: 'filter 180ms ease' }
+          }
+        >
+          {label}
+        </strong>
+        {showBlurred ? (
+          <span style={{ fontSize: 12, opacity: 0.65 }}>
+            {es ? 'Toca para mostrar' : 'Tap to reveal'}
+          </span>
+        ) : null}
+      </div>
       <span aria-hidden="true">›</span>
     </Button>
   )
@@ -236,57 +264,79 @@ function DeleteAccount({ es, close }: { es: boolean; close: () => void }) {
     try {
       await deleteAccount({})
       await signOut().catch(() => {})
+      setConfirming(false)
       close()
     } catch {
+      One.Haptics.notification('error')
       setError(es ? 'No se pudo eliminar la cuenta.' : 'Couldn’t delete your account. Try again.')
       setPending(false)
     }
   }
 
-  if (!confirming) {
-    return (
+  return (
+    <AlertDialog.Root
+      open={confirming}
+      onOpenChange={(next) => {
+        if (!pending) {
+          setConfirming(next)
+          if (!next) setError('')
+        }
+      }}
+    >
       <Button
         className="settings-row"
         style={{ color: 'light-dark(#b91c2e, #ff6b7a)' }}
-        onClick={() => setConfirming(true)}
+        onClick={() => {
+          One.Haptics.notification('warning')
+          setConfirming(true)
+        }}
       >
         <Icon name="trash" />
         <span className="settings-label">{es ? 'Eliminar cuenta' : 'Delete account'}</span>
       </Button>
-    )
-  }
-
-  return (
-    <div className="settings-group" style={{ padding: 14, gap: 10 }}>
-      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.45 }}>
-        {es
-          ? '¿Eliminar permanentemente tu cuenta, registros de apps e historial de chat? Cancela cualquier suscripción activa en los ajustes de tu tienda.'
-          : 'Permanently delete your account, app records, and chat history? Cancel any active store subscription in your store account settings.'}
-      </p>
-      {error ? (
-        <span role="alert" style={{ color: 'light-dark(#b91c2e, #ff6b7a)', fontSize: 12.5 }}>
-          {error}
-        </span>
-      ) : null}
-      <div style={{ display: 'flex', gap: 8 }}>
-        <Button
-          className="payment-ghost"
-          disabled={pending}
-          onClick={() => setConfirming(false)}
-          style={{ flex: 1 }}
-        >
-          {es ? 'Cancelar' : 'Cancel'}
-        </Button>
-        <Button
-          className="payment-buy"
-          disabled={pending}
-          onClick={() => void remove()}
-          style={{ flex: 1, backgroundColor: '#b91c2e', color: '#ffffff' }}
-        >
-          {pending ? (es ? 'Eliminando…' : 'Deleting…') : es ? 'Eliminar' : 'Delete permanently'}
-        </Button>
-      </div>
-    </div>
+      <AlertDialog.Viewport className="settings-alert-viewport">
+        <AlertDialog.Backdrop className="settings-alert-backdrop" />
+        <AlertDialog.Popup className="settings-alert-popup">
+          <AlertDialog.Title style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+            {es ? '¿Eliminar cuenta?' : 'Delete account?'}
+          </AlertDialog.Title>
+          <AlertDialog.Description
+            style={{ margin: 0, fontSize: 14, lineHeight: 1.5, opacity: 0.78 }}
+          >
+            {es
+              ? 'Se eliminarán permanentemente tu cuenta, registros de apps e historial de chat. Cancela cualquier suscripción activa en los ajustes de tu tienda.'
+              : 'This permanently deletes your account, app records, and chat history. Cancel any active store subscription in your store account settings.'}
+          </AlertDialog.Description>
+          {error ? (
+            <span role="alert" style={{ color: 'light-dark(#b91c2e, #ff6b7a)', fontSize: 13 }}>
+              {error}
+            </span>
+          ) : null}
+          <div style={{ display: 'flex', gap: 10, paddingTop: 4 }}>
+            <AlertDialog.Close
+              className="payment-ghost"
+              disabled={pending}
+              style={{ flex: 1, minHeight: 44 }}
+            >
+              {es ? 'Cancelar' : 'Cancel'}
+            </AlertDialog.Close>
+            <Button
+              className="payment-buy"
+              disabled={pending}
+              onClick={() => void remove()}
+              style={{
+                flex: 1,
+                minHeight: 44,
+                backgroundColor: 'light-dark(#b91c2e, #ff6b7a)',
+                color: 'light-dark(#ffffff, #190709)',
+              }}
+            >
+              {pending ? (es ? 'Eliminando…' : 'Deleting…') : es ? 'Eliminar' : 'Delete'}
+            </Button>
+          </div>
+        </AlertDialog.Popup>
+      </AlertDialog.Viewport>
+    </AlertDialog.Root>
   )
 }
 
@@ -486,6 +536,12 @@ function MobileScreen({
                       {es ? 'Privacidad' : 'Privacy policy'}
                     </Menu.Item>
                   )}
+                  {feedbackApi && (
+                    <Menu.Item onClick={() => setReporting(true)}>
+                      <Menu.ItemIcon ios={{ name: 'exclamationmark.bubble' }} />
+                      {es ? 'Reportar problema' : 'Report issue'}
+                    </Menu.Item>
+                  )}
                   <Menu.Item
                     onClick={() => void One.Clipboard.setString(versionText).catch(() => {})}
                   >
@@ -559,15 +615,6 @@ function MobileScreen({
                             <Switch.Thumb />
                           </Switch.Root>
                         </div>
-                        {feedbackApi ? (
-                          <Button className="settings-row" onClick={() => setReporting(true)}>
-                            <Icon name="bug" />
-                            <span className="settings-label">
-                              {es ? 'Reportar error o comentario' : 'Report bug or feedback'}
-                            </span>
-                            <span aria-hidden="true">›</span>
-                          </Button>
-                        ) : null}
                       </div>
                       {signedIn && (
                         <div className="settings-group">

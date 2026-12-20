@@ -2,6 +2,16 @@
 
 ## 2026-12-20
 
+### Calmer workspace chrome, simpler chat, and private account controls
+Platforms: iOS, Android, Mac, Web
+
+Building in Disposabl feels noticeably quieter and easier to scan on both phones and desktops.
+
+- Streamlined the sidebar and mobile header so your conversation and live preview stay front and center, with larger tap targets across Chat.
+- Unified Chat around a single neutral Stop control, full Load earlier messages pill, Worked timeline dividers, tap-to-zoom image attachments, and quick right-click or long-press message actions.
+- Simplified the split preview toolbar to a clean Desktop/Phone switch and overflow menu, with a taller live preview frame.
+- Added tap-to-reveal account privacy and native confirmation alerts for account deletion in Settings.
+
 ### Editorial website redesign and restored brand palette
 Platforms: Web, Mac, iOS, Android
 

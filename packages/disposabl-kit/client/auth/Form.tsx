@@ -4,7 +4,7 @@ import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/username-p
 import { useAuthActions } from '@convex-dev/auth/react'
 import { useMutation, useQuery } from 'convex/react'
 import { useReducedMotion } from 'one'
-import { Button, Field, Form, Input, Spinner } from 'one/ui'
+import { AlertDialog, Button, Field, Form, Input, Spinner } from 'one/ui'
 import { useId, useState, type ReactNode } from 'react'
 import { api as backendApi } from '../../../backend/convex/_generated/api'
 import { paymentsEnabled, project } from '../../features'
@@ -400,34 +400,15 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
               Change password
             </Button>
           )}
-          <Button className="auth-primary" disabled={pending} onClick={leave}>
+          <Button className="auth-social" disabled={pending} onClick={leave}>
             Sign out
           </Button>
-          {confirmDelete ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 4 }}>
-              <p style={{ margin: 0, fontSize: 13 }}>
-                Permanently delete your account, app records, and chat history? Active store
-                subscriptions should be canceled in your store settings.
-              </p>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <Button
-                  className="auth-social"
-                  disabled={pending}
-                  onClick={() => setConfirmDelete(false)}
-                >
-                  Cancel
-                </Button>
-                <Button
-                  className="auth-primary"
-                  disabled={pending}
-                  onClick={() => void removeAccount()}
-                  style={{ backgroundColor: '#b91c2e', color: '#ffffff' }}
-                >
-                  {pending ? 'Deleting…' : 'Delete permanently'}
-                </Button>
-              </div>
-            </div>
-          ) : (
+          <AlertDialog.Root
+            open={confirmDelete}
+            onOpenChange={(next) => {
+              if (!pending) setConfirmDelete(next)
+            }}
+          >
             <Button
               className="auth-link"
               disabled={pending}
@@ -436,7 +417,38 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
             >
               Delete account
             </Button>
-          )}
+            <AlertDialog.Viewport className="auth-overlay">
+              <AlertDialog.Backdrop className="auth-backdrop" />
+              <AlertDialog.Popup className="auth-dialog" style={{ maxWidth: 360 }}>
+                <AlertDialog.Title style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>
+                  Delete account?
+                </AlertDialog.Title>
+                <AlertDialog.Description
+                  style={{ margin: '0 0 16px', fontSize: 14, lineHeight: 1.5, opacity: 0.8 }}
+                >
+                  Permanently delete your account, app records, and chat history? Active store
+                  subscriptions should be canceled in your store settings.
+                </AlertDialog.Description>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <AlertDialog.Close className="auth-social" disabled={pending} style={{ flex: 1 }}>
+                    Cancel
+                  </AlertDialog.Close>
+                  <Button
+                    className="auth-primary"
+                    disabled={pending}
+                    onClick={() => void removeAccount()}
+                    style={{
+                      flex: 1,
+                      backgroundColor: 'light-dark(#b91c2e, #ff6b7a)',
+                      color: 'light-dark(#ffffff, #190709)',
+                    }}
+                  >
+                    {pending ? 'Deleting…' : 'Delete'}
+                  </Button>
+                </div>
+              </AlertDialog.Popup>
+            </AlertDialog.Viewport>
+          </AlertDialog.Root>
         </>
       )}
     </div>

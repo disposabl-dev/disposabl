@@ -5,8 +5,8 @@ import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
 import { LivePreview } from '../apps/LivePreview'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
-import { AppGlyphTile, DisposablInlineLoader } from '../design/Brand'
-import { Glyph, PlatformIcon } from '../design/Icons'
+import { AppGlyphTile } from '../design/Brand'
+import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 export function WorkspaceRightPanel({
@@ -49,22 +49,9 @@ export function WorkspaceRightPanel({
     setAnnotateMode(false)
   }, [activeApp?.slug])
 
-  // Automatically return to Web preview when the sandbox stops running.
   useEffect(() => {
     if (!chatActive && canvasMode) setCanvasMode(false)
   }, [chatActive, canvasMode])
-
-  const cycleViewportPreset = () => {
-    hapticSelection()
-    setViewportPreset((cur) =>
-      cur === 'desktop' ? 'mobile' : cur === 'mobile' ? 'tablet' : 'desktop',
-    )
-  }
-
-  const cycleAppearance = () => {
-    hapticSelection()
-    setAppearance((cur) => (cur === 'system' ? 'dark' : cur === 'dark' ? 'light' : 'system'))
-  }
 
   if (!activeApp) {
     return (
@@ -83,7 +70,7 @@ export function WorkspaceRightPanel({
         <Glyph name="apps" size={24} color="var(--ds-ink-muted)" />
         <button type="button" className="ds-btn ds-primary-pill" onClick={startNewApp}>
           <Glyph name="plus" size={14} />
-          <span>New App</span>
+          <span>New app</span>
         </button>
       </div>
     )
@@ -106,20 +93,20 @@ export function WorkspaceRightPanel({
         backgroundColor: 'var(--ds-bg)',
       }}
     >
-      {/* Slim 42px Disposabl Preview Toolbar (Web by default; 10-Device Canvas only while sandbox is live) */}
+      {/* Calm 48px Preview Toolbar: <= 5 clear controls (Switcher · Viewport · Reload · Open · Close) */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
           gap: 8,
-          minHeight: 42,
-          paddingTop: Math.max(4, insets.top > 0 && isDuoNative ? 8 : 4),
-          paddingBottom: 4,
+          minHeight: 48,
+          paddingTop: Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
+          paddingBottom: 6,
           paddingLeft: 14,
           paddingRight: trailingInset,
           borderBottom: '1px solid var(--ds-border)',
-          backgroundColor: 'var(--ds-canvas)',
+          backgroundColor: 'var(--ds-bg)',
           flexShrink: 0,
           boxSizing: 'border-box',
         }}
@@ -130,17 +117,17 @@ export function WorkspaceRightPanel({
               className="ds-btn"
               aria-label="Switch inspected app"
               style={{
-                minHeight: 28,
+                minHeight: 36,
                 padding: '0 8px',
-                borderRadius: 7,
+                borderRadius: 10,
                 color: 'var(--ds-ink)',
-                fontSize: 13,
+                fontSize: 13.5,
                 fontWeight: 620,
                 gap: 7,
                 minWidth: 0,
               }}
             >
-              <AppGlyphTile name={activeApp.name} slug={activeApp.slug} size={18} />
+              <AppGlyphTile name={activeApp.name} slug={activeApp.slug} size={20} />
               <span
                 style={{
                   overflow: 'hidden',
@@ -152,35 +139,14 @@ export function WorkspaceRightPanel({
               </span>
               <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
             </Menu.Trigger>
-            <Menu.Popup
-              sideOffset={6}
-              align="start"
-              style={{
-                minWidth: 200,
-                padding: 5,
-                borderRadius: 12,
-                backgroundColor: 'var(--ds-elevated)',
-                border: '1px solid var(--ds-border-strong)',
-                boxShadow: '0 12px 32px rgba(0,0,0,0.24)',
-                zIndex: 70,
-              }}
-            >
+            <Menu.Popup sideOffset={6} align="start" className="ds-menu-popup">
               {apps.map((app) => (
                 <Menu.Item
                   key={app._id}
+                  className="ds-menu-item"
                   onClick={() => {
                     hapticSelection()
                     selectApp(app.slug, false)
-                  }}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '7px 10px',
-                    borderRadius: 8,
-                    fontSize: 13,
-                    fontWeight: app.slug === activeApp.slug ? 640 : 500,
-                    color: 'var(--ds-ink)',
                   }}
                 >
                   <span>{app.name}</span>
@@ -199,15 +165,13 @@ export function WorkspaceRightPanel({
               aria-label="Reset preview to Production"
               onClick={() => setSelectedPreview(null)}
               style={{
-                height: 22,
-                padding: '0 7px',
-                borderRadius: 6,
+                minHeight: 28,
+                padding: '0 8px',
+                borderRadius: 8,
                 backgroundColor: 'var(--ds-surface-2)',
-                border: '1px solid var(--ds-border)',
                 color: 'var(--ds-ink-secondary)',
-                fontSize: 11,
-                fontFamily: 'var(--app-font-mono)',
-                fontWeight: 550,
+                fontSize: 12,
+                fontWeight: 560,
                 gap: 5,
                 maxWidth: 148,
               }}
@@ -221,146 +185,52 @@ export function WorkspaceRightPanel({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {/* Live device preview switcher when an active build is running */}
-          {isDesktopWeb && chatActive ? (
+          {isDesktopWeb && !canvasMode ? (
             <div
               role="group"
-              aria-label="Preview view mode"
+              aria-label="Preview size"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: 2,
-                padding: 2,
-                borderRadius: 8,
+                padding: 3,
+                borderRadius: 10,
                 backgroundColor: 'var(--ds-surface-2)',
-                border: '1px solid var(--ds-border)',
-                marginRight: 4,
+                marginRight: 2,
               }}
             >
-              <button
-                type="button"
-                className="ds-btn"
-                aria-pressed={!canvasMode}
-                onClick={() => {
-                  hapticSelection()
-                  setCanvasMode(false)
-                }}
-                style={{
-                  height: 22,
-                  padding: '0 8px',
-                  borderRadius: 6,
-                  gap: 5,
-                  backgroundColor: !canvasMode ? 'var(--ds-surface)' : 'transparent',
-                  color: !canvasMode ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
-                  fontSize: 11,
-                  fontWeight: !canvasMode ? 620 : 520,
-                }}
-              >
-                <PlatformIcon platform="web" size={12} />
-                <span>Web</span>
-              </button>
-              <button
-                type="button"
-                className="ds-btn"
-                aria-pressed={canvasMode}
-                onClick={() => {
-                  hapticSelection()
-                  setCanvasMode(true)
-                }}
-                style={{
-                  height: 22,
-                  padding: '0 8px',
-                  borderRadius: 6,
-                  gap: 5,
-                  backgroundColor: canvasMode ? 'var(--ds-surface)' : 'transparent',
-                  color: canvasMode ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
-                  fontSize: 11,
-                  fontWeight: canvasMode ? 620 : 520,
-                }}
-              >
-                <DisposablInlineLoader />
-                <span>Canvas</span>
-              </button>
+              {(
+                [
+                  { id: 'desktop', label: 'Desktop preview', icon: 'laptop' as const },
+                  { id: 'mobile', label: 'Phone preview', icon: 'phone' as const },
+                ] as const
+              ).map((opt) => {
+                const active = viewportPreset === opt.id
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    className="ds-btn"
+                    aria-label={opt.label}
+                    aria-pressed={active}
+                    onClick={() => {
+                      hapticSelection()
+                      setViewportPreset(opt.id)
+                    }}
+                    style={{
+                      width: 30,
+                      height: 28,
+                      borderRadius: 7,
+                      backgroundColor: active ? 'var(--ds-surface)' : 'transparent',
+                      color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
+                      boxShadow: active ? 'var(--ds-shadow-sm)' : 'none',
+                    }}
+                  >
+                    <Glyph name={opt.icon} size={14} />
+                  </button>
+                )
+              })}
             </div>
-          ) : null}
-
-          {/* Interactive Design Annotate / Element Picker (Web & macOS) */}
-          {isDesktopWeb && !canvasMode ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label={
-                annotateMode ? 'Exit design annotation mode' : 'Annotate preview for agent'
-              }
-              aria-pressed={annotateMode}
-              onClick={() => {
-                hapticSelection()
-                setAnnotateMode((v) => !v)
-              }}
-              style={{
-                width: 28,
-                height: 28,
-                minWidth: 28,
-                minHeight: 28,
-                ...(annotateMode
-                  ? { backgroundColor: 'var(--ds-coral-soft)', color: 'var(--ds-coral)' }
-                  : null),
-              }}
-            >
-              <Glyph name="crosshair" size={14} />
-            </button>
-          ) : null}
-
-          {/* Appearance Override Toggle (System -> Dark -> Light) */}
-          {isDesktopWeb && !canvasMode ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label={`Preview theme: ${appearance} (click to switch)`}
-              aria-pressed={appearance !== 'system'}
-              onClick={cycleAppearance}
-              style={{
-                width: 28,
-                height: 28,
-                minWidth: 28,
-                minHeight: 28,
-                ...(appearance !== 'system'
-                  ? { backgroundColor: 'var(--ds-selected)', color: 'var(--ds-ink)' }
-                  : null),
-              }}
-            >
-              <Glyph name={appearance === 'light' ? 'sun' : 'moon'} size={13.5} />
-            </button>
-          ) : null}
-
-          {/* Responsive Web Viewport Preset Toggle (Desktop -> Mobile 390px -> Tablet 768px) */}
-          {isDesktopWeb && !canvasMode ? (
-            <button
-              type="button"
-              className="ds-btn ds-ghost-icon"
-              aria-label={`Preview viewport: ${viewportPreset} (click to cycle)`}
-              onClick={cycleViewportPreset}
-              style={{
-                width: 28,
-                height: 28,
-                minWidth: 28,
-                minHeight: 28,
-                ...(viewportPreset !== 'desktop'
-                  ? { backgroundColor: 'var(--ds-selected)', color: 'var(--ds-ink)' }
-                  : null),
-              }}
-            >
-              <Glyph
-                name={
-                  viewportPreset === 'mobile'
-                    ? 'phone'
-                    : viewportPreset === 'tablet'
-                      ? 'tablet'
-                      : 'laptop'
-                }
-                size={14}
-              />
-            </button>
           ) : null}
 
           <button
@@ -371,20 +241,79 @@ export function WorkspaceRightPanel({
               hapticSelection()
               setReloadKey((k) => k + 1)
             }}
-            style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
+            style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
           >
-            <Glyph name="refresh" size={13.5} />
+            <Glyph name="refresh" size={14.5} />
           </button>
 
-          {stageUrl ? (
+          {isDesktopWeb ? (
+            <Menu.Root>
+              <Menu.Trigger
+                className="ds-btn ds-ghost-icon"
+                aria-label="Preview options"
+                style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+              >
+                <Glyph name="more" size={15} />
+              </Menu.Trigger>
+              <Menu.Popup align="end" sideOffset={6} className="ds-menu-popup">
+                {!canvasMode ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      setAnnotateMode((v) => !v)
+                    }}
+                  >
+                    <Glyph name="crosshair" size={14} />
+                    <span>{annotateMode ? 'Exit annotate' : 'Annotate preview'}</span>
+                  </Menu.Item>
+                ) : null}
+                {!canvasMode ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      setAppearance((cur) =>
+                        cur === 'system' ? 'dark' : cur === 'dark' ? 'light' : 'system',
+                      )
+                    }}
+                  >
+                    <Glyph name={appearance === 'light' ? 'sun' : 'moon'} size={14} />
+                    <span>Theme: {appearance.charAt(0).toUpperCase() + appearance.slice(1)}</span>
+                  </Menu.Item>
+                ) : null}
+                {chatActive ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      setCanvasMode((v) => !v)
+                    }}
+                  >
+                    <Glyph name="phone" size={14} />
+                    <span>{canvasMode ? 'Back to web preview' : 'Show live devices'}</span>
+                  </Menu.Item>
+                ) : null}
+                {stageUrl ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => void openExternalUrl(stageUrl)}
+                  >
+                    <Glyph name="external" size={14} />
+                    <span>Open live site</span>
+                  </Menu.Item>
+                ) : null}
+              </Menu.Popup>
+            </Menu.Root>
+          ) : stageUrl ? (
             <button
               type="button"
               className="ds-btn ds-ghost-icon"
               aria-label={`Open ${activeApp.name} live site`}
               onClick={() => void openExternalUrl(stageUrl)}
-              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
+              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
             >
-              <Glyph name="external" size={13.5} />
+              <Glyph name="external" size={15} />
             </button>
           ) : null}
 
@@ -394,9 +323,9 @@ export function WorkspaceRightPanel({
               className="ds-btn ds-ghost-icon"
               aria-label="Close split view"
               onClick={onClose}
-              style={{ width: 28, height: 28, minWidth: 28, minHeight: 28 }}
+              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
             >
-              <Glyph name="close" size={14} />
+              <Glyph name="close" size={15} />
             </button>
           ) : null}
         </div>

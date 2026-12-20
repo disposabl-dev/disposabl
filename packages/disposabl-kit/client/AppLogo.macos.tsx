@@ -6,7 +6,7 @@ import { useSystemScheme } from 'one'
 export function AppLogo({ size = 34, dark }: { size?: number; dark?: boolean }) {
   const scheme = useSystemScheme()
   const isDark = dark ?? scheme === 'dark'
-  const ink = isDark ? '#FFFFFF' : '#111113'
+  const ink = isDark ? '#F8F5EF' : '#101A32'
 
   return (
     <svg

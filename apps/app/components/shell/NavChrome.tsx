@@ -1,5 +1,5 @@
 import { platform, useCommand, useSafeAreaInsets } from 'one'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { hapticImpact, hapticSelection, readStorage, writeStorage } from '../../lib/native'
 import { appHealth, type TabId } from '../../lib/types'
 import { useAppScheme } from '../../lib/useScheme'
@@ -75,23 +75,6 @@ export function DesktopRail({
   }
   useCommand('view.sidebar', toggleSidebar)
 
-  useEffect(() => {
-    if (platform !== 'web' || typeof window === 'undefined') return
-    const onKeyDown = (event: Event) => {
-      const e = event as KeyboardEvent
-      if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
-        e.preventDefault()
-        setUserPref((prev) => {
-          const next = !(prev ?? wideDesktop)
-          writeStorage(SIDEBAR_PREF_KEY, next ? '1' : '0')
-          return next
-        })
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [wideDesktop])
-
   const sidebarApps = apps.slice(0, 5)
   const isLowCredits = credits !== null && credits <= 50
 
@@ -108,30 +91,27 @@ export function DesktopRail({
           alignItems: 'center',
           justifyContent: expanded ? 'space-between' : 'center',
           width: '100%',
-          marginBottom: 6,
+          marginBottom: 8,
           gap: 6,
+          paddingInline: expanded ? 4 : 0,
         }}
       >
-        <button
-          type="button"
-          className="ds-btn"
-          aria-label="Disposabl Chat"
-          onClick={() => setActiveTab('chat')}
+        <div
           style={{
-            minHeight: 34,
-            minWidth: expanded ? undefined : 40,
-            paddingInline: expanded ? 6 : 0,
-            gap: 8,
-            borderRadius: 10,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 9,
+            minHeight: 36,
+            color: 'var(--ds-ink)',
           }}
         >
-          <DisposablMark size={24} />
+          <DisposablMark size={23} />
           {expanded ? (
-            <span style={{ fontSize: 15, fontWeight: 750, letterSpacing: '-0.025em' }}>
+            <span style={{ fontSize: 15.5, fontWeight: 720, letterSpacing: '-0.025em' }}>
               Disposabl
             </span>
           ) : null}
-        </button>
+        </div>
         <button
           type="button"
           className="ds-btn"
@@ -139,15 +119,15 @@ export function DesktopRail({
           aria-expanded={expanded}
           onClick={toggleSidebar}
           style={{
-            width: expanded ? 28 : 34,
-            height: 28,
-            minWidth: expanded ? 28 : 34,
-            minHeight: 28,
-            borderRadius: 7,
+            width: 36,
+            height: 36,
+            minWidth: 36,
+            minHeight: 36,
+            borderRadius: 10,
             color: 'var(--ds-ink-muted)',
           }}
         >
-          <Glyph name="sidebar" size={15} />
+          <Glyph name="sidebar" size={16} />
         </button>
       </div>
 
@@ -159,13 +139,13 @@ export function DesktopRail({
           hapticImpact('light')
           startNewApp()
         }}
-        style={{ width: expanded ? '100%' : 36 }}
+        style={{ width: expanded ? '100%' : 38 }}
       >
         <Glyph name="plus" size={15} />
-        {expanded ? <span>New App</span> : null}
+        {expanded ? <span>New app</span> : null}
       </button>
 
-      <nav aria-label="Primary tabs" className="ds-col" style={{ gap: 3, width: '100%' }}>
+      <nav aria-label="Primary tabs" className="ds-col" style={{ gap: 2, width: '100%' }}>
         {NAV_TABS.map((tab) => {
           const active = activeTab === tab.id
           return (
@@ -192,7 +172,7 @@ export function DesktopRail({
               {expanded && tab.id === 'apps' && apps.length > 0 ? (
                 <span
                   className="ds-tabular"
-                  style={{ fontSize: 11.5, fontWeight: 650, color: 'var(--ds-ink-muted)' }}
+                  style={{ fontSize: 12, fontWeight: 560, color: 'var(--ds-ink-muted)' }}
                 >
                   {apps.length}
                 </span>
@@ -204,7 +184,7 @@ export function DesktopRail({
 
       {expanded && sidebarApps.length > 0 ? (
         <div className="ds-rail-section">
-          <span className="ds-eyebrow" style={{ fontSize: 11, padding: '0 8px 4px' }}>
+          <span className="ds-eyebrow" style={{ padding: '0 10px 6px' }}>
             Recent
           </span>
           {sidebarApps.map((app) => {
@@ -220,12 +200,12 @@ export function DesktopRail({
                   hapticSelection()
                   selectApp(app.slug, true)
                 }}
-                style={{ minHeight: 36, padding: '0 8px', gap: 9 }}
+                style={{ minHeight: 38, padding: '0 10px', gap: 9 }}
               >
                 <AppGlyphTile name={app.name} slug={app.slug} size={22} />
                 <span
                   className="ds-truncate"
-                  style={{ flex: 1, textAlign: 'left', fontSize: 13, fontWeight: 550 }}
+                  style={{ flex: 1, textAlign: 'left', fontSize: 13.5, fontWeight: 540 }}
                 >
                   {app.name}
                 </span>
@@ -242,63 +222,6 @@ export function DesktopRail({
       <div style={{ flex: 1 }} />
 
       <div className="ds-rail-footer">
-        {expanded ? (
-          <button
-            type="button"
-            className="ds-btn ds-rail-tab"
-            aria-label="Manage plans and credits"
-            onClick={openPlans}
-            style={{
-              width: '100%',
-              minHeight: 34,
-              padding: '0 8px',
-              justifyContent: 'space-between',
-              backgroundColor: isLowCredits ? 'var(--ds-coral-soft)' : 'transparent',
-              color: isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink)',
-            }}
-          >
-            <span className="ds-row" style={{ minWidth: 0 }}>
-              <Glyph
-                name="credit"
-                size={15.5}
-                color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
-              />
-              <span
-                className="ds-tabular"
-                style={{ fontSize: 13, fontWeight: 600, whiteSpace: 'nowrap' }}
-              >
-                {credits !== null ? `${credits.toLocaleString()} cr` : '$5/mo'}
-              </span>
-            </span>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 550,
-                color: isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-muted)',
-                flexShrink: 0,
-              }}
-            >
-              {isLowCredits ? 'Top up' : 'Plans'}
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="ds-btn ds-rail-tab"
-            aria-label="Plans and credits"
-            onClick={openPlans}
-          >
-            <span className="ds-badge-host">
-              <Glyph
-                name="credit"
-                size={17}
-                color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
-              />
-              {isLowCredits ? <span className="ds-dot-badge" /> : null}
-            </span>
-          </button>
-        )}
-
         {canToggleDuo ? (
           <button
             type="button"
@@ -308,11 +231,35 @@ export function DesktopRail({
             onClick={onToggleDuo}
           >
             <Glyph name="split" size={18} filled={duoActive} />
-            {expanded ? <span>Split</span> : null}
+            {expanded ? <span>Split preview</span> : null}
           </button>
         ) : null}
 
-        {canToggleScheme ? (
+        <button
+          type="button"
+          className="ds-btn ds-rail-tab"
+          aria-label="Plans and credits"
+          onClick={openPlans}
+          style={{
+            color: isLowCredits ? 'var(--ds-coral)' : undefined,
+          }}
+        >
+          <span className="ds-badge-host">
+            <Glyph
+              name="credit"
+              size={17}
+              color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
+            />
+            {isLowCredits ? <span className="ds-dot-badge" /> : null}
+          </span>
+          {expanded ? (
+            <span className="ds-tabular" style={{ flex: 1, textAlign: 'left', fontSize: 13.5 }}>
+              {credits !== null ? `${credits.toLocaleString()} credits` : 'Plans & credits'}
+            </span>
+          ) : null}
+        </button>
+
+        {!onOpenSettings && canToggleScheme ? (
           <button
             type="button"
             className="ds-btn ds-rail-tab"
@@ -323,7 +270,7 @@ export function DesktopRail({
             }}
           >
             <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={18} />
-            {expanded ? <span>{scheme === 'dark' ? 'Light' : 'Dark'}</span> : null}
+            {expanded ? <span>{scheme === 'dark' ? 'Light mode' : 'Dark mode'}</span> : null}
           </button>
         ) : null}
 
@@ -334,13 +281,16 @@ export function DesktopRail({
             aria-label={isAuthenticated ? 'Account and settings' : 'Settings'}
             onClick={onOpenSettings}
           >
-            {isAuthenticated ? (
-              <span className="ds-user-avatar is-sm" aria-hidden="true">
-                {initials || <Glyph name="user" size={13} />}
-              </span>
-            ) : (
-              <Glyph name="settings" size={18} />
-            )}
+            <span className="ds-badge-host">
+              {isAuthenticated ? (
+                <span className="ds-user-avatar is-sm" aria-hidden="true">
+                  {initials || <Glyph name="user" size={13} />}
+                </span>
+              ) : (
+                <Glyph name="settings" size={18} />
+              )}
+              {isLowCredits ? <span className="ds-dot-badge" /> : null}
+            </span>
             {expanded ? (
               <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
                 {isAuthenticated ? (userLabel ?? 'Account') : 'Settings'}
@@ -396,28 +346,15 @@ export function DesktopTopBar({
   showBack?: boolean
   onBack?: () => void
 }) {
-  const { activeTab, setActiveTab, chatActive, actions } = useWorkspace()
-  const showBuilding = chatActive && activeTab !== 'chat'
-  const buildBtn = showBuilding ? (
-    <button
-      type="button"
-      className="ds-btn ds-secondary-pill ds-pill-sm"
-      aria-label="Open active build in Chat"
-      onClick={() => setActiveTab('chat')}
-      style={{ gap: 6 }}
-    >
-      <DisposablInlineLoader />
-      <span>Building</span>
-    </button>
-  ) : null
+  const { actions } = useWorkspace()
 
   if (showBack && onBack) {
     return (
-      <header className="ds-topbar" style={{ paddingInline: 16, minHeight: 48 }}>
+      <header className="ds-topbar" style={{ paddingInline: 16, minHeight: 50 }}>
         <div className="ds-topbar-left">
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm ds-icon-32"
+            className="ds-btn ds-icon-circle-sm"
             aria-label="Back"
             onClick={onBack}
           >
@@ -425,20 +362,12 @@ export function DesktopTopBar({
           </button>
           <h1 className="ds-topbar-title">{title}</h1>
         </div>
-        <div className="ds-topbar-right">
-          {buildBtn}
-          {actions}
-        </div>
+        <div className="ds-topbar-right">{actions}</div>
       </header>
     )
   }
-  if (!showBuilding && !actions) return null
-  return (
-    <div className="ds-desktop-float-bar">
-      {buildBtn}
-      {actions}
-    </div>
-  )
+  if (!actions) return null
+  return <div className="ds-desktop-float-bar">{actions}</div>
 }
 
 export function TopChromeBar({
@@ -464,8 +393,7 @@ export function TopChromeBar({
 }) {
   const {
     activeTab,
-    setActiveTab,
-    chatActive,
+    apps,
     credits,
     openPlans,
     setPreviewSheetOpen,
@@ -475,7 +403,6 @@ export function TopChromeBar({
     onOpenSettings,
   } = useWorkspace()
   const initials = getUserInitials(userLabel)
-  const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const isRegularWidth = useWidthAtLeast(768)
   const insets =
     typeof useSafeAreaInsets === 'function'
@@ -484,7 +411,8 @@ export function TopChromeBar({
   const isIpadTopTabs = platform === 'ios' && !duoActive && isRegularWidth
   const duoRightClearance =
     platform === 'ios' && !duoActive && insets.right >= 12 ? Math.max(58, insets.right + 44) : 16
-  const showPreviewToggle = canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat')
+  const showPreviewToggle =
+    apps.length > 0 && (canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat'))
   const isLowCredits = credits !== null && credits <= 50
 
   return (
@@ -513,7 +441,7 @@ export function TopChromeBar({
           <>
             <button
               type="button"
-              className="ds-btn ds-icon-circle-sm ds-icon-34"
+              className="ds-btn ds-icon-circle-sm"
               aria-label="Back"
               onClick={onBack}
             >
@@ -529,48 +457,10 @@ export function TopChromeBar({
       </div>
 
       <div className="ds-topbar-right">
-        {chatActive && activeTab !== 'chat' ? (
-          <button
-            type="button"
-            className="ds-btn ds-secondary-pill"
-            aria-label="Open active build in Chat"
-            onClick={() => setActiveTab('chat')}
-            style={{ minHeight: 34, padding: '0 10px', gap: 6, fontSize: 12 }}
-          >
-            <DisposablInlineLoader />
-            {!isIpadTopTabs ? <span>Building</span> : null}
-          </button>
-        ) : null}
-
-        {showRailControls ? (
-          <button
-            type="button"
-            className="ds-btn ds-credits-pill"
-            data-low={isLowCredits ? 'true' : undefined}
-            aria-label="Plans and credits"
-            onClick={openPlans}
-            style={{
-              backgroundColor: isLowCredits ? 'var(--ds-coral-soft)' : 'var(--ds-surface)',
-              border: isLowCredits ? '1px solid var(--ds-coral)' : '1px solid var(--ds-border)',
-              borderRadius: 999,
-              paddingLeft: 10,
-              paddingRight: 11,
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Glyph
-              name="credit"
-              size={14}
-              color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
-            />
-            <span>{credits !== null ? credits.toLocaleString() : 'Plans'}</span>
-          </button>
-        ) : null}
-
         {showPreviewToggle ? (
           <button
             type="button"
-            className={`ds-btn ds-icon-circle-sm ds-icon-34${duoActive ? ' ds-modal-inv-icon' : ''}`}
+            className={`ds-btn ds-icon-circle-sm${duoActive ? ' ds-modal-inv-icon' : ''}`}
             aria-label={
               canToggleDuo
                 ? duoActive
@@ -588,17 +478,27 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {showRailControls && canToggleScheme && !onOpenSettings ? (
+        {showRailControls && !onOpenSettings ? (
           <button
             type="button"
-            className="ds-btn ds-icon-circle-sm ds-icon-34"
-            aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
-            onClick={() => {
-              hapticSelection()
-              setScheme(scheme === 'dark' ? 'light' : 'dark')
-            }}
+            className="ds-btn ds-icon-circle-sm"
+            aria-label="Plans and credits"
+            onClick={openPlans}
+            style={
+              isLowCredits
+                ? {
+                    backgroundColor: 'var(--ds-coral-soft)',
+                    borderColor: 'var(--ds-coral)',
+                    color: 'var(--ds-coral)',
+                  }
+                : undefined
+            }
           >
-            <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={16} />
+            <Glyph
+              name="credit"
+              size={16}
+              color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
+            />
           </button>
         ) : null}
 
@@ -607,30 +507,22 @@ export function TopChromeBar({
         {showRailControls && onOpenSettings ? (
           <button
             type="button"
-            className={
-              isAuthenticated ? 'ds-btn ds-user-avatar' : 'ds-btn ds-icon-circle-sm ds-icon-34'
-            }
+            className={isAuthenticated ? 'ds-btn ds-user-avatar' : 'ds-btn ds-icon-circle-sm'}
             aria-label={isAuthenticated ? 'Account and settings' : 'Settings'}
             onClick={onOpenSettings}
-            style={
-              isAuthenticated
-                ? undefined
-                : {
-                    backgroundColor: 'var(--ds-surface)',
-                    border: '1px solid var(--ds-border)',
-                    borderRadius: 999,
-                  }
-            }
           >
-            {isAuthenticated ? (
-              initials ? (
-                <span>{initials}</span>
+            <span className="ds-badge-host">
+              {isAuthenticated ? (
+                initials ? (
+                  <span>{initials}</span>
+                ) : (
+                  <Glyph name="user" size={16} />
+                )
               ) : (
-                <Glyph name="user" size={15} />
-              )
-            ) : (
-              <Glyph name="settings" size={16} />
-            )}
+                <Glyph name="settings" size={16} />
+              )}
+              {isLowCredits ? <span className="ds-dot-badge" /> : null}
+            </span>
           </button>
         ) : null}
       </div>

@@ -120,16 +120,17 @@ export function DuoContainer({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
+          pointerEvents: 'none',
         }}
       >
         {layout.hingeGapPx > 4 ? (
           <span
             style={{
-              width: 4,
-              height: 28,
+              width: 5,
+              height: 5,
               borderRadius: 999,
               backgroundColor: 'var(--ds-border-strong)',
-              opacity: 0.65,
+              opacity: 0.7,
             }}
           />
         ) : null}

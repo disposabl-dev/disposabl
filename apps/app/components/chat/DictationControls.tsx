@@ -5,7 +5,7 @@ import { Glyph } from '../design/Icons'
 export function DictationButton({
   phase,
   disabled = false,
-  size = 34,
+  size = 38,
   onPress,
 }: {
   phase: DictationPhase
@@ -28,15 +28,35 @@ export function DictationButton({
         width: size,
         height: size,
         borderRadius: 999,
-        backgroundColor: active ? 'var(--ds-inverse)' : 'transparent',
-        color: active ? 'var(--ds-inverse-ink)' : 'var(--ds-ink-secondary)',
+        backgroundColor: active ? 'var(--ds-coral-soft)' : 'transparent',
+        color: active ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
         flexShrink: 0,
       }}
     >
       {phase === 'requesting' ? (
         <DisposablInlineLoader />
+      ) : active ? (
+        <span
+          aria-hidden="true"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 2.5,
+            height: 14,
+          }}
+        >
+          <span
+            style={{ width: 2.5, height: 8, borderRadius: 2, backgroundColor: 'currentColor' }}
+          />
+          <span
+            style={{ width: 2.5, height: 14, borderRadius: 2, backgroundColor: 'currentColor' }}
+          />
+          <span
+            style={{ width: 2.5, height: 10, borderRadius: 2, backgroundColor: 'currentColor' }}
+          />
+        </span>
       ) : (
-        <Glyph name={active ? 'stop' : 'mic'} size={active ? 12 : 17} />
+        <Glyph name="mic" size={17} />
       )}
     </button>
   )
