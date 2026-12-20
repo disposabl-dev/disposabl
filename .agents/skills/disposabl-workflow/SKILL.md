@@ -26,14 +26,14 @@ Use conventional branch prefixes (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/
 
 ## 2. Build, Design Hill-Climb, Verify Locally & Update `CHANGELOG.md`
 
-Implement the change, add or update tests for new behavior, and **hill-climb on UI changes using visual proofs** before pushing:
+Implement the change, add or update tests for new behavior, and **hill-climb on UI changes using visual proofs targeted at the exact routes/screens you changed** before pushing:
 
 ```sh
-# Fast agent design hill-climb probe (contact sheet + DOM design audit across dark/light & mobile/desktop)
-bun scripts/verify-proof.ts --sheet --base origin/main --routes "/" --viewports mobile,desktop
+# Fast agent design hill-climb probe — ALWAYS include the exact changed route(s), not just "/"
+bun scripts/verify-proof.ts --sheet --base origin/main --routes "/,<changed-route>" --viewports mobile,desktop
 ```
 
-Open `.verify/sheet.png` (and `.verify/sheet-diff.png`) + `.verify/hillclimb.json` with `read_file`. Fix every P0/P1 layout, clipping, overflow, contrast, or hierarchy issue you see and re-run `--sheet` until clean.
+Open `.verify/sheet.png` (and `.verify/sheet-diff.png`) + `.verify/hillclimb.json` with `read_file`. Confirm the changed UI is actually visible in the screenshots, fix every P0/P1 layout, clipping, overflow, contrast, or hierarchy issue you see, and re-run `--sheet` until clean.
 
 Then run full local checks:
 
@@ -69,30 +69,35 @@ If any check fails, inspect the failure logs, fix the issue on the same worktree
 
 ## 5. Post-PR Video Proof & Structured Risk Review
 
-### Verify or Generate the Before/After Video Proof
+### Verify or Replace the Before/After Video Proof (Mandatory Feature Relevance Gate)
 
-- CI's `pr-proof` job automatically runs:
+- CI's `pr-proof` job automatically runs a **generic default** walkthrough of `/`:
   ```sh
   bun scripts/verify-proof.ts --base origin/main --no-peach --pr <pr> --post-pr --preview-url <preview_url>
   ```
-- If `pr-proof` did not cover a custom interaction flow, or when a scripted interaction (`--steps`), targeted route, or multi-device Peach Canvas proof is needed (see `verify-proof`), run locally and attach:
+- **HARD GATE — Never accept an unrelated generic video:** CI's default `pr-proof` only walks `/` (Landing → Open Studio → Sign in). Whenever a PR changes **any** route, tab, sheet, modal, detail screen, or interactive flow not already exercised on `/` above the fold, CI's generic video **does NOT prove the PR** and MUST be replaced before posting your Post-PR Review.
+- Generate and verify a feature-specific Before/After proof locally using `--routes` and `--steps` (and `--viewport desktop` or `mobile` to match where the feature shines), **inspect every frame first**, and then push it to the PR with `--post-pr`:
   ```sh
-  bun scripts/verify-proof.ts --base origin/main \
-    --summary "What changed and what was verified" \
-    [--routes "/,/?tab=chat"] \
-    [--steps steps.json] \
-    [--video <clip.mp4>] \
-    [--attach-preview "<appId>:<previewSlug>"] \
-    --post-pr
+  # 1. Record locally first (without --post-pr) using a targeted route + steps JSON that exercises every new UI state
+  bun scripts/verify-proof.ts --base origin/main --no-peach \
+    --routes "/apps?app=pocket-chef" \
+    --viewport desktop \
+    --steps /tmp/pr-steps.json \
+    --preview-url "<preview_url>" \
+    --pr <pr> \
+    --summary "Concise summary of the demonstrated feature flow"
   ```
-- **Actually inspect the proof.** Open `.verify/video-sheet.png`, `.verify/poster.png`, `.verify/proof.mp4`, and screenshots (or the media posted on the PR) and verify there are no visual regressions, clipping, overflow, contrast issues, or broken interactions. Never rubber-stamp.
+- **Actually inspect EVERY frame for BOTH Feature Relevance AND Visual Quality.** Open `.verify/proof.mp4` (via `read_file` with video frames), `.verify/video-sheet.png`, and key `.verify/after/*.png` files and check ALL of:
+  1. **Feature Relevance (P0 blocker):** Does the video visibly show the Before (`origin/main`) vs After (`HEAD`) difference for the *actual* feature changed in this PR? Did every scripted click/type/tab/modal step visibly succeed in the frames (check for any `[verify-proof] WARN` missed clicks)? If the video only shows unrelated generic screens (e.g. Home/Sign-in) or skipped a key step, **STOP, fix `--routes`/`--steps`, and re-record** before posting!
+  2. **Visual Quality:** Zero regressions, clipping, overflow, contrast issues, or broken interactions across dark and light modes.
+- Once verified locally, re-run with `--post-pr` (and `--preview-url <preview_url> --pr <pr>`) to replace the pinned `<!-- disposabl-verify-proof -->` comment on the PR with the feature-relevant Before/After video and screenshots.
 
 ### Post a Structured Post-PR Review Comment
 
 Post a single, clear **Post-PR Review** comment on the PR (`gh pr comment <pr> --body ...`) with:
 
 1. **Summary of Changes** — What changed and why.
-2. **Live Preview & Video Proof** — Link the `preview_url`, note what was visually inspected in the Before/After video/contact sheet, and confirm zero regressions.
+2. **Live Preview & Video Proof** — Link the `preview_url` and the feature-specific video proof, explicitly listing the changed screens/interactions visually confirmed in the Before/After frames (never rubber-stamp a generic `/` walkthrough), and confirm zero regressions.
 3. **Verification Results** — Status of CI (`web`, `pr-proof`), `bun run check`, `bun run lint`, formatting, tests, and DOM design audit score.
 4. **Risk Verdict (`LOW RISK` or `HIGH RISK`)** — Explicit verdict with concrete rationale using the criteria below.
 

@@ -35,23 +35,31 @@ What `--sheet` produces in seconds:
 - **UI / user flows**: Add or update a `*.one.test.ts` test under `apps/app/tests/` covering the changed interaction.
 - **Core math, state machines, or game logic**: Add a `*.test.ts` unit or `fast-check` property test to cover edge cases.
 
-## 4. Generate the Before / After Video Proof
-Run one command from the repository root:
+## 4. Generate a Feature-Relevant Before / After Video Proof
+**NEVER post a generic `/` walkthrough when the PR changes a different route, tab, modal, or interaction.** Target the exact changed screen with `--routes` and script the actual user journey with `--steps`:
 
 ```sh
-bun scripts/verify-proof.ts --base origin/main --summary "Short human-readable summary of what changed"
+bun scripts/verify-proof.ts --base origin/main \
+  --routes "/<changed-route>" \
+  --steps /tmp/pr-steps.json \
+  --summary "Short human-readable summary of the demonstrated change"
 ```
+
+When writing `--steps` JSON (`goto`, `click`, `type`, `scroll`, `theme`, `wait`, `snap`):
+- Prefer explicit `selector` (e.g. `button[aria-label='...']`) over ambiguous `text` whenever multiple buttons share a prefix (e.g. `"Search"` vs `"Search & Buy"`, `"Connect"` vs `"Connected (2)"`).
+- Watch stdout for `[verify-proof] WARN` missed-click messages on the `after` stage — any missed click on `after` means the script failed to exercise that interaction and MUST be fixed before posting.
 
 What it captures automatically into `.verify/`:
 - **Inline PR video** (`.verify/proof.mp4`): GitHub-ready H.264 MP4 (`<= 9.5 MB`), composed as a labeled **Before vs. After side-by-side video** when `--base` is set, with an injected gliding cursor + click rings and automatic `lavfi.scene_score` dead-air trimming (pass `--no-trim` to keep raw pauses, `--max-seconds 12` to cap duration, `--steps steps.json` to script exact clicks/typing/theme toggles, `--routes "/,/?tab=chat"` to target specific routes, or `--viewport desktop` for desktop).
 - **Agent video review sheets**: `.verify/poster.png` + `.verify/video-sheet.png` (6 evenly-spaced frames from `proof.mp4` so agents can verify the full motion arc in one `read_file` call).
 - `one check --format json`, `one verify --fps --json`, `bun test`, DOM design audit score, and Before/After PNG screenshots.
 
-## 5. Visually inspect Before vs. After before shipping
-Open `.verify/video-sheet.png`, `.verify/poster.png`, and key PNGs in `.verify/before/` and `.verify/after/` with `read_file`:
-- Does the change clearly solve the request without clutter, clipping, overflow, or contrast issues?
+## 5. Visually inspect Before vs. After before shipping (Feature Relevance + Visual QA)
+Open `.verify/proof.mp4` (frames), `.verify/video-sheet.png`, and key PNGs in `.verify/before/` and `.verify/after/` with `read_file` **before** passing `--post-pr`:
+- **Feature Relevance Gate (P0):** Does the video unmistakably demonstrate the exact feature/fix in this PR (Before vs. After), with every scripted interaction visibly succeeding? Never rubber-stamp a generic `/` walkthrough that never opens the changed view!
+- **Visual Quality Gate:** Does the change clearly solve the request without clutter, clipping, overflow, or contrast issues?
 - Did any existing screen, theme, or metric regress compared to `Before`?
-- If anything looks off, fix it and re-run the hill-climb probe and proof.
+- If anything looks off or a step was missed, fix it and re-run before posting.
 
 ## 6. Attach to Preview & PR comment (with native inline GitHub video!)
 Once clean, publish the exact same video + screenshots + checks to the Preview and/or PR:

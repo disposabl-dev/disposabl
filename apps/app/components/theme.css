@@ -2732,6 +2732,9 @@ body {
   box-sizing: border-box;
 }
 .ds-domain-seg {
+  position: sticky;
+  top: 0;
+  z-index: 2;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;

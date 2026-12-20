@@ -539,7 +539,7 @@ async function resolveClickTarget(cdp: CdpSession, step: Extract<ScriptStep, { a
     return cdp.eval<{ x: number; y: number } | null>(`(() => { const el = document.querySelector(${JSON.stringify(step.selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center' }); const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`)
   }
   if (step.text) {
-    return cdp.eval<{ x: number; y: number } | null>(`(() => { const needle = ${JSON.stringify(step.text.toLowerCase())}; for (const el of document.querySelectorAll('button,a,[role="button"],[role="tab"],label')) { const t = (el.getAttribute('aria-label') || el.textContent || '').trim().toLowerCase(); if (!t.includes(needle)) continue; const r = el.getBoundingClientRect(); if (r.width > 0 && r.height > 0) return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; } return null; })()`)
+    return cdp.eval<{ x: number; y: number } | null>(`(() => { const needle = ${JSON.stringify(step.text.trim().toLowerCase())}; const els = [...document.querySelectorAll('button,a,[role="button"],[role="tab"],label')].filter((el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; }); const labelOf = (el) => ({ aria: (el.getAttribute('aria-label') || '').trim().toLowerCase(), text: (el.textContent || '').trim().replace(/\\s+/g, ' ').toLowerCase() }); const pick = els.find((el) => { const l = labelOf(el); return l.aria === needle || l.text === needle; }) || els.find((el) => { const l = labelOf(el); return l.aria.includes(needle) || l.text.includes(needle); }); if (!pick) return null; pick.scrollIntoView({ block: 'center', inline: 'center' }); const r = pick.getBoundingClientRect(); return r.width > 0 && r.height > 0 ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; })()`)
   }
   return null
 }
@@ -623,11 +623,13 @@ async function recordWebWalkthrough(opts: {
           } else if (step.action === 'click') {
             const pt = await resolveClickTarget(cdp, step)
             if (pt) await glideAndClick(cdp, pt.x, pt.y)
+            else if (stage === 'after') console.error(`[verify-proof] WARN: step click (${step.selector ?? step.text ?? `${step.x},${step.y}`}) matched no visible element on after stage`)
             await Bun.sleep(450)
           } else if (step.action === 'type') {
             if (step.selector) {
               const pt = await resolveClickTarget(cdp, { action: 'click', selector: step.selector })
               if (pt) await glideAndClick(cdp, pt.x, pt.y)
+              else if (stage === 'after') console.error(`[verify-proof] WARN: step type (${step.selector}) matched no visible element on after stage`)
             }
             if (step.clear) await cdp.eval(`(() => { const a = document.activeElement; if (a && 'value' in a) { a.value = ''; a.dispatchEvent(new Event('input', { bubbles: true })); } })()`)
             await cdp.send('Input.insertText', { text: step.text })
