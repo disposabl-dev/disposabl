@@ -196,7 +196,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Fetch PR base ref for Before/After comparison
-        run: git fetch --depth=1 origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+        env:
+          BASE_REF_NAME: ${{ github.base_ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
       - uses: oven-sh/setup-bun@v2.2.0
       - name: Cache Bun packages and One CLI
         uses: actions/cache@v4
@@ -211,11 +217,13 @@ jobs:
       - *install-one
       - name: Ensure gh CLI supports --attach and ffmpeg is available
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
           if ! gh pr comment --help 2>/dev/null | grep -q -- '--attach'; then
             echo "Upgrading gh CLI for native --attach video support..."
-            ver=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r '.tag_name | ltrimstr("v")')
-            curl -fsSL "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_amd64.tar.gz" | tar -xz -C /tmp
+            ver=$(gh api repos/cli/cli/releases/latest --jq '.tag_name | ltrimstr("v")')
+            curl -fsSL --retry 3 "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_amd64.tar.gz" | tar -xz -C /tmp
             mkdir -p "$HOME/.local/bin"
             install -m 755 "/tmp/gh_${ver}_linux_amd64/bin/gh" "$HOME/.local/bin/gh"
             echo "$HOME/.local/bin" >> "$GITHUB_PATH"
@@ -323,17 +331,19 @@ jobs:
           echo "Fallback native \`${{ matrix.platform }}\` build triggered because OTA publish failed." >> "$GITHUB_STEP_SUMMARY"
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache One runtime, dex cache, and Bun packages
+      - name: Cache One runtime, Gradle/dex cache, and Bun packages
         uses: actions/cache@v4
         with:
           path: |
             ~/.one/native
             ~/.one/cache
+            ~/.gradle/caches
             ~/.bun/install/cache
             ~/.local/bin/one
             /usr/local/lib/android/sdk/cmdline-tools/22.0
-          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.14.0-v2-${{ hashFiles('bun.lock') }}
+          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.14.0-v3-${{ hashFiles('bun.lock') }}
           restore-keys: |
+            native-${{ runner.os }}-${{ matrix.platform }}-one-3.14.0-v3-
             native-${{ runner.os }}-${{ matrix.platform }}-one-3.14.0-v2-
             native-${{ runner.os }}-${{ matrix.platform }}-one-3.14.0-
       - run: bun install --frozen-lockfile
@@ -392,6 +402,21 @@ jobs:
               echo "sparkle=true" >> "$GITHUB_OUTPUT"
             fi
           elif [[ "$PLATFORM" == android ]]; then
+            build_android() {
+              if one build --target android "$@"; then
+                return 0
+              fi
+              echo "::warning::one build --target android failed; retrying directly via @one/native-compiler with full Gradle logs..."
+              local cli="${ONE_CLI_PREFIX:-$HOME/.local}/bin/one"
+              local installed
+              installed=$(ls -td "$HOME/.one/native/installed"/* 2>/dev/null | head -n 1 || true)
+              if [[ -x "$cli" && -n "$installed" && -f "$installed/node_modules/@one/native-compiler/bin/one-android.js" && -f "$installed/node_modules/@one/runtime-android-arm64/runtime.json" ]]; then
+                BUN_BE_BUN=1 "$cli" "$installed/node_modules/@one/native-compiler/bin/one-android.js" android \
+                  --runtime "$installed/node_modules/@one/runtime-android-arm64" "$@"
+              else
+                one build --target android "$@"
+              fi
+            }
             app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
             build_number=$((30000 + GITHUB_RUN_NUMBER))
             echo "version=$app_version" >> "$GITHUB_OUTPUT"
@@ -416,11 +441,11 @@ jobs:
               fi
               export ONE_ANDROID_KEY_ALIAS="$alias"
               # Build release-signed APK + Google Play App Bundle (.aab) natively with One.
-              one build --target android --signing-key "$store" --version "$app_version" --build-number "$build_number"
+              build_android --signing-key "$store" --version "$app_version" --build-number "$build_number"
               unset ONE_ANDROID_KEYSTORE_PASSWORD
             else
               echo "::notice::Building a debug APK. Configure Android signing to enable Android OTA and Google Play Testing."
-              one build --target android --version "$app_version" --build-number "$build_number"
+              build_android --version "$app_version" --build-number "$build_number"
             fi
           else
             app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
