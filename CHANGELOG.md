@@ -8,7 +8,7 @@ Building in Disposabl feels noticeably quieter and easier to scan on both phones
 
 - Simplified the top bar, desktop sidebar, and split preview menu so your conversation and live preview stay front and center, with larger tap targets across Chat.
 - Kept one Stop button while building, added tap-to-zoom image previews, clipboard image paste, and long-press reply actions on iOS and Android.
-- Blurred your email in Account and Settings with a one-tap reveal toggle, and added a native confirmation dialog before deleting an account.
+- Blurred your email in Account and Settings with a one-tap reveal toggle, and added a clear confirmation dialog before deleting an account.
 
 ### Editorial website redesign and restored brand palette
 Platforms: Web, Mac, iOS, Android

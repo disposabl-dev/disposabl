@@ -48,9 +48,6 @@ export function AttachTrigger({
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
-        borderRadius: 999,
-        overflow: 'hidden',
-        opacity: isDisabled ? 0.45 : 1,
       }}
     >
       <button
@@ -92,6 +89,7 @@ export function AttachTrigger({
           inset: 0,
           width: '100%',
           height: '100%',
+          borderRadius: 999,
           opacity: 0,
           fontSize: 0,
           cursor: isDisabled ? 'default' : 'pointer',

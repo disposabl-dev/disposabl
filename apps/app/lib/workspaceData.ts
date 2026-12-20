@@ -235,7 +235,7 @@ export const SAMPLE_MESSAGES: ChatMessageItem[] = [
     status: 'success',
     text: 'Built **Pocket Chef** for Web, iOS, Android, and macOS with a 5-day dinner grid and automatic aisle-grouped grocery list.',
     createdAt: NOW - 7_196_000,
-    completedAt: NOW - 7_140_000,
+    completedAt: NOW - 7_152_000,
     working: false,
     attachments: [],
     toolSteps: [
@@ -268,7 +268,7 @@ export const SAMPLE_MESSAGES: ChatMessageItem[] = [
     status: 'success',
     text: 'Added tactile checkoffs with native haptics and pushed an instant OTA update to your iPhone and Android builds.',
     createdAt: NOW - 3_596_000,
-    completedAt: NOW - 3_540_000,
+    completedAt: NOW - 3_573_000,
     working: false,
     attachments: [],
     toolSteps: [
@@ -295,7 +295,7 @@ export const SAMPLE_MESSAGES: ChatMessageItem[] = [
     status: 'success',
     text: 'Updated **Pocket Chef** with true `#000000` OLED dark mode, high-contrast recipe cards, and native share sheets. Preview **pr-42** is live now.',
     createdAt: NOW - 596_000,
-    completedAt: NOW - 540_000,
+    completedAt: NOW - 526_000,
     working: false,
     attachments: [],
     toolSteps: [
@@ -328,7 +328,7 @@ export const SAMPLE_MESSAGES: ChatMessageItem[] = [
     status: 'success',
     text: 'Added compact prep-time badges (`15m`, `25m`, `40m`) across every recipe tile and queued the Android OTA update.',
     createdAt: NOW - 176_000,
-    completedAt: NOW - 120_000,
+    completedAt: NOW - 161_000,
     working: false,
     attachments: [],
     toolSteps: [

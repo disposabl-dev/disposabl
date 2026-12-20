@@ -452,9 +452,11 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
               Delete account
             </Button>
             <AlertDialog.Viewport className="auth-alert-viewport">
-              <AlertDialog.Backdrop className="auth-alert-backdrop" />
+              <AlertDialog.Backdrop forceRender className="auth-alert-backdrop" />
               <AlertDialog.Popup className="auth-alert-popup">
-                <AlertDialog.Title style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
+                <AlertDialog.Title
+                  style={{ margin: 0, fontSize: 18, fontWeight: 700, lineHeight: 1.25, textAlign: 'left' }}
+                >
                   Delete account?
                 </AlertDialog.Title>
                 <AlertDialog.Description
@@ -473,7 +475,7 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
                     cancel
                     className="auth-social"
                     disabled={pending}
-                    style={{ flex: 1 }}
+                    style={{ flex: 1, marginTop: 0, borderRadius: 12 }}
                   >
                     Cancel
                   </AlertDialog.Close>
@@ -483,6 +485,8 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
                     onClick={() => void removeAccount()}
                     style={{
                       flex: 1,
+                      marginTop: 0,
+                      borderRadius: 12,
                       backgroundColor: 'light-dark(#b91c2e, #ff6b7a)',
                       color: 'light-dark(#ffffff, #190709)',
                     }}

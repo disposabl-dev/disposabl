@@ -148,7 +148,12 @@ export function WorkspaceRightPanel({
                 }}
               >
                 {apps.map((app) => (
-                  <Menu.RadioItem key={app._id} value={app.slug} className="ds-menu-item">
+                  <Menu.RadioItem
+                    key={app._id}
+                    value={app.slug}
+                    closeOnClick
+                    className="ds-menu-item"
+                  >
                     <span style={{ flex: 1 }}>{app.name}</span>
                     <Menu.RadioItemIndicator>
                       <Glyph name="check" size={13} color="var(--ds-ink)" />
@@ -268,6 +273,7 @@ export function WorkspaceRightPanel({
                   <Menu.CheckboxItem
                     className="ds-menu-item"
                     checked={annotateMode}
+                    closeOnClick
                     onCheckedChange={(checked) => {
                       hapticSelection()
                       setAnnotateMode(checked)
@@ -286,6 +292,7 @@ export function WorkspaceRightPanel({
                   <Menu.CheckboxItem
                     className="ds-menu-item"
                     checked={canvasMode}
+                    closeOnClick
                     onCheckedChange={(checked) => {
                       hapticSelection()
                       if (checked) setAnnotateMode(false)

@@ -189,7 +189,11 @@ function Profile({
   const showBlurred = Boolean(signedIn && account?.label && !revealIdentity)
   return (
     <div className="settings-profile-wrap">
-      <Button className="settings-profile" aria-label={label} onClick={open}>
+      <Button
+        className="settings-profile"
+        aria-label={showBlurred ? (es ? 'Cuenta' : 'Account') : label}
+        onClick={open}
+      >
         <div className="settings-avatar" aria-hidden="true">
           {account && revealIdentity ? (
             <strong>{account.label.slice(0, 2).toUpperCase()}</strong>
@@ -330,7 +334,7 @@ function DeleteAccount({
         <span className="settings-label">{es ? 'Eliminar cuenta' : 'Delete account'}</span>
       </Button>
       <AlertDialog.Viewport className="settings-alert-viewport">
-        <AlertDialog.Backdrop className="settings-alert-backdrop" />
+        <AlertDialog.Backdrop forceRender className="settings-alert-backdrop" />
         <AlertDialog.Popup className="settings-alert-popup">
           <AlertDialog.Title style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
             {es ? '¿Eliminar cuenta?' : 'Delete account?'}

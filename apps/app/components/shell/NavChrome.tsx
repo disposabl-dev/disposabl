@@ -290,7 +290,7 @@ export function DesktopRail({
             )}
             {expanded ? (
               <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
-                {isAuthenticated ? (userLabel ?? 'Account') : 'Settings'}
+                {isAuthenticated ? 'Account' : 'Settings'}
               </span>
             ) : null}
           </button>

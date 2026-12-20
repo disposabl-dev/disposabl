@@ -136,7 +136,7 @@ export function LivePreview({
   useEffect(() => {
     if (!annotateMode) return
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       if (draft) {
         setDraft(null)
         setNote('')

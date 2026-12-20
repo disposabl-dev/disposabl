@@ -1938,7 +1938,7 @@ body {
   letter-spacing: -0.01em;
   color: var(--ds-ink-muted);
 }
-.ds-cc-attach:hover .ds-chat-attach-btn {
+.ds-cc-attach:hover .ds-chat-attach-btn:not(:disabled) {
   background-color: var(--ds-hover);
   color: var(--ds-ink);
 }

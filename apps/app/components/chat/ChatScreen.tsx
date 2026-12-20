@@ -210,7 +210,7 @@ function ChatComposer({
   onScrollBottom: () => void
   onFocusInput?: () => void
 }) {
-  const { chatActive, sendChatMessage, stopChatMessage, generateUploadUrl, showToast } =
+  const { chatActive, isDemo, sendChatMessage, stopChatMessage, generateUploadUrl, showToast } =
     useWorkspace()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
@@ -253,6 +253,9 @@ function ChatComposer({
     try {
       const uploaded = await uploadPendingAttachments(filesToSend, generateUploadUrl)
       const result = await sendChatMessage(text, uploaded)
+      if (!isDemo) {
+        for (const att of filesToSend) revokePreviewUri(att.uri)
+      }
       if (result?.steered) showToast('Queued — steering active build')
     } catch {
       hapticNotification('error')
