@@ -2258,6 +2258,9 @@ body {
   gap: 12px;
   box-sizing: border-box;
 }
+.mobile-shell .ds-detail-wrap {
+  padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
+}
 .ds-detail-wrap.is-split {
   max-width: 100%;
   padding: 12px 14px 32px;

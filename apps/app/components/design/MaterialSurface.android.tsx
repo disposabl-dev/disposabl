@@ -3,10 +3,19 @@ import { Android } from 'one/android'
 import type { ComponentProps, ReactNode } from 'react'
 import { useAppScheme } from '../../lib/useScheme'
 
+function readDynamicColor(read: () => string | undefined): string | undefined {
+  try {
+    return read()
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * Pure Material 3 Expressive tonal surface for Android (ZERO Liquid Glass, ZERO drop shadows).
  * Uses live wallpaper-derived `Android.Color.dynamic.*` when app polarity matches OS polarity,
- * and falls back to verified scheme-matched M3 tonal tokens when the user overrides Appearance in-app.
+ * and safely falls back to verified scheme-matched M3 tonal tokens on in-app overrides or
+ * Android hosts without a native `materialColor` adapter.
  */
 export function MaterialSurface({
   children,
@@ -35,11 +44,13 @@ export function MaterialSurface({
           ? '#1c1d21'
           : '#efedf1'
   const dynamicBg = matchesSystem
-    ? level === 'high'
-      ? Android.Color.dynamic.surfaceContainerHigh
-      : level === 'low'
-        ? Android.Color.dynamic.surfaceContainerLow
-        : Android.Color.dynamic.surfaceContainer
+    ? readDynamicColor(() =>
+        level === 'high'
+          ? Android.Color.dynamic.surfaceContainerHigh
+          : level === 'low'
+            ? Android.Color.dynamic.surfaceContainerLow
+            : Android.Color.dynamic.surfaceContainer,
+      )
     : undefined
 
   return (

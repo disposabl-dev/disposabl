@@ -2,6 +2,14 @@
 
 ## 2026-12-20
 
+### Real-device polish across iPhone, Android, Mac, and Web
+
+Refined everyday flows verified directly on iPhone, Android, Mac, and desktop web.
+
+- Fixed the desktop web Light and Dark mode toggle so switching themes updates every studio screen, changelog, and account modal immediately.
+- Improved App detail headers on phones so app names have full room above the action buttons, aligned desktop split previews cleanly to the top edge, and matched the iPhone tab bar tint to the Disposabl palette.
+- Added full rich formatting for Android chat messages, kept iPhone Duo controls clear of the side tab rail, and ensured dynamic Android colors fall back smoothly on every device.
+
 ### Native previews, Liquid Glass, Material You, and Mac shortcuts
 
 Disposabl feels at home on iPhone, Android, and Mac.

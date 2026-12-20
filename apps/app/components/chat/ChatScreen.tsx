@@ -1,5 +1,5 @@
-import { One, platform, useKeyboardValues, type VirtualListHandle } from 'one'
-import { ContextMenu, EdgeFade, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
+import { One, platform, useKeyboardValues, useSafeAreaInsets, type VirtualListHandle } from 'one'
+import { ContextMenu, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
 import { Values } from 'one/values'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -31,6 +31,7 @@ import {
   DsGlass,
 } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
+import { ScrollEdgeFade } from '../design/ScrollEdgeFade'
 import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
 import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
@@ -269,6 +270,14 @@ function ChatComposer({
   }
 
   const { height: keyboardHeight } = useKeyboardValues()
+  const insets =
+    typeof useSafeAreaInsets === 'function'
+      ? useSafeAreaInsets()
+      : { top: 0, right: 0, bottom: 0, left: 0 }
+  const duoRightPad =
+    platform === 'ios' && !compact && insets.right >= 12
+      ? Math.max(58, insets.right + 44)
+      : undefined
   const composerMotion = useMemo(
     () =>
       platform === 'ios'
@@ -426,7 +435,14 @@ function ChatComposer({
   )
 
   return (
-    <div className={outerClass} style={{ position: 'relative' }} motion={composerMotion}>
+    <div
+      className={outerClass}
+      style={{
+        position: 'relative',
+        ...(duoRightPad ? { paddingRight: duoRightPad } : null),
+      }}
+      motion={composerMotion}
+    >
       {showScrollBottom ? (
         <div className="ds-chat-scroll-bottom-wrap">
           <DsGlass interactive style={{ borderRadius: 999, pointerEvents: 'auto' }}>
@@ -810,7 +826,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
       ) : isFirstScreen ? (
         <FirstScreenHero onSelectRecipe={setChatDraft} />
       ) : (
-        <EdgeFade top={16} style={{ flex: 1, minHeight: 0, width: '100%' }}>
+        <ScrollEdgeFade top={16} bottom={10} style={{ flex: 1, minHeight: 0, width: '100%' }}>
           <VirtualList
             ref={listRef}
             items={messages}
@@ -838,7 +854,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               boxSizing: 'border-box',
             }}
           />
-        </EdgeFade>
+        </ScrollEdgeFade>
       )}
 
       <ChatComposer
