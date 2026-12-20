@@ -40,20 +40,12 @@ function DomainsSheetFrame({
   children: React.ReactNode
 }) {
   return (
-    <Dialog.Root open={open} presentation="adaptive" onOpenChange={onOpenChange}>
+    <Dialog.Root open={open} presentation="adaptive" snapPoints={[0.9]} onOpenChange={onOpenChange}>
       <Dialog.Viewport>
         <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup
-          className="ds-dialog-popup"
+          className="ds-dialog-popup ds-domains-sheet"
           aria-label={`Custom domains for ${app.name}`}
-          style={{
-            maxWidth: 540,
-            height: 'min(680px, 86vh)',
-            maxHeight: '86vh',
-            padding: 0,
-            gap: 0,
-            overflow: 'hidden',
-          }}
         >
           <SafeArea.View
             edges={['left', 'right', 'bottom']}

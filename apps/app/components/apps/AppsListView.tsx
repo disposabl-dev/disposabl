@@ -276,7 +276,7 @@ export function AppsListView<T extends AppsListViewItem>({
         </div>
       ) : null}
 
-      <div className="ds-row" style={{ gap: 8 }}>
+      <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
         <div className="ds-search-box">
           <Glyph name="search" size={16} color="var(--ds-ink-muted)" />
           {renderSearchInput ? (
@@ -284,6 +284,7 @@ export function AppsListView<T extends AppsListViewItem>({
           ) : (
             <input
               type="text"
+              size={1}
               aria-label="Search apps"
               placeholder="Search apps"
               value={query}

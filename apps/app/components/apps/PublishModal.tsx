@@ -414,8 +414,13 @@ function PublishModalInner({
   const releaseStatusInfo = latestRelease ? statusMeta(latestRelease.status) : null
 
   return (
-    <Dialog.Root open={open} onOpenChange={onOpenChange} presentation="adaptive">
-      <Dialog.Viewport className="ds-dialog-viewport">
+    <Dialog.Root
+      open={open}
+      onOpenChange={onOpenChange}
+      presentation="adaptive"
+      snapPoints={[0.92]}
+    >
+      <Dialog.Viewport>
         <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup
           className="ds-dialog-popup ds-publish-sheet"

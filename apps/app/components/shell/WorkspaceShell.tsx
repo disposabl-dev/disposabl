@@ -28,6 +28,7 @@ import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
+import { PublishModal } from '../apps/PublishModal'
 import { DomainsModal } from '../domains/DomainsModal'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
@@ -46,9 +47,6 @@ const LazyStoryPlayer = lazy(() =>
 )
 const LazyNearbyInstallModal = lazy(() =>
   import('../apps/NearbyInstallModal').then((m) => ({ default: m.NearbyInstallModal })),
-)
-const LazyPublishModal = lazy(() =>
-  import('../apps/PublishModal').then((m) => ({ default: m.PublishModal })),
 )
 
 const DuoStateContext = createContext<DuoLayoutState | null>(null)
@@ -199,16 +197,14 @@ function SharedOverlays() {
       ) : null}
 
       {publishSheet ? (
-        <Suspense fallback={null}>
-          <LazyPublishModal
-            open
-            onOpenChange={(open) => {
-              if (!open) closePublishSheet()
-            }}
-            app={publishSheet.app}
-            initialStore={publishSheet.store}
-          />
-        </Suspense>
+        <PublishModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closePublishSheet()
+          }}
+          app={publishSheet.app}
+          initialStore={publishSheet.store}
+        />
       ) : null}
 
       {domainsSheet ? (

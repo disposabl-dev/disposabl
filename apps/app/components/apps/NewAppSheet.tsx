@@ -90,7 +90,7 @@ export function NewAppSheet() {
 
   return (
     <Dialog.Root open presentation="adaptive" onOpenChange={setNewAppSheetOpen}>
-      <Dialog.Viewport className="ds-dialog-viewport">
+      <Dialog.Viewport>
         <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup
           aria-label="New app"

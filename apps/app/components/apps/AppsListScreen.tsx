@@ -72,6 +72,8 @@ export function AppsListScreen() {
           onValueChange={onChange}
           style={{
             flex: 1,
+            width: '100%',
+            minWidth: 0,
             minHeight: 36,
             border: 0,
             backgroundColor: 'transparent',
