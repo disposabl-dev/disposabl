@@ -134,6 +134,21 @@ export function LivePreview({
   const [note, setNote] = useState('')
 
   useEffect(() => {
+    if (!annotateMode) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (draft) {
+        setDraft(null)
+        setNote('')
+      } else {
+        onExitAnnotate?.()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [annotateMode, draft, onExitAnnotate])
+
+  useEffect(() => {
     if (!annotateMode) {
       setDrawingPoints([])
       setIsDrawing(false)
@@ -372,7 +387,25 @@ export function LivePreview({
               ) : null}
               {appearance !== 'system' ? <span>{appearance}</span> : null}
               {annotateMode ? (
-                <span style={{ color: 'var(--ds-coral)', fontWeight: 650 }}>Annotate</span>
+                <button
+                  type="button"
+                  className="ds-btn"
+                  aria-label="Exit annotate mode"
+                  onClick={() => onExitAnnotate?.()}
+                  style={{
+                    minHeight: 24,
+                    padding: '0 8px',
+                    borderRadius: 999,
+                    backgroundColor: 'var(--ds-coral-soft)',
+                    color: 'var(--ds-coral)',
+                    fontSize: 11.5,
+                    fontWeight: 650,
+                    gap: 4,
+                  }}
+                >
+                  <span>Annotate</span>
+                  <Glyph name="close" size={10} />
+                </button>
               ) : null}
             </div>
           ) : null}

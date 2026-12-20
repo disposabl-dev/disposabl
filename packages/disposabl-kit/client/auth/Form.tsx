@@ -56,6 +56,31 @@ function message(error: {
   }
 }
 
+function Eye({ visible }: { visible: boolean }) {
+  return (
+    <svg
+      width={18}
+      height={18}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      {visible ? (
+        <path d="M3 3l18 18M9.4 5.4A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 4M6 6.8A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.2-1.5M10 10a3 3 0 0 0 4.2 4.2" />
+      ) : (
+        <>
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
+          <circle cx={12} cy={12} r={3} />
+        </>
+      )}
+    </svg>
+  )
+}
+
 function PasswordField({
   name,
   value,
@@ -109,26 +134,7 @@ function PasswordField({
           aria-label={(visible ? 'Hide ' : 'Show ') + label.toLowerCase()}
           onClick={() => setVisible(!visible)}
         >
-          <svg
-            width={20}
-            height={20}
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.8}
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            {visible ? (
-              <path d="M3 3l18 18M9.4 5.4A10 10 0 0 1 12 5c6.5 0 10 7 10 7a17 17 0 0 1-3 4M6 6.8A17 17 0 0 0 2 12s3.5 7 10 7a10 10 0 0 0 5.2-1.5M10 10a3 3 0 0 0 4.2 4.2" />
-            ) : (
-              <>
-                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z" />
-                <circle cx={12} cy={12} r={3} />
-              </>
-            )}
-          </svg>
+          <Eye visible={visible} />
         </Button>
       </div>
     </Field.Root>
@@ -294,6 +300,7 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
   const deleteAccountMutation = useMutation(backendApi.users.deleteAccount)
   const [changing, setChanging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [revealIdentity, setRevealIdentity] = useState(false)
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
   const [pending, setPending] = useState(false)
@@ -354,6 +361,8 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
     try {
       await deleteAccountMutation({})
       await signOut().catch(() => {})
+      setConfirmDelete(false)
+      setPending(false)
     } catch {
       setError('Couldn’t delete your account. Try again.')
       setPending(false)
@@ -364,11 +373,30 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
     <div className="auth-body">
       <h2>{changing ? 'Change password' : 'Your account'}</h2>
       {account && (
-        <p>
-          Signed in as <strong>{account.label}</strong>
-        </p>
+        <div className="auth-identity-row">
+          <p>
+            Signed in as{' '}
+            <strong
+              style={
+                revealIdentity
+                  ? { transition: 'filter 180ms ease' }
+                  : { filter: 'blur(6px)', transition: 'filter 180ms ease' }
+              }
+            >
+              {account.label}
+            </strong>
+          </p>
+          <Button
+            className="auth-identity-toggle"
+            aria-label={revealIdentity ? 'Hide email' : 'Reveal email'}
+            aria-pressed={revealIdentity}
+            onClick={() => setRevealIdentity((v) => !v)}
+          >
+            <Eye visible={revealIdentity} />
+          </Button>
+        </div>
       )}
-      {error && <p role="alert">{error}</p>}
+      {error && !confirmDelete && <p role="alert">{error}</p>}
       {changed && <p role="status">Password changed. Other sessions have been signed out.</p>}
       {changing ? (
         <Form.Root onFormSubmit={save}>
@@ -406,31 +434,47 @@ export function Account({ api, desktop = false }: { api: AuthApi; desktop?: bool
           <AlertDialog.Root
             open={confirmDelete}
             onOpenChange={(next) => {
-              if (!pending) setConfirmDelete(next)
+              if (!pending) {
+                setConfirmDelete(next)
+                if (!next) setError(undefined)
+              }
             }}
           >
             <Button
               className="auth-link"
               disabled={pending}
-              onClick={() => setConfirmDelete(true)}
+              onClick={() => {
+                setError(undefined)
+                setConfirmDelete(true)
+              }}
               style={{ color: 'light-dark(#b91c2e, #ff6b7a)', fontSize: 13 }}
             >
               Delete account
             </Button>
-            <AlertDialog.Viewport className="auth-overlay">
-              <AlertDialog.Backdrop className="auth-backdrop" />
-              <AlertDialog.Popup className="auth-dialog" style={{ maxWidth: 360 }}>
-                <AlertDialog.Title style={{ margin: '0 0 8px', fontSize: 18, fontWeight: 700 }}>
+            <AlertDialog.Viewport className="auth-alert-viewport">
+              <AlertDialog.Backdrop className="auth-alert-backdrop" />
+              <AlertDialog.Popup className="auth-alert-popup">
+                <AlertDialog.Title style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
                   Delete account?
                 </AlertDialog.Title>
                 <AlertDialog.Description
-                  style={{ margin: '0 0 16px', fontSize: 14, lineHeight: 1.5, opacity: 0.8 }}
+                  style={{ margin: 0, fontSize: 14, lineHeight: 1.5, opacity: 0.8 }}
                 >
                   Permanently delete your account, app records, and chat history? Active store
                   subscriptions should be canceled in your store settings.
                 </AlertDialog.Description>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <AlertDialog.Close className="auth-social" disabled={pending} style={{ flex: 1 }}>
+                {error ? (
+                  <p role="alert" style={{ margin: 0, fontSize: 13 }}>
+                    {error}
+                  </p>
+                ) : null}
+                <div style={{ display: 'flex', gap: 8, paddingTop: 4 }}>
+                  <AlertDialog.Close
+                    cancel
+                    className="auth-social"
+                    disabled={pending}
+                    style={{ flex: 1 }}
+                  >
                     Cancel
                   </AlertDialog.Close>
                   <Button

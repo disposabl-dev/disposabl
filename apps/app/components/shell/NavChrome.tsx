@@ -281,16 +281,13 @@ export function DesktopRail({
             aria-label={isAuthenticated ? 'Account and settings' : 'Settings'}
             onClick={onOpenSettings}
           >
-            <span className="ds-badge-host">
-              {isAuthenticated ? (
-                <span className="ds-user-avatar is-sm" aria-hidden="true">
-                  {initials || <Glyph name="user" size={13} />}
-                </span>
-              ) : (
-                <Glyph name="settings" size={18} />
-              )}
-              {isLowCredits ? <span className="ds-dot-badge" /> : null}
-            </span>
+            {isAuthenticated ? (
+              <span className="ds-user-avatar is-sm" aria-hidden="true">
+                {initials || <Glyph name="user" size={13} />}
+              </span>
+            ) : (
+              <Glyph name="settings" size={18} />
+            )}
             {expanded ? (
               <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
                 {isAuthenticated ? (userLabel ?? 'Account') : 'Settings'}
@@ -411,6 +408,7 @@ export function TopChromeBar({
   const isIpadTopTabs = platform === 'ios' && !duoActive && isRegularWidth
   const duoRightClearance =
     platform === 'ios' && !duoActive && insets.right >= 12 ? Math.max(58, insets.right + 44) : 16
+  const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const showPreviewToggle =
     apps.length > 0 && (canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat'))
   const isLowCredits = credits !== null && credits <= 50
@@ -475,6 +473,20 @@ export function TopChromeBar({
             }}
           >
             <Glyph name="split" size={16} filled={duoActive} />
+          </button>
+        ) : null}
+
+        {showRailControls && !onOpenSettings && canToggleScheme ? (
+          <button
+            type="button"
+            className="ds-btn ds-icon-circle-sm"
+            aria-label={scheme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+            onClick={() => {
+              hapticSelection()
+              setScheme(scheme === 'dark' ? 'light' : 'dark')
+            }}
+          >
+            <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={15.5} />
           </button>
         ) : null}
 

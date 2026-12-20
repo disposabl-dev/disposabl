@@ -76,3 +76,13 @@ export function fileToPreviewUri(file: unknown): string {
   }
   return ''
 }
+
+export function revokePreviewUri(uri: string): void {
+  if (typeof URL !== 'undefined' && uri.startsWith('blob:')) {
+    try {
+      URL.revokeObjectURL(uri)
+    } catch {
+      // Ignore invalid blob URI revocation errors.
+    }
+  }
+}

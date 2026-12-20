@@ -1,10 +1,11 @@
+import { useRef } from 'react'
 import { inferAttachmentKind, type PendingAttachment } from '../../lib/attachments'
 import { Glyph } from '../design/Icons'
 
 /**
- * Mobile-safe Web file trigger: overlays a transparent `<input type="file" multiple>`
- * directly over the visual button inside a relative container so mobile Safari anchors
- * the Photo Library / Files sheet right at the button instead of `(0, 0)`.
+ * Mobile-safe Web file trigger: pairs a real accessible `<button>` (keyboard focus ring,
+ * valid ARIA, `one test` role="button") with an overlaid transparent `<input type="file">`
+ * so mobile Safari anchors the Photo Library / Files sheet right at the button instead of `(0, 0)`.
  */
 export function AttachTrigger({
   count,
@@ -18,6 +19,7 @@ export function AttachTrigger({
   onAdd: (items: PendingAttachment[]) => void
   onError: (msg: string) => void
 }) {
+  const inputRef = useRef<HTMLInputElement>(null)
   const isDisabled = Boolean(disabled || count >= max)
 
   const handleFiles = (fileList: FileList | null) => {
@@ -46,10 +48,18 @@ export function AttachTrigger({
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
+        borderRadius: 999,
+        overflow: 'hidden',
         opacity: isDisabled ? 0.45 : 1,
       }}
     >
-      <span className="ds-btn ds-chat-attach-btn" aria-hidden="true">
+      <button
+        type="button"
+        className="ds-btn ds-chat-attach-btn"
+        aria-label="Attach files"
+        disabled={isDisabled}
+        onClick={() => inputRef.current?.click()}
+      >
         <span className="ds-badge-host">
           <Glyph name="plus" size={17} />
           {count > 0 ? (
@@ -64,14 +74,15 @@ export function AttachTrigger({
             </span>
           ) : null}
         </span>
-      </span>
+      </button>
       <input
+        ref={inputRef}
         type="file"
-        role="button"
         multiple
         disabled={isDisabled}
+        tabIndex={-1}
+        aria-hidden="true"
         accept="image/*,application/pdf,text/*,audio/*"
-        aria-label="Attach files"
         onChange={(e) => {
           handleFiles(e.currentTarget.files)
           e.currentTarget.value = ''
@@ -82,6 +93,7 @@ export function AttachTrigger({
           width: '100%',
           height: '100%',
           opacity: 0,
+          fontSize: 0,
           cursor: isDisabled ? 'default' : 'pointer',
         }}
       />

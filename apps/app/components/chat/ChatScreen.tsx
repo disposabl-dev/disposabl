@@ -13,6 +13,7 @@ import {
   hapticImpact,
   hapticNotification,
   hapticSelection,
+  revokePreviewUri,
 } from '../../lib/native'
 import { STARTER_IDEAS } from '../../lib/starters'
 import {
@@ -38,17 +39,26 @@ import { MessageMarkdown } from './MessageMarkdown'
 const CONSUMER_KEYS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
 
 /** Match an app card ONLY when the message actually performed build/preview work referencing that app. */
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
 function matchBuildResultApp(msg: ChatMessageItem, apps: AppItem[]): AppItem | null {
-  if (msg.working) return null
+  if (msg.working || msg.toolSteps.length === 0) return null
+  if (!/(preview|updated|built|deployed|shipped|pushed|ota|verified)/i.test(msg.text)) return null
   const lower = msg.text.toLowerCase()
-  const mentionsBuildOutcome =
-    msg.toolSteps.length > 0 &&
-    /(preview|live|updated|built|deployed|shipped|created|ready)/i.test(msg.text)
-  if (!mentionsBuildOutcome) return null
   return (
-    apps.find(
-      (a) => lower.includes(a.name.toLowerCase()) || lower.includes(a.slug.toLowerCase()),
-    ) ?? null
+    apps.find((a) => {
+      const slug = a.slug.toLowerCase()
+      const name = a.name.toLowerCase()
+      const slugRe = new RegExp(`\\b${escapeRegExp(slug)}\\b`, 'i')
+      if (slug.length >= 3 && slugRe.test(lower)) return true
+      if (name.length >= 4) {
+        const nameRe = new RegExp(`\\b${escapeRegExp(name)}\\b`, 'i')
+        if (nameRe.test(lower)) return true
+      }
+      return false
+    }) ?? null
   )
 }
 
@@ -204,9 +214,17 @@ function ChatComposer({
     useWorkspace()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
+  const pendingFilesRef = useRef<PendingAttachment[]>([])
+  pendingFilesRef.current = pendingFiles
   const [sending, setSending] = useState(false)
   const [focused, setFocused] = useState(false)
   const voice = useDictation(setChatDraft)
+
+  useEffect(() => {
+    return () => {
+      for (const att of pendingFilesRef.current) revokePreviewUri(att.uri)
+    }
+  }, [])
 
   useEffect(() => {
     if (voice.error) {
@@ -305,7 +323,10 @@ function ChatComposer({
                   type="button"
                   className={`ds-btn ds-chat-pending-rm${att.kind === 'image' ? ' is-img' : ''}`}
                   aria-label={`Remove ${att.filename}`}
-                  onClick={() => setPendingFiles((p) => p.filter((x) => x.id !== att.id))}
+                  onClick={() => {
+                    revokePreviewUri(att.uri)
+                    setPendingFiles((p) => p.filter((x) => x.id !== att.id))
+                  }}
                 >
                   <Glyph name="close" size={11} />
                 </button>
@@ -348,14 +369,20 @@ function ChatComposer({
                 if (!uri) continue
                 added.push({
                   id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-                  filename: pasted.name || 'Pasted image',
+                  filename:
+                    pasted.name ||
+                    (mediaType.startsWith('image/') ? 'Pasted image' : 'Pasted file'),
                   mediaType,
                   uri,
                   kind: inferAttachmentKind(mediaType, pasted.name),
                 })
               }
               if (added.length) {
-                event.preventDefault()
+                const plainText =
+                  typeof event.clipboardData?.getData === 'function'
+                    ? event.clipboardData.getData('text/plain')
+                    : ''
+                if (!plainText.trim()) event.preventDefault()
                 handleAddFiles(added)
               }
             }}
@@ -371,6 +398,7 @@ function ChatComposer({
             <DictationButton
               phase={voice.phase}
               disabled={sending}
+              quietActive={hasContent}
               size={38}
               onPress={() => void voice.toggle()}
             />
@@ -474,16 +502,17 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
     [messages],
   )
 
-  // Compute elapsed work duration for completed assistant messages from preceding user message timestamp.
+  // Compute elapsed work duration ONLY when an accurate completion timestamp exists.
   const workedSecondsById = useMemo(() => {
     const map = new Map<string, number>()
     for (let i = 0; i < messages.length; i++) {
       const msg = messages[i]!
-      if (msg.role === 'assistant' && !msg.working && msg.toolSteps.length > 0) {
+      if (msg.role === 'assistant' && !msg.working && msg.toolSteps.length > 0 && msg.completedAt) {
         const prev = i > 0 ? messages[i - 1] : null
-        if (prev && prev.role === 'user' && msg.createdAt > prev.createdAt) {
-          const sec = Math.round((msg.createdAt - prev.createdAt) / 1000)
-          if (sec >= 1 && sec <= 3600) map.set(msg.id, sec)
+        const start = prev && prev.role === 'user' ? prev.createdAt : msg.createdAt
+        if (msg.completedAt > start) {
+          const sec = Math.round((msg.completedAt - start) / 1000)
+          if (sec >= 2 && sec <= 3600) map.set(msg.id, sec)
         }
       }
     }
@@ -502,10 +531,22 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
           <div className={wrapClass}>
             <article className={`ds-chat-user${compact ? ' is-compact' : ''}`}>
               {imageAtts.length > 0 ? (
-                <MediaViewer items={imageAtts.map((a) => ({ url: a.url, title: a.filename }))}>
+                <MediaViewer
+                  items={imageAtts.map((a, idx) => ({
+                    id: `${a.url}-${idx}`,
+                    url: a.url,
+                    title: a.filename,
+                  }))}
+                >
                   <div className="ds-chat-att-row">
                     {imageAtts.map((att, aIdx) => (
-                      <MediaViewer.Thumbnail key={att.url + aIdx} index={aIdx}>
+                      <MediaViewer.Thumbnail
+                        key={`${att.url}-${aIdx}`}
+                        index={aIdx}
+                        className="ds-btn"
+                        aria-label={`View ${att.filename}`}
+                        style={{ borderRadius: 16, overflow: 'hidden', padding: 0 }}
+                      >
                         <img
                           src={att.url}
                           alt={att.filename}
@@ -515,6 +556,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                             objectFit: 'cover',
                             borderRadius: 16,
                             border: '1px solid var(--ds-border)',
+                            display: 'block',
                           }}
                         />
                       </MediaViewer.Thumbnail>
@@ -577,88 +619,91 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
       const mentionedApp = matchBuildResultApp(msg, apps)
       const workedSec = workedSecondsById.get(msg.id)
+      const useTouchContextMenu = (platform === 'ios' || platform === 'android') && !msg.working
+
+      const articleNode = (
+        <article className="ds-chat-assistant">
+          {msg.working ? (
+            <ActiveBuildDivider />
+          ) : workedSec ? (
+            <WorkedDivider seconds={workedSec} />
+          ) : null}
+          <ToolStepsDisclosure steps={msg.toolSteps} />
+          <div className="ds-chat-assistant-body">
+            <MessageMarkdown text={msg.text} streaming={msg.working} />
+          </div>
+
+          {mentionedApp ? (
+            <button
+              type="button"
+              className="ds-btn ds-chat-app-link"
+              aria-label={`Open ${mentionedApp.name}`}
+              onClick={() => {
+                hapticSelection()
+                selectApp(mentionedApp.slug, true)
+              }}
+            >
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <AppGlyphTile name={mentionedApp.name} slug={mentionedApp.slug} size={32} />
+                <div className="ds-row" style={{ minWidth: 0, gap: 8 }}>
+                  <span
+                    className="ds-truncate"
+                    style={{ fontSize: 14, fontWeight: 630, color: 'var(--ds-ink)' }}
+                  >
+                    {mentionedApp.name}
+                  </span>
+                  <span className="ds-row" style={{ gap: 5 }}>
+                    {CONSUMER_KEYS.filter((p) => mentionedApp.platforms.includes(p)).map((p) => (
+                      <PlatformIcon key={p} platform={p} size={12.5} />
+                    ))}
+                  </span>
+                </div>
+              </div>
+              <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
+            </button>
+          ) : null}
+
+          {!msg.working ? (
+            <div className="ds-chat-actions">
+              <button
+                type="button"
+                className="ds-btn ds-chat-mini-btn"
+                aria-label="Copy response"
+                onClick={() => void handleCopy(msg.id, msg.text)}
+              >
+                <Glyph
+                  name={copiedId === msg.id ? 'check' : 'copy'}
+                  size={14}
+                  color={copiedId === msg.id ? 'var(--ds-emerald)' : undefined}
+                />
+              </button>
+              <button
+                type="button"
+                className="ds-btn ds-chat-mini-btn"
+                aria-label="Report response"
+                disabled={reportedId === msg.id}
+                onClick={() => void handleReport(msg.id, msg.text)}
+              >
+                <Glyph name={reportedId === msg.id ? 'check' : 'flag'} size={13.5} />
+              </button>
+            </div>
+          ) : null}
+        </article>
+      )
 
       return (
         <div className={wrapClass}>
-          <ContextMenu.Root>
-            <ContextMenu.Trigger>
-              <article className="ds-chat-assistant">
-                {msg.working ? (
-                  <ActiveBuildDivider />
-                ) : workedSec ? (
-                  <WorkedDivider seconds={workedSec} />
-                ) : null}
-                <ToolStepsDisclosure steps={msg.toolSteps} />
-                <div className="ds-chat-assistant-body">
-                  <MessageMarkdown text={msg.text} streaming={msg.working} />
-                </div>
-
-                {mentionedApp ? (
-                  <button
-                    type="button"
-                    className="ds-btn ds-chat-app-link"
-                    aria-label={`Open ${mentionedApp.name}`}
-                    onClick={() => {
-                      hapticSelection()
-                      selectApp(mentionedApp.slug, true)
-                    }}
-                  >
-                    <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
-                      <AppGlyphTile name={mentionedApp.name} slug={mentionedApp.slug} size={32} />
-                      <div className="ds-row" style={{ minWidth: 0, gap: 8 }}>
-                        <span
-                          className="ds-truncate"
-                          style={{ fontSize: 14, fontWeight: 630, color: 'var(--ds-ink)' }}
-                        >
-                          {mentionedApp.name}
-                        </span>
-                        <span className="ds-row" style={{ gap: 5 }}>
-                          {CONSUMER_KEYS.filter((p) => mentionedApp.platforms.includes(p)).map(
-                            (p) => (
-                              <PlatformIcon key={p} platform={p} size={12.5} />
-                            ),
-                          )}
-                        </span>
-                      </div>
-                    </div>
-                    <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
-                  </button>
-                ) : null}
-
-                {!msg.working ? (
-                  <div className="ds-chat-actions">
-                    <button
-                      type="button"
-                      className="ds-btn ds-chat-mini-btn"
-                      aria-label="Copy response"
-                      onClick={() => void handleCopy(msg.id, msg.text)}
-                    >
-                      <Glyph
-                        name={copiedId === msg.id ? 'check' : 'copy'}
-                        size={14}
-                        color={copiedId === msg.id ? 'var(--ds-emerald)' : undefined}
-                      />
-                    </button>
-                    <button
-                      type="button"
-                      className="ds-btn ds-chat-mini-btn"
-                      aria-label="Report response"
-                      disabled={reportedId === msg.id}
-                      onClick={() => void handleReport(msg.id, msg.text)}
-                    >
-                      <Glyph name={reportedId === msg.id ? 'check' : 'flag'} size={13.5} />
-                    </button>
-                  </div>
-                ) : null}
-              </article>
-            </ContextMenu.Trigger>
-            {!msg.working ? (
+          {useTouchContextMenu ? (
+            <ContextMenu.Root>
+              <ContextMenu.Trigger>{articleNode}</ContextMenu.Trigger>
               <ContextMenu.Popup className="ds-menu-popup">
                 <ContextMenu.Item
                   className="ds-menu-item"
                   onClick={() => void handleCopy(msg.id, msg.text)}
                 >
-                  <ContextMenu.ItemIcon ios={{ name: 'doc.on.doc' }} />
+                  <ContextMenu.ItemIcon ios={{ name: 'doc.on.doc' }}>
+                    <Glyph name="copy" size={14} />
+                  </ContextMenu.ItemIcon>
                   Copy response
                 </ContextMenu.Item>
                 <ContextMenu.Item
@@ -666,12 +711,16 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                   disabled={reportedId === msg.id}
                   onClick={() => void handleReport(msg.id, msg.text)}
                 >
-                  <ContextMenu.ItemIcon ios={{ name: 'flag' }} />
+                  <ContextMenu.ItemIcon ios={{ name: 'flag' }}>
+                    <Glyph name="flag" size={13.5} />
+                  </ContextMenu.ItemIcon>
                   {reportedId === msg.id ? 'Reported' : 'Report response'}
                 </ContextMenu.Item>
               </ContextMenu.Popup>
-            ) : null}
-          </ContextMenu.Root>
+            </ContextMenu.Root>
+          ) : (
+            articleNode
+          )}
         </div>
       )
     },

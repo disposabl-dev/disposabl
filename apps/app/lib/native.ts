@@ -22,3 +22,5 @@ export function fileToPreviewUri(file: unknown): string {
   const f = file as { uri?: string } | null
   return typeof f?.uri === 'string' ? f.uri : ''
 }
+
+export function revokePreviewUri(_uri: string): void {}

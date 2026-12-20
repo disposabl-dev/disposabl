@@ -140,21 +140,22 @@ export function WorkspaceRightPanel({
               <Glyph name="chevron-down" size={12} color="var(--ds-ink-muted)" />
             </Menu.Trigger>
             <Menu.Popup sideOffset={6} align="start" className="ds-menu-popup">
-              {apps.map((app) => (
-                <Menu.Item
-                  key={app._id}
-                  className="ds-menu-item"
-                  onClick={() => {
-                    hapticSelection()
-                    selectApp(app.slug, false)
-                  }}
-                >
-                  <span>{app.name}</span>
-                  {app.slug === activeApp.slug ? (
-                    <Glyph name="check" size={13} color="var(--ds-ink)" />
-                  ) : null}
-                </Menu.Item>
-              ))}
+              <Menu.RadioGroup
+                value={activeApp.slug}
+                onValueChange={(slug) => {
+                  hapticSelection()
+                  selectApp(slug, false)
+                }}
+              >
+                {apps.map((app) => (
+                  <Menu.RadioItem key={app._id} value={app.slug} className="ds-menu-item">
+                    <span style={{ flex: 1 }}>{app.name}</span>
+                    <Menu.RadioItemIndicator>
+                      <Glyph name="check" size={13} color="var(--ds-ink)" />
+                    </Menu.RadioItemIndicator>
+                  </Menu.RadioItem>
+                ))}
+              </Menu.RadioGroup>
             </Menu.Popup>
           </Menu.Root>
 
@@ -165,8 +166,8 @@ export function WorkspaceRightPanel({
               aria-label="Reset preview to Production"
               onClick={() => setSelectedPreview(null)}
               style={{
-                minHeight: 28,
-                padding: '0 8px',
+                minHeight: 32,
+                padding: '0 9px',
                 borderRadius: 8,
                 backgroundColor: 'var(--ds-surface-2)',
                 color: 'var(--ds-ink-secondary)',
@@ -218,8 +219,8 @@ export function WorkspaceRightPanel({
                       setViewportPreset(opt.id)
                     }}
                     style={{
-                      width: 30,
-                      height: 28,
+                      width: 34,
+                      height: 32,
                       borderRadius: 7,
                       backgroundColor: active ? 'var(--ds-surface)' : 'transparent',
                       color: active ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
@@ -241,7 +242,7 @@ export function WorkspaceRightPanel({
               hapticSelection()
               setReloadKey((k) => k + 1)
             }}
-            style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+            style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
           >
             <Glyph name="refresh" size={14.5} />
           </button>
@@ -251,57 +252,116 @@ export function WorkspaceRightPanel({
               <Menu.Trigger
                 className="ds-btn ds-ghost-icon"
                 aria-label="Preview options"
-                style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+                style={{
+                  width: 36,
+                  height: 36,
+                  minWidth: 36,
+                  minHeight: 36,
+                  color: annotateMode || canvasMode ? 'var(--ds-coral)' : undefined,
+                  backgroundColor: annotateMode || canvasMode ? 'var(--ds-coral-soft)' : undefined,
+                }}
               >
                 <Glyph name="more" size={15} />
               </Menu.Trigger>
               <Menu.Popup align="end" sideOffset={6} className="ds-menu-popup">
                 {!canvasMode ? (
-                  <Menu.Item
+                  <Menu.CheckboxItem
                     className="ds-menu-item"
-                    onClick={() => {
+                    checked={annotateMode}
+                    onCheckedChange={(checked) => {
                       hapticSelection()
-                      setAnnotateMode((v) => !v)
+                      setAnnotateMode(checked)
                     }}
                   >
-                    <Glyph name="crosshair" size={14} />
-                    <span>{annotateMode ? 'Exit annotate' : 'Annotate preview'}</span>
-                  </Menu.Item>
-                ) : null}
-                {!canvasMode ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => {
-                      hapticSelection()
-                      setAppearance((cur) =>
-                        cur === 'system' ? 'dark' : cur === 'dark' ? 'light' : 'system',
-                      )
-                    }}
-                  >
-                    <Glyph name={appearance === 'light' ? 'sun' : 'moon'} size={14} />
-                    <span>Theme: {appearance.charAt(0).toUpperCase() + appearance.slice(1)}</span>
-                  </Menu.Item>
+                    <Menu.ItemIcon ios={{ name: 'scope' }}>
+                      <Glyph name="crosshair" size={14} />
+                    </Menu.ItemIcon>
+                    <span style={{ flex: 1 }}>Annotate preview</span>
+                    <Menu.CheckboxItemIndicator>
+                      <Glyph name="check" size={13} color="var(--ds-coral)" />
+                    </Menu.CheckboxItemIndicator>
+                  </Menu.CheckboxItem>
                 ) : null}
                 {chatActive ? (
-                  <Menu.Item
+                  <Menu.CheckboxItem
                     className="ds-menu-item"
-                    onClick={() => {
+                    checked={canvasMode}
+                    onCheckedChange={(checked) => {
                       hapticSelection()
-                      setCanvasMode((v) => !v)
+                      if (checked) setAnnotateMode(false)
+                      setCanvasMode(checked)
                     }}
                   >
-                    <Glyph name="phone" size={14} />
-                    <span>{canvasMode ? 'Back to web preview' : 'Show live devices'}</span>
-                  </Menu.Item>
+                    <Menu.ItemIcon ios={{ name: 'iphone' }}>
+                      <Glyph name="phone" size={14} />
+                    </Menu.ItemIcon>
+                    <span style={{ flex: 1 }}>Show live devices</span>
+                    <Menu.CheckboxItemIndicator>
+                      <Glyph name="check" size={13} color="var(--ds-coral)" />
+                    </Menu.CheckboxItemIndicator>
+                  </Menu.CheckboxItem>
+                ) : null}
+                {!canvasMode ? (
+                  <>
+                    <Menu.Separator
+                      style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                    />
+                    <Menu.Group>
+                      <Menu.GroupLabel
+                        style={{
+                          padding: '4px 10px',
+                          fontSize: 11.5,
+                          fontWeight: 600,
+                          color: 'var(--ds-ink-muted)',
+                        }}
+                      >
+                        Appearance
+                      </Menu.GroupLabel>
+                      <Menu.RadioGroup
+                        value={appearance}
+                        onValueChange={(next) => {
+                          hapticSelection()
+                          setAppearance(next as PreviewAppearance)
+                        }}
+                      >
+                        {(
+                          [
+                            { id: 'system', label: 'System' },
+                            { id: 'light', label: 'Light' },
+                            { id: 'dark', label: 'Dark' },
+                          ] as const
+                        ).map((opt) => (
+                          <Menu.RadioItem
+                            key={opt.id}
+                            value={opt.id}
+                            closeOnClick={false}
+                            className="ds-menu-item"
+                          >
+                            <span style={{ flex: 1 }}>{opt.label}</span>
+                            <Menu.RadioItemIndicator>
+                              <Glyph name="check" size={13} color="var(--ds-ink)" />
+                            </Menu.RadioItemIndicator>
+                          </Menu.RadioItem>
+                        ))}
+                      </Menu.RadioGroup>
+                    </Menu.Group>
+                  </>
                 ) : null}
                 {stageUrl ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => void openExternalUrl(stageUrl)}
-                  >
-                    <Glyph name="external" size={14} />
-                    <span>Open live site</span>
-                  </Menu.Item>
+                  <>
+                    <Menu.Separator
+                      style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                    />
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => void openExternalUrl(stageUrl)}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'arrow.up.right.square' }}>
+                        <Glyph name="external" size={14} />
+                      </Menu.ItemIcon>
+                      <span>Open live site</span>
+                    </Menu.Item>
+                  </>
                 ) : null}
               </Menu.Popup>
             </Menu.Root>
@@ -323,7 +383,7 @@ export function WorkspaceRightPanel({
               className="ds-btn ds-ghost-icon"
               aria-label="Close split view"
               onClick={onClose}
-              style={{ width: 34, height: 34, minWidth: 34, minHeight: 34 }}
+              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
             >
               <Glyph name="close" size={15} />
             </button>

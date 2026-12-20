@@ -61,6 +61,7 @@
   --ds-coral: light-dark(#be2e21, #ff6b57);
   --ds-coral-mark: #ff6b57;
   --ds-coral-soft: light-dark(#ffede9, #2e1411);
+  --ds-coral-whisper: light-dark(rgba(190, 46, 33, 0.075), rgba(255, 107, 87, 0.1));
   --ds-emerald: light-dark(#146c43, #34d399);
   --ds-emerald-soft: light-dark(#e3f1e8, #12261c);
   --ds-emerald-ink: light-dark(#ffffff, #052e16);

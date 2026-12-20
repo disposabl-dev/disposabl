@@ -320,15 +320,19 @@ function DesktopSidebarBody() {
       searchParams.get('install'),
     )
   }, [pathname, searchParams])
-  const [enteredStudio, setEnteredStudio] = useState(() => platform !== 'web' || hasUrlStudioIntent)
+  const [enteredStudio, setEnteredStudio] = useState(() => platform !== 'web' || pathname !== '/')
 
   useEffect(() => {
     if (enteredStudio || platform !== 'web') return
+    if (hasUrlStudioIntent) {
+      setEnteredStudio(true)
+      return
+    }
     const initial = readInitialRoute()
     if (initial.hasExplicitTab || initial.appSlug || initial.installTarget) {
       setEnteredStudio(true)
     }
-  }, [enteredStudio])
+  }, [enteredStudio, hasUrlStudioIntent, pathname, searchParams])
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
 
@@ -345,13 +349,7 @@ function DesktopSidebarBody() {
     [apps, selectedAppSlug],
   )
 
-  if (
-    platform === 'web' &&
-    !isAuthenticated &&
-    !enteredStudio &&
-    !hasUrlStudioIntent &&
-    pathname === '/'
-  ) {
+  if (platform === 'web' && !isAuthenticated && !enteredStudio && pathname === '/') {
     const canSignIn = canUseLiveConvex()
     return (
       <>

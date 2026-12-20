@@ -25,3 +25,9 @@
 .auth-body .auth-secret { display: flex; flex-direction: row; align-items: center; padding: 0; }
 .auth-body .auth-secret .auth-input { flex: 1; min-width: 0; min-height: 44px; padding-right: 0; border: 0; background-color: transparent; }
 .auth-body .auth-eye { display: flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; border: 0; background-color: transparent; color: light-dark(#535a68, #c1c9db); }
+.auth-identity-row { display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 10px; }
+.auth-identity-row p { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auth-identity-toggle { width: 36px; min-height: 36px; flex-shrink: 0; padding: 0; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; border: 1px solid light-dark(#d6d7dd, #2c2d33); background-color: transparent; color: light-dark(#535a68, #c1c9db); }
+.auth-alert-viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 90; }
+.auth-alert-backdrop { position: fixed; inset: 0; background-color: light-dark(rgba(16, 26, 50, 0.38), rgba(0, 0, 0, 0.72)); }
+.auth-alert-popup { position: relative; z-index: 91; width: min(360px, calc(100% - 32px)); padding: 22px; border-radius: 18px; background-color: var(--app-background); color: var(--app-foreground); border: 1px solid light-dark(#d6d7dd, #2c2d33); box-sizing: border-box; font-family: var(--app-font); display: flex; flex-direction: column; gap: 12px; }

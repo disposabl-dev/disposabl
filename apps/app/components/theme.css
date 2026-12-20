@@ -444,7 +444,7 @@ body {
 }
 
 .ds-rail-tab[data-active='true'] {
-  background-color: light-dark(rgba(16, 26, 50, 0.055), rgba(248, 245, 239, 0.08));
+  background-color: var(--ds-coral-whisper);
   color: var(--ds-ink);
   font-weight: 650;
 }
@@ -1938,17 +1938,17 @@ body {
   letter-spacing: -0.01em;
   color: var(--ds-ink-muted);
 }
+.ds-cc-attach:hover .ds-chat-attach-btn {
+  background-color: var(--ds-hover);
+  color: var(--ds-ink);
+}
+.ds-cc-attach:has(:focus-visible) .ds-chat-attach-btn {
+  outline: 2px solid var(--ds-focus);
+  outline-offset: 2px;
+}
 .ds-icon-30 {
   width: 30px;
   height: 30px;
-}
-.ds-icon-32 {
-  width: 32px;
-  height: 32px;
-}
-.ds-icon-34 {
-  width: 34px;
-  height: 34px;
 }
 .ds-menu-popup {
   min-width: 196px;
@@ -1978,7 +1978,8 @@ body {
   width: 100%;
   box-sizing: border-box;
 }
-.ds-menu-item:hover {
+.ds-menu-item:hover,
+.ds-menu-item[data-highlighted] {
   background-color: var(--ds-hover);
 }
 .ds-menu-item.is-danger {

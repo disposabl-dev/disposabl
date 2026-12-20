@@ -5,11 +5,13 @@ import { Glyph } from '../design/Icons'
 export function DictationButton({
   phase,
   disabled = false,
+  quietActive = false,
   size = 38,
   onPress,
 }: {
   phase: DictationPhase
   disabled?: boolean
+  quietActive?: boolean
   size?: number
   onPress: () => void
 }) {
@@ -28,8 +30,16 @@ export function DictationButton({
         width: size,
         height: size,
         borderRadius: 999,
-        backgroundColor: active ? 'var(--ds-coral-soft)' : 'transparent',
-        color: active ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)',
+        backgroundColor: active
+          ? quietActive
+            ? 'var(--ds-surface-2)'
+            : 'var(--ds-coral-soft)'
+          : 'transparent',
+        color: active
+          ? quietActive
+            ? 'var(--ds-ink)'
+            : 'var(--ds-coral)'
+          : 'var(--ds-ink-secondary)',
         flexShrink: 0,
       }}
     >
