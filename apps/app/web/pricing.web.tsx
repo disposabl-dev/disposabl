@@ -1,5 +1,5 @@
 import { plans, topups } from '@disposabl/kit/payments'
-import { Head, Link } from 'one'
+import { Head } from 'one'
 import { PublicPageShell } from '../components/home/PublicPageShell'
 
 export default function PricingPage() {
@@ -40,12 +40,9 @@ export default function PricingPage() {
                   shipping apps
                 </p>
 
-                <Link
-                  href="/login"
-                  className={isPro ? 'ds-pub-accent-cta' : 'ds-pub-secondary-cta'}
-                >
+                <a href="/login" className={isPro ? 'ds-pub-accent-cta' : 'ds-pub-secondary-cta'}>
                   Choose {plan.name}
-                </Link>
+                </a>
               </div>
             )
           })}
@@ -59,9 +56,9 @@ export default function PricingPage() {
                 Add {topup.credits.toLocaleString()} non-expiring credits once for ${topup.dollars}
               </span>
             </div>
-            <Link href="/login" className="ds-pub-secondary-cta">
+            <a href="/login" className="ds-pub-secondary-cta">
               Buy {topup.credits.toLocaleString()} credits
-            </Link>
+            </a>
           </section>
         ) : null}
 
