@@ -2722,3 +2722,91 @@ body {
   align-items: flex-start;
   gap: 9px;
 }
+
+/* Custom Domains Manager & MCP App */
+.ds-domain-view.is-compact {
+  padding: 14px;
+  background-color: var(--ds-bg);
+  color: var(--ds-ink);
+  font-family: var(--app-font);
+  box-sizing: border-box;
+}
+.ds-domain-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  flex-shrink: 0;
+}
+.ds-domain-tab {
+  min-height: 34px;
+  padding: 0 8px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  font-weight: 560;
+  color: var(--ds-ink-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ds-domain-tab.is-active {
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-weight: 640;
+  border: 1px solid var(--ds-border);
+}
+.ds-domain-default-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  box-sizing: border-box;
+}
+.ds-domain-dns-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ds-border);
+}
+.ds-domain-dns-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-sizing: border-box;
+}
+.ds-domain-dns-type {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  font-weight: 700;
+  font-family: var(--app-font-mono);
+  background-color: var(--ds-surface-2);
+  color: var(--ds-ink-secondary);
+  flex-shrink: 0;
+}
+.ds-domain-result-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 13px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  box-sizing: border-box;
+}

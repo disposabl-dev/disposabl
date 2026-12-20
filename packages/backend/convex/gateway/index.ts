@@ -21,26 +21,49 @@ export const resolve = query({
   args: { hostname: v.string() }, returns: v.union(v.null(), v.object({ origin: v.string() })),
   handler: async (ctx, { hostname }) => {
     const label = hostnameLabel(hostname);
-    if (!label) return null;
-    if (appSlugPattern.test(label)) {
-      const app = await bySlug(ctx, label), origin = app && (convexSiteOrigin(app.convexSiteUrl) ?? convexSiteOrigin(await latestSuccessfulWebUrl(ctx, app._id)));
-      return origin ? { origin } : null;
+    if (label) {
+      if (appSlugPattern.test(label)) {
+        const app = await bySlug(ctx, label), origin = app && (convexSiteOrigin(app.convexSiteUrl) ?? convexSiteOrigin(await latestSuccessfulWebUrl(ctx, app._id)));
+        return origin ? { origin } : null;
+      }
+      const indexed = await ctx.db.query("previews").withIndex("by_hostname", (q) => q.eq("hostname", appHostname(label))).unique();
+      if (indexed) return previewOrigin(ctx, indexed);
+      const sep = label.indexOf("--");
+      if (sep <= 0) return null;
+      const [slug, rest] = [label.slice(0, sep), label.slice(sep + 2)], app = appSlugPattern.test(slug) && rest ? await bySlug(ctx, slug) : null;
+      if (!app) return null;
+      const direct = await findPreview(ctx, app._id, rest);
+      if (direct && previewLabel(app.slug, direct.previewSlug) === label) return previewOrigin(ctx, direct, true);
+      const pr = /^pr-([1-9]\d*)$/.exec(rest);
+      const match = pr
+        ? await ctx.db
+            .query("previews")
+            .withIndex("by_appId_and_branchId", (q) => q.eq("appId", app._id).eq("branchId", `refs/pull/${pr[1]}/merge`))
+            .first()
+        : null;
+      return match ? previewOrigin(ctx, match, true) : null;
     }
-    const indexed = await ctx.db.query("previews").withIndex("by_hostname", (q) => q.eq("hostname", appHostname(label))).unique();
-    if (indexed) return previewOrigin(ctx, indexed);
-    const sep = label.indexOf("--");
-    if (sep <= 0) return null;
-    const [slug, rest] = [label.slice(0, sep), label.slice(sep + 2)], app = appSlugPattern.test(slug) && rest ? await bySlug(ctx, slug) : null;
+
+    // Free Disposabl Edge Routing for verified custom domains (zero Convex Pro gating)
+    const normalized = hostname.trim().toLowerCase().replace(/\.+$/, "");
+    if (!normalized || !normalized.includes(".")) return null;
+    const directDomain = await ctx.db
+      .query("appDomains")
+      .withIndex("by_hostname", (q) => q.eq("hostname", normalized))
+      .first();
+    const matchedDomain =
+      directDomain?.state.kind === "active"
+        ? directDomain
+        : normalized.startsWith("www.")
+          ? await ctx.db
+              .query("appDomains")
+              .withIndex("by_hostname", (q) => q.eq("hostname", normalized.slice(4)))
+              .first()
+          : null;
+    if (!matchedDomain || matchedDomain.state.kind !== "active") return null;
+    const app = await ctx.db.get("apps", matchedDomain.appId);
     if (!app) return null;
-    const direct = await findPreview(ctx, app._id, rest);
-    if (direct && previewLabel(app.slug, direct.previewSlug) === label) return previewOrigin(ctx, direct, true);
-    const pr = /^pr-([1-9]\d*)$/.exec(rest);
-    const match = pr
-      ? await ctx.db
-          .query("previews")
-          .withIndex("by_appId_and_branchId", (q) => q.eq("appId", app._id).eq("branchId", `refs/pull/${pr[1]}/merge`))
-          .first()
-      : null;
-    return match ? previewOrigin(ctx, match, true) : null;
+    const origin = convexSiteOrigin(app.convexSiteUrl) ?? convexSiteOrigin(await latestSuccessfulWebUrl(ctx, app._id));
+    return origin ? { origin } : null;
   },
 });

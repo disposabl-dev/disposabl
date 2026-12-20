@@ -6,7 +6,7 @@ import { connectionKey, getConnections } from "../connections/internal";
 import { latestDeployments, latestSuccessfulWebUrl, type PresentedDeployment } from "../deployments/internal";
 import { internalMutation, internalQuery as rawInternalQuery, platform } from "../functions";
 import { appOrigin, brandDeployment, convexSiteOrigin, ensure, MAX_DNS_LABEL } from "../lib/core";
-import { deployment as deploymentMachine, preview as previewMachine } from "../machines";
+import { appDomain as appDomainMachine, deployment as deploymentMachine, preview as previewMachine } from "../machines";
 import schema, { github } from "../schema";
 import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
@@ -133,6 +133,11 @@ export const purgeRecords = internalMutation({
       await ctx.db.delete("appSecrets", s._id);
     }
     if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    const domains = await ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
+    for (const dom of domains) {
+      await appDomainMachine.purge(ctx, dom._id, { force: true });
+    }
+    if (domains.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
     await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(appId) });
     await ctx.db.delete("apps", appId);
     return { done: true, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };

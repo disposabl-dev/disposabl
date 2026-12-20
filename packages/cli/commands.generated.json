@@ -624,6 +624,254 @@
       }
     },
     {
+      "path": "domains/buy",
+      "name": "domains_buy",
+      "command": [
+        "domains",
+        "buy"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Buy an available domain and automatically configure DNS and connect it to an app in one seamless step.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "domain": {
+            "type": "string"
+          },
+          "maxPriceCents": {
+            "type": "number"
+          },
+          "routingMode": {
+            "enum": [
+              "convex",
+              "gateway"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "domain"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/connect",
+      "name": "domains_connect",
+      "command": [
+        "domains",
+        "connect"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Connect an existing custom domain to an app. Uses Convex Custom Domains when available and automatically falls back to Free Disposabl Edge Routing with zero gating.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "domain": {
+            "type": "string"
+          },
+          "routingMode": {
+            "enum": [
+              "convex",
+              "gateway"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "domain"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/list",
+      "name": "domains_list",
+      "command": [
+        "domains",
+        "list"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "List custom domains, verification status, DNS records, and search quota for an app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/refresh",
+      "name": "domains_refresh",
+      "command": [
+        "domains",
+        "refresh"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Refresh custom domain status by revalidating Convex custom domains and checking live DNS & SSL records.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "domainId": {
+            "type": "string",
+            "description": "ID of a document in \"appDomains\""
+          },
+          "syncConvex": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/remove",
+      "name": "domains_remove",
+      "command": [
+        "domains",
+        "remove"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "DELETE",
+      "kind": "action",
+      "destructive": true,
+      "description": "Disconnect and remove a custom domain from an app and from Convex / edge routing.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "domainId": {
+            "type": "string",
+            "description": "ID of a document in \"appDomains\""
+          }
+        },
+        "required": [
+          "appId",
+          "domainId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/search",
+      "name": "domains_search",
+      "command": [
+        "domains",
+        "search"
+      ],
+      "aliases": [
+        "",
+        ""
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Search domain availability and annual registration/renewal prices across popular TLDs (rate limited per user).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "tlds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "domains/setPrimary",
+      "name": "domains_setPrimary",
+      "command": [
+        "domains",
+        "set-primary"
+      ],
+      "aliases": [
+        "",
+        "setPrimary"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Mark one of an app's connected custom domains as its primary domain.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "domainId": {
+            "type": "string",
+            "description": "ID of a document in \"appDomains\""
+          }
+        },
+        "required": [
+          "appId",
+          "domainId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "feedback/createUploadUrlForAgent",
       "name": "feedback_createUploadUrlForAgent",
       "command": [

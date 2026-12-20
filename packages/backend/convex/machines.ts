@@ -6,15 +6,16 @@ import { internalMutation } from "./_generated/server";
 import { agentThread } from "./agent/machine";
 import { connectionFlow } from "./connections/machine";
 import { deployment } from "./deployments/machine";
+import { appDomain } from "./domains/machine";
 import { preview } from "./previews/machine";
 import schema from "./schema";
 
 export const desktopRequest = createDesktopRequestMachine();
-export { agentThread, connectionFlow, deployment, preview };
+export { agentThread, appDomain, connectionFlow, deployment, preview };
 
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
-  [desktopRequest, connectionFlow, agentThread, preview, deployment],
+  [desktopRequest, connectionFlow, agentThread, preview, deployment, appDomain],
   {
     component: components.stateMachines,
     functions: internal.machines,
