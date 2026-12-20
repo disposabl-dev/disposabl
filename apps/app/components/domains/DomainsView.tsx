@@ -1,7 +1,6 @@
 import { useMcpApp } from '@disposabl/kit/client/mcp'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  domainStatusMeta,
   formatDomainPrice,
   routingLabel,
   type AppDomainItem,
@@ -11,10 +10,7 @@ import {
   type DomainRoutingMode,
   type DomainSearchResponse,
 } from '../../lib/domainsData'
-import { formatRelativeTime } from '../../lib/types'
 import { Glyph } from '../design/Icons'
-
-type DomainTab = 'domains' | 'buy' | 'connect'
 
 type DomainsViewActions = {
   search: (query: string) => Promise<DomainSearchResponse>
@@ -32,13 +28,31 @@ type DomainsViewActions = {
   notify?: (message: string, tone?: 'success' | 'neutral' | 'error') => void
 }
 
+const HOSTNAME_RE =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
+
+function parseTypedDomain(raw: string): { hostname: string | null; isSubdomain: boolean } {
+  const cleaned = raw
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split(/[/?#]/, 1)[0]
+    ?.split(':', 1)[0]
+    ?.replace(/\.+$/, '')
+  if (!cleaned || !HOSTNAME_RE.test(cleaned)) return { hostname: null, isSubdomain: false }
+  const labels = cleaned.split('.')
+  const tld = labels[labels.length - 1] ?? ''
+  if (tld.length < 2 || /^\d+$/.test(tld)) return { hostname: null, isSubdomain: false }
+  return { hostname: cleaned, isSubdomain: labels.length >= 3 }
+}
+
 function errorMessage(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'data' in err) {
     const d = (err as { data: unknown }).data
     if (typeof d === 'string' && d.trim()) return d.trim()
   }
   if (err instanceof Error && err.message) return err.message
-  return 'Could not complete domain action.'
+  return 'Could not complete request.'
 }
 
 function isListPayload(v: unknown): v is AppDomainsListPayload {
@@ -91,11 +105,27 @@ function isDomainItem(v: unknown): v is AppDomainItem {
   )
 }
 
+function dotTone(status: AppDomainItem['status']): 'emerald' | 'amber' | 'blue' | 'error' {
+  if (status === 'active') return 'emerald'
+  if (status === 'pending_dns') return 'amber'
+  if (status === 'purchasing') return 'blue'
+  return 'error'
+}
+
+function shortMeta(dom: AppDomainItem): string {
+  const parts: string[] = []
+  if (dom.isPrimary) parts.push('Primary')
+  parts.push(routingLabel(dom.routingMode))
+  if (dom.status === 'pending_dns') parts.push('DNS pending')
+  else if (dom.status === 'purchasing') parts.push('Registering')
+  else if (dom.status === 'error') parts.push('Action needed')
+  return parts.join(' · ')
+}
+
 export type DomainsViewProps = {
   appName?: string
   appSlug?: string
   data?: AppDomainsListPayload | null
-  initialTab?: DomainTab
   compact?: boolean
   actions?: DomainsViewActions
 }
@@ -104,7 +134,6 @@ export function DomainsView({
   appName,
   appSlug,
   data: dataProp,
-  initialTab = 'domains',
   compact: compactProp,
   actions: actionsProp,
 }: DomainsViewProps) {
@@ -117,12 +146,10 @@ export function DomainsView({
   >()
   const [mcpList, setMcpList] = useState<AppDomainsListPayload | null>(null)
   const [searchResult, setSearchResult] = useState<DomainSearchResponse | null>(null)
-  const [tab, setTab] = useState<DomainTab>(initialTab)
-  const [searchQuery, setSearchQuery] = useState(() => (appSlug ?? '').replace(/-/g, ''))
-  const [connectDomain, setConnectDomain] = useState('')
-  const [expandedDnsId, setExpandedDnsId] = useState<string | null>(null)
+  const [input, setInput] = useState('')
+  const [expandedId, setExpandedId] = useState<string | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
-  const [banner, setBanner] = useState<{
+  const [notice, setNotice] = useState<{
     tone: 'emerald' | 'amber' | 'error'
     text: string
     url?: string
@@ -135,69 +162,69 @@ export function DomainsView({
       setMcpList(d)
     } else if (isSearchPayload(d)) {
       setSearchResult(d)
-      setSearchQuery(d.query)
-      setTab('buy')
+      setInput(d.query)
     } else if (isRefreshPayload(d)) {
       setMcpList((prev) => (prev ? { ...prev, domains: d.domains } : prev))
     } else if (isBuyPayload(d)) {
-      setBanner({
-        tone: d.purchased ? 'emerald' : 'amber',
-        text: d.message,
-        url: d.checkoutUrl,
-      })
+      setNotice({ tone: d.purchased ? 'emerald' : 'amber', text: d.message, url: d.checkoutUrl })
       setMcpList((prev) =>
         prev
           ? { ...prev, domains: [d.domain, ...prev.domains.filter((x) => x._id !== d.domain._id)] }
           : prev,
       )
-      setExpandedDnsId(d.domain._id)
-      setTab('domains')
+      setSearchResult(null)
+      setInput('')
+      setExpandedId(d.domain.status === 'active' ? null : d.domain._id)
     } else if (isDomainItem(d)) {
       setMcpList((prev) =>
         prev ? { ...prev, domains: [d, ...prev.domains.filter((x) => x._id !== d._id)] } : prev,
       )
-      setExpandedDnsId(d._id)
-      setTab('domains')
+      setSearchResult(null)
+      setInput('')
+      setExpandedId(d._id)
     }
   }, [mcp?.data])
 
   const payload = dataProp ?? mcpList
   const compact = compactProp ?? Boolean(mcp)
   const domains = payload?.domains ?? []
+  const connectedHostnames = useMemo(
+    () => new Set(domains.map((d) => d.hostname.toLowerCase())),
+    [domains],
+  )
   const rateLimit = searchResult?.rateLimit ?? payload?.rateLimit
   const resolvedAppId = payload?.appId
   const defaultUrl =
     payload?.defaultUrl ?? (appSlug ? `https://${appSlug}.disposabl.xyz` : undefined)
+  const suggestedBase = (appSlug ?? payload?.appSlug ?? '').replace(/-/g, '')
+  const typed = useMemo(() => parseTypedDomain(input), [input])
+  const alreadyConnectedTyped = Boolean(typed.hostname && connectedHostnames.has(typed.hostname))
+  const directConnectMode = Boolean(typed.hostname && typed.isSubdomain && !alreadyConnectedTyped)
 
   const copy = async (text: string, label = 'Copied') => {
-    if (actionsProp?.copyText) {
-      await actionsProp.copyText(text)
-    }
+    if (actionsProp?.copyText) await actionsProp.copyText(text)
     actionsProp?.notify?.(label, 'success')
   }
 
   const openUrl = (url: string) => {
-    if (actionsProp?.openUrl) {
-      void actionsProp.openUrl(url)
-    } else if (mcp) {
-      mcp.openLink(url)
-    }
+    if (actionsProp?.openUrl) void actionsProp.openUrl(url)
+    else if (mcp) mcp.openLink(url)
   }
 
-  const handleSearch = async () => {
-    const q = searchQuery.trim()
+  const handleSearch = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? input).trim()
     if (!q || busyKey) return
+    if (overrideQuery !== undefined) setInput(overrideQuery)
     setBusyKey('search')
-    setBanner(null)
+    setNotice(null)
     try {
       if (actionsProp) {
-        const res = await actionsProp.search(q)
-        setSearchResult(res)
+        setSearchResult(await actionsProp.search(q))
       } else if (mcp) {
         await mcp.callTool('domains_search', { query: q })
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
@@ -206,79 +233,85 @@ export function DomainsView({
   const handleBuy = async (domain: string, priceCents: number | null) => {
     if (busyKey) return
     setBusyKey(`buy:${domain}`)
-    setBanner(null)
+    setNotice(null)
     const maxPriceCents = priceCents ? Math.max(priceCents + 200, 2500) : 2500
     try {
       if (actionsProp) {
         const res = await actionsProp.buy(domain, maxPriceCents)
-        setBanner({
+        setNotice({
           tone: res.purchased ? 'emerald' : 'amber',
-          text: res.message,
+          text: res.purchased
+            ? `${domain} is live`
+            : `${domain} reserved — finish checkout to activate`,
           url: res.checkoutUrl,
         })
-        setExpandedDnsId(res.domain._id)
-        setTab('domains')
+        setSearchResult(null)
+        setInput('')
+        setExpandedId(res.domain.status === 'active' ? null : res.domain._id)
         actionsProp.notify?.(
-          res.purchased ? `${domain} bought & connected` : `${domain} reserved`,
+          res.purchased ? `${domain} connected` : `${domain} reserved`,
           res.purchased ? 'success' : 'neutral',
         )
       } else if (mcp && resolvedAppId) {
-        await mcp.callTool('domains_buy', {
-          appId: resolvedAppId,
-          domain,
-          maxPriceCents,
-        })
+        await mcp.callTool('domains_buy', { appId: resolvedAppId, domain, maxPriceCents })
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
   }
 
-  const handleConnect = async () => {
-    const target = connectDomain.trim()
+  const handleConnect = async (rawDomain: string) => {
+    const target = rawDomain.trim()
     if (!target || busyKey) return
-    setBusyKey('connect')
-    setBanner(null)
+    setBusyKey(`connect:${target}`)
+    setNotice(null)
     try {
       if (actionsProp) {
         const created = await actionsProp.connect(target)
-        setConnectDomain('')
-        setExpandedDnsId(created._id)
-        setTab('domains')
-        setBanner({
+        setInput('')
+        setSearchResult(null)
+        setExpandedId(created.status === 'active' ? null : created._id)
+        setNotice({
           tone: created.status === 'active' ? 'emerald' : 'amber',
           text:
             created.status === 'active'
-              ? `${created.hostname} is live.`
-              : `${created.hostname} connected. ${created.statusSummary}`,
+              ? `${created.hostname} is live`
+              : `${created.hostname} added — add DNS records below`,
         })
-        actionsProp.notify?.(`Connected ${created.hostname}`, 'success')
+        actionsProp.notify?.(`Added ${created.hostname}`, 'success')
       } else if (mcp && resolvedAppId) {
         await mcp.callTool('domains_connect', { appId: resolvedAppId, domain: target })
-        setConnectDomain('')
+        setInput('')
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
+  }
+
+  const handleSubmit = () => {
+    if (!input.trim() || busyKey) return
+    if (directConnectMode && typed.hostname) {
+      void handleConnect(typed.hostname)
+      return
+    }
+    void handleSearch()
   }
 
   const handleRefresh = async (domainId?: string, syncConvex = false) => {
     if (busyKey) return
     setBusyKey(domainId ? `refresh:${domainId}` : 'refresh:all')
-    setBanner(null)
+    setNotice(null)
     try {
       if (actionsProp) {
         const res = await actionsProp.refresh(domainId, syncConvex)
         const activeCount = res.domains.filter((d) => d.status === 'active').length
-        setBanner({
-          tone: activeCount > 0 ? 'emerald' : 'amber',
-          text:
-            res.convexPlanNote ??
-            `Refreshed ${res.domains.length} domain${res.domains.length === 1 ? '' : 's'} (${activeCount} active).`,
+        setNotice({
+          tone: activeCount === res.domains.length ? 'emerald' : 'amber',
+          text: `${activeCount} of ${res.domains.length} active`,
         })
         actionsProp.notify?.('Domains refreshed', 'success')
       } else if (mcp && resolvedAppId) {
@@ -289,7 +322,7 @@ export function DomainsView({
         })
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
@@ -301,12 +334,12 @@ export function DomainsView({
     try {
       if (actionsProp) {
         await actionsProp.setPrimary(domainId)
-        actionsProp.notify?.('Updated primary domain', 'success')
+        actionsProp.notify?.('Primary domain updated', 'success')
       } else if (mcp && resolvedAppId) {
         await mcp.callTool('domains_setPrimary', { appId: resolvedAppId, domainId })
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
@@ -315,7 +348,7 @@ export function DomainsView({
   const handleRemove = async (domainId: string, hostname: string) => {
     if (busyKey) return
     setBusyKey(`remove:${domainId}`)
-    setBanner(null)
+    setNotice(null)
     try {
       if (actionsProp) {
         await actionsProp.remove(domainId)
@@ -324,472 +357,414 @@ export function DomainsView({
         await mcp.callTool('domains_remove', { appId: resolvedAppId, domainId })
       }
     } catch (err) {
-      setBanner({ tone: 'error', text: errorMessage(err) })
+      setNotice({ tone: 'error', text: errorMessage(err) })
     } finally {
       setBusyKey(null)
     }
   }
 
   return (
-    <div className={`ds-col ds-domain-view${compact ? ' is-compact' : ''}`} style={{ gap: 12 }}>
+    <div className={`ds-col ds-dom-root${compact ? ' is-compact' : ''}`}>
       {compact ? (
-        <div className="ds-row-between">
-          <div className="ds-row" style={{ gap: 8 }}>
-            <Glyph name="globe" size={16} color="var(--ds-ink)" />
-            <span style={{ fontSize: 15, fontWeight: 650, color: 'var(--ds-ink)' }}>
-              {appName ? `${appName} Domains` : 'Domains'}
-            </span>
-          </div>
+        <div className="ds-row-between" style={{ paddingBottom: 4 }}>
+          <span style={{ fontSize: 15, fontWeight: 650, color: 'var(--ds-ink)' }}>
+            {appName ? `${appName} · Domains` : 'Domains'}
+          </span>
           {domains.length > 0 ? (
             <button
               type="button"
-              className="ds-btn ds-secondary-pill ds-pill-sm"
+              className="ds-btn ds-ghost-icon ds-icon-30"
+              aria-label="Refresh all domains"
               disabled={busyKey !== null}
               onClick={() => void handleRefresh()}
             >
-              <Glyph name="refresh" size={12.5} />
-              <span>{busyKey === 'refresh:all' ? 'Refreshing…' : 'Refresh'}</span>
+              <Glyph name="refresh" size={14} />
             </button>
           ) : null}
         </div>
       ) : null}
 
-      <div className="ds-domain-seg" role="group" aria-label="Domain actions">
-        {(
-          [
-            { id: 'domains', label: `Connected${domains.length ? ` (${domains.length})` : ''}` },
-            { id: 'buy', label: 'Search & Buy' },
-            { id: 'connect', label: 'Connect Existing' },
-          ] as const
-        ).map((item) => (
+      {/* Single unified omnibox — Search to buy OR type any owned domain to connect */}
+      <div className="ds-dom-bar">
+        <Glyph name="search" size={15} color="var(--ds-ink-muted)" />
+        <input
+          type="text"
+          className="ds-dom-input"
+          aria-label="Search or enter a domain"
+          placeholder={
+            suggestedBase ? `${suggestedBase}.com or your domain` : 'Add or search a domain'
+          }
+          value={input}
+          onChange={(e) => {
+            setInput(e.target.value)
+            if (!e.target.value.trim()) setSearchResult(null)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') handleSubmit()
+          }}
+        />
+        {input || searchResult ? (
           <button
-            key={item.id}
             type="button"
-            aria-pressed={tab === item.id}
-            className={`ds-btn ds-domain-tab${tab === item.id ? ' is-active' : ''}`}
+            className="ds-btn ds-ghost-icon"
+            aria-label="Clear domain input"
+            style={{ width: 26, height: 26, minWidth: 26, minHeight: 26 }}
             onClick={() => {
-              setTab(item.id)
-              setBanner(null)
+              setInput('')
+              setSearchResult(null)
+              setNotice(null)
             }}
           >
-            <span>{item.label}</span>
+            <Glyph name="close" size={13.5} />
           </button>
-        ))}
+        ) : null}
+        <button
+          type="button"
+          className="ds-btn ds-dom-submit"
+          aria-label={
+            directConnectMode && typed.hostname
+              ? `Connect ${typed.hostname}`
+              : 'Check domain availability'
+          }
+          disabled={!input.trim() || busyKey !== null}
+          onClick={handleSubmit}
+        >
+          {busyKey === 'search'
+            ? 'Checking…'
+            : directConnectMode
+              ? busyKey === `connect:${typed.hostname}`
+                ? 'Adding…'
+                : 'Connect'
+              : 'Search'}
+        </button>
       </div>
 
-      {banner ? (
-        <div role="status" className={`ds-publish-callout is-${banner.tone}`}>
-          <Glyph
-            name={banner.tone === 'emerald' ? 'check' : banner.tone === 'error' ? 'alert' : 'info'}
-            size={14}
-          />
-          <span style={{ flex: 1, minWidth: 0 }}>{banner.text}</span>
-          {banner.url ? (
+      {/* Contextual single-line helper: instant connect for apex domains OR 1-click app-slug search */}
+      {typed.hostname && !typed.isSubdomain && !alreadyConnectedTyped ? (
+        <div className="ds-dom-inline-action">
+          <div className="ds-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+            <Glyph name="plug" size={13.5} color="var(--ds-ink-secondary)" />
+            <span className="ds-mono ds-truncate" style={{ fontSize: 13, fontWeight: 560 }}>
+              {typed.hostname}
+            </span>
+          </div>
+          <button
+            type="button"
+            className="ds-btn ds-dom-link-btn"
+            aria-label={`Connect existing ${typed.hostname}`}
+            disabled={busyKey !== null}
+            onClick={() => void handleConnect(typed.hostname!)}
+          >
+            {busyKey === `connect:${typed.hostname}` ? 'Connecting…' : 'Connect for free'}
+          </button>
+        </div>
+      ) : !searchResult && suggestedBase && !directConnectMode ? (
+        <div className="ds-row-between" style={{ paddingInline: 2 }}>
+          <button
+            type="button"
+            className="ds-btn ds-dom-hint-btn"
+            disabled={busyKey !== null}
+            onClick={() => void handleSearch(suggestedBase)}
+          >
+            <Glyph name="sparkle" size={12} color="var(--ds-ink-muted)" />
+            <span>Search {suggestedBase} domains</span>
+          </button>
+          {rateLimit ? (
+            <span className="ds-tabular" style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+              {rateLimit.remaining}/{rateLimit.limit} left
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {notice ? (
+        <div role="status" className={`ds-dom-notice is-${notice.tone}`}>
+          <span className={`ds-publish-dot is-${notice.tone}`} aria-hidden="true" />
+          <span style={{ flex: 1, minWidth: 0 }}>{notice.text}</span>
+          {notice.url ? (
             <button
               type="button"
-              className="ds-btn ds-secondary-pill ds-pill-sm"
-              onClick={() => openUrl(banner.url!)}
+              className="ds-btn ds-dom-link-btn"
+              onClick={() => openUrl(notice.url!)}
             >
-              <span>Checkout</span>
-              <Glyph name="external" size={11.5} />
+              Checkout
             </button>
           ) : null}
         </div>
       ) : null}
 
-      {tab === 'domains' ? (
-        <div className="ds-col" style={{ gap: 10 }}>
-          {defaultUrl ? (
-            <div className="ds-domain-default-row">
-              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--ds-ink-muted)' }}>
-                  Default Address
-                </span>
-                <span
-                  className="ds-mono ds-truncate"
-                  style={{ fontSize: 12.5, color: 'var(--ds-ink)' }}
-                >
-                  {defaultUrl.replace(/^https?:\/\//, '')}
-                </span>
-              </div>
-              <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-                <span className="ds-publish-pill is-emerald">Free</span>
-                <button
-                  type="button"
-                  className="ds-btn ds-ghost-icon ds-icon-30"
-                  aria-label="Copy default address"
-                  onClick={() => void copy(defaultUrl, 'Address copied')}
-                >
-                  <Glyph name="copy" size={13.5} />
-                </button>
-              </div>
-            </div>
-          ) : null}
-
-          {domains.length === 0 ? (
-            <div className="ds-publish-card" style={{ alignItems: 'center', padding: '20px 14px' }}>
-              <Glyph name="globe" size={22} color="var(--ds-ink-muted)" />
-              <div style={{ fontSize: 14, fontWeight: 620, color: 'var(--ds-ink)' }}>
-                No custom domain yet
-              </div>
-              <div
-                style={{
-                  fontSize: 12.5,
-                  color: 'var(--ds-ink-secondary)',
-                  textAlign: 'center',
-                  maxWidth: 300,
-                }}
-              >
-                Buy a domain with auto-connect or attach one you already own for free.
-              </div>
-              <div className="ds-row" style={{ gap: 8, marginTop: 4 }}>
-                <button
-                  type="button"
-                  className="ds-btn ds-primary-pill ds-pill-sm"
-                  onClick={() => setTab('buy')}
-                >
-                  <Glyph name="search" size={13} />
-                  <span>Buy a domain</span>
-                </button>
-                <button
-                  type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                  onClick={() => setTab('connect')}
-                >
-                  <Glyph name="plug" size={13} />
-                  <span>Connect existing</span>
-                </button>
-              </div>
-            </div>
-          ) : (
-            domains.map((dom) => {
-              const meta = domainStatusMeta(dom.status)
-              const dnsOpen = expandedDnsId === dom._id || dom.status === 'pending_dns'
-              const isRefreshing = busyKey === `refresh:${dom._id}` || busyKey === 'refresh:all'
+      {/* Data-driven Search Results (clean hairline list, zero nested boxes) */}
+      {searchResult ? (
+        <section aria-label="Domain search results" className="ds-dom-section">
+          <div className="ds-row-between" style={{ paddingBottom: 4 }}>
+            <span className="ds-eyebrow">Available &amp; Taken</span>
+            {rateLimit ? (
+              <span className="ds-tabular" style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                {rateLimit.remaining}/{rateLimit.limit} left
+              </span>
+            ) : null}
+          </div>
+          <div className="ds-dom-list">
+            {searchResult.results.map((opt) => {
+              const isConnected = connectedHostnames.has(opt.domain.toLowerCase())
+              const isAvail = opt.available === 'available' || opt.available === 'premium'
+              const isBuying = busyKey === `buy:${opt.domain}`
+              const isConnecting = busyKey === `connect:${opt.domain}`
               return (
-                <div key={dom._id} className="ds-publish-card">
-                  <div className="ds-row-between" style={{ gap: 8, alignItems: 'flex-start' }}>
-                    <div className="ds-col" style={{ gap: 3, minWidth: 0, flex: 1 }}>
-                      <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                        <span
-                          className="ds-mono ds-truncate"
-                          style={{ fontSize: 13.5, fontWeight: 650, color: 'var(--ds-ink)' }}
-                        >
-                          {dom.hostname}
-                        </span>
-                        {dom.isPrimary ? (
-                          <span className="ds-publish-pill is-blue">Primary</span>
-                        ) : null}
-                      </div>
-                      <span style={{ fontSize: 12, color: 'var(--ds-ink-secondary)' }}>
-                        {dom.statusSummary}
-                      </span>
-                    </div>
-                    <div className="ds-row" style={{ gap: 5, flexShrink: 0 }}>
-                      <span className={`ds-publish-pill is-${meta.tone}`}>{meta.label}</span>
-                      <span className="ds-publish-pill is-neutral">
-                        {routingLabel(dom.routingMode)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {dom.convexPlanNote ? (
-                    <div
+                <div key={opt.domain} className="ds-dom-row">
+                  <div className="ds-row" style={{ gap: 9, minWidth: 0, flex: 1 }}>
+                    <span
+                      className={`ds-publish-dot is-${isConnected ? 'blue' : isAvail ? 'emerald' : 'neutral'}`}
+                      aria-hidden="true"
+                    />
+                    <span
+                      className="ds-mono ds-truncate"
                       style={{
-                        fontSize: 11.5,
-                        lineHeight: 1.4,
-                        color: 'var(--ds-ink-muted)',
+                        fontSize: 13.5,
+                        fontWeight: isAvail ? 600 : 480,
+                        color: isAvail || isConnected ? 'var(--ds-ink)' : 'var(--ds-ink-muted)',
                       }}
                     >
-                      {dom.convexPlanNote}
-                    </div>
-                  ) : null}
-
-                  <div className="ds-row-between" style={{ gap: 6, flexWrap: 'wrap' }}>
-                    <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                      <button
-                        type="button"
-                        className="ds-btn ds-secondary-pill ds-pill-sm"
-                        aria-label={`Refresh ${dom.hostname}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleRefresh(dom._id, false)}
-                      >
-                        <Glyph name="refresh" size={12.5} />
-                        <span>{isRefreshing ? 'Refreshing…' : 'Refresh'}</span>
-                      </button>
-                      {dom.dnsRecords.length > 0 ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-secondary-pill ds-pill-sm"
-                          onClick={() =>
-                            setExpandedDnsId((cur) => (cur === dom._id ? null : dom._id))
-                          }
-                        >
-                          <span>{dnsOpen ? 'Hide DNS' : 'DNS'}</span>
-                        </button>
-                      ) : null}
-                      {dom.routingMode === 'gateway' && payload?.convexConnected ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-secondary-pill ds-pill-sm"
-                          disabled={busyKey !== null}
-                          onClick={() => void handleRefresh(dom._id, true)}
-                        >
-                          <Glyph name="convex" size={12} />
-                          <span>Sync Convex</span>
-                        </button>
-                      ) : null}
-                      {dom.checkoutUrl ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-primary-pill ds-pill-sm"
-                          onClick={() => openUrl(dom.checkoutUrl!)}
-                        >
-                          <span>Finish Checkout</span>
-                          <Glyph name="external" size={11.5} />
-                        </button>
-                      ) : null}
-                    </div>
-
-                    <div className="ds-row" style={{ gap: 4 }}>
-                      {!dom.isPrimary ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-secondary-pill ds-pill-sm"
-                          disabled={busyKey !== null}
-                          onClick={() => void handleSetPrimary(dom._id)}
-                        >
-                          <span>Make Primary</span>
-                        </button>
-                      ) : null}
-                      {dom.status === 'active' ? (
-                        <button
-                          type="button"
-                          className="ds-btn ds-ghost-icon ds-icon-30"
-                          aria-label={`Open ${dom.hostname}`}
-                          onClick={() => openUrl(dom.url)}
-                        >
-                          <Glyph name="external" size={13.5} />
-                        </button>
-                      ) : null}
-                      <button
-                        type="button"
-                        className="ds-btn ds-ghost-icon ds-icon-30"
-                        aria-label={`Remove ${dom.hostname}`}
-                        disabled={busyKey !== null}
-                        onClick={() => void handleRemove(dom._id, dom.hostname)}
-                      >
-                        <Glyph name="trash" size={13.5} color="var(--ds-error)" />
-                      </button>
-                    </div>
+                      {opt.domain}
+                    </span>
                   </div>
-
-                  {dnsOpen && dom.dnsRecords.length > 0 ? (
-                    <div className="ds-domain-dns-list">
-                      {dom.dnsRecords.map((rec, idx) => (
-                        <div key={`${rec.type}-${rec.name}-${idx}`} className="ds-domain-dns-row">
-                          <div className="ds-row-between" style={{ gap: 6 }}>
-                            <div className="ds-row" style={{ gap: 6, minWidth: 0 }}>
-                              <span className="ds-domain-dns-type">{rec.type}</span>
-                              <span
-                                className="ds-mono ds-truncate"
-                                style={{ fontSize: 12, color: 'var(--ds-ink)' }}
-                              >
-                                {rec.host}
-                              </span>
-                            </div>
-                            <span
-                              className={`ds-publish-pill is-${rec.verified ? 'emerald' : 'amber'}`}
-                            >
-                              {rec.verified ? 'Verified' : 'Pending'}
-                            </span>
-                          </div>
-                          <div className="ds-row-between" style={{ gap: 6 }}>
-                            <span
-                              className="ds-mono ds-truncate"
-                              style={{
-                                fontSize: 11.5,
-                                color: 'var(--ds-ink-secondary)',
-                                flex: 1,
-                              }}
-                            >
-                              {rec.value}
-                            </span>
-                            <button
-                              type="button"
-                              className="ds-btn ds-ghost-icon ds-icon-30"
-                              aria-label={`Copy ${rec.type} value`}
-                              onClick={() => void copy(rec.value, `${rec.type} record copied`)}
-                            >
-                              <Glyph name="copy" size={12.5} />
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  {dom.lastCheckedAt ? (
-                    <div style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
-                      Checked {formatRelativeTime(dom.lastCheckedAt)}
-                    </div>
-                  ) : null}
-                </div>
-              )
-            })
-          )}
-        </div>
-      ) : null}
-
-      {tab === 'buy' ? (
-        <div className="ds-col" style={{ gap: 10 }}>
-          <div className="ds-publish-card">
-            <div className="ds-row-between" style={{ gap: 8 }}>
-              <span style={{ fontSize: 13, fontWeight: 620, color: 'var(--ds-ink)' }}>
-                Find & Buy Domain
-              </span>
-              {rateLimit ? (
-                <span className="ds-publish-pill is-neutral ds-tabular">
-                  {rateLimit.remaining}/{rateLimit.limit} searches
-                </span>
-              ) : null}
-            </div>
-            <div className="ds-row" style={{ gap: 8 }}>
-              <input
-                type="text"
-                className="ds-publish-input"
-                aria-label="Search domain name"
-                placeholder="pocketchef or myapp.com"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void handleSearch()
-                }}
-              />
-              <button
-                type="button"
-                className="ds-btn ds-primary-pill"
-                style={{ minHeight: 40, padding: '0 14px', flexShrink: 0 }}
-                disabled={!searchQuery.trim() || busyKey !== null}
-                onClick={() => void handleSearch()}
-              >
-                <Glyph name="search" size={14} />
-                <span>{busyKey === 'search' ? 'Checking…' : 'Search'}</span>
-              </button>
-            </div>
-            <div style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-              Buying automatically configures DNS and connects directly to {appName ?? 'your app'}.
-            </div>
-          </div>
-
-          {searchResult ? (
-            <div className="ds-col" style={{ gap: 6 }}>
-              {searchResult.results.map((opt) => {
-                const isAvail = opt.available === 'available' || opt.available === 'premium'
-                const isBuying = busyKey === `buy:${opt.domain}`
-                return (
-                  <div key={opt.domain} className="ds-domain-result-row">
-                    <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                      <div className="ds-row" style={{ gap: 6, minWidth: 0 }}>
-                        <span
-                          className="ds-mono ds-truncate"
-                          style={{ fontSize: 13.5, fontWeight: 620, color: 'var(--ds-ink)' }}
-                        >
-                          {opt.domain}
-                        </span>
-                        <span
-                          className={`ds-publish-pill is-${
-                            opt.available === 'available'
-                              ? 'emerald'
-                              : opt.available === 'premium'
-                                ? 'blue'
-                                : opt.available === 'taken'
-                                  ? 'neutral'
-                                  : 'amber'
-                          }`}
-                        >
-                          {opt.available === 'available'
-                            ? 'Available'
-                            : opt.available === 'premium'
-                              ? 'Premium'
-                              : opt.available === 'taken'
-                                ? 'Taken'
-                                : 'Check'}
-                        </span>
-                      </div>
+                  <div className="ds-row" style={{ gap: 10, flexShrink: 0 }}>
+                    {isConnected ? null : isAvail ? (
                       <span
                         className="ds-tabular"
-                        style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
+                        style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}
                       >
                         {formatDomainPrice(opt.priceCents)}/yr
-                        {opt.renewalPriceCents && opt.renewalPriceCents !== opt.priceCents
-                          ? ` · renews ${formatDomainPrice(opt.renewalPriceCents)}/yr`
-                          : ''}
                       </span>
-                    </div>
-                    {isAvail ? (
+                    ) : (
+                      <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>Taken</span>
+                    )}
+                    {isConnected ? (
+                      <span style={{ fontSize: 12, fontWeight: 580, color: 'var(--ds-emerald)' }}>
+                        Connected
+                      </span>
+                    ) : isAvail ? (
                       <button
                         type="button"
-                        className="ds-btn ds-primary-pill ds-pill-sm"
+                        className="ds-btn ds-dom-buy-btn"
                         aria-label={`Buy and connect ${opt.domain}`}
                         disabled={busyKey !== null}
                         onClick={() => void handleBuy(opt.domain, opt.priceCents)}
                       >
-                        <span>{isBuying ? 'Buying…' : 'Buy & Connect'}</span>
+                        {isBuying ? 'Buying…' : 'Buy'}
                       </button>
-                    ) : opt.available === 'taken' ? (
+                    ) : (
                       <button
                         type="button"
-                        className="ds-btn ds-secondary-pill ds-pill-sm"
-                        onClick={() => {
-                          setConnectDomain(opt.domain)
-                          setTab('connect')
-                        }}
+                        className="ds-btn ds-dom-link-btn"
+                        aria-label={`Connect ${opt.domain}`}
+                        disabled={busyKey !== null}
+                        onClick={() => void handleConnect(opt.domain)}
                       >
-                        <span>Own it? Connect</span>
+                        {isConnecting ? 'Adding…' : 'Connect'}
                       </button>
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        </section>
+      ) : null}
+
+      {/* Connected Domains — calm, flat hairline rows with progressive DNS disclosure */}
+      <section aria-label="Connected domains" className="ds-dom-section">
+        {domains.length > 0 ? (
+          <>
+            <div className="ds-row-between" style={{ paddingBottom: 4 }}>
+              <span className="ds-eyebrow">Connected · {domains.length}</span>
+            </div>
+            <div className="ds-dom-list">
+              {domains.map((dom) => {
+                const isPending = dom.status === 'pending_dns' || dom.status === 'error'
+                const isOpen = expandedId === dom._id || isPending
+                const isRefreshing = busyKey === `refresh:${dom._id}` || busyKey === 'refresh:all'
+                return (
+                  <div key={dom._id} className="ds-dom-item">
+                    <div className="ds-dom-row">
+                      <button
+                        type="button"
+                        className="ds-btn ds-dom-row-main"
+                        aria-expanded={isOpen}
+                        onClick={() => setExpandedId((cur) => (cur === dom._id ? null : dom._id))}
+                      >
+                        <span
+                          className={`ds-publish-dot is-${dotTone(dom.status)}`}
+                          aria-hidden="true"
+                        />
+                        <div className="ds-col" style={{ gap: 1, minWidth: 0, flex: 1 }}>
+                          <span
+                            className="ds-mono ds-truncate"
+                            style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}
+                          >
+                            {dom.hostname}
+                          </span>
+                          <span
+                            className="ds-truncate"
+                            style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
+                          >
+                            {shortMeta(dom)}
+                          </span>
+                        </div>
+                      </button>
+
+                      <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+                        {isPending ? (
+                          <button
+                            type="button"
+                            className="ds-btn ds-dom-link-btn"
+                            aria-label={`Refresh ${dom.hostname}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleRefresh(dom._id, false)}
+                          >
+                            {isRefreshing ? 'Checking…' : 'Refresh'}
+                          </button>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="ds-btn ds-ghost-icon ds-icon-30"
+                              aria-label={`Refresh ${dom.hostname}`}
+                              disabled={busyKey !== null}
+                              onClick={() => void handleRefresh(dom._id, false)}
+                            >
+                              <Glyph name="refresh" size={13.5} />
+                            </button>
+                            <button
+                              type="button"
+                              className="ds-btn ds-ghost-icon ds-icon-30"
+                              aria-label={`Open ${dom.hostname}`}
+                              onClick={() => openUrl(dom.url)}
+                            >
+                              <Glyph name="external" size={13.5} />
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    {isOpen ? (
+                      <div className="ds-dom-drawer">
+                        {dom.dnsRecords.length > 0 ? (
+                          <div className="ds-dom-dns-table">
+                            {dom.dnsRecords.map((rec, idx) => (
+                              <div
+                                key={`${rec.type}-${rec.name}-${idx}`}
+                                className="ds-dom-dns-line"
+                              >
+                                <span className="ds-dom-dns-tag">{rec.type}</span>
+                                <span
+                                  className="ds-mono ds-truncate"
+                                  style={{ fontSize: 12, color: 'var(--ds-ink)', maxWidth: 136 }}
+                                >
+                                  {rec.host}
+                                </span>
+                                <span
+                                  className="ds-mono ds-truncate"
+                                  style={{
+                                    fontSize: 11.5,
+                                    color: 'var(--ds-ink-secondary)',
+                                    flex: 1,
+                                    minWidth: 0,
+                                  }}
+                                >
+                                  {rec.value}
+                                </span>
+                                <span
+                                  className={`ds-publish-dot is-${rec.verified ? 'emerald' : 'amber'}`}
+                                  aria-label={rec.verified ? 'Verified' : 'Pending'}
+                                />
+                                <button
+                                  type="button"
+                                  className="ds-btn ds-ghost-icon"
+                                  aria-label={`Copy ${rec.type} value`}
+                                  style={{ width: 26, height: 26, minWidth: 26, minHeight: 26 }}
+                                  onClick={() => void copy(rec.value, `${rec.type} copied`)}
+                                >
+                                  <Glyph name="copy" size={12} />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : null}
+
+                        <div className="ds-row-between" style={{ gap: 8, paddingTop: 2 }}>
+                          <div className="ds-row" style={{ gap: 12, flexWrap: 'wrap' }}>
+                            {!dom.isPrimary ? (
+                              <button
+                                type="button"
+                                className="ds-btn ds-dom-text-action"
+                                disabled={busyKey !== null}
+                                onClick={() => void handleSetPrimary(dom._id)}
+                              >
+                                Set primary
+                              </button>
+                            ) : null}
+                            {dom.routingMode === 'gateway' && payload?.convexConnected ? (
+                              <button
+                                type="button"
+                                className="ds-btn ds-dom-text-action"
+                                disabled={busyKey !== null}
+                                onClick={() => void handleRefresh(dom._id, true)}
+                              >
+                                Sync to Convex
+                              </button>
+                            ) : null}
+                            {dom.checkoutUrl ? (
+                              <button
+                                type="button"
+                                className="ds-btn ds-dom-text-action"
+                                onClick={() => openUrl(dom.checkoutUrl!)}
+                              >
+                                Finish checkout
+                              </button>
+                            ) : null}
+                          </div>
+                          <button
+                            type="button"
+                            className="ds-btn ds-dom-text-action is-danger"
+                            aria-label={`Remove ${dom.hostname}`}
+                            disabled={busyKey !== null}
+                            onClick={() => void handleRemove(dom._id, dom.hostname)}
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
                     ) : null}
                   </div>
                 )
               })}
             </div>
-          ) : null}
-        </div>
-      ) : null}
+          </>
+        ) : null}
 
-      {tab === 'connect' ? (
-        <div className="ds-publish-card">
-          <span style={{ fontSize: 13, fontWeight: 620, color: 'var(--ds-ink)' }}>
-            Connect Existing Domain
-          </span>
-          <div style={{ fontSize: 12, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}>
-            Already own a domain at Cloudflare, Porkbun, Namecheap, or GoDaddy? Enter it below —
-            uses Convex Custom Domains on Pro, or Free Disposabl Edge on any plan with zero gating.
-          </div>
-          <div className="ds-row" style={{ gap: 8 }}>
-            <input
-              type="text"
-              className="ds-publish-input"
-              aria-label="Existing domain name"
-              placeholder="myapp.com or app.myapp.com"
-              value={connectDomain}
-              onChange={(e) => setConnectDomain(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void handleConnect()
-              }}
-            />
+        {defaultUrl ? (
+          <div className="ds-dom-default-line">
+            <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>Default</span>
+            <span
+              className="ds-mono ds-truncate"
+              style={{ fontSize: 12, color: 'var(--ds-ink-secondary)', flex: 1, minWidth: 0 }}
+            >
+              {defaultUrl.replace(/^https?:\/\//, '')}
+            </span>
             <button
               type="button"
-              className="ds-btn ds-primary-pill"
-              style={{ minHeight: 40, padding: '0 14px', flexShrink: 0 }}
-              disabled={!connectDomain.trim() || busyKey !== null}
-              onClick={() => void handleConnect()}
+              className="ds-btn ds-ghost-icon"
+              aria-label="Copy default address"
+              style={{ width: 26, height: 26, minWidth: 26, minHeight: 26 }}
+              onClick={() => void copy(defaultUrl, 'Address copied')}
             >
-              <span>{busyKey === 'connect' ? 'Connecting…' : 'Connect'}</span>
+              <Glyph name="copy" size={12.5} />
             </button>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </section>
     </div>
   )
 }

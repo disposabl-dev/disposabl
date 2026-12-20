@@ -2723,93 +2723,207 @@ body {
   gap: 9px;
 }
 
-/* Custom Domains Manager & MCP App */
-.ds-domain-view.is-compact {
+/* Custom Domains Manager & MCP App (Calm Hairline Studio Craft) */
+.ds-dom-root {
+  gap: 14px;
+}
+.ds-dom-root.is-compact {
   padding: 14px;
   background-color: var(--ds-bg);
   color: var(--ds-ink);
   font-family: var(--app-font);
   box-sizing: border-box;
 }
-.ds-domain-seg {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-  padding: 4px;
-  border-radius: 12px;
-  background-color: var(--ds-surface-2);
-  border: 1px solid var(--ds-border);
-  flex-shrink: 0;
-}
-.ds-domain-tab {
-  min-height: 34px;
-  padding: 0 8px;
-  border-radius: 9px;
-  font-size: 12.5px;
-  font-weight: 560;
-  color: var(--ds-ink-secondary);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ds-domain-tab.is-active {
-  background-color: var(--ds-surface);
-  color: var(--ds-ink);
-  font-weight: 640;
-  border: 1px solid var(--ds-border);
-}
-.ds-domain-default-row {
+.ds-dom-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 10px 12px;
+  min-height: 44px;
+  padding: 4px 5px 4px 12px;
   border-radius: 13px;
   background-color: var(--ds-surface-2);
   border: 1px solid var(--ds-border);
   box-sizing: border-box;
 }
-.ds-domain-dns-list {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding-top: 4px;
-  border-top: 1px solid var(--ds-border);
-}
-.ds-domain-dns-row {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 8px 10px;
-  border-radius: 10px;
+.ds-dom-bar:focus-within {
+  border-color: var(--ds-border-strong);
   background-color: var(--ds-surface);
-  border: 1px solid var(--ds-border);
-  box-sizing: border-box;
 }
-.ds-domain-dns-type {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 1px 6px;
-  border-radius: 6px;
-  font-size: 10.5px;
-  font-weight: 700;
-  font-family: var(--app-font-mono);
-  background-color: var(--ds-surface-2);
-  color: var(--ds-ink-secondary);
+.ds-dom-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--ds-ink);
+  font-size: 13.5px;
+  font-family: var(--app-font);
+  padding: 6px 0;
+  outline: none;
+  box-shadow: none;
+}
+.ds-dom-input::placeholder {
+  color: var(--ds-ink-muted);
+}
+.ds-dom-submit {
+  min-height: 34px;
+  padding: 0 13px;
+  border-radius: 9px;
+  background-color: var(--ds-inverse);
+  color: var(--ds-inverse-ink);
+  font-size: 12.5px;
+  font-weight: 600;
   flex-shrink: 0;
 }
-.ds-domain-result-row {
+.ds-dom-inline-action {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 12px;
-  border-radius: 13px;
+  padding: 8px 12px;
+  border-radius: 11px;
   background-color: var(--ds-surface-2);
-  border: 1px solid var(--ds-border);
   box-sizing: border-box;
+}
+.ds-dom-hint-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--ds-ink-secondary);
+}
+.ds-dom-hint-btn:hover {
+  color: var(--ds-ink);
+}
+.ds-dom-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 12.5px;
+  background-color: var(--ds-surface-2);
+  color: var(--ds-ink);
+}
+.ds-dom-notice.is-error {
+  background-color: var(--ds-error-soft);
+  color: var(--ds-error);
+}
+.ds-dom-section {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.ds-dom-list {
+  display: flex;
+  flex-direction: column;
+}
+.ds-dom-item {
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-dom-item:last-child {
+  border-bottom: 0;
+}
+.ds-dom-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 46px;
+  padding: 6px 2px;
+  border-bottom: 1px solid var(--ds-border);
+  box-sizing: border-box;
+}
+.ds-dom-item > .ds-dom-row {
+  border-bottom: 0;
+}
+.ds-dom-list > .ds-dom-row:last-child {
+  border-bottom: 0;
+}
+.ds-dom-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  justify-content: flex-start;
+  min-height: 36px;
+}
+.ds-dom-buy-btn {
+  min-height: 30px;
+  padding: 0 12px;
+  border-radius: 8px;
+  background-color: var(--ds-inverse);
+  color: var(--ds-inverse-ink);
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.ds-dom-link-btn {
+  min-height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background-color: var(--ds-surface-2);
+  color: var(--ds-ink);
+  font-size: 12px;
+  font-weight: 580;
+  flex-shrink: 0;
+}
+.ds-dom-link-btn:hover {
+  background-color: var(--ds-surface-3);
+}
+.ds-dom-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 0 12px 17px;
+}
+.ds-dom-dns-table {
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  background-color: var(--ds-surface-2);
+  padding: 2px 10px;
+}
+.ds-dom-dns-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-dom-dns-line:last-child {
+  border-bottom: 0;
+}
+.ds-dom-dns-tag {
+  font-size: 10.5px;
+  font-weight: 680;
+  font-family: var(--app-font-mono);
+  color: var(--ds-ink-muted);
+  width: 40px;
+  flex-shrink: 0;
+}
+.ds-dom-text-action {
+  min-height: 28px;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ds-ink-secondary);
+}
+.ds-dom-text-action:hover {
+  color: var(--ds-ink);
+}
+.ds-dom-text-action.is-danger {
+  color: var(--ds-error);
+}
+.ds-dom-default-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 2px 2px;
+  margin-top: 2px;
+  border-top: 1px solid var(--ds-border);
 }

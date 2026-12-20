@@ -1,6 +1,6 @@
 import { expect, open, test } from 'one/test'
 
-test('app details shows custom domains summary and supports Search & Buy, Connect Existing, and Refresh', async () => {
+test('unified domains flow adapts by input for Search & Buy, Connect Existing, and Refresh in one place', async () => {
   const app = await open({
     path: '/apps',
     width: 390,
@@ -18,33 +18,32 @@ test('app details shows custom domains summary and supports Search & Buy, Connec
   await summaryBtn.tap()
   await app.clock.advance(200)
 
+  // Single unified Domains view (no 3-tab silo): omnibox + connected domains together
   await expect(app.getByRole('heading', { name: 'Domains' })).toExist()
-  await expect(app.getByRole('button', { name: 'Connected (2)' })).toExist()
-  await expect(app.getByRole('button', { name: 'Search & Buy' })).toExist()
-  await expect(app.getByRole('button', { name: 'Connect Existing' })).toExist()
+  const omniInput = app.getByRole('textbox', { name: 'Search or enter a domain' })
+  await expect(omniInput).toExist()
+  await expect(app.getByText('Connected · 2')).toExist()
 
-  // Search & Buy with live pricing + availability + rate limit + auto-connect
-  await app.getByRole('button', { name: 'Search & Buy' }).tap()
-  await app.clock.advance(120)
-  await app.getByRole('button', { name: 'Search' }).tap()
-  await app.clock.advance(160)
-  await expect(app.getByText('pocketchef.dev')).toExist()
-  await expect(app.getByText('11/12 searches')).toExist()
-
-  await app.getByRole('button', { name: 'Buy and connect pocketchef.dev' }).tap()
-  await app.clock.advance(160)
-  await expect(app.getByText('pocketchef.dev')).toExist()
-
-  // Refresh domain status
-  await app.getByRole('button', { name: 'Refresh pocketchef.dev' }).tap()
+  // Refresh pending Convex domain right in place
+  await app.getByRole('button', { name: 'Refresh recipes.pocketchef.app' }).tap()
   await app.clock.advance(160)
   await expect(app.getByRole('status')).toExist()
 
-  // Connect Existing domain with zero gating
-  await app.getByRole('button', { name: 'Connect Existing' }).tap()
-  await app.clock.advance(120)
-  await app.getByRole('textbox', { name: 'Existing domain name' }).fill('cook.mykitchen.org')
-  await app.getByRole('button', { name: 'Connect' }).tap()
+  // Search keyword -> live prices & availability -> 1-click Buy & Connect
+  await app.getByRole('button', { name: 'Search pocketchef domains' }).tap()
+  await app.clock.advance(160)
+  await expect(app.getByText('pocketchef.dev')).toExist()
+  await expect(app.getByText('11/12 left')).toExist()
+
+  await app.getByRole('button', { name: 'Buy and connect pocketchef.dev' }).tap()
+  await app.clock.advance(160)
+  await expect(app.getByText('Connected · 3')).toExist()
+
+  // Type an existing domain in the SAME box -> instant data-driven Connect button (zero tab switch!)
+  await omniInput.fill('cook.mykitchen.org')
+  await app.clock.advance(100)
+  await app.getByRole('button', { name: 'Connect cook.mykitchen.org' }).tap()
   await app.clock.advance(160)
   await expect(app.getByText('cook.mykitchen.org')).toExist()
+  await expect(app.getByText('Connected · 4')).toExist()
 })
