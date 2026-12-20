@@ -42,20 +42,21 @@
   position: sticky;
   top: 0;
   z-index: 40;
-  height: 58px;
+  min-height: 58px;
   border-bottom: 1px solid var(--oa-line);
   background: var(--oa-bg);
-  padding: 0 max(20px, env(safe-area-inset-right, 0px)) 0 max(20px, env(safe-area-inset-left, 0px));
+  padding: 8px max(16px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
 }
 
 .oa-topbar-inner {
   max-width: 1440px;
-  height: 100%;
+  min-height: 42px;
   margin: 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 8px 12px;
 }
 
 .oa-topbar-left {
@@ -309,7 +310,7 @@
 
 .oa-nav-item {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 8px;
   padding: 6px 8px;
   border-radius: 8px;
@@ -332,11 +333,12 @@
 }
 
 .oa-nav-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
   font-family: var(--oa-mono);
   font-size: 12px;
+  line-height: 1.4;
 }
 
 /* HTTP Method Badges */
@@ -449,9 +451,8 @@
   font-family: var(--oa-mono);
   font-size: 12.5px;
   color: var(--oa-fg);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .oa-meta-row {

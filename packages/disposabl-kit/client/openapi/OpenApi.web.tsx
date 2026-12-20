@@ -432,7 +432,7 @@ export function OpenApiPage({ document: doc, hasDocs = false }: OpenApiPageProps
               <AppLogo size={24} />
               <span>{appName}</span>
             </a>
-            <span className="oa-badge-pill">API</span>
+            <span className="oa-badge-pill oa-hide-mobile">API</span>
             <span className="oa-badge-pill oa-hide-mobile">OAS {doc.spec.openapi}</span>
           </div>
 
@@ -531,7 +531,9 @@ export function OpenApiPage({ document: doc, hasDocs = false }: OpenApiPageProps
                         }}
                       >
                         <span className={`oa-method oa-method-${ep.method.toLowerCase()}`}>{ep.method}</span>
-                        <span className="oa-nav-path">{ep.path.replace(/^\/api\//, '')}</span>
+                        <span className="oa-nav-path">
+                          {ep.path.replace(/^\/api\//, '').replace(new RegExp(`^${group.tag}/`), '')}
+                        </span>
                       </a>
                     </li>
                   ))}
