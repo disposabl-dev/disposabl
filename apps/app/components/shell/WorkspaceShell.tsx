@@ -212,8 +212,22 @@ function SharedOverlays() {
         <Sheet.Root open onOpenChange={setPreviewSheetOpen} snapPoints={[0.92]}>
           <Sheet.Viewport>
             <Sheet.Backdrop className="ds-sheet-backdrop" />
-            <Sheet.Popup aria-label="Live app preview" className="ds-sheet-popup">
-              <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
+            <Sheet.Popup
+              aria-label="Live app preview"
+              className="ds-sheet-popup"
+              style={{ height: '100%' }}
+            >
+              <SafeArea.View
+                edges={['left', 'right', 'bottom']}
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  boxSizing: 'border-box',
+                }}
+              >
                 <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
               </SafeArea.View>
             </Sheet.Popup>
@@ -250,6 +264,11 @@ function NativeTabsBody() {
       <Tabs
         screenOptions={{
           headerShown: false,
+          ...(isIos
+            ? {
+                tabBarActiveTintColor: scheme === 'dark' ? '#f8f5ef' : '#101a32',
+              }
+            : null),
           ...(isAndroid && androidColors
             ? {
                 tabBarActiveTintColor: androidColors.activeTint,
@@ -422,16 +441,52 @@ function DesktopSidebarBody() {
               fixedStage ? { height: '100vh', maxHeight: '100vh', overflow: 'hidden' } : undefined
             }
           >
-            <DesktopTopBar
-              title={topTitle}
-              showBack={showDetailBack}
-              onBack={() => selectApp(null, true)}
-            />
+            {!duo.isSplit ? (
+              <DesktopTopBar
+                title={topTitle}
+                showBack={showDetailBack}
+                onBack={() => selectApp(null, true)}
+              />
+            ) : null}
             <DuoContainer
               layout={duo}
               fullHeight={fixedStage}
               primary={
-                !duo.isSplit && activeTab === 'chat' ? (
+                duo.isSplit ? (
+                  <div
+                    style={{
+                      flex: 1,
+                      height: '100%',
+                      minHeight: 0,
+                      overflow: 'hidden',
+                      display: 'flex',
+                      flexDirection: 'column',
+                    }}
+                  >
+                    <DesktopTopBar
+                      title={topTitle}
+                      showBack={showDetailBack}
+                      onBack={() => selectApp(null, true)}
+                    />
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        overflow: 'hidden',
+                        display: 'flex',
+                        flexDirection: 'column',
+                      }}
+                    >
+                      {activeTab === 'chat' ? (
+                        <Slot />
+                      ) : (
+                        <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+                          <Slot />
+                        </Scroll>
+                      )}
+                    </div>
+                  </div>
+                ) : activeTab === 'chat' ? (
                   <div
                     style={{
                       flex: 1,

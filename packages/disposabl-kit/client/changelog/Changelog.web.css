@@ -1,5 +1,4 @@
 .changelog-page {
-  color-scheme: light dark;
   --cl-bg: var(--ds-bg-editorial, light-dark(#f8f5ef, #000000));
   --cl-fg: var(--ds-ink, light-dark(#101a32, #f8f5ef));
   --cl-muted: var(--ds-ink-secondary, light-dark(#3b4658, #b4bac6));

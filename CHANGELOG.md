@@ -2,6 +2,14 @@
 
 ## 2026-12-20
 
+### Smoother themes, clearer layouts, and richer Android chat
+
+Switching themes, browsing your apps, and reading replies now feel smoother across every screen.
+
+- Switching between Light and Dark mode on the web now updates every workspace screen, account dialog, and changelog page immediately.
+- App detail headers on phones give your app name full room above action buttons, while desktop split previews align cleanly to the top edge.
+- Android chat replies now display headings, lists, quotes, code blocks, and links cleanly, and iPhone Duo controls stay clear of the edge tabs.
+
 ### Native previews, Liquid Glass, Material You, and Mac shortcuts
 
 Disposabl feels at home on iPhone, Android, and Mac.

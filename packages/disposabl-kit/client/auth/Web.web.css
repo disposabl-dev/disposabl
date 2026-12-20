@@ -1,5 +1,4 @@
 .auth-dialog {
-  color-scheme: light dark;
   --app-foreground: light-dark(#101a32, #f8f5ef);
   --app-background: light-dark(#fff, #000);
   --auth-muted: light-dark(#49566c, #c1c9db);

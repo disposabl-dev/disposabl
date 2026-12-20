@@ -1,5 +1,5 @@
-import { One, platform, useKeyboardValues, type VirtualListHandle } from 'one'
-import { ContextMenu, EdgeFade, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
+import { One, platform, useKeyboardValues, useSafeAreaInsets, type VirtualListHandle } from 'one'
+import { ContextMenu, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
 import { Values } from 'one/values'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -31,6 +31,7 @@ import {
   DsGlass,
 } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
+import { ScrollEdgeFade } from '../design/ScrollEdgeFade'
 import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
 import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
@@ -145,7 +146,13 @@ function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] })
   )
 }
 
-function FirstScreenHero({ onSelectRecipe }: { onSelectRecipe: (prompt: string) => void }) {
+function FirstScreenHero({
+  onSelectRecipe,
+  duoRightPad,
+}: {
+  onSelectRecipe: (prompt: string) => void
+  duoRightPad?: number
+}) {
   return (
     <Scroll
       style={{ flex: 1, minHeight: 0, width: '100%' }}
@@ -156,6 +163,7 @@ function FirstScreenHero({ onSelectRecipe }: { onSelectRecipe: (prompt: string) 
         justifyContent: 'center',
         alignItems: 'center',
         padding: '28px 20px 20px',
+        ...(duoRightPad ? { paddingRight: duoRightPad } : null),
         boxSizing: 'border-box',
       }}
     >
@@ -269,6 +277,14 @@ function ChatComposer({
   }
 
   const { height: keyboardHeight } = useKeyboardValues()
+  const insets =
+    typeof useSafeAreaInsets === 'function'
+      ? useSafeAreaInsets()
+      : { top: 0, right: 0, bottom: 0, left: 0 }
+  const duoRightPad =
+    platform === 'ios' && !compact && insets.right >= 12 && insets.left < 12
+      ? Math.max(58, insets.right + 44)
+      : undefined
   const composerMotion = useMemo(
     () =>
       platform === 'ios'
@@ -426,9 +442,19 @@ function ChatComposer({
   )
 
   return (
-    <div className={outerClass} style={{ position: 'relative' }} motion={composerMotion}>
+    <div
+      className={outerClass}
+      style={{
+        position: 'relative',
+        ...(duoRightPad ? { paddingRight: duoRightPad } : null),
+      }}
+      motion={composerMotion}
+    >
       {showScrollBottom ? (
-        <div className="ds-chat-scroll-bottom-wrap">
+        <div
+          className="ds-chat-scroll-bottom-wrap"
+          style={duoRightPad ? { paddingRight: duoRightPad } : undefined}
+        >
           <DsGlass interactive style={{ borderRadius: 999, pointerEvents: 'auto' }}>
             <button
               type="button"
@@ -795,6 +821,19 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
     ) : null
 
   const isFirstScreen = !chatLoading && messages.length === 0 && !chatActive
+  const screenInsets =
+    typeof useSafeAreaInsets === 'function'
+      ? useSafeAreaInsets()
+      : { top: 0, right: 0, bottom: 0, left: 0 }
+  const screenDuoRightPad =
+    platform === 'ios' && !compact && screenInsets.right >= 12 && screenInsets.left < 12
+      ? Math.max(58, screenInsets.right + 44)
+      : undefined
+
+  const prefetchMessage = useCallback(
+    (m: ChatMessageItem) => (m.role === 'assistant' && m.text ? { markdown: m.text } : undefined),
+    [],
+  )
 
   const handleScrollBottom = useCallback(() => {
     setShowScrollBottom(false)
@@ -808,9 +847,9 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
           <DisposablLoader label="Loading messages" />
         </div>
       ) : isFirstScreen ? (
-        <FirstScreenHero onSelectRecipe={setChatDraft} />
+        <FirstScreenHero onSelectRecipe={setChatDraft} duoRightPad={screenDuoRightPad} />
       ) : (
-        <EdgeFade top={16} style={{ flex: 1, minHeight: 0, width: '100%' }}>
+        <ScrollEdgeFade top={16} bottom={10} style={{ flex: 1, minHeight: 0, width: '100%' }}>
           <VirtualList
             ref={listRef}
             items={messages}
@@ -822,9 +861,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               const away = e.followingEnd === false
               setShowScrollBottom((prev) => (prev === away ? prev : away))
             }}
-            prefetchItem={(m) =>
-              m.role === 'assistant' && m.text ? { markdown: m.text } : undefined
-            }
+            prefetchItem={platform === 'android' ? undefined : prefetchMessage}
             renderItem={renderMessage}
             header={headerNode}
             footer={footerNode}
@@ -835,10 +872,11 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
                 : platform === 'android'
                   ? '22px 16px 24px'
                   : '18px 16px 22px',
+              ...(screenDuoRightPad ? { paddingRight: screenDuoRightPad } : null),
               boxSizing: 'border-box',
             }}
           />
-        </EdgeFade>
+        </ScrollEdgeFade>
       )}
 
       <ChatComposer

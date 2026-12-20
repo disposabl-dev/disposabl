@@ -1,10 +1,4 @@
-import {
-  useReservedRegions,
-  useSizeClass,
-  useSpanning,
-  useWindowSegments,
-  useWindowValues,
-} from 'one'
+import { useReservedRegions, useSpanning, useWindowSegments, useWindowValues } from 'one'
 import { useCallback, useMemo, useState, useSyncExternalStore } from 'react'
 import type { DuoLayoutState } from './useDuoLayout'
 
@@ -21,8 +15,9 @@ export function useWidthAtLeast(minWidth: number): boolean {
 
 /**
  * Android foldable & tablet layout hook: reads genuine `useSpanning`, `useWindowSegments`,
- * `useReservedRegions`, and `useSizeClass` (safely guarding runtime availability without `useHinge`)
- * so Pixel Fold / Galaxy Z Fold unfold cleanly into Book and Tabletop Duo postures.
+ * and `useReservedRegions` alongside live `useWindowValues` Material 3 breakpoints
+ * (avoiding Swift-only `useHinge` and `useSizeClass`) so Pixel Fold / Galaxy Z Fold
+ * unfold cleanly into Book and Tabletop Duo postures on every Android host.
  */
 export function useDuoLayout(): DuoLayoutState {
   const { width, height } = useWindowValues()
@@ -40,12 +35,9 @@ export function useDuoLayout(): DuoLayoutState {
   const segments = typeof useWindowSegments === 'function' ? useWindowSegments() : []
   const regions =
     typeof useReservedRegions === 'function' ? useReservedRegions({ includeInactive: true }) : []
-  const sizeClass =
-    typeof useSizeClass === 'function'
-      ? useSizeClass()
-      : { horizontal: 'compact' as const, vertical: 'regular' as const }
-  const isRegularTabletOrFoldable =
-    currentWidth >= 840 || (sizeClass.horizontal === 'regular' && sizeClass.vertical === 'regular')
+  const horizontalRegular = currentWidth >= 600
+  const verticalRegular = currentHeight === 0 || currentHeight >= 480
+  const isRegularTabletOrFoldable = horizontalRegular && verticalRegular
   const canToggleSplit = isRegularTabletOrFoldable
 
   const [manualSplit, setManualSplit] = useState(false)
@@ -102,11 +94,10 @@ export function useDuoLayout(): DuoLayoutState {
     // division exists in the window even when inactive in flat posture.
     if (
       division &&
-      sizeClass.horizontal === 'regular' &&
-      sizeClass.vertical === 'regular' &&
-      currentWidth >= 600 &&
+      horizontalRegular &&
+      verticalRegular &&
       division.frame.height >= division.frame.width &&
-      (currentHeight === 0 || currentWidth >= currentHeight * 0.85)
+      (currentHeight === 0 || currentWidth >= currentHeight * 0.78)
     ) {
       const gap = Math.max(1, division.frame.width || 1)
       const leftWidth =
@@ -160,13 +151,13 @@ export function useDuoLayout(): DuoLayoutState {
     closeSplit,
     currentHeight,
     currentWidth,
+    horizontalRegular,
     manualSplit,
     openSplit,
     regions,
     segments,
-    sizeClass.horizontal,
-    sizeClass.vertical,
     spanning,
     toggleSplit,
+    verticalRegular,
   ])
 }
