@@ -17,3 +17,10 @@ export const writeStorage = (key: string, value: string) => One.Storage.setItem(
 
 export const pickDocuments = (opts: { type: string[]; multiple?: boolean }) =>
   One.DocumentPicker.getDocument(opts)
+
+export function fileToPreviewUri(file: unknown): string {
+  const f = file as { uri?: string } | null
+  return typeof f?.uri === 'string' ? f.uri : ''
+}
+
+export function revokePreviewUri(_uri: string): void {}

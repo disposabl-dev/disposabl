@@ -1,5 +1,5 @@
 import '../theme.css'
-import { platform, Slot, Tabs, useCommand, usePathname, useRouter } from 'one'
+import { platform, Slot, Tabs, useCommand, usePathname, useRouter, useSearchParams } from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   createContext,
@@ -7,6 +7,7 @@ import {
   Suspense,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
   type ReactNode,
@@ -295,6 +296,7 @@ function DesktopSidebarBody() {
   const duo = useDuoState()
   const pathname = usePathname()
   const router = useRouter()
+  const searchParams = useSearchParams()
   const {
     activeTab,
     selectedAppSlug,
@@ -307,13 +309,30 @@ function DesktopSidebarBody() {
     setChatDraft,
     onOpenLogin,
   } = useWorkspace()
-  const [enteredStudio, setEnteredStudio] = useState(() => {
-    if (platform !== 'web') return true
-    const initial = readInitialRoute()
+  const hasUrlStudioIntent = useMemo(() => {
+    if (pathname !== '/') return true
+    const rawTab = searchParams.get('tab')
     return Boolean(
-      initial.hasExplicitTab || initial.appSlug || initial.installTarget || pathname !== '/',
+      rawTab === 'chat' ||
+      rawTab === 'apps' ||
+      rawTab === 'guides' ||
+      searchParams.get('app') ||
+      searchParams.get('install'),
     )
-  })
+  }, [pathname, searchParams])
+  const [enteredStudio, setEnteredStudio] = useState(() => platform !== 'web' || pathname !== '/')
+
+  useEffect(() => {
+    if (enteredStudio || platform !== 'web') return
+    if (hasUrlStudioIntent) {
+      setEnteredStudio(true)
+      return
+    }
+    const initial = readInitialRoute()
+    if (initial.hasExplicitTab || initial.appSlug || initial.installTarget) {
+      setEnteredStudio(true)
+    }
+  }, [enteredStudio, hasUrlStudioIntent, pathname, searchParams])
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
 

@@ -33,8 +33,10 @@
 .settings-header strong { font-size: 17px; font-weight: 600; color: var(--app-foreground); }
 .settings-content { display: flex; flex-direction: column; padding: 10px 16px 28px; gap: 18px; }
 .settings-group { display: flex; flex-direction: column; border-radius: 16px; background-color: var(--surface); overflow: hidden; }
+.settings-profile-wrap { display: flex; flex-direction: row; align-items: center; border-radius: 16px; background-color: var(--surface); overflow: hidden; }
 .settings-profile, .settings-row { display: flex; flex-direction: row; align-items: center; gap: 14px; border: 0; color: var(--app-foreground); font-family: var(--app-font); }
-.settings-profile { padding: 14px 16px; border-radius: 16px; background-color: var(--surface); }
+.settings-profile { flex: 1; min-width: 0; padding: 14px 16px; background-color: transparent; }
+.settings-privacy-btn { width: 44px; height: 44px; margin-right: 8px; flex-shrink: 0; border: 0; border-radius: 22px; background-color: transparent; color: var(--app-foreground); opacity: 0.72; display: flex; align-items: center; justify-content: center; }
 .settings-avatar { width: 58px; height: 58px; border-radius: 29px; background-color: var(--bubble); color: var(--app-foreground); display: flex; align-items: center; justify-content: center; }
 .settings-avatar strong { font-size: 20px; font-weight: 600; }
 .settings-profile strong { font-size: 17px; font-weight: 600; }
@@ -44,11 +46,13 @@
 .settings-label { flex: 1; text-align: left; }
 .accent-text { color: var(--accent); font-weight: 500; }
 .accent-dot { width: 18px; height: 18px; border-radius: 9px; background-color: var(--accent); }
-.settings-exit { border-radius: 16px; background-color: var(--surface); border-top: 0; color: var(--accent); }
-.settings-exit strong { font-size: 16px; font-weight: 600; }
+.settings-exit { color: var(--app-foreground); font-weight: 500; }
 .mobile-agreement { display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 8px; }
 .mobile-agreement span, .mobile-agreement button { font-size: 12px; line-height: 17px; color: var(--app-foreground); opacity: 0.72; }
 .mobile-agreement button { border: 0; padding: 10px 2px; background-color: transparent; text-decoration: underline; }
 .mobile-inline { display: flex; flex-direction: row; align-items: center; gap: 4px; }
+.settings-alert-viewport { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 80; }
+.settings-alert-backdrop { position: fixed; inset: 0; background-color: light-dark(rgba(16, 26, 50, 0.36), rgba(0, 0, 0, 0.72)); }
+.settings-alert-popup { position: relative; z-index: 81; width: min(360px, calc(100% - 32px)); padding: 22px; border-radius: 22px; background-color: var(--surface); color: var(--app-foreground); border: 1px solid var(--separator); box-shadow: 0 20px 60px light-dark(rgba(16, 26, 50, 0.22), rgba(0, 0, 0, 0.72)); display: flex; flex-direction: column; gap: 12px; box-sizing: border-box; font-family: var(--app-font); }
 @media (prefers-color-scheme: light) { .welcome-theme { --app-background: #f8f5ef; --app-foreground: #101a32; --button-text: #ffffff; } }
 @media (prefers-color-scheme: dark) { .welcome-theme { --app-background: #000000; --app-foreground: #f8f5ef; --button-text: #0b0d12; } }

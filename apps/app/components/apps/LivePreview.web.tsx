@@ -134,6 +134,21 @@ export function LivePreview({
   const [note, setNote] = useState('')
 
   useEffect(() => {
+    if (!annotateMode) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return
+      if (draft) {
+        setDraft(null)
+        setNote('')
+      } else {
+        onExitAnnotate?.()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [annotateMode, draft, onExitAnnotate])
+
+  useEffect(() => {
     if (!annotateMode) {
       setDrawingPoints([])
       setIsDrawing(false)
@@ -318,11 +333,11 @@ export function LivePreview({
       className="ds-workbench-stage"
       style={{
         width: '100%',
-        minHeight: compact ? 300 : flush ? 440 : 330,
+        minHeight: compact ? 320 : flush ? 520 : 340,
         borderRadius: flush ? 0 : 16,
         border: flush ? 'none' : '1px solid var(--ds-border)',
         borderBottom: '1px solid var(--ds-border)',
-        padding: edgeToEdge ? 0 : flush ? '12px 16px 16px' : '12px 14px 14px',
+        padding: edgeToEdge ? 0 : flush ? '14px 18px 18px' : '12px 14px 14px',
         flexDirection: 'column',
       }}
     >
@@ -330,7 +345,7 @@ export function LivePreview({
         style={{
           width: frameWidth,
           maxWidth: '100%',
-          height: compact ? 276 : flush ? 440 : 304,
+          height: compact ? 300 : flush ? 520 : 320,
           display: 'flex',
           flexDirection: 'column',
           gap: edgeToEdge ? 0 : 7,
@@ -372,7 +387,25 @@ export function LivePreview({
               ) : null}
               {appearance !== 'system' ? <span>{appearance}</span> : null}
               {annotateMode ? (
-                <span style={{ color: 'var(--ds-coral)', fontWeight: 650 }}>Annotate</span>
+                <button
+                  type="button"
+                  className="ds-btn"
+                  aria-label="Exit annotate mode"
+                  onClick={() => onExitAnnotate?.()}
+                  style={{
+                    minHeight: 24,
+                    padding: '0 8px',
+                    borderRadius: 999,
+                    backgroundColor: 'var(--ds-coral-soft)',
+                    color: 'var(--ds-coral)',
+                    fontSize: 11.5,
+                    fontWeight: 650,
+                    gap: 4,
+                  }}
+                >
+                  <span>Annotate</span>
+                  <Glyph name="close" size={10} />
+                </button>
               ) : null}
             </div>
           ) : null}

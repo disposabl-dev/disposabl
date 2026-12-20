@@ -201,20 +201,22 @@ function WorkspaceProviderInner({
     target: InstallQueryTarget
   } | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
-  const [watchedGuides, setWatchedGuides] = useState<string[]>(() => {
-    try {
-      const raw = readStorage(WATCHED_GUIDES_KEY)
-      return raw ? (JSON.parse(raw) as string[]) : []
-    } catch {
-      return []
-    }
-  })
+  const [watchedGuides, setWatchedGuides] = useState<string[]>([])
 
   const didInitRef = useRef(false)
 
   useEffect(() => {
     if (didInitRef.current) return
     didInitRef.current = true
+    try {
+      const raw = readStorage(WATCHED_GUIDES_KEY)
+      if (raw) {
+        const parsed = JSON.parse(raw) as string[]
+        if (Array.isArray(parsed) && parsed.length > 0) setWatchedGuides(parsed)
+      }
+    } catch {
+      // Ignore malformed storage entries.
+    }
     const initial = readInitialRoute()
     if (initial.tab !== 'chat') {
       setActiveTabState(initial.tab)

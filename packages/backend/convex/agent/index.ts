@@ -9,7 +9,7 @@ const { agent, files } = components;
 const fileArg = v.object({ fileId: v.string(), storageId: v.optional(v.string()), filename: v.optional(v.string()) });
 const messageDto = v.object({
   id: v.string(), key: v.string(), order: v.number(), role: v.union(v.literal("user"), v.literal("assistant")),
-  status: v.string(), text: v.string(), createdAt: v.number(), working: v.boolean(),
+  status: v.string(), text: v.string(), createdAt: v.number(), completedAt: v.optional(v.number()), working: v.boolean(),
   attachments: v.array(v.object({ kind: v.union(v.literal("image"), v.literal("video"), v.literal("file")), url: v.string(), filename: v.string(), mediaType: v.optional(v.string()) })),
   toolSteps: v.array(v.object({ name: v.string(), command: v.string(), state: v.string(), exitCode: v.optional(v.number()) })),
 });
@@ -44,10 +44,16 @@ async function loadPersistedUiMessages(ctx: QueryCtx, threadId: string, limit: n
     cursor = page.continueCursor;
     if (seenTurns.size >= limit + 1) break;
   }
+  const maxStepTimeByOrder = new Map<number, number>();
+  for (const doc of rawDocs) {
+    if (doc.message?.role === "user") continue;
+    const prev = maxStepTimeByOrder.get(doc.order) ?? 0;
+    if (doc._creationTime > prev) maxStepTimeByOrder.set(doc.order, doc._creationTime);
+  }
   const uiMessages = convexAgent
     .toUIMessages([...rawDocs].reverse())
     .filter((m) => m.role === "user" || m.role === "assistant");
-  return { uiMessages, reachedEnd };
+  return { uiMessages, reachedEnd, maxStepTimeByOrder };
 }
 
 async function presentUiMessages(
@@ -56,6 +62,7 @@ async function presentUiMessages(
   uiMessages: ReturnType<typeof convexAgent.toUIMessages>,
   isActive: boolean,
   activeOrder: number | null,
+  maxStepTimeByOrder: Map<number, number>,
 ) {
   return Promise.all(
     uiMessages.map(async (m) => {
@@ -94,6 +101,8 @@ async function presentUiMessages(
         }
       }
       const role: "user" | "assistant" = m.role === "user" ? "user" : "assistant";
+      const working = role === "assistant" && (m.status === "streaming" || (isActive && activeOrder !== null && m.order >= activeOrder));
+      const lastStepTime = role === "assistant" && !working ? maxStepTimeByOrder.get(m.order) : undefined;
       return {
         id: m.id,
         key: m.key,
@@ -102,7 +111,8 @@ async function presentUiMessages(
         status: m.status,
         text: m.text ?? "",
         createdAt: m._creationTime,
-        working: role === "assistant" && (m.status === "streaming" || (isActive && activeOrder !== null && m.order >= activeOrder)),
+        ...(lastStepTime !== undefined && lastStepTime > m._creationTime ? { completedAt: lastStepTime } : {}),
+        working,
         attachments: resolvedAttachments.filter((a) => a !== null),
         toolSteps,
       };
@@ -134,9 +144,9 @@ export const listHistory = query({
     const limit = Math.max(5, Math.min(100, Math.floor(args.limit ?? 5)));
     const isActive = row.state.kind !== "idle";
     const activeOrder = row.state.kind !== "idle" ? row.state.activeOrder : null;
-    const { uiMessages, reachedEnd } = await loadPersistedUiMessages(ctx, row.threadId, limit);
+    const { uiMessages, reachedEnd, maxStepTimeByOrder } = await loadPersistedUiMessages(ctx, row.threadId, limit);
     uiMessages.sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
-    const messages = await presentUiMessages(ctx, userId, uiMessages.slice(-limit), isActive, activeOrder);
+    const messages = await presentUiMessages(ctx, userId, uiMessages.slice(-limit), isActive, activeOrder, maxStepTimeByOrder);
     return { messages, hasMore: uiMessages.length > limit || !reachedEnd, isActive, activeOrder, threadId: row.threadId };
   },
 });

@@ -117,23 +117,9 @@ export function DuoContainer({
           backgroundColor: layout.hingeGapPx > 4 ? 'transparent' : 'var(--ds-border)',
           position: 'relative',
           flexShrink: 0,
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
+          pointerEvents: 'none',
         }}
-      >
-        {layout.hingeGapPx > 4 ? (
-          <span
-            style={{
-              width: 4,
-              height: 28,
-              borderRadius: 999,
-              backgroundColor: 'var(--ds-border-strong)',
-              opacity: 0.65,
-            }}
-          />
-        ) : null}
-      </div>
+      />
 
       <div
         style={{

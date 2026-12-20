@@ -12,7 +12,7 @@ export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boole
   const { value: scheme } = useAppScheme()
   const isDark = dark ?? scheme === 'dark'
   const ink =
-    platform === 'web' && dark === undefined ? 'currentColor' : isDark ? '#FFFFFF' : '#111113'
+    platform === 'web' && dark === undefined ? 'currentColor' : isDark ? '#F8F5EF' : '#101A32'
 
   return (
     <svg
@@ -38,7 +38,7 @@ export function DisposablMark({ size = 26, dark }: { size?: number; dark?: boole
 
 function SpinBrand({ size, mark, label }: { size: number; mark: number; label?: string }) {
   const { value: scheme } = useAppScheme()
-  const trackColor = scheme === 'dark' ? 'rgba(255,255,255,0.2)' : 'rgba(17,17,19,0.14)'
+  const trackColor = scheme === 'dark' ? 'rgba(248,245,239,0.2)' : 'rgba(16,26,50,0.14)'
   const thin = size >= 30
   return (
     <span

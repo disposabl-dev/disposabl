@@ -100,6 +100,7 @@ export type ChatMessageItem = {
   status: string
   text: string
   createdAt: number
+  completedAt?: number
   working: boolean
   steered?: boolean
   attachments: ChatAttachmentItem[]
