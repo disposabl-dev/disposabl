@@ -375,7 +375,16 @@ export function AppDetailView({
               style={{ gap: 6, fontSize: 12.5, fontWeight: 700, color: 'var(--ds-error)' }}
             >
               <PlatformIcon platform={errorInspect.platform} size={13.5} />
-              <span>{errorInspect.platform.toUpperCase()} build failed</span>
+              <span>
+                {errorInspect.platform === 'ios'
+                  ? 'iOS'
+                  : errorInspect.platform === 'macos'
+                    ? 'Mac'
+                    : errorInspect.platform === 'android'
+                      ? 'Android'
+                      : 'Web'}{' '}
+                build failed
+              </span>
             </div>
             <div style={{ fontSize: 12, color: 'var(--ds-ink-secondary)', marginTop: 2 }}>
               {errorInspect.errorMessage || 'Check build logs in Chat.'}
@@ -623,52 +632,26 @@ export function AppDetailView({
                     </p>
                   ) : null}
                   {prev.verification?.checks ? (
-                    <div className="ds-row" style={{ flexWrap: 'wrap', gap: 6 }}>
-                      {typeof prev.verification.checks.checkErrors === 'number' ? (
-                        <span
-                          className="ds-check-pill"
-                          style={{
-                            backgroundColor:
-                              prev.verification.checks.checkErrors === 0
-                                ? 'var(--ds-emerald-soft)'
-                                : 'var(--ds-error-soft)',
-                            color:
-                              prev.verification.checks.checkErrors === 0
-                                ? 'var(--ds-emerald)'
-                                : 'var(--ds-error)',
-                          }}
-                        >
-                          {prev.verification.checks.checkErrors} errors
-                        </span>
-                      ) : null}
-                      {typeof prev.verification.checks.overflows === 'number' ? (
-                        <span
-                          className="ds-check-pill"
-                          style={{
-                            backgroundColor:
-                              prev.verification.checks.overflows === 0
-                                ? 'var(--ds-emerald-soft)'
-                                : 'var(--ds-amber-soft)',
-                            color:
-                              prev.verification.checks.overflows === 0
-                                ? 'var(--ds-emerald)'
-                                : 'var(--ds-amber)',
-                          }}
-                        >
-                          {prev.verification.checks.overflows} overflow
-                        </span>
-                      ) : null}
-                      {typeof prev.verification.checks.verifyPassed === 'number' ? (
-                        <span
-                          className="ds-check-pill"
-                          style={{
-                            backgroundColor: 'var(--ds-surface-2)',
-                            color: 'var(--ds-ink-secondary)',
-                          }}
-                        >
-                          {prev.verification.checks.verifyPassed} pass
-                        </span>
-                      ) : null}
+                    <div className="ds-row" style={{ gap: 6 }}>
+                      {(() => {
+                        const issues =
+                          (prev.verification.checks.checkErrors ?? 0) +
+                          (prev.verification.checks.overflows ?? 0)
+                        return (
+                          <span
+                            className="ds-check-pill"
+                            style={{
+                              backgroundColor:
+                                issues === 0 ? 'var(--ds-emerald-soft)' : 'var(--ds-amber-soft)',
+                              color: issues === 0 ? 'var(--ds-emerald)' : 'var(--ds-amber)',
+                            }}
+                          >
+                            {issues === 0
+                              ? 'Checked'
+                              : `${issues} ${issues === 1 ? 'issue' : 'issues'}`}
+                          </span>
+                        )
+                      })()}
                     </div>
                   ) : null}
                   {prev.proofUrls.length > 0 ? (

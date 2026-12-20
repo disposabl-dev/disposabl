@@ -8,7 +8,7 @@ test('web landing page renders prompt box, store download links, and button to o
     appearance: 'dark',
   })
 
-  await expect(app.getByRole('heading', { name: 'What do you want to build?' })).toExist()
+  await expect(app.getByRole('heading', { name: 'Describe it. Build it everywhere.' })).toExist()
   await expect(app.getByRole('textbox', { name: 'Describe what you want to build' })).toExist()
   await expect(app.getByRole('link', { name: 'App Store' })).toExist()
   await expect(app.getByRole('link', { name: 'Google Play' })).toExist()

@@ -13,7 +13,7 @@ import type { AppItem } from '../../lib/types'
 import { Glyph, PlatformIcon } from '../design/Icons'
 
 function pillToneClass(tone: 'neutral' | 'amber' | 'emerald' | 'blue' | 'error') {
-  return `ds-pub-pill is-${tone}`
+  return `ds-publish-pill is-${tone}`
 }
 
 function storeShortText(item: StoreSummaryItem): string {
@@ -76,7 +76,7 @@ function SummaryContent({
   return (
     <button
       type="button"
-      className={`ds-btn ds-pub-summary${hasAction ? ' is-action' : hasReview ? ' is-review' : ''}`}
+      className={`ds-btn ds-publish-summary${hasAction ? ' is-action' : hasReview ? ' is-review' : ''}`}
       aria-label={`Open store publishing for ${app.name}`}
       onClick={() =>
         onOpenPublish(

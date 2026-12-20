@@ -14,9 +14,9 @@ function EntryCard({ entry }: { entry: ChangelogEntry<ReactNode> }) {
       {entry.title ? <h2 className="changelog-entry-title">{entry.title}</h2> : null}
       {badges.length > 0 ? (
         <div className="changelog-entry-platforms" aria-label="Platforms">
-          {badges.map((platform) => (
-            <span key={platform} className="changelog-chip">
-              <PlatformIcon platform={platform} size={13} />
+          {badges.map((platform, idx) => (
+            <span key={platform} className="changelog-platform-tag">
+              {idx > 0 ? <span aria-hidden="true">·</span> : null}
               <span>{platformLabel(platform)}</span>
             </span>
           ))}
@@ -119,12 +119,6 @@ export function ChangelogPage({
         : [],
     [showTechnical, fullDocument, selectedPlatform, deferredQuery],
   )
-  const totalCount = useMemo(() => {
-    if (showTechnical) {
-      return filteredFullDays.reduce((sum, d) => sum + d.commits.length + d.entries.length, 0)
-    }
-    return filteredCleanDays.reduce((sum, d) => sum + d.entries.length, 0)
-  }, [showTechnical, filteredFullDays, filteredCleanDays])
   const hasCleanUpdates = useMemo(
     () => document.days.some((d) => d.entries.some((e) => !e.technical)),
     [document.days],
@@ -177,9 +171,6 @@ export function ChangelogPage({
 
       <section className={`changelog-hero${embedded ? ' is-embedded' : ''}`}>
         <h1 data-testid="changelog-heading">What’s new</h1>
-        <p className="changelog-subtitle">
-          {totalCount} {totalCount === 1 ? 'change' : 'changes'}
-        </p>
       </section>
 
       {hasCleanUpdates || hasTechnicalData ? (

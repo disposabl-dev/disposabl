@@ -221,11 +221,11 @@ export function WorkspaceRightPanel({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {/* Live 10-Device Peach Canvas switcher ONLY when the Boat sandbox (chatActive) is running */}
+          {/* Live device preview switcher when an active build is running */}
           {isDesktopWeb && chatActive ? (
             <div
               role="group"
-              aria-label="Sandbox preview mode"
+              aria-label="Preview view mode"
               style={{
                 display: 'inline-flex',
                 alignItems: 'center',

@@ -12,7 +12,7 @@ const SEO_DESCRIPTION =
 
 export function WebLayout({ auth }: { auth: AuthApi }) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <link rel="icon" href="/app-icon.png" />
@@ -31,7 +31,7 @@ export function WebLayout({ auth }: { auth: AuthApi }) {
         <meta name="twitter:card" content="summary_large_image" />
         <meta name="twitter:title" content={SEO_TITLE} />
         <meta name="twitter:description" content={SEO_DESCRIPTION} />
-        <MetaTheme lightColor="#f7f7f8" darkColor="#000000" />
+        <MetaTheme lightColor="#f8f5ef" darkColor="#000000" />
       </head>
       <body>
         <SchemeProvider>

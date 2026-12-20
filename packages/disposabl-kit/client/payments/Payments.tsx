@@ -323,14 +323,9 @@ function usePaymentPanelController({
               {status ? status.credits.toLocaleString() : failed ? '—' : '…'}
             </div>
           </div>
-          {activePlan || status?.sandbox ? (
+          {activePlan ? (
             <div className="payment-balance-badges">
-              {activePlan ? (
-                <span className="payment-pill payment-pill-active">{activePlan.name}</span>
-              ) : null}
-              {status?.sandbox ? (
-                <span className="payment-pill payment-pill-sandbox">Sandbox</span>
-              ) : null}
+              <span className="payment-pill payment-pill-active">{activePlan.name}</span>
             </div>
           ) : null}
         </div>

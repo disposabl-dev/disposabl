@@ -92,7 +92,7 @@ export function PlatformStatusChip({
               border: isError
                 ? '1px solid light-dark(rgba(185,28,46,0.28), rgba(255,107,122,0.34))'
                 : '1px solid var(--ds-border-strong)',
-              boxShadow: '0 12px 32px light-dark(rgba(21,36,30,0.16), rgba(0,0,0,0.68))',
+              boxShadow: 'var(--ds-shadow-md)',
               display: 'flex',
               flexDirection: 'column',
               gap: 8,
@@ -139,18 +139,6 @@ export function PlatformStatusChip({
                 ? 'Build in progress. Link updates automatically when ready.'
                 : deployment?.errorMessage || 'Build failed. Open Chat to inspect logs and fix.'}
             </p>
-
-            {deployment?.commitSha ? (
-              <span
-                style={{
-                  fontSize: 11,
-                  fontFamily: 'var(--app-font-mono)',
-                  color: 'var(--ds-ink-muted)',
-                }}
-              >
-                commit {deployment.commitSha.slice(0, 7)}
-              </span>
-            ) : null}
 
             {isError && deployment && onFixError ? (
               <div style={{ display: 'flex', justifyContent: 'flex-end', paddingTop: 2 }}>

@@ -80,15 +80,15 @@ export function PrivacyPolicy({ embedded = false }: { embedded?: boolean } = {})
       <h2>Billing and subscriptions</h2>
       <p>
         Purchases made on iOS are processed by Apple App Store and purchases made on Android are
-        processed by Google Play. Web and macOS purchases are processed by Stripe through Autumn. We
+        processed by Google Play. Web and macOS purchases are processed securely by Stripe. We
         store subscription state and credit balances so your credits stay synced across devices; we
         never store your full payment card number.
       </p>
       <h2>AI prompts, files, and connected services</h2>
       <p>
-        Prompts, uploaded files, and generated projects are stored in your workspace using Convex
-        and cloud sandboxes to build and preview your apps. Connected services such as GitHub or
-        Convex operate strictly under the permissions you explicitly authorize.
+        Prompts, uploaded files, and generated projects are stored in your workspace so we can build
+        and preview your apps. Connected services operate strictly under the permissions you
+        explicitly authorize.
       </p>
       <h2>Account deletion and your choices</h2>
       <p>
