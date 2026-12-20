@@ -23,21 +23,27 @@ export function LivePreview({
   const canRenderLive = Boolean(safeUrl && !isDemo)
   const cleanHost = safeUrl ? safeUrl.replace(/^https?:\/\//i, '') : `${app.slug}.disposabl.dev`
   const [loading, setLoading] = useState(false)
-  const [reloadRev, setReloadRev] = useState(0)
+  const [reloadState, setReloadState] = useState<{ url?: string; rev: number }>({
+    url: safeUrl,
+    rev: 0,
+  })
+  const reloadRev = reloadState.url === safeUrl ? reloadState.rev : 0
   const prevReloadKeyRef = useRef(reloadKey)
 
   useEffect(() => {
     setLoading(false)
-    setReloadRev(0)
     prevReloadKeyRef.current = reloadKey
   }, [safeUrl, canRenderLive])
 
   useEffect(() => {
     if (reloadKey !== prevReloadKeyRef.current) {
       prevReloadKeyRef.current = reloadKey
-      setReloadRev((r) => r + 1)
+      setReloadState((s) => ({
+        url: safeUrl,
+        rev: (s.url === safeUrl ? s.rev : 0) + 1,
+      }))
     }
-  }, [reloadKey])
+  }, [reloadKey, safeUrl])
 
   return (
     <div
@@ -85,7 +91,10 @@ export function LivePreview({
               aria-label="Reload live preview"
               onClick={() => {
                 hapticSelection()
-                setReloadRev((r) => r + 1)
+                setReloadState((s) => ({
+                  url: safeUrl,
+                  rev: (s.url === safeUrl ? s.rev : 0) + 1,
+                }))
               }}
               style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
             >

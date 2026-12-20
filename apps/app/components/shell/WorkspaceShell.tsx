@@ -698,6 +698,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
           <WorkspaceRightPanel
             onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
             compact={duo.posture === 'duo-tabletop'}
+            safeTop={duo.posture === 'duo-tabletop' || (platform === 'android' && duo.isSplit)}
           />
         }
       />

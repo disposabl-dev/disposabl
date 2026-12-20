@@ -85,8 +85,9 @@ export type WorkspaceContextValue = {
   isSplit: boolean
   selectedAppSlug: string | null
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
-  appsSearchFocusNonce: number
+  pendingAppsSearchFocus: boolean
   focusAppsSearch: () => void
+  consumeAppsSearchFocus: () => void
   activeApp: AppItem | null
   activeAppPreviews: AppPreviewItem[]
   apps: AppItem[]
@@ -226,7 +227,7 @@ function WorkspaceProviderInner({
     target: InstallQueryTarget
   } | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
-  const [appsSearchFocusNonce, setAppsSearchFocusNonce] = useState(0)
+  const [pendingAppsSearchFocus, setPendingAppsSearchFocus] = useState(false)
   const [watchedGuides, setWatchedGuides] = useState<string[]>([])
 
   const didInitRef = useRef(false)
@@ -307,8 +308,12 @@ function WorkspaceProviderInner({
 
   const focusAppsSearch = useCallback(() => {
     selectApp(null, true)
-    setAppsSearchFocusNonce((n) => n + 1)
+    setPendingAppsSearchFocus(true)
   }, [selectApp])
+
+  const consumeAppsSearchFocus = useCallback(() => {
+    setPendingAppsSearchFocus(false)
+  }, [])
 
   const setChatDraft = useCallback((next: string | ((prev: string) => string)) => {
     setChatDraftState((prev) => {
@@ -466,8 +471,9 @@ function WorkspaceProviderInner({
       isSplit: Boolean(isSplit),
       selectedAppSlug,
       selectApp,
-      appsSearchFocusNonce,
+      pendingAppsSearchFocus,
       focusAppsSearch,
+      consumeAppsSearchFocus,
       activeApp,
       activeAppPreviews,
       apps,
@@ -527,7 +533,6 @@ function WorkspaceProviderInner({
       activeStoryId,
       apps,
       appsLoading,
-      appsSearchFocusNonce,
       chatActive,
       closeInstallSheet,
       closeNearbySheet,
@@ -535,6 +540,7 @@ function WorkspaceProviderInner({
       connectProvider,
       connections,
       connectionsLoaded,
+      consumeAppsSearchFocus,
       createApp,
       credits,
       deleteApp,
@@ -556,6 +562,7 @@ function WorkspaceProviderInner({
       refreshBalance,
       openPlans,
       openStory,
+      pendingAppsSearchFocus,
       plansModalOpen,
       previewSheetOpen,
       publishSheet,

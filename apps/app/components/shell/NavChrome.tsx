@@ -355,7 +355,7 @@ export function DesktopTopBar({
             aria-label={`Back to ${title}`}
             onClick={onBack}
             style={{
-              minHeight: 36,
+              minHeight: platform === 'ios' || platform === 'android' ? 44 : 36,
               padding: '0 10px 0 4px',
               borderRadius: 999,
               gap: 6,
@@ -449,7 +449,7 @@ export function TopChromeBar({
             aria-label={`Back to ${title}`}
             onClick={onBack}
             style={{
-              minHeight: 36,
+              minHeight: platform === 'ios' || platform === 'android' ? 44 : 36,
               padding: '0 10px 0 4px',
               borderRadius: 999,
               gap: 6,

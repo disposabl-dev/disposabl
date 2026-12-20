@@ -12,9 +12,11 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 export function WorkspaceRightPanel({
   onClose,
   compact = false,
+  safeTop = false,
 }: {
   onClose?: () => void
   compact?: boolean
+  safeTop?: boolean
 }) {
   const {
     apps,
@@ -101,7 +103,7 @@ export function WorkspaceRightPanel({
           justifyContent: 'space-between',
           gap: 8,
           minHeight: 48,
-          paddingTop: compact
+          paddingTop: safeTop
             ? Math.max(6, insets.top)
             : Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
           paddingBottom: 6,

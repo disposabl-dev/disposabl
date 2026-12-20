@@ -124,6 +124,7 @@ export function LivePreview({
           onLoadStart={() => setLoading(true)}
           onLoadEnd={() => setLoading(false)}
           onError={() => setLoading(false)}
+          onProcessTerminate={() => setLoading(false)}
           style={{
             width: '100%',
             height: compact ? 260 : flush ? 360 : 340,

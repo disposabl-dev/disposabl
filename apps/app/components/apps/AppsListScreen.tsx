@@ -16,7 +16,8 @@ export function AppsListScreen() {
     isSplit,
     selectedAppSlug,
     selectApp,
-    appsSearchFocusNonce,
+    pendingAppsSearchFocus,
+    consumeAppsSearchFocus,
     openAppPlatform,
     openPublishSheet,
     launchPromptInChat,
@@ -28,17 +29,16 @@ export function AppsListScreen() {
     [apps, selectedAppSlug],
   )
   const searchInputRef = useRef<{ focus?: () => void } | null>(null)
-  const lastSearchFocusRef = useRef(appsSearchFocusNonce)
 
   useEffect(() => {
-    if (appsSearchFocusNonce <= 0 || appsSearchFocusNonce === lastSearchFocusRef.current) return
+    if (!pendingAppsSearchFocus) return
     if (!isSplit && selectedApp) return
-    lastSearchFocusRef.current = appsSearchFocusNonce
+    consumeAppsSearchFocus()
     const timer = setTimeout(() => {
       searchInputRef.current?.focus?.()
     }, 0)
     return () => clearTimeout(timer)
-  }, [appsSearchFocusNonce, isSplit, selectedApp])
+  }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
 
   if (!isSplit && selectedApp) {
     return <AppDetailView app={selectedApp} />

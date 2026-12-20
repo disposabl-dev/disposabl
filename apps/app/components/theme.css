@@ -2128,7 +2128,7 @@ body {
   color: var(--ds-ink-muted);
 }
 .ds-cc-attach:hover .ds-chat-attach-btn:not(:disabled) {
-  background-color: var(--ds-hover);
+  background-color: light-dark(rgba(16, 26, 50, 0.11), rgba(248, 245, 239, 0.16));
   color: var(--ds-ink);
 }
 .ds-cc-attach:has(:focus-visible) .ds-chat-attach-btn {
