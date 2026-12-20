@@ -2,13 +2,13 @@
 
 ## 2026-12-20
 
-### Real-device polish across iPhone, Android, Mac, and Web
+### Smoother themes, clearer layouts, and richer Android chat
 
-Refined everyday flows verified directly on iPhone, Android, Mac, and desktop web.
+Switching themes, browsing your apps, and reading replies now feel smoother across every screen.
 
-- Fixed the desktop web Light and Dark mode toggle so switching themes updates every studio screen, changelog, and account modal immediately.
-- Improved App detail headers on phones so app names have full room above the action buttons, aligned desktop split previews cleanly to the top edge, and matched the iPhone tab bar tint to the Disposabl palette.
-- Added full rich formatting for Android chat messages, kept iPhone Duo controls clear of the side tab rail, and ensured dynamic Android colors fall back smoothly on every device.
+- Switching between Light and Dark mode on the web now updates every workspace screen, account dialog, and changelog page immediately.
+- App detail headers on phones give your app name full room above action buttons, while desktop split previews align cleanly to the top edge.
+- Android chat replies now display headings, lists, quotes, code blocks, and links cleanly, and iPhone Duo controls stay clear of the edge tabs.
 
 ### Native previews, Liquid Glass, Material You, and Mac shortcuts
 

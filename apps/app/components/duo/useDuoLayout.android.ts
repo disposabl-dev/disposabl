@@ -37,7 +37,7 @@ export function useDuoLayout(): DuoLayoutState {
     typeof useReservedRegions === 'function' ? useReservedRegions({ includeInactive: true }) : []
   const horizontalRegular = currentWidth >= 600
   const verticalRegular = currentHeight === 0 || currentHeight >= 480
-  const isRegularTabletOrFoldable = currentWidth >= 840 || (horizontalRegular && verticalRegular)
+  const isRegularTabletOrFoldable = horizontalRegular && verticalRegular
   const canToggleSplit = isRegularTabletOrFoldable
 
   const [manualSplit, setManualSplit] = useState(false)
@@ -97,7 +97,7 @@ export function useDuoLayout(): DuoLayoutState {
       horizontalRegular &&
       verticalRegular &&
       division.frame.height >= division.frame.width &&
-      (currentHeight === 0 || currentWidth >= currentHeight * 0.85)
+      (currentHeight === 0 || currentWidth >= currentHeight * 0.78)
     ) {
       const gap = Math.max(1, division.frame.width || 1)
       const leftWidth =

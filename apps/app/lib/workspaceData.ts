@@ -302,7 +302,7 @@ export const SAMPLE_MESSAGES: ChatMessageItem[] = [
       { name: 'bash', command: 'one verify --theme dark', state: 'output-available', exitCode: 0 },
       {
         name: 'bash',
-        command: 'one updates publish --ota',
+        command: 'one updates publish',
         state: 'output-available',
         exitCode: 0,
       },

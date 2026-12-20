@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
+import { MaterialSurface } from '../design/MaterialSurface'
 
 function isHttpUrl(url: string): boolean {
   return /^https?:\/\//i.test(url.trim())
@@ -23,26 +24,23 @@ function renderInline(text: string): ReactNode[] {
         const label = parsed[1]!
         const href = parsed[2]!
         parts.push(
-          <button
+          <a
             key={key++}
-            type="button"
-            onClick={() => {
+            href={href}
+            onClick={(e) => {
+              e.preventDefault()
               hapticSelection()
               void openExternalUrl(href)
             }}
             style={{
-              display: 'inline',
-              padding: 0,
-              border: 0,
-              backgroundColor: 'transparent',
               color: 'var(--ds-blue)',
               textDecorationLine: 'underline',
-              fontSize: 'inherit',
+              textUnderlineOffset: 2,
               fontWeight: 560,
             }}
           >
             {label}
-          </button>,
+          </a>,
         )
       } else {
         parts.push(token)
@@ -85,9 +83,16 @@ function renderInline(text: string): ReactNode[] {
 type Block =
   | { kind: 'code'; lang?: string; body: string }
   | { kind: 'heading'; level: number; text: string }
+  | { kind: 'rule' }
   | { kind: 'list'; ordered: boolean; items: string[] }
   | { kind: 'quote'; lines: string[] }
   | { kind: 'paragraph'; text: string }
+
+const HEADING_RE = /^(#{1,6})\s+(.*)$/
+const RULE_RE = /^\s*(?:---+|\*\*\*+|___+)\s*$/
+const QUOTE_RE = /^\s*>\s?/
+const BULLET_RE = /^\s*[-*•]\s+/
+const ORDERED_RE = /^\s*\d+\.\s+/
 
 function parseBlocks(source: string): Block[] {
   const lines = source.replace(/\r\n/g, '\n').split('\n')
@@ -114,37 +119,46 @@ function parseBlocks(source: string): Block[] {
       continue
     }
 
-    const heading = /^(#{1,3})\s+(.+)$/.exec(line)
-    if (heading) {
-      blocks.push({ kind: 'heading', level: heading[1]!.length, text: heading[2]!.trim() })
+    if (RULE_RE.test(line)) {
+      blocks.push({ kind: 'rule' })
       i++
       continue
     }
 
-    if (/^\s*>\s?/.test(line)) {
+    const heading = HEADING_RE.exec(line)
+    if (heading) {
+      const title = heading[2]!.trim()
+      if (title) {
+        blocks.push({ kind: 'heading', level: Math.min(3, heading[1]!.length), text: title })
+      }
+      i++
+      continue
+    }
+
+    if (QUOTE_RE.test(line)) {
       const quoteLines: string[] = []
-      while (i < lines.length && /^\s*>\s?/.test(lines[i]!)) {
-        quoteLines.push(lines[i]!.replace(/^\s*>\s?/, ''))
+      while (i < lines.length && QUOTE_RE.test(lines[i]!)) {
+        quoteLines.push(lines[i]!.replace(QUOTE_RE, ''))
         i++
       }
       blocks.push({ kind: 'quote', lines: quoteLines })
       continue
     }
 
-    if (/^\s*[-*•]\s+/.test(line)) {
+    if (BULLET_RE.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*[-*•]\s+/.test(lines[i]!)) {
-        items.push(lines[i]!.replace(/^\s*[-*•]\s+/, '').trim())
+      while (i < lines.length && BULLET_RE.test(lines[i]!)) {
+        items.push(lines[i]!.replace(BULLET_RE, '').trim())
         i++
       }
       blocks.push({ kind: 'list', ordered: false, items })
       continue
     }
 
-    if (/^\s*\d+\.\s+/.test(line)) {
+    if (ORDERED_RE.test(line)) {
       const items: string[] = []
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i]!)) {
-        items.push(lines[i]!.replace(/^\s*\d+\.\s+/, '').trim())
+      while (i < lines.length && ORDERED_RE.test(lines[i]!)) {
+        items.push(lines[i]!.replace(ORDERED_RE, '').trim())
         i++
       }
       blocks.push({ kind: 'list', ordered: true, items })
@@ -156,11 +170,16 @@ function parseBlocks(source: string): Block[] {
       i < lines.length &&
       lines[i]!.trim() &&
       !lines[i]!.trimStart().startsWith('```') &&
-      !/^(#{1,3})\s+/.test(lines[i]!) &&
-      !/^\s*>\s?/.test(lines[i]!) &&
-      !/^\s*[-*•]\s+/.test(lines[i]!) &&
-      !/^\s*\d+\.\s+/.test(lines[i]!)
+      !RULE_RE.test(lines[i]!) &&
+      !HEADING_RE.test(lines[i]!) &&
+      !QUOTE_RE.test(lines[i]!) &&
+      !BULLET_RE.test(lines[i]!) &&
+      !ORDERED_RE.test(lines[i]!)
     ) {
+      paraLines.push(lines[i]!)
+      i++
+    }
+    if (paraLines.length === 0) {
       paraLines.push(lines[i]!)
       i++
     }
@@ -172,7 +191,8 @@ function parseBlocks(source: string): Block[] {
 
 /**
  * Rich native Android Markdown renderer (One 3.14.0 omits `one/markdown` on Android).
- * Supports headings, bullet/numbered lists, blockquotes, fenced code blocks, inline formatting, and links.
+ * Uses Material 3 Expressive tonal code surfaces, guaranteed-progress streaming block parsing,
+ * and semantic links.
  */
 export function MessageMarkdown({ text }: { text: string; streaming?: boolean }) {
   if (!text.trim()) return null
@@ -193,19 +213,18 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
       {blocks.map((block, index) => {
         if (block.kind === 'code') {
           return (
-            <div
+            <MaterialSurface
               key={index}
+              level="low"
               style={{
-                borderRadius: 14,
-                backgroundColor: 'var(--ds-surface-2)',
-                border: '1px solid var(--ds-border)',
+                borderRadius: 20,
                 overflow: 'hidden',
               }}
             >
               {block.lang ? (
                 <div
                   style={{
-                    padding: '5px 12px',
+                    padding: '6px 14px',
                     borderBottom: '1px solid var(--ds-border)',
                     fontSize: 11.5,
                     fontWeight: 600,
@@ -218,7 +237,7 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
               <pre
                 style={{
                   margin: 0,
-                  padding: '10px 12px',
+                  padding: '12px 14px',
                   fontFamily: 'var(--app-font-mono)',
                   fontSize: 13,
                   lineHeight: 1.48,
@@ -227,22 +246,36 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
               >
                 <code>{block.body}</code>
               </pre>
-            </div>
+            </MaterialSurface>
+          )
+        }
+
+        if (block.kind === 'rule') {
+          return (
+            <div
+              key={index}
+              style={{
+                height: 1,
+                backgroundColor: 'var(--ds-border)',
+                marginBlock: 4,
+              }}
+            />
           )
         }
 
         if (block.kind === 'heading') {
-          const size = block.level === 1 ? 18 : block.level === 2 ? 16.5 : 15.5
+          const size = block.level === 1 ? 20 : block.level === 2 ? 17.5 : 15.5
+          const weight = block.level === 1 ? 700 : block.level === 2 ? 680 : 640
           return (
             <div
               key={index}
               style={{
                 fontSize: size,
-                fontWeight: 700,
-                letterSpacing: -0.02,
+                fontWeight: weight,
+                letterSpacing: '-0.02em',
                 lineHeight: 1.3,
                 color: 'var(--ds-ink)',
-                marginTop: index > 0 ? 4 : 0,
+                marginTop: index > 0 ? 6 : 0,
               }}
             >
               {renderInline(block.text)}
@@ -255,7 +288,7 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
             <div
               key={index}
               style={{
-                borderLeft: '2.5px solid var(--ds-border-strong)',
+                borderLeft: '3px solid var(--ds-control-border)',
                 paddingLeft: 12,
                 color: 'var(--ds-ink-secondary)',
                 display: 'flex',
@@ -289,7 +322,8 @@ export function MessageMarkdown({ text }: { text: string; streaming?: boolean })
                     style={{
                       color: 'var(--ds-ink-muted)',
                       fontWeight: 620,
-                      minWidth: block.ordered ? 18 : 10,
+                      minWidth: block.ordered ? 24 : 10,
+                      textAlign: block.ordered ? 'right' : 'left',
                       fontVariantNumeric: 'tabular-nums',
                     }}
                   >

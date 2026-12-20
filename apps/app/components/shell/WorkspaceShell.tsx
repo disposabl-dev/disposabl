@@ -225,6 +225,7 @@ function SharedOverlays() {
                   height: '100%',
                   display: 'flex',
                   flexDirection: 'column',
+                  boxSizing: 'border-box',
                 }}
               >
                 <WorkspaceRightPanel onClose={() => setPreviewSheetOpen(false)} compact />
@@ -476,7 +477,13 @@ function DesktopSidebarBody() {
                         flexDirection: 'column',
                       }}
                     >
-                      <Slot />
+                      {activeTab === 'chat' ? (
+                        <Slot />
+                      ) : (
+                        <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+                          <Slot />
+                        </Scroll>
+                      )}
                     </div>
                   </div>
                 ) : activeTab === 'chat' ? (

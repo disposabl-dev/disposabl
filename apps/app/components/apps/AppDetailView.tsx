@@ -194,7 +194,10 @@ export function AppDetailView({
     <div className={`ds-app-detail-container ds-detail-wrap${embeddedInSplit ? ' is-split' : ''}`}>
       {!embeddedInSplit ? (
         <header className="ds-detail-hero">
-          <div className="ds-row" style={{ gap: 14, flex: '1 1 240px', minWidth: 220 }}>
+          <div
+            className="ds-row"
+            style={{ gap: 14, flex: '1 1 240px', minWidth: 'min(100%, 220px)' }}
+          >
             <AppGlyphTile name={app.name} slug={app.slug} size={56} />
             <div className="ds-col" style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <h2 className="ds-detail-hero-title ds-truncate">{app.name}</h2>
