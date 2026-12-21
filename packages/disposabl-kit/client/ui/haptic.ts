@@ -1,5 +1,9 @@
 import { One } from 'one'
 
 export const hapticSelection = () => {
-  One.Haptics.selection()
+  try {
+    One.Haptics.selection()
+  } catch {
+    return
+  }
 }

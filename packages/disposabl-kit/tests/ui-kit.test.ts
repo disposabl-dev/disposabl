@@ -99,4 +99,21 @@ describe('@disposabl/kit/client/ui contract', () => {
     expect(mcp.mcpServers?.one?.command).toBe('one')
     expect(mcp.mcpServers?.one?.args).toEqual(['mcp'])
   })
+
+  test('uses valid Android.IconButton props and guards One.AppInfo for Peach simulator hosts', () => {
+    for (const file of ['ModalClose.android.tsx', 'Button.android.tsx']) {
+      const fullPath = resolve(UI_DIR, file)
+      if (!existsSync(fullPath)) continue
+      const src = readFileSync(fullPath, 'utf8')
+      const matches = src.matchAll(/<Android\.IconButton\b[^>]*>/g)
+      for (const [tag] of matches) {
+        expect(tag, `${file} Android.IconButton must use onClick, not onPress`).toContain('onClick=')
+        expect(tag, `${file} Android.IconButton must not use onPress`).not.toContain('onPress=')
+        expect(tag, `${file} Android.IconButton must use enabled, not disabled`).not.toContain('disabled=')
+      }
+    }
+    const mobileSrc = readFileSync(resolve(ROOT, 'packages/disposabl-kit/client/welcome/Mobile.tsx'), 'utf8')
+    expect(mobileSrc).toContain('function readAppInfo()')
+    expect(mobileSrc).not.toMatch(/^\s*const\s*\{\s*version,\s*build\s*\}\s*=\s*One\.AppInfo/m)
+  })
 })

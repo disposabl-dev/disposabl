@@ -138,12 +138,34 @@ function Agreement({ site }: { site?: string }) {
   )
 }
 
+function readAppInfo(): { version?: string; build?: string; name?: string } {
+  try {
+    return {
+      version: One.AppInfo.version,
+      build: One.AppInfo.build,
+      name: One.AppInfo.name,
+    }
+  } catch {
+    return { name: 'App' }
+  }
+}
+
 function usePreference(key: string, fallback: string) {
-  const [value, set] = useState(() => One.Storage.getItem(key) ?? fallback)
+  const [value, set] = useState(() => {
+    try {
+      return One.Storage.getItem(key) ?? fallback
+    } catch {
+      return fallback
+    }
+  })
   return [
     value,
     (next: string) => {
-      One.Storage.setItem(key, next)
+      try {
+        One.Storage.setItem(key, next)
+      } catch {
+        // Ignore storage write when host simulator omits OneSDK storage
+      }
       set(next)
     },
   ] as const
@@ -429,10 +451,10 @@ function MobileScreen({
     platform === 'ios' && winHeight > 0
       ? { '--accent': accent, minHeight: Math.round(winHeight * 0.92) }
       : { '--accent': accent }
-  const { version, build } = One.AppInfo
+  const { version, build, name: appName } = readAppInfo()
   const versionText = version
     ? 'v' + version + (build ? ' (' + build + ')' : '')
-    : (One.AppInfo.name ?? 'App')
+    : (appName ?? 'App')
   const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const clearPending = () => {
     if (pendingTimer.current !== null) {
