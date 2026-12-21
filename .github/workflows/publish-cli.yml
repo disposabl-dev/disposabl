@@ -13,7 +13,7 @@ concurrency: publish-cli-${{ github.ref }}
 
 jobs:
   package:
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 10
     defaults:
       run:
@@ -31,6 +31,18 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Cache One CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/one
+          key: one-cli-${{ runner.os }}-${{ hashFiles('package.json') }}
       - name: Install workspace dependencies
         working-directory: .
         run: bun install --frozen-lockfile
@@ -62,7 +74,7 @@ jobs:
   publish:
     needs: package
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl' && needs.package.outputs.version != ''
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 5
     permissions:
       contents: read
