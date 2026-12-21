@@ -15,15 +15,16 @@ export const reconcile = internalAction({
     const key = autumnKey(env);
     const sandbox = key.startsWith("am_sk_test_");
     const { purchase, finish } = await verify(env, receipt, sandbox);
+    const txSandbox = purchase.sandbox ?? sandbox;
     let owner;
     if (purchase.legacyOwnership) {
-      const reference = [sandbox ? "test" : "live", purchase.store, purchase.account].join(":");
+      const reference = [txSandbox ? "test" : "live", purchase.store, purchase.account].join(":");
       owner = await ctx.runMutation(internal.payments.legacyOwner, { reference });
       if (!owner) {
-        // A notification cannot create an ownership link. The first restore
-        // re-reads the latest entitlement directly from the store.
+        // A notification cannot create an ownership link. First binding requires
+        // device-held signed transaction proof (from purchase or explicit restore).
         if (!userId) return null;
-        await verifyLegacyRestore(receipt, purchase, sandbox);
+        await verifyLegacyRestore(receipt, purchase, txSandbox);
         owner = await ctx.runMutation(internal.payments.legacyOwner, { reference, userId });
       }
     } else {

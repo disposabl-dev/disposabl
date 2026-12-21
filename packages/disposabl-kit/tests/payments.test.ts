@@ -9,7 +9,7 @@ import {
 } from "../payments";
 import { autumnPlanId, billing } from "../server/payments/autumn";
 import { storeReady, testStoreEnabled } from "../server/payments/config";
-import { applePurchase, googlePurchase, notification } from "../server/payments/stores";
+import { applePurchase, googlePurchase, notification, verify } from "../server/payments/stores";
 import { androidApplicationId, iosBundleId } from "../features";
 
 const liveCatalog: Record<string, Record<string, unknown>> = {
@@ -119,17 +119,19 @@ describe("Disposabl billing catalog and rules", () => {
     expect(topups).toHaveLength(1);
     expect(products).toHaveLength(3);
 
-    const starter = productFor("credits_500_monthly")!;
-    expect(starter.dollars).toBe(5);
-    expect(starter.credits).toBe(750);
-    expect(isSubscription(starter)).toBe(true);
-    expect(autumnPlanId(starter, false)).toBe("disposabl_monthly");
+    const lite = productFor("credits_500_monthly")!;
+    expect(lite.name).toBe("Lite");
+    expect(lite.dollars).toBe(5);
+    expect(lite.credits).toBe(750);
+    expect(isSubscription(lite)).toBe(true);
+    expect(autumnPlanId(lite, false)).toBe("disposabl_monthly");
 
-    const pro = productFor("disposabl_factory")!;
-    expect(pro.dollars).toBe(49);
-    expect(pro.credits).toBe(10_000);
-    expect(isSubscription(pro)).toBe(true);
-    expect(autumnPlanId(pro, false)).toBe("disposabl_factory");
+    const factory = productFor("disposabl_factory")!;
+    expect(factory.name).toBe("Factory");
+    expect(factory.dollars).toBe(49);
+    expect(factory.credits).toBe(10_000);
+    expect(isSubscription(factory)).toBe(true);
+    expect(autumnPlanId(factory, false)).toBe("disposabl_factory");
 
     const topup = productFor("credits_500_topup")!;
     expect(topup.dollars).toBe(5);
@@ -330,5 +332,121 @@ describe("Native store receipt verification (Apple & Google Play)", () => {
       token: "tok_1234567890123456",
       subscription: false,
     });
+  });
+
+  it("falls back to Apple Sandbox on 404 in production (TestFlight & App Review) and isolates sandbox subscription IDs", async () => {
+    const { generateKeyPairSync } = await import("node:crypto");
+    const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+    const pem = privateKey.export({ format: "pem", type: "pkcs8" }).toString();
+
+    const expires = Date.now() + 5 * 60_000;
+    const payloadB64 = Buffer.from(
+      JSON.stringify({
+        productId: "disposabl_factory",
+        transactionId: "2000000999",
+        originalTransactionId: "2000000111",
+        bundleId: "dev.disposabl.mobile",
+        environment: "Sandbox",
+        quantity: 1,
+        inAppOwnershipType: "PURCHASED",
+        type: "Auto-Renewable Subscription",
+        expiresDate: expires,
+      }),
+    ).toString("base64url");
+    const fakeJws = `${Buffer.from('{"alg":"ES256"}').toString("base64url")}.${payloadB64}.sig`;
+
+    const requestedUrls: string[] = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      requestedUrls.push(url);
+      if (url.startsWith("https://api.storekit.apple.com/")) {
+        return new Response(JSON.stringify({ errorCode: 4040010 }), { status: 404 });
+      }
+      if (url.startsWith("https://api.storekit-sandbox.apple.com/")) {
+        return Response.json({ signedTransactionInfo: fakeJws });
+      }
+      return new Response("Unexpected", { status: 500 });
+    }) as typeof fetch;
+
+    try {
+      const { purchase } = await verify(
+        {
+          APP_STORE_ISSUER_ID: "issuer-uuid",
+          APP_STORE_KEY_ID: "KEY1234567",
+          APP_STORE_PRIVATE_KEY: pem,
+        },
+        { store: "apple", token: "2000000999", subscription: true, signedTransaction: fakeJws },
+        false,
+      );
+      expect(requestedUrls).toEqual([
+        "https://api.storekit.apple.com/inApps/v1/transactions/2000000999",
+        "https://api.storekit-sandbox.apple.com/inApps/v1/transactions/2000000999",
+      ]);
+      expect(purchase.sandbox).toBe(true);
+      expect(purchase.legacyOwnership).toBe(true);
+      expect(purchase.account).toBe("2000000111");
+      expect(purchase.product.id).toBe("disposabl_factory");
+
+      // Confirm Autumn sync isolates sandbox transaction IDs with apple_sandbox_ prefix
+      const calls: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
+      const state = { subscriptions: [], credits: 0, calls };
+      const restoreAutumn = mockAutumn(state);
+      try {
+        await billing("am_sk_live_testkey", "user_tf").sync(purchase);
+        const attachCall = calls.find((c) => c.endpoint === "billing.attach");
+        expect(attachCall?.body.subscription_id).toBe("apple_sandbox_2000000999");
+        expect(state.credits).toBe(10_000);
+      } finally {
+        restoreAutumn();
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("allows Google Play license-tester purchases on production while rejecting live purchases on test deployments", () => {
+    const expires = new Date(Date.now() + 86_400_000).toISOString();
+    const licenseTesterSub = googlePurchase(
+      {
+        testPurchaseContext: {},
+        externalAccountIdentifiers: { obfuscatedExternalAccountId: "acct-uuid" },
+        subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+        lineItems: [
+          {
+            productId: "credits_500_monthly",
+            expiryTime: expires,
+            latestSuccessfulOrderId: "GPA.TEST.1",
+            offerDetails: { basePlanId: "monthly" },
+          },
+        ],
+      },
+      true,
+      false,
+      "hash-test",
+    );
+    expect(licenseTesterSub.sandbox).toBe(true);
+    expect(licenseTesterSub.product.id).toBe("credits_500_monthly");
+
+    // Test deployments (sandbox=true) must still reject real production purchases
+    expect(() =>
+      googlePurchase(
+        {
+          externalAccountIdentifiers: { obfuscatedExternalAccountId: "acct-uuid" },
+          subscriptionState: "SUBSCRIPTION_STATE_ACTIVE",
+          lineItems: [
+            {
+              productId: "credits_500_monthly",
+              expiryTime: expires,
+              latestSuccessfulOrderId: "GPA.LIVE.1",
+              offerDetails: { basePlanId: "monthly" },
+            },
+          ],
+        },
+        true,
+        true,
+        "hash-live",
+      ),
+    ).toThrow();
   });
 });

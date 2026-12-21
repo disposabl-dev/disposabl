@@ -26,8 +26,11 @@ export const PLATFORM_DISPLAY_NAMES: Record<PlatformKey, string> = {
   'codex-plugin': 'Codex',
 }
 
-const TESTFLIGHT_RE = /^https:\/\/(testflight\.apple\.com|beta\.itunes\.apple\.com)\//i
+const APPLE_STORE_RE =
+  /^https:\/\/(testflight\.apple\.com|beta\.itunes\.apple\.com|apps\.apple\.com)\//i
 const GOOGLE_PLAY_RE = /^https:\/\/play\.google\.com\//i
+const DIRECT_MOBILE_DOWNLOAD_RE =
+  /(?:\/download(?:\?|$)|[?&]install=(?:ios|android|macos)\b|\.(?:ipa|apk)(?:[?#]|$)|^https?:\/\/(?:www\.)?appdrop\.app(?:\/|$))/i
 
 export function orderedAppPlatforms(
   platforms: readonly PlatformKey[],
@@ -46,7 +49,29 @@ export function orderedAppPlatforms(
 
 export function isOfficialStoreUrl(kind: 'ios' | 'android', url?: string | null): boolean {
   if (!url) return false
-  return kind === 'ios' ? TESTFLIGHT_RE.test(url) : GOOGLE_PLAY_RE.test(url)
+  return kind === 'ios' ? APPLE_STORE_RE.test(url) : GOOGLE_PLAY_RE.test(url)
+}
+
+export function isDirectMobileDownloadUrl(url?: string | null): boolean {
+  if (!url) return false
+  const trimmed = url.trim()
+  if (APPLE_STORE_RE.test(trimmed) || GOOGLE_PLAY_RE.test(trimmed)) return false
+  return DIRECT_MOBILE_DOWNLOAD_RE.test(trimmed)
+}
+
+/**
+ * Strip direct mobile binary / sideload download hyperlinks (`.ipa`, `.apk`, `/download`,
+ * `appdrop.app`, browser install handoffs) from Markdown on iOS & Android so mobile builds
+ * strictly allow only official TestFlight / App Store / Google Play links.
+ */
+export function sanitizeMobileMarkdownLinks(source: string): string {
+  return source
+    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, (match, label: string, url: string) =>
+      isDirectMobileDownloadUrl(url) ? label : match,
+    )
+    .replace(/(^|[\s(])(https?:\/\/[^\s)]+)/g, (match, prefix: string, url: string) =>
+      isDirectMobileDownloadUrl(url) ? `${prefix}available on Web or Mac` : match,
+    )
 }
 
 export function resolveStoreUrl(

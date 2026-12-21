@@ -1,14 +1,5 @@
 import '../theme.css'
-import {
-  platform,
-  Slot,
-  Tabs,
-  useCommand,
-  usePathname,
-  useRouter,
-  useSearchParams,
-  useSystemScheme,
-} from 'one'
+import { platform, Slot, Tabs, useCommand, usePathname, useRouter, useSystemScheme } from 'one'
 import { SafeArea, Scroll, Sheet } from 'one/ui'
 import {
   createContext,
@@ -22,7 +13,7 @@ import {
   type ReactNode,
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
-import { readInitialRoute } from '../../lib/urlSync'
+import { uploadPendingAttachments } from '../../lib/attachments'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
@@ -338,9 +329,7 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
 
 function DesktopSidebarBody() {
   const duo = useDuoState()
-  const pathname = usePathname()
   const router = useRouter()
-  const searchParams = useSearchParams()
   const {
     activeTab,
     selectedAppSlug,
@@ -349,34 +338,14 @@ function DesktopSidebarBody() {
     connections,
     watchedGuides,
     isAuthenticated,
-    launchPromptInChat,
+    webLandingOpen,
+    setWebLandingOpen,
+    setActiveTab,
+    sendChatMessage,
+    generateUploadUrl,
     setChatDraft,
     onOpenLogin,
   } = useWorkspace()
-  const hasUrlStudioIntent = useMemo(() => {
-    if (pathname !== '/') return true
-    const rawTab = searchParams.get('tab')
-    return Boolean(
-      rawTab === 'chat' ||
-      rawTab === 'apps' ||
-      rawTab === 'guides' ||
-      searchParams.get('app') ||
-      searchParams.get('install'),
-    )
-  }, [pathname, searchParams])
-  const [enteredStudio, setEnteredStudio] = useState(() => platform !== 'web' || pathname !== '/')
-
-  useEffect(() => {
-    if (enteredStudio || platform !== 'web') return
-    if (hasUrlStudioIntent) {
-      setEnteredStudio(true)
-      return
-    }
-    const initial = readInitialRoute()
-    if (initial.hasExplicitTab || initial.appSlug || initial.installTarget) {
-      setEnteredStudio(true)
-    }
-  }, [enteredStudio, hasUrlStudioIntent, pathname, searchParams])
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
 
@@ -393,26 +362,32 @@ function DesktopSidebarBody() {
     [apps, selectedAppSlug],
   )
 
-  if (platform === 'web' && !isAuthenticated && !enteredStudio && pathname === '/') {
+  if (platform === 'web' && (!isAuthenticated || webLandingOpen)) {
     const canSignIn = canUseLiveConvex()
     return (
       <>
         <LandingPage
           canSignIn={canSignIn}
-          onOpenStudio={() => setEnteredStudio(true)}
+          isSignedIn={isAuthenticated}
+          onBackToStudio={isAuthenticated ? () => setWebLandingOpen(false) : undefined}
           onSignIn={() => {
             if (onOpenLogin) onOpenLogin()
             else router.push('/login')
           }}
-          onSubmitPrompt={(prompt) => {
-            if (canSignIn) {
+          onSubmitPrompt={(prompt, files = []) => {
+            if (!isAuthenticated) {
               setChatDraft(prompt)
               if (onOpenLogin) onOpenLogin()
               else router.push('/login')
-            } else {
-              setEnteredStudio(true)
-              launchPromptInChat(prompt, { autoSend: true })
+              return
             }
+            setWebLandingOpen(false)
+            setActiveTab('chat')
+            void (async () => {
+              const uploaded =
+                files.length > 0 ? await uploadPendingAttachments(files, generateUploadUrl) : []
+              await sendChatMessage(prompt, uploaded)
+            })()
           }}
         />
         <SharedOverlays />

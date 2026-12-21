@@ -2,9 +2,9 @@ import { platform } from 'one'
 import { AlertDialog, MediaViewer, Menu } from 'one/ui'
 import { lazy, Suspense, useMemo, useState } from 'react'
 import {
-  browserInstallUrl,
   devSurfaceCommand,
   PLATFORM_DISPLAY_NAMES,
+  resolveStoreUrl,
 } from '../../lib/appDistribution'
 import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
 import {
@@ -138,7 +138,12 @@ export function AppDetailView({
     }
     if (target === 'ios' || target === 'android') {
       if (IS_STORE_MOBILE) {
-        void openExternalUrl(browserInstallUrl(app.slug, target))
+        const officialUrl = resolveStoreUrl(app, target, dep?.url)
+        if (officialUrl) {
+          void openExternalUrl(officialUrl)
+        } else {
+          openPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+        }
         return
       }
       openInstallSheet({
@@ -152,8 +157,8 @@ export function AppDetailView({
       return
     }
     if (target === 'macos') {
-      if (IS_STORE_MOBILE) void openExternalUrl(browserInstallUrl(app.slug, 'macos'))
-      else if (dep?.url) void openExternalUrl(dep.url)
+      if (IS_STORE_MOBILE) return
+      if (dep?.url) void openExternalUrl(dep.url)
       else showToast('macOS build is packaging')
     }
   }

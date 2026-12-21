@@ -4,6 +4,7 @@ import { platform } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'
 import { openExternalUrl } from '../../lib/native'
+import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from './WorkspaceContext'
 
@@ -47,9 +48,12 @@ export function PlansModal() {
                   return (
                     <div key={plan.id} className={`ds-plan-card${isFeatured ? ' is-pro' : ''}`}>
                       <div className="ds-row-between">
-                        <strong style={{ fontSize: 15, letterSpacing: '-0.015em' }}>
-                          {plan.name}
-                        </strong>
+                        <div className="ds-row" style={{ gap: 7 }}>
+                          <DisposablMark size={17} />
+                          <strong style={{ fontSize: 15, letterSpacing: '-0.015em' }}>
+                            {plan.name}
+                          </strong>
+                        </div>
                         {isFeatured ? <span className="ds-plan-tag">Popular</span> : null}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'baseline', gap: 2 }}>

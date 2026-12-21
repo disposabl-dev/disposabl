@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { api } from '../../../backend/convex/_generated/api'
 import { isSubscription, plans, topups, type Product } from '../../payments'
+import { AppLogo } from '../AppLogo'
 import { openExternalUrl, subscribeActive } from './native'
 import { openCheckout } from './open'
 import { TestStore, type TestOrder } from './TestStore'
@@ -19,6 +20,16 @@ import './payments.css'
 
 type Props = { store?: NativeStore; es?: boolean; visible?: boolean; site?: string; defaultExpanded?: boolean }
 type Status = typeof api.payments.current._returnType
+
+function paymentErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const data = 'data' in error ? (error as { data?: unknown }).data : undefined
+    if (typeof data === 'string' && data.trim().length > 0 && data.trim().length <= 140) {
+      return data.trim()
+    }
+  }
+  return fallback
+}
 
 export function Payments({ defaultExpanded = true, site }: { defaultExpanded?: boolean; site?: string } = {}) {
   return usePaymentPanel({ defaultExpanded, site })
@@ -164,13 +175,12 @@ function usePaymentPanelController({
         setBusy(false)
         setNotice('')
       },
-      fail() {
+      fail(error?: unknown) {
         setBusy(false)
-        setNotice(
-          es
-            ? 'No se pudo verificar la compra. Vuelve a intentarlo.'
-            : 'Couldn’t verify the purchase. Try restoring purchases.',
-        )
+        const fallback = es
+          ? 'No se pudo verificar la compra. Vuelve a intentarlo.'
+          : 'Couldn’t verify the purchase. Try restoring purchases.'
+        setNotice(paymentErrorMessage(error, fallback))
       },
     }),
     [sync, refresh, es],
@@ -187,21 +197,24 @@ function usePaymentPanelController({
     if (enabled && store) return store.listen(events)
   }, [enabled, store, events])
 
+  // Eagerly preload native store offers as soon as billing is enabled so
+  // tapping a plan card directly in Chat opens the native purchase sheet instantly.
   useEffect(() => {
-    if ((!visible && !offersRequested) || !expanded || !enabled || !store) return
+    if (!enabled || !store) return
+    if (offers && Object.keys(offers).length > 0) return
     let closed = false
     void store.load().then(
       (items) => {
-        if (!closed) setOffers(items)
+        if (!closed && Object.keys(items).length > 0) setOffers(items)
       },
       () => {
-        if (!closed) setOffers({})
+        // Leave offers undefined so an explicit buy() tap retries cleanly.
       },
     )
     return () => {
       closed = true
     }
-  }, [visible, offersRequested, expanded, store, enabled])
+  }, [visible, offersRequested, expanded, store, enabled, offers])
 
   const buy = useCallback(
     async (product: Product) => {
@@ -209,15 +222,42 @@ function usePaymentPanelController({
       setBusy(true)
       setNotice('')
       try {
-        if (store && testing) {
-          const id = await beginTest({ store: store.id, productId: product.id })
-          setOrder({ product, id })
-          setBusy(false)
-        } else if (store) {
-          const loaded = offers ?? (await store.load().catch(() => ({}) as Record<string, Offer>))
-          if (!offers) setOffers(loaded)
-          const offer = loaded[product.id]
-          if (!offer) return events.cancel()
+        if (store) {
+          const latestStatus = status ?? (await refresh())
+          const storeEnabled = !!latestStatus?.[store.id]
+          const storeTesting = !storeEnabled && !!latestStatus?.testStores?.includes(store.id)
+          if (storeTesting) {
+            const id = await beginTest({ store: store.id, productId: product.id })
+            setOrder({ product, id })
+            setBusy(false)
+            return
+          }
+          if (!storeEnabled) {
+            setBusy(false)
+            setNotice(
+              es
+                ? 'Compras en la app no disponibles en esta compilación.'
+                : 'In-app purchases unavailable in this build.',
+            )
+            return
+          }
+          let offer = offers?.[product.id]
+          if (!offer) {
+            const loaded = await store.load().catch(() => ({}) as Record<string, Offer>)
+            if (Object.keys(loaded).length > 0) {
+              setOffers((prev) => ({ ...(prev ?? {}), ...loaded }))
+            }
+            offer = loaded[product.id]
+          }
+          if (!offer) {
+            setBusy(false)
+            setNotice(
+              es
+                ? 'Este plan aún no está disponible en la tienda.'
+                : 'This plan isn’t available in the store yet.',
+            )
+            return
+          }
           const account = await prepare({ productId: product.id, store: store.id })
           await store.buy(product, offer, account, events)
         } else {
@@ -225,11 +265,11 @@ function usePaymentPanelController({
           await openCheckout(url)
           setBusy(false)
         }
-      } catch {
-        events.fail()
+      } catch (error) {
+        events.fail(error)
       }
     },
-    [busy, order, store, testing, beginTest, offers, events, prepare, open],
+    [busy, order, store, status, refresh, beginTest, offers, events, prepare, open, es],
   )
 
   async function manage() {
@@ -272,8 +312,8 @@ function usePaymentPanelController({
       await refresh()
       setBusy(false)
       setNotice((prev) => prev || (es ? 'Compras sincronizadas.' : 'Purchases synced.'))
-    } catch {
-      events.fail()
+    } catch (error) {
+      events.fail(error)
     }
   }
 
@@ -397,6 +437,7 @@ function usePaymentPanelController({
                 >
                   <div className="payment-tier-head">
                     <div className="payment-tier-name-row">
+                      <AppLogo size={17} />
                       <strong>{plan.name}</strong>
                       {isCurrent ? (
                         <span className="payment-tag payment-tag-active">

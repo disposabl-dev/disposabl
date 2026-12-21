@@ -1,7 +1,7 @@
 import { ConvexError } from "convex/values";
 import { decodeJwt, importPKCS8, SignJWT } from "jose";
 import { androidApplicationId, iosBundleId } from "../../features";
-import { isSubscription, legacyPlan, storeProductFor, type Receipt } from "../../payments";
+import { isSubscription, storeProductFor, type Receipt } from "../../payments";
 import type { VerifiedPurchase } from "./autumn";
 import { storeReady, type PaymentEnv } from "./config";
 
@@ -9,11 +9,12 @@ function valid(condition: unknown): asserts condition {
   if (!condition) throw new ConvexError("Store purchase could not be verified.");
 }
 
-async function lookup(url: string, token: string) {
+async function lookup(url: string, token: string, allowNotFound = false) {
   const response = await fetch(url, {
     headers: { Authorization: "Bearer " + token },
     redirect: "error",
   });
+  if (allowNotFound && response.status === 404) return null;
   valid(response.ok);
   return response.json();
 }
@@ -26,15 +27,17 @@ export function applePurchase(
   const product = storeProductFor(String(data.productId));
   valid(product && data.transactionId === transaction && data.bundleId === iosBundleId);
   valid(data.environment === (sandbox ? "Sandbox" : "Production"));
-  valid(data.quantity === 1);
+  const subscription = isSubscription(product);
+  valid(data.quantity === 1 || (subscription && data.quantity == null));
   const appToken = typeof data.appAccountToken === "string" && data.appAccountToken.length > 0
     ? data.appAccountToken
     : null;
-  const legacyOwnership = !appToken && product.id === legacyPlan.id;
+  // StoreKit 2 renewals, upgrades, and legacy subscriptions may omit appAccountToken;
+  // allow ownership binding via Apple-signed JWS verification for any subscription.
+  const legacyOwnership = !appToken && subscription;
   const owner = appToken ?? (legacyOwnership ? data.originalTransactionId : null);
   valid(typeof owner === "string" && owner.length > 0);
   if (legacyOwnership) valid(/^\d{1,32}$/.test(owner) && data.inAppOwnershipType === "PURCHASED");
-  const subscription = isSubscription(product);
   valid(data.type === (subscription ? "Auto-Renewable Subscription" : "Consumable"));
   const expires = subscription ? Number(data.expiresDate) : undefined;
   if (subscription) valid(Number.isSafeInteger(expires));
@@ -42,6 +45,7 @@ export function applePurchase(
     store: "apple",
     account: owner.toLowerCase(),
     legacyOwnership,
+    sandbox,
     product,
     order: transaction,
     expires,
@@ -59,11 +63,20 @@ async function apple(env: PaymentEnv, transaction: string, sandbox: boolean) {
     .setIssuedAt()
     .setExpirationTime("5m")
     .sign(key);
-  const host = sandbox ? "api.storekit-sandbox.apple.com" : "api.storekit.apple.com";
   // Only decode the JWS returned directly by Apple's authenticated HTTPS API.
   // Neither the device nor a notification supplies trusted transaction fields.
-  const result = await lookup(`https://${host}/inApps/v1/transactions/${transaction}`, jwt);
-  return { purchase: applePurchase(decodeJwt(result.signedTransactionInfo), transaction, sandbox) };
+  // Per Apple App Store Review guidelines, production deployments check Production
+  // first and fall back to Sandbox on 404 (for TestFlight & App Review purchases).
+  if (sandbox) {
+    const result = await lookup(`https://api.storekit-sandbox.apple.com/inApps/v1/transactions/${transaction}`, jwt);
+    return { purchase: applePurchase(decodeJwt(result.signedTransactionInfo), transaction, true) };
+  }
+  const prod = await lookup(`https://api.storekit.apple.com/inApps/v1/transactions/${transaction}`, jwt, true);
+  if (prod) {
+    return { purchase: applePurchase(decodeJwt(prod.signedTransactionInfo), transaction, false) };
+  }
+  const sbx = await lookup(`https://api.storekit-sandbox.apple.com/inApps/v1/transactions/${transaction}`, jwt);
+  return { purchase: applePurchase(decodeJwt(sbx.signedTransactionInfo), transaction, true) };
 }
 
 async function googleAuth(credentials: string) {
@@ -112,14 +125,17 @@ export function googlePurchase(
   sandbox: boolean,
   tokenHash: string,
 ): VerifiedPurchase {
-  valid(!!(data.testPurchase || data.testPurchaseContext) === sandbox);
+  const isTestPurchase = !!(data.testPurchase || data.testPurchaseContext);
+  // Test deployments must never accept real production purchases. Production deployments
+  // accept both live purchases and Play Console license-tester purchases (for Internal Testing & Review).
+  if (sandbox) valid(isTestPurchase);
   if (subscription) {
     const item = data.lineItems?.[0];
     valid(item && data.lineItems?.length === 1 && item.latestSuccessfulOrderId);
     const product = storeProductFor(item.productId);
     valid(product && isSubscription(product) && item.offerDetails?.basePlanId === "monthly");
     const externalAccount = data.externalAccountIdentifiers?.obfuscatedExternalAccountId;
-    const legacyOwnership = !externalAccount && product.id === legacyPlan.id;
+    const legacyOwnership = !externalAccount && isSubscription(product);
     const account = externalAccount || (legacyOwnership ? tokenHash : undefined);
     valid(account);
     const expires = Date.parse(item.expiryTime);
@@ -128,6 +144,7 @@ export function googlePurchase(
       store: "google",
       account,
       legacyOwnership,
+      sandbox: isTestPurchase,
       product,
       order: item.latestSuccessfulOrderId,
       expires,
@@ -145,6 +162,7 @@ export function googlePurchase(
     store: "google",
     account: data.obfuscatedExternalAccountId,
     legacyOwnership: false,
+    sandbox: isTestPurchase,
     product,
     order: tokenHash,
     revoked: state === "CANCELLED",

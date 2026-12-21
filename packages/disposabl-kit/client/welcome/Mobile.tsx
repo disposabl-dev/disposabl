@@ -18,9 +18,9 @@ import type { AuthApi } from '../auth/client'
 import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
 import { StorePanel, StoreSession, useStorePaymentStatus } from '../payments/Payments'
 import { plans, topups } from '../../payments'
+import { AppLogo } from '../AppLogo'
 import { store } from '../payments/Store'
 import { ModalClose } from '../ui'
-import { AppLogo } from '../AppLogo'
 import { Welcome } from './Welcome'
 
 export type MobileHomeProps = {
@@ -551,6 +551,7 @@ function MobileScreen({
                           >
                             <div className="payment-tier-head">
                               <div className="payment-tier-name-row">
+                                <AppLogo size={17} />
                                 <strong>{plan.name}</strong>
                               </div>
                               <div className="payment-price">{`$${plan.dollars}/mo`}</div>

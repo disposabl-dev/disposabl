@@ -11,10 +11,10 @@ import {
 } from 'react'
 import { platform as runtimePlatform } from 'one'
 import {
-  browserInstallUrl,
   devSurfaceCommand,
   findPlatformDeployment,
   isDevSurfacePlatform,
+  resolveStoreUrl,
 } from '../../lib/appDistribution'
 import {
   copyText,
@@ -137,6 +137,8 @@ export type WorkspaceContextValue = {
   setPreviewSheetOpen: (open: boolean) => void
   newAppSheetOpen: boolean
   setNewAppSheetOpen: (open: boolean) => void
+  webLandingOpen: boolean
+  setWebLandingOpen: (open: boolean) => void
   startNewApp: () => void
   plansModalOpen: boolean
   setPlansModalOpen: (open: boolean) => void
@@ -225,6 +227,7 @@ function WorkspaceProviderInner({
     setActiveStoryId(id)
   }, [])
   const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
+  const [webLandingOpen, setWebLandingOpen] = useState(false)
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
@@ -360,6 +363,10 @@ function WorkspaceProviderInner({
 
   const startNewApp = useCallback(() => {
     hapticSelection()
+    if (runtimePlatform === 'web') {
+      setWebLandingOpen(true)
+      return
+    }
     setNewAppSheetOpen(true)
   }, [])
 
@@ -429,7 +436,12 @@ function WorkspaceProviderInner({
       }
       if (target === 'ios' || target === 'android') {
         if (isStoreMobile) {
-          void openExternalUrl(browserInstallUrl(app.slug, target))
+          const officialUrl = resolveStoreUrl(app, target, dep?.url)
+          if (officialUrl) {
+            void openExternalUrl(officialUrl)
+          } else {
+            setPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+          }
           return
         }
         setInstallSheet({
@@ -442,10 +454,7 @@ function WorkspaceProviderInner({
         return
       }
       if (target === 'macos') {
-        if (isStoreMobile) {
-          void openExternalUrl(browserInstallUrl(app.slug, 'macos'))
-          return
-        }
+        if (isStoreMobile) return
         if (dep?.url) void openExternalUrl(dep.url)
         else showToast('macOS build is packaging')
         return
@@ -514,6 +523,8 @@ function WorkspaceProviderInner({
       setPreviewSheetOpen,
       newAppSheetOpen,
       setNewAppSheetOpen,
+      webLandingOpen,
+      setWebLandingOpen,
       startNewApp,
       plansModalOpen,
       setPlansModalOpen,
@@ -593,6 +604,7 @@ function WorkspaceProviderInner({
       toast,
       userLabel,
       watchedGuides,
+      webLandingOpen,
     ],
   )
 

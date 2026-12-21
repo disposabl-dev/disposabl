@@ -1,4 +1,4 @@
-import { Head, Link } from 'one'
+import { Head } from 'one'
 import { PlatformIcon } from '../components/design/Icons'
 import { PublicPageShell } from '../components/home/PublicPageShell'
 import { STORE_DOWNLOADS } from '../lib/storeDownloads'
@@ -20,9 +20,9 @@ export default function DownloadsPage() {
             Install on iPhone, Android, or Mac, or open the studio in your browser
           </p>
           <div className="ds-pub-hero-cta">
-            <Link href="/?tab=chat" className="ds-pub-accent-cta">
-              Open in browser
-            </Link>
+            <a href="/login" className="ds-pub-accent-cta">
+              Sign in on web
+            </a>
           </div>
         </section>
 
