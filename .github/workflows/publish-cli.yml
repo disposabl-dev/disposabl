@@ -77,7 +77,8 @@ jobs:
   publish:
     needs: package
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl' && needs.package.outputs.version != ''
-    runs-on: blacksmith-2vcpu-ubuntu-2404
+    # npm --provenance OIDC requires a github-hosted runner.
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
