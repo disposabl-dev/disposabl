@@ -357,6 +357,7 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
 function DesktopSidebarBody() {
   const duo = useDuoState()
   const router = useRouter()
+  const pathname = usePathname()
   const {
     activeTab,
     selectedAppSlug,
