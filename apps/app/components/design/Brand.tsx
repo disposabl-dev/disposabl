@@ -1,6 +1,6 @@
 import { platform } from 'one'
 import { Glass } from 'one/ui'
-import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
 import { MaterialSurface } from './MaterialSurface'
 import { useAppScheme } from '../../lib/useScheme'
 
@@ -87,32 +87,54 @@ export function DisposablInlineLoader() {
 }
 
 const TILE_PALETTES = [
-  { bg: 'light-dark(#e9e5dc, #1b1d21)', fg: 'light-dark(#101a32, #f8f5ef)' },
-  { bg: 'light-dark(#e4eae5, #16201b)', fg: 'light-dark(#143828, #d9efe3)' },
-  { bg: 'light-dark(#efe3df, #241918)', fg: 'light-dark(#5f1d17, #f8dbd6)' },
-  { bg: 'light-dark(#e4e8f0, #181e2a)', fg: 'light-dark(#1a2d52, #dce6f8)' },
-  { bg: 'light-dark(#eee8da, #221e16)', fg: 'light-dark(#4e3610, #f4e6c4)' },
+  { bg: '#FF6B57', bgEnd: '#C93828', fg: '#FFFDF9' },
+  { bg: '#3B82F6', bgEnd: '#1D4ED8', fg: '#FFFFFF' },
+  { bg: '#10B981', bgEnd: '#047857', fg: '#FFFFFF' },
+  { bg: '#6366F1', bgEnd: '#4338CA', fg: '#FFFFFF' },
+  { bg: '#F59E0B', bgEnd: '#B45309', fg: '#FFFDF9' },
+  { bg: '#272C38', bgEnd: '#11141C', fg: '#F8F5EF' },
 ] as const
 
 export function AppGlyphTile({
-  name,
   slug,
+  iconUrl,
   size = 40,
 }: {
   name: string
   slug: string
+  iconUrl?: string | null
   size?: number
 }) {
+  const [imgFailed, setImgFailed] = useState(false)
+  useEffect(() => {
+    setImgFailed(false)
+  }, [iconUrl])
+
+  const radius = Math.max(6, Math.round(size * 0.24))
+  if (iconUrl && !imgFailed) {
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        aria-hidden="true"
+        onError={() => setImgFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: radius,
+          objectFit: 'cover',
+          flexShrink: 0,
+          display: 'block',
+          border: '1px solid var(--ds-border)',
+        }}
+      />
+    )
+  }
+
   let hash = 0
   for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
   const palette = TILE_PALETTES[hash % TILE_PALETTES.length]!
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  const initials =
-    words.length >= 2
-      ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
-      : (name.trim().slice(0, 2) || 'AP').toUpperCase()
-  const radius = Math.max(6, Math.round(size * 0.25))
-  const fontSize = Math.max(11, Math.round(size * 0.35))
+  const shape = hash % 3
 
   return (
     <div
@@ -121,19 +143,50 @@ export function AppGlyphTile({
         width: size,
         height: size,
         borderRadius: radius,
-        backgroundColor: palette.bg,
-        color: palette.fg,
+        overflow: 'hidden',
+        backgroundColor: palette.bgEnd,
         border: '1px solid var(--ds-border)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
-        fontSize,
-        fontWeight: 600,
-        letterSpacing: 0,
       }}
     >
-      {initials}
+      <svg width={size} height={size} viewBox="0 0 64 64" fill="none" style={{ display: 'block' }}>
+        <rect width={64} height={64} fill={palette.bg} />
+        <rect y={32} width={64} height={32} fill={palette.bgEnd} fillOpacity={0.35} />
+        {shape === 0 ? (
+          <path d="M32 16 48 44H16L32 16Z" fill={palette.fg} />
+        ) : shape === 1 ? (
+          <path
+            d="M32 14c1.6 9.6 8.4 16.4 18 18-9.6 1.6-16.4 8.4-18 18-1.6-9.6-8.4-16.4-18-18 9.6-1.6 16.4-8.4 18-18Z"
+            fill={palette.fg}
+          />
+        ) : (
+          <>
+            <rect x={16} y={16} width={14} height={14} rx={4} fill={palette.fg} />
+            <rect
+              x={34}
+              y={16}
+              width={14}
+              height={14}
+              rx={4}
+              fill={palette.fg}
+              fillOpacity={0.65}
+            />
+            <rect
+              x={16}
+              y={34}
+              width={14}
+              height={14}
+              rx={4}
+              fill={palette.fg}
+              fillOpacity={0.65}
+            />
+            <rect x={34} y={34} width={14} height={14} rx={4} fill={palette.fg} />
+          </>
+        )}
+      </svg>
     </div>
   )
 }

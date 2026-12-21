@@ -32,6 +32,8 @@ export type AppItem = {
   _id: string
   name: string
   slug: string
+  packageName?: string
+  iconUrl?: string
   platforms: PlatformKey[]
   features?: Array<'authentication'>
   githubOwner: string

@@ -2,6 +2,14 @@
 
 ## 2026-12-21
 
+### Custom app logos, package names, and real installer filenames
+Platforms: iOS, Android, Mac, Web
+
+New apps now ship with their own logo, unique package name, and clearly named installer files instead of generic placeholders.
+
+- Downloaded Android, iPhone, and Mac installers now use your app's real display name including spaces so installed builds are easy to tell apart.
+- Apps now display their uploaded logo or a clean geometric icon instead of plain two-letter initials.
+
 ### Reliable Android modal close buttons and simulator compatibility
 Platforms: iOS, Android
 

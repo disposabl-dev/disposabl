@@ -65,6 +65,9 @@ function bucket(original?: string): BucketTarget | undefined {
       const method = contentType ? "PUT" : "GET";
       const object = key(userId, fileId);
       object.searchParams.set("X-Amz-Expires", method === "PUT" ? "3600" : "300");
+      if (method === "GET" && disposition) {
+        object.searchParams.set("response-content-disposition", disposition);
+      }
       const signed = await client.sign(object, {
         method,
         headers: contentType
@@ -95,6 +98,7 @@ export const generateUploadUrl = mutation({
       bucket: target?.url,
       // The bucket PUT signature binds Content-Type. Convex uploads have blob metadata instead.
       contentType: target ? contentType : undefined,
+      ...(disposition ? { disposition } : {}),
       uploadKey,
       state: "pending",
       cleanupAt: Date.now() + (target ? 2 : 24) * hour,
@@ -145,7 +149,7 @@ async function ownedFile(ctx: QueryCtx, userId: string, fileId: string) {
 }
 
 async function downloadUrl(ctx: QueryCtx, file: Doc<"files">, storageId = file.storageId) {
-  if (file.bucket) return bucket(file.bucket)!.sign(file.userId, file._id);
+  if (file.bucket) return bucket(file.bucket)!.sign(file.userId, file._id, undefined, file.disposition);
   const url = storageId && (await ctx.storage.getUrl(storageId));
   if (!url) throw new ConvexError("File not found");
   return url;

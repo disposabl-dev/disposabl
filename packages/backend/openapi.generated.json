@@ -844,8 +844,8 @@
     "/api/apps/actions/create": {
       "post": {
         "operationId": "apps_actions_create",
-        "summary": "Create new apps.",
-        "description": "Create new apps.",
+        "summary": "Create new apps with optional package name and logo.",
+        "description": "Create new apps with optional package name and logo.",
         "tags": [
           "apps"
         ],
@@ -890,6 +890,16 @@
                     "items": {
                       "const": "authentication"
                     }
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "iconStorageId": {
+                    "type": "string",
+                    "description": "ID of a document in \"_storage\""
+                  },
+                  "iconSvg": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -908,6 +918,239 @@
                 "schema": {
                   "type": "string",
                   "description": "ID of a document in \"apps\""
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/actions/setBranding": {
+      "post": {
+        "operationId": "apps_actions_setBranding",
+        "summary": "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
+        "description": "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_actions_setBranding"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "apps_actions_setBranding",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "iconStorageId": {
+                    "type": "string",
+                    "description": "ID of a document in \"_storage\""
+                  },
+                  "iconSvg": {
+                    "type": "string"
+                  },
+                  "clearIcon": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "appId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"apps\""
+                    },
+                    "packageName": {
+                      "type": "string"
+                    },
+                    "iconUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "appId",
+                    "packageName"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/createIconUploadUrl": {
+      "post": {
+        "operationId": "apps_createIconUploadUrl",
+        "summary": "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
+        "description": "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_createIconUploadUrl"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "mutation",
+        "x-disposabl-scope": "apps_createIconUploadUrl",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploadUrl": {
+                      "type": "string"
+                    },
+                    "maxBytes": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "uploadUrl",
+                    "maxBytes"
+                  ],
+                  "additionalProperties": false
                 }
               }
             }
@@ -1157,6 +1400,9 @@
                             "slug": {
                               "type": "string"
                             },
+                            "packageName": {
+                              "type": "string"
+                            },
                             "platforms": {
                               "type": "array",
                               "items": {
@@ -1209,6 +1455,9 @@
                               "type": "number"
                             },
                             "url": {
+                              "type": "string"
+                            },
+                            "iconUrl": {
                               "type": "string"
                             }
                           },
@@ -1446,6 +1695,9 @@
                       "slug": {
                         "type": "string"
                       },
+                      "packageName": {
+                        "type": "string"
+                      },
                       "platforms": {
                         "type": "array",
                         "items": {
@@ -1498,6 +1750,9 @@
                         "type": "number"
                       },
                       "url": {
+                        "type": "string"
+                      },
+                      "iconUrl": {
                         "type": "string"
                       }
                     },
@@ -2058,6 +2313,138 @@
                     "githubSynced",
                     "convexSynced",
                     "storeSynced"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/updateBranding": {
+      "post": {
+        "operationId": "apps_updateBranding",
+        "summary": "Update an app's package name and/or uploaded logo icon.",
+        "description": "Update an app's package name and/or uploaded logo icon.",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_updateBranding"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "mutation",
+        "x-disposabl-scope": "apps_updateBranding",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "iconStorageId": {
+                    "type": "string",
+                    "description": "ID of a document in \"_storage\""
+                  },
+                  "clearIcon": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "appId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"apps\""
+                    },
+                    "packageName": {
+                      "type": "string"
+                    },
+                    "iconUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "appId",
+                    "packageName"
                   ],
                   "additionalProperties": false
                 }

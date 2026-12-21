@@ -132,7 +132,12 @@ export function WorkspaceRightPanel({
                 minWidth: 0,
               }}
             >
-              <AppGlyphTile name={activeApp.name} slug={activeApp.slug} size={20} />
+              <AppGlyphTile
+                name={activeApp.name}
+                slug={activeApp.slug}
+                iconUrl={activeApp.iconUrl}
+                size={20}
+              />
               <span
                 style={{
                   overflow: 'hidden',

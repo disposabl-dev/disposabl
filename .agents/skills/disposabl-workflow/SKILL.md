@@ -7,6 +7,17 @@ description: Default end-to-end workflow for working on Disposabl — isolated g
 
 Follow this workflow by default for every feature, bug fix, UI/design change, or update in a Disposabl repository.
 
+## 0. Execute End-to-End Autonomously (Do Not Pause Mid-Pipeline)
+
+Once the user asks for a change, run **Steps 1 → 6 continuously without stopping to ask** whether to run tests, update `CHANGELOG.md`, commit, push, open a PR, record Proof v2, watch CI, or merge a Tier 1 (`LOW RISK`) PR:
+
+- **Ask up front** only if a missing product decision would materially change what you build.
+- **Keep changes minimal and upstream shared fixes:** Avoid speculative UI/modals or broad refactors beyond what was asked. When a change belongs in the shared starter, kit, CI pipeline, or skills (`packages/create-disposabl-app/`, `packages/disposabl-kit/`, `.agents/skills/`), make it cleanly in `create-disposabl-app` as well so both repos stay aligned.
+- **Maximize automated confidence**: add targeted unit/UI tests, run `--sheet` visual hill-climbing, record assertion-backed Proof v2 (`--steps` + `--post-pr`), and let CI (`web` + `pr-proof`) verify the exact PR head SHA.
+- **Auto-merge vs. Human Handoff**:
+  - **Tier 1 (`LOW RISK`)** → merge automatically once CI is green and the proof SHA matches `HEAD`, then remove the worktree.
+  - **Tier 3 (`HIGH RISK`)** (complex changes, protected paths like DB schema/auth/payments/CI/verifier/native configs, >25 files / >1000 LOC, or confidence `< 90`) → push, post Proof v2, wait for CI, post a concise **Post-PR Review** decision card, and **leave the PR open** for the user to review and merge.
+
 ## 1. Always Start in an Isolated Git Worktree
 
 Never make edits directly on `main`.
@@ -55,6 +66,8 @@ Commit cleanly, push the worktree branch, and open a PR against `main`:
 git push -u origin HEAD
 gh pr create --base main --title "<type>: <concise title>" --body "<summary>"
 ```
+
+- **In T3 Code:** Immediately call `link_pull_request` on the created PR URL, record and post Layer-1 Proof v2 (Step 4) if UI changed, then call `watch_pull_request` so CI wakes you reactively (never poll or sleep).
 
 > **Web Previews and Hybrid Proof v2 are automatic:**
 > - Pushing a branch or opening a same-repo PR triggers `.github/workflows/pipeline.yml`'s `web` job (`Deploy web preview`), which deploys a Convex preview and publishes `preview_url`.

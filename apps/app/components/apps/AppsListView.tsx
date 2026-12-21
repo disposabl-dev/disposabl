@@ -30,6 +30,8 @@ export type AppsListViewItem = {
   _id: string
   name: string
   slug: string
+  packageName?: string
+  iconUrl?: string
   platforms: PlatformKey[]
   url?: string
   githubOwner?: string
@@ -116,7 +118,7 @@ function InlineAppDetail({
         </div>
       </div>
       <div className="ds-row" style={{ gap: 12 }}>
-        <AppGlyphTile name={app.name} slug={app.slug} size={40} />
+        <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
         <h1 className="ds-modal-title">{app.name}</h1>
       </div>
       <div className="ds-row-list">
@@ -427,7 +429,7 @@ export function AppsListView<T extends AppsListViewItem>({
                   {renderCover ? (
                     renderCover(app)
                   ) : (
-                    <AppGlyphTile name={app.name} slug={app.slug} size={40} />
+                    <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
                   )}
                   <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
                     <span

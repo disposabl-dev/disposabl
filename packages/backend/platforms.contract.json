@@ -534,6 +534,16 @@
             "items": {
               "const": "authentication"
             }
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
           }
         },
         "required": [
@@ -544,6 +554,95 @@
       "outputSchema": {
         "type": "string",
         "description": "ID of a document in \"apps\""
+      }
+    },
+    {
+      "path": "apps/actions/setBranding",
+      "name": "apps_actions_setBranding",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
+          },
+          "clearIcon": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "packageName"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/createIconUploadUrl",
+      "name": "apps_createIconUploadUrl",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "uploadUrl": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "uploadUrl",
+          "maxBytes"
+        ],
+        "additionalProperties": false
       }
     },
     {
@@ -644,6 +743,9 @@
                   "slug": {
                     "type": "string"
                   },
+                  "packageName": {
+                    "type": "string"
+                  },
                   "platforms": {
                     "type": "array",
                     "items": {
@@ -696,6 +798,9 @@
                     "type": "number"
                   },
                   "url": {
+                    "type": "string"
+                  },
+                  "iconUrl": {
                     "type": "string"
                   }
                 },
@@ -867,6 +972,9 @@
             "slug": {
               "type": "string"
             },
+            "packageName": {
+              "type": "string"
+            },
             "platforms": {
               "type": "array",
               "items": {
@@ -919,6 +1027,9 @@
               "type": "number"
             },
             "url": {
+              "type": "string"
+            },
+            "iconUrl": {
               "type": "string"
             }
           },
@@ -1174,6 +1285,60 @@
           "githubSynced",
           "convexSynced",
           "storeSynced"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/updateBranding",
+      "name": "apps_updateBranding",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "clearIcon": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "packageName"
         ],
         "additionalProperties": false
       }

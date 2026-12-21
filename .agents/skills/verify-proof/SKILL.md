@@ -17,6 +17,7 @@ Use this workflow for every feature, bug fix, UI update, or performance change â
   - Compose first from `@disposabl/kit/client/ui` (`Button`, `Segmented`, `FilterChips`, `ActionMenu`, `Select`, `Tabs`, `GlassCard`, `Card`, `GroupedList`, `Screen`, `HScroll`, `Dialog`, `Sheet`, `AlertDialog`, `SwitchRow`, `Field`, `Input`, `TextArea`, `SearchField`, `ListRow`, `Section`, `Badge`, `Avatar`, `Metric`, `Banner`, `EmptyState`, `Skeleton`, `Disclosure`).
 - **Anti-Slop Visual Restraint (P0):**
   - **NEVER** sandwich every headline or card between an ALL-CAPS eyebrow above and a grey coaching/tutorial paragraph below.
+  - **NEVER** ship the default Disposabl starter icon (`apps/app/public/app-icon.png`), placeholder two-letter app monograms, or `dev.disposabl.starter` package IDs â€” every app needs its own real spaced display name, unique reverse-DNS `packageName`, and bespoke SVG/PNG logo uploaded to Disposabl.
   - Prefer clean native lists, hairline separators, generous breathing room, crisp icons, and tabular numerals over boxed card clutter and bullet-joined metadata dumps.
   - Follow `one check` portability rules (`light-dark()` tokens, zero `backdrop-filter` / `-webkit-*` / `appearance` / HTML `title=`).
 

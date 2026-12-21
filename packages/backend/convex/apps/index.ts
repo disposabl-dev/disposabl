@@ -28,7 +28,7 @@ async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
         ]).then(([pending, published]) => pending.length + published.length),
   ]);
   return {
-    ...presentAppDeployments(app, deployments),
+    ...(await presentAppDeployments(ctx, app, deployments)),
     activePreviewCount,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
