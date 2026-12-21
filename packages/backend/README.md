@@ -389,7 +389,7 @@ curl "$CONVEX_SITE_URL/api/items/save" -H "Authorization: Bearer $API_KEY" \
 
 ## Agent messages
 
-Each user has a single persistent chat thread (`agentThreads`) backed by `@convex-dev/agent`, so callers across web, mobile, MCP, and CLI never manage or pass a `threadId`. The agent uses `meta/muse-ember-1.1:free` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup)
+Each user has a single persistent chat thread (`agentThreads`) backed by `@convex-dev/agent`, so callers across web, mobile, MCP, and CLI never manage or pass a `threadId`. The agent uses `subquadratic/subq-savant-1.5` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup)
 and runs its `bash` tool inside a persistent per-user [Boat](https://boat.dev) sandbox via `@boatdev/convex`
 (`ownerId` and `key` are both `userId`). Set `BOAT_API_KEY` on the Convex deployment and use a deployment with
 Gateway access. The workflow starts or resumes the sandbox before `streamText` and stops it when the turn ends.

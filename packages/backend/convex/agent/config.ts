@@ -1,8 +1,8 @@
 import type { FxCustomProviderDefinition, FxCustomProviderModel, FxModelOptions } from "libfx";
 import type { SkillRecord } from "libfx/skills";
 
-export const MODEL_ID = "meta/muse-ember-1.1";
-export const MODEL_CONTEXT_WINDOW = 1_048_576;
+export const MODEL_ID = "subquadratic/subq-savant-1.5";
+export const MODEL_CONTEXT_WINDOW = 4_194_304;
 export const SANDBOX_SNAPSHOT = "disposabl-lite-v4";
 /** SHA-256 of the default Disposabl starter `apps/app/public/app-icon.png` — generated apps must replace it. */
 export const STARTER_APP_ICON_SHA256 = "8f1e324b5a1865f0d56a120696fe2d3fae62802e4f176baa3840fb9693abdbe3";
@@ -38,10 +38,10 @@ export const ROLE_PROMPTS: Record<SubagentRole, string> = {
 
 const efforts = { low: { reasoning_effort: "low" }, medium: { reasoning_effort: "medium" }, high: { reasoning_effort: "high" }, max: { reasoning_effort: "max" } };
 const spec = (contextWindow: number, maxOutputTokens: number): FxCustomProviderModel => ({ contextWindow, maxOutputTokens, supportsToolUse: true, supportsVision: true, outputLimitField: "max_completion_tokens", reasoningEfforts: efforts });
-const MUSE_SPEC = spec(MODEL_CONTEXT_WINDOW, 65_536), DEFAULT_SPEC = spec(200_000, 32_768);
+const SAVANT_SPEC = spec(MODEL_CONTEXT_WINDOW, 32_768), DEFAULT_SPEC = spec(200_000, 32_768);
 
 export function buildConvexGatewayProvider(baseUrl: string, extraIds: readonly string[] = []): FxCustomProviderDefinition {
-  const models: Record<string, FxCustomProviderModel> = { [MODEL_ID]: MUSE_SPEC };
+  const models: Record<string, FxCustomProviderModel> = { [MODEL_ID]: SAVANT_SPEC };
   for (const id of [MODELS.main.id, MODELS.vision, MODELS.title, MODELS.webSearch, ...Object.values(MODELS.subagents).map((m) => m.id), ...extraIds]) if (id && !Object.hasOwn(models, id)) models[id] = DEFAULT_SPEC;
   return { name: "convexGateway", baseUrl: baseUrl.replace(/\/+$/, ""), models, modelDefaults: DEFAULT_SPEC, titleModel: MODELS.title, visionModel: MODELS.vision };
 }
