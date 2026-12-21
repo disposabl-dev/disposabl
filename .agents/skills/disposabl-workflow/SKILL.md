@@ -1,6 +1,6 @@
 ---
 name: disposabl-workflow
-description: Default end-to-end workflow for working on Disposabl — isolated git worktree, design hill-climb probing, local checks and changelog, PR with automatic web preview, CI wait, verified Before/After video proof, structured Post-PR Risk Review, and risk-gated auto-merge or human handoff. Use whenever asked for any feature, bug fix, UI/design change, or update in a Disposabl repository.
+description: Default end-to-end workflow for working on Disposabl — isolated git worktree, design hill-climb probing, local checks and changelog, PR with automatic web preview, Hybrid Two-Layer Proof v2 with assertions & SHA attestation, confidence-gated auto-merge or human handoff, and GitHub-Issues error/feedback resolution. Use whenever asked for any feature, bug fix, UI/design change, or update in a Disposabl repository.
 ---
 
 # Disposabl End-to-End Delivery Workflow
@@ -22,18 +22,18 @@ cd ../disposabl-<short-slug>
 bun install --frozen-lockfile
 ```
 
-Use conventional branch prefixes (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`).
+Use conventional branch prefixes (`feat/`, `fix/`, `chore/`, `docs/`, `refactor/`). When resolving a GitHub Issue (from user bug reports, feedback, or runtime crash telemetry), reference `Fixes #<number>` in the PR body so the issue closes automatically on merge and enables the **Red-on-Base** regression test check.
 
 ## 2. Build, Design Hill-Climb, Verify Locally & Update `CHANGELOG.md`
 
-Implement the change, add or update tests for new behavior, and **hill-climb on UI changes using visual proofs targeted at the exact routes/screens you changed** before pushing:
+Implement the change, add or update tests for new behavior, and for UI changes **hill-climb using visual proofs targeted at the exact routes/screens you changed** before pushing:
 
 ```sh
 # Fast agent design hill-climb probe — ALWAYS include the exact changed route(s), not just "/"
 bun scripts/verify-proof.ts --sheet --base origin/main --routes "/,<changed-route>" --viewports mobile,desktop
 ```
 
-Open `.verify/sheet.png` (and `.verify/sheet-diff.png`) + `.verify/hillclimb.json` with `read_file`. Confirm the changed UI is actually visible in the screenshots, fix every P0/P1 layout, clipping, overflow, contrast, or hierarchy issue you see, and re-run `--sheet` until clean.
+Open `.verify/sheet.png` (and `.verify/sheet-diff.png`) + `.verify/hillclimb.json` with `read_file`. Fix every P0/P1 layout, clipping, overflow, contrast, or hierarchy issue you see, and re-run `--sheet` until clean.
 
 Then run full local checks:
 
@@ -47,7 +47,7 @@ bun test packages/disposabl-kit/tests   # plus any targeted bun test / one verif
 - **User-facing changes:** Follow the `disposabl-changelog` skill and add a concise, non-technical entry at the top of `CHANGELOG.md` so CI's `Check customer changelog` step passes.
 - **Internal-only changes:** Skip `CHANGELOG.md` and prefix the PR title with `chore:`, `ci:`, `refactor:`, `docs:`, or `test:` (or apply the `skip-changelog` label).
 
-## 3. Push Branch & Open PR — Automatic Preview
+## 3. Push Branch & Open PR — Automatic Preview & Hybrid Proof Gate
 
 Commit cleanly, push the worktree branch, and open a PR against `main`:
 
@@ -56,78 +56,58 @@ git push -u origin HEAD
 gh pr create --base main --title "<type>: <concise title>" --body "<summary>"
 ```
 
-> **Web Previews are 100% automatic.** Pushing a branch or opening a same-repo PR triggers `.github/workflows/pipeline.yml`'s `web` job (`Deploy web preview`), which deploys a Convex preview named `<sanitized-branch>-<prNumber>` and publishes the live `preview_url`. **Do not manually create a preview.**
+> **Web Previews and Hybrid Proof v2 are automatic:**
+> - Pushing a branch or opening a same-repo PR triggers `.github/workflows/pipeline.yml`'s `web` job (`Deploy web preview`), which deploys a Convex preview and publishes `preview_url`.
+> - `pr-proof` runs the **Layer-2 Proof Gate** (`--mode verify-manifest`) first (~15s):
+>   - **Non-UI PRs** (backend, docs, skills, scripts, CLI): skips headless browser recording completely and validates deterministic checks + anti-tampering + Red-on-Base regression tests!
+>   - **UI PRs with a fresh Layer-1 proof** matching `head.sha`: verifies the embedded `proof.json` manifest & contract in ~15s with zero redundant browser run!
+>   - **UI PRs without a Layer-1 proof**: runs a lean `ci-smoke` fallback against `preview_url` (zero duplicate test runs).
 
-## 4. Wait for CI Checks
+## 4. Record Feature-Specific Proof v2 (Layer 1 — Mandatory for UI Changes)
 
-Wait for all PR checks (`web` and `pr-proof`) to finish:
+Whenever a PR changes **any** route, tab, sheet, modal, detail screen, or interactive flow, record a **feature-specific Proof v2** using `--routes` and assertion-enabled `--steps` (`click`, `type`, `assertVisible`, `assertText`, `assertAbsent`, `assertUrl`, `assertNetwork`, `reload`), **inspect every frame first**, and post it to the PR with `--post-pr`:
 
-- **In T3 Code:** Call `watch_pull_request` on the PR URL (do not poll or `sleep`).
+```sh
+# 1. Record locally first (with real assertions + action-effect tracing)
+bun scripts/verify-proof.ts --base origin/main --no-peach \
+  --routes "/<changed-route>" \
+  --viewport desktop \
+  --steps /tmp/pr-steps.json \
+  --preview-url "<preview_url>" \
+  --pr <pr> \
+  --summary "Concise summary of the demonstrated feature flow"
+```
+
+Inspect `.verify/proof.mp4` (or `.verify/video-sheet.png`), `.verify/proof.json`, and `.verify/after/*.png`:
+1. **Feature Relevance & Assertions (P0):** Every click/type step succeeded with visible effect (`stepTrace` all `ok: true`), every `assert*` passed, zero HTTP 4xx/5xx or console errors, and the video clearly shows Before (`origin/main`) vs After (`HEAD`) for the changed feature.
+2. **Native Fidelity:** For shared or mobile-specific UI (`*.ios.tsx` / `*.android.tsx`), capture on Peach Canvas (drop `--no-peach`) or native simulators so the `native-platform-proof` claim is `held` rather than `unverified`.
+3. Once clean, re-run with `--post-pr` to embed the SHA-bound `proof.json` manifest + inline video on the PR (and pass `--save-flow .verify/flows/<name>.json` for key journeys you want replayed deterministically in the future).
+
+## 5. Wait for CI Checks
+
+Wait for all PR checks (`web`, `pr-proof`) to finish:
+- **In T3 Code:** Call `watch_pull_request` on the PR URL (never poll or `sleep`).
 - **In CLI workflows:** Run `gh pr checks <pr> --watch`.
 
-If any check fails, inspect the failure logs, fix the issue on the same worktree branch, push, and re-wait until every check is green.
+If a localized test/lint/assertion failure occurs, fix it on the same branch and re-verify (hard cap: **max 2 autonomous repair rounds** — if still failing after 2 rounds, escalate to human review with full diagnostic context).
 
-## 5. Post-PR Video Proof & Structured Risk Review
+## 6. Post-PR Risk Review & Calibrated Merge Gate
 
-### Verify or Replace the Before/After Video Proof (Mandatory Feature Relevance Gate)
+Inspect the `proof.json` Confidence Score (`0–100`), Verdict (`held | broken | needs_human | unverified`), and Merge Tier, then post a concise **Post-PR Review** comment summarizing:
+1. **What Changed & Why** (2–4 plain-English accomplishment stops)
+2. **Live Preview & Proof v2** (`preview_url`, video proof, claims held, confidence score)
+3. **Verification Results** (`web`, `pr-proof`, checks, tests, DOM design score, Red-on-Base if bugfix)
+4. **Risk Verdict (`LOW RISK` or `HIGH RISK`)**
 
-- CI's `pr-proof` job automatically runs a **generic default** walkthrough of `/`:
-  ```sh
-  bun scripts/verify-proof.ts --base origin/main --no-peach --pr <pr> --post-pr --preview-url <preview_url>
-  ```
-- **HARD GATE — Never accept an unrelated generic video:** CI's default `pr-proof` only walks `/` (Landing → Open Studio → Sign in). Whenever a PR changes **any** route, tab, sheet, modal, detail screen, or interactive flow not already exercised on `/` above the fold, CI's generic video **does NOT prove the PR** and MUST be replaced before posting your Post-PR Review.
-- Generate and verify a feature-specific Before/After proof locally using `--routes` and `--steps` (and `--viewport desktop` or `mobile` to match where the feature shines), **inspect every frame first**, and then push it to the PR with `--post-pr`:
-  ```sh
-  # 1. Record locally first (without --post-pr) using a targeted route + steps JSON that exercises every new UI state
-  bun scripts/verify-proof.ts --base origin/main --no-peach \
-    --routes "/apps?app=pocket-chef" \
-    --viewport desktop \
-    --steps /tmp/pr-steps.json \
-    --preview-url "<preview_url>" \
-    --pr <pr> \
-    --summary "Concise summary of the demonstrated feature flow"
-  ```
-- **Actually inspect EVERY frame for BOTH Feature Relevance AND Visual Quality.** Open `.verify/proof.mp4` (via `read_file` with video frames), `.verify/video-sheet.png`, and key `.verify/after/*.png` files and check ALL of:
-  1. **Feature Relevance (P0 blocker):** Does the video visibly show the Before (`origin/main`) vs After (`HEAD`) difference for the *actual* feature changed in this PR? Did every scripted click/type/tab/modal step visibly succeed in the frames (check for any `[verify-proof] WARN` missed clicks)? If the video only shows unrelated generic screens (e.g. Home/Sign-in) or skipped a key step, **STOP, fix `--routes`/`--steps`, and re-record** before posting!
-  2. **Visual Quality:** Zero regressions, clipping, overflow, contrast issues, or broken interactions across dark and light modes.
-- Once verified locally, re-run with `--post-pr` (and `--preview-url <preview_url> --pr <pr>`) to replace the pinned `<!-- disposabl-verify-proof -->` comment on the PR with the feature-relevant Before/After video and screenshots.
+| Merge Tier / Verdict | Criteria | Action |
+| --- | --- | --- |
+| **Tier 1 — Auto-Merge (`LOW RISK`)** | All CI checks green, proof `headSha` matches PR head, all contract claims `held`, confidence score `>= 90`, zero tampering/protected-path vetoes | `gh pr merge <pr> --squash --delete-branch` (verify head SHA matches!), then `git worktree remove <path>` |
+| **Tier 2 — Auto-Fix (max 2 rounds)** | Localized machine-actionable check/test/assertion/P0 UI failure with zero protected-path vetoes | Fix root cause, re-prove, push (cap at 2 rounds, then escalate) |
+| **Tier 3 — Human Decision Card (`HIGH RISK`)** | Touches protected paths (auth/secrets, billing/payments, DB schema/state machines, CI/verifier/proof-contract, native release configs), >25 files / >1000 LOC, tampering veto, `unverified` native claim, or confidence `< 90` | **Do NOT merge.** Hold PR open with live Preview URL, Proof video, and the 1–2 specific calls needing human sign-off |
 
-### Post a Structured Post-PR Review Comment
+## 7. Surface-Aware Merged `main` Delivery
 
-Post a single, clear **Post-PR Review** comment on the PR (`gh pr comment <pr> --body ...`) with:
-
-1. **Summary of Changes** — What changed and why.
-2. **Live Preview & Video Proof** — Link the `preview_url` and the feature-specific video proof, explicitly listing the changed screens/interactions visually confirmed in the Before/After frames (never rubber-stamp a generic `/` walkthrough), and confirm zero regressions.
-3. **Verification Results** — Status of CI (`web`, `pr-proof`), `bun run check`, `bun run lint`, formatting, tests, and DOM design audit score.
-4. **Risk Verdict (`LOW RISK` or `HIGH RISK`)** — Explicit verdict with concrete rationale using the criteria below.
-
-### Risk Classification Criteria
-
-| Verdict | Criteria |
-| --- | --- |
-| **`LOW RISK`** | All CI checks pass, visual/video proof is inspected and clean with no regressions, **and** changes are small, well-scoped, and easily reversible (e.g., UI polish, copy/docs/skills, isolated bug fixes with tests, non-breaking component additions). |
-| **`HIGH RISK`** | Touches **any** of: auth/permissions/OAuth/secrets/signing (`auth*`, `appSecrets`, `platformKeys`); billing/payments/credits (`payments*`, StoreKit); database schema, migrations, or state-machine breaking changes (`schema.ts`, `machines.ts`, `states.ts`); CI, release, OTA, or native-build pipelines (`.github/workflows/*`, `disposabl.json` runtime/platforms); core agent runner, sandbox, gateway, or CLI contracts; large cross-cutting refactors; major dependency upgrades; **or** any unresolved visual/test concern. |
-
-When in doubt, classify as **`HIGH RISK`**.
-
-## 6. Risk-Based Merge Gate & Cleanup
-
-### If `LOW RISK` — Auto-Merge & Clean Up
-
-1. Merge the PR and delete the remote branch:
-   ```sh
-   gh pr merge <pr> --squash --delete-branch
-   ```
-2. Return to the main repo checkout and remove the temporary worktree:
-   ```sh
-   git worktree remove <worktree-path>
-   ```
-3. Report back with the merged PR URL, live Preview / Video Proof summary, and why the change qualified as `LOW RISK`.
-
-### If `HIGH RISK` — Hold for Human Approval
-
-1. **Do NOT merge.** Leave the PR open and keep the worktree branch intact if follow-up edits may be requested.
-2. Clearly highlight in both the PR review comment and your final reply:
-   - Why the change is **`HIGH RISK`**
-   - Links to the PR, live Preview URL, and Video Proof
-   - A concise checklist of specific items requiring human review and sign-off before merging
+Once merged to `main`, `pipeline.yml` automatically delivers only what changed:
+- **Backend / docs / skills / scripts / web-only merges** → Web/Convex deploy only (**skips ALL native builds and mobile OTAs**).
+- **Mobile JS / shared UI merges** → Web + **OTA-only** for mobile (~20s, zero mobile native builds) + macOS Sparkle DMG only if macOS-affecting UI changed.
+- **Platform-native merges** → Only the affected platform(s) build native binaries, while mobile OTA runs **in parallel** (never waiting behind Android) and records per-platform native baselines via Git notes refs (`refs/notes/disposabl-native-baseline-<platform>`).

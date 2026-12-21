@@ -1,14 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  inferMimeType,
   keptDeadAirSegments,
   parseSceneScores,
   parseStepsInput,
   parseViewport,
+  shouldIgnoreConsoleError,
   summarizeDesignAudit,
   type TileAudit,
 } from '../../../scripts/verify-proof'
 
-describe('verify-proof agent hill-climb helpers', () => {
+describe('verify-proof v2 helpers', () => {
   test('parseViewport handles presets and custom WxH bounds', () => {
     expect(parseViewport('mobile')).toEqual({
       label: 'mobile',
@@ -118,12 +120,30 @@ describe('verify-proof agent hill-climb helpers', () => {
     expect(bad.score).toBe(72)
   })
 
-  test('parseStepsInput parses inline JSON action lists safely', () => {
-    const parsed = parseStepsInput('[{"action":"click","text":"Apps"},{"action":"theme","value":"light"}]', process.cwd())
+  test('parseStepsInput parses interaction & assertion steps safely', () => {
+    const parsed = parseStepsInput(
+      '[{"action":"click","text":"Apps"},{"action":"assertVisible","text":"Saved"},{"action":"assertUrl","includes":"/apps"},{"action":"reload"}]',
+      process.cwd(),
+    )
     expect(parsed).toEqual([
       { action: 'click', text: 'Apps' },
-      { action: 'theme', value: 'light' },
+      { action: 'assertVisible', text: 'Saved' },
+      { action: 'assertUrl', includes: '/apps' },
+      { action: 'reload' },
     ])
     expect(parseStepsInput('not-valid-json', process.cwd())).toBeNull()
+  })
+
+  test('ignores only favicon.ico 404 noise and preserves real 404/API errors', () => {
+    expect(shouldIgnoreConsoleError('Failed to load resource: /favicon.ico 404 (Not Found)')).toBe(true)
+    expect(shouldIgnoreConsoleError('Failed to load resource: /api/apps 404 (Not Found)')).toBe(false)
+    expect(shouldIgnoreConsoleError('Uncaught TypeError: boom')).toBe(false)
+  })
+
+  test('infers real MIME types for screenshots and proof videos', () => {
+    expect(inferMimeType('/tmp/shot.png')).toBe('image/png')
+    expect(inferMimeType('/tmp/shot.jpg')).toBe('image/jpeg')
+    expect(inferMimeType('/tmp/shot.webp')).toBe('image/webp')
+    expect(inferMimeType('/tmp/proof.mp4')).toBe('video/mp4')
   })
 })

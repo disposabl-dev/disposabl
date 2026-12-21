@@ -2697,13 +2697,17 @@
           "source": {
             "enum": [
               "human",
-              "agent"
+              "agent",
+              "runtime"
             ]
           },
           "platform": {
             "type": "string"
           },
           "context": {
+            "type": "string"
+          },
+          "fingerprint": {
             "type": "string"
           },
           "attachments": {
@@ -2933,8 +2937,37 @@
               "baseRef": {
                 "type": "string"
               },
+              "baseSha": {
+                "type": "string"
+              },
               "commitSha": {
                 "type": "string"
+              },
+              "producer": {
+                "enum": [
+                  "agent-peach",
+                  "agent-web",
+                  "dev-local",
+                  "ci-smoke"
+                ]
+              },
+              "confidenceScore": {
+                "type": "number"
+              },
+              "mergeTier": {
+                "enum": [
+                  "auto_merge",
+                  "auto_fix",
+                  "human_review"
+                ]
+              },
+              "verdict": {
+                "enum": [
+                  "held",
+                  "broken",
+                  "needs_human",
+                  "unverified"
+                ]
               },
               "checks": {
                 "type": "object",
@@ -2958,6 +2991,24 @@
                     "type": "number"
                   },
                   "propertyTestsPassed": {
+                    "type": "number"
+                  },
+                  "propertyTestsFailed": {
+                    "type": "number"
+                  },
+                  "designScore": {
+                    "type": "number"
+                  },
+                  "p0Count": {
+                    "type": "number"
+                  },
+                  "p1Count": {
+                    "type": "number"
+                  },
+                  "assertionsPassed": {
+                    "type": "number"
+                  },
+                  "assertionsFailed": {
                     "type": "number"
                   }
                 },
@@ -3160,8 +3211,37 @@
                       "baseRef": {
                         "type": "string"
                       },
+                      "baseSha": {
+                        "type": "string"
+                      },
                       "commitSha": {
                         "type": "string"
+                      },
+                      "producer": {
+                        "enum": [
+                          "agent-peach",
+                          "agent-web",
+                          "dev-local",
+                          "ci-smoke"
+                        ]
+                      },
+                      "confidenceScore": {
+                        "type": "number"
+                      },
+                      "mergeTier": {
+                        "enum": [
+                          "auto_merge",
+                          "auto_fix",
+                          "human_review"
+                        ]
+                      },
+                      "verdict": {
+                        "enum": [
+                          "held",
+                          "broken",
+                          "needs_human",
+                          "unverified"
+                        ]
                       },
                       "checks": {
                         "type": "object",
@@ -3185,6 +3265,24 @@
                             "type": "number"
                           },
                           "propertyTestsPassed": {
+                            "type": "number"
+                          },
+                          "propertyTestsFailed": {
+                            "type": "number"
+                          },
+                          "designScore": {
+                            "type": "number"
+                          },
+                          "p0Count": {
+                            "type": "number"
+                          },
+                          "p1Count": {
+                            "type": "number"
+                          },
+                          "assertionsPassed": {
+                            "type": "number"
+                          },
+                          "assertionsFailed": {
                             "type": "number"
                           }
                         },
@@ -3431,8 +3529,37 @@
                     "baseRef": {
                       "type": "string"
                     },
+                    "baseSha": {
+                      "type": "string"
+                    },
                     "commitSha": {
                       "type": "string"
+                    },
+                    "producer": {
+                      "enum": [
+                        "agent-peach",
+                        "agent-web",
+                        "dev-local",
+                        "ci-smoke"
+                      ]
+                    },
+                    "confidenceScore": {
+                      "type": "number"
+                    },
+                    "mergeTier": {
+                      "enum": [
+                        "auto_merge",
+                        "auto_fix",
+                        "human_review"
+                      ]
+                    },
+                    "verdict": {
+                      "enum": [
+                        "held",
+                        "broken",
+                        "needs_human",
+                        "unverified"
+                      ]
                     },
                     "checks": {
                       "type": "object",
@@ -3456,6 +3583,24 @@
                           "type": "number"
                         },
                         "propertyTestsPassed": {
+                          "type": "number"
+                        },
+                        "propertyTestsFailed": {
+                          "type": "number"
+                        },
+                        "designScore": {
+                          "type": "number"
+                        },
+                        "p0Count": {
+                          "type": "number"
+                        },
+                        "p1Count": {
+                          "type": "number"
+                        },
+                        "assertionsPassed": {
+                          "type": "number"
+                        },
+                        "assertionsFailed": {
                           "type": "number"
                         }
                       },

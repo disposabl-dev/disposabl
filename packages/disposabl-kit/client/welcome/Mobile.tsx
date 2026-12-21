@@ -11,7 +11,7 @@ import {
   setUserScheme,
 } from 'one'
 import { AlertDialog, Button, Menu, SafeArea, Scroll, Sheet, Switch } from 'one/ui'
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { api as backendApi } from '../../../backend/convex/_generated/api'
 import { paymentsEnabled } from '../../features'
 import type { AuthApi } from '../auth/client'
@@ -307,8 +307,9 @@ function DeleteAccount({
     setError('')
     try {
       await deleteAccount({})
-      await signOut().catch(() => {})
       setConfirming(false)
+      await new Promise((resolve) => setTimeout(resolve, 120))
+      await signOut().catch(() => {})
       close()
     } catch {
       if (haptics) One.Haptics.notification('error')
@@ -432,14 +433,41 @@ function MobileScreen({
   const versionText = version
     ? 'v' + version + (build ? ' (' + build + ')' : '')
     : (One.AppInfo.name ?? 'App')
-  const login = () => {
+  const pendingTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const clearPending = () => {
+    if (pendingTimer.current !== null) {
+      clearTimeout(pendingTimer.current)
+      pendingTimer.current = null
+    }
+  }
+  useEffect(() => clearPending, [])
+  const closeSettings = () => {
+    setSettings(false)
+    setReporting(false)
+  }
+  const afterSheetClose = (action: () => void) => {
+    clearPending()
     setSettings(false)
     setPlansOpen(false)
-    onLogin?.()
+    setReporting(false)
+    pendingTimer.current = setTimeout(() => {
+      pendingTimer.current = null
+      action()
+    }, 120)
+  }
+  const login = () => {
+    if (!onLogin) {
+      closeSettings()
+      setPlansOpen(false)
+      return
+    }
+    afterSheetClose(onLogin)
   }
   useEffect(() => {
     if (signedIn) {
+      clearPending()
       setSettings(false)
+      setReporting(false)
     }
   }, [signedIn])
   if (onLogin && !signedIn)
@@ -451,10 +479,12 @@ function MobileScreen({
       />
     )
   const openSettings = () => {
+    clearPending()
     if (haptics) One.Haptics.selection()
     setSettings(true)
   }
   const openPlans = () => {
+    clearPending()
     if (haptics) One.Haptics.selection()
     setPlansOpen(true)
   }
@@ -531,12 +561,11 @@ function MobileScreen({
     </Sheet.Root>
   ) : null
 
-  const settingsSheet = (
+  const settingsSheet = settings ? (
     <Sheet.Root
-      open={settings}
+      open
       onOpenChange={(next) => {
-        setSettings(next)
-        if (!next) setReporting(false)
+        if (!next) closeSettings()
       }}
       snapPoints={[0.93]}
     >
@@ -588,81 +617,72 @@ function MobileScreen({
               </Menu.Root>
             </header>
             <Scroll style={{ flex: 1 }}>
-              {settings ? (
-                <div className="settings-content">
-                  {reporting && feedbackApi ? (
-                    <FeedbackForm api={feedbackApi} onClose={() => setReporting(false)} />
-                  ) : (
-                    <>
-                      {error}
-                      {api && onLogin && (
-                        <Profile
-                          api={api}
-                          signedIn={signedIn}
-                          es={es}
-                          haptics={haptics}
-                          open={login}
-                        />
-                      )}
-                      {paymentsEnabled && signedIn ? (
-                        <div className="settings-group">
-                          <BillingRow
-                            es={es}
-                            onOpen={() => {
-                              setSettings(false)
-                              setPlansOpen(true)
-                            }}
-                          />
-                        </div>
-                      ) : null}
+              <div className="settings-content">
+                {reporting && feedbackApi ? (
+                  <FeedbackForm api={feedbackApi} onClose={() => setReporting(false)} />
+                ) : (
+                  <>
+                    {error}
+                    {api && onLogin && (
+                      <Profile
+                        api={api}
+                        signedIn={signedIn}
+                        es={es}
+                        haptics={haptics}
+                        open={login}
+                      />
+                    )}
+                    {paymentsEnabled && signedIn ? (
                       <div className="settings-group">
-                        <Picker
-                          icon="moon"
-                          label="Appearance"
-                          items={['System', 'Light', 'Dark']}
-                          value={setting[0]!.toUpperCase() + setting.slice(1)}
-                          select={(value) => {
-                            try {
-                              set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
-                            } catch {}
-                          }}
+                        <BillingRow
+                          es={es}
+                          onOpen={() => afterSheetClose(() => setPlansOpen(true))}
                         />
-                        <div className="settings-row">
-                          <Icon name="haptics" />
-                          <span className="settings-label">Haptic feedback</span>
-                          <Switch.Root
-                            style={{ accentColor: accent }}
-                            aria-label="Haptic feedback"
-                            checked={haptics}
-                            onCheckedChange={(next) => {
-                              setFeedback(next ? 'on' : 'off')
-                              if (next) One.Haptics.selection()
-                            }}
-                          >
-                            <Switch.Thumb />
-                          </Switch.Root>
-                        </div>
                       </div>
-                      {signedIn && (
-                        <div className="settings-group">
-                          <SignOut es={es} close={() => setSettings(false)} />
-                          <DeleteAccount
-                            es={es}
-                            haptics={haptics}
-                            close={() => setSettings(false)}
-                          />
-                        </div>
-                      )}
-                    </>
-                  )}
-                </div>
-              ) : null}
+                    ) : null}
+                    <div className="settings-group">
+                      <Picker
+                        icon="moon"
+                        label="Appearance"
+                        items={['System', 'Light', 'Dark']}
+                        value={setting[0]!.toUpperCase() + setting.slice(1)}
+                        select={(value) => {
+                          try {
+                            set(value === 'Light' ? 'light' : value === 'Dark' ? 'dark' : 'system')
+                          } catch {}
+                        }}
+                      />
+                      <div className="settings-row">
+                        <Icon name="haptics" />
+                        <span className="settings-label">Haptic feedback</span>
+                        <Switch.Root
+                          style={{ accentColor: accent }}
+                          aria-label="Haptic feedback"
+                          checked={haptics}
+                          onCheckedChange={(next) => {
+                            setFeedback(next ? 'on' : 'off')
+                            if (next) One.Haptics.selection()
+                          }}
+                        >
+                          <Switch.Thumb />
+                        </Switch.Root>
+                      </div>
+                    </div>
+                    {signedIn && (
+                      <div className="settings-group">
+                        <SignOut es={es} close={closeSettings} />
+                        <DeleteAccount es={es} haptics={haptics} close={closeSettings} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
             </Scroll>
           </SafeArea.View>
         </Sheet.Popup>
       </Sheet.Viewport>
     </Sheet.Root>
-  )
+  ) : null
 
   const body = customChrome ? (
     <div

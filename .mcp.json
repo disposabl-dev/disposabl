@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "one": {
+      "command": "one",
+      "args": ["mcp"]
+    }
+  }
+}

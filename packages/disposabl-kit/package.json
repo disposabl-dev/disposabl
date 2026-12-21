@@ -19,6 +19,7 @@
     "./client/docs/components": "./client/docs/DocsComponents.tsx",
     "./client/blog": "./client/blog/Blog.web.tsx",
     "./client/feedback": "./client/feedback/Feedback.tsx",
+    "./client/feedback/errors": "./client/feedback/errorReporter.ts",
     "./client/payments": "./client/payments/Payments.tsx",
     "./server/auth/*": "./server/auth/*.ts",
     "./server/payments/*": "./server/payments/*.ts",

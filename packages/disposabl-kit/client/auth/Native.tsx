@@ -312,13 +312,52 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   })
   if (methods?.enabled === false)
     return <OfflineHome home={Home} feedback={feedback} customChrome={customChrome} />
-  return (
-    <Dialog.Root
-      open={open}
-      onOpenChange={(next) => (next ? setOpen(true) : dismiss())}
-      presentation={mobile ? 'sheet' : 'adaptive'}
-    >
-      {mobile ? (
+  const panelContent = open ? (
+    <CancelAction.Provider value={action}>
+      <SafeArea.View
+        edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
+        style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16, paddingBottom: 24 }}
+      >
+        <div
+          style={{
+            position: 'relative',
+            display: 'flex',
+            width: '100%',
+            alignItems: 'center',
+            flexDirection: 'column',
+            paddingTop: mobile ? 22 : 0,
+            marginBottom: 10,
+          }}
+        >
+          <AppLogo />
+          <CloseButton onClose={dismiss} scheme={scheme} />
+        </div>
+        <div style={{ paddingInline: 6 }}>
+          {signedIn && !loading ? (
+            reporting && feedback ? (
+              <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
+            ) : (
+              <Account
+                api={api}
+                desktop={!mobile}
+                onFeedback={!mobile && feedback ? () => setReporting(true) : undefined}
+              />
+            )
+          ) : mobile ? (
+            <>
+              <MobileSignIn api={api} loading={loading} config={methods} />
+              <mobile.Agreement site={site} />
+            </>
+          ) : (
+            <DesktopSignIn api={api} loading={loading} config={methods} />
+          )}
+        </div>
+      </SafeArea.View>
+    </CancelAction.Provider>
+  ) : null
+  if (mobile) {
+    return (
+      <>
         <mobile.Screen
           api={api}
           home={Home}
@@ -330,7 +369,29 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           onLogin={() => setOpen(true)}
           customChrome={customChrome}
         />
-      ) : DesktopWelcome && !signedIn ? (
+        {open ? (
+          <Dialog.Root
+            open
+            onOpenChange={(next) => {
+              if (!next) dismiss()
+            }}
+            presentation="sheet"
+          >
+            <Panel open scheme={scheme} dismiss={dismiss}>
+              {panelContent}
+            </Panel>
+          </Dialog.Root>
+        ) : null}
+      </>
+    )
+  }
+  return (
+    <Dialog.Root
+      open={open}
+      onOpenChange={(next) => (next ? setOpen(true) : dismiss())}
+      presentation="adaptive"
+    >
+      {DesktopWelcome && !signedIn ? (
         <DesktopWelcome onContinue={() => setOpen(true)} paused={open} />
       ) : (
         <Home
@@ -364,49 +425,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
         />
       )}
       <Panel open={open} scheme={scheme} dismiss={dismiss}>
-        {open ? (
-          <CancelAction.Provider value={action}>
-            <SafeArea.View
-              edges={{ left: 'maximum', right: 'maximum', bottom: 'maximum' }}
-              style={{ paddingTop: 16, paddingLeft: 16, paddingRight: 16, paddingBottom: 24 }}
-            >
-              <div
-                style={{
-                  position: 'relative',
-                  display: 'flex',
-                  width: '100%',
-                  alignItems: 'center',
-                  flexDirection: 'column',
-                  paddingTop: mobile ? 22 : 0,
-                  marginBottom: 10,
-                }}
-              >
-                <AppLogo />
-                <CloseButton onClose={dismiss} scheme={scheme} />
-              </div>
-              <div style={{ paddingInline: 6 }}>
-                {signedIn && !loading ? (
-                  reporting && feedback ? (
-                    <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
-                  ) : (
-                    <Account
-                      api={api}
-                      desktop={!mobile}
-                      onFeedback={!mobile && feedback ? () => setReporting(true) : undefined}
-                    />
-                  )
-                ) : mobile ? (
-                  <>
-                    <MobileSignIn api={api} loading={loading} config={methods} />
-                    <mobile.Agreement site={site} />
-                  </>
-                ) : (
-                  <DesktopSignIn api={api} loading={loading} config={methods} />
-                )}
-              </div>
-            </SafeArea.View>
-          </CancelAction.Provider>
-        ) : null}
+        {panelContent}
       </Panel>
     </Dialog.Root>
   )

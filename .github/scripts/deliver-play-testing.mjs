@@ -123,10 +123,7 @@ async function main() {
   let committed = false;
 
   try {
-    const existing = ((await api("GET", `${editPath}/bundles`))?.bundles ?? []).find(
-      (b) => Number(b?.versionCode) === versionCode,
-    );
-    if (!existing) {
+    try {
       const uploaded = await api("POST", `${editPath}/bundles?uploadType=media`, {
         body: readFileSync(aabPath),
         contentType: "application/octet-stream",
@@ -137,8 +134,19 @@ async function main() {
           `Uploaded bundle versionCode ${uploaded?.versionCode} did not match expected ${versionCode}.`,
         );
       }
-    } else {
-      console.log(`Bundle versionCode ${versionCode} is already uploaded; assigning to ${track}.`);
+    } catch (error) {
+      if (
+        (error?.status === 400 || error?.status === 403 || error?.status === 409) &&
+        /already (?:been )?used|already exists/i.test(error?.apiMessage || error?.message || "")
+      ) {
+        const existing = ((await api("GET", `${editPath}/bundles`))?.bundles ?? []).find(
+          (b) => Number(b?.versionCode) === versionCode,
+        );
+        if (!existing) throw error;
+        console.log(`Bundle versionCode ${versionCode} is already uploaded; assigning to ${track}.`);
+      } else {
+        throw error;
+      }
     }
 
     const assignAndCommit = async (status) => {

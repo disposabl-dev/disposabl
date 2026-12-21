@@ -9,6 +9,9 @@ on:
 permissions:
   contents: read
 
+env:
+  ONE_VERSION: '3.17.0'
+
 concurrency: publish-cli-${{ github.ref }}
 
 jobs:
@@ -31,6 +34,18 @@ jobs:
           node-version: '24'
           package-manager-cache: false
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Cache One CLI
+        uses: actions/cache@v5
+        with:
+          path: ~/.local/bin/one
+          key: one-cli-${{ runner.os }}-${{ env.ONE_VERSION }}
       - name: Install workspace dependencies
         working-directory: .
         run: bun install --frozen-lockfile

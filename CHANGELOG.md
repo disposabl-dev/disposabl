@@ -11,6 +11,23 @@ Disposabl feels calmer, sharper, and easier to navigate across the website, mobi
 - Preview live deployed apps right inside the Mac app with Desktop and Phone frame toggles, reload, Light and Dark appearance controls, resizable split panes, and a full native macOS menu bar.
 - Try the interactive website showcase across Web and iPhone frames that stay in sync live as you tap, navigate easily on phones with a new mobile menu, and enjoy cleaner typography, dialogs, and coded welcome previews on iPhone, Android, and Mac.
 
+### Faster app updates, stronger preview proofs, and automatic issue grouping
+Platforms: iOS, Android, Mac, Web
+
+Updates now ship much faster across every platform, and app previews show clearer verification confidence at a glance.
+
+- Backend-only and web-only edits skip unnecessary mobile and Mac rebuilds, while mobile over-the-air updates publish immediately in parallel instead of waiting behind full app builds.
+- Previews now surface a clear verification score and design check badge alongside Before and After proofs.
+- Repeated bug reports and runtime errors from generated apps automatically group into a single GitHub issue instead of creating duplicates.
+
+### Cleaner built-in app design and expanded native controls
+Platforms: iOS, Android, Mac, Web
+
+Apps built with Disposabl now draw from a richer library of native controls and calmer visual defaults from the first screen.
+
+- Added native dropdown menus, filter chips, pickers, grouped lists, search fields, tabs, banners, and confirmation dialogs across iPhone, Android, Mac, and web.
+- Guided the builder to match each screen's design to its purpose, keeping everyday tools calm and native while giving landing pages clear visual focus.
+
 ## 2026-12-20
 
 ### Native iOS Liquid Glass, Android Material 3, and macOS apps by default
