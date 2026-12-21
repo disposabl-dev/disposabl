@@ -1,9 +1,12 @@
 // Run from apps/app. One's --update-feed flow requires Developer ID and
 // notarization. Link Sparkle into the Swift package for ad hoc builds instead.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { createHash, createPrivateKey, createPublicKey, hkdfSync } from "node:crypto";
-import { copyFileSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { basename, resolve } from "node:path";
+
+const SPARKLE_VERSION = "2.10.1";
+const SPARKLE_SHA256 = "4c2e48a3e50ebcc2c88a58a4c7264a1a99c3c31857ce754357afb9cdb323022a";
 
 const { id, macosId = id, name, version: manifestVersion, updates } = JSON.parse(readFileSync("../../disposabl.json", "utf8"));
 const macId = macosId || id;
@@ -17,6 +20,21 @@ const dist = resolve(output, "updates");
 const tools = resolve(".one/sparkle");
 const framework = resolve(tools, "Sparkle.xcframework/macos-arm64_x86_64");
 const run = (cmd, args) => execFileSync(cmd, args, { stdio: "inherit" });
+
+function runAsync(cmd, args, opts = {}) {
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(cmd, args, { stdio: opts.input !== undefined ? ["pipe", "inherit", "inherit"] : "inherit" });
+    if (opts.input !== undefined) {
+      child.stdin.write(opts.input);
+      child.stdin.end();
+    }
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) resolvePromise();
+      else reject(new Error(`${cmd} ${args[0] ?? ""} exited with code ${code}`));
+    });
+  });
+}
 
 function signingKey() {
   const key = createPrivateKey(pem);
@@ -33,24 +51,47 @@ function signingKey() {
 }
 
 function prepareSparkle() {
-  const version = "2.10.1";
-  const url = `https://github.com/sparkle-project/Sparkle/releases/download/${version}/Sparkle-for-Swift-Package-Manager.zip`;
-  const zip = resolve(tools, "Sparkle.zip");
-  rmSync(tools, { recursive: true, force: true });
-  mkdirSync(tools, { recursive: true });
-  run("curl", ["-fsSL", "--retry", "3", "-o", zip, url]);
-  const digest = createHash("sha256").update(readFileSync(zip)).digest("hex");
-  if (digest !== "4c2e48a3e50ebcc2c88a58a4c7264a1a99c3c31857ce754357afb9cdb323022a") {
-    throw new Error(`Sparkle ${version} SHA-256 mismatch`);
+  const versionStamp = resolve(tools, ".version");
+  const cachedReady =
+    existsSync(versionStamp) &&
+    readFileSync(versionStamp, "utf8").trim() === SPARKLE_VERSION &&
+    existsSync(resolve(framework, "Sparkle.framework")) &&
+    existsSync(resolve(tools, "bin/generate_appcast")) &&
+    existsSync(resolve(tools, "bin/sign_update"));
+
+  if (!cachedReady) {
+    const url = `https://github.com/sparkle-project/Sparkle/releases/download/${SPARKLE_VERSION}/Sparkle-for-Swift-Package-Manager.zip`;
+    const zip = resolve(tools, "Sparkle.zip");
+    rmSync(tools, { recursive: true, force: true });
+    mkdirSync(tools, { recursive: true });
+    run("curl", ["-fsSL", "--retry", "3", "-o", zip, url]);
+    const digest = createHash("sha256").update(readFileSync(zip)).digest("hex");
+    if (digest !== SPARKLE_SHA256) {
+      throw new Error(`Sparkle ${SPARKLE_VERSION} SHA-256 mismatch`);
+    }
+    run("unzip", ["-q", zip, "-d", tools]);
+    rmSync(zip, { force: true });
+    writeFileSync(versionStamp, `${SPARKLE_VERSION}\n`);
   }
-  run("unzip", ["-q", zip, "-d", tools]);
-  // One 3.5 reads these flags when it compiles and links the AppMenu dylib.
+
+  // One 3.5+ reads these flags when it compiles and links the AppMenu dylib.
   process.env.PEACH_HOST_PACKAGES = resolve(tools, "link.json");
   writeFileSync(process.env.PEACH_HOST_PACKAGES, JSON.stringify({
     swiftFlags: [`-F${framework}`],
     linkFlags: [`-F${framework}`, "-framework", "Sparkle"],
     inputs: [], resources: [],
   }));
+}
+
+function currentGitCommit() {
+  if (process.env.GITHUB_SHA && /^[0-9a-f]{40}$/i.test(process.env.GITHUB_SHA)) {
+    return process.env.GITHUB_SHA;
+  }
+  try {
+    return execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+  } catch {
+    return "";
+  }
 }
 
 const key = updates && site && pem ? signingKey() : null;
@@ -108,33 +149,49 @@ if (key) {
 run("codesign", ["--force", "--sign", "-", "--preserve-metadata=entitlements", app]);
 run("codesign", ["--verify", "--deep", "--strict", app]);
 
-// Package a DMG with an Applications shortcut so users can drag the app into /Applications for Sparkle updates.
+// Package the DMG (fast zlib-level=1) and Sparkle update archive in parallel.
 const volumeName = (name || "App").replace(/[/:\0]+/g, " ").trim() || "App";
 const stage = resolve(output, "dmg");
 const dmg = resolve(output, "release.dmg");
-rmSync(stage, { recursive: true, force: true });
-rmSync(dmg, { force: true });
-mkdirSync(stage, { recursive: true });
-run("ditto", [app, resolve(stage, basename(app))]);
-symlinkSync("/Applications", resolve(stage, "Applications"));
-run("hdiutil", ["create", "-volname", volumeName, "-srcfolder", stage, "-ov", "-format", "UDZO", dmg]);
-run("hdiutil", ["verify", dmg]);
-rmSync(stage, { recursive: true, force: true });
 
-if (key) {
+async function buildDmg() {
+  rmSync(stage, { recursive: true, force: true });
+  rmSync(dmg, { force: true });
+  mkdirSync(stage, { recursive: true });
+  await runAsync("ditto", [app, resolve(stage, basename(app))]);
+  symlinkSync("/Applications", resolve(stage, "Applications"));
+  await runAsync("hdiutil", [
+    "create", "-volname", volumeName, "-srcfolder", stage, "-ov", "-format", "UDZO",
+    "-imagekey", "zlib-level=1", dmg,
+  ]);
+  await runAsync("hdiutil", ["verify", dmg]);
+  rmSync(stage, { recursive: true, force: true });
+}
+
+async function buildSparkleFeed() {
+  if (!key) return;
   const archive = resolve(output, "release.zip");
-  run("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, archive]);
+  await runAsync("ditto", ["-c", "-k", "--sequesterRsrc", "--keepParent", app, archive]);
   if (statSync(archive).size > 100 * 1024 * 1024) {
     throw new Error("The macOS ZIP exceeds the 100 MiB Convex HTTP response limit");
   }
-  mkdirSync(dist);
+  mkdirSync(dist, { recursive: true });
   copyFileSync(archive, resolve(dist, `update-${build}.zip`));
   writeFileSync(resolve(dist, "index.html"), "<!doctype html><title>macOS updates</title>");
-  // Pass the derived seed only to Sparkle, through stdin.
-  const sparkle = (tool, args) => execFileSync(resolve(tools, "bin", tool), ["--ed-key-file", "-", ...args], {
-    input: key.seed.toString("base64"), stdio: ["pipe", "inherit", "inherit"],
-  });
-  sparkle("generate_appcast", ["--download-url-prefix", base.href, "--maximum-deltas", "0", dist]);
-  sparkle("sign_update", ["--verify", resolve(dist, "appcast.xml")]);
+  // Stamp gitCommit so plan-release.ts can skip macOS rebuilds on backend/docs/web-only merges.
+  const gitCommit = currentGitCommit();
+  writeFileSync(
+    resolve(dist, "release-meta.json"),
+    JSON.stringify({ gitCommit, build, version: shortVersion, builtAt: new Date().toISOString() }, null, 2) + "\n",
+  );
+  const seedB64 = key.seed.toString("base64");
+  await runAsync(resolve(tools, "bin", "generate_appcast"), [
+    "--ed-key-file", "-", "--download-url-prefix", base.href, "--maximum-deltas", "0", dist,
+  ], { input: seedB64 });
+  await runAsync(resolve(tools, "bin", "sign_update"), [
+    "--ed-key-file", "-", "--verify", resolve(dist, "appcast.xml"),
+  ], { input: seedB64 });
   key.seed.fill(0);
 }
+
+await Promise.all([buildDmg(), buildSparkleFeed()]);

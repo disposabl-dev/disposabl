@@ -6,7 +6,7 @@ import { latestDeployments } from "../deployments/internal";
 import { internalMutation, platform } from "../functions";
 import { brandDeployment, ensure, previewHostname, previewOriginFor } from "../lib/core";
 import { preview as previewMachine } from "../machines";
-import { presentedDeployment, presentedPreview, proofItem, proofStage, verificationChecks } from "../states";
+import { presentedDeployment, presentedPreview, proofItem, proofMergeTier, proofProducer, proofStage, proofVerdict, verificationChecks } from "../states";
 
 export { presentedPreview };
 
@@ -25,7 +25,12 @@ export const proofUrlItem = v.object({
 export const verificationInput = v.object({
   summary: v.optional(v.string()),
   baseRef: v.optional(v.string()),
+  baseSha: v.optional(v.string()),
   commitSha: v.optional(v.string()),
+  producer: v.optional(proofProducer),
+  confidenceScore: v.optional(v.number()),
+  mergeTier: v.optional(proofMergeTier),
+  verdict: v.optional(proofVerdict),
   checks: v.optional(verificationChecks),
 });
 
@@ -224,7 +229,14 @@ export const attachProof = platform.internalMutation({
       ? {
           ...(verification.summary?.trim() ? { summary: verification.summary.trim().slice(0, 2000) } : {}),
           ...(verification.baseRef?.trim() ? { baseRef: verification.baseRef.trim().slice(0, 120) } : {}),
+          ...(verification.baseSha?.trim() ? { baseSha: verification.baseSha.trim().slice(0, 64) } : {}),
           ...(verification.commitSha?.trim() ? { commitSha: verification.commitSha.trim().slice(0, 64) } : {}),
+          ...(verification.producer ? { producer: verification.producer } : {}),
+          ...(typeof verification.confidenceScore === "number"
+            ? { confidenceScore: Math.max(0, Math.min(100, Math.round(verification.confidenceScore))) }
+            : {}),
+          ...(verification.mergeTier ? { mergeTier: verification.mergeTier } : {}),
+          ...(verification.verdict ? { verdict: verification.verdict } : {}),
           ...(verification.checks ? { checks: verification.checks } : {}),
           updatedAt: Date.now(),
         }

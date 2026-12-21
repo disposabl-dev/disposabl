@@ -32,6 +32,24 @@ export const proofItem = v.object({
   stage: v.optional(proofStage),
 });
 
+export const proofProducer = v.union(
+  v.literal("agent-peach"),
+  v.literal("agent-web"),
+  v.literal("dev-local"),
+  v.literal("ci-smoke"),
+);
+export const proofMergeTier = v.union(
+  v.literal("auto_merge"),
+  v.literal("auto_fix"),
+  v.literal("human_review"),
+);
+export const proofVerdict = v.union(
+  v.literal("held"),
+  v.literal("broken"),
+  v.literal("needs_human"),
+  v.literal("unverified"),
+);
+
 export const verificationChecks = v.object({
   checkErrors: v.optional(v.number()),
   verifyPassed: v.optional(v.number()),
@@ -40,12 +58,23 @@ export const verificationChecks = v.object({
   slowFramePct: v.optional(v.number()),
   consoleErrors: v.optional(v.number()),
   propertyTestsPassed: v.optional(v.number()),
+  propertyTestsFailed: v.optional(v.number()),
+  designScore: v.optional(v.number()),
+  p0Count: v.optional(v.number()),
+  p1Count: v.optional(v.number()),
+  assertionsPassed: v.optional(v.number()),
+  assertionsFailed: v.optional(v.number()),
 });
 
 export const previewVerification = v.object({
   summary: v.optional(v.string()),
   baseRef: v.optional(v.string()),
+  baseSha: v.optional(v.string()),
   commitSha: v.optional(v.string()),
+  producer: v.optional(proofProducer),
+  confidenceScore: v.optional(v.number()),
+  mergeTier: v.optional(proofMergeTier),
+  verdict: v.optional(proofVerdict),
   checks: v.optional(verificationChecks),
   updatedAt: v.number(),
 });

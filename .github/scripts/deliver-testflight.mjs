@@ -15,9 +15,9 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash, randomBytes, sign } from "node:crypto";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 const appleOrigin = "https://api.appstoreconnect.apple.com";
 
@@ -96,14 +96,10 @@ async function resolveAppStoreProfile(creds, bundleId, certSha1Hex) {
     throw new Error(`Bundle ID ${bundleId} not found in App Store Connect.`);
   }
 
-  const profilesRes = await ascFetch(
-    creds,
-    `/v1/bundleIds/${bundleRecord.id}/profiles?limit=50`,
-  );
-  const certsRes = await ascFetch(
-    creds,
-    `/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=50`,
-  );
+  const [profilesRes, certsRes] = await Promise.all([
+    ascFetch(creds, `/v1/bundleIds/${bundleRecord.id}/profiles?limit=50`),
+    ascFetch(creds, `/v1/certificates?filter[certificateType]=DISTRIBUTION,IOS_DISTRIBUTION&limit=50`),
+  ]);
   let matchedCertId = null;
   for (const cert of certsRes?.data ?? []) {
     const content = cert?.attributes?.certificateContent;
@@ -217,11 +213,18 @@ async function main() {
     writeFileSync(profilePlistPath, profileXml, { mode: 0o600 });
 
     const unpackedDir = join(scratch, "unpacked");
-    run("ditto", ["-x", "-k", ipaPath, unpackedDir]);
     const payloadDir = join(unpackedDir, "Payload");
-    const appName = runCapture("ls", [payloadDir]).trim().split("\n").find((entry) => entry.endsWith(".app"));
-    if (!appName) throw new Error("No .app bundle found inside IPA Payload/");
-    const appDir = join(payloadDir, appName);
+    let appDir;
+    if (statSync(ipaPath).isDirectory() && ipaPath.endsWith(".app")) {
+      run("mkdir", ["-p", payloadDir]);
+      appDir = join(payloadDir, basename(ipaPath));
+      run("ditto", [ipaPath, appDir]);
+    } else {
+      run("ditto", ["-x", "-k", ipaPath, unpackedDir]);
+      const appName = runCapture("ls", [payloadDir]).trim().split("\n").find((entry) => entry.endsWith(".app"));
+      if (!appName) throw new Error("No .app bundle found inside IPA Payload/");
+      appDir = join(payloadDir, appName);
+    }
 
     const origEntitlementsPath = join(scratch, "original-entitlements.plist");
     const origEnt = spawnSync("codesign", ["--display", "--entitlements", "-", "--xml", appDir], {
