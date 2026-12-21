@@ -8,6 +8,7 @@ import { requireConnections } from "../connections/flows";
 import { resolveStoreGithubEntries } from "../connections/stores";
 import { updateConvexDeploymentEnvVars } from "../lib/convex";
 import {
+  appOrigin,
   appSecretScope,
   defaultPackageName,
   ensure,
@@ -132,22 +133,28 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   );
   await ctx.runMutation(internal.apps.secrets.upsertMany, { userId, appId, rows: sealedRows });
 
-  // Automatically inherit account-level Apple/Google OAuth defaults on new authenticated apps.
+  // Configure the branded .disposabl.xyz origin on every newly generated app so
+  // OAuth discovery, consent links, and MCP metadata avoid *.convex.site URLs.
+  const autoChanges: Array<{ name: string; value: string }> = [
+    { name: "DISPOSABL_SITE_URL", value: appOrigin(slug) },
+  ];
   const normalizedFeatures = features && [...new Set(features)];
+  let nextAuthSettings:
+    | {
+        appleEnabled?: boolean;
+        appleServicesId?: string;
+        googleEnabled?: boolean;
+        googleMode?: "account";
+      }
+    | undefined;
   if (normalizedFeatures?.includes("authentication")) {
     const [accountApple, accountGoogle] = await Promise.all([
       resolveAccountAppleAuth(ctx, userId).catch(() => null),
       resolveAccountGoogleAuth(ctx, userId).catch(() => null),
     ]);
-    const autoChanges: Array<{ name: string; value: string }> = [];
-    const nextAuthSettings: {
-      appleEnabled?: boolean;
-      appleServicesId?: string;
-      googleEnabled?: boolean;
-      googleMode?: "account";
-    } = {};
+    const authPatch: NonNullable<typeof nextAuthSettings> = {};
     if (accountApple?.defaultServicesId) {
-      nextAuthSettings.appleEnabled = true;
+      authPatch.appleEnabled = true;
       autoChanges.push(
         { name: "AUTH_APPLE_CLIENT_ID", value: accountApple.defaultServicesId },
         { name: "AUTH_APPLE_TEAM_ID", value: accountApple.teamId },
@@ -156,21 +163,22 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
       );
     }
     if (accountGoogle) {
-      nextAuthSettings.googleEnabled = true;
-      nextAuthSettings.googleMode = "account";
+      authPatch.googleEnabled = true;
+      authPatch.googleMode = "account";
       autoChanges.push(
         { name: "AUTH_GOOGLE_CLIENT_ID", value: accountGoogle.clientId },
         { name: "AUTH_GOOGLE_CLIENT_SECRET", value: accountGoogle.clientSecret },
       );
     }
-    if (autoChanges.length) {
-      await updateConvexDeploymentEnvVars(convexProject.deployKey, autoChanges).catch(() => {});
-      await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
-        userId,
-        appId,
-        authSettings: nextAuthSettings,
-      });
-    }
+    if (Object.keys(authPatch).length) nextAuthSettings = authPatch;
+  }
+  await updateConvexDeploymentEnvVars(convexProject.deployKey, autoChanges).catch(() => {});
+  if (nextAuthSettings) {
+    await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
+      userId,
+      appId,
+      authSettings: nextAuthSettings,
+    });
   }
 
   void log("app_create_done", Date.now() - tStart, { appId, slug, packageName: resolvedPackageName, owner: github.owner });

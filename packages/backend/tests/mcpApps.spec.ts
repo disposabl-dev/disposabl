@@ -7,6 +7,11 @@ import {
   MCP_APP_MIME_TYPE,
   normalizeResourceName,
 } from "@disposabl/kit/server/lib/mcpApps";
+import {
+  DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS,
+  resolvePlatformConsentUrl,
+  resolvePlatformSiteUrl,
+} from "@disposabl/kit/server/lib/platforms.js";
 import { convexTest } from "convex-test";
 import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
@@ -339,15 +344,90 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     });
   });
 
-  test("unauthenticated resources/list delegates to McpServer for 401 WWW-Authenticate", async () => {
+  test("unauthenticated POST /mcp returns trimmed WWW-Authenticate and actionable JSON body", async () => {
     const t = setupMcpTest({});
-    const res = await t.fetch("/mcp", {
+    for (const method of ["initialize", "resources/list"]) {
+      const res = await t.fetch("/mcp", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} }),
+      });
+      expect(res.status).toBe(401);
+      const challenge = res.headers.get("WWW-Authenticate") ?? "";
+      expect(challenge).toBe(`Bearer resource_metadata="${TEST_SITE_URL}/.well-known/oauth-protected-resource/mcp"`);
+      expect(challenge).not.toContain("scope=");
+      const body = (await res.json()) as any;
+      expect(body.error).toBe("unauthorized");
+      expect(body.error_description).toContain(`${TEST_SITE_URL}/.well-known/oauth-protected-resource/mcp`);
+      expect(body.error_description).toContain(`${TEST_SITE_URL}/connect`);
+      expect(body.resource_metadata).toBe(`${TEST_SITE_URL}/.well-known/oauth-protected-resource/mcp`);
+      expect(body.authorization_server).toBe(`${TEST_SITE_URL}/.well-known/oauth-authorization-server`);
+    }
+
+    const badTokenRes = await t.fetch("/mcp", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "resources/list", params: {} }),
+      headers: {
+        Authorization: "Bearer invalid_token_value",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "initialize", params: {} }),
     });
-    expect(res.status).toBe(401);
-    expect(res.headers.get("WWW-Authenticate")).toContain("Bearer");
+    expect(badTokenRes.status).toBe(401);
+    const badChallenge = badTokenRes.headers.get("WWW-Authenticate") ?? "";
+    expect(badChallenge).toContain('error="invalid_token"');
+    expect(badChallenge).not.toContain("scope=");
+    expect(((await badTokenRes.json()) as any).error).toBe("invalid_token");
+  });
+
+  test("OAuth metadata advertises CIMD support and serves well-known discovery aliases", async () => {
+    const t = setupMcpTest({});
+    for (const path of [
+      "/.well-known/oauth-authorization-server",
+      "/.well-known/oauth-authorization-server/mcp",
+      "/.well-known/openid-configuration",
+      "/.well-known/openid-configuration/mcp",
+    ]) {
+      const res = await t.fetch(path, { method: "GET" });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("Access-Control-Allow-Origin")).toBe("*");
+      const metadata = (await res.json()) as any;
+      expect(metadata.issuer).toBe(TEST_SITE_URL);
+      expect(metadata.client_id_metadata_document_supported).toBe(true);
+      expect(metadata.authorization_endpoint).toBe(`${TEST_SITE_URL}/mcp/oauth/authorize`);
+      expect(metadata.token_endpoint).toBe(`${TEST_SITE_URL}/mcp/oauth/token`);
+      expect(metadata.registration_endpoint).toBe(`${TEST_SITE_URL}/mcp/oauth/register`);
+
+      const preflight = await t.fetch(path, { method: "OPTIONS" });
+      expect(preflight.status).toBe(204);
+      expect(preflight.headers.get("Access-Control-Allow-Origin")).toBe("*");
+    }
+    expect(DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS).toContain("claude.ai");
+    expect(DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS).toContain("chatgpt.com");
+    expect(DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS).toContain("vscode.dev");
+  });
+
+  test("platform siteUrl and consentUrl prefer DISPOSABL_SITE_URL / branded domains over *.convex.site", () => {
+    const savedDisposablSiteUrl = process.env.DISPOSABL_SITE_URL;
+    try {
+      process.env.DISPOSABL_SITE_URL = "https://pocket-chef.disposabl.xyz";
+      expect(resolvePlatformSiteUrl()).toBe("https://pocket-chef.disposabl.xyz");
+      expect(resolvePlatformSiteUrl("https://reliable-caiman-910.convex.site")).toBe(
+        "https://pocket-chef.disposabl.xyz",
+      );
+      expect(resolvePlatformSiteUrl("https://chef.example.com")).toBe("https://chef.example.com");
+      expect(
+        resolvePlatformConsentUrl(
+          "https://reliable-caiman-910.convex.site/connect",
+          "https://pocket-chef.disposabl.xyz",
+        ),
+      ).toBe("https://pocket-chef.disposabl.xyz/connect");
+      expect(
+        resolvePlatformConsentUrl("https://www.disposabl.dev/connect", "https://www.disposabl.dev"),
+      ).toBe("https://www.disposabl.dev/connect");
+    } finally {
+      if (savedDisposablSiteUrl === undefined) delete process.env.DISPOSABL_SITE_URL;
+      else process.env.DISPOSABL_SITE_URL = savedDisposablSiteUrl;
+    }
   });
 
   test("2025-03-26 JSON-RPC batch combines tools/list enrichment and resources/list", async () => {

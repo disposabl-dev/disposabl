@@ -142,15 +142,39 @@ function applyMcpCors(server: McpServer, request: Request, response: Response): 
   return response;
 }
 
+const PUBLIC_OAUTH_CORS: Record<string, string> = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Authorization, Content-Type, MCP-Protocol-Version",
+};
+
 function unauthorizedResponse(server: McpServer, request: Request): Response {
   const hasAuth = Boolean(request.headers.get("Authorization"));
-  const scopes = Object.keys(server.options.scopes ?? {});
+  const resourceMetadataUrl = `${server.siteUrl}/.well-known/oauth-protected-resource${server.path}`;
+  const authServerMetadataUrl = `${server.siteUrl}/.well-known/oauth-authorization-server`;
+  // Omit the full tool scope list on initial 401 challenges (RFC 6750/9728):
+  // clients discover scopes_supported via PRM and @convex-dev/mcp grants all
+  // scopes when omitted. Step-up 403 responses still carry the required scope.
   const params = [
-    `resource_metadata="${server.siteUrl}/.well-known/oauth-protected-resource${server.path}"`,
+    `resource_metadata="${resourceMetadataUrl}"`,
     ...(hasAuth ? ['error="invalid_token"'] : []),
-    ...(scopes.length ? [`scope="${scopes.join(" ")}"`] : []),
   ];
-  return applyMcpCors(server, request, jsonRes({ error: hasAuth ? "invalid_token" : "unauthorized" }, 401, { "WWW-Authenticate": `Bearer ${params.join(", ")}` }));
+  return applyMcpCors(
+    server,
+    request,
+    jsonRes(
+      {
+        error: hasAuth ? "invalid_token" : "unauthorized",
+        error_description: hasAuth
+          ? `Access token is invalid or expired. Re-authenticate via OAuth using ${resourceMetadataUrl} or manage connections at ${server.options.consentUrl}.`
+          : `Authentication required. Connect via OAuth using ${resourceMetadataUrl} (authorization server: ${authServerMetadataUrl}, consent page: ${server.options.consentUrl}).`,
+        resource_metadata: resourceMetadataUrl,
+        authorization_server: authServerMetadataUrl,
+      },
+      401,
+      { "WWW-Authenticate": `Bearer ${params.join(", ")}` },
+    ),
+  );
 }
 
 const resourceVisible = (r: ResolvedMcpUiResource, user: McpUser) => r.scopes.length === 0 || r.scopes.some((s) => user.scopes.includes(s));
@@ -190,8 +214,7 @@ export function registerMcpRoutesWithApps(
   server: McpServer,
   config: { toolMeta: Map<string, ResolvedMcpUiToolMeta>; resources: Map<string, ResolvedMcpUiResource>; readHtml?: McpUiHtmlLoader },
 ) {
-  if (config.resources.size === 0) return server.registerRoutes(http);
-
+  const hasApps = config.resources.size > 0;
   const serverInfo = { name: server.options.name, version: server.options.version, ...(server.options.title ? { title: server.options.title } : {}) };
 
   const handleResourceRequest = async (ctx: ToolCtx, request: Request, body: Record<string, unknown>, user: McpUser, isModern: boolean): Promise<Response> => {
@@ -249,9 +272,11 @@ export function registerMcpRoutesWithApps(
 
   const wrappedPostHandler = httpActionGeneric(async (ctx, request) => {
     const rawBody = await request.text();
-    const forward = (bodyText = rawBody) =>
-      server.handleMcp(ctx, new Request(request.url, { method: request.method, headers: request.headers, body: bodyText }));
-    if (!rawBody.includes("resources/") && !rawBody.includes("initialize") && !rawBody.includes("server/discover") && !rawBody.includes("tools/list")) {
+    const forward = async (bodyText = rawBody) => {
+      const res = await server.handleMcp(ctx, new Request(request.url, { method: request.method, headers: request.headers, body: bodyText }));
+      return res.status === 401 ? unauthorizedResponse(server, request) : res;
+    };
+    if (!hasApps || (!rawBody.includes("resources/") && !rawBody.includes("initialize") && !rawBody.includes("server/discover") && !rawBody.includes("tools/list"))) {
       return forward();
     }
 
@@ -335,4 +360,19 @@ export function registerMcpRoutesWithApps(
     http.route(spec);
   };
   server.registerRoutes(proxyHttp);
+
+  const asmHandler = httpActionGeneric(async () =>
+    jsonRes(server.authorizationServerMetadata(), 200, PUBLIC_OAUTH_CORS),
+  );
+  const preflightHandler = httpActionGeneric(
+    async () => new Response(null, { status: 204, headers: PUBLIC_OAUTH_CORS }),
+  );
+  for (const path of [
+    `/.well-known/oauth-authorization-server${server.path}`,
+    "/.well-known/openid-configuration",
+    `/.well-known/openid-configuration${server.path}`,
+  ]) {
+    http.route({ path, method: "GET", handler: asmHandler });
+    http.route({ path, method: "OPTIONS", handler: preflightHandler });
+  }
 }
