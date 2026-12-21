@@ -2,6 +2,14 @@
 
 ## 2026-12-21
 
+### Fix mobile crash when signing in
+Platforms: iOS, Android
+
+Signing in from the welcome screen now transitions smoothly into your workspace without crashing.
+
+- Dismisses the sign-in sheet cleanly before loading your workspace so signing in with Apple, Google, or a password stays rock solid.
+- Opens straight into your workspace when you are already signed in instead of briefly flashing the welcome screen.
+
 ### Custom app logos, package names, and real installer filenames
 Platforms: iOS, Android, Mac, Web
 

@@ -301,17 +301,41 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
   const [reporting, setReporting] = useState(false)
+  const [mobileSignedIn, setMobileSignedIn] = useState(signedIn)
+  const [closingForAuth, setClosingForAuth] = useState(false)
   useEffect(() => {
-    if (signedIn) {
-      setOpen(false)
+    if (!mobile) {
+      if (signedIn) setOpen(false)
+      return
     }
-  }, [signedIn])
+    if (!signedIn) {
+      setClosingForAuth(false)
+      setMobileSignedIn(false)
+      return
+    }
+    if (open) {
+      // Dismiss the native iOS/Android auth sheet before swapping Welcome -> Tabs
+      // so Peach never retires root layers while a native modal sheet is presented.
+      setClosingForAuth(true)
+      setOpen(false)
+      return
+    }
+    if (closingForAuth) {
+      const timer = setTimeout(() => {
+        setClosingForAuth(false)
+        setMobileSignedIn(true)
+      }, 220)
+      return () => clearTimeout(timer)
+    }
+    setMobileSignedIn(true)
+  }, [signedIn, open, closingForAuth])
   const { action, dismiss } = useDialogClose(() => {
     setReporting(false)
     setOpen(false)
   })
   if (methods?.enabled === false)
     return <OfflineHome home={Home} feedback={feedback} customChrome={customChrome} />
+  const showAccount = signedIn && !loading && (!mobile || mobileSignedIn)
   const panelContent = open ? (
     <CancelAction.Provider value={action}>
       <SafeArea.View
@@ -333,7 +357,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           <CloseButton onClose={dismiss} scheme={scheme} />
         </div>
         <div style={{ paddingInline: 6 }}>
-          {signedIn && !loading ? (
+          {showAccount ? (
             reporting && feedback ? (
               <FeedbackForm api={feedback} onClose={() => setReporting(false)} />
             ) : (
@@ -362,11 +386,14 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
           api={api}
           home={Home}
           feedback={feedback}
-          signedIn={signedIn}
+          signedIn={mobileSignedIn}
+          authLoading={loading && !open && !closingForAuth}
           userLabel={account?.label}
           paused={open}
           site={site}
-          onLogin={() => setOpen(true)}
+          onLogin={() => {
+            if (!loading && !closingForAuth) setOpen(true)
+          }}
           customChrome={customChrome}
         />
         {open ? (

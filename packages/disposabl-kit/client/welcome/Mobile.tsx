@@ -20,6 +20,7 @@ import { StorePanel, StoreSession, useStorePaymentStatus } from '../payments/Pay
 import { plans, topups } from '../../payments'
 import { store } from '../payments/Store'
 import { ModalClose } from '../ui'
+import { AppLogo } from '../AppLogo'
 import { Welcome } from './Welcome'
 
 export type MobileHomeProps = {
@@ -38,6 +39,7 @@ type Props = {
   feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
+  authLoading?: boolean
   userLabel?: string
   paused?: boolean
   onLogin?: () => void
@@ -432,6 +434,7 @@ function MobileScreen({
   feedback: feedbackApi,
   site,
   signedIn,
+  authLoading,
   userLabel,
   paused,
   onLogin,
@@ -492,14 +495,24 @@ function MobileScreen({
       setReporting(false)
     }
   }, [signedIn])
-  if (onLogin && !signedIn)
-    return (
-      <Welcome
-        onContinue={onLogin}
-        paused={paused}
-        haptics={haptics}
-      />
-    )
+  if (onLogin && !signedIn) {
+    if (authLoading) {
+      return (
+        <SafeArea.View
+          className={'mobile-shell mobile-' + scheme}
+          style={{
+            '--accent': accent,
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <AppLogo size={40} />
+        </SafeArea.View>
+      )
+    }
+    return <Welcome onContinue={onLogin} paused={paused} haptics={haptics} />
+  }
   const openSettings = () => {
     clearPending()
     if (haptics) One.Haptics.selection()
