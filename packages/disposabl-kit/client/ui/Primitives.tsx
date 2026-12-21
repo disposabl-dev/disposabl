@@ -25,6 +25,7 @@ import type {
 export { ActionMenu } from './ActionMenu'
 export { Button } from './Button'
 export { FilterChips } from './FilterChips'
+export { ModalClose } from './ModalClose'
 export { Segmented } from './Segmented'
 export { Select } from './Select'
 export { SwitchRow } from './SwitchRow'

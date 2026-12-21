@@ -57,7 +57,7 @@ function Sheet({ children, scheme, dismiss }: PanelProps) {
   const reduced = useReducedMotion()
   const y = useValue(reduced ? 0 : height)
   useEffect(() => {
-    if (!reduced) void y.setSource(Values.timing(0, { duration: 285, easing: [0.16, 1, 0.3, 1] }))
+    if (!reduced) void y.setSource(Values.timing(0, { duration: 280, easing: [0.05, 0.7, 0.1, 1] }))
   }, [y, reduced])
   let dynamicSheetBg: string | undefined
   if (scheme === system) {

@@ -60,7 +60,7 @@ export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }
       <main className="blog-shell">
         <section className="blog-hero">
           <h1 data-testid="blog-heading">Blog</h1>
-          <p className="blog-hero-sub">Stories, releases, and engineering notes from {appName}.</p>
+          <p className="blog-hero-sub">Stories, releases, and engineering notes from {appName}</p>
         </section>
 
         <section className="blog-controls" aria-label="Filter articles">
@@ -90,7 +90,7 @@ export function BlogIndexPage({ document: doc }: { document: BlogIndexDocument }
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search articles…"
+              placeholder="Search articles"
               aria-label="Search blog articles"
               className="blog-search-input"
             />

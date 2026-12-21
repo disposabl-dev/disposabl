@@ -19,6 +19,7 @@ import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
 import { StorePanel, StoreSession, useStorePaymentStatus } from '../payments/Payments'
 import { plans, topups } from '../../payments'
 import { store } from '../payments/Store'
+import { ModalClose } from '../ui'
 import { Welcome } from './Welcome'
 
 export type MobileHomeProps = {
@@ -73,8 +74,14 @@ const paths = {
   eyeOff:
     'M3 3l18 18M10.6 10.6a2.5 2.5 0 0 0 3.5 3.5M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a17.5 17.5 0 0 1-3.2 4.1M6.6 6.6C3.9 8.4 2 12 2 12s3.5 7 10 7a10.4 10.4 0 0 0 5.4-1.6',
   trash: 'M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m2 0-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6',
+  chevronRight: 'm9 6 6 6-6 6',
+  chevronDown: 'm6 9 6 6 6-6',
+  doc: 'M7 3h7l5 5v13a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Zm7 0v5h5',
+  lock: 'M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4',
+  copy: 'M9 9h11v11H9zM5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1',
+  credit: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 4.5v9m2.6-6.8c0-1-1.1-1.7-2.6-1.7s-2.6.7-2.6 1.7c0 2.2 5.2 1.1 5.2 3.4 0 1-1.1 1.8-2.6 1.8s-2.6-.7-2.6-1.8',
 }
-function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) {
+function Icon({ name, size = 18 }: { name: keyof typeof paths; size?: number }) {
   return (
     <svg
       width={size}
@@ -82,7 +89,7 @@ function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) 
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -90,6 +97,15 @@ function Icon({ name, size = 19 }: { name: keyof typeof paths; size?: number }) 
       <path d={paths[name]} />
     </svg>
   )
+}
+
+function maskIdentity(raw: string): string {
+  const trimmed = raw.trim()
+  const at = trimmed.indexOf('@')
+  if (at > 0) {
+    return `${trimmed[0]}••••${trimmed.slice(at)}`
+  }
+  return trimmed.length <= 2 ? '••••' : `${trimmed.slice(0, 2)}••••`
 }
 
 const terms = '/legal/terms-of-use'
@@ -149,9 +165,12 @@ function Picker({
   return (
     <Menu.Root>
       <Menu.Trigger className="settings-row" aria-label={label + ', ' + value}>
-        {icon ? <Icon name={icon} /> : <span className="accent-dot" />}
+        {icon ? <Icon name={icon} /> : null}
         <span className="settings-label">{label}</span>
-        <span className="accent-text">{value} ⌵</span>
+        <span className="settings-value">
+          <span>{value}</span>
+          <Icon name="chevronDown" size={14} />
+        </span>
       </Menu.Trigger>
       <Menu.Popup align="end">
         <Menu.RadioGroup value={value} onValueChange={select}>
@@ -186,19 +205,20 @@ function Profile({
     : es
       ? 'Registrarse / Iniciar sesión'
       : 'Sign up / Sign in'
-  const showBlurred = Boolean(signedIn && account?.label && !revealIdentity)
+  const masked = signedIn && account?.label && !revealIdentity
+  const visibleLabel = masked && account?.label ? maskIdentity(account.label) : label
   return (
     <div className="settings-profile-wrap">
       <Button
         className="settings-profile"
-        aria-label={showBlurred ? (es ? 'Cuenta' : 'Account') : label}
+        aria-label={masked ? 'Account' : label}
         onClick={open}
       >
         <div className="settings-avatar" aria-hidden="true">
           {account && revealIdentity ? (
             <strong>{account.label.slice(0, 2).toUpperCase()}</strong>
           ) : (
-            <Icon name="person" size={28} />
+            <Icon name="person" size={24} />
           )}
         </div>
         <div
@@ -216,32 +236,17 @@ function Profile({
               overflow: 'hidden',
               textOverflow: 'ellipsis',
               whiteSpace: 'nowrap',
-              transition: 'filter 180ms ease',
-              ...(showBlurred ? { filter: 'blur(6px)' } : null),
             }}
           >
-            {label}
+            {visibleLabel}
           </strong>
-          {showBlurred ? (
-            <span style={{ fontSize: 12, opacity: 0.65 }}>
-              {es ? 'Cuenta protegida' : 'Hidden for privacy'}
-            </span>
-          ) : null}
         </div>
-        <span aria-hidden="true">›</span>
+        <Icon name="chevronRight" size={16} />
       </Button>
       {signedIn && account?.label ? (
         <Button
           className="settings-privacy-btn"
-          aria-label={
-            revealIdentity
-              ? es
-                ? 'Ocultar correo'
-                : 'Hide email'
-              : es
-                ? 'Mostrar correo'
-                : 'Reveal email'
-          }
+          aria-label={revealIdentity ? 'Hide email' : 'Reveal email'}
           aria-pressed={revealIdentity}
           onClick={() => {
             if (haptics) One.Haptics.selection()
@@ -381,24 +386,19 @@ function DeleteAccount({
   )
 }
 
-const colors = { Coral: '#ff6b57', Blue: '#358aff', Violet: '#aa73ff' }
-const languages = ['System', 'English', 'Español']
-
-function BillingRow({ es, onOpen }: { es: boolean; onOpen: () => void }) {
+function BillingRow({ onOpen }: { es?: boolean; onOpen: () => void }) {
   const status = useStorePaymentStatus()
   const activePlan = plans.find((p) => p.id === status?.plan) ?? null
   const summary = status
     ? `${activePlan ? `${activePlan.name} · ` : ''}${status.credits.toLocaleString()} cr`
-    : es
-      ? 'Ver planes'
-      : 'Manage'
+    : 'Manage'
   return (
     <Button className="settings-row" onClick={onOpen}>
-      <Icon name="star" />
-      <span className="settings-label">{es ? 'Planes y créditos' : 'Plans & Credits'}</span>
-      <span style={{ fontSize: 14, color: 'var(--app-foreground)', opacity: 0.6 }}>{summary}</span>
-      <span aria-hidden="true" style={{ opacity: 0.5 }}>
-        ›
+      <Icon name="credit" />
+      <span className="settings-label">Plans & credits</span>
+      <span className="settings-value">
+        <span>{summary}</span>
+        <Icon name="chevronRight" size={14} />
       </span>
     </Button>
   )
@@ -417,20 +417,14 @@ function MobileScreen({
 }: Props) {
   const { setting, set, value: scheme } = useUserScheme()
   const { legal, error } = useLegal()
-  const locale = Intl.DateTimeFormat().resolvedOptions().locale
-  const [language, setLanguage] = usePreference('language', 'System')
-  const [color, setColor] = usePreference('accent', 'Coral')
   const [feedback, setFeedback] = usePreference('haptics', 'on')
   const [settings, setSettings] = useState(false)
   const [plansOpen, setPlansOpen] = useState(false)
   const { height: winHeight } = useWindowSize()
   const [reporting, setReporting] = useState(false)
-  const es = language === 'Español' || (language === 'System' && locale.startsWith('es'))
+  const es = false
   const haptics = feedback === 'on'
-  const accent =
-    scheme === 'light' && color === 'Coral'
-      ? '#be2e21'
-      : (colors[color as keyof typeof colors] ?? colors.Coral)
+  const accent = scheme === 'light' ? '#be2e21' : '#ff6b57'
   const iosSheetStyle =
     platform === 'ios' && winHeight > 0
       ? { '--accent': accent, minHeight: Math.round(winHeight * 0.92) }
@@ -481,8 +475,6 @@ function MobileScreen({
       <Welcome
         onContinue={onLogin}
         paused={paused}
-        spanish={es}
-        language={setLanguage}
         haptics={haptics}
       />
     )
@@ -504,11 +496,9 @@ function MobileScreen({
         <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={iosSheetStyle}>
           <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
             <header className="settings-header">
-              <Sheet.Close className="mobile-circle" aria-label={es ? 'Cerrar' : 'Close'}>
-                <Icon name="close" size={25} />
-              </Sheet.Close>
-              <strong>{es ? 'Planes y créditos' : 'Plans & Credits'}</strong>
-              <span style={{ width: 42 }} aria-hidden="true" />
+              <ModalClose onClose={() => setPlansOpen(false)} label="Close" />
+              <strong>Plans & credits</strong>
+              <span style={{ width: 44 }} aria-hidden="true" />
             </header>
             <Scroll style={{ flex: 1 }}>
               <div className="settings-content">
@@ -584,37 +574,43 @@ function MobileScreen({
         <Sheet.Popup className={'settings-sheet mobile-' + scheme} style={iosSheetStyle}>
           <SafeArea.View edges={['left', 'right', 'bottom']} style={{ flex: 1 }}>
             <header className="settings-header">
-              <Sheet.Close className="mobile-circle" aria-label={es ? 'Cerrar' : 'Close'}>
-                <Icon name="close" size={25} />
-              </Sheet.Close>
-              <strong>{es ? 'Ajustes' : 'Settings'}</strong>
+              <ModalClose onClose={() => setSettings(false)} label="Close" />
+              <strong>Settings</strong>
               <Menu.Root>
-                <Menu.Trigger className="mobile-circle" aria-label={es ? 'Información' : 'Info'}>
-                  <Icon name="info" size={27} />
+                <Menu.Trigger className="mobile-circle" aria-label="Info">
+                  <Icon name="info" size={20} />
                 </Menu.Trigger>
                 <Menu.Popup align="end">
                   {site && (
                     <Menu.Item onClick={() => legal(site, terms)}>
-                      <Menu.ItemIcon ios={{ name: 'doc.text' }} />
-                      {es ? 'Términos de uso' : 'Terms of use'}
+                      <Menu.ItemIcon ios={{ name: 'doc.text' }}>
+                        <Icon name="doc" size={16} />
+                      </Menu.ItemIcon>
+                      Terms of use
                     </Menu.Item>
                   )}
                   {site && (
                     <Menu.Item onClick={() => legal(site, privacy)}>
-                      <Menu.ItemIcon ios={{ name: 'lock' }} />
-                      {es ? 'Privacidad' : 'Privacy policy'}
+                      <Menu.ItemIcon ios={{ name: 'lock' }}>
+                        <Icon name="lock" size={16} />
+                      </Menu.ItemIcon>
+                      Privacy policy
                     </Menu.Item>
                   )}
                   {feedbackApi && (
                     <Menu.Item onClick={() => setReporting(true)}>
-                      <Menu.ItemIcon ios={{ name: 'exclamationmark.bubble' }} />
-                      {es ? 'Reportar problema' : 'Report issue'}
+                      <Menu.ItemIcon ios={{ name: 'exclamationmark.bubble' }}>
+                        <Icon name="info" size={16} />
+                      </Menu.ItemIcon>
+                      Report issue
                     </Menu.Item>
                   )}
                   <Menu.Item
                     onClick={() => void One.Clipboard.setString(versionText).catch(() => {})}
                   >
-                    <Menu.ItemIcon ios={{ name: 'doc.on.doc' }} />
+                    <Menu.ItemIcon ios={{ name: 'doc.on.doc' }}>
+                      <Icon name="copy" size={16} />
+                    </Menu.ItemIcon>
                     {versionText}
                   </Menu.Item>
                 </Menu.Popup>
@@ -647,7 +643,7 @@ function MobileScreen({
                     <div className="settings-group">
                       <Picker
                         icon="moon"
-                        label={es ? 'Apariencia' : 'Appearance'}
+                        label="Appearance"
                         items={['System', 'Light', 'Dark']}
                         value={setting[0]!.toUpperCase() + setting.slice(1)}
                         select={(value) => {
@@ -656,27 +652,12 @@ function MobileScreen({
                           } catch {}
                         }}
                       />
-                      <Picker
-                        label={es ? 'Color de acento' : 'Accent color'}
-                        items={Object.keys(colors)}
-                        value={color}
-                        select={setColor}
-                      />
-                      <Picker
-                        icon="globe"
-                        label={es ? 'Idioma' : 'App language'}
-                        items={languages}
-                        value={language}
-                        select={setLanguage}
-                      />
                       <div className="settings-row">
                         <Icon name="haptics" />
-                        <span className="settings-label">
-                          {es ? 'Vibración' : 'Haptic feedback'}
-                        </span>
+                        <span className="settings-label">Haptic feedback</span>
                         <Switch.Root
                           style={{ accentColor: accent }}
-                          aria-label={es ? 'Vibración' : 'Haptic feedback'}
+                          aria-label="Haptic feedback"
                           checked={haptics}
                           onCheckedChange={(next) => {
                             setFeedback(next ? 'on' : 'off')

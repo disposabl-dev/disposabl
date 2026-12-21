@@ -31,6 +31,7 @@ import {
   DsGlass,
 } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
+import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
 import { ScrollEdgeFade } from '../design/ScrollEdgeFade'
 import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
@@ -168,11 +169,11 @@ function FirstScreenHero({
       }}
     >
       <div className="ds-chat-hero">
-        <DisposablMark size={40} />
-        <div className="ds-col" style={{ gap: 6, alignItems: 'center', textAlign: 'center' }}>
-          <h2 className="ds-chat-hero-title">What shall we build?</h2>
+        <DisposablMark size={36} />
+        <div className="ds-col" style={{ gap: 8, alignItems: 'center', textAlign: 'center' }}>
+          <h2 className="ds-chat-hero-title">What are we building?</h2>
           <p className="ds-chat-hero-sub">
-            Describe an app, game, or agent for iPhone, Android, Mac, and the web.
+            Describe an app, game, or agent for iPhone, Android, Mac, and the web
           </p>
         </div>
 
@@ -223,6 +224,7 @@ function ChatComposer({
     useWorkspace()
   const { chatDraft, setChatDraft } = useChatDraft()
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
+  const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
   const pendingFilesRef = useRef<PendingAttachment[]>([])
   pendingFilesRef.current = pendingFiles
   const [sending, setSending] = useState(false)
@@ -259,9 +261,18 @@ function ChatComposer({
       One.Keyboard.dismiss()
     } catch {}
     hapticImpact('medium')
+    const isDefaultTargets =
+      targets.length === 3 &&
+      targets.includes('web') &&
+      targets.includes('ios') &&
+      targets.includes('android')
+    const outbound =
+      isFirstScreen && !isDefaultTargets && text
+        ? `${text}\n\nPlatforms: ${targets.map((key) => PLATFORM_LABELS[key]).join(', ')}`
+        : text
     try {
       const uploaded = await uploadPendingAttachments(filesToSend, generateUploadUrl)
-      const result = await sendChatMessage(text, uploaded)
+      const result = await sendChatMessage(outbound, uploaded)
       if (!isDemo) {
         for (const att of filesToSend) revokePreviewUri(att.uri)
       }
@@ -359,13 +370,26 @@ function ChatComposer({
             voice.phase === 'listening'
               ? 'Listening…'
               : chatActive
-                ? 'Steer build or add instructions…'
+                ? 'Steer build or add instructions'
                 : isFirstScreen
-                  ? 'Describe an app, game, or agent…'
-                  : 'Message Disposabl…'
+                  ? 'Describe what you want to build'
+                  : 'Message Disposabl'
           }
           value={liveDraft}
           onValueChange={setChatDraft}
+          onKeyDown={
+            platform === 'web' || platform === 'macos'
+              ? (event) => {
+                  if (
+                    event.key === 'Enter' &&
+                    (!event.shiftKey || event.metaKey || event.ctrlKey)
+                  ) {
+                    event.preventDefault()
+                    void handleSend()
+                  }
+                }
+              : undefined
+          }
           onPaste={(event) => {
             const files = event.clipboardData?.files
             if (!files?.length || pendingFiles.length >= 5) return
@@ -403,6 +427,9 @@ function ChatComposer({
         />
 
         <div className="ds-cc-trailing">
+          {isFirstScreen ? (
+            <PlatformTargetsDropdown value={targets} onChange={setTargets} side="top" align="end" />
+          ) : null}
           <DictationButton
             phase={voice.phase}
             disabled={sending}
@@ -671,7 +698,9 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
       const mentionedApp = matchBuildResultApp(msg, apps)
       const workedSec = workedSecondsById.get(msg.id)
-      const useTouchContextMenu = (platform === 'ios' || platform === 'android') && !msg.working
+      const useContextMenu =
+        (platform === 'ios' || platform === 'android' || platform === 'macos') && !msg.working
+      const isTouchMobile = platform === 'ios' || platform === 'android'
 
       const articleNode = (
         <article className="ds-chat-assistant">
@@ -715,7 +744,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
             </button>
           ) : null}
 
-          {!msg.working ? (
+          {!msg.working && !isTouchMobile ? (
             <div className="ds-chat-actions">
               <button
                 type="button"
@@ -745,7 +774,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
 
       return (
         <div className={wrapClass}>
-          {useTouchContextMenu ? (
+          {useContextMenu ? (
             <ContextMenu.Root>
               <ContextMenu.Trigger>{articleNode}</ContextMenu.Trigger>
               <ContextMenu.Popup className="ds-menu-popup">

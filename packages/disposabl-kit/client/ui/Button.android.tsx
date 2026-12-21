@@ -33,6 +33,19 @@ export function Button({
     onClick?.()
   }
 
+  if (plainLabel !== null && plainLabel.length === 0 && androidIcon) {
+    return (
+      <Android.IconButton
+        disabled={Boolean(disabled)}
+        accessibilityLabel={ariaLabel ?? androidIcon}
+        onPress={press}
+        style={style as never}
+      >
+        <Android.Icon name={androidIcon as never} />
+      </Android.IconButton>
+    )
+  }
+
   if (plainLabel !== null && plainLabel.length > 0) {
     const composeVariant =
       variant === 'primary' || variant === 'destructive'

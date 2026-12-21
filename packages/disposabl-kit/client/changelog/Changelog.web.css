@@ -47,16 +47,16 @@
 .changelog-copy-btn {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   height: 36px;
-  padding: 0 14px;
-  border-radius: 999px;
+  padding: 0 12px;
+  border-radius: 8px;
   border: 1px solid var(--cl-line);
   background: var(--cl-surface);
   color: var(--cl-fg);
   font: inherit;
   font-size: 13px;
-  font-weight: 560;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
 }
@@ -74,10 +74,10 @@
 .changelog-hero h1 {
   margin: 0;
   font-family: var(--app-font-display, inherit);
-  font-size: clamp(2.25rem, 5.2vw, 3.25rem);
-  font-weight: 760;
-  line-height: 1.05;
-  letter-spacing: -0.04em;
+  font-size: clamp(2.25rem, 5vw, 3rem);
+  font-weight: 500;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
 }
 .changelog-controls {
   display: flex;
@@ -210,25 +210,25 @@
   min-height: 36px;
   padding: 0 12px;
   box-sizing: border-box;
-  border-radius: 999px;
+  border-radius: 8px;
   border: 0;
   background: transparent;
   color: var(--cl-subtle);
   font: inherit;
-  font-size: 13.5px;
-  font-weight: 540;
+  font-size: 13px;
+  font-weight: 500;
   text-decoration: none;
   white-space: nowrap;
   flex-shrink: 0;
   cursor: pointer;
   transition:
-    background-color 140ms ease,
-    color 140ms ease;
+    background-color 140ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .changelog-pill-active {
   background: var(--cl-surface-soft);
   color: var(--cl-fg);
-  font-weight: 640;
+  font-weight: 600;
 }
 .changelog-platform-icon {
   flex-shrink: 0;
@@ -289,10 +289,10 @@
 .changelog-entry-title {
   margin: 0;
   font-family: var(--app-font-display, inherit);
-  font-size: 21px;
-  font-weight: 700;
+  font-size: 20px;
+  font-weight: 500;
   line-height: 1.25;
-  letter-spacing: -0.025em;
+  letter-spacing: -0.015em;
   color: var(--cl-fg);
 }
 .changelog-entry-platforms {

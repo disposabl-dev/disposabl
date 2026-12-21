@@ -1,9 +1,9 @@
 import { platform } from 'one'
-import { ContextMenu, Input, Menu, Scroll } from 'one/ui'
+import { ContextMenu, Input } from 'one/ui'
 import { useEffect, useMemo, useRef } from 'react'
 import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablLoader } from '../design/Brand'
-import { Glyph, PlatformIcon } from '../design/Icons'
+import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
@@ -20,6 +20,7 @@ export function AppsListScreen() {
     consumeAppsSearchFocus,
     openAppPlatform,
     openPublishSheet,
+    openNearbySheet,
     launchPromptInChat,
     startNewApp,
   } = useWorkspace()
@@ -44,7 +45,7 @@ export function AppsListScreen() {
     return <AppDetailView app={selectedApp} />
   }
 
-  const isTouchNative = platform === 'ios' || platform === 'android'
+  const enableContextMenu = platform === 'ios' || platform === 'android' || platform === 'macos'
 
   return (
     <AppsListView
@@ -66,85 +67,28 @@ export function AppsListScreen() {
             searchInputRef.current = el as unknown as { focus?: () => void } | null
           }}
           aria-label="Search apps"
-          placeholder="Search apps…"
+          placeholder="Search apps"
           value={value}
           onValueChange={onChange}
           style={{
             flex: 1,
+            width: '100%',
+            minWidth: 0,
             minHeight: 36,
             border: 0,
             backgroundColor: 'transparent',
             color: 'var(--ds-ink)',
-            fontSize: 14,
+            fontSize: 13,
             fontFamily: 'var(--app-font)',
           }}
         />
       )}
-      renderFilterContainer={(children) => (
-        <Scroll
-          axis="x"
-          showsHorizontalScrollIndicator={false}
-          style={{ width: '100%' }}
-          contentStyle={{
-            display: 'flex',
-            flexDirection: 'row',
-            alignItems: 'center',
-            gap: 6,
-            paddingBottom: 2,
-          }}
-        >
-          {children}
-        </Scroll>
-      )}
-      renderExtraFilter={({ value, options, onChange }) => {
-        const activeExtra = options.find((o) => o.id === value)
-        return (
-          <Menu.Root>
-            <Menu.Trigger
-              className="ds-btn ds-filter-chip"
-              aria-label="More platform filters"
-              data-active={activeExtra ? 'true' : undefined}
-            >
-              {activeExtra ? <PlatformIcon platform={activeExtra.id} size={13.5} /> : null}
-              <span>{activeExtra ? activeExtra.label : 'More'}</span>
-              <Glyph name="chevron-down" size={11} />
-            </Menu.Trigger>
-            <Menu.Popup align="start" sideOffset={6} className="ds-menu-popup">
-              <Menu.RadioGroup
-                value={activeExtra ? activeExtra.id : 'all'}
-                onValueChange={(next) =>
-                  onChange(next === 'all' ? 'all' : (next as (typeof options)[number]['id']))
-                }
-              >
-                <Menu.RadioItem value="all" closeOnClick className="ds-menu-item">
-                  <span style={{ flex: 1 }}>All platforms</span>
-                  <Menu.RadioItemIndicator>
-                    <Glyph name="check" size={13} color="var(--ds-ink)" />
-                  </Menu.RadioItemIndicator>
-                </Menu.RadioItem>
-                <Menu.Separator
-                  style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
-                />
-                {options.map((opt) => (
-                  <Menu.RadioItem key={opt.id} value={opt.id} closeOnClick className="ds-menu-item">
-                    <Menu.ItemIcon ios={{ name: 'terminal' }}>
-                      <PlatformIcon platform={opt.id} size={13.5} />
-                    </Menu.ItemIcon>
-                    <span style={{ flex: 1 }}>{opt.label}</span>
-                    <Menu.RadioItemIndicator>
-                      <Glyph name="check" size={13} color="var(--ds-ink)" />
-                    </Menu.RadioItemIndicator>
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </Menu.Popup>
-          </Menu.Root>
-        )
-      }}
       renderRowWrapper={
-        isTouchNative
+        enableContextMenu
           ? (app, row) => {
               const hasStores = app.platforms.includes('ios') || app.platforms.includes('android')
+              const iosDep = app.deployments?.find((d) => d.platform === 'ios')
+              const androidDep = app.deployments?.find((d) => d.platform === 'android')
               return (
                 <ContextMenu.Root key={app._id}>
                   <ContextMenu.Trigger>{row}</ContextMenu.Trigger>
@@ -173,6 +117,25 @@ export function AppsListScreen() {
                       </ContextMenu.ItemIcon>
                       Edit in Chat
                     </ContextMenu.Item>
+                    {platform === 'macos' && hasStores ? (
+                      <ContextMenu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          openNearbySheet({
+                            app,
+                            iosUrl: iosDep?.url,
+                            androidUrl: androidDep?.url,
+                            platform: app.platforms.includes('ios') ? 'ios' : 'android',
+                          })
+                        }}
+                      >
+                        <ContextMenu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
+                          <Glyph name="device-install" size={14} />
+                        </ContextMenu.ItemIcon>
+                        Install nearby
+                      </ContextMenu.Item>
+                    ) : null}
                     {hasStores ? (
                       <ContextMenu.Item
                         className="ds-menu-item"

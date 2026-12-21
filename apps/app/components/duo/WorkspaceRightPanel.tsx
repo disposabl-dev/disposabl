@@ -81,7 +81,8 @@ export function WorkspaceRightPanel({
   const webDep = activeApp.deployments.find((d) => d.platform === 'web')
   const stageUrl = selectedPreview?.url ?? webDep?.url
   const stageLabel = selectedPreview?.label ?? null
-  const isDesktopWeb = platform === 'web' || platform === 'macos'
+  const isWeb = platform === 'web'
+  const isDesktop = platform === 'web' || platform === 'macos'
 
   return (
     <section
@@ -123,11 +124,11 @@ export function WorkspaceRightPanel({
               style={{
                 minHeight: 36,
                 padding: '0 8px',
-                borderRadius: 10,
+                borderRadius: 8,
                 color: 'var(--ds-ink)',
                 fontSize: 13.5,
-                fontWeight: 620,
-                gap: 7,
+                fontWeight: 600,
+                gap: 8,
                 minWidth: 0,
               }}
             >
@@ -181,7 +182,7 @@ export function WorkspaceRightPanel({
                 backgroundColor: 'var(--ds-surface-2)',
                 color: 'var(--ds-ink-secondary)',
                 fontSize: 12,
-                fontWeight: 560,
+                fontWeight: 500,
                 gap: 5,
                 maxWidth: 148,
               }}
@@ -195,7 +196,7 @@ export function WorkspaceRightPanel({
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
-          {isDesktopWeb && !canvasMode ? (
+          {isDesktop && !canvasMode ? (
             <div
               role="group"
               aria-label="Preview size"
@@ -253,10 +254,10 @@ export function WorkspaceRightPanel({
             }}
             style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
           >
-            <Glyph name="refresh" size={14.5} />
+            <Glyph name="refresh" size={15} />
           </button>
 
-          {isDesktopWeb ? (
+          {isDesktop ? (
             <Menu.Root>
               <Menu.Trigger
                 className="ds-btn ds-ghost-icon"
@@ -273,7 +274,7 @@ export function WorkspaceRightPanel({
                 <Glyph name="more" size={15} />
               </Menu.Trigger>
               <Menu.Popup align="end" sideOffset={6} className="ds-menu-popup">
-                {!canvasMode ? (
+                {isWeb && !canvasMode ? (
                   <Menu.CheckboxItem
                     className="ds-menu-item"
                     checked={annotateMode}
@@ -292,7 +293,7 @@ export function WorkspaceRightPanel({
                     </Menu.CheckboxItemIndicator>
                   </Menu.CheckboxItem>
                 ) : null}
-                {chatActive ? (
+                {isWeb && chatActive ? (
                   <Menu.CheckboxItem
                     className="ds-menu-item"
                     checked={canvasMode}
@@ -314,20 +315,9 @@ export function WorkspaceRightPanel({
                 ) : null}
                 {!canvasMode ? (
                   <>
-                    <Menu.Separator
-                      style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
-                    />
+                    {isWeb ? <Menu.Separator className="ds-menu-sep" /> : null}
                     <Menu.Group>
-                      <Menu.GroupLabel
-                        style={{
-                          padding: '4px 10px',
-                          fontSize: 11.5,
-                          fontWeight: 600,
-                          color: 'var(--ds-ink-muted)',
-                        }}
-                      >
-                        Appearance
-                      </Menu.GroupLabel>
+                      <Menu.GroupLabel className="ds-menu-group-label">Appearance</Menu.GroupLabel>
                       <Menu.RadioGroup
                         value={appearance}
                         onValueChange={(next) => {

@@ -193,7 +193,7 @@ export function DomainsView({
   const rateLimit = searchResult?.rateLimit ?? payload?.rateLimit
   const resolvedAppId = payload?.appId
   const defaultUrl =
-    payload?.defaultUrl ?? (appSlug ? `https://${appSlug}.disposabl.xyz` : undefined)
+    payload?.defaultUrl ?? (appSlug ? `https://${appSlug}.disposabl.dev` : undefined)
   const suggestedBase = (appSlug ?? payload?.appSlug ?? '').replace(/-/g, '')
   const typed = useMemo(() => parseTypedDomain(input), [input])
   const alreadyConnectedTyped = Boolean(typed.hostname && connectedHostnames.has(typed.hostname))
@@ -464,7 +464,7 @@ export function DomainsView({
             disabled={busyKey !== null}
             onClick={() => void handleSearch(suggestedBase)}
           >
-            <Glyph name="sparkle" size={12} color="var(--ds-ink-muted)" />
+            <Glyph name="search" size={12} color="var(--ds-ink-muted)" />
             <span>Search {suggestedBase} domains</span>
           </button>
           {rateLimit ? (

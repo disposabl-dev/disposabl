@@ -117,6 +117,19 @@
   font-size: 16px;
   border-radius: 14px;
 }
+.dsui-close-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  padding: 0;
+  border-radius: var(--ui-radius-sm);
+  color: var(--ui-ink-muted);
+}
+.dsui-close-btn:hover {
+  background-color: var(--ui-surface-muted);
+  color: var(--ui-ink);
+}
 .dsui-btn-primary,
 .dsui-badge-accent {
   background-color: var(--ui-accent);

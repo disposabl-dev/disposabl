@@ -193,7 +193,9 @@ export function AppDetailView({
     .join(' · ')
 
   return (
-    <div className={`ds-app-detail-container ds-detail-wrap${embeddedInSplit ? ' is-split' : ''}`}>
+    <div
+      className={`ds-app-detail-container ds-detail-wrap${embeddedInSplit ? ' is-split' : ''}${platform === 'android' ? ' is-android' : ''}`}
+    >
       {!embeddedInSplit ? (
         <header className="ds-detail-hero">
           <div
@@ -229,7 +231,7 @@ export function AppDetailView({
               className={`ds-btn ${primaryLiveUrl ? 'ds-secondary-pill' : 'ds-coral-pill'}`}
               aria-label={`Edit ${app.name} in Chat`}
               onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
-              style={{ minHeight: 38, padding: '0 14px', borderRadius: 999, fontSize: 13.5 }}
+              style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
             >
               <Glyph name="chat" size={14} />
               <span>Edit in Chat</span>
@@ -533,7 +535,7 @@ export function AppDetailView({
           <div style={{ minWidth: 0, flex: 1 }}>
             <div
               className="ds-row"
-              style={{ gap: 6, fontSize: 12.5, fontWeight: 700, color: 'var(--ds-error)' }}
+              style={{ gap: 6, fontSize: 12.5, fontWeight: 600, color: 'var(--ds-error)' }}
             >
               <PlatformIcon platform={errorInspect.platform} size={13.5} />
               <span>
@@ -591,7 +593,7 @@ export function AppDetailView({
             <input
               type="search"
               aria-label="Filter previews"
-              placeholder="Filter branches…"
+              placeholder="Filter branches"
               value={previewSearch}
               onChange={(e) => setPreviewSearch(e.target.value)}
               className="ds-search-input"
@@ -663,9 +665,8 @@ export function AppDetailView({
                 <span
                   style={{
                     fontSize: 14,
-                    fontWeight: 650,
+                    fontWeight: 600,
                     color: 'var(--ds-ink)',
-                    letterSpacing: '-0.01em',
                   }}
                 >
                   Production

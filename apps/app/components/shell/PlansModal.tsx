@@ -1,3 +1,4 @@
+import { ModalClose } from '@disposabl/kit/client/ui'
 import { plans, topups } from '@disposabl/kit/payments'
 import { platform } from 'one'
 import { Dialog } from 'one/ui'
@@ -26,15 +27,11 @@ export function PlansModal() {
         <Dialog.Backdrop className="ds-dialog-backdrop" />
         <Dialog.Popup className="ds-dialog-popup" aria-label="Plans and credits">
           <div className="ds-row-between">
-            <div className="ds-row" style={{ gap: 10 }}>
+            <div className="ds-row" style={{ gap: 8 }}>
               <Glyph name="credit" size={18} color="var(--ds-ink-secondary)" />
-              <Dialog.Title className="ds-modal-title" style={{ fontSize: 17 }}>
-                {'Plans & Credits'}
-              </Dialog.Title>
+              <Dialog.Title className="ds-modal-title">Plans & credits</Dialog.Title>
             </div>
-            <Dialog.Close className="ds-btn ds-icon-circle-sm" aria-label="Close">
-              <Glyph name="close" size={16} />
-            </Dialog.Close>
+            <ModalClose onClose={() => setPlansModalOpen(false)} label="Close" />
           </div>
 
           {isAuthenticated ? (
@@ -77,22 +74,19 @@ export function PlansModal() {
               {topups.map((pack) => (
                 <div key={pack.id} className="ds-modal-card" style={{ padding: '14px 16px' }}>
                   <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-                    <strong style={{ fontSize: 15, letterSpacing: '-0.015em' }}>Top-Up</strong>
+                    <strong style={{ fontSize: 15, fontWeight: 500 }}>Credit pack</strong>
                     <span
                       className="ds-tabular"
-                      style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink-secondary)' }}
+                      style={{ fontSize: 13, fontWeight: 500, color: 'var(--ds-ink-secondary)' }}
                     >
                       {pack.credits.toLocaleString()} credits
                     </span>
                   </div>
-                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 3 }}>
-                    <strong
-                      className="ds-tabular"
-                      style={{ fontSize: 20, fontWeight: 750, letterSpacing: '-0.02em' }}
-                    >
+                  <div style={{ display: 'flex', alignItems: 'baseline', gap: 4 }}>
+                    <strong className="ds-tabular" style={{ fontSize: 20, fontWeight: 500 }}>
                       ${pack.dollars}
                     </strong>
-                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', fontWeight: 550 }}>
+                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)', fontWeight: 400 }}>
                       once
                     </span>
                   </div>

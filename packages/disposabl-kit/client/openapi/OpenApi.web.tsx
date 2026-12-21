@@ -470,7 +470,7 @@ export function OpenApiPage({ document: doc, hasDocs = false }: OpenApiPageProps
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter endpoints…"
+              placeholder="Filter endpoints"
               aria-label="Filter API endpoints"
               className="oa-search-input"
               data-testid="openapi-search"
@@ -529,9 +529,9 @@ export function OpenApiPage({ document: doc, hasDocs = false }: OpenApiPageProps
         <main className="oa-main">
           <section className="oa-hero">
             <div className="oa-hero-eyebrow">
-              <span className="kc-badge">OpenAPI {doc.spec.openapi}</span>
-              <span className="kc-badge">v{doc.version}</span>
-              <span className="kc-badge">{doc.totalEndpoints} endpoints</span>
+              <span>
+                OpenAPI {doc.spec.openapi} · v{doc.version} · {doc.totalEndpoints} endpoints
+              </span>
             </div>
             <h1 data-testid="openapi-heading">{appName} API Reference</h1>
             <p className="oa-hero-desc">{doc.description}</p>

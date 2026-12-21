@@ -18,6 +18,7 @@ export {
   Input,
   ListRow,
   Metric,
+  ModalClose,
   SearchField,
   Section,
   Segmented,

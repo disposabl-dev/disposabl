@@ -1,26 +1,14 @@
 import './welcome.css'
-import { useReducedMotion, useSystemScheme, useWindowSize } from 'one'
+import { useSystemScheme, useWindowSize } from 'one'
 import { Button } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { project } from '../../features'
 import { AppLogo } from '../AppLogo'
-import chef from './pocket-chef.jpg'
-import drift from './neon-drift.jpg'
-import inbox from './inbox-zero.jpg'
-import studio from './pulse-studio.jpg'
-import scout from './codebase-scout.jpg'
-
-const SLIDES = [
-  [chef, 'Pocket Chef'],
-  [drift, 'Neon Drift'],
-  [inbox, 'Inbox Zero'],
-  [studio, 'Pulse Studio'],
-  [scout, 'Codebase Scout'],
-] as const
+import { SHOWCASE_SLIDES, WelcomeShowcaseCard } from './WelcomeShowcase'
 
 /**
- * macOS & desktop native splash welcome screen with primary "Continue" login action,
- * matching Disposabl's pure-black/white aesthetic.
+ * macOS & desktop native splash welcome screen with primary "Continue" login action
+ * and calm dual-polarity coded product previews.
  */
 export function DesktopWelcome({
   onContinue,
@@ -30,61 +18,99 @@ export function DesktopWelcome({
   paused?: boolean
 }) {
   const scheme = useSystemScheme()
-  const reduced = useReducedMotion()
   const { width, height } = useWindowSize()
   const [index, setIndex] = useState(0)
 
   useEffect(() => {
-    if (paused || reduced) return
-    const timer = setInterval(() => setIndex((i) => (i + 1) % SLIDES.length), 4400)
-    return () => clearInterval(timer)
-  }, [paused, reduced])
+    if (paused || typeof window === 'undefined') return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'ArrowRight') {
+        setIndex((i) => (i + 1) % SHOWCASE_SLIDES.length)
+      } else if (event.key === 'ArrowLeft') {
+        setIndex((i) => (i - 1 + SHOWCASE_SLIDES.length) % SHOWCASE_SLIDES.length)
+      } else if (event.key === 'Enter') {
+        onContinue()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [onContinue, paused])
 
-  const [image, name] = SLIDES[index]!
-  const headline = 'Describe it. Build it everywhere.'
-  const cardWidth = Math.round(Math.min(Math.max(width * 0.56, 420), 680))
-  const cardHeight = Math.round(Math.min(Math.max(height * 0.48, 240), cardWidth * 0.58))
+  const slide = SHOWCASE_SLIDES[index]!
+  const headline = 'Build native apps from one prompt'
+  const cardWidth = Math.round(Math.min(Math.max(width * 0.52, 420), 600))
+  const cardHeight = Math.round(Math.min(Math.max(height * 0.42, 260), 340))
 
   return (
     <div
-      className={'welcome mobile-' + scheme}
+      className={`welcome ds-desktop-surface mobile-${scheme}`}
       style={{
         width: '100%',
         height: '100vh',
-        padding: '22px 28px 28px',
+        padding: '24px 32px 32px',
         boxSizing: 'border-box',
       }}
     >
       <header className="welcome-header" style={{ maxWidth: 960, padding: 0 }}>
         <div className="welcome-brand">
-          <AppLogo size={26} />
+          <AppLogo size={24} />
           <strong>{project.name}</strong>
         </div>
       </header>
 
-      <div className="welcome-stage">
-        <h1>{headline}</h1>
-        <Button
-          className="welcome-card"
-          aria-label={name}
-          onClick={() => setIndex((i) => (i + 1) % SLIDES.length)}
-          style={{ width: cardWidth, height: cardHeight }}
+      <div className="welcome-stage" style={{ gap: 20 }}>
+        <h1 style={{ maxWidth: 520, fontWeight: 500 }}>{headline}</h1>
+
+        <div
+          role="tablist"
+          aria-label="Example apps"
+          style={{
+            display: 'inline-flex',
+            flexDirection: 'row',
+            gap: 4,
+            padding: 4,
+            borderRadius: 10,
+            backgroundColor: 'var(--ds-surface-2, var(--bubble))',
+            border: '1px solid var(--ds-border, var(--separator))',
+          }}
         >
-          <img src={image} alt={name} />
-        </Button>
-        <div style={{ display: 'flex', flexDirection: 'row', gap: 6 }} aria-hidden="true">
-          {SLIDES.map(([, label], i) => (
-            <span
-              key={label}
-              style={{
-                width: i === index ? 18 : 6,
-                height: 6,
-                borderRadius: 999,
-                backgroundColor: i === index ? 'var(--accent-cta)' : 'var(--app-foreground)',
-                opacity: i === index ? 1 : 0.22,
-              }}
-            />
-          ))}
+          {SHOWCASE_SLIDES.map((item, i) => {
+            const active = i === index
+            return (
+              <Button
+                key={item.id}
+                role="tab"
+                aria-selected={active}
+                onClick={() => setIndex(i)}
+                style={{
+                  minHeight: 30,
+                  padding: '0 12px',
+                  borderRadius: 6,
+                  fontSize: 13,
+                  fontWeight: 500,
+                  backgroundColor: active ? 'var(--ds-surface, var(--surface))' : 'transparent',
+                  color: 'var(--ds-ink, var(--app-foreground))',
+                  opacity: active ? 1 : 0.65,
+                }}
+              >
+                {item.name}
+              </Button>
+            )
+          })}
+        </div>
+
+        <div
+          className="welcome-card"
+          style={{
+            width: cardWidth,
+            height: cardHeight,
+            borderRadius: 16,
+            border: '1px solid var(--ds-border-strong, var(--separator))',
+            backgroundColor: 'var(--ds-surface, var(--surface))',
+            overflow: 'hidden',
+          }}
+        >
+          <WelcomeShowcaseCard slide={slide} />
         </div>
       </div>
 
@@ -92,7 +118,7 @@ export function DesktopWelcome({
         <Button
           className="welcome-continue"
           onClick={onContinue}
-          style={{ borderRadius: 999, minHeight: 48 }}
+          style={{ borderRadius: 10, minHeight: 44 }}
         >
           <span>Continue</span>
           <svg
@@ -101,7 +127,7 @@ export function DesktopWelcome({
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth={2.2}
+            strokeWidth={1.8}
             strokeLinecap="round"
             strokeLinejoin="round"
             aria-hidden="true"

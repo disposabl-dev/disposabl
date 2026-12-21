@@ -1,5 +1,6 @@
+import { ModalClose, Segmented } from '@disposabl/kit/client/ui'
 import { One, platform } from 'one'
-import { Dialog, Tabs } from 'one/ui'
+import { Dialog } from 'one/ui'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import {
   browserInstallUrl,
@@ -64,9 +65,7 @@ function ModalShell({
               {leading}
               <Dialog.Title className="ds-modal-title ds-truncate">{title}</Dialog.Title>
             </div>
-            <Dialog.Close className="ds-btn ds-icon-circle-sm" aria-label="Close">
-              <Glyph name="close" size={16} />
-            </Dialog.Close>
+            <ModalClose onClose={() => onOpenChange(false)} label="Close" />
           </div>
           {children}
         </Dialog.Popup>
@@ -282,11 +281,11 @@ function MobileInstallModal({
           radioRef={(el) => {
             radioRefs.current.direct = el
           }}
-          title={isIos ? 'No Mac needed' : 'Direct install'}
+          title={isIos ? (IS_MACOS ? 'Direct via AppDrop' : 'No Mac needed') : 'Direct install'}
           badge="Free"
           subtitle={
             isIos
-              ? 'Download the app package and install straight from your browser with AppDrop.'
+              ? 'Download the build and install straight from your browser with AppDrop.'
               : 'Scan with your phone camera or download directly — no store account required.'
           }
         />
@@ -298,12 +297,16 @@ function MobileInstallModal({
           radioRef={(el) => {
             radioRefs.current.mac = el
           }}
-          title="With your Mac"
+          title={IS_MACOS ? 'Install from this Mac' : 'With your Mac'}
           badge="Free"
           subtitle={
             isIos
-              ? 'Sign and install over Wi-Fi or USB with a free Apple ID using Disposabl for Mac.'
-              : 'One-click Wi-Fi or USB install to nearby Android phones from Disposabl for Mac.'
+              ? IS_MACOS
+                ? 'Sign and install over Wi-Fi or USB to nearby devices directly from this Mac.'
+                : 'Sign and install over Wi-Fi or USB with a free Apple ID using Disposabl for Mac.'
+              : IS_MACOS
+                ? 'One-click Wi-Fi or USB install to nearby Android phones from this Mac.'
+                : 'One-click Wi-Fi or USB install to nearby Android phones from Disposabl for Mac.'
           }
         />
 
@@ -481,30 +484,19 @@ export function QrShareModal({
       title={`Share ${app.name}`}
     >
       {!IS_STORE_MOBILE ? (
-        <Tabs.Root
-          value={target}
-          onValueChange={(next) => {
-            hapticSelection()
-            setTarget(next as 'web' | 'ios' | 'android')
-          }}
-          style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
-        >
-          <Tabs.List aria-label="Choose link platform" className="ds-modal-seg">
-            {(
-              [
-                { id: 'web', label: 'Web' },
-                { id: 'ios', label: 'iPhone' },
-                { id: 'android', label: 'Android' },
-              ] as const
-            ).map((opt) => (
-              <Tabs.Tab key={opt.id} value={opt.id} className="ds-btn ds-modal-seg-tab">
-                <PlatformIcon platform={opt.id} size={15} />
-                <span>{opt.label}</span>
-              </Tabs.Tab>
-            ))}
-          </Tabs.List>
-          <Tabs.Panel value={target}>{shareBody}</Tabs.Panel>
-        </Tabs.Root>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+          <Segmented
+            aria-label="Choose link platform"
+            value={target}
+            options={[
+              { value: 'web', label: 'Web' },
+              { value: 'ios', label: 'iPhone' },
+              { value: 'android', label: 'Android' },
+            ]}
+            onChange={(next) => setTarget(next)}
+          />
+          {shareBody}
+        </div>
       ) : (
         shareBody
       )}

@@ -186,7 +186,7 @@ export function ChangelogPage({
                 className="changelog-search"
                 value={query}
                 onChange={(e) => setQuery(e.currentTarget.value)}
-                placeholder="Search updates…"
+                placeholder="Search updates"
                 aria-label="Search updates"
                 data-testid="changelog-search"
               />

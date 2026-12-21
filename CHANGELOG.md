@@ -2,6 +2,15 @@
 
 ## 2026-12-21
 
+### Simpler platform picker, live Mac previews, and cleaner design across every device
+Platforms: iOS, Android, Mac, Web
+
+Disposabl feels calmer, sharper, and easier to navigate across the website, mobile apps, and Mac app.
+
+- Choose target platforms or filter your apps from a compact icon button that opens a clean dropdown instead of long rows of chips.
+- Preview live deployed apps right inside the Mac app with Desktop and Phone frame toggles, reload, Light and Dark appearance controls, resizable split panes, and a full native macOS menu bar.
+- Try the interactive website showcase across Web and iPhone frames that stay in sync live as you tap, navigate easily on phones with a new mobile menu, and enjoy cleaner typography, dialogs, and coded welcome previews on iPhone, Android, and Mac.
+
 ### Faster app updates, stronger preview proofs, and automatic issue grouping
 Platforms: iOS, Android, Mac, Web
 

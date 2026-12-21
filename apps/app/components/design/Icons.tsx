@@ -96,12 +96,7 @@ const GLYPHS: Record<GlyphName, readonly Shape[]> = {
       d: 'M21 11.5a8.5 8.5 0 0 1-8.5 8.5 8.6 8.6 0 0 1-3.8-.9L3 21l1.9-5.3A8.5 8.5 0 1 1 21 11.5Z',
       f: 'tint',
     },
-    {
-      t: 'p',
-      d: 'M12 8.2 12.9 10.6 15.3 11.5 12.9 12.4 12 14.8 11.1 12.4 8.7 11.5 11.1 10.6Z',
-      f: 'solid',
-      s: 'none',
-    },
+    { t: 'p', d: 'M8.5 10.25h7M8.5 13.75h4.5' },
   ],
   apps: [
     { t: 'r', x: 3.5, y: 3.5, w: 7, h: 7, rx: 2, f: 'tint' },
@@ -377,7 +372,7 @@ export function Glyph({
       viewBox="0 0 24 24"
       fill="none"
       stroke={stroke}
-      strokeWidth={1.85}
+      strokeWidth={1.65}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"
@@ -480,9 +475,11 @@ const GLYPH_PLATFORM_ALIAS: Partial<Record<string, GlyphName>> = {
 export function PlatformIcon({
   platform,
   size = 16,
+  monochrome = true,
 }: {
   platform: PlatformKey | 'google-play' | 'testflight' | 'windows' | 'linux' | 'qr'
   size?: number
+  monochrome?: boolean
 }) {
   const alias = GLYPH_PLATFORM_ALIAS[platform]
   if (alias) return <Glyph name={alias} size={size} />
@@ -496,7 +493,7 @@ export function PlatformIcon({
         viewBox="0 0 24 24"
         fill="currentColor"
         aria-hidden="true"
-        style={solid.color ? { ...baseStyle, color: solid.color } : baseStyle}
+        style={!monochrome && solid.color ? { ...baseStyle, color: solid.color } : baseStyle}
       >
         <path d={solid.d} fillRule={solid.evenOdd ? 'evenodd' : undefined} />
       </svg>
@@ -514,10 +511,10 @@ export function PlatformIcon({
       <svg
         {...shared}
         stroke="currentColor"
-        strokeWidth={1.7}
+        strokeWidth={1.65}
         strokeLinecap="round"
         strokeLinejoin="round"
-        style={{ ...baseStyle, color: 'light-dark(#0284c7, #38bdf8)' }}
+        style={monochrome ? baseStyle : { ...baseStyle, color: 'light-dark(#0284c7, #38bdf8)' }}
       >
         <circle cx={12} cy={12} r={9.2} />
         <ellipse cx={12} cy={12} rx={4.1} ry={9.2} />
@@ -530,7 +527,7 @@ export function PlatformIcon({
       <svg
         {...shared}
         stroke="currentColor"
-        strokeWidth={1.75}
+        strokeWidth={1.65}
         strokeLinecap="round"
         strokeLinejoin="round"
         style={baseStyle}
@@ -542,7 +539,10 @@ export function PlatformIcon({
   }
   if (platform === 'testflight') {
     return (
-      <svg {...shared} style={{ ...baseStyle, color: 'light-dark(#007aff, #38bdf8)' }}>
+      <svg
+        {...shared}
+        style={monochrome ? baseStyle : { ...baseStyle, color: 'light-dark(#007aff, #38bdf8)' }}
+      >
         <circle
           cx={12}
           cy={12}
@@ -554,7 +554,7 @@ export function PlatformIcon({
         <path
           d="M12 12 12 4.5M12 12 18.5 15.8M12 12 5.5 15.8"
           stroke="currentColor"
-          strokeWidth={2.4}
+          strokeWidth={2.2}
           strokeLinecap="round"
         />
         <circle cx={12} cy={12} r={2.2} fill="currentColor" />
@@ -562,6 +562,21 @@ export function PlatformIcon({
     )
   }
   if (platform === 'google-play') {
+    if (monochrome) {
+      return (
+        <svg
+          {...shared}
+          stroke="currentColor"
+          strokeWidth={1.65}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={baseStyle}
+        >
+          <path d="M5 4.2 19 12 5 19.8V4.2Z" />
+          <path d="m5.5 4.7 9 9.5M5.5 19.3l9-9.5" />
+        </svg>
+      )
+    }
     return (
       <svg {...shared} style={baseStyle}>
         <path
@@ -578,9 +593,9 @@ export function PlatformIcon({
     <svg
       {...shared}
       stroke="currentColor"
-      strokeWidth={1.8}
+      strokeWidth={1.65}
       strokeLinecap="round"
-      style={{ ...baseStyle, color: 'light-dark(#c05836, #ee8b68)' }}
+      style={monochrome ? baseStyle : { ...baseStyle, color: 'light-dark(#c05836, #ee8b68)' }}
     >
       <path d="M12 12L12 2.5M12 12L16.55 4.12M12 12L20.23 7.25M12 12L21.1 12M12 12L20.23 16.75M12 12L16.55 19.88M12 12L12 21.5M12 12L7.45 19.88M12 12L3.77 16.75M12 12L2.9 12M12 12L3.77 7.25M12 12L7.45 4.12" />
       <circle cx={12} cy={12} r={1.9} fill="currentColor" stroke="none" />

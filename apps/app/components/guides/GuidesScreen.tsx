@@ -1,3 +1,4 @@
+import { platform } from 'one'
 import { hapticSelection } from '../../lib/native'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
@@ -15,29 +16,18 @@ export function GuidesScreen() {
 
   return (
     <main
-      className="ds-scroll-pad"
+      className={`ds-scroll-pad${platform === 'android' ? ' is-android' : ''}`}
       style={{
         width: '100%',
         maxWidth: 960,
         marginInline: 'auto',
-        padding: '14px 18px 28px',
+        padding: '16px 16px 28px',
         boxSizing: 'border-box',
         display: 'flex',
         flexDirection: 'column',
         gap: 16,
       }}
     >
-      <p
-        style={{
-          margin: 0,
-          fontSize: 14,
-          lineHeight: 1.45,
-          color: 'var(--ds-ink-muted)',
-        }}
-      >
-        Short visual walkthroughs for building, testing, and publishing.
-      </p>
-
       <section aria-label="Visual guides" className="ds-guides-grid">
         {GUIDE_STORIES.map((story) => {
           const completed = story.isCompleted(apps, connections)

@@ -376,7 +376,7 @@ function WorkspaceProviderInner({
       } else {
         setChatDraft(clean)
         if (chatActive) {
-          showToast('Build active — tap Send to steer', 'neutral')
+          showToast('Build active — send a message to steer', 'neutral')
         }
       }
     },

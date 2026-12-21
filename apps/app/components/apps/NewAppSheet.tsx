@@ -1,5 +1,6 @@
-import { platform, useWindowSize } from 'one'
-import { SafeArea, Scroll, Sheet, TextArea } from 'one/ui'
+import { ModalClose } from '@disposabl/kit/client/ui'
+import { platform } from 'one'
+import { Dialog, SafeArea, Scroll, TextArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { uploadPendingAttachments, type PendingAttachment } from '../../lib/attachments'
 import { hapticImpact, hapticSelection, revokePreviewUri } from '../../lib/native'
@@ -9,37 +10,9 @@ import { joinSpeech, useDictation } from '../../lib/useDictation'
 import { AttachTrigger } from '../chat/AttachTrigger'
 import { DictationButton } from '../chat/DictationControls'
 import { DisposablInlineLoader } from '../design/Brand'
-import { Glyph, PlatformIcon } from '../design/Icons'
+import { Glyph } from '../design/Icons'
+import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
 import { useWorkspace } from '../shell/WorkspaceContext'
-
-const CORE_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
-  { key: 'web', label: 'Web' },
-  { key: 'ios', label: 'iOS' },
-  { key: 'android', label: 'Android' },
-  { key: 'macos', label: 'Mac' },
-]
-
-const EXTRA_PLATFORMS: ReadonlyArray<{ key: PlatformKey; label: string }> = [
-  { key: 'mcp', label: 'MCP' },
-  { key: 'api', label: 'API' },
-  { key: 'cli', label: 'CLI' },
-  { key: 'sdk', label: 'SDK' },
-  { key: 'claude-plugin', label: 'Claude' },
-  { key: 'codex-plugin', label: 'Codex' },
-]
-
-const PLATFORM_NAMES: Record<PlatformKey, string> = {
-  web: 'Web',
-  ios: 'iOS',
-  android: 'Android',
-  macos: 'Mac',
-  mcp: 'MCP',
-  api: 'API',
-  cli: 'CLI',
-  sdk: 'SDK',
-  'claude-plugin': 'Claude',
-  'codex-plugin': 'Codex',
-}
 
 export function NewAppSheet() {
   const {
@@ -51,10 +24,8 @@ export function NewAppSheet() {
     generateUploadUrl,
     showToast,
   } = useWorkspace()
-  const { height: winHeight } = useWindowSize()
   const [prompt, setPrompt] = useState('')
   const [targets, setTargets] = useState<PlatformKey[]>(['web', 'ios', 'android'])
-  const [showMorePlatforms, setShowMorePlatforms] = useState(false)
   const [pendingFiles, setPendingFiles] = useState<PendingAttachment[]>([])
   const pendingFilesRef = useRef<PendingAttachment[]>([])
   pendingFilesRef.current = pendingFiles
@@ -80,17 +51,6 @@ export function NewAppSheet() {
 
   if (!newAppSheetOpen) return null
 
-  const toggleTarget = (key: PlatformKey) => {
-    hapticSelection()
-    setTargets((prev) =>
-      prev.includes(key)
-        ? prev.length > 1
-          ? prev.filter((p) => p !== key)
-          : prev
-        : [...prev, key],
-    )
-  }
-
   const handleCreate = async () => {
     if (sending) return
     const clean = joinSpeech(prompt, voice.flush()).trim()
@@ -98,7 +58,7 @@ export function NewAppSheet() {
     setSending(true)
     hapticImpact('medium')
 
-    const platformList = targets.map((p) => PLATFORM_NAMES[p]).join(', ')
+    const platformList = targets.map((p) => PLATFORM_LABELS[p]).join(', ')
     const fullMessage = clean
       ? `${clean}\n\nPlatforms: ${platformList}`
       : `Platforms: ${platformList}`
@@ -107,7 +67,6 @@ export function NewAppSheet() {
     try {
       const uploaded =
         filesToSend.length > 0 ? await uploadPendingAttachments(filesToSend, generateUploadUrl) : []
-      // Clear ref before closing so unmount cleanup never revokes demo-mode attachment preview URIs.
       pendingFilesRef.current = []
       setPrompt('')
       setPendingFiles([])
@@ -127,19 +86,16 @@ export function NewAppSheet() {
 
   const livePrompt = voice.phase === 'listening' ? joinSpeech(prompt, voice.transcript) : prompt
   const canSubmit = !sending && Boolean(livePrompt.trim() || pendingFiles.length)
+  const isDesktop = platform === 'web' || platform === 'macos'
 
   return (
-    <Sheet.Root open onOpenChange={setNewAppSheetOpen} snapPoints={[0.9]}>
-      <Sheet.Viewport>
-        <Sheet.Backdrop className="ds-sheet-backdrop" />
-        <Sheet.Popup
+    <Dialog.Root open presentation="adaptive" onOpenChange={setNewAppSheetOpen}>
+      <Dialog.Viewport>
+        <Dialog.Backdrop className="ds-dialog-backdrop" />
+        <Dialog.Popup
           aria-label="New app"
-          className="ds-sheet-popup"
-          style={
-            platform === 'ios' && winHeight > 0
-              ? { minHeight: Math.round(winHeight * 0.9) }
-              : undefined
-          }
+          className="ds-dialog-popup"
+          style={{ width: 'min(540px, calc(100% - 32px))', padding: 0, gap: 0, overflow: 'hidden' }}
         >
           <SafeArea.View
             edges={['left', 'right', 'bottom']}
@@ -151,16 +107,13 @@ export function NewAppSheet() {
               overflow: 'hidden',
             }}
           >
-            <header className="ds-sheet-header">
-              <Sheet.Close className="ds-btn ds-sheet-close" aria-label="Close">
-                <Glyph name="close" size={18} />
-              </Sheet.Close>
-              <strong className="ds-sheet-title">New app</strong>
-              <span style={{ width: 38 }} aria-hidden="true" />
+            <header className="ds-sheet-header" style={{ padding: '16px 20px 12px' }}>
+              <Dialog.Title className="ds-modal-title">New app</Dialog.Title>
+              <ModalClose onClose={() => setNewAppSheetOpen(false)} label="Close" />
             </header>
 
             <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
-              <div className="ds-new-app-body">
+              <div className="ds-new-app-body" style={{ padding: '4px 20px 16px' }}>
                 <div className="ds-new-app-composer">
                   {pendingFiles.length > 0 ? (
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
@@ -173,7 +126,7 @@ export function NewAppSheet() {
                             <img src={att.uri} alt={att.filename} className="ds-chat-pending-img" />
                           ) : (
                             <>
-                              <Glyph name="attach" size={13} />
+                              <Glyph name="attach" size={14} />
                               <span className="ds-truncate" style={{ fontSize: 12, maxWidth: 120 }}>
                                 {att.filename}
                               </span>
@@ -188,7 +141,7 @@ export function NewAppSheet() {
                               setPendingFiles((p) => p.filter((x) => x.id !== att.id))
                             }}
                           >
-                            <Glyph name="close" size={11} />
+                            <Glyph name="close" size={12} />
                           </button>
                         </div>
                       ))}
@@ -198,33 +151,44 @@ export function NewAppSheet() {
                   <TextArea
                     aria-label="Describe your app"
                     placeholder={
-                      voice.phase === 'listening'
-                        ? 'Listening…'
-                        : 'Describe what you want to build…'
+                      voice.phase === 'listening' ? 'Listening…' : 'Describe what you want to build'
                     }
                     value={livePrompt}
                     onValueChange={setPrompt}
+                    onKeyDown={
+                      isDesktop
+                        ? (event) => {
+                            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                              event.preventDefault()
+                              void handleCreate()
+                            }
+                          }
+                        : undefined
+                    }
                     className="ds-new-app-textarea"
                   />
 
                   <div className="ds-row-between">
-                    <AttachTrigger
-                      count={pendingFiles.length}
-                      disabled={sending}
-                      onAdd={handleAddFiles}
-                      onError={(msg) => showToast(msg, 'error')}
-                    />
+                    <div className="ds-row" style={{ gap: 8 }}>
+                      <AttachTrigger
+                        count={pendingFiles.length}
+                        disabled={sending}
+                        onAdd={handleAddFiles}
+                        onError={(msg) => showToast(msg, 'error')}
+                      />
+                      <PlatformTargetsDropdown value={targets} onChange={setTargets} />
+                    </div>
                     <DictationButton
                       phase={voice.phase}
                       disabled={sending}
                       quietActive={canSubmit}
-                      size={38}
+                      size={36}
                       onPress={() => void voice.toggle()}
                     />
                   </div>
                 </div>
 
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                   {STARTER_IDEAS.map((idea) => (
                     <button
                       key={idea.id}
@@ -233,80 +197,17 @@ export function NewAppSheet() {
                       onClick={() => {
                         hapticSelection()
                         setPrompt(idea.prompt)
-                        setTargets(['web', 'ios', 'android'])
                       }}
                     >
-                      <Glyph name={idea.icon} size={13} />
+                      <Glyph name={idea.icon} size={14} />
                       <span>{idea.label}</span>
                     </button>
                   ))}
                 </div>
-
-                <div className="ds-col" style={{ gap: 10 }}>
-                  <div className="ds-row-between">
-                    <span className="ds-eyebrow">Platforms</span>
-                    <button
-                      type="button"
-                      className="ds-btn"
-                      aria-expanded={showMorePlatforms}
-                      onClick={() => {
-                        hapticSelection()
-                        setShowMorePlatforms((v) => !v)
-                      }}
-                      style={{
-                        fontSize: 12.5,
-                        fontWeight: 560,
-                        color: 'var(--ds-ink-muted)',
-                        minHeight: 32,
-                        padding: '0 8px',
-                      }}
-                    >
-                      <span>{showMorePlatforms ? 'Fewer' : 'Developer targets'}</span>
-                    </button>
-                  </div>
-
-                  <div className="ds-new-app-pills" role="group" aria-label="Target platforms">
-                    {CORE_PLATFORMS.map((p) => {
-                      const active = targets.includes(p.key)
-                      return (
-                        <button
-                          key={p.key}
-                          type="button"
-                          className={`ds-btn ds-plat-pill${active ? ' is-selected' : ''}`}
-                          aria-pressed={active}
-                          aria-label={p.label}
-                          onClick={() => toggleTarget(p.key)}
-                        >
-                          <PlatformIcon platform={p.key} size={14} />
-                          <span>{p.label}</span>
-                        </button>
-                      )
-                    })}
-
-                    {showMorePlatforms
-                      ? EXTRA_PLATFORMS.map((p) => {
-                          const active = targets.includes(p.key)
-                          return (
-                            <button
-                              key={p.key}
-                              type="button"
-                              className={`ds-btn ds-plat-pill${active ? ' is-selected' : ''}`}
-                              aria-pressed={active}
-                              aria-label={p.label}
-                              onClick={() => toggleTarget(p.key)}
-                            >
-                              <PlatformIcon platform={p.key} size={13.5} />
-                              <span>{p.label}</span>
-                            </button>
-                          )
-                        })
-                      : null}
-                  </div>
-                </div>
               </div>
             </Scroll>
 
-            <div className="ds-sheet-footer">
+            <div className="ds-sheet-footer" style={{ padding: '12px 20px 20px' }}>
               <button
                 type="button"
                 className="ds-btn ds-coral-pill ds-sheet-cta"
@@ -318,14 +219,14 @@ export function NewAppSheet() {
                 ) : (
                   <>
                     <span>Start building</span>
-                    <Glyph name="send" size={15} />
+                    <Glyph name="send" size={16} />
                   </>
                 )}
               </button>
             </div>
           </SafeArea.View>
-        </Sheet.Popup>
-      </Sheet.Viewport>
-    </Sheet.Root>
+        </Dialog.Popup>
+      </Dialog.Viewport>
+    </Dialog.Root>
   )
 }

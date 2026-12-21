@@ -8,11 +8,20 @@ test('web landing page renders prompt box, store download links, and button to o
     appearance: 'dark',
   })
 
-  await expect(app.getByRole('heading', { name: 'Describe it. Build it everywhere.' })).toExist()
+  await expect(app.getByRole('heading', { name: 'Build native apps from one prompt' })).toExist()
   await expect(app.getByRole('textbox', { name: 'Describe what you want to build' })).toExist()
+  await expect(app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })).toExist()
   await expect(app.getByRole('link', { name: 'App Store' })).toExist()
   await expect(app.getByRole('link', { name: 'Google Play' })).toExist()
   await expect(app.getByRole('link', { name: 'Mac App' })).toExist()
+
+  // Verify interactive icon-triggered platform selector dropdown opens cleanly
+  const platformTrigger = app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })
+  await platformTrigger.tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Developer')).toExist()
+  await platformTrigger.tap()
+  await app.clock.advance(80)
 
   const openStudioBtn = app.getByRole('button', { name: 'Open Studio' })
   await expect(openStudioBtn).toExist()
@@ -42,7 +51,7 @@ test('unified chat renders clean composer, attach, and plans modal', async () =>
   await creditsPill.tap()
   await app.clock.advance(80)
 
-  await expect(app.getByRole('heading', { name: 'Plans & Credits' })).toExist()
+  await expect(app.getByRole('heading', { name: 'Plans & credits' })).toExist()
 
   const closeBtn = app.getByRole('button', { name: 'Close' })
   await expect(closeBtn).toExist()
@@ -94,11 +103,11 @@ test('mobile bottom dock navigates between Chat, Apps, and Guides and New App op
   await app.clock.advance(80)
   await expect(app.getByRole('textbox', { name: 'Search apps' })).toExist()
 
-  // Tapping Create new app opens slide-up New App sheet with expanded prompt & platform selection
+  // Tapping Create new app opens adaptive New App modal with compact platform dropdown
   await app.getByRole('button', { name: 'Create new app' }).tap()
   await app.clock.advance(80)
   await expect(app.getByRole('textbox', { name: 'Describe your app' })).toExist()
-  await expect(app.getByRole('group', { name: 'Target platforms' })).toExist()
+  await expect(app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })).toExist()
   await expect(app.getByRole('button', { name: 'Dinner timer & grocery list' })).toExist()
   await expect(app.getByRole('button', { name: 'Start building' })).toExist()
 })
@@ -143,7 +152,7 @@ test('public SEO /pricing route renders cleanly', async () => {
     height: 820,
     appearance: 'light',
   })
-  await expect(pricing.getByRole('heading', { name: 'Simple credits. Every platform.' })).toExist()
+  await expect(pricing.getByRole('heading', { name: 'Simple credit plans' })).toExist()
 })
 
 test('public SEO /downloads route renders cleanly', async () => {
@@ -153,7 +162,7 @@ test('public SEO /downloads route renders cleanly', async () => {
     height: 820,
     appearance: 'light',
   })
-  await expect(downloads.getByRole('heading', { name: 'Build on every screen.' })).toExist()
+  await expect(downloads.getByRole('heading', { name: 'Disposabl on every device' })).toExist()
 })
 
 test('public /changelog and /changelog-full share layout and developer platforms toggle', async () => {
@@ -190,11 +199,11 @@ test('apps list filters by platform and opens pending status popover on tap', as
   })
 
   await expect(app.getByRole('textbox', { name: 'Search apps' })).toExist()
-  await expect(app.getByRole('button', { name: 'All' })).toExist()
-  await expect(app.getByRole('button', { name: 'iOS' })).toExist()
-  await expect(app.getByRole('button', { name: 'Android' })).toExist()
-
-  await app.getByRole('button', { name: 'Android' }).tap()
+  const filterBtn = app.getByRole('button', { name: 'Filter by platform: All platforms' })
+  await expect(filterBtn).toExist()
+  await filterBtn.tap()
+  await app.clock.advance(80)
+  await app.getByRole('menuitemradio', { name: 'Android' }).tap()
   await app.clock.advance(80)
   await expect(app.getByText('Pocket Chef')).toExist()
 

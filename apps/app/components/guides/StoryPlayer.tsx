@@ -1,3 +1,4 @@
+import { ModalClose } from '@disposabl/kit/client/ui'
 import { platform, useReducedMotion } from 'one'
 import { Dialog, SafeArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -14,6 +15,7 @@ export function StoryPlayer() {
   const { activeStoryId, openStory, markGuideWatched, launchPromptInChat } = useWorkspace()
   const reducedMotion = useReducedMotion()
   const isMobileNative = platform === 'ios' || platform === 'android'
+  const autoAdvance = isMobileNative && !reducedMotion
   const storyIndex = GUIDE_STORIES.findIndex((s) => s.id === activeStoryId)
   const story = storyIndex >= 0 ? GUIDE_STORIES[storyIndex] : null
 
@@ -65,7 +67,7 @@ export function StoryPlayer() {
   }, [slideIndex, story?.id])
 
   useEffect(() => {
-    if (!story || reducedMotion) return
+    if (!story || !autoAdvance) return
     if (paused) {
       if (startedAtRef.current) {
         remainingRef.current = Math.max(
@@ -88,7 +90,7 @@ export function StoryPlayer() {
         startedAtRef.current = 0
       }
     }
-  }, [handleNext, paused, reducedMotion, slideIndex, story])
+  }, [autoAdvance, handleNext, paused, slideIndex, story])
 
   const slide = story ? story.slides[Math.min(slideIndex, story.slides.length - 1)] : null
   if (!story || !slide) return null
@@ -99,7 +101,7 @@ export function StoryPlayer() {
         <div style={{ display: 'flex', gap: 5 }}>
           {story.slides.map((s, i) => (
             <div key={s.id} className="ds-story-bar">
-              {i === slideIndex && !reducedMotion ? (
+              {i === slideIndex && autoAdvance ? (
                 <div
                   key={`${story.id}-${s.id}`}
                   className="ds-story-bar-fill"
@@ -115,7 +117,7 @@ export function StoryPlayer() {
                 <div
                   className="ds-story-bar-fill"
                   style={{
-                    width: i < slideIndex || (i === slideIndex && reducedMotion) ? '100%' : '0%',
+                    width: i < slideIndex || (i === slideIndex && !autoAdvance) ? '100%' : '0%',
                   }}
                 />
               )}
@@ -124,26 +126,22 @@ export function StoryPlayer() {
         </div>
 
         <div className="ds-row-between">
-          <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
-            <span className="ds-story-avatar">
-              <Glyph name={story.icon} size={16} />
-            </span>
+          <div className="ds-row" style={{ gap: 8, minWidth: 0, flex: 1 }}>
+            <Glyph name={story.icon} size={18} color="var(--ds-ink-secondary)" />
             <Dialog.Title className="ds-story-title ds-truncate">{story.title}</Dialog.Title>
           </div>
-          <div className="ds-row" style={{ gap: 6, flexShrink: 0 }}>
-            {!reducedMotion ? (
+          <div className="ds-row" style={{ gap: 8, flexShrink: 0 }}>
+            {autoAdvance ? (
               <button
                 type="button"
                 className="ds-btn ds-story-ctrl"
                 aria-label={paused ? 'Resume guide' : 'Pause guide'}
                 onClick={() => handleTogglePause()}
               >
-                <Glyph name={paused ? 'play' : 'pause'} size={15} />
+                <Glyph name={paused ? 'play' : 'pause'} size={16} />
               </button>
             ) : null}
-            <Dialog.Close className="ds-btn ds-story-ctrl" aria-label="Close guide">
-              <Glyph name="close" size={17} />
-            </Dialog.Close>
+            <ModalClose onClose={handleClose} label="Close guide" />
           </div>
         </div>
       </div>
