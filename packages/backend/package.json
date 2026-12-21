@@ -24,6 +24,7 @@
     "@convex-dev/state-machines": "0.2.1",
     "@convex-dev/static-hosting": "0.2.2",
     "@convex-dev/workflow": "0.5.1",
+    "@convex-dev/workpool": "0.5.1",
     "@disposabl/kit": "workspace:*",
     "@octokit/auth-app": "^8.3.1",
     "@octokit/webhooks-methods": "^6.0.0",
