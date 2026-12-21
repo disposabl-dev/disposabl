@@ -137,6 +137,8 @@ export type WorkspaceContextValue = {
   setPreviewSheetOpen: (open: boolean) => void
   newAppSheetOpen: boolean
   setNewAppSheetOpen: (open: boolean) => void
+  webLandingOpen: boolean
+  setWebLandingOpen: (open: boolean) => void
   startNewApp: () => void
   plansModalOpen: boolean
   setPlansModalOpen: (open: boolean) => void
@@ -225,6 +227,7 @@ function WorkspaceProviderInner({
     setActiveStoryId(id)
   }, [])
   const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
+  const [webLandingOpen, setWebLandingOpen] = useState(false)
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
@@ -360,6 +363,10 @@ function WorkspaceProviderInner({
 
   const startNewApp = useCallback(() => {
     hapticSelection()
+    if (runtimePlatform === 'web') {
+      setWebLandingOpen(true)
+      return
+    }
     setNewAppSheetOpen(true)
   }, [])
 
@@ -516,6 +523,8 @@ function WorkspaceProviderInner({
       setPreviewSheetOpen,
       newAppSheetOpen,
       setNewAppSheetOpen,
+      webLandingOpen,
+      setWebLandingOpen,
       startNewApp,
       plansModalOpen,
       setPlansModalOpen,
@@ -595,6 +604,7 @@ function WorkspaceProviderInner({
       toast,
       userLabel,
       watchedGuides,
+      webLandingOpen,
     ],
   )
 

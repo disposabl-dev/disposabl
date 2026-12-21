@@ -197,21 +197,24 @@ function usePaymentPanelController({
     if (enabled && store) return store.listen(events)
   }, [enabled, store, events])
 
+  // Eagerly preload native store offers as soon as billing is enabled so
+  // tapping a plan card directly in Chat opens the native purchase sheet instantly.
   useEffect(() => {
-    if ((!visible && !offersRequested) || !expanded || !enabled || !store) return
+    if (!enabled || !store) return
+    if (offers && Object.keys(offers).length > 0) return
     let closed = false
     void store.load().then(
       (items) => {
-        if (!closed) setOffers(items)
+        if (!closed && Object.keys(items).length > 0) setOffers(items)
       },
       () => {
-        if (!closed) setOffers({})
+        // Leave offers undefined so an explicit buy() tap retries cleanly.
       },
     )
     return () => {
       closed = true
     }
-  }, [visible, offersRequested, expanded, store, enabled])
+  }, [visible, offersRequested, expanded, store, enabled, offers])
 
   const buy = useCallback(
     async (product: Product) => {
@@ -238,9 +241,14 @@ function usePaymentPanelController({
             )
             return
           }
-          const loaded = offers ?? (await store.load().catch(() => ({}) as Record<string, Offer>))
-          if (!offers) setOffers(loaded)
-          const offer = loaded[product.id]
+          let offer = offers?.[product.id]
+          if (!offer) {
+            const loaded = await store.load().catch(() => ({}) as Record<string, Offer>)
+            if (Object.keys(loaded).length > 0) {
+              setOffers((prev) => ({ ...(prev ?? {}), ...loaded }))
+            }
+            offer = loaded[product.id]
+          }
           if (!offer) {
             setBusy(false)
             setNotice(

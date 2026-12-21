@@ -1,6 +1,6 @@
 import { expect, open, test } from 'one/test'
 
-test('web landing page renders prompt box, store download links, and button to open studio', async () => {
+test('web landing page renders unified composer, developer platform switch, store links, and gates Studio behind sign-in', async () => {
   const app = await open({
     path: '/',
     width: 1280,
@@ -10,25 +10,28 @@ test('web landing page renders prompt box, store download links, and button to o
 
   await expect(app.getByRole('heading', { name: 'Build native apps from one prompt' })).toExist()
   await expect(app.getByRole('textbox', { name: 'Describe what you want to build' })).toExist()
+  await expect(app.getByRole('button', { name: 'Attach files' })).toExist()
   await expect(app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })).toExist()
+  await expect(app.getByRole('button', { name: 'Build app from prompt' })).toExist()
   await expect(app.getByRole('link', { name: 'App Store' })).toExist()
   await expect(app.getByRole('link', { name: 'Google Play' })).toExist()
   await expect(app.getByRole('link', { name: 'Mac App' })).toExist()
 
-  // Verify interactive icon-triggered platform selector dropdown opens cleanly
+  // Verify interactive icon-triggered platform selector hides dev targets until Developer switch is enabled
   const platformTrigger = app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })
   await platformTrigger.tap()
   await app.clock.advance(80)
   await expect(app.getByText('Developer')).toExist()
+  expect(await app.getByText('MCP').count()).toBe(0)
+  await app.getByText('Developer').tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('MCP')).toExist()
   await platformTrigger.tap()
   await app.clock.advance(80)
 
-  const openStudioBtn = app.getByRole('button', { name: 'Open Studio' })
-  await expect(openStudioBtn).toExist()
-  await openStudioBtn.tap()
-  await app.clock.advance(80)
-
-  await expect(app.getByRole('textbox', { name: 'Chat message' })).toExist()
+  // Unauthenticated web users are gated by Sign in (no Open Studio bypass)
+  await expect(app.getByRole('link', { name: 'Sign in' })).toExist()
+  expect(await app.getByRole('button', { name: 'Open Studio' }).count()).toBe(0)
 })
 
 test('unified chat renders clean composer, attach, and plans modal', async () => {

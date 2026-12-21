@@ -1,4 +1,5 @@
 import { Menu } from 'one/ui'
+import { useState } from 'react'
 import { hapticSelection } from '../../lib/native'
 import type { PlatformKey } from '../../lib/types'
 import { Glyph, PlatformIcon } from './Icons'
@@ -18,6 +19,8 @@ export const DEV_PLATFORM_OPTIONS: ReadonlyArray<{ key: PlatformKey; label: stri
   { key: 'claude-plugin', label: 'Claude' },
   { key: 'codex-plugin', label: 'Codex' },
 ]
+
+const DEV_PLATFORM_KEY_SET = new Set<PlatformKey>(DEV_PLATFORM_OPTIONS.map((o) => o.key))
 
 export const PLATFORM_LABELS: Record<PlatformKey, string> = {
   web: 'Web',
@@ -46,8 +49,9 @@ const IOS_SYMBOL_FOR_PLATFORM = {
 } as const
 
 /**
- * Compact monochrome platform icon-cluster dropdown (multi-select).
- * Used in the Website Landing composer, Chat first-screen composer, and New App modal.
+ * Streamlined monochrome platform icon-cluster dropdown (multi-select).
+ * Developer targets stay hidden behind a Developer switch (off by default)
+ * and reveal as multi-select items when toggled on.
  */
 export function PlatformTargetsDropdown({
   value,
@@ -66,6 +70,10 @@ export function PlatformTargetsDropdown({
   ariaLabel?: string
   className?: string
 }) {
+  const [devEnabled, setDevEnabled] = useState(() =>
+    value.some((key) => DEV_PLATFORM_KEY_SET.has(key)),
+  )
+
   const toggle = (key: PlatformKey) => {
     hapticSelection()
     if (value.includes(key)) {
@@ -76,6 +84,19 @@ export function PlatformTargetsDropdown({
     }
   }
 
+  const toggleDeveloper = () => {
+    hapticSelection()
+    setDevEnabled((prev) => {
+      const next = !prev
+      if (!next) {
+        const remaining = value.filter((item) => !DEV_PLATFORM_KEY_SET.has(item))
+        onChange(remaining.length > 0 ? remaining : ['web'])
+      }
+      return next
+    })
+  }
+
+  const showDev = includeDev && (devEnabled || value.some((key) => DEV_PLATFORM_KEY_SET.has(key)))
   const visibleIcons = value.slice(0, 4)
   const overflowCount = Math.max(0, value.length - visibleIcons.length)
   const selectedNames = value.map((k) => PLATFORM_LABELS[k]).join(', ')
@@ -99,7 +120,6 @@ export function PlatformTargetsDropdown({
 
       <Menu.Popup align={align} side={side} sideOffset={8} className="ds-menu-popup">
         <Menu.Group>
-          <Menu.GroupLabel className="ds-menu-group-label">Platforms</Menu.GroupLabel>
           {CORE_PLATFORM_OPTIONS.map((opt) => {
             const checked = value.includes(opt.key)
             return (
@@ -125,29 +145,45 @@ export function PlatformTargetsDropdown({
         {includeDev ? (
           <>
             <Menu.Separator className="ds-menu-sep" />
-            <Menu.Group>
-              <Menu.GroupLabel className="ds-menu-group-label">Developer</Menu.GroupLabel>
-              {DEV_PLATFORM_OPTIONS.map((opt) => {
-                const checked = value.includes(opt.key)
-                return (
-                  <Menu.CheckboxItem
-                    key={opt.key}
-                    className="ds-menu-item"
-                    checked={checked}
-                    closeOnClick={false}
-                    onCheckedChange={() => toggle(opt.key)}
-                  >
-                    <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
-                      <PlatformIcon platform={opt.key} size={15} monochrome />
-                    </Menu.ItemIcon>
-                    <span style={{ flex: 1 }}>{opt.label}</span>
-                    <Menu.CheckboxItemIndicator>
-                      <Glyph name="check" size={14} color="var(--ds-ink)" />
-                    </Menu.CheckboxItemIndicator>
-                  </Menu.CheckboxItem>
-                )
-              })}
-            </Menu.Group>
+            <Menu.CheckboxItem
+              className="ds-menu-item"
+              checked={showDev}
+              closeOnClick={false}
+              onCheckedChange={toggleDeveloper}
+            >
+              <Menu.ItemIcon ios={{ name: 'wrench.and.screwdriver' }}>
+                <PlatformIcon platform="cli" size={15} monochrome />
+              </Menu.ItemIcon>
+              <span style={{ flex: 1 }}>Developer</span>
+              <span aria-hidden="true" className={`ds-dev-switch${showDev ? ' is-on' : ''}`}>
+                <span className="ds-dev-switch-thumb" />
+              </span>
+            </Menu.CheckboxItem>
+
+            {showDev ? (
+              <Menu.Group>
+                {DEV_PLATFORM_OPTIONS.map((opt) => {
+                  const checked = value.includes(opt.key)
+                  return (
+                    <Menu.CheckboxItem
+                      key={opt.key}
+                      className="ds-menu-item"
+                      checked={checked}
+                      closeOnClick={false}
+                      onCheckedChange={() => toggle(opt.key)}
+                    >
+                      <Menu.ItemIcon ios={{ name: IOS_SYMBOL_FOR_PLATFORM[opt.key] }}>
+                        <PlatformIcon platform={opt.key} size={15} monochrome />
+                      </Menu.ItemIcon>
+                      <span style={{ flex: 1 }}>{opt.label}</span>
+                      <Menu.CheckboxItemIndicator>
+                        <Glyph name="check" size={14} color="var(--ds-ink)" />
+                      </Menu.CheckboxItemIndicator>
+                    </Menu.CheckboxItem>
+                  )
+                })}
+              </Menu.Group>
+            ) : null}
           </>
         ) : null}
       </Menu.Popup>

@@ -169,22 +169,31 @@ export function NewAppSheet() {
                   />
 
                   <div className="ds-row-between">
-                    <div className="ds-row" style={{ gap: 8 }}>
-                      <AttachTrigger
-                        count={pendingFiles.length}
-                        disabled={sending}
-                        onAdd={handleAddFiles}
-                        onError={(msg) => showToast(msg, 'error')}
-                      />
-                      <PlatformTargetsDropdown value={targets} onChange={setTargets} />
-                    </div>
-                    <DictationButton
-                      phase={voice.phase}
+                    <AttachTrigger
+                      count={pendingFiles.length}
                       disabled={sending}
-                      quietActive={canSubmit}
-                      size={36}
-                      onPress={() => void voice.toggle()}
+                      onAdd={handleAddFiles}
+                      onError={(msg) => showToast(msg, 'error')}
                     />
+                    <div className="ds-row" style={{ gap: 8 }}>
+                      <PlatformTargetsDropdown value={targets} onChange={setTargets} align="end" />
+                      <DictationButton
+                        phase={voice.phase}
+                        disabled={sending}
+                        quietActive={canSubmit}
+                        size={38}
+                        onPress={() => void voice.toggle()}
+                      />
+                      <button
+                        type="button"
+                        className={`ds-btn ds-chat-send-btn${canSubmit ? ' is-ready' : ''}`}
+                        aria-label="Start building"
+                        disabled={!canSubmit}
+                        onClick={() => void handleCreate()}
+                      >
+                        {sending ? <DisposablInlineLoader /> : <Glyph name="send" size={15.5} />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -206,24 +215,6 @@ export function NewAppSheet() {
                 </div>
               </div>
             </Scroll>
-
-            <div className="ds-sheet-footer" style={{ padding: '12px 20px 20px' }}>
-              <button
-                type="button"
-                className="ds-btn ds-coral-pill ds-sheet-cta"
-                disabled={!canSubmit}
-                onClick={() => void handleCreate()}
-              >
-                {sending ? (
-                  <DisposablInlineLoader />
-                ) : (
-                  <>
-                    <span>Start building</span>
-                    <Glyph name="send" size={16} />
-                  </>
-                )}
-              </button>
-            </div>
           </SafeArea.View>
         </Dialog.Popup>
       </Dialog.Viewport>
