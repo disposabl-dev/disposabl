@@ -1831,10 +1831,22 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
   padding: 12px;
   border-radius: 12px;
   background-color: var(--ds-surface);
   border: 1px solid var(--ds-border);
+  text-align: left;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 100ms ease;
+}
+button.ds-gate-plan:hover:not(:disabled) {
+  background-color: var(--ds-hover);
+}
+button.ds-gate-plan:active:not(:disabled) {
+  transform: scale(0.99);
 }
 .ds-gate-plan.is-featured {
   border-color: var(--ds-ink);

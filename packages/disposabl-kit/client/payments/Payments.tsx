@@ -219,11 +219,25 @@ function usePaymentPanelController({
       setBusy(true)
       setNotice('')
       try {
-        if (store && testing) {
-          const id = await beginTest({ store: store.id, productId: product.id })
-          setOrder({ product, id })
-          setBusy(false)
-        } else if (store) {
+        if (store) {
+          const latestStatus = status ?? (await refresh())
+          const storeEnabled = !!latestStatus?.[store.id]
+          const storeTesting = !storeEnabled && !!latestStatus?.testStores?.includes(store.id)
+          if (storeTesting) {
+            const id = await beginTest({ store: store.id, productId: product.id })
+            setOrder({ product, id })
+            setBusy(false)
+            return
+          }
+          if (!storeEnabled) {
+            setBusy(false)
+            setNotice(
+              es
+                ? 'Compras en la app no disponibles en esta compilación.'
+                : 'In-app purchases unavailable in this build.',
+            )
+            return
+          }
           const loaded = offers ?? (await store.load().catch(() => ({}) as Record<string, Offer>))
           if (!offers) setOffers(loaded)
           const offer = loaded[product.id]
@@ -247,7 +261,7 @@ function usePaymentPanelController({
         events.fail(error)
       }
     },
-    [busy, order, store, testing, beginTest, offers, events, prepare, open],
+    [busy, order, store, status, refresh, beginTest, offers, events, prepare, open, es],
   )
 
   async function manage() {
