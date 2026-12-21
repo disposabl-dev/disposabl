@@ -11,6 +11,14 @@ Subscriptions on TestFlight and App Store Review now verify reliably, and mobile
 - Mobile apps on iPhone and Android now only open official TestFlight, App Store, or Google Play links (or guide you to Store Publishing) and never show direct binary downloads or browser sideload handoffs, while Mac and Web retain full download options.
 - Updated App Store, Google Play, Mac, and iPhone Duo store screenshots and listing metadata to match the redesigned studio.
 
+### Fix mobile crash when signing in
+Platforms: iOS, Android
+
+Signing in from the welcome screen now transitions smoothly into your workspace without crashing.
+
+- Dismisses the sign-in sheet cleanly before loading your workspace so signing in with Apple, Google, or a password stays rock solid.
+- Opens straight into your workspace when you are already signed in instead of briefly flashing the welcome screen.
+
 ### Custom app logos, package names, and real installer filenames
 Platforms: iOS, Android, Mac, Web
 
