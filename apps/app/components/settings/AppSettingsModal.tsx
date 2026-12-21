@@ -54,23 +54,46 @@ function CopyRow({
   )
 }
 
+type AppSettingsActions = {
+  configureAuth: (args: {
+    appId: Id<'apps'>
+    provider: 'apple' | 'google'
+    enabled: boolean
+    servicesId?: string
+    googleMode?: 'account' | 'custom'
+    clientId?: string
+    clientSecret?: string
+    clientSecretJson?: string
+  }) => Promise<{ syncedVars: string[] }>
+  checkLiveAuth: (args: { appId: Id<'apps'> }) => Promise<LiveAuthCheckResult>
+  setSecret: (args: {
+    appId: Id<'apps'>
+    name: string
+    value: string
+    target: SecretTarget
+    sync: boolean
+  }) => Promise<unknown>
+  removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
+  syncApp: (args: {
+    appId: Id<'apps'>
+    includeStoreConnections: boolean
+  }) => Promise<{ githubSynced: string[]; convexSynced: string[]; storeSynced: string[] }>
+}
+
 function AppSettingsContent({
   app,
   payload,
   liveMode,
+  actions,
   onClose,
 }: {
   app: AppItem
   payload: AppSettingsPayload
   liveMode: boolean
+  actions?: AppSettingsActions
   onClose: () => void
 }) {
   const { openConnectionsModal, openDomainsSheet, openPublishSheet, showToast } = useWorkspace()
-  const configureAuth = useAction(api.apps.settings.configureAuth)
-  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
-  const setSecret = useAction(api.apps.secrets.set)
-  const removeSecret = useAction(api.apps.secrets.remove)
-  const syncApp = useAction(api.apps.secrets.syncApp)
 
   const [tab, setTab] = useState<SettingsTab>('auth')
 
@@ -113,11 +136,11 @@ function AppSettingsContent({
   }
 
   const handleToggleApple = async (nextEnabled: boolean) => {
-    if (!liveMode || appleBusy) return
+    if (!liveMode || !actions || appleBusy) return
     setAppleBusy(true)
     setAppleError(null)
     try {
-      const res = await configureAuth({
+      const res = await actions.configureAuth({
         appId,
         provider: 'apple',
         enabled: nextEnabled,
@@ -143,11 +166,11 @@ function AppSettingsContent({
   }
 
   const handleToggleGoogle = async (nextEnabled: boolean) => {
-    if (!liveMode || googleBusy) return
+    if (!liveMode || !actions || googleBusy) return
     setGoogleBusy(true)
     setGoogleError(null)
     try {
-      const res = await configureAuth({
+      const res = await actions.configureAuth({
         appId,
         provider: 'google',
         enabled: nextEnabled,
@@ -196,11 +219,11 @@ function AppSettingsContent({
   }
 
   const handleCheckLive = async () => {
-    if (!liveMode || checkingLive) return
+    if (!liveMode || !actions || checkingLive) return
     setCheckingLive(true)
     hapticSelection()
     try {
-      const res = (await checkLiveAuth({ appId })) as LiveAuthCheckResult
+      const res = await actions.checkLiveAuth({ appId })
       setLiveResult(res)
       if (!res.ok) showToast(res.error || 'Could not reach live app auth', 'error')
     } catch (err) {
@@ -211,7 +234,7 @@ function AppSettingsContent({
   }
 
   const handleAddSecret = async () => {
-    if (!liveMode || secretBusy) return
+    if (!liveMode || !actions || secretBusy) return
     const name = secretName.trim().toUpperCase()
     const value = secretValue
     if (!name || !value) {
@@ -221,7 +244,7 @@ function AppSettingsContent({
     setSecretBusy(true)
     setSecretError(null)
     try {
-      await setSecret({ appId, name, value, target: secretTarget, sync: true })
+      await actions.setSecret({ appId, name, value, target: secretTarget, sync: true })
       hapticNotification('success')
       setSecretName('')
       setSecretValue('')
@@ -235,11 +258,11 @@ function AppSettingsContent({
   }
 
   const handleRemoveSecret = async (name: string) => {
-    if (!liveMode || secretBusy) return
+    if (!liveMode || !actions || secretBusy) return
     setSecretBusy(true)
     setSecretError(null)
     try {
-      await removeSecret({ appId, name, syncRemote: true })
+      await actions.removeSecret({ appId, name, syncRemote: true })
       hapticSelection()
       showToast(`${name} removed`, 'neutral')
     } catch (err) {
@@ -250,11 +273,11 @@ function AppSettingsContent({
   }
 
   const handleSyncAll = async () => {
-    if (!liveMode || syncingAll) return
+    if (!liveMode || !actions || syncingAll) return
     setSyncingAll(true)
     hapticSelection()
     try {
-      const res = await syncApp({ appId, includeStoreConnections: true })
+      const res = await actions.syncApp({ appId, includeStoreConnections: true })
       const total = res.githubSynced.length + res.convexSynced.length + res.storeSynced.length
       hapticNotification('success')
       showToast(
@@ -341,7 +364,7 @@ function AppSettingsContent({
                 <PlatformIcon platform="ios" size={18} monochrome />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Sign in with Apple</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {payload.accountConnections.apple
                       ? `Account Team ${payload.accountConnections.apple.teamId} · Key ${payload.accountConnections.apple.keyId}`
                       : 'Needs Apple Sign-In key in Connections'}
@@ -434,7 +457,7 @@ function AppSettingsContent({
                 <Glyph name="globe" size={18} color="var(--ds-ink)" />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Sign in with Google</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {googleMode === 'account'
                       ? payload.accountConnections.google
                         ? `Account default · ${maskClientId(payload.accountConnections.google.clientId)}`
@@ -810,6 +833,11 @@ function AppSettingsContent({
 function LiveAppSettingsModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
   const payload = useQuery(api.apps.settings.get, { appId: app._id as Id<'apps'> }) as
     AppSettingsPayload | null | undefined
+  const configureAuth = useAction(api.apps.settings.configureAuth)
+  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
+  const setSecret = useAction(api.apps.secrets.set)
+  const removeSecret = useAction(api.apps.secrets.remove)
+  const syncApp = useAction(api.apps.secrets.syncApp)
 
   if (payload === undefined) {
     return (
@@ -825,7 +853,21 @@ function LiveAppSettingsModalBody({ app, onClose }: { app: AppItem; onClose: () 
       </span>
     )
   }
-  return <AppSettingsContent app={app} payload={payload} liveMode onClose={onClose} />
+  return (
+    <AppSettingsContent
+      app={app}
+      payload={payload}
+      liveMode
+      actions={{
+        configureAuth,
+        checkLiveAuth: async (args) => (await checkLiveAuth(args)) as LiveAuthCheckResult,
+        setSecret,
+        removeSecret,
+        syncApp,
+      }}
+      onClose={onClose}
+    />
+  )
 }
 
 export function AppSettingsModal({

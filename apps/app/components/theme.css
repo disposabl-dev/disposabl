@@ -3130,7 +3130,8 @@ body {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   min-height: 54px;
   padding: 12px 14px;
   box-sizing: border-box;
@@ -3153,6 +3154,7 @@ body {
   font-size: 12px;
   color: var(--ds-ink-muted);
   line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .ds-settings-editor {
   display: flex;

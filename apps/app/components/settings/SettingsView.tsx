@@ -264,7 +264,7 @@ function LiveSettingsBody({
               <Glyph name="github" size={18} color="var(--ds-ink)" />
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">GitHub</span>
-                <span className="ds-settings-row-sub ds-truncate">
+                <span className="ds-settings-row-sub">
                   {connections.github
                     ? `Connected as ${connections.github.owner}`
                     : 'Repos and automated CI builds'}
@@ -290,7 +290,7 @@ function LiveSettingsBody({
               <Glyph name="convex" size={18} color="var(--ds-ink)" />
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">Convex</span>
-                <span className="ds-settings-row-sub ds-truncate">
+                <span className="ds-settings-row-sub">
                   {connections.convex
                     ? `Team ${connections.convex.teamSlug}`
                     : 'Realtime backend and environment sync'}
@@ -322,7 +322,7 @@ function LiveSettingsBody({
                 <PlatformIcon platform="ios" size={18} monochrome />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Sign in with Apple</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {savedApple
                       ? `Team ${savedApple.teamId} · Key ${savedApple.keyId}${savedApple.defaultServicesId ? ` · ${savedApple.defaultServicesId}` : ''}`
                       : 'Save Team ID & .p8 key once, reuse on every app'}
@@ -446,7 +446,7 @@ function LiveSettingsBody({
                 <Glyph name="globe" size={18} color="var(--ds-ink)" />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Sign in with Google</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {savedGoogle
                       ? maskClientId(savedGoogle.clientId)
                       : 'Optional default OAuth client shared across apps'}
@@ -568,7 +568,7 @@ function LiveSettingsBody({
               <PlatformIcon platform="testflight" size={18} />
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">App Store Connect</span>
-                <span className="ds-settings-row-sub ds-truncate">
+                <span className="ds-settings-row-sub">
                   {storeDetails?.apple
                     ? `Issuer ${storeDetails.apple.issuerId.slice(0, 8)}…${storeDetails.apple.hasMacos ? ' · macOS signing ready' : ''}`
                     : 'Configure inside any app’s Publish to Stores flow'}
@@ -585,7 +585,7 @@ function LiveSettingsBody({
               <PlatformIcon platform="google-play" size={18} />
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">Google Play Console</span>
-                <span className="ds-settings-row-sub ds-truncate">
+                <span className="ds-settings-row-sub">
                   {storeDetails?.play
                     ? storeDetails.play.clientEmail
                     : 'Configure inside any app’s Publish to Stores flow'}
@@ -647,7 +647,7 @@ function LiveSettingsBody({
                     setScheme(scheme === 'dark' ? 'light' : 'dark')
                   }}
                 >
-                  {scheme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+                  {scheme === 'dark' ? 'Light' : 'Dark'}
                 </button>
               </div>
             ) : null}
@@ -727,7 +727,7 @@ export function SettingsView({
                 <Glyph name="github" size={18} color="var(--ds-ink)" />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">GitHub</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {connections.github
                       ? `Connected as ${connections.github.owner}`
                       : 'Repos and automated CI builds'}
@@ -743,7 +743,7 @@ export function SettingsView({
                 <Glyph name="convex" size={18} color="var(--ds-ink)" />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Convex</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     {connections.convex
                       ? `Team ${connections.convex.teamSlug}`
                       : 'Realtime backend and environment sync'}
@@ -766,7 +766,7 @@ export function SettingsView({
                   <PlatformIcon platform="ios" size={18} monochrome />
                   <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                     <span className="ds-settings-row-title">Sign in with Apple</span>
-                    <span className="ds-settings-row-sub ds-truncate">
+                    <span className="ds-settings-row-sub">
                       Save Team ID & .p8 key once, reuse on every app
                     </span>
                   </div>
@@ -815,7 +815,7 @@ export function SettingsView({
                   <Glyph name="globe" size={18} color="var(--ds-ink)" />
                   <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                     <span className="ds-settings-row-title">Sign in with Google</span>
-                    <span className="ds-settings-row-sub ds-truncate">
+                    <span className="ds-settings-row-sub">
                       Optional default OAuth client shared across apps
                     </span>
                   </div>
@@ -848,7 +848,7 @@ export function SettingsView({
                 <PlatformIcon platform="testflight" size={18} />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">App Store Connect</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     Configure inside any app’s Publish to Stores flow
                   </span>
                 </div>
@@ -860,7 +860,7 @@ export function SettingsView({
                 <PlatformIcon platform="google-play" size={18} />
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Google Play Console</span>
-                  <span className="ds-settings-row-sub ds-truncate">
+                  <span className="ds-settings-row-sub">
                     Configure inside any app’s Publish to Stores flow
                   </span>
                 </div>
@@ -917,7 +917,7 @@ export function SettingsView({
                       setScheme(scheme === 'dark' ? 'light' : 'dark')
                     }}
                   >
-                    {scheme === 'dark' ? 'Switch to light' : 'Switch to dark'}
+                    {scheme === 'dark' ? 'Light' : 'Dark'}
                   </button>
                 </div>
               ) : null}
