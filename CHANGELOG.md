@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-22
+
+### Every new app now ships with its own custom app icon
+Platforms: iOS, Android, Mac, Web
+
+Newly generated apps now verify and apply their own custom app icon across every platform instead of accidentally falling back to the Disposabl logo.
+
+- The app builder workflow now rasterizes, uploads, visually checks, and verifies every new app's icon before review and publishing.
+- Changing an app's vector icon or icon background color now triggers fresh native app builds automatically.
+
 ## 2026-12-21
 
 ### Email sign-in and password reset across every platform
