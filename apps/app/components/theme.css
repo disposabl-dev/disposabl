@@ -183,6 +183,36 @@ body {
   color: var(--ds-ink-muted);
 }
 
+.ds-dev-switch {
+  width: 30px;
+  height: 18px;
+  border-radius: 999px;
+  padding: 2px;
+  background-color: var(--ds-surface-3);
+  border: 1px solid var(--ds-border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  flex-shrink: 0;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.ds-dev-switch.is-on {
+  background-color: var(--ds-coral);
+  border-color: var(--ds-coral);
+  justify-content: flex-end;
+}
+
+.ds-dev-switch-thumb {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background-color: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
 .ds-menu-group-label {
   padding: 4px 8px;
   font-size: 12px;
@@ -1598,19 +1628,21 @@ body {
   row-gap: 8px;
   column-gap: 7px;
 }
-.ds-cc-attach {
+.ds-chat-composer-inner .ds-cc-attach {
   order: 1;
 }
-.ds-cc-input {
+.ds-chat-composer-inner .ds-cc-input {
   order: 2;
 }
 .ds-cc-trailing {
-  order: 3;
   display: flex;
   flex-direction: row;
   align-items: center;
   gap: 6px;
   flex-shrink: 0;
+}
+.ds-chat-composer-inner .ds-cc-trailing {
+  order: 3;
 }
 .ds-chat-composer-inner.is-expanded .ds-cc-attach {
   order: 2;
@@ -1831,10 +1863,22 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  width: 100%;
   padding: 12px;
   border-radius: 12px;
   background-color: var(--ds-surface);
   border: 1px solid var(--ds-border);
+  text-align: left;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    transform 100ms ease;
+}
+button.ds-gate-plan:hover:not(:disabled) {
+  background-color: var(--ds-hover);
+}
+button.ds-gate-plan:active:not(:disabled) {
+  transform: scale(0.99);
 }
 .ds-gate-plan.is-featured {
   border-color: var(--ds-ink);

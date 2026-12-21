@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import { isDirectMobileDownloadUrl, sanitizeMobileMarkdownLinks } from '../../lib/appDistribution'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { MaterialSurface } from '../design/MaterialSurface'
 
@@ -23,25 +24,29 @@ function renderInline(text: string): ReactNode[] {
       if (parsed && isHttpUrl(parsed[2]!)) {
         const label = parsed[1]!
         const href = parsed[2]!
-        parts.push(
-          <a
-            key={key++}
-            href={href}
-            onClick={(e) => {
-              e.preventDefault()
-              hapticSelection()
-              void openExternalUrl(href)
-            }}
-            style={{
-              color: 'var(--ds-blue)',
-              textDecorationLine: 'underline',
-              textUnderlineOffset: 2,
-              fontWeight: 560,
-            }}
-          >
-            {label}
-          </a>,
-        )
+        if (isDirectMobileDownloadUrl(href)) {
+          parts.push(label)
+        } else {
+          parts.push(
+            <a
+              key={key++}
+              href={href}
+              onClick={(e) => {
+                e.preventDefault()
+                hapticSelection()
+                void openExternalUrl(href)
+              }}
+              style={{
+                color: 'var(--ds-blue)',
+                textDecorationLine: 'underline',
+                textUnderlineOffset: 2,
+                fontWeight: 560,
+              }}
+            >
+              {label}
+            </a>,
+          )
+        }
       } else {
         parts.push(token)
       }
@@ -196,7 +201,7 @@ function parseBlocks(source: string): Block[] {
  */
 export function MessageMarkdown({ text }: { text: string; streaming?: boolean }) {
   if (!text.trim()) return null
-  const blocks = parseBlocks(text)
+  const blocks = parseBlocks(sanitizeMobileMarkdownLinks(text))
 
   return (
     <div

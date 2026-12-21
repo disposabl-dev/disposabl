@@ -383,7 +383,10 @@ export function AppsListView<T extends AppsListViewItem>({
           {filteredApps.map((app) => {
             const issue = itemIssue(app.deployments)
             const selected = selectedSlug === app.slug
-            const rowPlatforms = orderedAppPlatforms(app.platforms, app.deployments)
+            const isStoreMobile = currentPlatform === 'ios' || currentPlatform === 'android'
+            const rowPlatforms = orderedAppPlatforms(app.platforms, app.deployments).filter(
+              (plat) => !(isStoreMobile && plat === 'macos'),
+            )
             const handlePlatPress = (plat: PlatformKey) => {
               onSelectionFeedback?.()
               if (onPlatformClick) {
@@ -462,7 +465,11 @@ export function AppsListView<T extends AppsListViewItem>({
                           key={plat}
                           type="button"
                           className="ds-btn ds-app-plat-btn"
-                          aria-label={`Install or open ${app.name} on ${platLabel}`}
+                          aria-label={
+                            isStoreMobile
+                              ? `Open ${app.name} on ${platLabel}`
+                              : `Install or open ${app.name} on ${platLabel}`
+                          }
                           onClick={(e) => {
                             e.stopPropagation()
                             handlePlatPress(plat)

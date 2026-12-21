@@ -3,7 +3,7 @@ import { isSubscription, plans, topups, type Product } from '@disposabl/kit/paym
 import { One, platform } from 'one'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { hapticImpact, openExternalUrl } from '../../lib/native'
-import { DisposablInlineLoader } from '../design/Brand'
+import { DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
@@ -255,7 +255,6 @@ export function ChatBillingCard({
     connectionsLoaded,
     openCheckout,
     refreshBalance,
-    openPlans,
     chatActive,
     showToast,
   } = useWorkspace()
@@ -264,7 +263,7 @@ export function ChatBillingCard({
   const [awaitingWebCheckout, setAwaitingWebCheckout] = useState(false)
 
   useEffect(() => {
-    if (IS_MOBILE && storeSession?.enabled) {
+    if (IS_MOBILE && storeSession) {
       storeSession.ensureOffers()
     }
   }, [storeSession])
@@ -346,16 +345,16 @@ export function ChatBillingCard({
     hapticImpact('medium')
 
     if (IS_MOBILE) {
-      if (storeSession && (storeSession.enabled || storeSession.testing)) {
-        setPendingProductId(product.id)
-        try {
-          await storeSession.buy(product)
-        } finally {
-          setPendingProductId(null)
-        }
+      if (!storeSession) {
+        showToast('Sign in to subscribe or add credits', 'error')
         return
       }
-      openPlans()
+      setPendingProductId(product.id)
+      try {
+        await storeSession.buy(product)
+      } finally {
+        setPendingProductId(null)
+      }
       return
     }
 
@@ -371,7 +370,7 @@ export function ChatBillingCard({
           setAwaitingWebCheckout(true)
           await openExternalUrl(url)
         } else {
-          openPlans()
+          showToast('Could not open checkout', 'error')
         }
       }
     } catch {
@@ -441,27 +440,36 @@ export function ChatBillingCard({
           const isLoading = pendingProductId === plan.id
           const cta = isExistingSubscriber ? `Upgrade · ${priceLabel(plan)}` : priceLabel(plan)
           return (
-            <div key={plan.id} className={`ds-gate-plan${isFeatured ? ' is-featured' : ''}`}>
-              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                <strong style={{ fontSize: 14.5, fontWeight: 660 }}>{plan.name}</strong>
+            <button
+              key={plan.id}
+              type="button"
+              className={`ds-btn ds-gate-plan${isFeatured ? ' is-featured' : ''}`}
+              disabled={busy}
+              aria-label={`${plan.name} — ${cta}`}
+              onClick={() => void handleSelectProduct(plan)}
+            >
+              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1, textAlign: 'left' }}>
+                <div className="ds-row" style={{ gap: 6 }}>
+                  <DisposablMark size={15} />
+                  <strong style={{ fontSize: 14.5, fontWeight: 660, color: 'var(--ds-ink)' }}>
+                    {plan.name}
+                  </strong>
+                </div>
                 <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
                   {plan.credits.toLocaleString()} credits / mo
                 </span>
               </div>
-              <button
-                type="button"
+              <span
                 className={
                   isFeatured || upgradePlans.length === 1
                     ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
-                disabled={busy}
-                onClick={() => void handleSelectProduct(plan)}
                 style={{ minHeight: 36, padding: '0 14px', borderRadius: 10, flexShrink: 0 }}
               >
                 {isLoading ? <DisposablInlineLoader /> : <span>{cta}</span>}
-              </button>
-            </div>
+              </span>
+            </button>
           )
         })}
 
@@ -469,22 +477,28 @@ export function ChatBillingCard({
           const isLoading = pendingProductId === pack.id
           const onlyTopup = upgradePlans.length === 0 && idx === 0
           return (
-            <div key={pack.id} className={`ds-gate-plan${onlyTopup ? ' is-featured' : ''}`}>
-              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
-                <strong style={{ fontSize: 14.5, fontWeight: 660 }}>{pack.name}</strong>
+            <button
+              key={pack.id}
+              type="button"
+              className={`ds-btn ds-gate-plan${onlyTopup ? ' is-featured' : ''}`}
+              disabled={busy}
+              aria-label={`${pack.name} — Top up ${priceLabel(pack)}`}
+              onClick={() => void handleSelectProduct(pack)}
+            >
+              <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1, textAlign: 'left' }}>
+                <strong style={{ fontSize: 14.5, fontWeight: 660, color: 'var(--ds-ink)' }}>
+                  {pack.name}
+                </strong>
                 <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
                   {pack.credits.toLocaleString()} credits · One-time
                 </span>
               </div>
-              <button
-                type="button"
+              <span
                 className={
                   onlyTopup
                     ? 'ds-btn ds-coral-pill ds-pill-sm'
                     : 'ds-btn ds-secondary-pill ds-pill-sm'
                 }
-                disabled={busy}
-                onClick={() => void handleSelectProduct(pack)}
                 style={{ minHeight: 36, padding: '0 14px', borderRadius: 10, flexShrink: 0 }}
               >
                 {isLoading ? (
@@ -492,8 +506,8 @@ export function ChatBillingCard({
                 ) : (
                   <span>{`Top up · ${priceLabel(pack)}`}</span>
                 )}
-              </button>
-            </div>
+              </span>
+            </button>
           )
         })}
       </div>

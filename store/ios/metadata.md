@@ -16,7 +16,7 @@
 `Make Holiday Apps & Games` *(25 chars)*
 
 ## Promotional Text (max 170 chars — editable anytime without a new build)
-`New for the holidays: full iPhone Duo foldable split studio, crisp redesign, and simple $5 Starter plans to build Secret Santa, family trivia, and custom apps fast.` *(164 chars)*
+`New for the holidays: full iPhone Duo foldable split studio, crisp redesign, and simple $5 Lite plans to build Secret Santa, family trivia, and custom apps fast.` *(161 chars)*
 
 ## Keywords (max 100 chars, comma-separated, no spaces after commas)
 `app builder,ai coder,iphone duo,christmas games,secret santa,make apps,no code,voice coding,foldable` *(100 chars)*
@@ -49,15 +49,15 @@ Every creation publishes a shareable web link in seconds so relatives on any pho
 
 ### SIMPLE, TRANSPARENT CREDITS
 No confusing tiers or surprise overages:
-• **Starter — $5/month**: 750 monthly credits for everyday apps and holiday projects.
-• **Pro — $49/month**: 10,000 monthly credits (13× more power) for heavy builders and studios.
+• **Lite — $5/month**: 750 monthly credits for everyday apps and holiday projects.
+• **Factory — $49/month**: 10,000 monthly credits (13× more power) for heavy builders and studios.
 • **One-Time Top-Up — $5 once**: 500 non-expiring credits anytime — no subscription required.
 
 ---
 
 ### SUBSCRIPTION & BILLING INFORMATION
 • Payment is charged to your Apple Account at confirmation of purchase.
-• Monthly subscriptions (Starter and Pro) renew automatically unless canceled at least 24 hours before the end of the current billing period.
+• Monthly subscriptions (Lite and Factory) renew automatically unless canceled at least 24 hours before the end of the current billing period.
 • Manage or cancel your subscription anytime in Settings → Apple Account → Subscriptions.
 • One-time 500-credit packs never expire and can be purchased with or without an active monthly plan.
 • Privacy Policy: https://www.disposabl.dev/legal/privacy
@@ -67,10 +67,10 @@ No confusing tiers or surprise overages:
 
 ## What's New in Version 1.2.0 (Release Notes)
 
-• **All-New Studio Design**: Calmer, faster, native-feeling interface across iPhone, iPad, and iPhone Duo with labeled bottom navigation, interactive platform target selectors, and holiday recipe starters.
+• **Redesigned Studio Experience**: Calmer, faster native interface across iPhone, iPad, and iPhone Duo with 3 focused tabs (Chat, Apps, Guides), expandable voice-first composer, and instant live previews.
 • **Native iPhone Duo Foldable Support**: Automatic hinge-aware split studio in Book mode (Chat left, Live Preview right) and adaptive layout in Closed & Tabletop postures.
-• **Simple In-App Plans & Credits**: Subscribe to Starter ($5/mo · 750 credits), Pro ($49/mo · 10,000 credits), or buy a one-time $5 Top-Up (500 non-expiring credits) directly via Apple In-App Purchase, synced seamlessly across iOS, Android, Mac, and Web.
-• **Voice Dictation & Safer AI**: Speak prompts naturally, review readable build steps, report AI responses in one tap, and delete your account directly from Settings anytime.
+• **Simple In-App Plans & Credits**: Subscribe to Lite ($5/mo · 750 credits), Factory ($49/mo · 10,000 credits), or buy a one-time $5 Top-Up (500 non-expiring credits) directly via Apple In-App Purchase, synced seamlessly across iOS, Android, Mac, and Web.
+• **Custom Domains, Voice Dictation & Safer AI**: Search and connect custom domains, dictate prompts naturally, report AI responses in one tap, and delete your account directly from Settings anytime.
 
 ---
 
@@ -78,19 +78,22 @@ No confusing tiers or surprise overages:
 
 Thank you for reviewing Disposabl v1.2.0!
 
-1. **Sign In**: Tap **"Continue"** on the Welcome screen and sign in with Sign in with Apple, Google, or email/password to access the full Studio interface, Chat, Live Preview, Playbook guides, and in-app Plans & Credits.
+1. **Review Account (Pre-Provisioned with Active Factory Plan · 10,000 Credits)**:
+   - Tap **"Continue"** on the Welcome screen, select **"Sign in with username & password"**, and sign in with username **`disposabl_ios_review`** (password supplied in App Store Connect Review Information).
+   - This account already has the **Factory** subscription active (`10,000` credits) so you can immediately test Chat, AI app generation, Apps detail & live previews, Guides, Settings, and Plans & Credits.
+   - Reviewers may also create a new account or test with a Sandbox Apple ID.
 2. **In-App Purchases (Guideline 3.1.1 & 3.1.2)**:
    - All mobile purchases use Apple StoreKit 2 exclusively:
-     - `credits_500_monthly` (Auto-Renewable Subscription: Starter · $5/month · 750 credits/month)
-     - `disposabl_factory` (Auto-Renewable Subscription: Pro · $49/month · 10,000 credits/month)
+     - `credits_500_monthly` (Auto-Renewable Subscription: Lite · $5/month · 750 credits/month)
+     - `disposabl_factory` (Auto-Renewable Subscription: Factory · $49/month · 10,000 credits/month)
      - `credits_500_topup` (Consumable: 500 Credit Pack · $5 one-time · never expires)
-   - Localized StoreKit prices, auto-renewal disclosures, Restore Purchases, Manage Subscription, Privacy Policy, and Terms of Use links are all displayed clearly inside the Plans sheet.
+   - Production receipt verification automatically verifies Production StoreKit Server API first and falls back to Apple Sandbox StoreKit Server API for App Review & TestFlight testing.
+   - Localized StoreKit prices, auto-renewal disclosures, Restore Purchases, Manage Subscription, Privacy Policy, and Terms of Use links are displayed clearly inside the Plans & Credits sheet.
    - Zero external checkout links or web payment redirects appear on iOS.
 3. **Executable Code Compliance (Guideline 2.5.2)**:
-   - The iOS app does NOT download, install, or sideload executable binaries or `.ipa` files. All mobile builds show cloud build status, live web preview links, and GitHub commit history only.
+   - The iOS app does NOT download, install, sideload, or link to executable binaries (`.ipa` / `.apk`) or external installer services. Mobile builds only open official TestFlight / App Store links (or Store Publishing setup) and live web previews.
 4. **AI Content Safety (Guideline 1.2)**:
    - Every AI assistant response in Chat includes a one-tap **Report AI response** button.
 5. **In-App Account Deletion (Guideline 5.1.1(v))**:
    - Signed-in users can permanently delete their account and workspace data directly inside **Settings → Delete account**.
 6. **Export Compliance**: `ITSAppUsesNonExemptEncryption` is set to `false` (standard HTTPS/TLS only).
-7. **Demo Account**: Reviewers may sign in with Sign in with Apple / Google / Sandbox Apple ID or email/password.

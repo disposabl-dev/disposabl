@@ -11,6 +11,23 @@ Configure Sign in with Apple and Sign in with Google once at the account level, 
 - Added an App Settings sheet on every app to toggle Apple or Google sign-in, copy ready-to-paste callback URLs, verify live status, and manage encrypted app secrets.
 - Added streamlined CLI sign-in commands that read Apple key files and Google OAuth JSON directly and sync changes to your apps immediately.
 
+### Store-ready subscriptions, mobile store policy compliance, and fresh store previews
+Platforms: iOS, Android, Mac, Web
+
+Subscriptions on TestFlight and App Store Review now verify reliably, and mobile builds strictly link only to official TestFlight and Google Play releases.
+
+- Fixed in-app subscription verification for TestFlight, App Store Review, and Google Play license testers, including subscriptions and renewals without an existing account token.
+- Mobile apps on iPhone and Android now only open official TestFlight, App Store, or Google Play links (or guide you to Store Publishing) and never show direct binary downloads or browser sideload handoffs, while Mac and Web retain full download options.
+- Updated App Store, Google Play, Mac, and iPhone Duo store screenshots and listing metadata to match the redesigned studio.
+
+### Fix mobile crash when signing in
+Platforms: iOS, Android
+
+Signing in from the welcome screen now transitions smoothly into your workspace without crashing.
+
+- Dismisses the sign-in sheet cleanly before loading your workspace so signing in with Apple, Google, or a password stays rock solid.
+- Opens straight into your workspace when you are already signed in instead of briefly flashing the welcome screen.
+
 ### Custom app logos, package names, and real installer filenames
 Platforms: iOS, Android, Mac, Web
 

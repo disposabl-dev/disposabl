@@ -12,13 +12,15 @@ export type PublicPageId = 'landing' | 'pricing' | 'downloads' | 'changelog' | '
 export function PublicPageShell({
   activePage,
   canSignIn = false,
-  onOpenStudio,
+  isSignedIn = false,
+  onBackToStudio,
   onSignIn,
   children,
 }: {
   activePage: PublicPageId
   canSignIn?: boolean
-  onOpenStudio?: () => void
+  isSignedIn?: boolean
+  onBackToStudio?: () => void
   onSignIn?: () => void
   children: ReactNode
 }) {
@@ -72,24 +74,18 @@ export function PublicPageShell({
               )}
             </div>
 
-            {canSignIn && onSignIn ? (
-              <button type="button" className="ds-pub-nav-btn" onClick={onSignIn}>
-                Sign in
+            {isSignedIn && onBackToStudio ? (
+              <button type="button" className="ds-pub-studio-btn" onClick={onBackToStudio}>
+                Back to Chat
               </button>
-            ) : !onOpenStudio ? (
-              <a href="/login" className="ds-pub-nav-link ds-pub-signin-desktop">
+            ) : canSignIn && onSignIn ? (
+              <button type="button" className="ds-pub-studio-btn" onClick={onSignIn}>
                 Sign in
-              </a>
-            ) : null}
-
-            {onOpenStudio ? (
-              <button type="button" className="ds-pub-studio-btn" onClick={onOpenStudio}>
-                Open Studio
               </button>
             ) : (
-              <Link href="/?tab=chat" className="ds-pub-studio-btn">
-                Open Studio
-              </Link>
+              <a href="/login" className="ds-pub-studio-btn">
+                Sign in
+              </a>
             )}
 
             <button
@@ -144,11 +140,22 @@ export function PublicPageShell({
                 </a>
               ),
             )}
-            {!onOpenStudio ? (
+            {isSignedIn && onBackToStudio ? (
+              <button
+                type="button"
+                className="ds-pub-mobile-link"
+                onClick={() => {
+                  setMenuOpen(false)
+                  onBackToStudio()
+                }}
+              >
+                Back to Chat
+              </button>
+            ) : (
               <a href="/login" className="ds-pub-mobile-link" onClick={() => setMenuOpen(false)}>
                 Sign in
               </a>
-            ) : null}
+            )}
           </div>
         ) : null}
       </header>

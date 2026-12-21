@@ -1,5 +1,6 @@
 import { plans, topups } from '@disposabl/kit/payments'
 import { Head } from 'one'
+import { DisposablMark } from '../components/design/Brand'
 import { PublicPageShell } from '../components/home/PublicPageShell'
 
 export default function PricingPage() {
@@ -26,7 +27,10 @@ export default function PricingPage() {
             return (
               <div key={plan.id} className={`ds-pub-plan${isPro ? ' is-recommended' : ''}`}>
                 <div className="ds-pub-plan-head">
-                  <h2 className="ds-pub-plan-name">{plan.name}</h2>
+                  <div style={{ display: 'inline-flex', alignItems: 'center', gap: 9 }}>
+                    <DisposablMark size={20} />
+                    <h2 className="ds-pub-plan-name">{plan.name}</h2>
+                  </div>
                   {isPro ? <span className="ds-pub-plan-tag">Recommended</span> : null}
                 </div>
 

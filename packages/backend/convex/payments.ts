@@ -27,6 +27,7 @@ const cachedStatus = v.object({
 });
 
 const account = (userId: string) => billing(autumnKey(env), userId);
+const webOrigin = () => env.PUBLISHING_WEBHOOK_ORIGIN?.trim() || env.CONVEX_SITE_URL;
 
 export const writeBalance = internalMutation({
   args: {
@@ -79,7 +80,7 @@ export const checkout = internalAction({
   args: { ...identity, ...product },
   returns: link,
   handler: async (_, { userId, productId }) => ({
-    url: await account(userId).checkout(productId, env.CONVEX_SITE_URL),
+    url: await account(userId).checkout(productId, webOrigin()),
   }),
 });
 
@@ -125,8 +126,8 @@ export const open = action({
     const customer = account(await requireUserId(ctx));
     const url =
       productId === undefined
-        ? await customer.portal(env.CONVEX_SITE_URL)
-        : await customer.checkout(productId, env.CONVEX_SITE_URL);
+        ? await customer.portal(webOrigin())
+        : await customer.checkout(productId, webOrigin());
     return { url };
   },
 });

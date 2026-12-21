@@ -148,7 +148,7 @@ export const GUIDE_STORIES: readonly GuideStory[] = [
   {
     id: 'credits',
     title: 'Simple Credits',
-    summary: '$5 Starter or $49 Pro, plus $5 top-ups whenever you need more.',
+    summary: '$5 Lite or $49 Factory, plus $5 top-ups whenever you need more.',
     icon: 'credit',
     art: 'credits',
     isCompleted: () => false,
@@ -156,7 +156,7 @@ export const GUIDE_STORIES: readonly GuideStory[] = [
       {
         id: 'credits-1',
         category: 'Transparent pricing',
-        headline: '$5 Starter · $49 Pro',
+        headline: '$5 Lite · $49 Factory',
         caption: '750 or 10,000 monthly credits, plus $5 packs for 500 extra credits anytime.',
         art: 'credits',
       },

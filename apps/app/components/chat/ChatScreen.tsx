@@ -1,5 +1,5 @@
 import { One, platform, useKeyboardValues, useSafeAreaInsets, type VirtualListHandle } from 'one'
-import { ContextMenu, MediaViewer, Scroll, TextArea, VirtualList } from 'one/ui'
+import { ContextMenu, MediaViewer, TextArea, VirtualList } from 'one/ui'
 import { Values } from 'one/values'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -15,7 +15,6 @@ import {
   hapticSelection,
   revokePreviewUri,
 } from '../../lib/native'
-import { STARTER_IDEAS } from '../../lib/starters'
 import {
   formatDuration,
   type AppItem,
@@ -39,7 +38,7 @@ import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboa
 import { DictationButton } from './DictationControls'
 import { MessageMarkdown } from './MessageMarkdown'
 
-const CONSUMER_KEYS: readonly PlatformKey[] = ['web', 'ios', 'android', 'macos']
+const CONSUMER_KEYS = ['web', 'ios', 'android', 'macos'] as const
 
 /** Match an app card ONLY when the message actually performed build/preview work referencing that app. */
 function escapeRegExp(s: string): string {
@@ -147,18 +146,19 @@ function ToolStepsDisclosure({ steps }: { steps: ChatMessageItem['toolSteps'] })
   )
 }
 
-function FirstScreenHero({
-  onSelectRecipe,
+function EmptyChatState({
+  onCreateApp,
   duoRightPad,
 }: {
-  onSelectRecipe: (prompt: string) => void
+  onCreateApp: () => void
   duoRightPad?: number
 }) {
   return (
-    <Scroll
-      style={{ flex: 1, minHeight: 0, width: '100%' }}
-      contentStyle={{
-        flexGrow: 1,
+    <div
+      style={{
+        flex: 1,
+        minHeight: 0,
+        width: '100%',
         display: 'flex',
         flexDirection: 'column',
         justifyContent: 'center',
@@ -168,42 +168,23 @@ function FirstScreenHero({
         boxSizing: 'border-box',
       }}
     >
-      <div className="ds-chat-hero">
-        <DisposablMark size={36} />
-        <div className="ds-col" style={{ gap: 8, alignItems: 'center', textAlign: 'center' }}>
-          <h2 className="ds-chat-hero-title">What are we building?</h2>
-          <p className="ds-chat-hero-sub">
-            Describe an app, game, or agent for iPhone, Android, Mac, and the web
-          </p>
-        </div>
-
-        <section aria-label="Quick start templates" style={{ width: '100%' }}>
-          <div className="ds-starter-list">
-            {STARTER_IDEAS.map((idea) => (
-              <button
-                key={idea.id}
-                type="button"
-                className="ds-btn ds-starter-row"
-                aria-label={`Start with ${idea.label}`}
-                onClick={() => {
-                  hapticSelection()
-                  onSelectRecipe(idea.prompt)
-                }}
-              >
-                <span className="ds-starter-icon" aria-hidden="true">
-                  <Glyph name={idea.icon} size={16} color="var(--ds-ink-secondary)" />
-                </span>
-                <span className="ds-starter-copy">
-                  <span className="ds-starter-title">{idea.label}</span>
-                  <span className="ds-starter-desc">{idea.summary}</span>
-                </span>
-                <Glyph name="chevron-right" size={14} color="var(--ds-ink-muted)" />
-              </button>
-            ))}
-          </div>
-        </section>
+      <div className="ds-chat-hero" style={{ gap: 20 }}>
+        <DisposablMark size={38} />
+        <button
+          type="button"
+          className="ds-btn ds-coral-pill"
+          aria-label="Create App"
+          onClick={() => {
+            hapticImpact('light')
+            onCreateApp()
+          }}
+          style={{ minHeight: 44, padding: '0 22px', borderRadius: 999, gap: 8, fontSize: 14.5 }}
+        >
+          <Glyph name="plus" size={16} />
+          <span>Create App</span>
+        </button>
       </div>
-    </Scroll>
+    </div>
   )
 }
 
@@ -312,7 +293,7 @@ function ChatComposer({
   const liveDraft =
     voice.phase === 'listening' ? joinSpeech(chatDraft, voice.transcript) : chatDraft
   const hasContent = Boolean(liveDraft.trim() || pendingFiles.length)
-  const expanded = focused || hasContent || voice.active || pendingFiles.length > 0
+  const expanded = isFirstScreen || focused || hasContent || voice.active || pendingFiles.length > 0
   const showSendBtn = !chatActive || hasContent || sending
   const outerClass = compact
     ? 'ds-chat-composer-outer is-compact'
@@ -523,8 +504,8 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
     loadEarlierMessages,
     chatLoading,
   } = useChatMessages()
-  const { chatActive, sendChatMessage, reportContent, apps, selectApp, showToast } = useWorkspace()
-  const { setChatDraft } = useChatDraft()
+  const { chatActive, sendChatMessage, reportContent, apps, selectApp, startNewApp, showToast } =
+    useWorkspace()
   const listRef = useRef<VirtualListHandle>(null)
   const [showScrollBottom, setShowScrollBottom] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
@@ -881,7 +862,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
           <DisposablLoader label="Loading messages" />
         </div>
       ) : isFirstScreen ? (
-        <FirstScreenHero onSelectRecipe={setChatDraft} duoRightPad={screenDuoRightPad} />
+        <EmptyChatState onCreateApp={startNewApp} duoRightPad={screenDuoRightPad} />
       ) : (
         <ScrollEdgeFade top={16} bottom={10} style={{ flex: 1, minHeight: 0, width: '100%' }}>
           <VirtualList

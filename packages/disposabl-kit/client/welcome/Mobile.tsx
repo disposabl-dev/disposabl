@@ -18,6 +18,7 @@ import type { AuthApi } from '../auth/client'
 import { FeedbackForm, type FeedbackApi } from '../feedback/Feedback'
 import { StorePanel, StoreSession, useStorePaymentStatus } from '../payments/Payments'
 import { plans, topups } from '../../payments'
+import { AppLogo } from '../AppLogo'
 import { store } from '../payments/Store'
 import { ModalClose } from '../ui'
 import {
@@ -53,6 +54,7 @@ type Props = {
   feedback?: FeedbackApi
   site?: string
   signedIn?: boolean
+  authLoading?: boolean
   userLabel?: string
   paused?: boolean
   onLogin?: () => void
@@ -447,6 +449,7 @@ function MobileScreen({
   feedback: feedbackApi,
   site,
   signedIn,
+  authLoading,
   userLabel,
   paused,
   onLogin,
@@ -508,14 +511,24 @@ function MobileScreen({
       setReporting(false)
     }
   }, [signedIn])
-  if (onLogin && !signedIn)
-    return (
-      <Welcome
-        onContinue={onLogin}
-        paused={paused}
-        haptics={haptics}
-      />
-    )
+  if (onLogin && !signedIn) {
+    if (authLoading) {
+      return (
+        <SafeArea.View
+          className={'mobile-shell mobile-' + scheme}
+          style={{
+            '--accent': accent,
+            flex: 1,
+            alignItems: 'center',
+            justifyContent: 'center',
+          }}
+        >
+          <AppLogo size={40} />
+        </SafeArea.View>
+      )
+    }
+    return <Welcome onContinue={onLogin} paused={paused} haptics={haptics} />
+  }
   const openSettings = () => {
     clearPending()
     if (haptics) One.Haptics.selection()
@@ -554,6 +567,7 @@ function MobileScreen({
                           >
                             <div className="payment-tier-head">
                               <div className="payment-tier-name-row">
+                                <AppLogo size={17} />
                                 <strong>{plan.name}</strong>
                               </div>
                               <div className="payment-price">{`$${plan.dollars}/mo`}</div>

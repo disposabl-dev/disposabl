@@ -6,7 +6,7 @@ export type StoreEvents = {
   restoreRequired: () => void
   pending: () => void
   cancel: () => void
-  fail: () => void
+  fail: (error?: unknown) => void
 }
 
 export type NativeStore = {
