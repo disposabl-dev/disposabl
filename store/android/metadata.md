@@ -37,8 +37,8 @@ Skip generic party templates and build something made just for your family and f
 • **Seamless Cross-Device Sync**: Build on Android, open on the web, or continue on Mac and iPhone — your projects and credits stay synced automatically.
 
 ### SIMPLE, HONEST CREDITS
-• **Starter — $5/month**: 750 monthly credits for holiday projects and everyday apps.
-• **Pro — $49/month**: 10,000 monthly credits (13× more capacity) for power creators.
+• **Lite — $5/month**: 750 monthly credits for holiday projects and everyday apps.
+• **Factory — $49/month**: 10,000 monthly credits (13× more capacity) for power creators.
 • **One-Time Top-Up — $5 once**: 500 non-expiring credits anytime — no monthly plan required.
 
 Manage or cancel subscriptions anytime in Google Play → Payments & subscriptions.
@@ -50,7 +50,7 @@ Terms of Use: https://www.disposabl.dev/legal/terms-of-use
 ## Release Notes (max 500 chars)
 `• Redesigned Material 3 Studio with 3 focused tabs (Chat, Apps, Guides)
 • Expandable voice-first composer, live previews, and custom domains
-• Simple Google Play Billing: Starter ($5/mo · 750 cr), Pro ($49/mo · 10k cr), or $5 Top-Up (500 cr)
+• Simple Google Play Billing: Lite ($5/mo · 750 cr), Factory ($49/mo · 10k cr), or $5 Top-Up (500 cr)
 • 1-tap AI response reporting & in-app account deletion` *(307 chars)*
 
 ---
@@ -58,7 +58,7 @@ Terms of Use: https://www.disposabl.dev/legal/terms-of-use
 ## Google Play Review Login (App Access Instructions)
 
 - **Username**: `disposabl_android_review` (password supplied in Google Play Console → App content → App access)
-- **Active Plan**: Pro (`10,000` credits pre-enabled) — reviewers can test Chat, AI building, Apps & Live Previews, Guides, Settings, and Plans & Credits immediately after signing in.
+- **Active Plan**: Factory (`10,000` credits pre-enabled) — reviewers can test Chat, AI building, Apps & Live Previews, Guides, Settings, and Plans & Credits immediately after signing in.
 
 ---
 

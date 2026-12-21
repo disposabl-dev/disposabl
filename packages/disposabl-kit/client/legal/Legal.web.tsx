@@ -116,8 +116,8 @@ export function TermsOfUse({ embedded = false }: { embedded?: boolean } = {}) {
       </p>
       <h2>Subscriptions, credits, and auto-renewal</h2>
       <p>
-        {project.name} offers optional auto-renewing monthly subscriptions (Starter at $5/month for
-        750 monthly credits and Pro at $49/month for 10,000 monthly credits, or local equivalents)
+        {project.name} offers optional auto-renewing monthly subscriptions (Lite at $5/month for
+        750 monthly credits and Factory at $49/month for 10,000 monthly credits, or local equivalents)
         and optional one-time consumable credit packs ($5 once for 500 non-expiring credits).
         Payment is charged to your Apple Account, Google Play, or web payment account upon confirmation
         of purchase. Monthly subscriptions renew automatically unless cancelled at least 24 hours

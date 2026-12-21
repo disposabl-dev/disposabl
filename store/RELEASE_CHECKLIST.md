@@ -57,8 +57,8 @@ Ensure the three products match the exact simple billing rules across all 3 plat
 | `credits_500_topup` | `disposabl_topup` | One-Time Consumable | **$5 once** | **500 credits (never expire)** | ACTIVE (`purchaseOptionId: standard`) |
 
 ### Pre-Provisioned App Review Accounts (Production `patient-giraffe-483`)
-- **Apple App Review**: `disposabl_ios_review` — Pro plan (`10,000` credits) active
-- **Google Play Review**: `disposabl_android_review` — Pro plan (`10,000` credits) active
+- **Apple App Review**: `disposabl_ios_review` — Factory plan (`10,000` credits) active
+- **Google Play Review**: `disposabl_android_review` — Factory plan (`10,000` credits) active
 *(Enter the generated passwords in App Store Connect → App Review Information and Google Play Console → App access.)*
 
 ### Webhook Endpoints to Register

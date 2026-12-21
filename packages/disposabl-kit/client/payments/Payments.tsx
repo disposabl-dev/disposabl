@@ -11,6 +11,7 @@ import {
 } from 'react'
 import { api } from '../../../backend/convex/_generated/api'
 import { isSubscription, plans, topups, type Product } from '../../payments'
+import { AppLogo } from '../AppLogo'
 import { openExternalUrl, subscribeActive } from './native'
 import { openCheckout } from './open'
 import { TestStore, type TestOrder } from './TestStore'
@@ -414,6 +415,7 @@ function usePaymentPanelController({
                 >
                   <div className="payment-tier-head">
                     <div className="payment-tier-name-row">
+                      <AppLogo size={17} />
                       <strong>{plan.name}</strong>
                       {isCurrent ? (
                         <span className="payment-tag payment-tag-active">

@@ -16,7 +16,7 @@
 `Make Holiday Apps & Games` *(25 chars)*
 
 ## Promotional Text (max 170 chars — editable anytime without a new build)
-`New for the holidays: full iPhone Duo foldable split studio, crisp redesign, and simple $5 Starter plans to build Secret Santa, family trivia, and custom apps fast.` *(164 chars)*
+`New for the holidays: full iPhone Duo foldable split studio, crisp redesign, and simple $5 Lite plans to build Secret Santa, family trivia, and custom apps fast.` *(161 chars)*
 
 ## Keywords (max 100 chars, comma-separated, no spaces after commas)
 `app builder,ai coder,iphone duo,christmas games,secret santa,make apps,no code,voice coding,foldable` *(100 chars)*
@@ -49,15 +49,15 @@ Every creation publishes a shareable web link in seconds so relatives on any pho
 
 ### SIMPLE, TRANSPARENT CREDITS
 No confusing tiers or surprise overages:
-• **Starter — $5/month**: 750 monthly credits for everyday apps and holiday projects.
-• **Pro — $49/month**: 10,000 monthly credits (13× more power) for heavy builders and studios.
+• **Lite — $5/month**: 750 monthly credits for everyday apps and holiday projects.
+• **Factory — $49/month**: 10,000 monthly credits (13× more power) for heavy builders and studios.
 • **One-Time Top-Up — $5 once**: 500 non-expiring credits anytime — no subscription required.
 
 ---
 
 ### SUBSCRIPTION & BILLING INFORMATION
 • Payment is charged to your Apple Account at confirmation of purchase.
-• Monthly subscriptions (Starter and Pro) renew automatically unless canceled at least 24 hours before the end of the current billing period.
+• Monthly subscriptions (Lite and Factory) renew automatically unless canceled at least 24 hours before the end of the current billing period.
 • Manage or cancel your subscription anytime in Settings → Apple Account → Subscriptions.
 • One-time 500-credit packs never expire and can be purchased with or without an active monthly plan.
 • Privacy Policy: https://www.disposabl.dev/legal/privacy
@@ -69,7 +69,7 @@ No confusing tiers or surprise overages:
 
 • **Redesigned Studio Experience**: Calmer, faster native interface across iPhone, iPad, and iPhone Duo with 3 focused tabs (Chat, Apps, Guides), expandable voice-first composer, and instant live previews.
 • **Native iPhone Duo Foldable Support**: Automatic hinge-aware split studio in Book mode (Chat left, Live Preview right) and adaptive layout in Closed & Tabletop postures.
-• **Simple In-App Plans & Credits**: Subscribe to Starter ($5/mo · 750 credits), Pro ($49/mo · 10,000 credits), or buy a one-time $5 Top-Up (500 non-expiring credits) directly via Apple In-App Purchase, synced seamlessly across iOS, Android, Mac, and Web.
+• **Simple In-App Plans & Credits**: Subscribe to Lite ($5/mo · 750 credits), Factory ($49/mo · 10,000 credits), or buy a one-time $5 Top-Up (500 non-expiring credits) directly via Apple In-App Purchase, synced seamlessly across iOS, Android, Mac, and Web.
 • **Custom Domains, Voice Dictation & Safer AI**: Search and connect custom domains, dictate prompts naturally, report AI responses in one tap, and delete your account directly from Settings anytime.
 
 ---
@@ -78,14 +78,14 @@ No confusing tiers or surprise overages:
 
 Thank you for reviewing Disposabl v1.2.0!
 
-1. **Review Account (Pre-Provisioned with Active Pro Plan · 10,000 Credits)**:
+1. **Review Account (Pre-Provisioned with Active Factory Plan · 10,000 Credits)**:
    - Tap **"Continue"** on the Welcome screen, select **"Sign in with username & password"**, and sign in with username **`disposabl_ios_review`** (password supplied in App Store Connect Review Information).
-   - This account already has the **Pro** subscription active (`10,000` credits) so you can immediately test Chat, AI app generation, Apps detail & live previews, Guides, Settings, and Plans & Credits.
+   - This account already has the **Factory** subscription active (`10,000` credits) so you can immediately test Chat, AI app generation, Apps detail & live previews, Guides, Settings, and Plans & Credits.
    - Reviewers may also create a new account or test with a Sandbox Apple ID.
 2. **In-App Purchases (Guideline 3.1.1 & 3.1.2)**:
    - All mobile purchases use Apple StoreKit 2 exclusively:
-     - `credits_500_monthly` (Auto-Renewable Subscription: Starter · $5/month · 750 credits/month)
-     - `disposabl_factory` (Auto-Renewable Subscription: Pro · $49/month · 10,000 credits/month)
+     - `credits_500_monthly` (Auto-Renewable Subscription: Lite · $5/month · 750 credits/month)
+     - `disposabl_factory` (Auto-Renewable Subscription: Factory · $49/month · 10,000 credits/month)
      - `credits_500_topup` (Consumable: 500 Credit Pack · $5 one-time · never expires)
    - Production receipt verification automatically verifies Production StoreKit Server API first and falls back to Apple Sandbox StoreKit Server API for App Review & TestFlight testing.
    - Localized StoreKit prices, auto-renewal disclosures, Restore Purchases, Manage Subscription, Privacy Policy, and Terms of Use links are displayed clearly inside the Plans & Credits sheet.

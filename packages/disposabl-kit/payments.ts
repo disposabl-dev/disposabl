@@ -4,7 +4,7 @@ export const plans = [
   {
     id: 'credits_500_monthly',
     kind: 'subscription',
-    name: 'Starter',
+    name: 'Lite',
     tagline: '750 credits every month',
     dollars: 5,
     credits: 750,
@@ -12,7 +12,7 @@ export const plans = [
   {
     id: 'disposabl_factory',
     kind: 'subscription',
-    name: 'Pro',
+    name: 'Factory',
     tagline: '10,000 credits every month',
     dollars: 49,
     credits: 10_000,

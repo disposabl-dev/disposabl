@@ -119,17 +119,19 @@ describe("Disposabl billing catalog and rules", () => {
     expect(topups).toHaveLength(1);
     expect(products).toHaveLength(3);
 
-    const starter = productFor("credits_500_monthly")!;
-    expect(starter.dollars).toBe(5);
-    expect(starter.credits).toBe(750);
-    expect(isSubscription(starter)).toBe(true);
-    expect(autumnPlanId(starter, false)).toBe("disposabl_monthly");
+    const lite = productFor("credits_500_monthly")!;
+    expect(lite.name).toBe("Lite");
+    expect(lite.dollars).toBe(5);
+    expect(lite.credits).toBe(750);
+    expect(isSubscription(lite)).toBe(true);
+    expect(autumnPlanId(lite, false)).toBe("disposabl_monthly");
 
-    const pro = productFor("disposabl_factory")!;
-    expect(pro.dollars).toBe(49);
-    expect(pro.credits).toBe(10_000);
-    expect(isSubscription(pro)).toBe(true);
-    expect(autumnPlanId(pro, false)).toBe("disposabl_factory");
+    const factory = productFor("disposabl_factory")!;
+    expect(factory.name).toBe("Factory");
+    expect(factory.dollars).toBe(49);
+    expect(factory.credits).toBe(10_000);
+    expect(isSubscription(factory)).toBe(true);
+    expect(autumnPlanId(factory, false)).toBe("disposabl_factory");
 
     const topup = productFor("credits_500_topup")!;
     expect(topup.dollars).toBe(5);
