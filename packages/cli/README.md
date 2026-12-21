@@ -20,11 +20,11 @@ bun run dev
 
 ## Authentication
 
-Sign in via your browser (works with Google, Apple, and password accounts) or with a username and password:
+Sign in via your browser (works with Google, Apple, and email/password accounts) or with an email and password:
 
 ```sh
 disposabl login
-disposabl login --username YOUR_USERNAME
+disposabl login --email you@example.com
 disposabl whoami
 disposabl logout
 ```

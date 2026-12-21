@@ -37,6 +37,7 @@ type Env = {
   readonly AUTH_APPLE_KEY_ID: string | undefined;
   readonly AUTH_APPLE_PRIVATE_KEY: string | undefined;
   readonly AUTH_APPLE_TEAM_ID: string | undefined;
+  readonly AUTH_EMAIL_FROM: string | undefined;
   readonly AUTH_GOOGLE_CLIENT_ID: string | undefined;
   readonly AUTH_GOOGLE_CLIENT_SECRET: string | undefined;
   readonly AUTUMN_SECRET_KEY: string | undefined;

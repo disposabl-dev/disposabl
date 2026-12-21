@@ -1,15 +1,30 @@
 import './auth.css'
 import googleMark from './google.png'
-import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/username-password'
+import { DEFAULT_MIN_PASSWORD_LENGTH } from '@convex-dev/auth/methods/email-password'
+import {
+  useCompleteChangeEmail,
+  useCompletePasswordRecovery,
+  useCompleteSignUpWithEmailPassword,
+  useSignInWithEmailPassword,
+  useSignUpWithEmailPassword,
+  useStartPasswordRecovery,
+} from '@convex-dev/auth/methods/email-password/react'
 import { useAuthActions } from '@convex-dev/auth/react'
 import { useMutation, useQuery } from 'convex/react'
-import { useReducedMotion } from 'one'
+import { One, useReducedMotion } from 'one'
 import { AlertDialog, Button, Field, Form, Input, Spinner } from 'one/ui'
-import { useId, useState, type ReactNode } from 'react'
+import { useEffect, useId, useState, type ReactNode } from 'react'
 import { api as backendApi } from '../../../backend/convex/_generated/api'
 import { paymentsEnabled, project } from '../../features'
 import { Payments } from '../payments/Payments'
-import type { AuthApi, Mode, Social } from './client'
+import {
+  extractEmailCode,
+  mobileAuthDeepLink,
+  type AuthApi,
+  type EmailFlowKind,
+  type Mode,
+  type Social,
+} from './client'
 
 type Props = {
   mode: Mode
@@ -17,28 +32,35 @@ type Props = {
   agreement?: ReactNode
   waiting?: boolean
   unavailable?: string
+  isNative?: boolean
 }
 
-function message(error: {
+export function authErrorMessage(error: {
   error: string
   retryAfterMs?: number
   minimumLength?: number
   maximumLength?: number
-}) {
+}): string {
   switch (error.error) {
-    case 'USERNAME_TAKEN':
-      return 'That username is taken. Try another one.'
-    case 'USERNAME_TOO_SHORT':
-      return 'Enter a username.'
-    case 'USERNAME_TOO_LONG':
-      return 'Choose a shorter username.'
-    case 'USERNAME_HAS_INVALID_CHARACTERS':
-    case 'USERNAME_HAS_SURROUNDING_WHITESPACE':
-      return 'Check your username for spaces or special characters.'
+    case 'INVALID_EMAIL':
+      return 'Enter a valid email address.'
+    case 'EMAIL_TAKEN':
+      return 'An account with that email already exists. Try signing in instead.'
+    case 'EMAIL_NOT_FOUND':
+    case 'USER_NOT_FOUND':
+      return 'No account found with that email address.'
+    case 'INVALID_CHALLENGE':
+      return 'This link has expired or was already used. Request a new one.'
+    case 'INCORRECT_CODE':
+      return 'This verification code is invalid or out of date. Open the newest email we sent.'
+    case 'MISSING_SECRET':
+      return 'Open this link in the same browser or app where you started.'
+    case 'WRONG_USER':
+      return 'Sign in to the account that started this request and open the link again.'
     case 'PASSWORD_TOO_SHORT':
-      return 'Use at least ' + error.minimumLength + ' characters.'
+      return 'Use at least ' + (error.minimumLength ?? DEFAULT_MIN_PASSWORD_LENGTH) + ' characters.'
     case 'PASSWORD_TOO_LONG':
-      return 'Use at most ' + error.maximumLength + ' characters.'
+      return 'Use at most ' + (error.maximumLength ?? 128) + ' characters.'
     case 'PASSWORD_HAS_SURROUNDING_WHITESPACE':
       return 'Remove spaces at the start or end of the password.'
     case 'PASSWORD_TOO_COMMON':
@@ -51,8 +73,10 @@ function message(error: {
       )
     case 'NOT_LOGGED_IN':
       return 'Your session has ended. Sign in again.'
+    case 'OTHER_ERROR':
+      return 'Something went wrong. Please try again.'
     default:
-      return 'Check your username and password and try again.'
+      return 'Check your email and password and try again.'
   }
 }
 
@@ -87,12 +111,14 @@ function PasswordField({
   onChange,
   disabled,
   signup,
+  onForgot,
 }: {
   name: 'password' | 'current-password' | 'new-password'
   value: string
   onChange: (value: string) => void
   disabled: boolean
   signup?: boolean
+  onForgot?: () => void
 }) {
   const [visible, setVisible] = useState(false)
   const label =
@@ -104,7 +130,11 @@ function PasswordField({
     <Field.Root className="auth-field" name={name}>
       <div className="auth-password-label">
         <Field.Label>{label}</Field.Label>
-        {name !== 'current-password' && (
+        {onForgot && !newPassword ? (
+          <Button className="auth-inline-link" disabled={disabled} onClick={onForgot}>
+            Forgot password?
+          </Button>
+        ) : name !== 'current-password' ? (
           <span
             id={hintId}
             className="auth-hint"
@@ -113,7 +143,7 @@ function PasswordField({
           >
             {hint}
           </span>
-        )}
+        ) : null}
       </div>
       <div className="auth-secret">
         <Input
@@ -146,27 +176,34 @@ export function Credentials({
   onMode,
   agreement,
   submit,
+  requestReset,
   social,
   waiting,
   unavailable,
 }: Props & {
-  submit?: (username: string, password: string) => Promise<string | undefined>
+  submit?: (email: string, password: string) => Promise<string | undefined>
+  requestReset?: (email: string) => Promise<string | undefined>
   social?: Social
 }) {
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string>()
   const signup = mode === 'sign-up'
+  const forgot = mode === 'forgot-password'
   const reduced = useReducedMotion()
-  const inputsDisabled = !submit || pending || !!unavailable
+  const activeHandler = forgot ? requestReset : submit
+  const inputsDisabled = !activeHandler || pending || !!unavailable
   const actionsDisabled = inputsDisabled || waiting
-  const ready =
-    !actionsDisabled &&
-    !!username.trim() &&
-    [...password].length >= (signup ? DEFAULT_MIN_PASSWORD_LENGTH : 1)
-  const hasSocial = social?.google || social?.apple
-  const alert = error || unavailable || social?.error
+  const trimmedEmail = email.trim()
+  const emailLooksValid = trimmedEmail.includes('@') && trimmedEmail.includes('.')
+  const ready = forgot
+    ? !actionsDisabled && emailLooksValid
+    : !actionsDisabled &&
+      emailLooksValid &&
+      [...password].length >= (signup ? DEFAULT_MIN_PASSWORD_LENGTH : 1)
+  const hasSocial = !forgot && (social?.google || social?.apple)
+  const alert = error || unavailable || (!forgot ? social?.error : undefined)
 
   async function run(action: () => Promise<string | void>) {
     if (actionsDisabled) return
@@ -176,7 +213,11 @@ export function Credentials({
       const failure = await action()
       if (failure) setError(failure)
     } catch {
-      setError('Couldn’t sign in. Please try again.')
+      setError(
+        forgot
+          ? 'Couldn’t send reset email. Please try again.'
+          : 'Couldn’t sign in. Please try again.',
+      )
     } finally {
       setPending(false)
     }
@@ -184,7 +225,18 @@ export function Credentials({
 
   return (
     <div className="auth-body auth-credentials">
-      <h2>Continue to {project.name}</h2>
+      <h2>
+        {forgot
+          ? 'Reset your password'
+          : signup
+            ? `Create your ${project.name} account`
+            : `Continue to ${project.name}`}
+      </h2>
+      {forgot && (
+        <p style={{ textAlign: 'center' }}>
+          Enter your email address and we’ll send you a reset link.
+        </p>
+      )}
       {hasSocial && (
         <>
           {social.google && (
@@ -221,37 +273,55 @@ export function Credentials({
       )}
       <Form.Root
         onFormSubmit={() => {
-          if (ready && submit) void run(() => submit(username, password))
+          if (!ready) return
+          if (forgot && requestReset) void run(() => requestReset(trimmedEmail))
+          else if (submit) void run(() => submit(trimmedEmail, password))
         }}
       >
-        <Field.Root className="auth-field" name="username">
-          <Field.Label>Username</Field.Label>
+        <Field.Root className="auth-field" name="email">
+          <Field.Label>Email</Field.Label>
           <Input
             className="auth-input"
-            placeholder="Username"
-            autoComplete="username"
+            type="email"
+            placeholder="you@example.com"
+            autoComplete="email"
             autoCapitalize="none"
             spellCheck={false}
             required
             disabled={inputsDisabled}
-            value={username}
-            onValueChange={setUsername}
+            value={email}
+            onValueChange={setEmail}
           />
         </Field.Root>
-        <PasswordField
-          key={mode}
-          name="password"
-          value={password}
-          onChange={setPassword}
-          signup={signup}
-          disabled={inputsDisabled}
-        />
+        {!forgot && (
+          <PasswordField
+            key={mode}
+            name="password"
+            value={password}
+            onChange={setPassword}
+            signup={signup}
+            disabled={inputsDisabled}
+            onForgot={
+              !signup && requestReset
+                ? () => {
+                    setPassword('')
+                    setError(undefined)
+                    onMode('forgot-password')
+                  }
+                : undefined
+            }
+          />
+        )}
         {alert && <p role="alert">{alert}</p>}
         <Form.Submit className="auth-primary" disabled={!ready} aria-busy={pending}>
-          {signup ? 'Create account' : 'Continue'}
+          {forgot ? 'Send reset link' : signup ? 'Create account' : 'Continue'}
           {pending && !reduced && (
             <span className="auth-spinner">
-              <Spinner aria-label={signup ? 'Creating account' : 'Signing in'} />
+              <Spinner
+                aria-label={
+                  forgot ? 'Sending reset link' : signup ? 'Creating account' : 'Signing in'
+                }
+              />
             </span>
           )}
         </Form.Submit>
@@ -259,35 +329,543 @@ export function Credentials({
       <div className="auth-switch">
         <Button
           className="auth-link"
-          data-choice={signup ? 'sign-in' : 'sign-up'}
+          data-choice={forgot || signup ? 'sign-in' : 'sign-up'}
           disabled={pending}
           onClick={() => {
             setPassword('')
             setError(undefined)
-            onMode(signup ? 'sign-in' : 'sign-up')
+            onMode(forgot || signup ? 'sign-in' : 'sign-up')
           }}
         >
-          {signup ? 'Back to sign in' : 'Create an account'}
+          {forgot || signup ? 'Back to sign in' : 'Create an account'}
         </Button>
       </div>
-      {agreement}
+      {!forgot && agreement}
     </div>
   )
 }
 
-export function AuthForm({ api, social, ...props }: Props & { api: AuthApi; social?: Social }) {
-  const { setSession } = useAuthActions()
-  const signIn = useMutation(api.signInWithUsernamePassword)
-  const signUp = useMutation(api.signUpWithUsernamePassword)
+function MobileHandoffCard({
+  flow,
+  emailCode,
+  onFallback,
+  fallbackLabel,
+}: {
+  flow: EmailFlowKind
+  emailCode: string
+  onFallback: () => void
+  fallbackLabel: string
+}) {
+  const [copied, setCopied] = useState(false)
+  const deepLink = mobileAuthDeepLink(flow, emailCode)
+
+  async function copyCode() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(emailCode)
+      } else if (One.Clipboard?.setString) {
+        await One.Clipboard.setString(emailCode)
+      }
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <div className="auth-handoff">
+      <p>
+        Started in the {project.name} mobile app? Tap below to continue in the app, or copy the
+        code and paste it there.
+      </p>
+      <a className="auth-primary-link" href={deepLink}>
+        Open in {project.name}
+      </a>
+      <Button className="auth-social" onClick={() => void copyCode()}>
+        {copied ? 'Code copied' : 'Copy verification code'}
+      </Button>
+      <div className="auth-switch">
+        <Button className="auth-link" onClick={onFallback}>
+          {fallbackLabel}
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+function CheckEmailView({
+  kind,
+  email,
+  isNative,
+  onResend,
+  onCode,
+  onBack,
+}: {
+  kind: 'sign-up' | 'recovery'
+  email: string
+  isNative?: boolean
+  onResend: () => Promise<string | undefined>
+  onCode?: (code: string) => void
+  onBack: () => void
+}) {
+  const [rawCode, setRawCode] = useState('')
+  const [pending, setPending] = useState(false)
+  const [resent, setResent] = useState(false)
+  const [error, setError] = useState<string>()
+  const parsedCode = extractEmailCode(rawCode)
+
+  async function resend() {
+    if (pending) return
+    setPending(true)
+    setError(undefined)
+    setResent(false)
+    try {
+      const failure = await onResend()
+      if (failure) setError(failure)
+      else setResent(true)
+    } catch {
+      setError('Couldn’t resend the email. Please try again.')
+    } finally {
+      setPending(false)
+    }
+  }
+
+  return (
+    <div className="auth-body">
+      <h2>Check your email</h2>
+      <p>
+        {kind === 'sign-up' ? (
+          <>
+            We sent a verification link to <strong>{email}</strong>. Open it to finish creating your
+            account.
+          </>
+        ) : (
+          <>
+            We sent a password reset link to <strong>{email}</strong>. Open it within 10 minutes to
+            choose a new password.
+          </>
+        )}
+      </p>
+      {isNative && onCode ? (
+        <Form.Root
+          onFormSubmit={() => {
+            if (parsedCode) onCode(parsedCode)
+          }}
+        >
+          <p className="auth-hint">
+            Tap “Open in {project.name}” from the link, or paste the verification code or link
+            below.
+          </p>
+          <Field.Root className="auth-field" name="email-code">
+            <Field.Label>Verification code</Field.Label>
+            <Input
+              className="auth-input"
+              placeholder="Paste code or link"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={rawCode}
+              onValueChange={setRawCode}
+            />
+          </Field.Root>
+          <Form.Submit className="auth-primary" disabled={!parsedCode}>
+            {kind === 'sign-up' ? 'Verify email' : 'Continue to reset password'}
+          </Form.Submit>
+        </Form.Root>
+      ) : null}
+      {error && <p role="alert">{error}</p>}
+      {resent && <p role="status">Email sent again to {email}.</p>}
+      <Button className="auth-social" disabled={pending} onClick={() => void resend()}>
+        {pending ? 'Sending…' : 'Resend email'}
+      </Button>
+      <div className="auth-switch">
+        <Button className="auth-link" disabled={pending} onClick={onBack}>
+          Back to sign in
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+export function ValidateEmailView({
+  api,
+  emailCode,
+  isNative,
+  onComplete,
+  onBack,
+}: {
+  api: AuthApi
+  emailCode: string
+  isNative?: boolean
+  onComplete?: () => void
+  onBack: () => void
+}) {
+  const state = useCompleteSignUpWithEmailPassword(api, { emailCode })
+
+  useEffect(() => {
+    if (state.status === 'complete') onComplete?.()
+  }, [state.status, onComplete])
+
+  if (state.status === 'loading') {
+    return (
+      <div className="auth-body">
+        <h2>Verifying your email</h2>
+        <div className="auth-status-row" role="status" aria-busy="true">
+          <Spinner aria-label="Verifying email" />
+          <span>Finishing account setup…</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (state.status === 'complete') {
+    return (
+      <div className="auth-body">
+        <h2>Email verified</h2>
+        <p role="status">Your account is ready. Signing you in…</p>
+      </div>
+    )
+  }
+
+  if (!isNative && state.userError.error === 'MISSING_SECRET' && emailCode) {
+    return (
+      <div className="auth-body">
+        <h2>Finish in {project.name}</h2>
+        <MobileHandoffCard
+          flow="validate-email"
+          emailCode={emailCode}
+          onFallback={onBack}
+          fallbackLabel="Sign in in this browser"
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="auth-body">
+      <h2>Couldn’t verify email</h2>
+      <p role="alert">{authErrorMessage(state.userError)}</p>
+      <Button className="auth-primary" onClick={onBack}>
+        Back to sign in
+      </Button>
+    </div>
+  )
+}
+
+export function ResetPasswordView({
+  api,
+  emailCode,
+  isNative,
+  onComplete,
+  onRequestNewLink,
+  onBack,
+}: {
+  api: AuthApi
+  emailCode: string
+  isNative?: boolean
+  onComplete?: () => void
+  onRequestNewLink: () => void
+  onBack: () => void
+}) {
+  const state = useCompletePasswordRecovery(api, { emailCode })
+  const [newPassword, setNewPassword] = useState('')
+  const [error, setError] = useState<string>()
+  const reduced = useReducedMotion()
+
+  useEffect(() => {
+    if (state.status === 'complete') onComplete?.()
+  }, [state.status, onComplete])
+
+  if (state.status === 'loading') {
+    return (
+      <div className="auth-body">
+        <h2>Checking reset link</h2>
+        <div className="auth-status-row" role="status" aria-busy="true">
+          <Spinner aria-label="Checking reset link" />
+          <span>Validating your link…</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (state.status === 'complete') {
+    return (
+      <div className="auth-body">
+        <h2>Password updated</h2>
+        <p role="status">Your password has been reset. Signing you in…</p>
+      </div>
+    )
+  }
+
+  if (state.status === 'error') {
+    if (!isNative && state.userError.error === 'MISSING_SECRET' && emailCode) {
+      return (
+        <div className="auth-body">
+          <h2>Reset in {project.name}</h2>
+          <MobileHandoffCard
+            flow="reset-password"
+            emailCode={emailCode}
+            onFallback={onRequestNewLink}
+            fallbackLabel="Request a new link in this browser"
+          />
+        </div>
+      )
+    }
+
+    return (
+      <div className="auth-body">
+        <h2>Reset link unavailable</h2>
+        <p role="alert">{authErrorMessage(state.userError)}</p>
+        <Button className="auth-primary" onClick={onRequestNewLink}>
+          Request a new reset link
+        </Button>
+        <div className="auth-switch">
+          <Button className="auth-link" onClick={onBack}>
+            Back to sign in
+          </Button>
+        </div>
+      </div>
+    )
+  }
+
+  const ready = !state.pending && [...newPassword].length >= DEFAULT_MIN_PASSWORD_LENGTH
+
+  return (
+    <div className="auth-body">
+      <h2>Choose a new password</h2>
+      <p>Resetting your password signs you out on other devices.</p>
+      <Form.Root
+        onFormSubmit={async () => {
+          if (!ready) return
+          setError(undefined)
+          const result = await state.completePasswordRecovery({ newPassword })
+          if (result.status === 'error') {
+            setError(authErrorMessage(result.userError))
+          }
+        }}
+      >
+        <PasswordField
+          name="new-password"
+          value={newPassword}
+          onChange={setNewPassword}
+          disabled={state.pending}
+        />
+        {error && <p role="alert">{error}</p>}
+        <Form.Submit className="auth-primary" disabled={!ready} aria-busy={state.pending}>
+          Reset password
+          {state.pending && !reduced && (
+            <span className="auth-spinner">
+              <Spinner aria-label="Resetting password" />
+            </span>
+          )}
+        </Form.Submit>
+      </Form.Root>
+    </div>
+  )
+}
+
+export function ConfirmEmailChangeView({
+  api,
+  emailCode,
+  isNative,
+  onComplete,
+  onBack,
+}: {
+  api: AuthApi
+  emailCode: string
+  isNative?: boolean
+  onComplete?: () => void
+  onBack: () => void
+}) {
+  const state = useCompleteChangeEmail(api, { emailCode })
+
+  useEffect(() => {
+    if (state.status === 'complete') onComplete?.()
+  }, [state.status, onComplete])
+
+  if (state.status === 'loading') {
+    return (
+      <div className="auth-body">
+        <h2>Updating your email</h2>
+        <div className="auth-status-row" role="status" aria-busy="true">
+          <Spinner aria-label="Updating email" />
+          <span>Confirming your new address…</span>
+        </div>
+      </div>
+    )
+  }
+
+  if (state.status === 'complete') {
+    return (
+      <div className="auth-body">
+        <h2>Email updated</h2>
+        <p role="status">Your primary email address has been changed.</p>
+        <Button className="auth-primary" onClick={onBack}>
+          Done
+        </Button>
+      </div>
+    )
+  }
+
+  if (!isNative && state.userError.error === 'MISSING_SECRET' && emailCode) {
+    return (
+      <div className="auth-body">
+        <h2>Confirm in {project.name}</h2>
+        <MobileHandoffCard
+          flow="confirm-email-change"
+          emailCode={emailCode}
+          onFallback={onBack}
+          fallbackLabel="Return to account"
+        />
+      </div>
+    )
+  }
+
+  return (
+    <div className="auth-body">
+      <h2>Couldn’t update email</h2>
+      <p role="alert">{authErrorMessage(state.userError)}</p>
+      <Button className="auth-primary" onClick={onBack}>
+        Back
+      </Button>
+    </div>
+  )
+}
+
+export function AuthForm({
+  api,
+  social,
+  isNative,
+  initialFlow,
+  onClearInitialFlow,
+  ...props
+}: Props & {
+  api: AuthApi
+  social?: Social
+  initialFlow?: { flow: EmailFlowKind; code: string } | null
+  onClearInitialFlow?: () => void
+}) {
+  const { signIn } = useSignInWithEmailPassword(api)
+  const { signUp } = useSignUpWithEmailPassword(api)
+  const { startPasswordRecovery } = useStartPasswordRecovery(api)
+
+  const [pendingEmail, setPendingEmail] = useState<{
+    kind: 'sign-up' | 'recovery'
+    email: string
+    password?: string
+  } | null>(null)
+  const [activeCode, setActiveCode] = useState<{ flow: EmailFlowKind; code: string } | null>(null)
+
+  const currentFlow = activeCode ?? initialFlow ?? null
+
+  const clearFlows = (nextMode: Mode = 'sign-in') => {
+    setPendingEmail(null)
+    setActiveCode(null)
+    onClearInitialFlow?.()
+    props.onMode(nextMode)
+  }
+
+  if (currentFlow?.flow === 'validate-email') {
+    return (
+      <ValidateEmailView
+        api={api}
+        emailCode={currentFlow.code}
+        isNative={isNative}
+        onComplete={() => {
+          setPendingEmail(null)
+          setActiveCode(null)
+          onClearInitialFlow?.()
+        }}
+        onBack={() => clearFlows('sign-in')}
+      />
+    )
+  }
+
+  if (currentFlow?.flow === 'reset-password') {
+    return (
+      <ResetPasswordView
+        api={api}
+        emailCode={currentFlow.code}
+        isNative={isNative}
+        onComplete={() => {
+          setPendingEmail(null)
+          setActiveCode(null)
+          onClearInitialFlow?.()
+        }}
+        onRequestNewLink={() => clearFlows('forgot-password')}
+        onBack={() => clearFlows('sign-in')}
+      />
+    )
+  }
+
+  if (currentFlow?.flow === 'confirm-email-change') {
+    return (
+      <ConfirmEmailChangeView
+        api={api}
+        emailCode={currentFlow.code}
+        isNative={isNative}
+        onComplete={() => {
+          setActiveCode(null)
+          onClearInitialFlow?.()
+        }}
+        onBack={() => clearFlows('sign-in')}
+      />
+    )
+  }
+
+  if (pendingEmail) {
+    return (
+      <CheckEmailView
+        kind={pendingEmail.kind}
+        email={pendingEmail.email}
+        isNative={isNative}
+        onResend={async () => {
+          if (pendingEmail.kind === 'sign-up') {
+            const res = await signUp({
+              email: pendingEmail.email,
+              password: pendingEmail.password ?? '',
+            })
+            if (!res.success) return authErrorMessage(res.userError)
+            return undefined
+          }
+          const res = await startPasswordRecovery({ email: pendingEmail.email })
+          if (!res.success) return authErrorMessage(res.userError)
+          return undefined
+        }}
+        onCode={
+          isNative
+            ? (code) =>
+                setActiveCode({
+                  flow: pendingEmail.kind === 'sign-up' ? 'validate-email' : 'reset-password',
+                  code,
+                })
+            : undefined
+        }
+        onBack={() => clearFlows('sign-in')}
+      />
+    )
+  }
+
   return (
     <Credentials
       {...props}
+      isNative={isNative}
       social={social}
-      submit={async (username, password) => {
-        const authenticate = props.mode === 'sign-up' ? signUp : signIn
-        const result = await authenticate({ username, password })
-        if (result.status === 'error') return message(result.userError)
-        await setSession(result.tokens)
+      submit={async (email, password) => {
+        if (props.mode === 'sign-up') {
+          const result = await signUp({ email, password })
+          if (!result.success) return authErrorMessage(result.userError)
+          setPendingEmail({ kind: 'sign-up', email, password })
+          return undefined
+        }
+        const result = await signIn({ email, password })
+        if (result.status === 'error') return authErrorMessage(result.userError)
+        return undefined
+      }}
+      requestReset={async (email) => {
+        const result = await startPasswordRecovery({ email })
+        if (!result.success) return authErrorMessage(result.userError)
+        setPendingEmail({ kind: 'recovery', email: result.sentTo })
+        return undefined
       }}
     />
   )
@@ -359,7 +937,7 @@ export function Account({
         setError(
           result.userError.error === 'INVALID_CREDENTIALS'
             ? 'Incorrect current password.'
-            : message(result.userError),
+            : authErrorMessage(result.userError),
         )
       }
     } catch {
@@ -418,11 +996,16 @@ export function Account({
           <Form.Submit className="auth-primary" disabled={!canSave}>
             Save password
           </Form.Submit>
+          <div className="auth-switch">
+            <Button className="auth-link" disabled={pending} onClick={clear}>
+              Cancel
+            </Button>
+          </div>
         </Form.Root>
       ) : (
         <>
           {paymentsEnabled && <Payments defaultExpanded={false} />}
-          {!desktop && account?.username && (
+          {!desktop && account?.hasPassword && (
             <Button
               className="auth-social"
               disabled={pending}

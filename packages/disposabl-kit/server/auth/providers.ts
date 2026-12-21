@@ -1,5 +1,5 @@
 import { httpActionGeneric, type EnvFromDefinition } from "convex/server";
-import { authenticationEnabled, mobileCallback } from "../../features";
+import { authenticationEnabled, mobileCallback, project } from "../../features";
 import type { authEnv } from "./install";
 
 type Environment = EnvFromDefinition<typeof authEnv> & { CONVEX_SITE_URL: string };
@@ -24,6 +24,18 @@ function validateOrigin(url: URL) {
   }
 }
 
+export function defaultAuthEmailFrom(siteUrl: string): string {
+  const host = new URL(siteUrl).hostname.replace(/^www\./i, "");
+  const domain = host.includes(".") && !/^[\d.]+$/.test(host) ? host : "disposabl.dev";
+  return `${project.name} <auth@${domain}>`;
+}
+
+export function emailSenderSettings(env: Environment, site: string) {
+  const apiKey = env.RESEND_API_KEY?.trim() ?? "";
+  const from = env.AUTH_EMAIL_FROM?.trim() || defaultAuthEmailFrom(site);
+  return { apiKey, from, configured: !!apiKey };
+}
+
 export function providerSettings(env: Environment, enabled = authenticationEnabled) {
   const url = new URL(env.CONVEX_SITE_URL);
   if (enabled) validateOrigin(url);
@@ -39,7 +51,8 @@ export function providerSettings(env: Environment, enabled = authenticationEnabl
     !!env.AUTH_APPLE_KEY_ID?.trim() &&
     !!env.AUTH_APPLE_TEAM_ID?.trim() &&
     !!env.AUTH_APPLE_PRIVATE_KEY?.trim();
-  return { enabled, google, apple, site, mobileReturn: site + "/auth/mobile" };
+  const email = enabled && !!env.RESEND_API_KEY?.trim();
+  return { enabled, google, apple, email, site, mobileReturn: site + "/auth/mobile" };
 }
 
 // Convex OAuth accepts HTTP(S) return URLs. Only relay a one-time code to the
