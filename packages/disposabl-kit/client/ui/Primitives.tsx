@@ -1,4 +1,5 @@
 import './ui.css'
+import { One } from 'one'
 import {
   Accordion as UiAccordion,
   AlertDialog as UiAlertDialog,
@@ -522,6 +523,7 @@ export function Dialog({
   children: ReactNode
   presentation?: 'card' | 'sheet' | 'cover' | 'adaptive'
 }) {
+  if (One.platform === 'ios' && !open) return null
   return (
     <UiDialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
       <UiDialog.Backdrop className="dsui-overlay-backdrop" />
@@ -598,6 +600,7 @@ export function Sheet({
   snapPoints?: ReadonlyArray<number>
   children: ReactNode
 }) {
+  if (One.platform === 'ios' && !open) return null
   return (
     <UiSheet.Root
       open={open}
