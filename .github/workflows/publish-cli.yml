@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  ONE_VERSION: '3.17.0'
+  ONE_VERSION: '3.18.1'
 
 concurrency: publish-cli-${{ github.ref }}
 
