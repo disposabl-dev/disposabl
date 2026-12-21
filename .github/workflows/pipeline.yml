@@ -14,6 +14,9 @@ on:
 permissions:
   contents: read
 
+env:
+  ONE_VERSION: '3.17.0'
+
 concurrency:
   group: pipeline-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -48,9 +51,9 @@ jobs:
           path: |
             ~/.bun/install/cache
             ~/.local/bin/one
-          key: web-${{ runner.os }}-one-3.17.0-${{ hashFiles('bun.lock') }}
+          key: web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            web-${{ runner.os }}-one-3.17.0-
+            web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
       - run: bun install --frozen-lockfile
       - &install-one
         name: Ensure One CLI
@@ -204,9 +207,9 @@ jobs:
           path: |
             ~/.bun/install/cache
             ~/.local/bin/one
-          key: web-${{ runner.os }}-one-3.17.0-${{ hashFiles('bun.lock') }}
+          key: web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            web-${{ runner.os }}-one-3.17.0-
+            web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Ensure gh CLI supports --attach and ffmpeg is available
@@ -261,9 +264,9 @@ jobs:
             ~/.one/native
             ~/.bun/install/cache
             ~/.local/bin/one
-          key: ota-${{ runner.os }}-one-3.17.0-${{ hashFiles('bun.lock') }}
+          key: ota-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            ota-${{ runner.os }}-one-3.17.0-
+            ota-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Sign mobile updates
@@ -332,10 +335,10 @@ jobs:
             ~/.bun/install/cache
             ~/.local/bin/one
             /usr/local/lib/android/sdk/cmdline-tools/22.0
-          key: native-${{ runner.os }}-${{ matrix.platform }}-one-3.17.0-v2-${{ hashFiles('bun.lock') }}
+          key: native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-v2-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            native-${{ runner.os }}-${{ matrix.platform }}-one-3.17.0-v2-
-            native-${{ runner.os }}-${{ matrix.platform }}-one-3.17.0-
+            native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-v2-
+            native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Install Android build tools
