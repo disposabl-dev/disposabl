@@ -2,6 +2,14 @@
 
 ## 2026-12-21
 
+### Reliable Android modal close buttons and simulator compatibility
+Platforms: iOS, Android
+
+Fixed tapping the close button inside Android sheets and hardened startup reads on simulator hosts.
+
+- Tapping the close icon in Settings, Plans, and modal sheets on Android now dismisses immediately.
+- Guarded startup app metadata, storage, and update checks when running inside simulator hosts so mobile previews open reliably.
+
 ### Simpler platform picker, live Mac previews, and cleaner design across every device
 Platforms: iOS, Android, Mac, Web
 

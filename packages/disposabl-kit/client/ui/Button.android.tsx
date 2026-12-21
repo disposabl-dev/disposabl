@@ -36,9 +36,9 @@ export function Button({
   if (plainLabel !== null && plainLabel.length === 0 && androidIcon) {
     return (
       <Android.IconButton
-        disabled={Boolean(disabled)}
+        enabled={!disabled}
         accessibilityLabel={ariaLabel ?? androidIcon}
-        onPress={press}
+        onClick={press}
         style={style as never}
       >
         <Android.Icon name={androidIcon as never} />

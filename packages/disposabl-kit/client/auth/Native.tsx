@@ -449,14 +449,18 @@ export function NativeHome(props: HomeOptions) {
 export function NativeLayout({ auth }: { auth: AuthApi }) {
   const client = useAppClient()
   useEffect(() => {
-    if (!One.Updates.isEnabled) return
+    try {
+      if (!One.Updates.isEnabled) return
 
-    // Stage verified updates for the next launch. Offline starts use the installed app.
-    const download = () => void One.Updates.fetch().catch(() => {})
-    download()
-    return One.AppState.subscribe((state) => {
-      if (state === 'active') download()
-    })
+      // Stage verified updates for the next launch. Offline starts use the installed app.
+      const download = () => void One.Updates.fetch().catch(() => {})
+      download()
+      return One.AppState.subscribe((state) => {
+        if (state === 'active') download()
+      })
+    } catch {
+      return undefined
+    }
   }, [])
 
   const [storage] = useState(() => (authenticationEnabled && client ? tokenStorage() : undefined))
