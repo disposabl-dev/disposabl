@@ -21,7 +21,22 @@ import { plans, topups } from '../../payments'
 import { AppLogo } from '../AppLogo'
 import { store } from '../payments/Store'
 import { ModalClose } from '../ui'
+import {
+  getMobileSettingsItem,
+  subscribeMobileSettingsItem,
+  type MobileSettingsExtraItem,
+} from './mobileSettingsRegistry'
 import { Welcome } from './Welcome'
+
+function useMobileSettingsExtraItem(): MobileSettingsExtraItem | null {
+  const [item, setItem] = useState<MobileSettingsExtraItem | null>(() => getMobileSettingsItem())
+  useEffect(() => {
+    const sync = () => setItem(getMobileSettingsItem())
+    sync()
+    return subscribeMobileSettingsItem(sync)
+  }, [])
+  return item
+}
 
 export type MobileHomeProps = {
   actions?: ReactNode
@@ -447,6 +462,7 @@ function MobileScreen({
   const [plansOpen, setPlansOpen] = useState(false)
   const { height: winHeight } = useWindowSize()
   const [reporting, setReporting] = useState(false)
+  const extraSettingsItem = useMobileSettingsExtraItem()
   const es = false
   const haptics = feedback === 'on'
   const accent = scheme === 'light' ? '#be2e21' : '#ff6b57'
@@ -674,6 +690,37 @@ function MobileScreen({
                           es={es}
                           onOpen={() => afterSheetClose(() => setPlansOpen(true))}
                         />
+                        {extraSettingsItem ? (
+                          <Button
+                            className="settings-row"
+                            onClick={() => afterSheetClose(extraSettingsItem.onOpen)}
+                          >
+                            <Icon name="gear" />
+                            <span className="settings-label">{extraSettingsItem.label}</span>
+                            <span className="settings-value">
+                              {extraSettingsItem.summary ? (
+                                <span>{extraSettingsItem.summary}</span>
+                              ) : null}
+                              <Icon name="chevronRight" size={14} />
+                            </span>
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : signedIn && extraSettingsItem ? (
+                      <div className="settings-group">
+                        <Button
+                          className="settings-row"
+                          onClick={() => afterSheetClose(extraSettingsItem.onOpen)}
+                        >
+                          <Icon name="gear" />
+                          <span className="settings-label">{extraSettingsItem.label}</span>
+                          <span className="settings-value">
+                            {extraSettingsItem.summary ? (
+                              <span>{extraSettingsItem.summary}</span>
+                            ) : null}
+                            <Icon name="chevronRight" size={14} />
+                          </span>
+                        </Button>
                       </div>
                     ) : null}
                     <div className="settings-group">

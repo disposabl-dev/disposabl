@@ -125,6 +125,8 @@ export type ConnectionsState = {
   convex: { teamSlug: string } | null
   apple: boolean
   play: boolean
+  appleAuth?: boolean
+  googleAuth?: boolean
 }
 
 export function formatRelativeTime(timestamp: number): string {

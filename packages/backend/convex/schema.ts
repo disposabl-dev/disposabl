@@ -32,6 +32,24 @@ export const apple = v.object({
   sealedCredentials: v.string(),
   macos: v.optional(v.object({ sealedIdentity: v.string(), expiresAt: v.number() })),
 });
+export const appleAuth = v.object({
+  teamId: v.string(),
+  keyId: v.string(),
+  defaultServicesId: v.optional(v.string()),
+  sealedPrivateKey: v.string(),
+  updatedAt: v.number(),
+});
+export const googleAuth = v.object({
+  clientId: v.string(),
+  sealedClientSecret: v.string(),
+  updatedAt: v.number(),
+});
+export const appAuthSettings = v.object({
+  appleEnabled: v.optional(v.boolean()),
+  appleServicesId: v.optional(v.string()),
+  googleEnabled: v.optional(v.boolean()),
+  googleMode: v.optional(v.union(v.literal("account"), v.literal("custom"))),
+});
 export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
 
@@ -63,6 +81,8 @@ export default defineSchema({
     github: v.optional(github),
     convex: v.optional(convex),
     apple: v.optional(apple),
+    appleAuth: v.optional(appleAuth),
+    googleAuth: v.optional(googleAuth),
     play: v.optional(play),
   }).index("by_userId", ["userId"]),
 
@@ -119,6 +139,7 @@ export default defineSchema({
     iconStorageId: v.optional(v.id("_storage")),
     platforms: v.array(platform),
     features: v.optional(v.array(v.literal("authentication"))),
+    authSettings: v.optional(appAuthSettings),
     githubOwner: v.string(),
     githubInstallationId: v.optional(v.string()),
     githubRepoName: v.string(),

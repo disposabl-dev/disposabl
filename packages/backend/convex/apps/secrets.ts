@@ -4,6 +4,7 @@ import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, internalAction, query, type ActionCtx, type QueryCtx } from "../_generated/server";
+import { resolveAuthConvexEntries } from "../connections/auth";
 import { resolveStoreGithubEntries } from "../connections/stores";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { resolveProdDeployKeyForProject, updateConvexDeploymentEnvVars } from "../lib/convex";
@@ -272,7 +273,7 @@ type IntegrityResult = {
   mismatched: string[];
 };
 
-async function resolveConvexDeployKey(
+export async function resolveConvexDeployKey(
   ctx: ActionCtx,
   userId: Id<"users">,
   appId: Id<"apps">,
@@ -520,6 +521,7 @@ async function syncAppImpl(
   }
 
   const appGhNames = new Set<string>();
+  const appCxNames = new Set<string>();
   for (const row of rows) {
     const value = await unsealSecret(userId, appSecretScope(appId, row.name), row.sealedValue);
     ensure(value !== null, `Could not decrypt app secret ${row.name}.`, 500);
@@ -529,24 +531,34 @@ async function syncAppImpl(
     }
     if (targetsConvex(row.target)) {
       cxEntries.push({ name: row.name, value });
+      appCxNames.add(row.name);
+    }
+  }
+
+  if (includeStoreConnections) {
+    const authEntries = await resolveAuthConvexEntries(ctx, userId, app, appCxNames);
+    for (const entry of authEntries) {
+      cxEntries.push(entry);
+      storeSynced.push(entry.name);
     }
   }
 
   const ghEntries = Array.from(ghMap, ([name, value]) => ({ name, value }));
   const { githubSynced, convexSynced } = await pushEntries(ctx, userId, app, ghEntries, cxEntries);
   const syncedAppGhNames = githubSynced.filter((n) => appGhNames.has(n));
-  if (syncedAppGhNames.length || convexSynced.length) {
+  const syncedAppCxNames = convexSynced.filter((n) => appCxNames.has(n));
+  if (syncedAppGhNames.length || syncedAppCxNames.length) {
     await ctx.runMutation(internal.apps.secrets.markSynced, {
       userId,
       appId,
       githubNames: syncedAppGhNames,
-      convexNames: convexSynced,
+      convexNames: syncedAppCxNames,
     });
   }
   return {
     githubSynced: syncedAppGhNames,
-    convexSynced,
-    storeSynced: storeSynced.filter((n) => githubSynced.includes(n)),
+    convexSynced: syncedAppCxNames,
+    storeSynced: storeSynced.filter((n) => githubSynced.includes(n) || convexSynced.includes(n)),
   };
 }
 

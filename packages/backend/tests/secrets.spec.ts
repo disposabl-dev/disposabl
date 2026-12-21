@@ -242,4 +242,184 @@ describe("Account store connections and encrypted appSecrets", () => {
     );
     expect(remaining).toHaveLength(0);
   });
+
+  test("manages account-level Apple/Google auth defaults in Connections and syncs per-app Settings to Convex", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Pocket Chef",
+        slug: "pocket-chef",
+        platforms: ["web", "ios", "android"],
+        features: ["authentication"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "pocket-chef",
+        githubRepositoryId: 777111,
+        convexProjectId: 777222,
+        convexSiteUrl: "https://pocket-chef-123.convex.site",
+      }),
+    );
+
+    await t.action(internal.apps.secrets.setManyForUser, {
+      userId,
+      appId,
+      sync: false,
+      entries: [
+        { name: "CONVEX_DEPLOY_KEY", value: "prod:pocket-chef-123|deploy_tok_999", target: "github" },
+      ],
+    });
+
+    const envCalls: Array<{ url: string; body: unknown }> = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      envCalls.push({ url, body });
+      if (url.endsWith("/api/query")) {
+        return new Response(
+          JSON.stringify({
+            status: "success",
+            value: { enabled: true, google: true, apple: true, site: "https://pocket-chef-123.convex.site" },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }) as typeof fetch;
+
+    const authed = t.withIdentity({ subject: userId });
+    const applePem =
+      "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQgTESTKEYDATA1234567890\n-----END PRIVATE KEY-----";
+
+    // 1. Save account-level Apple Sign-In connection (Key ID auto-extracted from AuthKey_*.p8 filename).
+    const savedApple = await authed.action(api.connections.auth.saveAppleAuth, {
+      teamId: "xp9jvya69j",
+      fileName: "/Users/me/Downloads/AuthKey_787Z4JVC22.p8",
+      privateKey: applePem,
+      defaultServicesId: "dev.disposabl.auth",
+    });
+    expect(savedApple.teamId).toBe("XP9JVYA69J");
+    expect(savedApple.keyId).toBe("787Z4JVC22");
+    expect(savedApple.defaultServicesId).toBe("dev.disposabl.auth");
+
+    // 2. Save account-level Google OAuth defaults from Google Cloud client_secret.json.
+    const savedGoogle = await authed.action(api.connections.auth.saveGoogleAuth, {
+      clientSecretJson: JSON.stringify({
+        web: {
+          client_id: "1234567890-account.apps.googleusercontent.com",
+          client_secret: "GOCSPX-account-secret-value",
+        },
+      }),
+    });
+    expect(savedGoogle.clientId).toBe("1234567890-account.apps.googleusercontent.com");
+
+    // Raw DB must never store plaintext private keys or client secrets.
+    const rawConn = await t.run((ctx) =>
+      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+    );
+    expect(rawConn?.appleAuth?.sealedPrivateKey).not.toContain("TESTKEYDATA");
+    expect(rawConn?.googleAuth?.sealedClientSecret).not.toContain("GOCSPX-account");
+
+    const connStatus = await authed.query(api.connections.index.status, {});
+    expect(connStatus.appleAuth).toBe(true);
+    expect(connStatus.googleAuth).toBe(true);
+
+    // 3. Enable Sign in with Apple on the app using account defaults + custom Services ID override.
+    const enableAppleRes = await authed.action(api.apps.settings.configureAuth, {
+      appId,
+      provider: "apple",
+      enabled: true,
+      servicesId: "dev.pocketchef.auth",
+    });
+    expect(enableAppleRes.syncedConvex).toBe(true);
+    expect(enableAppleRes.syncedVars).toEqual([
+      "AUTH_APPLE_CLIENT_ID",
+      "AUTH_APPLE_TEAM_ID",
+      "AUTH_APPLE_KEY_ID",
+      "AUTH_APPLE_PRIVATE_KEY",
+    ]);
+    expect(envCalls[0]?.url).toBe(
+      "https://pocket-chef-123.convex.cloud/api/v1/update_environment_variables",
+    );
+    expect(envCalls[0]?.body).toEqual({
+      changes: [
+        { name: "AUTH_APPLE_CLIENT_ID", value: "dev.pocketchef.auth" },
+        { name: "AUTH_APPLE_TEAM_ID", value: "XP9JVYA69J" },
+        { name: "AUTH_APPLE_KEY_ID", value: "787Z4JVC22" },
+        { name: "AUTH_APPLE_PRIVATE_KEY", value: applePem },
+      ],
+    });
+
+    // 4. Enable Sign in with Google using account defaults.
+    const enableGoogleRes = await authed.action(api.apps.settings.configureAuth, {
+      appId,
+      provider: "google",
+      enabled: true,
+      googleMode: "account",
+    });
+    expect(enableGoogleRes.syncedConvex).toBe(true);
+    expect(envCalls[1]?.body).toEqual({
+      changes: [
+        { name: "AUTH_GOOGLE_CLIENT_ID", value: "1234567890-account.apps.googleusercontent.com" },
+        { name: "AUTH_GOOGLE_CLIENT_SECRET", value: "GOCSPX-account-secret-value" },
+      ],
+    });
+
+    // 5. Query App Settings: callbacks, account connections, and enabled states match.
+    const settings = await authed.query(api.apps.settings.get, { appId });
+    expect(settings?.callbacks).toEqual({
+      appleDomain: "pocket-chef-123.convex.site",
+      appleReturnUrl: "https://pocket-chef-123.convex.site/oauth/apple/callback",
+      googleRedirectUri: "https://pocket-chef-123.convex.site/oauth/google/callback",
+    });
+    expect(settings?.auth.apple.enabled).toBe(true);
+    expect(settings?.auth.apple.servicesId).toBe("dev.pocketchef.auth");
+    expect(settings?.auth.google.enabled).toBe(true);
+    expect(settings?.auth.google.mode).toBe("account");
+
+    // 6. Switch Google to app-specific custom JSON override.
+    await authed.action(api.apps.settings.configureAuth, {
+      appId,
+      provider: "google",
+      enabled: true,
+      googleMode: "custom",
+      clientSecretJson: JSON.stringify({
+        web: {
+          client_id: "9999999999-custom.apps.googleusercontent.com",
+          client_secret: "GOCSPX-custom-app-secret",
+        },
+      }),
+    });
+    expect(envCalls[2]?.body).toEqual({
+      changes: [
+        { name: "AUTH_GOOGLE_CLIENT_ID", value: "9999999999-custom.apps.googleusercontent.com" },
+        { name: "AUTH_GOOGLE_CLIENT_SECRET", value: "GOCSPX-custom-app-secret" },
+      ],
+    });
+
+    // 7. Live verification check queries auth:providers on the app deployment.
+    const live = await authed.action(api.apps.settings.checkLiveAuth, { appId });
+    expect(live).toEqual({
+      ok: true,
+      enabled: true,
+      google: true,
+      apple: true,
+      site: "https://pocket-chef-123.convex.site",
+    });
+
+    // 8. Disabling Apple clears all 4 AUTH_APPLE_* vars on Convex prod.
+    await authed.action(api.apps.settings.configureAuth, {
+      appId,
+      provider: "apple",
+      enabled: false,
+    });
+    expect(envCalls[4]?.body).toEqual({
+      changes: [
+        { name: "AUTH_APPLE_CLIENT_ID", value: null },
+        { name: "AUTH_APPLE_TEAM_ID", value: null },
+        { name: "AUTH_APPLE_KEY_ID", value: null },
+        { name: "AUTH_APPLE_PRIVATE_KEY", value: null },
+      ],
+    });
+  });
 });

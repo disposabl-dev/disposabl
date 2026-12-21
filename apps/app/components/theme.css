@@ -3149,3 +3149,155 @@ button.ds-gate-plan:active:not(:disabled) {
   margin-top: 2px;
   border-top: 1px solid var(--ds-border);
 }
+
+/* Account & App Settings */
+.ds-settings-page {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.ds-settings-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  overflow: hidden;
+}
+.ds-settings-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  min-height: 54px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-settings-group > .ds-settings-row:last-child,
+.ds-settings-group > .ds-col:last-child > .ds-settings-row:last-child {
+  border-bottom: 0;
+}
+.ds-settings-group > .ds-col:not(:last-child) {
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-settings-row-title {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--ds-ink);
+  line-height: 1.25;
+}
+.ds-settings-row-sub {
+  font-size: 12px;
+  color: var(--ds-ink-muted);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.ds-settings-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 14px 14px;
+  background-color: var(--ds-surface-2);
+  border-top: 1px solid var(--ds-border);
+}
+.ds-settings-grid-2 {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-settings-grid-2 > .ds-settings-field {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.ds-settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ds-ink-secondary);
+}
+.ds-settings-input,
+.ds-settings-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 9px;
+  border: 1px solid var(--ds-border-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-size: 13px;
+  line-height: 1.4;
+  padding: 9px 11px;
+  outline: none;
+}
+.ds-settings-input {
+  min-height: 38px;
+}
+.ds-settings-textarea {
+  min-height: 64px;
+}
+.ds-settings-input:focus,
+.ds-settings-textarea:focus {
+  border-color: var(--ds-ink);
+}
+.ds-settings-file-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--ds-border-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.ds-settings-error {
+  font-size: 12.5px;
+  color: var(--ds-error);
+  line-height: 1.4;
+}
+.ds-settings-segmented {
+  display: flex;
+  flex-direction: row;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 12px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+}
+.ds-settings-seg-item {
+  flex: 1;
+  min-height: 34px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ds-ink-secondary);
+  background-color: transparent;
+}
+.ds-settings-seg-item.is-active {
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-weight: 600;
+}
+.ds-settings-copy-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+}

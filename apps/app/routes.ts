@@ -9,11 +9,18 @@ export default [
   {
     kind: 'layout',
     file: './routes/_layout.web.tsx',
-    children: accountPaths.map((path) => ({
-      kind: 'route' as const,
-      path: path.slice(1),
-      file: './web/account.web.tsx',
-    })),
+    children: [
+      {
+        kind: 'layout',
+        file: './routes/(tabs)/_layout.web.tsx',
+        children: [{ kind: 'route' as const, path: 'settings', file: './web/settings.web.tsx' }],
+      },
+      ...accountPaths.map((path) => ({
+        kind: 'route' as const,
+        path: path.slice(1),
+        file: './web/account.web.tsx',
+      })),
+    ],
   },
   {
     kind: 'layout',

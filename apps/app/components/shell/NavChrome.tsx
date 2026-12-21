@@ -1,4 +1,4 @@
-import { platform, useCommand, useCommandShortcut, useSafeAreaInsets } from 'one'
+import { platform, useCommand, useCommandShortcut, usePathname, useSafeAreaInsets } from 'one'
 import { Tooltip } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { hapticImpact, hapticSelection, readStorage, writeStorage } from '../../lib/native'
@@ -124,7 +124,11 @@ export function DesktopRail({
     isAuthenticated,
     userLabel,
     onOpenSettings,
+    settingsPageOpen,
+    setSettingsPageOpen,
   } = useWorkspace()
+  const pathname = usePathname()
+  const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const initials = getUserInitials(userLabel)
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const wideDesktop = useWidthAtLeast(1040)
@@ -227,7 +231,7 @@ export function DesktopRail({
 
         <nav aria-label="Primary tabs" className="ds-col" style={{ gap: 2, width: '100%' }}>
           {NAV_TABS.map((tab) => {
-            const active = activeTab === tab.id
+            const active = !isSettingsActive && activeTab === tab.id
             const shortcut = tabShortcuts[tab.id]
             return (
               <RailActionButton
@@ -344,6 +348,22 @@ export function DesktopRail({
                 {credits !== null ? `${credits.toLocaleString()} credits` : 'Plans & credits'}
               </span>
             ) : null}
+          </RailActionButton>
+
+          <RailActionButton
+            expanded={expanded}
+            tooltip="Settings & connections"
+            className="ds-btn ds-rail-tab"
+            dataActive={isSettingsActive ? 'true' : undefined}
+            ariaLabel="Settings and connections"
+            ariaCurrent={isSettingsActive ? 'page' : undefined}
+            onClick={() => {
+              hapticSelection()
+              setSettingsPageOpen(true)
+            }}
+          >
+            <Glyph name="settings" size={17} filled={isSettingsActive} />
+            {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>Settings</span> : null}
           </RailActionButton>
 
           {!onOpenSettings && canToggleScheme ? (
@@ -521,7 +541,11 @@ export function TopChromeBar({
     isAuthenticated,
     userLabel,
     onOpenSettings,
+    settingsPageOpen,
+    setSettingsPageOpen,
   } = useWorkspace()
+  const pathname = usePathname()
+  const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const initials = getUserInitials(userLabel)
   const isRegularWidth = useWidthAtLeast(768)
   const insets =

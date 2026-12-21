@@ -21,6 +21,9 @@ import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
 import { PublishModal } from '../apps/PublishModal'
 import { DomainsModal } from '../domains/DomainsModal'
+import { AccountConnectionsModal } from '../settings/AccountConnectionsModal'
+import { AppSettingsModal } from '../settings/AppSettingsModal'
+import { SettingsView } from '../settings/SettingsView'
 import { Glyph } from '../design/Icons'
 import { DuoContainer } from '../duo/DuoContainer'
 import { DuoRootProvider } from '../duo/DuoRootProvider'
@@ -110,6 +113,10 @@ function SharedOverlays() {
     closePublishSheet,
     domainsSheet,
     closeDomainsSheet,
+    appSettingsSheet,
+    closeAppSettingsSheet,
+    connectionsModal,
+    closeConnectionsModal,
     nearbySheet,
     openNearbySheet,
     closeNearbySheet,
@@ -205,6 +212,26 @@ function SharedOverlays() {
             if (!open) closeDomainsSheet()
           }}
           app={domainsSheet.app}
+        />
+      ) : null}
+
+      {appSettingsSheet ? (
+        <AppSettingsModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeAppSettingsSheet()
+          }}
+          app={appSettingsSheet.app}
+        />
+      ) : null}
+
+      {connectionsModal.open ? (
+        <AccountConnectionsModal
+          open
+          initialSection={connectionsModal.section}
+          onOpenChange={(open) => {
+            if (!open) closeConnectionsModal()
+          }}
         />
       ) : null}
 
@@ -330,6 +357,7 @@ function DesktopCommandBindings({ onToggleSplit }: { onToggleSplit: () => void }
 function DesktopSidebarBody() {
   const duo = useDuoState()
   const router = useRouter()
+  const pathname = usePathname()
   const {
     activeTab,
     selectedAppSlug,
@@ -345,6 +373,7 @@ function DesktopSidebarBody() {
     generateUploadUrl,
     setChatDraft,
     onOpenLogin,
+    settingsPageOpen,
   } = useWorkspace()
   const isWide = useWidthAtLeast(768)
   const useSidebar = platform === 'macos' || isWide
@@ -395,19 +424,23 @@ function DesktopSidebarBody() {
     )
   }
 
-  const showDetailBack = !duo.isSplit && activeTab === 'apps' && Boolean(selectedApp)
-  const topTitle = duo.isSplit
-    ? 'Disposabl'
-    : showDetailBack
-      ? 'Apps'
-      : activeTab === 'chat'
-        ? 'Disposabl'
-        : activeTab === 'apps'
-          ? 'Apps'
-          : 'Guides'
+  const isSettingsActive = settingsPageOpen || pathname === '/settings'
+  const showDetailBack =
+    !duo.isSplit && !isSettingsActive && activeTab === 'apps' && Boolean(selectedApp)
+  const topTitle = isSettingsActive
+    ? 'Settings'
+    : duo.isSplit
+      ? 'Disposabl'
+      : showDetailBack
+        ? 'Apps'
+        : activeTab === 'chat'
+          ? 'Disposabl'
+          : activeTab === 'apps'
+            ? 'Apps'
+            : 'Guides'
 
   if (useSidebar) {
-    const fixedStage = duo.isSplit || activeTab === 'chat'
+    const fixedStage = !isSettingsActive && (duo.isSplit || activeTab === 'chat')
     return (
       <>
         <DesktopCommandBindings onToggleSplit={duo.toggleSplit} />
@@ -431,79 +464,85 @@ function DesktopSidebarBody() {
                 onBack={() => selectApp(null, true)}
               />
             ) : null}
-            <DuoContainer
-              layout={duo}
-              fullHeight={fixedStage}
-              primary={
-                duo.isSplit ? (
-                  <div
-                    style={{
-                      flex: 1,
-                      height: '100%',
-                      minHeight: 0,
-                      overflow: 'hidden',
-                      display: 'flex',
-                      flexDirection: 'column',
-                    }}
-                  >
-                    <DesktopTopBar
-                      title={
-                        showDetailBack
-                          ? 'Apps'
-                          : activeTab === 'chat'
-                            ? 'Chat'
-                            : activeTab === 'apps'
-                              ? 'Apps'
-                              : 'Guides'
-                      }
-                      showBack={showDetailBack}
-                      onBack={() => selectApp(null, true)}
-                      splitPaneHeader
-                    />
+            {settingsPageOpen ? (
+              <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+                <SettingsView embeddedPage />
+              </Scroll>
+            ) : (
+              <DuoContainer
+                layout={duo}
+                fullHeight={fixedStage}
+                primary={
+                  duo.isSplit ? (
                     <div
                       style={{
                         flex: 1,
+                        height: '100%',
                         minHeight: 0,
                         overflow: 'hidden',
                         display: 'flex',
                         flexDirection: 'column',
                       }}
                     >
-                      {activeTab === 'chat' ? (
-                        <Slot />
-                      ) : (
-                        <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+                      <DesktopTopBar
+                        title={
+                          showDetailBack
+                            ? 'Apps'
+                            : activeTab === 'chat'
+                              ? 'Chat'
+                              : activeTab === 'apps'
+                                ? 'Apps'
+                                : 'Guides'
+                        }
+                        showBack={showDetailBack}
+                        onBack={() => selectApp(null, true)}
+                        splitPaneHeader
+                      />
+                      <div
+                        style={{
+                          flex: 1,
+                          minHeight: 0,
+                          overflow: 'hidden',
+                          display: 'flex',
+                          flexDirection: 'column',
+                        }}
+                      >
+                        {activeTab === 'chat' ? (
                           <Slot />
-                        </Scroll>
-                      )}
+                        ) : (
+                          <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
+                            <Slot />
+                          </Scroll>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ) : activeTab === 'chat' ? (
-                  <div
-                    style={{
-                      flex: 1,
-                      height: '100%',
-                      minHeight: 0,
-                      overflow: 'hidden',
-                      display: 'flex',
-                      flexDirection: 'column',
-                    }}
-                  >
+                  ) : activeTab === 'chat' ? (
+                    <div
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        minHeight: 0,
+                        overflow: 'hidden',
+                        display: 'flex',
+                        flexDirection: 'column',
+                      }}
+                    >
+                      <Slot />
+                    </div>
+                  ) : (
                     <Slot />
-                  </div>
-                ) : (
-                  <Slot />
-                )
-              }
-              secondary={
-                duo.isSplit ? (
-                  <WorkspaceRightPanel
-                    onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
-                    compact={duo.posture === 'duo-tabletop'}
-                  />
-                ) : null
-              }
-            />
+                  )
+                }
+                secondary={
+                  duo.isSplit ? (
+                    <WorkspaceRightPanel
+                      onClose={!duo.isPhysicalDuo ? duo.closeSplit : undefined}
+                      compact={duo.posture === 'duo-tabletop'}
+                    />
+                  ) : null
+                }
+              />
+            )}
           </div>
         </div>
         <SharedOverlays />
@@ -539,10 +578,10 @@ function DesktopSidebarBody() {
             minHeight: 0,
             display: 'flex',
             flexDirection: 'column',
-            overflow: activeTab === 'chat' ? 'hidden' : 'auto',
+            overflow: !isSettingsActive && activeTab === 'chat' ? 'hidden' : 'auto',
           }}
         >
-          <Slot />
+          {settingsPageOpen && pathname !== '/settings' ? <SettingsView embeddedPage /> : <Slot />}
         </div>
         <WebFlushTabBar unreadGuidesCount={unreadGuidesCount} />
       </div>

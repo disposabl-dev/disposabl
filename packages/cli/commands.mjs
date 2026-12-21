@@ -1,5 +1,6 @@
 import { text } from "node:stream/consumers";
 import { convexRpc, keysRpc, loginBrowser, loginPassword, logout, resolveApiKey, resolveCloudOrigin, resolveOrigin, rotateCliApiKey, sessionToken } from "./auth.mjs";
+import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runDevicesCommand } from "./devices.mjs";
 import { runExplicitUpdate } from "./update.mjs";
 
@@ -58,6 +59,7 @@ function formatRootHelp(manifest, pkg, tree) {
   return [
     `${manifest.name} CLI (${pkg.version})`, "", `Usage: ${manifest.bin} <command> [options]`, "",
     "Built-in commands:",
+    "  auth [cmd]             Configure account-level & per-app Sign in with Apple / Google",
     "  devices [cmd]          Stream local dev server to Disposabl's 10-device Boat Canvas",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",
@@ -238,6 +240,16 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
   const showHelp = help || rest[0] === "help";
   const [first, ...tail] = tokens;
 
+  if (first === "auth") {
+    const origin = getOrigin(), authOpts = getAuthOpts(origin);
+    return runAuthSetupCommand({
+      bin: manifest.bin,
+      tail,
+      showHelp,
+      callApi: (path, method, args) => callOperation(origin, { path, method }, args, authOpts),
+      output,
+    });
+  }
   if (first === "devices") {
     const origin = getOrigin(), authOpts = getAuthOpts(origin);
     return runDevicesCommand({

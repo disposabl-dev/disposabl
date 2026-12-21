@@ -1426,6 +1426,27 @@
                                 "const": "authentication"
                               }
                             },
+                            "authSettings": {
+                              "type": "object",
+                              "properties": {
+                                "appleEnabled": {
+                                  "type": "boolean"
+                                },
+                                "appleServicesId": {
+                                  "type": "string"
+                                },
+                                "googleEnabled": {
+                                  "type": "boolean"
+                                },
+                                "googleMode": {
+                                  "enum": [
+                                    "account",
+                                    "custom"
+                                  ]
+                                }
+                              },
+                              "additionalProperties": false
+                            },
                             "githubOwner": {
                               "type": "string"
                             },
@@ -1720,6 +1741,27 @@
                         "items": {
                           "const": "authentication"
                         }
+                      },
+                      "authSettings": {
+                        "type": "object",
+                        "properties": {
+                          "appleEnabled": {
+                            "type": "boolean"
+                          },
+                          "appleServicesId": {
+                            "type": "string"
+                          },
+                          "googleEnabled": {
+                            "type": "boolean"
+                          },
+                          "googleMode": {
+                            "enum": [
+                              "account",
+                              "custom"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
                       },
                       "githubOwner": {
                         "type": "string"
@@ -2376,6 +2418,673 @@
         }
       }
     },
+    "/api/apps/settings/checkLiveAuthForUser": {
+      "post": {
+        "operationId": "apps_settings_checkLiveAuthForUser",
+        "summary": "Verify live auth:providers status (Google and Apple sign-in) on an app's deployed Convex production backend.",
+        "description": "Verify live auth:providers status (Google and Apple sign-in) on an app's deployed Convex production backend.",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_settings_checkLiveAuthForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "apps_settings_checkLiveAuthForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  }
+                },
+                "required": [
+                  "appId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "google": {
+                      "type": "boolean"
+                    },
+                    "apple": {
+                      "type": "boolean"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "enabled",
+                    "google",
+                    "apple"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/settings/configureAuthForUser": {
+      "post": {
+        "operationId": "apps_settings_configureAuthForUser",
+        "summary": "Enable, update, or disable Sign in with Apple or Sign in with Google for an app using account-level Connections or app-specific overrides, and sync immediately to Convex production.",
+        "description": "Enable, update, or disable Sign in with Apple or Sign in with Google for an app using account-level Connections or app-specific overrides, and sync immediately to Convex production.",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_settings_configureAuthForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "apps_settings_configureAuthForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "provider": {
+                    "enum": [
+                      "apple",
+                      "google"
+                    ]
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "servicesId": {
+                    "type": "string"
+                  },
+                  "googleMode": {
+                    "enum": [
+                      "account",
+                      "custom"
+                    ]
+                  },
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
+                  },
+                  "clientSecretJson": {
+                    "type": "string"
+                  },
+                  "sync": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "provider",
+                  "enabled"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "enum": [
+                        "apple",
+                        "google"
+                      ]
+                    },
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "syncedConvex": {
+                      "type": "boolean"
+                    },
+                    "syncedVars": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "enabled",
+                    "syncedConvex",
+                    "syncedVars"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/apps/settings/getForUser": {
+      "get": {
+        "operationId": "apps_settings_getForUser",
+        "summary": "Inspect an app's settings: OAuth callback URLs, Sign in with Apple / Google status, account defaults, and encrypted secrets metadata.",
+        "description": "Inspect an app's settings: OAuth callback URLs, Sign in with Apple / Google status, account defaults, and encrypted secrets metadata.",
+        "tags": [
+          "apps"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "apps_settings_getForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "query",
+        "x-disposabl-scope": "apps_settings_getForUser",
+        "parameters": [
+          {
+            "name": "appId",
+            "in": "query",
+            "required": true,
+            "description": "ID of a document in \"apps\"",
+            "schema": {
+              "type": "string",
+              "description": "ID of a document in \"apps\""
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "app": {
+                          "type": "object",
+                          "properties": {
+                            "_id": {
+                              "type": "string",
+                              "description": "ID of a document in \"apps\""
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "slug": {
+                              "type": "string"
+                            },
+                            "packageName": {
+                              "type": "string"
+                            },
+                            "githubOwner": {
+                              "type": "string"
+                            },
+                            "githubRepoName": {
+                              "type": "string"
+                            },
+                            "platforms": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "hasAuthentication": {
+                              "type": "boolean"
+                            },
+                            "convexSiteUrl": {
+                              "type": "string"
+                            },
+                            "oauthOrigin": {
+                              "type": "string"
+                            },
+                            "usesConvexSiteCallback": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "_id",
+                            "name",
+                            "slug",
+                            "packageName",
+                            "githubOwner",
+                            "githubRepoName",
+                            "platforms",
+                            "hasAuthentication",
+                            "oauthOrigin",
+                            "usesConvexSiteCallback"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "callbacks": {
+                          "type": "object",
+                          "properties": {
+                            "appleDomain": {
+                              "type": "string"
+                            },
+                            "appleReturnUrl": {
+                              "type": "string"
+                            },
+                            "googleRedirectUri": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "appleDomain",
+                            "appleReturnUrl",
+                            "googleRedirectUri"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "accountConnections": {
+                          "type": "object",
+                          "properties": {
+                            "apple": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "teamId": {
+                                      "type": "string"
+                                    },
+                                    "keyId": {
+                                      "type": "string"
+                                    },
+                                    "defaultServicesId": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "teamId",
+                                    "keyId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "google": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "clientId": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "clientId"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            },
+                            "appleStore": {
+                              "type": "boolean"
+                            },
+                            "playStore": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "apple",
+                            "google",
+                            "appleStore",
+                            "playStore"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "auth": {
+                          "type": "object",
+                          "properties": {
+                            "apple": {
+                              "type": "object",
+                              "properties": {
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "servicesId": {
+                                  "type": "string"
+                                },
+                                "usesAccountDefault": {
+                                  "type": "boolean"
+                                },
+                                "ready": {
+                                  "type": "boolean"
+                                },
+                                "missingReason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "enabled",
+                                "usesAccountDefault",
+                                "ready"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "google": {
+                              "type": "object",
+                              "properties": {
+                                "enabled": {
+                                  "type": "boolean"
+                                },
+                                "mode": {
+                                  "enum": [
+                                    "account",
+                                    "custom"
+                                  ]
+                                },
+                                "clientId": {
+                                  "type": "string"
+                                },
+                                "hasSecret": {
+                                  "type": "boolean"
+                                },
+                                "ready": {
+                                  "type": "boolean"
+                                },
+                                "missingReason": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "enabled",
+                                "mode",
+                                "hasSecret",
+                                "ready"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "required": [
+                            "apple",
+                            "google"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "secrets": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "_id": {
+                                "type": "string",
+                                "description": "ID of a document in \"appSecrets\""
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "target": {
+                                "enum": [
+                                  "github",
+                                  "convex",
+                                  "both"
+                                ]
+                              },
+                              "category": {
+                                "enum": [
+                                  "auth",
+                                  "system",
+                                  "custom"
+                                ]
+                              },
+                              "fingerprint": {
+                                "type": "string"
+                              },
+                              "syncedGithubAt": {
+                                "type": "number"
+                              },
+                              "syncedConvexAt": {
+                                "type": "number"
+                              },
+                              "updatedAt": {
+                                "type": "number"
+                              }
+                            },
+                            "required": [
+                              "_id",
+                              "name",
+                              "target",
+                              "category",
+                              "fingerprint",
+                              "updatedAt"
+                            ],
+                            "additionalProperties": false
+                          }
+                        }
+                      },
+                      "required": [
+                        "app",
+                        "callbacks",
+                        "accountConnections",
+                        "auth",
+                        "secrets"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/apps/updateBranding": {
       "post": {
         "operationId": "apps_updateBranding",
@@ -2445,6 +3154,511 @@
                   "required": [
                     "appId",
                     "packageName"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/auth/detailsForUser": {
+      "get": {
+        "operationId": "connections_auth_detailsForUser",
+        "summary": "View saved account-level Sign in with Apple and Google OAuth defaults (metadata only, no secrets).",
+        "description": "View saved account-level Sign in with Apple and Google OAuth defaults (metadata only, no secrets).",
+        "tags": [
+          "connections"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "connections_auth_detailsForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "query",
+        "x-disposabl-scope": "connections_auth_detailsForUser",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "appleAuth": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "teamId": {
+                              "type": "string"
+                            },
+                            "keyId": {
+                              "type": "string"
+                            },
+                            "defaultServicesId": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "teamId",
+                            "keyId",
+                            "updatedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "googleAuth": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "clientId": {
+                              "type": "string"
+                            },
+                            "updatedAt": {
+                              "type": "number"
+                            }
+                          },
+                          "required": [
+                            "clientId",
+                            "updatedAt"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "appleAuth",
+                    "googleAuth"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/auth/disconnectForUser": {
+      "post": {
+        "operationId": "connections_auth_disconnectForUser",
+        "summary": "Remove saved account-level Apple or Google OAuth defaults from Connections.",
+        "description": "Remove saved account-level Apple or Google OAuth defaults from Connections.",
+        "tags": [
+          "connections"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "connections_auth_disconnectForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "connections_auth_disconnectForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "enum": [
+                      "apple",
+                      "google"
+                    ]
+                  }
+                },
+                "required": [
+                  "provider"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/auth/saveAppleAuthForUser": {
+      "post": {
+        "operationId": "connections_auth_saveAppleAuthForUser",
+        "summary": "Save account-level Sign in with Apple credentials (Team ID, Key ID, .p8 private key, and optional default Services ID) to reuse across all your apps.",
+        "description": "Save account-level Sign in with Apple credentials (Team ID, Key ID, .p8 private key, and optional default Services ID) to reuse across all your apps.",
+        "tags": [
+          "connections"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "connections_auth_saveAppleAuthForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "connections_auth_saveAppleAuthForUser",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "type": "string"
+                  },
+                  "privateKey": {
+                    "type": "string"
+                  },
+                  "fileName": {
+                    "type": "string"
+                  },
+                  "defaultServicesId": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "teamId": {
+                      "type": "string"
+                    },
+                    "keyId": {
+                      "type": "string"
+                    },
+                    "defaultServicesId": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "teamId",
+                    "keyId",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/connections/auth/saveGoogleAuthForUser": {
+      "post": {
+        "operationId": "connections_auth_saveGoogleAuthForUser",
+        "summary": "Save account-level Google OAuth defaults (from Google Cloud client_secret.json or Client ID + Secret) to reuse across your apps.",
+        "description": "Save account-level Google OAuth defaults (from Google Cloud client_secret.json or Client ID + Secret) to reuse across your apps.",
+        "tags": [
+          "connections"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "connections_auth_saveGoogleAuthForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "connections_auth_saveGoogleAuthForUser",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "clientSecret": {
+                    "type": "string"
+                  },
+                  "clientSecretJson": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "clientId": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "clientId",
+                    "updatedAt"
                   ],
                   "additionalProperties": false
                 }
