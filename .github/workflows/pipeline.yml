@@ -22,38 +22,123 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
-  web:
-    name: ${{ github.event_name == 'pull_request' && format('web (PR {0})', github.event.number) || 'web' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+  plan:
+    name: plan
+    if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 5
     outputs:
-      deployed: ${{ steps.production.outputs.deployed }}
-      convex_url: ${{ steps.production.outputs.convex_url }}
-      site_url: ${{ steps.production.outputs.site_url }}
-      preview_url: ${{ steps.preview.outputs.site_url }}
-      native: ${{ steps.platforms.outputs.native }}
+      has_prod: ${{ steps.resolve.outputs.has_prod }}
+      convex_url: ${{ steps.resolve.outputs.convex_url }}
+      site_url: ${{ steps.resolve.outputs.site_url }}
+      native: ${{ steps.resolve.outputs.native }}
+      mobile: ${{ steps.resolve.outputs.mobile }}
+      runtime: ${{ steps.resolve.outputs.runtime }}
+      public_key: ${{ steps.resolve.outputs.public_key }}
       native_required: ${{ steps.plan.outputs.native_required }}
       native_fallback: ${{ steps.plan.outputs.native_fallback }}
-      mobile: ${{ steps.platforms.outputs.mobile }}
       ota_first: ${{ steps.plan.outputs.ota_first }}
       ota_post_native: ${{ steps.plan.outputs.ota_post_native }}
-      public_key: ${{ steps.signing.outputs.public_key }}
-      runtime: ${{ steps.platforms.outputs.runtime }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: '0'
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache Bun packages and One CLI
+      - name: Resolve deployment target and platforms
+        id: resolve
+        shell: bash
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
+          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
+        run: |
+          if [[ -n "$CONVEX_DEPLOY_KEY" ]]; then
+            if [[ ! "$CONVEX_DEPLOY_KEY" =~ ^prod:([a-z0-9-]+)\|[^[:space:]\|]+$ ]]; then
+              echo "::error::Expected a Convex production key"
+              exit 1
+            fi
+            deployment="${BASH_REMATCH[1]}"
+            if [[ "$GITHUB_REPOSITORY" == disposabl-dev/disposabl ]]; then
+              [[ "$deployment" == patient-giraffe-483 ]] || { echo "::error::Expected the Disposabl production key"; exit 1; }
+              site_url="https://www.disposabl.dev"
+            elif [[ "$deployment" == patient-giraffe-483 ]]; then
+              echo "::error::Use this app's own production key"
+              exit 1
+            else
+              site_url="https://${deployment}.convex.site"
+            fi
+            echo "has_prod=true" >> "$GITHUB_OUTPUT"
+            echo "convex_url=https://${deployment}.convex.cloud" >> "$GITHUB_OUTPUT"
+            echo "site_url=${site_url}" >> "$GITHUB_OUTPUT"
+          fi
+          bun -e '
+            import project from "./disposabl.json";
+            import { resolveApp } from "./packages/disposabl-kit/one";
+            const { targets } = resolveApp(project);
+            console.log("native=" + JSON.stringify(targets.filter(p => p !== "web")));
+            const mobile = targets.filter(p => p === "ios" || (p === "android" && process.env.SIGN_ANDROID === "true"));
+            if (project.updates && mobile.length) {
+              console.log("mobile=" + mobile.join(" "));
+              console.log("runtime=" + project.updates.runtimeVersion);
+            }
+          ' >> "$GITHUB_OUTPUT"
+          if [[ -n "$OTA_SIGNING_KEY_PEM" ]]; then
+            node -e '
+              const { createPrivateKey, createPublicKey } = require("node:crypto");
+              const key = createPrivateKey(process.env.OTA_SIGNING_KEY_PEM);
+              if (key.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 OTA private key");
+              const raw = createPublicKey(key).export({ type: "spki", format: "der" }).subarray(-32);
+              console.log("public_key=" + raw.toString("base64"));
+            ' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Plan OTA and native delivery
+        id: plan
+        if: steps.resolve.outputs.has_prod == 'true' && steps.resolve.outputs.native != '[]'
+        env:
+          CONVEX_SITE_URL: ${{ steps.resolve.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ steps.resolve.outputs.public_key }}
+          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
+        run: bun packages/disposabl-kit/scripts/plan-release.ts
+
+  web:
+    name: ${{ github.event_name == 'pull_request' && format('web (PR {0})', github.event.number) || 'web' }}
+    runs-on: blacksmith-4vcpu-ubuntu-2404
+    timeout-minutes: 15
+    outputs:
+      deployed: ${{ steps.production.outputs.deployed }}
+      convex_url: ${{ steps.production.outputs.convex_url }}
+      site_url: ${{ steps.production.outputs.site_url }}
+      preview_url: ${{ steps.preview.outputs.site_url }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: '0'
+      - uses: oven-sh/setup-bun@v2.2.0
+      - &cache-bun
+        name: Cache Bun packages
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.bun/install/cache
-            ~/.local/bin/one
-          key: web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
-            web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
+            bun-${{ runner.os }}-
+      - &cache-one-cli
+        name: Cache One CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/one
+          key: one-cli-${{ runner.os }}-${{ env.ONE_VERSION }}
+      - name: Cache Turborepo tasks
+        uses: actions/cache@v4
+        with:
+          path: .turbo
+          key: turbo-${{ runner.os }}-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}-${{ github.sha }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}-
+            turbo-${{ runner.os }}-${{ env.ONE_VERSION }}-
       - run: bun install --frozen-lockfile
       - &install-one
         name: Ensure One CLI
@@ -141,49 +226,6 @@ jobs:
         if: steps.preview.outputs.deployed != 'true' && steps.production.outputs.deployed != 'true'
         run: bun run build --filter=app
 
-      - name: Select native platforms
-        id: platforms
-        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-        env:
-          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-        run: |
-          bun -e '
-            import project from "./disposabl.json";
-            import { resolveApp } from "./packages/disposabl-kit/one";
-            const { targets } = resolveApp(project);
-            console.log("native=" + JSON.stringify(targets.filter(p => p !== "web")));
-            const mobile = targets.filter(p => p === "ios" || (p === "android" && process.env.SIGN_ANDROID === "true"));
-            if (project.updates && mobile.length) {
-              console.log("mobile=" + mobile.join(" "));
-              console.log("runtime=" + project.updates.runtimeVersion);
-            }
-          ' >> "$GITHUB_OUTPUT"
-
-      - name: Derive the mobile verification key
-        id: signing
-        if: steps.production.outputs.deployed == 'true' && steps.platforms.outputs.mobile != ''
-        env:
-          OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
-        run: |
-          if [[ -z "$OTA_SIGNING_KEY_PEM" ]]; then exit 0; fi
-          node -e '
-            const { createPrivateKey, createPublicKey } = require("node:crypto");
-            const key = createPrivateKey(process.env.OTA_SIGNING_KEY_PEM);
-            if (key.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 OTA private key");
-            const raw = createPublicKey(key).export({ type: "spki", format: "der" }).subarray(-32);
-            console.log("public_key=" + raw.toString("base64"));
-          ' >> "$GITHUB_OUTPUT"
-
-      - name: Plan OTA and native delivery
-        id: plan
-        if: steps.production.outputs.deployed == 'true' && steps.platforms.outputs.native != '[]'
-        env:
-          CONVEX_SITE_URL: ${{ steps.production.outputs.site_url }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ steps.signing.outputs.public_key }}
-          SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
-          FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
-        run: bun packages/disposabl-kit/scripts/plan-release.ts
-
   pr-proof:
     name: ${{ github.event_name == 'pull_request' && format('pr-proof (PR {0})', github.event.number) || 'pr-proof' }}
     needs: web
@@ -191,7 +233,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-    runs-on: ubuntu-24.04
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7.0.1
@@ -199,33 +241,53 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - name: Fetch PR base ref for Before/After comparison
-        run: git fetch --depth=1 origin "${{ github.base_ref }}:refs/remotes/origin/${{ github.base_ref }}"
+        env:
+          BASE_REF_NAME: ${{ github.base_ref }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          AUTH_HEADER=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')
+          git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
+            fetch --depth=1 origin "${BASE_REF_NAME}:refs/remotes/origin/${BASE_REF_NAME}"
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache Bun packages and One CLI
+      - *cache-bun
+      - *cache-one-cli
+      - name: Cache pr-proof tools (gh, ffmpeg, Chromium)
         uses: actions/cache@v4
         with:
           path: |
-            ~/.bun/install/cache
-            ~/.local/bin/one
-          key: web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            web-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
+            ~/.local/bin/gh
+            ~/.local/bin/ffmpeg
+            ~/.local/bin/ffprobe
+            ~/.cache/ms-playwright
+          key: pr-proof-tools-${{ runner.os }}-v1
       - run: bun install --frozen-lockfile
       - *install-one
-      - name: Ensure gh CLI supports --attach and ffmpeg is available
+      - name: Ensure gh CLI supports --attach, ffmpeg, and Chromium are available
         shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GH_PROOF_TOKEN || secrets.GITHUB_TOKEN }}
         run: |
+          export PATH="$HOME/.local/bin:$PATH"
+          mkdir -p "$HOME/.local/bin"
           if ! gh pr comment --help 2>/dev/null | grep -q -- '--attach'; then
-            echo "Upgrading gh CLI for native --attach video support..."
-            ver=$(curl -fsSL https://api.github.com/repos/cli/cli/releases/latest | jq -r '.tag_name | ltrimstr("v")')
+            ver=$(gh api repos/cli/cli/releases/latest --jq '.tag_name | ltrimstr("v")')
             curl -fsSL "https://github.com/cli/cli/releases/download/v${ver}/gh_${ver}_linux_amd64.tar.gz" | tar -xz -C /tmp
-            mkdir -p "$HOME/.local/bin"
             install -m 755 "/tmp/gh_${ver}_linux_amd64/bin/gh" "$HOME/.local/bin/gh"
-            echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           fi
-          if ! command -v ffmpeg >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v ffprobe >/dev/null 2>&1; then
+            if curl -fsSL "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz" \
+              | tar -xJ -C "$HOME/.local/bin" --strip-components=2 --wildcards '*/bin/ffmpeg' '*/bin/ffprobe' 2>/dev/null; then
+              chmod +x "$HOME/.local/bin/ffmpeg" "$HOME/.local/bin/ffprobe"
+            else
+              sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+            fi
           fi
+          if ! command -v google-chrome >/dev/null 2>&1 && ! command -v chromium >/dev/null 2>&1 && ! command -v chromium-browser >/dev/null 2>&1; then
+            if ! find "$HOME/.cache/ms-playwright" -maxdepth 4 -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | grep -q .; then
+              bunx playwright install chromium
+            fi
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           gh --version
           ffmpeg -version | head -n 1
       - name: Record Before/After video and post PR comment
@@ -242,41 +304,39 @@ jobs:
           bun "${args[@]}"
 
   ota:
-    name: ${{ needs.web.outputs.ota_first != '' && format('ota ({0})', needs.web.outputs.ota_first) || 'ota' }}
-    needs: web
+    name: ${{ needs.plan.outputs.ota_first != '' && format('ota ({0})', needs.plan.outputs.ota_first) || 'ota' }}
+    needs: [plan, web]
     if: >-
       needs.web.outputs.deployed == 'true' &&
-      needs.web.outputs.public_key != '' &&
-      needs.web.outputs.ota_first != ''
-    runs-on: ubuntu-24.04
+      needs.plan.outputs.public_key != '' &&
+      needs.plan.outputs.ota_first != ''
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
       - &checkout
         uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 1
       - uses: oven-sh/setup-bun@v2.2.0
+      - *cache-bun
+      - *cache-one-cli
       - &ota-cache
-        name: Cache One compiler and Bun packages
+        name: Cache One OTA runtime support
         uses: actions/cache@v4
         with:
-          path: |
-            ~/.one/native
-            ~/.bun/install/cache
-            ~/.local/bin/one
-          key: ota-${{ runner.os }}-one-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock') }}
-          restore-keys: |
-            ota-${{ runner.os }}-one-${{ env.ONE_VERSION }}-
+          path: ~/.one/native
+          key: one-ota-${{ runner.os }}-${{ env.ONE_VERSION }}-v1
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Sign mobile updates
         working-directory: apps/app
         env:
-          PLATFORMS: ${{ needs.web.outputs.ota_first }}
-          RUNTIME: ${{ needs.web.outputs.runtime }}
-          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+          PLATFORMS: ${{ needs.plan.outputs.ota_first }}
+          RUNTIME: ${{ needs.plan.outputs.runtime }}
+          VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         shell: bash
         run: &sign-mobile-updates |
@@ -294,56 +354,88 @@ jobs:
         name: Publish updates to Convex
         working-directory: packages/backend
         env:
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
         run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
 
   native:
     name: native-${{ matrix.platform }}
-    needs: [web, ota]
+    needs: [plan]
     if: >-
       !cancelled() &&
-      needs.web.result == 'success' &&
-      needs.ota.result != 'cancelled' &&
-      needs.web.outputs.deployed == 'true' &&
-      ((needs.ota.result == 'failure' && needs.web.outputs.native_fallback != '' && needs.web.outputs.native_fallback != '[]') ||
-      (needs.ota.result != 'failure' && needs.web.outputs.native_required != '' && needs.web.outputs.native_required != '[]'))
+      needs.plan.result == 'success' &&
+      needs.plan.outputs.has_prod == 'true' &&
+      needs.plan.outputs.native_required != '' &&
+      needs.plan.outputs.native_required != '[]'
     permissions:
       contents: read
       id-token: write
     strategy:
       fail-fast: false
       matrix:
-        platform: ${{ fromJSON(needs.ota.result == 'failure' && needs.web.outputs.native_fallback || needs.web.outputs.native_required || '[]') }}
-    runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
+        platform: ${{ fromJSON(needs.plan.outputs.native_required || '[]') }}
+    runs-on: ${{ matrix.platform == 'android' && 'blacksmith-4vcpu-ubuntu-2404' || (vars.APPLE_RUNNER || 'blacksmith-6vcpu-macos-27') }}
     timeout-minutes: 30
-    steps:
-      - name: Note OTA fallback
-        if: needs.ota.result == 'failure' && contains(needs.web.outputs.ota_first, matrix.platform)
-        run: |
-          echo "::warning::OTA publish failed; falling back to native ${{ matrix.platform }} build."
-          echo "Fallback native \`${{ matrix.platform }}\` build triggered because OTA publish failed." >> "$GITHUB_STEP_SUMMARY"
+    steps: &native-steps
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Cache One runtime, dex cache, and Bun packages
+      - *cache-bun
+      - *cache-one-cli
+      - name: Cache One native runtime and dex cache
         uses: actions/cache@v4
         with:
           path: |
             ~/.one/native
             ~/.one/cache
-            ~/.bun/install/cache
-            ~/.local/bin/one
+          key: one-native-${{ runner.os }}-${{ matrix.platform }}-${{ env.ONE_VERSION }}-v1
+      - name: Cache Android SDK
+        if: matrix.platform == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/android-sdk
             /usr/local/lib/android/sdk/cmdline-tools/22.0
-          key: native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-v2-${{ hashFiles('bun.lock') }}
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+          key: android-sdk-${{ runner.os }}-api37-ndk27-v1
+      - name: Cache Android Gradle build cache
+        if: matrix.platform == 'android'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            ~/.android/build-cache
+          key: android-gradle-${{ runner.os }}-${{ env.ONE_VERSION }}-${{ hashFiles('bun.lock', 'apps/app/one.config.ts') }}
           restore-keys: |
-            native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-v2-
-            native-${{ runner.os }}-${{ matrix.platform }}-one-${{ env.ONE_VERSION }}-
+            android-gradle-${{ runner.os }}-${{ env.ONE_VERSION }}-
+            android-gradle-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Install Android build tools
         if: matrix.platform == 'android'
         run: |
+          if ! command -v java >/dev/null 2>&1 || ! command -v zip >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq openjdk-21-jdk-headless zip unzip >/dev/null
+          fi
+          if [[ -z "${ANDROID_HOME:-}" || ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+            export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+            if [[ ! -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]]; then
+              export ANDROID_HOME="$HOME/android-sdk"
+              mkdir -p "$ANDROID_HOME/cmdline-tools"
+              tmpzip=$(mktemp)
+              curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -o "$tmpzip"
+              unzip -q -o "$tmpzip" -d "$ANDROID_HOME/cmdline-tools"
+              rm -f "$tmpzip"
+              rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+              mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+            fi
+            echo "ANDROID_HOME=$ANDROID_HOME" >> "$GITHUB_ENV"
+            echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          fi
           missing=()
           [[ -f "$ANDROID_HOME/cmdline-tools/22.0/lib/build-system/manifest-merger/tools.manifest-merger.jar" ]] || missing+=("cmdline-tools;22.0")
           [[ -d "$ANDROID_HOME/platforms/android-37.0" ]] || missing+=("platforms;android-37.0")
@@ -351,6 +443,7 @@ jobs:
           ndk="${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/27.1.12297006}"
           [[ -x "$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" ]] || missing+=("ndk;27.1.12297006")
           if (( ${#missing[@]} )); then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
             "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${missing[@]}"
           fi
       - &select-xcode
@@ -365,6 +458,12 @@ jobs:
               break
             fi
           done
+          if [[ -z "$selected" ]]; then
+            latest=$(ls -d /Applications/Xcode_27*.app /Applications/Xcode.app 2>/dev/null | sort -V | tail -n 1 || true)
+            if [[ -n "$latest" && -d "$latest/Contents/Developer" ]]; then
+              selected="$latest/Contents/Developer"
+            fi
+          fi
           if [[ -n "$selected" ]]; then
             export DEVELOPER_DIR="$selected"
             echo "DEVELOPER_DIR=$selected" >> "$GITHUB_ENV"
@@ -379,10 +478,11 @@ jobs:
         shell: bash
         env:
           PLATFORM: ${{ matrix.platform }}
-          OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.web.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
-          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.web.outputs.mobile, matrix.platform) && needs.web.outputs.public_key || '' }}
+          GRADLE_OPTS: -Dorg.gradle.caching=true -Dorg.gradle.parallel=true
+          OTA_SIGNING_KEY_PEM: ${{ matrix.platform == 'macos' && needs.plan.outputs.site_url != '' && secrets.OTA_SIGNING_KEY_PEM || '' }}
+          VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ contains(needs.plan.outputs.mobile, matrix.platform) && needs.plan.outputs.public_key || '' }}
           ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
           ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
@@ -489,10 +589,17 @@ jobs:
         working-directory: packages/backend
         shell: bash
         env:
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
         run: |
-          site=$(bunx convex run --component macosHosting lib:getUrls '{}' | jq -er .siteUrl)
+          site=""
+          for i in $(seq 1 24); do
+            if out=$(bunx convex run --component macosHosting lib:getUrls '{}' 2>/dev/null); then
+              site=$(jq -er .siteUrl <<< "$out" 2>/dev/null || true)
+              if [[ -n "$site" ]]; then break; fi
+            fi
+            sleep 5
+          done
           [[ "${site%/}" == "${CONVEX_SITE_URL%/}/updates/macos" ]] || { echo "::error::Wrong macOS update host"; exit 1; }
           dist=../../apps/app/.one/native/macos/updates
           bun run static-hosting upload --component macosHosting --dist "$dist" --no-spa
@@ -500,32 +607,54 @@ jobs:
             curl -fsSL --retry 3 "${site%/}/${path##*/}" | cmp - "$path"
           done
 
+  native_fallback:
+    name: native-${{ matrix.platform }}
+    needs: [plan, web, ota]
+    if: >-
+      !cancelled() &&
+      needs.web.result == 'success' &&
+      needs.ota.result == 'failure' &&
+      needs.plan.outputs.native_fallback != '' &&
+      needs.plan.outputs.native_fallback != '[]'
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ${{ fromJSON(needs.plan.outputs.native_fallback || '[]') }}
+    runs-on: ${{ matrix.platform == 'android' && 'blacksmith-4vcpu-ubuntu-2404' || (vars.APPLE_RUNNER || 'blacksmith-6vcpu-macos-27') }}
+    timeout-minutes: 30
+    steps: *native-steps
+
   ota_post:
-    name: ${{ needs.web.outputs.ota_post_native != '' && format('ota ({0})', needs.web.outputs.ota_post_native) || 'ota-after-native' }}
-    needs: [web, native]
+    name: ${{ needs.plan.outputs.ota_post_native != '' && format('ota ({0})', needs.plan.outputs.ota_post_native) || 'ota-after-native' }}
+    needs: [plan, web, native]
     if: >-
       !cancelled() &&
       needs.web.result == 'success' &&
       needs.native.result == 'success' &&
       needs.web.outputs.deployed == 'true' &&
-      needs.web.outputs.public_key != '' &&
-      needs.web.outputs.ota_post_native != ''
-    runs-on: ubuntu-24.04
+      needs.plan.outputs.public_key != '' &&
+      needs.plan.outputs.ota_post_native != ''
+    runs-on: blacksmith-4vcpu-ubuntu-2404
     timeout-minutes: 20
     steps:
       - *checkout
       - uses: oven-sh/setup-bun@v2.2.0
+      - *cache-bun
+      - *cache-one-cli
       - *ota-cache
       - run: bun install --frozen-lockfile
       - *install-one
       - name: Sign mobile updates
         working-directory: apps/app
         env:
-          PLATFORMS: ${{ needs.web.outputs.ota_post_native }}
-          RUNTIME: ${{ needs.web.outputs.runtime }}
-          VITE_CONVEX_URL: ${{ needs.web.outputs.convex_url }}
-          CONVEX_SITE_URL: ${{ needs.web.outputs.site_url }}
-          ONE_UPDATES_PUBLIC_KEY: ${{ needs.web.outputs.public_key }}
+          PLATFORMS: ${{ needs.plan.outputs.ota_post_native }}
+          RUNTIME: ${{ needs.plan.outputs.runtime }}
+          VITE_CONVEX_URL: ${{ needs.plan.outputs.convex_url }}
+          CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
+          ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
           OTA_SIGNING_KEY_PEM: ${{ secrets.OTA_SIGNING_KEY_PEM }}
         shell: bash
         run: *sign-mobile-updates
