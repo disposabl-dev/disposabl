@@ -58,6 +58,18 @@ bun test packages/disposabl-kit/tests   # plus any targeted bun test / one verif
 - **User-facing changes:** Follow the `disposabl-changelog` skill and add a concise, non-technical entry at the top of `CHANGELOG.md` so CI's `Check customer changelog` step passes.
 - **Internal-only changes:** Skip `CHANGELOG.md` and prefix the PR title with `chore:`, `ci:`, `refactor:`, `docs:`, or `test:` (or apply the `skip-changelog` label).
 
+### Mandatory Custom App Icon Gate (Generated Apps Only — Never Ship the Disposabl Logo)
+
+Every **newly generated app** must replace the default starter `apps/app/public/app-icon.png` (SHA-256 `8f1e324b5a1865f0d56a120696fe2d3fae62802e4f176baa3840fb9693abdbe3`) with its own bespoke square 1024×1024 PNG logo (do **not** change Disposabl's own repo icon). Native iOS/Android/macOS icons, web favicon, OG image, `AppLogo`, Welcome, and Auth screens all load `apps/app/public/app-icon.png` — writing only `app-icon.svg` or setting `disposabl.json` `icon` still leaves the Disposabl logo in place.
+
+1. Create a full-bleed square vector emblem at `apps/app/public/app-icon.svg`, keep `disposabl.json` `icon` as `"./public/app-icon.png"`, and rasterize it to 1024×1024 `apps/app/public/app-icon.png` (e.g. `rsvg-convert`, headless `google-chrome --headless=new`, `magick`, or macOS `qlmanage -t -s 1024`). If using `create-disposabl-app --icon`, pass the 1024×1024 PNG (or verify SVG rasterization succeeded).
+2. Upload `apps/app/public/app-icon.png` to Disposabl (`disposabl apps create-icon-upload-url --no-update` → `POST` PNG → `disposabl apps update-branding --no-update`), and confirm `disposabl apps get` returns a non-empty `.app.iconUrl`.
+3. Visually inspect `apps/app/public/app-icon.png` via `read_file` and run this portable gate before review and `git push`:
+
+```sh
+bun -e 'const fs=require("node:fs"),c=require("node:crypto"),b=fs.readFileSync("apps/app/public/app-icon.png"),sha=c.createHash("sha256").update(b).digest("hex");if(b.subarray(0,8).toString("hex")!=="89504e470d0a1a0a")throw new Error("app-icon.png is not a valid PNG");const w=b.readUInt32BE(16),h=b.readUInt32BE(20);if(w<512||h<512||w!==h)throw new Error(`app-icon.png must be square >=512x512 (got ${w}x${h})`);if(sha==="8f1e324b5a1865f0d56a120696fe2d3fae62802e4f176baa3840fb9693abdbe3")throw new Error("app-icon.png is still the default Disposabl starter icon!");console.log("app-icon OK:",w+"x"+h,sha.slice(0,12));'
+```
+
 ## 3. Push Branch & Open PR — Automatic Preview & Hybrid Proof Gate
 
 Commit cleanly, push the worktree branch, and open a PR against `main`:

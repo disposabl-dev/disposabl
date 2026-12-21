@@ -1,9 +1,19 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { convexTest } from "convex-test";
 import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
+import { createSkillsAdapter } from "libfx/skills";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
+import {
+  BASE_INSTRUCTIONS,
+  DEFAULT_SKILLS,
+  ROLE_PROMPTS,
+  STARTER_APP_ICON_SHA256,
+} from "../convex/agent/config";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import {
   artifactFilename,
@@ -224,5 +234,27 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(purged.deletedFiles).toBeGreaterThanOrEqual(2);
     const remainingIcon = await t.run(async (ctx) => ctx.db.system.get("_storage", nextIconId));
     expect(remainingIcon).toBeNull();
+  });
+
+  test("workflow skills and agent prompts enforce a bespoke app icon different from the starter logo", () => {
+    const starterIconBytes = readFileSync(
+      resolve(import.meta.dirname, "../../../apps/app/public/app-icon.png"),
+    );
+    const starterIconSha = createHash("sha256").update(starterIconBytes).digest("hex");
+    expect(STARTER_APP_ICON_SHA256).toBe(starterIconSha);
+
+    const adapted = createSkillsAdapter(DEFAULT_SKILLS);
+    const workflow = DEFAULT_SKILLS.find((skill) => skill.name === "disposabl-workflow");
+    expect(workflow).toBeDefined();
+    expect(adapted.instructions).toContain(STARTER_APP_ICON_SHA256);
+    expect(workflow!.instructions).toContain("Mandatory Custom App Icon Gate");
+    expect(workflow!.instructions).toContain("create-icon-upload-url");
+    expect(workflow!.instructions).toContain("update-branding");
+    expect(workflow!.instructions).toContain(".app.iconUrl");
+    expect(workflow!.instructions).toContain("readUInt32BE");
+    expect(BASE_INSTRUCTIONS).toContain(STARTER_APP_ICON_SHA256);
+    expect(ROLE_PROMPTS.design).toContain(STARTER_APP_ICON_SHA256);
+    expect(ROLE_PROMPTS.cto).toContain(STARTER_APP_ICON_SHA256);
+    expect(ROLE_PROMPTS.cto).toContain(".app.iconUrl");
   });
 });

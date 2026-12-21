@@ -137,6 +137,29 @@ describe('plan-release surface & native change detection', () => {
     ).toEqual(['.github/workflows/pipeline.yml (ONE_VERSION)'])
   })
 
+  test('triggers native rebuild when app-icon.svg or disposabl.json icon fields change', () => {
+    const baseManifest = JSON.stringify(project)
+    const headProject: ProjectConfig = {
+      ...project,
+      icon: './public/app-icon.svg',
+      iconBackgroundColor: '#101A32',
+    }
+    for (const platform of ['android', 'ios', 'macos'] as const) {
+      expect(
+        detectNativeChanges({
+          platform,
+          changedFiles: ['apps/app/public/app-icon.svg', 'disposabl.json'],
+          baseManifestText: baseManifest,
+          headProject,
+        }),
+      ).toEqual([
+        'apps/app/public/app-icon.svg',
+        'disposabl.json (icon)',
+        'disposabl.json (iconBackgroundColor)',
+      ])
+    }
+  })
+
   test('end-to-end planRelease skips all native & OTA on backend-only commit, runs parallel OTA on native commit', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'plan-release-test-'))
     const git = (...args: string[]) => {

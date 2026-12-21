@@ -12,6 +12,8 @@ export type ProjectConfig = {
   macosId?: string;
   version?: string;
   scheme: string;
+  icon?: string;
+  iconBackgroundColor?: string;
   features?: string[];
   platforms?: string[];
   updates?: { runtimeVersion?: string; retire?: string[] };
@@ -222,6 +224,7 @@ export function detectNativeChanges(options: {
 
     if (
       file === "apps/app/public/app-icon.png" ||
+      file === "apps/app/public/app-icon.svg" ||
       file === "apps/app/one.config.ts" ||
       file === "packages/disposabl-kit/one.ts"
     ) {
@@ -255,6 +258,10 @@ export function detectNativeChanges(options: {
         if (base.name !== headProject.name) add("disposabl.json (name)");
         if (base.scheme !== headProject.scheme) add("disposabl.json (scheme)");
         if ((base.version ?? null) !== (headProject.version ?? null)) add("disposabl.json (version)");
+        if ((base.icon ?? null) !== (headProject.icon ?? null)) add("disposabl.json (icon)");
+        if ((base.iconBackgroundColor ?? null) !== (headProject.iconBackgroundColor ?? null)) {
+          add("disposabl.json (iconBackgroundColor)");
+        }
         if (platform !== "macos") {
           const basePayments = Array.isArray(base.features) && base.features.includes("payments");
           const headPayments = Array.isArray(headProject.features) && headProject.features.includes("payments");
