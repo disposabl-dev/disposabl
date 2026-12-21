@@ -48,6 +48,7 @@
     "./client/web-account": "./client/WebAccount.web.tsx",
     "./client/web-static": "./client/WebStatic.web.tsx",
     "./client/welcome/*.jpg": "./client/welcome/*.jpg",
+    "./client/mobile-settings": "./client/welcome/mobileSettingsRegistry.ts",
     "./routes": "./routes.ts"
   },
   "dependencies": {

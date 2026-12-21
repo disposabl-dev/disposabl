@@ -769,6 +769,27 @@
                       "const": "authentication"
                     }
                   },
+                  "authSettings": {
+                    "type": "object",
+                    "properties": {
+                      "appleEnabled": {
+                        "type": "boolean"
+                      },
+                      "appleServicesId": {
+                        "type": "string"
+                      },
+                      "googleEnabled": {
+                        "type": "boolean"
+                      },
+                      "googleMode": {
+                        "enum": [
+                          "account",
+                          "custom"
+                        ]
+                      }
+                    },
+                    "additionalProperties": false
+                  },
                   "githubOwner": {
                     "type": "string"
                   },
@@ -997,6 +1018,27 @@
               "items": {
                 "const": "authentication"
               }
+            },
+            "authSettings": {
+              "type": "object",
+              "properties": {
+                "appleEnabled": {
+                  "type": "boolean"
+                },
+                "appleServicesId": {
+                  "type": "string"
+                },
+                "googleEnabled": {
+                  "type": "boolean"
+                },
+                "googleMode": {
+                  "enum": [
+                    "account",
+                    "custom"
+                  ]
+                }
+              },
+              "additionalProperties": false
             },
             "githubOwner": {
               "type": "string"
@@ -1290,6 +1332,447 @@
       }
     },
     {
+      "path": "apps/settings/checkLiveAuthForUser",
+      "name": "apps_settings_checkLiveAuthForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "google": {
+            "type": "boolean"
+          },
+          "apple": {
+            "type": "boolean"
+          },
+          "site": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "enabled",
+          "google",
+          "apple"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/settings/configureAuthForUser",
+      "name": "apps_settings_configureAuthForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "provider": {
+            "enum": [
+              "apple",
+              "google"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "servicesId": {
+            "type": "string"
+          },
+          "googleMode": {
+            "enum": [
+              "account",
+              "custom"
+            ]
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecret": {
+            "type": "string"
+          },
+          "clientSecretJson": {
+            "type": "string"
+          },
+          "sync": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "provider",
+          "enabled"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "enum": [
+              "apple",
+              "google"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "syncedConvex": {
+            "type": "boolean"
+          },
+          "syncedVars": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "provider",
+          "enabled",
+          "syncedConvex",
+          "syncedVars"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/settings/getForUser",
+      "name": "apps_settings_getForUser",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "object",
+                "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "githubOwner": {
+                    "type": "string"
+                  },
+                  "githubRepoName": {
+                    "type": "string"
+                  },
+                  "platforms": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "hasAuthentication": {
+                    "type": "boolean"
+                  },
+                  "convexSiteUrl": {
+                    "type": "string"
+                  },
+                  "oauthOrigin": {
+                    "type": "string"
+                  },
+                  "usesConvexSiteCallback": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "_id",
+                  "name",
+                  "slug",
+                  "packageName",
+                  "githubOwner",
+                  "githubRepoName",
+                  "platforms",
+                  "hasAuthentication",
+                  "oauthOrigin",
+                  "usesConvexSiteCallback"
+                ],
+                "additionalProperties": false
+              },
+              "callbacks": {
+                "type": "object",
+                "properties": {
+                  "appleDomain": {
+                    "type": "string"
+                  },
+                  "appleReturnUrl": {
+                    "type": "string"
+                  },
+                  "googleRedirectUri": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appleDomain",
+                  "appleReturnUrl",
+                  "googleRedirectUri"
+                ],
+                "additionalProperties": false
+              },
+              "accountConnections": {
+                "type": "object",
+                "properties": {
+                  "apple": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "teamId": {
+                            "type": "string"
+                          },
+                          "keyId": {
+                            "type": "string"
+                          },
+                          "defaultServicesId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "teamId",
+                          "keyId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "google": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "clientId": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "clientId"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "appleStore": {
+                    "type": "boolean"
+                  },
+                  "playStore": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "apple",
+                  "google",
+                  "appleStore",
+                  "playStore"
+                ],
+                "additionalProperties": false
+              },
+              "auth": {
+                "type": "object",
+                "properties": {
+                  "apple": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "servicesId": {
+                        "type": "string"
+                      },
+                      "usesAccountDefault": {
+                        "type": "boolean"
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "missingReason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "enabled",
+                      "usesAccountDefault",
+                      "ready"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "google": {
+                    "type": "object",
+                    "properties": {
+                      "enabled": {
+                        "type": "boolean"
+                      },
+                      "mode": {
+                        "enum": [
+                          "account",
+                          "custom"
+                        ]
+                      },
+                      "clientId": {
+                        "type": "string"
+                      },
+                      "hasSecret": {
+                        "type": "boolean"
+                      },
+                      "ready": {
+                        "type": "boolean"
+                      },
+                      "missingReason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "enabled",
+                      "mode",
+                      "hasSecret",
+                      "ready"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "apple",
+                  "google"
+                ],
+                "additionalProperties": false
+              },
+              "secrets": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"appSecrets\""
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "target": {
+                      "enum": [
+                        "github",
+                        "convex",
+                        "both"
+                      ]
+                    },
+                    "category": {
+                      "enum": [
+                        "auth",
+                        "system",
+                        "custom"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "syncedGithubAt": {
+                      "type": "number"
+                    },
+                    "syncedConvexAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "name",
+                    "target",
+                    "category",
+                    "fingerprint",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "app",
+              "callbacks",
+              "accountConnections",
+              "auth",
+              "secrets"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
       "path": "apps/updateBranding",
       "name": "apps_updateBranding",
       "kind": "mutation",
@@ -1339,6 +1822,211 @@
         "required": [
           "appId",
           "packageName"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/detailsForUser",
+      "name": "connections_auth_detailsForUser",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appleAuth": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "keyId": {
+                    "type": "string"
+                  },
+                  "defaultServicesId": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "teamId",
+                  "keyId",
+                  "updatedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "googleAuth": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "clientId": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "clientId",
+                  "updatedAt"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "appleAuth",
+          "googleAuth"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/disconnectForUser",
+      "name": "connections_auth_disconnectForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "enum": [
+              "apple",
+              "google"
+            ]
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "null"
+      }
+    },
+    {
+      "path": "connections/auth/saveAppleAuthForUser",
+      "name": "connections_auth_saveAppleAuthForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          },
+          "privateKey": {
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "defaultServicesId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          },
+          "defaultServicesId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "teamId",
+          "keyId",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/saveGoogleAuthForUser",
+      "name": "connections_auth_saveGoogleAuthForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecret": {
+            "type": "string"
+          },
+          "clientSecretJson": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "clientId",
+          "updatedAt"
         ],
         "additionalProperties": false
       }

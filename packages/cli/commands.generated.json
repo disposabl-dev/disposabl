@@ -572,6 +572,131 @@
       }
     },
     {
+      "path": "apps/settings/checkLiveAuthForUser",
+      "name": "apps_settings_checkLiveAuthForUser",
+      "command": [
+        "apps",
+        "settings",
+        "check-live-auth-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "checkLiveAuthForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Verify live auth:providers status (Google and Apple sign-in) on an app's deployed Convex production backend.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/settings/configureAuthForUser",
+      "name": "apps_settings_configureAuthForUser",
+      "command": [
+        "apps",
+        "settings",
+        "configure-auth-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "configureAuthForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Enable, update, or disable Sign in with Apple or Sign in with Google for an app using account-level Connections or app-specific overrides, and sync immediately to Convex production.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "provider": {
+            "enum": [
+              "apple",
+              "google"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "servicesId": {
+            "type": "string"
+          },
+          "googleMode": {
+            "enum": [
+              "account",
+              "custom"
+            ]
+          },
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecret": {
+            "type": "string"
+          },
+          "clientSecretJson": {
+            "type": "string"
+          },
+          "sync": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId",
+          "provider",
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/settings/getForUser",
+      "name": "apps_settings_getForUser",
+      "command": [
+        "apps",
+        "settings",
+        "get-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "getForUser"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Inspect an app's settings: OAuth callback URLs, Sign in with Apple / Google status, account defaults, and encrypted secrets metadata.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "apps/updateBranding",
       "name": "apps_updateBranding",
       "command": [
@@ -607,6 +732,134 @@
         "required": [
           "appId"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/detailsForUser",
+      "name": "connections_auth_detailsForUser",
+      "command": [
+        "connections",
+        "auth",
+        "details-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "detailsForUser"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "View saved account-level Sign in with Apple and Google OAuth defaults (metadata only, no secrets).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/disconnectForUser",
+      "name": "connections_auth_disconnectForUser",
+      "command": [
+        "connections",
+        "auth",
+        "disconnect-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "disconnectForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Remove saved account-level Apple or Google OAuth defaults from Connections.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "provider": {
+            "enum": [
+              "apple",
+              "google"
+            ]
+          }
+        },
+        "required": [
+          "provider"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/saveAppleAuthForUser",
+      "name": "connections_auth_saveAppleAuthForUser",
+      "command": [
+        "connections",
+        "auth",
+        "save-apple-auth-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "saveAppleAuthForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Save account-level Sign in with Apple credentials (Team ID, Key ID, .p8 private key, and optional default Services ID) to reuse across all your apps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "teamId": {
+            "type": "string"
+          },
+          "keyId": {
+            "type": "string"
+          },
+          "privateKey": {
+            "type": "string"
+          },
+          "fileName": {
+            "type": "string"
+          },
+          "defaultServicesId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "connections/auth/saveGoogleAuthForUser",
+      "name": "connections_auth_saveGoogleAuthForUser",
+      "command": [
+        "connections",
+        "auth",
+        "save-google-auth-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "saveGoogleAuthForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Save account-level Google OAuth defaults (from Google Cloud client_secret.json or Client ID + Secret) to reuse across your apps.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "clientId": {
+            "type": "string"
+          },
+          "clientSecret": {
+            "type": "string"
+          },
+          "clientSecretJson": {
+            "type": "string"
+          }
+        },
         "additionalProperties": false
       }
     },

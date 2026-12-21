@@ -899,7 +899,15 @@ export function useLiveWorkspaceData(
   )
 
   const connections = useMemo<ConnectionsState>(
-    () => liveConnections ?? { github: null, convex: null, apple: false, play: false },
+    () =>
+      liveConnections ?? {
+        github: null,
+        convex: null,
+        apple: false,
+        play: false,
+        appleAuth: false,
+        googleAuth: false,
+      },
     [liveConnections],
   )
 

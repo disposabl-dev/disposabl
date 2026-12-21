@@ -8,6 +8,11 @@ export default [
   { kind: 'dir', prefix: '', directory: './routes' },
   {
     kind: 'layout',
+    file: './routes/(tabs)/_layout.web.tsx',
+    children: [{ kind: 'route' as const, path: 'settings', file: './web/settings.web.tsx' }],
+  },
+  {
+    kind: 'layout',
     file: './routes/_layout.web.tsx',
     children: accountPaths.map((path) => ({
       kind: 'route' as const,

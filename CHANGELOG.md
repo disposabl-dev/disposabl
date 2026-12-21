@@ -2,6 +2,15 @@
 
 ## 2026-12-21
 
+### Account Connections, App Settings, and one-click Apple & Google sign-in setup
+Platforms: iOS, Android, Mac, Web, CLI
+
+Configure Sign in with Apple and Sign in with Google once at the account level, then turn them on for any app with automatic environment syncing.
+
+- Added a dedicated Settings page on web and Mac, plus a new Connections & sign-in section in mobile Settings to save reusable Apple and Google sign-in defaults once.
+- Added an App Settings sheet on every app to toggle Apple or Google sign-in, copy ready-to-paste callback URLs, verify live status, and manage encrypted app secrets.
+- Added streamlined CLI sign-in commands that read Apple key files and Google OAuth JSON directly and sync changes to your apps immediately.
+
 ### Custom app logos, package names, and real installer filenames
 Platforms: iOS, Android, Mac, Web
 

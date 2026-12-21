@@ -1,0 +1,909 @@
+import { ModalClose } from '@disposabl/kit/client/ui'
+import { useAction, useQuery } from 'convex/react'
+import { platform } from 'one'
+import { Dialog, SafeArea, Scroll, Switch } from 'one/ui'
+import { useState } from 'react'
+import { api } from '../../../../packages/backend/convex/_generated/api'
+import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
+import { copyText, hapticNotification, hapticSelection } from '../../lib/native'
+import {
+  extractGoogleFromJson,
+  getDemoAppSettingsPayload,
+  maskClientId,
+  settingsErrorMessage,
+  type AppSettingsPayload,
+  type LiveAuthCheckResult,
+  type SecretTarget,
+} from '../../lib/settingsData'
+import { formatRelativeTime, type AppItem } from '../../lib/types'
+import { canUseLiveConvex } from '../../lib/workspaceData'
+import { Glyph, PlatformIcon } from '../design/Icons'
+import { useWorkspace } from '../shell/WorkspaceContext'
+
+type SettingsTab = 'auth' | 'secrets' | 'general'
+
+function CopyRow({
+  label,
+  value,
+  onCopy,
+}: {
+  label: string
+  value: string
+  onCopy: (val: string, label: string) => void
+}) {
+  return (
+    <div className="ds-settings-copy-row">
+      <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+        <span style={{ fontSize: 11.5, fontWeight: 500, color: 'var(--ds-ink-muted)' }}>
+          {label}
+        </span>
+        <span className="ds-mono ds-truncate" style={{ fontSize: 12.5, color: 'var(--ds-ink)' }}>
+          {value}
+        </span>
+      </div>
+      <button
+        type="button"
+        className="ds-btn ds-ghost-icon"
+        aria-label={`Copy ${label}`}
+        onClick={() => onCopy(value, label)}
+        style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+      >
+        <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
+      </button>
+    </div>
+  )
+}
+
+function AppSettingsContent({
+  app,
+  payload,
+  liveMode,
+  onClose,
+}: {
+  app: AppItem
+  payload: AppSettingsPayload
+  liveMode: boolean
+  onClose: () => void
+}) {
+  const { openConnectionsModal, openDomainsSheet, openPublishSheet, showToast } = useWorkspace()
+  const configureAuth = useAction(api.apps.settings.configureAuth)
+  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
+  const setSecret = useAction(api.apps.secrets.set)
+  const removeSecret = useAction(api.apps.secrets.remove)
+  const syncApp = useAction(api.apps.secrets.syncApp)
+
+  const [tab, setTab] = useState<SettingsTab>('auth')
+
+  // Apple auth state
+  const [appleServicesId, setAppleServicesId] = useState(
+    payload.auth.apple.usesAccountDefault ? '' : (payload.auth.apple.servicesId ?? ''),
+  )
+  const [appleBusy, setAppleBusy] = useState(false)
+  const [appleError, setAppleError] = useState<string | null>(null)
+
+  // Google auth state
+  const [googleMode, setGoogleMode] = useState<'account' | 'custom'>(payload.auth.google.mode)
+  const [googleJson, setGoogleJson] = useState('')
+  const [googleClientId, setGoogleClientId] = useState('')
+  const [googleClientSecret, setGoogleClientSecret] = useState('')
+  const [googleBusy, setGoogleBusy] = useState(false)
+  const [googleError, setGoogleError] = useState<string | null>(null)
+
+  // Live verify state
+  const [checkingLive, setCheckingLive] = useState(false)
+  const [liveResult, setLiveResult] = useState<LiveAuthCheckResult | null>(null)
+
+  // Secrets state
+  const [secretName, setSecretName] = useState('')
+  const [secretValue, setSecretValue] = useState('')
+  const [secretTarget, setSecretTarget] = useState<SecretTarget>('convex')
+  const [secretBusy, setSecretBusy] = useState(false)
+  const [secretError, setSecretError] = useState<string | null>(null)
+  const [syncingAll, setSyncingAll] = useState(false)
+  const [showSystemSecrets, setShowSystemSecrets] = useState(false)
+
+  const appId = app._id as Id<'apps'>
+  const customSecrets = payload.secrets.filter((s) => s.category === 'custom')
+  const managedSecrets = payload.secrets.filter((s) => s.category !== 'custom')
+
+  const handleCopy = (value: string, label: string) => {
+    void copyText(value)
+    hapticSelection()
+    showToast(`${label} copied`, 'success')
+  }
+
+  const handleToggleApple = async (nextEnabled: boolean) => {
+    if (!liveMode || appleBusy) return
+    setAppleBusy(true)
+    setAppleError(null)
+    try {
+      const res = await configureAuth({
+        appId,
+        provider: 'apple',
+        enabled: nextEnabled,
+        servicesId: appleServicesId.trim() || undefined,
+      })
+      hapticNotification('success')
+      showToast(
+        nextEnabled
+          ? `Apple Sign-In synced (${res.syncedVars.length} vars)`
+          : 'Apple Sign-In disabled on Convex',
+        'success',
+      )
+    } catch (err) {
+      hapticNotification('error')
+      setAppleError(settingsErrorMessage(err))
+    } finally {
+      setAppleBusy(false)
+    }
+  }
+
+  const handleSaveApple = async () => {
+    await handleToggleApple(true)
+  }
+
+  const handleToggleGoogle = async (nextEnabled: boolean) => {
+    if (!liveMode || googleBusy) return
+    setGoogleBusy(true)
+    setGoogleError(null)
+    try {
+      const res = await configureAuth({
+        appId,
+        provider: 'google',
+        enabled: nextEnabled,
+        googleMode,
+        ...(googleMode === 'custom'
+          ? {
+              clientId: googleClientId.trim() || undefined,
+              clientSecret: googleClientSecret.trim() || undefined,
+              clientSecretJson: googleJson.trim() || undefined,
+            }
+          : {}),
+      })
+      hapticNotification('success')
+      setGoogleClientSecret('')
+      setGoogleJson('')
+      showToast(
+        nextEnabled
+          ? `Google Sign-In synced (${res.syncedVars.length} vars)`
+          : 'Google Sign-In disabled on Convex',
+        'success',
+      )
+    } catch (err) {
+      hapticNotification('error')
+      setGoogleError(settingsErrorMessage(err))
+    } finally {
+      setGoogleBusy(false)
+    }
+  }
+
+  const handleGoogleFileChange = async (e: { target: unknown }) => {
+    const input = e.target as { files?: ArrayLike<File>; value?: string } | null
+    const file = input?.files?.[0]
+    if (!file) return
+    const text = await file.text()
+    setGoogleJson(text.trim())
+    const parsed = extractGoogleFromJson(text)
+    if (parsed) {
+      setGoogleClientId(parsed.clientId)
+      setGoogleClientSecret(parsed.clientSecret)
+      setGoogleMode('custom')
+      setGoogleError(null)
+    } else {
+      setGoogleError('Could not find web.client_id and web.client_secret in this JSON file.')
+    }
+    if (input) input.value = ''
+  }
+
+  const handleCheckLive = async () => {
+    if (!liveMode || checkingLive) return
+    setCheckingLive(true)
+    hapticSelection()
+    try {
+      const res = (await checkLiveAuth({ appId })) as LiveAuthCheckResult
+      setLiveResult(res)
+      if (!res.ok) showToast(res.error || 'Could not reach live app auth', 'error')
+    } catch (err) {
+      showToast(settingsErrorMessage(err), 'error')
+    } finally {
+      setCheckingLive(false)
+    }
+  }
+
+  const handleAddSecret = async () => {
+    if (!liveMode || secretBusy) return
+    const name = secretName.trim().toUpperCase()
+    const value = secretValue
+    if (!name || !value) {
+      setSecretError('Enter both a secret name and value.')
+      return
+    }
+    setSecretBusy(true)
+    setSecretError(null)
+    try {
+      await setSecret({ appId, name, value, target: secretTarget, sync: true })
+      hapticNotification('success')
+      setSecretName('')
+      setSecretValue('')
+      showToast(`${name} saved and synced`, 'success')
+    } catch (err) {
+      hapticNotification('error')
+      setSecretError(settingsErrorMessage(err))
+    } finally {
+      setSecretBusy(false)
+    }
+  }
+
+  const handleRemoveSecret = async (name: string) => {
+    if (!liveMode || secretBusy) return
+    setSecretBusy(true)
+    setSecretError(null)
+    try {
+      await removeSecret({ appId, name, syncRemote: true })
+      hapticSelection()
+      showToast(`${name} removed`, 'neutral')
+    } catch (err) {
+      setSecretError(settingsErrorMessage(err))
+    } finally {
+      setSecretBusy(false)
+    }
+  }
+
+  const handleSyncAll = async () => {
+    if (!liveMode || syncingAll) return
+    setSyncingAll(true)
+    hapticSelection()
+    try {
+      const res = await syncApp({ appId, includeStoreConnections: true })
+      const total = res.githubSynced.length + res.convexSynced.length + res.storeSynced.length
+      hapticNotification('success')
+      showToast(
+        total > 0 ? `Synced ${total} secrets & connections` : 'Already up to date',
+        'success',
+      )
+    } catch (err) {
+      hapticNotification('error')
+      showToast(settingsErrorMessage(err), 'error')
+    } finally {
+      setSyncingAll(false)
+    }
+  }
+
+  return (
+    <div className="ds-col" style={{ gap: 16 }}>
+      <div className="ds-settings-segmented" role="tablist" aria-label="App settings sections">
+        {(
+          [
+            { id: 'auth', label: 'Sign-In' },
+            {
+              id: 'secrets',
+              label: `Secrets${customSecrets.length ? ` (${customSecrets.length})` : ''}`,
+            },
+            { id: 'general', label: 'General' },
+          ] as const
+        ).map((item) => {
+          const active = tab === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              className={`ds-btn ds-settings-seg-item${active ? ' is-active' : ''}`}
+              onClick={() => {
+                hapticSelection()
+                setTab(item.id)
+              }}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
+
+      {tab === 'auth' ? (
+        <div className="ds-col" style={{ gap: 16 }}>
+          <div className="ds-row-between" style={{ gap: 8 }}>
+            <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              {liveResult?.ok ? (
+                <>
+                  <span
+                    className={`ds-publish-pill ${liveResult.apple ? 'is-live' : 'is-neutral'}`}
+                  >
+                    Apple: {liveResult.apple ? 'Live' : 'Off'}
+                  </span>
+                  <span
+                    className={`ds-publish-pill ${liveResult.google ? 'is-live' : 'is-neutral'}`}
+                  >
+                    Google: {liveResult.google ? 'Live' : 'Off'}
+                  </span>
+                </>
+              ) : (
+                <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
+                  Changes sync straight to this app’s Convex deployment.
+                </span>
+              )}
+            </div>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              disabled={!liveMode || checkingLive}
+              onClick={() => void handleCheckLive()}
+            >
+              <Glyph name="refresh" size={13} />
+              <span>{checkingLive ? 'Checking…' : 'Verify live'}</span>
+            </button>
+          </div>
+
+          <div className="ds-settings-group">
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <PlatformIcon platform="ios" size={18} monochrome />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Sign in with Apple</span>
+                  <span className="ds-settings-row-sub ds-truncate">
+                    {payload.accountConnections.apple
+                      ? `Account Team ${payload.accountConnections.apple.teamId} · Key ${payload.accountConnections.apple.keyId}`
+                      : 'Needs Apple Sign-In key in Connections'}
+                  </span>
+                </div>
+              </div>
+              <Switch.Root
+                aria-label="Enable Sign in with Apple"
+                disabled={!liveMode || appleBusy || !payload.accountConnections.apple}
+                checked={payload.auth.apple.enabled}
+                onCheckedChange={(next) => void handleToggleApple(next)}
+              >
+                <Switch.Thumb />
+              </Switch.Root>
+            </div>
+
+            <div className="ds-settings-editor">
+              {!payload.accountConnections.apple ? (
+                <div className="ds-row-between" style={{ gap: 10 }}>
+                  <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                    Save your Team ID and .p8 key once in Account Connections to reuse across every
+                    app.
+                  </span>
+                  <button
+                    type="button"
+                    className="ds-btn ds-primary-pill ds-pill-sm"
+                    onClick={() => {
+                      onClose()
+                      openConnectionsModal('apple')
+                    }}
+                  >
+                    Connect Apple
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="ds-settings-field">
+                    <span>
+                      Services ID{' '}
+                      {payload.accountConnections.apple.defaultServicesId
+                        ? `(optional — defaults to ${payload.accountConnections.apple.defaultServicesId})`
+                        : '(required)'}
+                    </span>
+                    <div className="ds-row" style={{ gap: 8 }}>
+                      <input
+                        type="text"
+                        className="ds-settings-input ds-mono"
+                        style={{ flex: 1 }}
+                        placeholder={
+                          payload.accountConnections.apple.defaultServicesId ||
+                          `dev.${app.slug.replace(/[^a-z0-9]/gi, '')}.auth`
+                        }
+                        autoCapitalize="none"
+                        value={appleServicesId}
+                        onChange={(e) => setAppleServicesId(e.target.value)}
+                      />
+                      <button
+                        type="button"
+                        className="ds-btn ds-primary-pill ds-pill-sm"
+                        disabled={!liveMode || appleBusy}
+                        onClick={() => void handleSaveApple()}
+                      >
+                        {appleBusy ? 'Syncing…' : 'Sync'}
+                      </button>
+                    </div>
+                  </div>
+                  <CopyRow
+                    label="Apple Domain"
+                    value={payload.callbacks.appleDomain}
+                    onCopy={handleCopy}
+                  />
+                  <CopyRow
+                    label="Apple Return URL"
+                    value={payload.callbacks.appleReturnUrl}
+                    onCopy={handleCopy}
+                  />
+                </>
+              )}
+              {appleError ? (
+                <span role="alert" className="ds-settings-error">
+                  {appleError}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="ds-settings-group">
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+                <Glyph name="globe" size={18} color="var(--ds-ink)" />
+                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Sign in with Google</span>
+                  <span className="ds-settings-row-sub ds-truncate">
+                    {googleMode === 'account'
+                      ? payload.accountConnections.google
+                        ? `Account default · ${maskClientId(payload.accountConnections.google.clientId)}`
+                        : 'Set account default or use app-specific credentials'
+                      : payload.auth.google.hasSecret
+                        ? 'Using app-specific Google OAuth client'
+                        : 'Enter app-specific Client ID & Secret'}
+                  </span>
+                </div>
+              </div>
+              <Switch.Root
+                aria-label="Enable Sign in with Google"
+                disabled={!liveMode || googleBusy}
+                checked={payload.auth.google.enabled}
+                onCheckedChange={(next) => void handleToggleGoogle(next)}
+              >
+                <Switch.Thumb />
+              </Switch.Root>
+            </div>
+
+            <div className="ds-settings-editor">
+              <div className="ds-row" style={{ gap: 6 }}>
+                <button
+                  type="button"
+                  className="ds-btn ds-filter-chip is-xs"
+                  aria-pressed={googleMode === 'account'}
+                  onClick={() => {
+                    hapticSelection()
+                    setGoogleMode('account')
+                    setGoogleError(null)
+                  }}
+                >
+                  Account default
+                </button>
+                <button
+                  type="button"
+                  className="ds-btn ds-filter-chip is-xs"
+                  aria-pressed={googleMode === 'custom'}
+                  onClick={() => {
+                    hapticSelection()
+                    setGoogleMode('custom')
+                    setGoogleError(null)
+                  }}
+                >
+                  App-specific
+                </button>
+              </div>
+
+              {googleMode === 'account' ? (
+                payload.accountConnections.google ? (
+                  <div className="ds-row-between" style={{ gap: 8 }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                      Reuses your saved account Google OAuth client.
+                    </span>
+                    <button
+                      type="button"
+                      className="ds-btn ds-primary-pill ds-pill-sm"
+                      disabled={!liveMode || googleBusy}
+                      onClick={() => void handleToggleGoogle(true)}
+                    >
+                      {googleBusy ? 'Syncing…' : 'Sync'}
+                    </button>
+                  </div>
+                ) : (
+                  <div className="ds-row-between" style={{ gap: 8 }}>
+                    <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                      No account Google OAuth saved yet.
+                    </span>
+                    <button
+                      type="button"
+                      className="ds-btn ds-primary-pill ds-pill-sm"
+                      onClick={() => {
+                        onClose()
+                        openConnectionsModal('google')
+                      }}
+                    >
+                      Connect Google
+                    </button>
+                  </div>
+                )
+              ) : (
+                <>
+                  <div className="ds-settings-field">
+                    <div className="ds-row-between">
+                      <span>Google Cloud JSON (optional)</span>
+                      {platform === 'web' ? (
+                        <label className="ds-settings-file-btn">
+                          <span>Upload JSON</span>
+                          <input
+                            type="file"
+                            accept=".json,application/json"
+                            style={{ display: 'none' }}
+                            onChange={(e) => void handleGoogleFileChange(e)}
+                          />
+                        </label>
+                      ) : null}
+                    </div>
+                    <textarea
+                      className="ds-settings-textarea ds-mono"
+                      rows={2}
+                      placeholder="Paste client_secret_*.json to auto-fill"
+                      value={googleJson}
+                      onChange={(e) => {
+                        const val = e.target.value
+                        setGoogleJson(val)
+                        const parsed = extractGoogleFromJson(val)
+                        if (parsed) {
+                          setGoogleClientId(parsed.clientId)
+                          setGoogleClientSecret(parsed.clientSecret)
+                          setGoogleError(null)
+                        }
+                      }}
+                    />
+                  </div>
+                  <label className="ds-settings-field">
+                    <span>Client ID</span>
+                    <input
+                      type="text"
+                      className="ds-settings-input ds-mono"
+                      placeholder="1234567890-xxx.apps.googleusercontent.com"
+                      autoCapitalize="none"
+                      value={googleClientId}
+                      onChange={(e) => setGoogleClientId(e.target.value)}
+                    />
+                  </label>
+                  <label className="ds-settings-field">
+                    <span>Client Secret</span>
+                    <input
+                      type="password"
+                      className="ds-settings-input ds-mono"
+                      placeholder={
+                        payload.auth.google.hasSecret ? 'Saved — enter to replace' : 'GOCSPX-…'
+                      }
+                      autoCapitalize="none"
+                      value={googleClientSecret}
+                      onChange={(e) => setGoogleClientSecret(e.target.value)}
+                    />
+                  </label>
+                  <div className="ds-row" style={{ justifyContent: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="ds-btn ds-primary-pill ds-pill-sm"
+                      disabled={!liveMode || googleBusy}
+                      onClick={() => void handleToggleGoogle(true)}
+                    >
+                      {googleBusy ? 'Syncing…' : 'Save & Sync Google'}
+                    </button>
+                  </div>
+                </>
+              )}
+
+              <CopyRow
+                label="Google Redirect URI"
+                value={payload.callbacks.googleRedirectUri}
+                onCopy={handleCopy}
+              />
+
+              {googleError ? (
+                <span role="alert" className="ds-settings-error">
+                  {googleError}
+                </span>
+              ) : null}
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {tab === 'secrets' ? (
+        <div className="ds-col" style={{ gap: 14 }}>
+          <div className="ds-row-between" style={{ gap: 8 }}>
+            <span style={{ fontSize: 12.5, color: 'var(--ds-ink-muted)' }}>
+              Encrypted at rest with per-app keys and synced automatically.
+            </span>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              disabled={!liveMode || syncingAll}
+              onClick={() => void handleSyncAll()}
+            >
+              <Glyph name="refresh" size={13} />
+              <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
+            </button>
+          </div>
+
+          <div className="ds-settings-group">
+            <div className="ds-settings-editor" style={{ borderTopWidth: 0 }}>
+              <label className="ds-settings-field">
+                <span>Variable name</span>
+                <input
+                  type="text"
+                  className="ds-settings-input ds-mono"
+                  placeholder="OPENAI_API_KEY"
+                  autoCapitalize="characters"
+                  value={secretName}
+                  onChange={(e) => setSecretName(e.target.value.toUpperCase())}
+                />
+              </label>
+              <label className="ds-settings-field">
+                <span>Value</span>
+                <input
+                  type="password"
+                  className="ds-settings-input ds-mono"
+                  placeholder="Secret value"
+                  value={secretValue}
+                  onChange={(e) => setSecretValue(e.target.value)}
+                />
+              </label>
+              <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <div className="ds-row" style={{ gap: 4 }}>
+                  {(['convex', 'github', 'both'] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      className="ds-btn ds-filter-chip is-xs"
+                      aria-pressed={secretTarget === t}
+                      onClick={() => setSecretTarget(t)}
+                    >
+                      {t === 'convex' ? 'Convex' : t === 'github' ? 'GitHub' : 'Both'}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  className="ds-btn ds-primary-pill ds-pill-sm"
+                  disabled={!liveMode || secretBusy || !secretName.trim() || !secretValue}
+                  onClick={() => void handleAddSecret()}
+                >
+                  {secretBusy ? 'Saving…' : 'Save & Sync'}
+                </button>
+              </div>
+              {secretError ? (
+                <span role="alert" className="ds-settings-error">
+                  {secretError}
+                </span>
+              ) : null}
+            </div>
+          </div>
+
+          {customSecrets.length > 0 ? (
+            <div className="ds-settings-group">
+              {customSecrets.map((item) => (
+                <div key={item._id} className="ds-settings-row">
+                  <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                    <span className="ds-settings-row-title ds-mono ds-truncate">{item.name}</span>
+                    <span className="ds-settings-row-sub ds-mono ds-tabular">
+                      {item.target} · ····{item.fingerprint.slice(0, 6)} ·{' '}
+                      {formatRelativeTime(item.updatedAt)}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="ds-btn ds-ghost-icon"
+                    aria-label={`Remove ${item.name}`}
+                    disabled={!liveMode || secretBusy}
+                    onClick={() => void handleRemoveSecret(item.name)}
+                    style={{ width: 32, height: 32, minWidth: 32, minHeight: 32 }}
+                  >
+                    <Glyph name="trash" size={14} color="var(--ds-error)" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', paddingInline: 4 }}>
+              No custom secrets added yet.
+            </span>
+          )}
+
+          {managedSecrets.length > 0 ? (
+            <div className="ds-col" style={{ gap: 6 }}>
+              <button
+                type="button"
+                className="ds-btn"
+                aria-expanded={showSystemSecrets}
+                onClick={() => setShowSystemSecrets((v) => !v)}
+                style={{
+                  alignSelf: 'flex-start',
+                  gap: 6,
+                  padding: '4px 6px',
+                  fontSize: 12.5,
+                  color: 'var(--ds-ink-muted)',
+                }}
+              >
+                <Glyph
+                  name={showSystemSecrets ? 'chevron-down' : 'chevron-right'}
+                  size={13}
+                  color="var(--ds-ink-muted)"
+                />
+                <span>Managed deploy & auth secrets ({managedSecrets.length})</span>
+              </button>
+              {showSystemSecrets ? (
+                <div className="ds-settings-group">
+                  {managedSecrets.map((item) => (
+                    <div key={item._id} className="ds-settings-row">
+                      <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                        <span className="ds-settings-row-title ds-mono ds-truncate">
+                          {item.name}
+                        </span>
+                        <span className="ds-settings-row-sub ds-mono ds-tabular">
+                          {item.target} · ····{item.fingerprint.slice(0, 6)}
+                        </span>
+                      </div>
+                      <span className="ds-publish-pill is-neutral">{item.category}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tab === 'general' ? (
+        <div className="ds-col" style={{ gap: 14 }}>
+          <div className="ds-settings-group">
+            <div className="ds-settings-editor" style={{ borderTopWidth: 0, gap: 10 }}>
+              <CopyRow label="Package name" value={payload.app.packageName} onCopy={handleCopy} />
+              <CopyRow
+                label="GitHub repository"
+                value={`${payload.app.githubOwner}/${payload.app.githubRepoName}`}
+                onCopy={handleCopy}
+              />
+              <CopyRow label="OAuth origin" value={payload.app.oauthOrigin} onCopy={handleCopy} />
+            </div>
+          </div>
+
+          <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              onClick={() => {
+                onClose()
+                openDomainsSheet({ app })
+              }}
+            >
+              <Glyph name="globe" size={14} />
+              <span>Custom domains</span>
+            </button>
+            {app.platforms.includes('ios') || app.platforms.includes('android') ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                onClick={() => {
+                  onClose()
+                  openPublishSheet({
+                    app,
+                    store: app.platforms.includes('ios') ? 'apple' : 'play',
+                  })
+                }}
+              >
+                <Glyph name="share" size={14} />
+                <span>Store publishing</span>
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              onClick={() => {
+                onClose()
+                openConnectionsModal('overview')
+              }}
+            >
+              <Glyph name="plug" size={14} />
+              <span>Account connections</span>
+            </button>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+function LiveAppSettingsModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
+  const payload = useQuery(api.apps.settings.get, { appId: app._id as Id<'apps'> }) as
+    AppSettingsPayload | null | undefined
+
+  if (payload === undefined) {
+    return (
+      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
+        Loading settings…
+      </span>
+    )
+  }
+  if (!payload) {
+    return (
+      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
+        App settings are unavailable.
+      </span>
+    )
+  }
+  return <AppSettingsContent app={app} payload={payload} liveMode onClose={onClose} />
+}
+
+export function AppSettingsModal({
+  open,
+  onOpenChange,
+  app,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  app: AppItem
+}) {
+  const { isDemo, isAuthenticated } = useWorkspace()
+  const isLive =
+    !isDemo &&
+    isAuthenticated &&
+    canUseLiveConvex() &&
+    !app._id.startsWith('sample_') &&
+    !app._id.startsWith('local_')
+
+  return (
+    <Dialog.Root open={open} presentation="adaptive" onOpenChange={onOpenChange}>
+      <Dialog.Viewport>
+        <Dialog.Backdrop className="ds-dialog-backdrop" />
+        <Dialog.Popup
+          className="ds-dialog-popup"
+          aria-label={`Settings for ${app.name}`}
+          style={{
+            maxWidth: 560,
+            height: 'min(700px, 88vh)',
+            maxHeight: '88vh',
+            padding: 0,
+            gap: 0,
+            overflow: 'hidden',
+          }}
+        >
+          <SafeArea.View
+            edges={['left', 'right', 'bottom']}
+            style={{
+              flex: 1,
+              minHeight: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              overflow: 'hidden',
+            }}
+          >
+            <div className="ds-row-between" style={{ padding: '16px 20px 12px', flexShrink: 0 }}>
+              <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
+                <Glyph name="settings" size={16} color="var(--ds-ink-secondary)" />
+                <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
+                  <Dialog.Title className="ds-modal-title">App Settings</Dialog.Title>
+                  <span
+                    className="ds-truncate"
+                    style={{ fontSize: 12, color: 'var(--ds-ink-muted)', maxWidth: 240 }}
+                  >
+                    {app.name}
+                  </span>
+                </div>
+              </div>
+              <ModalClose onClose={() => onOpenChange(false)} label="Close app settings" />
+            </div>
+
+            <Scroll style={{ flex: 1, minHeight: 0 }} keyboardDismissMode="interactive">
+              <div className="ds-col" style={{ padding: '0 20px 24px', gap: 16 }}>
+                {isLive ? (
+                  <LiveAppSettingsModalBody app={app} onClose={() => onOpenChange(false)} />
+                ) : (
+                  <AppSettingsContent
+                    app={app}
+                    payload={getDemoAppSettingsPayload(app)}
+                    liveMode={false}
+                    onClose={() => onOpenChange(false)}
+                  />
+                )}
+              </div>
+            </Scroll>
+          </SafeArea.View>
+        </Dialog.Popup>
+      </Dialog.Viewport>
+    </Dialog.Root>
+  )
+}

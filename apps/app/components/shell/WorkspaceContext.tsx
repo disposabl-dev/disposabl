@@ -24,6 +24,8 @@ import {
   writeStorage,
 } from '../../lib/native'
 import type { StoreKind } from '../../lib/publishingData'
+import type { SettingsFocusSection } from '../settings/SettingsView'
+import { registerMobileSettingsItem } from '@disposabl/kit/client/mobile-settings'
 import type {
   AppDeployment,
   AppItem,
@@ -66,6 +68,10 @@ export type PublishSheetRequest = {
 }
 
 export type DomainsSheetRequest = {
+  app: AppItem
+}
+
+export type AppSettingsSheetRequest = {
   app: AppItem
 }
 
@@ -150,6 +156,14 @@ export type WorkspaceContextValue = {
   domainsSheet: DomainsSheetRequest | null
   openDomainsSheet: (req: DomainsSheetRequest) => void
   closeDomainsSheet: () => void
+  appSettingsSheet: AppSettingsSheetRequest | null
+  openAppSettingsSheet: (req: AppSettingsSheetRequest) => void
+  closeAppSettingsSheet: () => void
+  connectionsModal: { open: boolean; section: SettingsFocusSection }
+  openConnectionsModal: (section?: SettingsFocusSection) => void
+  closeConnectionsModal: () => void
+  settingsPageOpen: boolean
+  setSettingsPageOpen: (open: boolean) => void
   nearbySheet: NearbySheetRequest | null
   openNearbySheet: (req: NearbySheetRequest) => void
   closeNearbySheet: () => void
@@ -229,6 +243,12 @@ function WorkspaceProviderInner({
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
   const [domainsSheet, setDomainsSheet] = useState<DomainsSheetRequest | null>(null)
+  const [appSettingsSheet, setAppSettingsSheet] = useState<AppSettingsSheetRequest | null>(null)
+  const [connectionsModal, setConnectionsModal] = useState<{
+    open: boolean
+    section: SettingsFocusSection
+  }>({ open: false, section: 'overview' })
+  const [settingsPageOpen, setSettingsPageOpen] = useState(false)
   const [nearbySheet, setNearbySheet] = useState<NearbySheetRequest | null>(null)
   const [pendingInstallTarget, setPendingInstallTarget] = useState<{
     slug: string
@@ -290,6 +310,7 @@ function WorkspaceProviderInner({
 
   const setActiveTab = useCallback(
     (tab: TabId) => {
+      setSettingsPageOpen(false)
       setActiveTabState(tab)
       if (onNavigateTab) {
         onNavigateTab(tab)
@@ -302,6 +323,7 @@ function WorkspaceProviderInner({
 
   const selectApp = useCallback(
     (slug: string | null, openAppsTab = false) => {
+      setSettingsPageOpen(false)
       setSelectedAppSlug(slug)
       if (openAppsTab) {
         setActiveTabState('apps')
@@ -411,7 +433,29 @@ function WorkspaceProviderInner({
   const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
   const closePublishSheet = useCallback(() => setPublishSheet(null), [])
   const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
+  const closeAppSettingsSheet = useCallback(() => setAppSettingsSheet(null), [])
+  const openConnectionsModal = useCallback((section: SettingsFocusSection = 'overview') => {
+    hapticSelection()
+    setConnectionsModal({ open: true, section })
+  }, [])
+  const closeConnectionsModal = useCallback(
+    () => setConnectionsModal((curr) => ({ ...curr, open: false })),
+    [],
+  )
   const closeNearbySheet = useCallback(() => setNearbySheet(null), [])
+
+  useEffect(() => {
+    return registerMobileSettingsItem({
+      label: 'Connections & sign-in',
+      summary:
+        connections.appleAuth || connections.googleAuth
+          ? [connections.appleAuth ? 'Apple' : '', connections.googleAuth ? 'Google' : '']
+              .filter(Boolean)
+              .join(' · ')
+          : 'Configure',
+      onOpen: () => openConnectionsModal('overview'),
+    })
+  }, [connections.appleAuth, connections.googleAuth, openConnectionsModal])
 
   const openAppPlatform = useCallback(
     (
@@ -527,6 +571,14 @@ function WorkspaceProviderInner({
       domainsSheet,
       openDomainsSheet: setDomainsSheet,
       closeDomainsSheet,
+      appSettingsSheet,
+      openAppSettingsSheet: setAppSettingsSheet,
+      closeAppSettingsSheet,
+      connectionsModal,
+      openConnectionsModal,
+      closeConnectionsModal,
+      settingsPageOpen,
+      setSettingsPageOpen,
       nearbySheet,
       openNearbySheet: setNearbySheet,
       closeNearbySheet,
@@ -543,8 +595,14 @@ function WorkspaceProviderInner({
       activeAppPreviews,
       activePlan,
       activeStoryId,
+      appSettingsSheet,
       apps,
       appsLoading,
+      closeAppSettingsSheet,
+      closeConnectionsModal,
+      connectionsModal,
+      openConnectionsModal,
+      settingsPageOpen,
       chatActive,
       closeInstallSheet,
       closeNearbySheet,

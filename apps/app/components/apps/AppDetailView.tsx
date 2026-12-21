@@ -23,6 +23,7 @@ import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
 import { PublishSummaryRow } from './PublishSummaryRow'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
+import { AppSettingsSummaryRow } from '../settings/AppSettingsSummaryRow'
 
 const QrShareModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
@@ -80,6 +81,7 @@ export function AppDetailView({
     openInstallSheet,
     openPublishSheet,
     openDomainsSheet,
+    openAppSettingsSheet,
     openNearbySheet,
     showToast,
   } = useWorkspace()
@@ -244,6 +246,18 @@ export function AppDetailView({
                 <Glyph name="more" size={16} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openAppSettingsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'gearshape' }}>
+                    <Glyph name="settings" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>App settings</span>
+                </Menu.Item>
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
@@ -417,6 +431,18 @@ export function AppDetailView({
                 <Glyph name="more" size={15} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                <Menu.Item
+                  className="ds-menu-item"
+                  onClick={() => {
+                    hapticSelection()
+                    openAppSettingsSheet({ app })
+                  }}
+                >
+                  <Menu.ItemIcon ios={{ name: 'gearshape' }}>
+                    <Glyph name="settings" size={14} color="var(--ds-ink-secondary)" />
+                  </Menu.ItemIcon>
+                  <span>App settings</span>
+                </Menu.Item>
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
@@ -644,6 +670,16 @@ export function AppDetailView({
         onOpenDomains={() => {
           hapticSelection()
           openDomainsSheet({ app })
+        }}
+      />
+
+      <AppSettingsSummaryRow
+        app={app}
+        isDemo={isDemo}
+        isAuthenticated={isAuthenticated}
+        onOpenSettings={() => {
+          hapticSelection()
+          openAppSettingsSheet({ app })
         }}
       />
 

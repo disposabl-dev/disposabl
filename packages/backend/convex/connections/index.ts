@@ -9,11 +9,31 @@ import { githubAuthorizationUrl, githubInstallationUrl } from "../lib/github";
 import { connectionKey } from "./internal";
 
 export const status = query({
-  args: {}, returns: v.object({ github: v.union(v.object({ owner: v.string(), login: v.string() }), v.null()), convex: v.union(v.object({ teamSlug: v.string() }), v.null()), apple: v.boolean(), play: v.boolean() }),
+  args: {},
+  returns: v.object({
+    github: v.union(v.object({ owner: v.string(), login: v.string() }), v.null()),
+    convex: v.union(v.object({ teamSlug: v.string() }), v.null()),
+    apple: v.boolean(),
+    play: v.boolean(),
+    appleAuth: v.boolean(),
+    googleAuth: v.boolean(),
+  }),
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
-    const saved = userId ? await ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique() : null;
-    return { github: saved?.github ? { owner: saved.github.owner, login: saved.github.member.login } : null, convex: saved?.convex ? { teamSlug: saved.convex.teamSlug } : null, apple: Boolean(saved?.apple), play: Boolean(saved?.play) };
+    const saved = userId
+      ? await ctx.db
+          .query("connections")
+          .withIndex("by_userId", (q) => q.eq("userId", userId))
+          .unique()
+      : null;
+    return {
+      github: saved?.github ? { owner: saved.github.owner, login: saved.github.member.login } : null,
+      convex: saved?.convex ? { teamSlug: saved.convex.teamSlug } : null,
+      apple: Boolean(saved?.apple),
+      play: Boolean(saved?.play),
+      appleAuth: Boolean(saved?.appleAuth),
+      googleAuth: Boolean(saved?.googleAuth),
+    };
   },
 });
 export const storeDetails = query({

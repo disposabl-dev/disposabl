@@ -19,7 +19,7 @@ const http = createHttpRouter(
       http.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
     }
   },
-  ["/chat", "/apps", "/guides", "/pricing", "/downloads"],
+  ["/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
 );
 
 if (paymentsEnabled) {
