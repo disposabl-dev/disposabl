@@ -147,6 +147,7 @@ export function PlatformTargetsDropdown({
             <Menu.Separator className="ds-menu-sep" />
             <Menu.CheckboxItem
               className="ds-menu-item"
+              aria-label="Developer platforms"
               checked={showDev}
               closeOnClick={false}
               onCheckedChange={toggleDeveloper}
