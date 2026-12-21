@@ -15,7 +15,7 @@
   },
   "devDependencies": {
     "convex": "^1.51.2",
-    "one": "3.15.1",
+    "one": "3.17.0",
     "turbo": "2.11.14"
   },
   "patchedDependencies": {

@@ -22,7 +22,7 @@ Inspect upstream release notes / commits (`gh api repos/onejs/one/commits?per_pa
 In `/Users/vivekbezawada/Work/create-disposabl-app` (on a fresh branch `chore/upgrade-one-<version>` from `origin/main`):
 
 1. Update `"one"` in root `package.json` to `<version>`.
-2. Update all `one-<old>-` cache keys in `.github/workflows/pipeline.yml` to `one-<version>-`.
+2. Update `env.ONE_VERSION` at the top of `.github/workflows/pipeline.yml` to `<version>`.
 3. Run `bun install` (updates `bun.lock` and verifies `scripts/install-one.ts`).
 4. Verify:
    ```bash
@@ -61,7 +61,7 @@ boat list
 In `/Users/vivekbezawada/Work/disposabl` (use a clean git worktree from `origin/main` if the main working tree has unrelated in-progress edits):
 
 1. Update `"one"` in root `package.json` to `<version>`.
-2. Update all `one-<old>-` cache keys in `.github/workflows/pipeline.yml` to `one-<version>-`.
+2. Update `env.ONE_VERSION` at the top of `.github/workflows/pipeline.yml` to `<version>`.
 3. Update all `<old>` version references in `packages/backend/convex/agent/config.ts` to `<version>`.
 4. Run `bun install` (updates `bun.lock`).
 5. Verify:

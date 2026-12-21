@@ -6,7 +6,7 @@
       "name": "disposabl-starter",
       "devDependencies": {
         "convex": "^1.51.2",
-        "one": "3.15.1",
+        "one": "3.17.0",
         "turbo": "2.11.14",
       },
     },
@@ -796,7 +796,7 @@
 
     "octokit": ["octokit@5.0.7", "", { "dependencies": { "@octokit/app": "^16.1.5", "@octokit/core": "^7.0.8", "@octokit/oauth-app": "^8.0.4", "@octokit/plugin-paginate-graphql": "^6.0.0", "@octokit/plugin-paginate-rest": "^16.0.0", "@octokit/plugin-rest-endpoint-methods": "^18.0.0", "@octokit/plugin-retry": "^8.1.1", "@octokit/plugin-throttling": "^11.0.5", "@octokit/request-error": "^7.1.2", "@octokit/types": "^18.0.0", "@octokit/webhooks": "^14.3.0" } }, "sha512-eXwMd2YynKrm6o6nxYvLnlX2pU85Y8fWpilU0udHwMqDymuz/o+0SGFgZYubceYUeuBf4MZjK23m4NMbCU8y4w=="],
 
-    "one": ["one@3.15.1", "", { "peerDependencies": { "typegpu": "0.12.7" }, "optionalPeers": ["typegpu"], "bin": { "one": "bin/one" } }, "sha512-ZzZoumj/1LqkVaq+1d7RlelE8g/BaQsDSwQ8MI8+p4PIaQ5tZeVG64F+NJyNPEbQPGz8OfHvXHXlTZdeKNqCiw=="],
+    "one": ["one@3.17.0", "", { "peerDependencies": { "typegpu": "0.12.7" }, "optionalPeers": ["typegpu"], "bin": { "one": "bin/one" } }, "sha512-eb9373eTC2JS9ChyvSOPstd9Qs9/8LviMHN/ql6RAJLU5VbQCO4HwRo9YfUXk+n1UtGCO+Ip2FqUNwHfw04zKg=="],
 
     "optionator": ["optionator@0.9.4", "", { "dependencies": { "deep-is": "^0.1.3", "fast-levenshtein": "^2.0.6", "levn": "^0.4.1", "prelude-ls": "^1.2.1", "type-check": "^0.4.0", "word-wrap": "^1.2.5" } }, "sha512-6IpQ7mKUxRcZNLIObR0hz7lxsapSSIYNZJwXPGeF0mTVqGKFIXj1DQcMoT22S3ROcLyY/rz0PWaWZ9ayWmad9g=="],
 
