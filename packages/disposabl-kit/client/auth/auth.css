@@ -22,7 +22,7 @@
 .auth-credentials h2 { font-size: 22px; line-height: 28px; font-weight: 600; }
 .auth-password-label { display: flex; flex-direction: row; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 4px; }
 .auth-hint { font-size: 12px; font-weight: 400; color: var(--ds-ink-muted, light-dark(#55606e, #8f96a4)); }
-.auth-body .auth-inline-link { min-height: 24px; padding: 0; border: 0; background-color: transparent; font-size: 12.5px; font-weight: 500; color: var(--ds-ink-secondary, light-dark(#3b4658, #b4bac6)); text-decoration: underline; }
+.auth-body .auth-inline-link { min-height: 36px; padding: 6px 4px; margin: -6px -4px; border: 0; background-color: transparent; font-size: 12.5px; font-weight: 500; color: var(--ds-ink-secondary, light-dark(#3b4658, #b4bac6)); text-decoration: underline; }
 .auth-status-row { display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 10px; padding: 12px 0; }
 .auth-handoff { display: flex; flex-direction: column; gap: 10px; }
 .auth-body .auth-primary-link { display: flex; align-items: center; justify-content: center; box-sizing: border-box; width: 100%; min-height: 44px; padding: 8px 12px; border-radius: 8px; background-color: var(--ds-inverse, var(--app-foreground)); color: var(--ds-inverse-ink, var(--app-background)); font-family: var(--app-font); font-size: 15px; font-weight: 500; line-height: 20px; text-decoration: none; text-align: center; }
