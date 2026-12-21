@@ -54,7 +54,12 @@ export type AppPreviewProof = {
 export type AppPreviewVerification = {
   summary?: string
   baseRef?: string
+  baseSha?: string
   commitSha?: string
+  producer?: 'agent-peach' | 'agent-web' | 'dev-local' | 'ci-smoke'
+  confidenceScore?: number
+  mergeTier?: 'auto_merge' | 'auto_fix' | 'human_review'
+  verdict?: 'held' | 'broken' | 'needs_human' | 'unverified'
   checks?: {
     checkErrors?: number
     verifyPassed?: number
@@ -63,6 +68,12 @@ export type AppPreviewVerification = {
     slowFramePct?: number
     consoleErrors?: number
     propertyTestsPassed?: number
+    propertyTestsFailed?: number
+    designScore?: number
+    p0Count?: number
+    p1Count?: number
+    assertionsPassed?: number
+    assertionsFailed?: number
   }
   updatedAt: number
 }

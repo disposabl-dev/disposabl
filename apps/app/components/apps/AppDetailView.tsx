@@ -817,29 +817,52 @@ export function AppDetailView({
                       {prev.verification.summary}
                     </p>
                   ) : null}
-                  {prev.verification?.checks ? (
-                    <div className="ds-row" style={{ gap: 6 }}>
-                      {(() => {
-                        const issues =
-                          (prev.verification.checks.checkErrors ?? 0) +
-                          (prev.verification.checks.overflows ?? 0) +
-                          (prev.verification.checks.verifyFailed ?? 0) +
-                          (prev.verification.checks.consoleErrors ?? 0)
-                        return (
-                          <span
-                            className="ds-check-pill"
-                            style={{
-                              backgroundColor:
-                                issues === 0 ? 'var(--ds-emerald-soft)' : 'var(--ds-amber-soft)',
-                              color: issues === 0 ? 'var(--ds-emerald)' : 'var(--ds-amber)',
-                            }}
-                          >
-                            {issues === 0
-                              ? 'Checked'
-                              : `${issues} ${issues === 1 ? 'issue' : 'issues'}`}
-                          </span>
-                        )
-                      })()}
+                  {prev.verification?.checks || prev.verification?.commitSha ? (
+                    <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      {prev.verification?.checks
+                        ? (() => {
+                            const c = prev.verification.checks
+                            const issues =
+                              (c.checkErrors ?? 0) +
+                              (c.overflows ?? 0) +
+                              (c.verifyFailed ?? 0) +
+                              (c.consoleErrors ?? 0) +
+                              (c.p0Count ?? 0) +
+                              (c.propertyTestsFailed ?? 0) +
+                              (c.assertionsFailed ?? 0)
+                            const score = prev.verification.confidenceScore
+                            const label =
+                              issues > 0
+                                ? `${issues} ${issues === 1 ? 'issue' : 'issues'}`
+                                : typeof score === 'number'
+                                  ? `Verified ${score}/100`
+                                  : 'Checked'
+                            return (
+                              <span
+                                className="ds-check-pill"
+                                style={{
+                                  backgroundColor:
+                                    issues === 0
+                                      ? 'var(--ds-emerald-soft)'
+                                      : 'var(--ds-amber-soft)',
+                                  color: issues === 0 ? 'var(--ds-emerald)' : 'var(--ds-amber)',
+                                }}
+                              >
+                                {label}
+                              </span>
+                            )
+                          })()
+                        : null}
+                      {typeof prev.verification?.checks?.designScore === 'number' ? (
+                        <span className="ds-check-pill">
+                          Design {prev.verification.checks.designScore}/100
+                        </span>
+                      ) : null}
+                      {prev.verification?.commitSha ? (
+                        <span className="ds-check-pill">
+                          {prev.verification.commitSha.slice(0, 7)}
+                        </span>
+                      ) : null}
                     </div>
                   ) : null}
                   {prev.proofUrls.length > 0 ? (

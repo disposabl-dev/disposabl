@@ -2,6 +2,15 @@
 
 ## 2026-12-21
 
+### Faster app updates, stronger preview proofs, and automatic issue grouping
+Platforms: iOS, Android, Mac, Web
+
+Updates now ship much faster across every platform, and app previews show clearer verification confidence at a glance.
+
+- Backend-only and web-only edits skip unnecessary mobile and Mac rebuilds, while mobile over-the-air updates publish immediately in parallel instead of waiting behind full app builds.
+- Previews now surface a clear verification score and design check badge alongside Before and After proofs.
+- Repeated bug reports and runtime errors from generated apps automatically group into a single GitHub issue instead of creating duplicates.
+
 ### Cleaner built-in app design and expanded native controls
 Platforms: iOS, Android, Mac, Web
 

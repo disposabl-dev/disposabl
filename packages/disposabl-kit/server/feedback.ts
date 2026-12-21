@@ -15,6 +15,7 @@ export const DEFAULT_FEEDBACK_MODEL = "anthropic/claude-haiku-5.5";
 export const DEFAULT_FEEDBACK_RELAY_URL = "https://patient-giraffe-483.convex.site/github/feedback";
 
 const EXTRA_LABELS = new Set(["enhancement", "ux", "crash", "performance", "docs", "security"]);
+const FINGERPRINT_RE = /^[a-f0-9]{8,64}$/i;
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 
@@ -28,9 +29,10 @@ export const feedbackEnv = {
 export const feedbackArgs = {
   kind: v.union(v.literal("bug"), v.literal("feedback")),
   message: v.string(),
-  source: v.optional(v.union(v.literal("human"), v.literal("agent"))),
+  source: v.optional(v.union(v.literal("human"), v.literal("agent"), v.literal("runtime"))),
   platform: v.optional(v.string()),
   context: v.optional(v.string()),
+  fingerprint: v.optional(v.string()),
   attachments: v.optional(
     v.array(v.object({ storageId: v.id("_storage"), filename: v.string(), contentType: v.optional(v.string()) })),
   ),
@@ -38,12 +40,17 @@ export const feedbackArgs = {
 export const feedbackProcessArgs = { reportId: v.string(), ...feedbackArgs };
 export const feedbackResult = v.object({ accepted: v.literal(true), reportId: v.string() });
 export const uploadUrlResult = v.object({ uploadUrl: v.string(), maxBytes: v.number() });
-export const feedbackProcessResult = v.object({ delivered: v.boolean(), aiProcessed: v.boolean() });
+export const feedbackProcessResult = v.object({
+  delivered: v.boolean(),
+  aiProcessed: v.boolean(),
+  deduplicated: v.optional(v.boolean()),
+});
 export const feedbackPayload = v.object({
   reportId: v.string(),
   title: v.string(),
   body: v.string(),
   labels: v.array(v.string()),
+  fingerprint: v.optional(v.string()),
   attachments: v.array(v.object({ filename: v.string(), contentType: v.string(), base64: v.string() })),
 });
 
@@ -85,8 +92,28 @@ export const scrubSecrets = (text: string) =>
     .replace(/([?&](?:token|key|secret|password|code|session)=)[^&#\s]+/gi, "$1[redacted]")
     .replace(/\/(?:Users|home)\/[^/\s"'`]+/g, "/[redacted]");
 
-async function gh(token: string, path: string, method = "GET", body?: unknown) {
-  const res = await fetch(`https://api.github.com${path}`, {
+/** Normalize volatile IDs/timestamps/line numbers and hash into a stable 16-char hex fingerprint. */
+export async function computeFeedbackFingerprint(input: {
+  kind?: string;
+  message: string;
+  platform?: string;
+}): Promise<string> {
+  const normalized = scrubSecrets(input.message)
+    .toLowerCase()
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/g, "<uuid>")
+    .replace(/\b0x[0-9a-f]+\b/g, "<hex>")
+    .replace(/:\d+:\d+/g, ":<line>:<col>")
+    .replace(/\b\d{4,}\b/g, "<num>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 300);
+  const key = `${input.kind ?? "bug"}|${(input.platform ?? "unknown").toLowerCase()}|${normalized}`;
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", enc.encode(key)));
+  return Array.from(digest.subarray(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function gh(token: string, path: string, method = "GET", body?: unknown, fetchImpl: typeof fetch = fetch) {
+  const res = await fetchImpl(`https://api.github.com${path}`, {
     method,
     headers: {
       Authorization: `Bearer ${token}`,
@@ -120,31 +147,66 @@ export async function mintGitHubAppToken(
   return tok.ok && typeof tok.data?.token === "string" ? tok.data.token : null;
 }
 
-export async function publishToGitHub(token: string, owner: string, repo: string, payload: FeedbackPayload) {
+export async function publishToGitHub(
+  token: string,
+  owner: string,
+  repo: string,
+  payload: FeedbackPayload,
+  fetchImpl: typeof fetch = fetch,
+) {
   const uploaded: string[] = [];
   if (payload.attachments.length) {
     const branch = "feedback-assets";
-    const ref = await gh(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`);
+    const ref = await gh(token, `/repos/${owner}/${repo}/git/ref/heads/${branch}`, "GET", undefined, fetchImpl);
     if (!ref.ok && ref.status === 404) {
-      const blob = await gh(token, `/repos/${owner}/${repo}/git/blobs`, "POST", { content: "Feedback attachments\n", encoding: "utf-8" });
-      const tree = blob.data?.sha && (await gh(token, `/repos/${owner}/${repo}/git/trees`, "POST", { tree: [{ path: "README.md", mode: "100644", type: "blob", sha: blob.data.sha }] }));
-      const commit = tree?.data?.sha && (await gh(token, `/repos/${owner}/${repo}/git/commits`, "POST", { message: "Init feedback assets", tree: tree.data.sha, parents: [] }));
-      if (commit?.data?.sha) await gh(token, `/repos/${owner}/${repo}/git/refs`, "POST", { ref: `refs/heads/${branch}`, sha: commit.data.sha });
+      const blob = await gh(token, `/repos/${owner}/${repo}/git/blobs`, "POST", { content: "Feedback attachments\n", encoding: "utf-8" }, fetchImpl);
+      const tree = blob.data?.sha && (await gh(token, `/repos/${owner}/${repo}/git/trees`, "POST", { tree: [{ path: "README.md", mode: "100644", type: "blob", sha: blob.data.sha }] }, fetchImpl));
+      const commit = tree?.data?.sha && (await gh(token, `/repos/${owner}/${repo}/git/commits`, "POST", { message: "Init feedback assets", tree: tree.data.sha, parents: [] }, fetchImpl));
+      if (commit?.data?.sha) await gh(token, `/repos/${owner}/${repo}/git/refs`, "POST", { ref: `refs/heads/${branch}`, sha: commit.data.sha }, fetchImpl);
     }
     const day = new Date().toISOString().slice(0, 10);
     for (const [i, file] of payload.attachments.entries()) {
       const safe = (file.filename.split(/[/\\]/).pop() ?? `file-${i + 1}`).replace(/[^a-zA-Z0-9._-]+/g, "-").slice(0, 80);
       const path = `reports/${day}/${payload.reportId}/${i + 1}-${safe}`;
-      if ((await gh(token, `/repos/${owner}/${repo}/contents/${path}`, "PUT", { message: `Feedback ${payload.reportId}`, content: file.base64, branch })).ok) {
+      if ((await gh(token, `/repos/${owner}/${repo}/contents/${path}`, "PUT", { message: `Feedback ${payload.reportId}`, content: file.base64, branch }, fetchImpl)).ok) {
         const img = file.contentType.startsWith("image/");
         uploaded.push(`${img ? "!" : ""}[${safe}](https://github.com/${owner}/${repo}/blob/${branch}/${path}${img ? "?raw=true" : ""})`);
       }
     }
   }
-  const body = uploaded.length ? `${payload.body}\n\n### Attachments\n${uploaded.join("\n")}` : payload.body;
-  const issue = await gh(token, `/repos/${owner}/${repo}/issues`, "POST", { title: payload.title, body, labels: payload.labels });
+
+  const fingerprint = payload.fingerprint && FINGERPRINT_RE.test(payload.fingerprint) ? payload.fingerprint.toLowerCase() : null;
+  const fpMarker = fingerprint ? `<!-- disposabl-fingerprint:${fingerprint} -->` : null;
+  const attachmentSection = uploaded.length ? `\n\n### Attachments\n${uploaded.join("\n")}` : "";
+
+  // Deduplicate recurring runtime errors / bug reports directly against open GitHub Issues (zero DB tables).
+  if (fpMarker) {
+    const query = encodeURIComponent(`repo:${owner}/${repo} is:issue is:open "disposabl-fingerprint:${fingerprint}"`);
+    const search = await gh(token, `/search/issues?q=${query}&per_page=1`, "GET", undefined, fetchImpl);
+    const existing = Array.isArray(search.data?.items) ? search.data.items[0] : null;
+    if (search.ok && typeof existing?.number === "number") {
+      const commentBody = `### New Occurrence (\`${payload.reportId}\`)\n\n${payload.body}${attachmentSection}`;
+      const commented = await gh(
+        token,
+        `/repos/${owner}/${repo}/issues/${existing.number}/comments`,
+        "POST",
+        { body: commentBody },
+        fetchImpl,
+      );
+      if (commented.ok) {
+        return {
+          issueNumber: Number(existing.number),
+          issueUrl: String(existing.html_url ?? ""),
+          deduplicated: true,
+        };
+      }
+    }
+  }
+
+  const body = [fpMarker, payload.body].filter(Boolean).join("\n\n") + attachmentSection;
+  const issue = await gh(token, `/repos/${owner}/${repo}/issues`, "POST", { title: payload.title, body, labels: payload.labels }, fetchImpl);
   if (!issue.ok || !issue.data?.number) throw new Error(`GitHub issue failed (HTTP ${issue.status})`);
-  return { issueNumber: Number(issue.data.number), issueUrl: String(issue.data.html_url ?? "") };
+  return { issueNumber: Number(issue.data.number), issueUrl: String(issue.data.html_url ?? ""), deduplicated: false };
 }
 
 async function callAiGateway(input: Record<string, unknown>): Promise<Record<string, unknown> | null> {
@@ -200,7 +262,13 @@ export async function processFeedback(ctx: Pick<GenericActionCtx<GenericDataMode
     const kind = ai?.kind === "bug" || ai?.kind === "feedback" ? ai.kind : args.kind;
     const message = scrubSecrets(typeof ai?.message === "string" && ai.message.trim() ? ai.message : baseMsg);
     const title = scrubSecrets(typeof ai?.title === "string" && ai.title.trim() ? ai.title.trim() : (message.split(/\r?\n/)[0] ?? kind)).slice(0, 100);
-    const labels = new Set<string>([kind, `source:${source}`, "triage:needed", ...(/^[a-z0-9-]{1,20}$/.test(platform) && platform !== "unknown" ? [`platform:${platform}`] : [])]);
+    const labels = new Set<string>([
+      kind,
+      `source:${source}`,
+      "triage:needed",
+      ...(source === "runtime" ? ["crash"] : []),
+      ...(/^[a-z0-9-]{1,20}$/.test(platform) && platform !== "unknown" ? [`platform:${platform}`] : []),
+    ]);
     if (Array.isArray(ai?.labels)) for (const l of ai.labels) if (typeof l === "string" && EXTRA_LABELS.has(l.toLowerCase())) labels.add(l.toLowerCase());
     const attachments: FeedbackPayload["attachments"] = [];
     for (const ref of (args.attachments ?? []).slice(0, MAX_ATTACHMENTS)) {
@@ -211,12 +279,19 @@ export async function processFeedback(ctx: Pick<GenericActionCtx<GenericDataMode
       const base64 = contentType.startsWith("text/") || contentType === "application/json" ? toBase64(enc.encode(scrubSecrets(dec.decode(bytes)))) : toBase64(bytes);
       attachments.push({ filename: ref.filename, contentType, base64 });
     }
+    const fingerprint =
+      args.fingerprint && FINGERPRINT_RE.test(args.fingerprint)
+        ? args.fingerprint.toLowerCase()
+        : source === "runtime"
+          ? await computeFeedbackFingerprint({ kind, message: baseMsg, platform })
+          : undefined;
     const summary = typeof ai?.summary === "string" && ai.summary.trim() ? `**Summary:** ${scrubSecrets(ai.summary.trim())}` : "";
     const payload: FeedbackPayload = {
       reportId: args.reportId,
       title,
       body: [message, summary, context ? `\`\`\`\n${context}\n\`\`\`` : "", `_${args.reportId} · ${source} · ${platform} · ${ai ? "AI processed" : "direct issue"}_`].filter(Boolean).join("\n\n"),
       labels: [...labels].sort(),
+      ...(fingerprint ? { fingerprint } : {}),
       attachments,
     };
     const key = env.DISPOSABL_FEEDBACK_KEY?.trim();
@@ -227,7 +302,8 @@ export async function processFeedback(ctx: Pick<GenericActionCtx<GenericDataMode
         body: JSON.stringify(payload),
       });
       if (!res.ok) throw new Error(`Feedback relay failed (HTTP ${res.status})`);
-      return { delivered: true, aiProcessed: Boolean(ai) };
+      const relayJson = (await res.json().catch(() => null)) as { deduplicated?: boolean } | null;
+      return { delivered: true, aiProcessed: Boolean(ai), ...(relayJson?.deduplicated !== undefined ? { deduplicated: Boolean(relayJson.deduplicated) } : {}) };
     }
     const [owner, repo] = (env.FEEDBACK_GITHUB_REPO?.trim() || "disposabl-dev/disposabl").split("/");
     const token =
@@ -235,8 +311,8 @@ export async function processFeedback(ctx: Pick<GenericActionCtx<GenericDataMode
         ? await mintGitHubAppToken(env.GITHUB_CLIENT_ID.trim(), env.GITHUB_APP_PRIVATE_KEY.trim(), { owner, repo }, attachments.length > 0)
         : env.GITHUB_TOKEN?.trim() || null;
     if (owner && repo && token) {
-      await publishToGitHub(token, owner, repo, payload);
-      return { delivered: true, aiProcessed: Boolean(ai) };
+      const published = await publishToGitHub(token, owner, repo, payload);
+      return { delivered: true, aiProcessed: Boolean(ai), deduplicated: published.deduplicated };
     }
     return { delivered: false, aiProcessed: Boolean(ai) };
   } finally {
