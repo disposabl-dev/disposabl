@@ -2,9 +2,11 @@ import agent from "@convex-dev/agent/convex.config.js";
 import boat from "@boatdev/convex/convex.config.js";
 import auth from "@convex-dev/auth/convex.config.js";
 import password from "@convex-dev/auth/components/password/convex.config.js";
+import email from "@convex-dev/auth/components/email/convex.config.js";
 import username from "@convex-dev/auth/components/username/convex.config.js";
 import google from "@convex-dev/auth/components/google/convex.config.js";
 import apple from "@convex-dev/auth/components/apple/convex.config.js";
+import resend from "@convex-dev/resend/convex.config.js";
 import { defineApp } from "convex/server";
 import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
@@ -28,7 +30,7 @@ const app = defineApp({
     PUBLISHING_WEBHOOK_ORIGIN: opt,
   },
 });
-installAuth(app, { auth, password, username, google, apple });
+installAuth(app, { auth, password, email, resend, username, google, apple });
 app.use(agent);
 app.use(boat, {
   httpPrefix: "/boat/",

@@ -9,6 +9,7 @@ import {
   type RefObject,
 } from 'react'
 import type { ApiFromModules } from 'convex/server'
+import { project } from '../../features'
 import type { setupAuth } from '../../server/auth/setup'
 import type { desktopAuth } from '../../server/auth/desktop'
 
@@ -55,11 +56,64 @@ export function useAppClient() {
 export type AuthApi = ApiFromModules<{
   auth: ReturnType<typeof setupAuth> & ReturnType<typeof desktopAuth>
 }>['auth']
-export type Mode = 'sign-in' | 'sign-up'
+export type Mode = 'sign-in' | 'sign-up' | 'forgot-password'
+export type EmailFlowKind = 'validate-email' | 'reset-password' | 'confirm-email-change'
 export type Provider = 'google' | 'apple'
 export type Social = {
   google: boolean
   apple: boolean
   signIn: (provider: Provider) => Promise<void>
   error?: string
+}
+
+const VALID_EMAIL_FLOWS = new Set<string>([
+  'validate-email',
+  'reset-password',
+  'confirm-email-change',
+])
+
+export function extractEmailCode(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  if (trimmed.includes('://') || trimmed.includes('?')) {
+    try {
+      const parsed = new URL(trimmed.startsWith('?') ? `https://example.invalid/${trimmed}` : trimmed)
+      const code = parsed.searchParams.get('code')?.trim()
+      if (code) return code
+    } catch {
+      const match = trimmed.match(/[?&]code=([^&#]+)/)
+      if (match?.[1]) {
+        try {
+          return decodeURIComponent(match[1]).trim()
+        } catch {
+          return match[1].trim()
+        }
+      }
+    }
+  }
+  return trimmed
+}
+
+export function mobileAuthDeepLink(flow: EmailFlowKind, code: string): string {
+  const scheme = project.scheme.toLowerCase()
+  return `${scheme}://auth/${flow}?code=${encodeURIComponent(code.trim())}`
+}
+
+export function parseMobileAuthDeepLink(
+  rawUrl: string,
+): { flow: EmailFlowKind; code: string } | null {
+  try {
+    const parsed = new URL(rawUrl)
+    const scheme = project.scheme.toLowerCase() + ':'
+    if (parsed.protocol.toLowerCase() !== scheme) return null
+    const path = `${parsed.hostname}${parsed.pathname}`.replace(/^\/+|\/+$/g, '')
+    const parts = path.split('/').filter(Boolean)
+    const flow = parts[0] === 'auth' ? parts[1] : parts[0]
+    if (!flow || !VALID_EMAIL_FLOWS.has(flow)) return null
+    const code = parsed.searchParams.get('code')?.trim()
+    if (!code) return null
+    return { flow: flow as EmailFlowKind, code }
+  } catch {
+    return null
+  }
 }

@@ -163,10 +163,10 @@ async function mintCliKey(origin, accessToken, bin, cloudOrigin) {
   return { keyId: created.id, apiKey: created.apiKey };
 }
 
-export async function loginPassword(origin, username, { scheme, bin = "disposabl", name = "Disposabl", env = process.env, cloudOrigin }) {
+export async function loginPassword(origin, email, { scheme, bin = "disposabl", name = "Disposabl", env = process.env, cloudOrigin }) {
   const password = await readHiddenPassword(`${name} password`);
   if (!password) throw new Error("Enter a password or supply it on stdin.");
-  const result = await convexRpc(origin, "mutation", "auth:signInWithUsernamePassword", { username, password }, undefined, cloudOrigin);
+  const result = await convexRpc(origin, "mutation", "auth:signInWithEmailPassword", { email, password }, undefined, cloudOrigin);
   if (result.status !== "complete") throw new Error(`Login failed (${result.userError?.error || "invalid credentials"}).`);
   saveSession(origin, { ...result.tokens, ...(await mintCliKey(origin, result.tokens.accessToken, bin, cloudOrigin)) }, scheme, env);
   return { origin, userId: result.tokens.userId };

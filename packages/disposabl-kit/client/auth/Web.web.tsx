@@ -17,7 +17,14 @@ import {
 } from 'react'
 import { authenticationEnabled } from '../../features'
 import { signupPaths } from '../../routes'
-import { Account, AuthForm, Credentials } from './Form'
+import {
+  Account,
+  AuthForm,
+  ConfirmEmailChangeView,
+  Credentials,
+  ResetPasswordView,
+  ValidateEmailView,
+} from './Form'
 import { usePageParams, useWebAuth } from './Provider.web'
 import { sealSession } from './transfer'
 import { useCancel, type AuthApi, type Mode } from './client'
@@ -348,11 +355,23 @@ function ActivePanel({ api, mode, returnTo }: { api: AuthApi; mode: Mode; return
 export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnTo?: string }) {
   const path = usePathname()
   const params = usePageParams()
+  const router = useRouter()
   const device = path === '/device'
+  const validateEmail = path === '/validate-email'
+  const resetPassword = path === '/reset-password'
+  const confirmEmailChange = path === '/confirm-email-change'
+  const isEmailFlow = validateEmail || resetPassword || confirmEmailChange
   const request = params?.get('request')
+  const emailCode = params?.get('code')?.trim() ?? ''
   const isCli = params?.get('client') === 'cli'
   const signup = signupPaths.includes(path)
-  const initial = signup && !returnTo && params?.get('mode') !== 'sign-in' ? 'sign-up' : 'sign-in'
+  const modeParam = params?.get('mode')
+  const initial: Mode =
+    modeParam === 'forgot-password'
+      ? 'forgot-password'
+      : signup && !returnTo && modeParam !== 'sign-in'
+        ? 'sign-up'
+        : 'sign-in'
   const [mode, setMode] = useState<Mode>()
   const connection = useWebAuth()
   if (!authenticationEnabled) return null
@@ -361,7 +380,7 @@ export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnT
       label={appName + ' account'}
       onClose={device ? () => window.location.replace('/') : undefined}
     >
-      {device && !params ? (
+      {(device || isEmailFlow) && !params ? (
         <div role="status" aria-busy="true" />
       ) : device && !request ? (
         <p role="status">
@@ -379,6 +398,28 @@ export function WebAuthOverlay({ appName, returnTo }: { appName: string; returnT
           onMode={setMode}
           agreement={<LegalAgreement />}
           unavailable="Sign-in is unavailable. Check the app configuration."
+        />
+      ) : validateEmail ? (
+        <ValidateEmailView
+          api={connection.api}
+          emailCode={emailCode}
+          onComplete={() => router.replace(returnTo || '/')}
+          onBack={() => router.replace('/sign-in')}
+        />
+      ) : resetPassword ? (
+        <ResetPasswordView
+          api={connection.api}
+          emailCode={emailCode}
+          onComplete={() => router.replace(returnTo || '/')}
+          onRequestNewLink={() => router.replace('/sign-in?mode=forgot-password')}
+          onBack={() => router.replace('/sign-in')}
+        />
+      ) : confirmEmailChange ? (
+        <ConfirmEmailChangeView
+          api={connection.api}
+          emailCode={emailCode}
+          onComplete={() => router.replace(returnTo || '/')}
+          onBack={() => router.replace('/sign-in')}
         />
       ) : device && request && connection.storage ? (
         <DesktopApproval

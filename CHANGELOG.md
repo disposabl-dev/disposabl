@@ -2,6 +2,14 @@
 
 ## 2026-12-21
 
+### Email sign-in and password reset across every platform
+Platforms: iOS, Android, Mac, Web, CLI
+
+Sign in and create accounts with your email address and password, with built-in email verification and password reset links sent through Resend.
+
+- Replaced username sign-in with verified email and password across web, iPhone, Android, Mac, and the CLI (`disposabl login --email`).
+- Added Forgot password and Reset password flows with 10-minute reset links, automatic session sign-out on other devices, and seamless mobile deep-link handoff.
+
 ### Account Connections, App Settings, and one-click Apple & Google sign-in setup
 Platforms: iOS, Android, Mac, Web, CLI
 

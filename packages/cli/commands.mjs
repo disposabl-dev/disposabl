@@ -261,10 +261,11 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
     });
   }
   if (first === "login") {
-    if (showHelp) return console.log(`Usage: ${manifest.bin} login [--username <name>] [--no-browser]\n\nSign in via your browser (default) or with --username and a password.`);
-    const opts = parseSimpleFlags(tail, { "--username": "string", "--no-browser": "boolean" });
+    if (showHelp) return console.log(`Usage: ${manifest.bin} login [--email <email>] [--no-browser]\n\nSign in via your browser (default) or with --email and a password.`);
+    const opts = parseSimpleFlags(tail, { "--email": "string", "--username": "string", "--no-browser": "boolean" });
+    const email = opts["--email"] || opts["--username"];
     const origin = getOrigin(), authOpts = getAuthOpts(origin);
-    return output(opts["--username"] ? await loginPassword(origin, opts["--username"], authOpts) : await loginBrowser(origin, { ...authOpts, openBrowser: !opts["--no-browser"] }));
+    return output(email ? await loginPassword(origin, email, authOpts) : await loginBrowser(origin, { ...authOpts, openBrowser: !opts["--no-browser"] }));
   }
   if (first === "logout") {
     if (showHelp) return console.log(`Usage: ${manifest.bin} logout\n\nRevoke the saved CLI session and API key.`);

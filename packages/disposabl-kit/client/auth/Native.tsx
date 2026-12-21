@@ -22,10 +22,12 @@ import type { MobileHomeProps } from '../welcome/Mobile'
 import { deviceKeys, openSession } from './transfer'
 import {
   CancelAction,
+  parseMobileAuthDeepLink,
   useAppClient,
   useCancel,
   useDialogClose,
   type AuthApi,
+  type EmailFlowKind,
   type Mode,
   type Provider,
 } from './client'
@@ -70,9 +72,15 @@ function tokenStorage(): TokenStorage {
   }
 }
 
-type SignInProps = { api: AuthApi; loading: boolean; config?: FunctionReturnType<AuthApi['providers']> }
+type SignInProps = {
+  api: AuthApi
+  loading: boolean
+  config?: FunctionReturnType<AuthApi['providers']>
+  initialFlow?: { flow: EmailFlowKind; code: string } | null
+  onClearInitialFlow?: () => void
+}
 
-function MobileSignIn({ api, loading, config }: SignInProps) {
+function MobileSignIn({ api, loading, config, initialFlow, onClearInitialFlow }: SignInProps) {
   const [mode, setMode] = useState<Mode>('sign-in')
   const startGoogle = useMutation(api.startSignInWithGoogle)
   const startApple = useMutation(api.startSignInWithApple)
@@ -102,6 +110,9 @@ function MobileSignIn({ api, loading, config }: SignInProps) {
     <AuthForm
       api={api}
       mode={mode}
+      isNative
+      initialFlow={initialFlow}
+      onClearInitialFlow={onClearInitialFlow}
       waiting={loading || config === undefined}
       unavailable={config?.enabled === false ? 'Sign-in is unavailable.' : undefined}
       onMode={setMode}
@@ -301,8 +312,29 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   const scheme = useMobileScheme()
   const [open, setOpen] = useState(false)
   const [reporting, setReporting] = useState(false)
+  const [pendingFlow, setPendingFlow] = useState<{ flow: EmailFlowKind; code: string } | null>(
+    null,
+  )
   const [mobileSignedIn, setMobileSignedIn] = useState(signedIn)
   const [closingForAuth, setClosingForAuth] = useState(false)
+  useEffect(() => {
+    if (!mobile) return
+    const handleUrl = (url: string | null) => {
+      if (!url) return
+      const parsed = parseMobileAuthDeepLink(url)
+      if (!parsed) return
+      setPendingFlow(parsed)
+      setOpen(true)
+    }
+    try {
+      void One.Linking?.initialURL?.()
+        .then(handleUrl)
+        .catch(() => {})
+      return One.Linking?.subscribe?.((url) => handleUrl(url))
+    } catch {
+      return undefined
+    }
+  }, [])
   useEffect(() => {
     if (!mobile) {
       if (signedIn) setOpen(false)
@@ -317,6 +349,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
       // Dismiss the native iOS/Android auth sheet before swapping Welcome -> Tabs
       // so Peach never retires root layers while a native modal sheet is presented.
       setClosingForAuth(true)
+      setPendingFlow(null)
       setOpen(false)
       return
     }
@@ -331,11 +364,12 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
   }, [signedIn, open, closingForAuth])
   const { action, dismiss } = useDialogClose(() => {
     setReporting(false)
+    setPendingFlow(null)
     setOpen(false)
   })
   if (methods?.enabled === false)
     return <OfflineHome home={Home} feedback={feedback} customChrome={customChrome} />
-  const showAccount = signedIn && !loading && (!mobile || mobileSignedIn)
+  const showAccount = signedIn && !loading && (!mobile || mobileSignedIn) && !pendingFlow
   const panelContent = open ? (
     <CancelAction.Provider value={action}>
       <SafeArea.View
@@ -369,7 +403,13 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
             )
           ) : mobile ? (
             <>
-              <MobileSignIn api={api} loading={loading} config={methods} />
+              <MobileSignIn
+                api={api}
+                loading={loading}
+                config={methods}
+                initialFlow={pendingFlow}
+                onClearInitialFlow={() => setPendingFlow(null)}
+              />
               <mobile.Agreement site={site} />
             </>
           ) : (
