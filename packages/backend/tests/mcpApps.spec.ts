@@ -2,16 +2,15 @@ import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import {
   buildMcpAppRegistry,
+  GATEWAY_ORIGIN_HEADER,
+  GATEWAY_ORIGIN_SIG_HEADER,
   MCP_APP_EXTENSION_ID,
   MCP_APP_LEGACY_URI_KEY,
   MCP_APP_MIME_TYPE,
   normalizeResourceName,
+  verifyGatewayOrigin,
 } from "@disposabl/kit/server/lib/mcpApps";
-import {
-  DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS,
-  resolvePlatformConsentUrl,
-  resolvePlatformSiteUrl,
-} from "@disposabl/kit/server/lib/platforms.js";
+import { DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS } from "@disposabl/kit/server/lib/platforms.js";
 import { convexTest } from "convex-test";
 import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
@@ -406,28 +405,77 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     expect(DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS).toContain("vscode.dev");
   });
 
-  test("platform siteUrl and consentUrl prefer DISPOSABL_SITE_URL / branded domains over *.convex.site", () => {
-    const savedDisposablSiteUrl = process.env.DISPOSABL_SITE_URL;
-    try {
-      process.env.DISPOSABL_SITE_URL = "https://pocket-chef.disposabl.xyz";
-      expect(resolvePlatformSiteUrl()).toBe("https://pocket-chef.disposabl.xyz");
-      expect(resolvePlatformSiteUrl("https://reliable-caiman-910.convex.site")).toBe(
-        "https://pocket-chef.disposabl.xyz",
-      );
-      expect(resolvePlatformSiteUrl("https://chef.example.com")).toBe("https://chef.example.com");
-      expect(
-        resolvePlatformConsentUrl(
-          "https://reliable-caiman-910.convex.site/connect",
-          "https://pocket-chef.disposabl.xyz",
+  test("verifyGatewayOrigin accepts valid ECDSA P-256 origin attestations and rejects spoofing", async () => {
+    const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+    const spki = Buffer.from(await crypto.subtle.exportKey("spki", pair.publicKey)).toString("base64");
+    const sign = async (upstream: string, publicOrigin: string) =>
+      Buffer.from(
+        await crypto.subtle.sign(
+          { name: "ECDSA", hash: "SHA-256" },
+          pair.privateKey,
+          new TextEncoder().encode(`${upstream}\n${publicOrigin}`),
         ),
-      ).toBe("https://pocket-chef.disposabl.xyz/connect");
-      expect(
-        resolvePlatformConsentUrl("https://www.disposabl.dev/connect", "https://www.disposabl.dev"),
-      ).toBe("https://www.disposabl.dev/connect");
-    } finally {
-      if (savedDisposablSiteUrl === undefined) delete process.env.DISPOSABL_SITE_URL;
-      else process.env.DISPOSABL_SITE_URL = savedDisposablSiteUrl;
+      ).toString("base64url");
+
+    for (const publicOrigin of [
+      "https://pocket-chef.disposabl.xyz",
+      "https://pocket-chef--pr-42.disposabl.xyz",
+      "https://chef.example.com",
+    ]) {
+      const sig = await sign("https://reliable-caiman-910.convex.site", publicOrigin);
+      const req = new Request("https://reliable-caiman-910.convex.site/mcp", {
+        headers: { [GATEWAY_ORIGIN_HEADER]: publicOrigin, [GATEWAY_ORIGIN_SIG_HEADER]: sig },
+      });
+      expect(await verifyGatewayOrigin(req, spki)).toBe(publicOrigin);
     }
+
+    // Wrong upstream origin (cross-tenant replay) is rejected
+    const replaySig = await sign("https://other-app.convex.site", "https://pocket-chef.disposabl.xyz");
+    expect(
+      await verifyGatewayOrigin(
+        new Request("https://reliable-caiman-910.convex.site/mcp", {
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: replaySig },
+        }),
+        spki,
+      ),
+    ).toBeNull();
+
+    // Missing or tampered signature, http://, path, or *.convex.site origin are rejected
+    const goodSig = await sign("https://reliable-caiman-910.convex.site", "https://pocket-chef.disposabl.xyz");
+    expect(
+      await verifyGatewayOrigin(
+        new Request("https://reliable-caiman-910.convex.site/mcp", {
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz" },
+        }),
+        spki,
+      ),
+    ).toBeNull();
+    expect(
+      await verifyGatewayOrigin(
+        new Request("https://reliable-caiman-910.convex.site/mcp", {
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://evil.example.com", [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
+        }),
+        spki,
+      ),
+    ).toBeNull();
+    const convexSig = await sign("https://reliable-caiman-910.convex.site", "https://spoof.convex.site");
+    expect(
+      await verifyGatewayOrigin(
+        new Request("https://reliable-caiman-910.convex.site/mcp", {
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://spoof.convex.site", [GATEWAY_ORIGIN_SIG_HEADER]: convexSig },
+        }),
+        spki,
+      ),
+    ).toBeNull();
+
+    // Production key rejects foreign test signatures
+    expect(
+      await verifyGatewayOrigin(
+        new Request("https://reliable-caiman-910.convex.site/mcp", {
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
+        }),
+      ),
+    ).toBeNull();
   });
 
   test("2025-03-26 JSON-RPC batch combines tools/list enrichment and resources/list", async () => {

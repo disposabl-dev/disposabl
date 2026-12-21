@@ -209,15 +209,125 @@ function enrichRpcPayload(payload: unknown, methodsById: Map<string | number, st
   return payload;
 }
 
+export const GATEWAY_ORIGIN_HEADER = "x-disposabl-origin";
+export const GATEWAY_ORIGIN_SIG_HEADER = "x-disposabl-origin-sig";
+export const GATEWAY_ORIGIN_PUBLIC_KEY =
+  "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE8Hb3ik1tmOcAtI4TlNMXNpncQStV2KcHfc42SwTMRltJ058Dj94B4+Mct4f8A7wMBY/zOXFLJJDpIMb5iK8WyA==";
+
+const CONVEX_SITE_OR_CLOUD_RE = /\.(?:convex\.site|convex\.cloud)$/i;
+const encoder = new TextEncoder();
+const publicKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function decodeBase64(input: string): Uint8Array<ArrayBuffer> {
+  const bin = atob(input);
+  const buf = new ArrayBuffer(bin.length);
+  const out = new Uint8Array(buf);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function decodeBase64Url(input: string): Uint8Array<ArrayBuffer> | null {
+  if (!/^[A-Za-z0-9_-]+$/.test(input)) return null;
+  try {
+    const padded = input.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (input.length % 4)) % 4);
+    return decodeBase64(padded);
+  } catch {
+    return null;
+  }
+}
+
+function getGatewayVerifyKey(spkiBase64: string): Promise<CryptoKey> {
+  let cached = publicKeyCache.get(spkiBase64);
+  if (!cached) {
+    cached = crypto.subtle.importKey(
+      "spki",
+      decodeBase64(spkiBase64),
+      { name: "ECDSA", namedCurve: "P-256" },
+      false,
+      ["verify"],
+    );
+    publicKeyCache.set(spkiBase64, cached);
+  }
+  return cached;
+}
+
+export async function verifyGatewayOrigin(
+  request: Request,
+  publicKeyBase64 = GATEWAY_ORIGIN_PUBLIC_KEY,
+): Promise<string | null> {
+  const claimedRaw = request.headers.get(GATEWAY_ORIGIN_HEADER)?.trim();
+  const sigRaw = request.headers.get(GATEWAY_ORIGIN_SIG_HEADER)?.trim();
+  if (!claimedRaw || !sigRaw) return null;
+  let claimed: URL;
+  let upstreamOrigin: string;
+  try {
+    claimed = new URL(claimedRaw);
+    upstreamOrigin = new URL(request.url).origin;
+  } catch {
+    return null;
+  }
+  if (claimed.protocol !== "https:" || claimed.origin !== claimedRaw || CONVEX_SITE_OR_CLOUD_RE.test(claimed.hostname)) {
+    return null;
+  }
+  const sig = decodeBase64Url(sigRaw);
+  if (!sig) return null;
+  try {
+    const key = await getGatewayVerifyKey(publicKeyBase64);
+    const ok = await crypto.subtle.verify(
+      { name: "ECDSA", hash: "SHA-256" },
+      key,
+      sig,
+      encoder.encode(`${upstreamOrigin}\n${claimed.origin}`),
+    );
+    return ok ? claimed.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+type HttpActionInvoker = (request: Request) => Promise<Response>;
+const serverRouteHandlerCache = new WeakMap<McpServer, Map<string, HttpActionInvoker>>();
+
+function getServerRouteInvoker(activeServer: McpServer, method: string, path: string): HttpActionInvoker | undefined {
+  let routes = serverRouteHandlerCache.get(activeServer);
+  if (!routes) {
+    routes = new Map<string, HttpActionInvoker>();
+    const capture = {
+      route: (spec: Parameters<HttpRouter["route"]>[0]) => {
+        if ("path" in spec) {
+          const invoke = (spec.handler as unknown as { invokeHttpAction?: HttpActionInvoker }).invokeHttpAction;
+          if (invoke) routes!.set(`${spec.method} ${spec.path}`, invoke);
+        }
+      },
+    } as HttpRouter;
+    activeServer.registerRoutes(capture);
+    serverRouteHandlerCache.set(activeServer, routes);
+  }
+  return routes.get(`${method} ${path}`);
+}
+
 export function registerMcpRoutesWithApps(
   http: HttpRouter,
   server: McpServer,
-  config: { toolMeta: Map<string, ResolvedMcpUiToolMeta>; resources: Map<string, ResolvedMcpUiResource>; readHtml?: McpUiHtmlLoader },
+  config: {
+    toolMeta: Map<string, ResolvedMcpUiToolMeta>;
+    resources: Map<string, ResolvedMcpUiResource>;
+    readHtml?: McpUiHtmlLoader;
+    resolveServer?: (request: Request) => Promise<McpServer>;
+  },
 ) {
   const hasApps = config.resources.size > 0;
+  const resolveServer = config.resolveServer ?? (async () => server);
   const serverInfo = { name: server.options.name, version: server.options.version, ...(server.options.title ? { title: server.options.title } : {}) };
 
-  const handleResourceRequest = async (ctx: ToolCtx, request: Request, body: Record<string, unknown>, user: McpUser, isModern: boolean): Promise<Response> => {
+  const handleResourceRequest = async (
+    ctx: ToolCtx,
+    activeServer: McpServer,
+    request: Request,
+    body: Record<string, unknown>,
+    user: McpUser,
+    isModern: boolean,
+  ): Promise<Response> => {
     const method = body.method as string;
     const id = body.id;
     if (id === undefined) return new Response(null, { status: 202 });
@@ -253,7 +363,7 @@ export function registerMcpRoutesWithApps(
     if (!resource) return rpcErr(id, -32002, `Resource not found: ${uri}`, 200);
     if (!resourceVisible(resource, user)) {
       return jsonRes({ error: "insufficient_scope" }, 403, {
-        "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${resource.scopes[0] ?? ""}", resource_metadata="${server.siteUrl}/.well-known/oauth-protected-resource${server.path}"`,
+        "WWW-Authenticate": `Bearer error="insufficient_scope", scope="${resource.scopes[0] ?? ""}", resource_metadata="${activeServer.siteUrl}/.well-known/oauth-protected-resource${activeServer.path}"`,
       });
     }
     const html = config.readHtml ? await config.readHtml(ctx, resource) : null;
@@ -271,10 +381,11 @@ export function registerMcpRoutesWithApps(
   };
 
   const wrappedPostHandler = httpActionGeneric(async (ctx, request) => {
+    const activeServer = await resolveServer(request);
     const rawBody = await request.text();
     const forward = async (bodyText = rawBody) => {
-      const res = await server.handleMcp(ctx, new Request(request.url, { method: request.method, headers: request.headers, body: bodyText }));
-      return res.status === 401 ? unauthorizedResponse(server, request) : res;
+      const res = await activeServer.handleMcp(ctx, new Request(request.url, { method: request.method, headers: request.headers, body: bodyText }));
+      return res.status === 401 ? unauthorizedResponse(activeServer, request) : res;
     };
     if (!hasApps || (!rawBody.includes("resources/") && !rawBody.includes("initialize") && !rawBody.includes("server/discover") && !rawBody.includes("tools/list"))) {
       return forward();
@@ -287,22 +398,22 @@ export function registerMcpRoutesWithApps(
     const isModern = (isObj(parsed) && metaOf(parsed)?.[`${META_PREFIX}protocolVersion`] !== undefined) || (headerVersion !== null && MODERN_PROTOCOL_VERSIONS.includes(headerVersion));
     const checkOrigin = () => {
       const origin = request.headers.get("Origin");
-      return origin && !server.options.allowedOrigins?.includes(origin) ? rpcErr(null, -32000, "Origin not allowed", 403) : null;
+      return origin && !activeServer.options.allowedOrigins?.includes(origin) ? rpcErr(null, -32000, "Origin not allowed", 403) : null;
     };
 
     if (Array.isArray(parsed) && parsed.some(isResourceMethod)) {
       if (headerVersion && headerVersion !== "2025-03-26") return forward();
       const badOrigin = checkOrigin();
       if (badOrigin) return badOrigin;
-      const user = await server.authenticate(ctx, request);
-      if (!user) return unauthorizedResponse(server, request);
+      const user = await activeServer.authenticate(ctx, request);
+      if (!user) return unauthorizedResponse(activeServer, request);
 
       const nonResource: Array<{ idx: number; item: unknown }> = [];
       const results = new Map<number, unknown>();
       for (const [idx, item] of parsed.entries()) {
         if (isResourceMethod(item)) {
-          const res = await handleResourceRequest(ctx, request, item, user, false);
-          if (res.status === 403 || res.status === 400) return applyMcpCors(server, request, res);
+          const res = await handleResourceRequest(ctx, activeServer, request, item, user, false);
+          if (res.status === 403 || res.status === 400) return applyMcpCors(activeServer, request, res);
           if (res.status !== 202) results.set(idx, await res.json());
         } else {
           nonResource.push({ idx, item });
@@ -325,15 +436,15 @@ export function registerMcpRoutesWithApps(
         }
       }
       const ordered = [...results.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v);
-      return applyMcpCors(server, request, ordered.length ? jsonRes(ordered, 200) : new Response(null, { status: 202 }));
+      return applyMcpCors(activeServer, request, ordered.length ? jsonRes(ordered, 200) : new Response(null, { status: 202 }));
     }
 
     if (isResourceMethod(parsed)) {
       const badOrigin = checkOrigin();
       if (badOrigin) return badOrigin;
-      const user = await server.authenticate(ctx, request);
-      if (!user) return unauthorizedResponse(server, request);
-      return applyMcpCors(server, request, await handleResourceRequest(ctx, request, parsed, user, isModern));
+      const user = await activeServer.authenticate(ctx, request);
+      if (!user) return unauthorizedResponse(activeServer, request);
+      return applyMcpCors(activeServer, request, await handleResourceRequest(ctx, activeServer, request, parsed, user, isModern));
     }
 
     const methodsById = new Map<string | number, string>();
@@ -357,12 +468,49 @@ export function registerMcpRoutesWithApps(
       http.route({ path: spec.path, method: "POST", handler: wrappedPostHandler });
       return;
     }
+    if ("path" in spec && config.resolveServer) {
+      const path = spec.path;
+      const method = spec.method;
+      if (method === "GET" && (path === `/.well-known/oauth-protected-resource${server.path}` || path === "/.well-known/oauth-protected-resource")) {
+        http.route({
+          path,
+          method,
+          handler: httpActionGeneric(async (_ctx, request) =>
+            jsonRes((await resolveServer(request)).protectedResourceMetadata(), 200, PUBLIC_OAUTH_CORS),
+          ),
+        });
+        return;
+      }
+      if (method === "GET" && path === "/.well-known/oauth-authorization-server") {
+        http.route({
+          path,
+          method,
+          handler: httpActionGeneric(async (_ctx, request) =>
+            jsonRes((await resolveServer(request)).authorizationServerMetadata(), 200, PUBLIC_OAUTH_CORS),
+          ),
+        });
+        return;
+      }
+      const fallback = (spec.handler as unknown as { invokeHttpAction?: HttpActionInvoker }).invokeHttpAction;
+      if (fallback) {
+        http.route({
+          path,
+          method,
+          handler: httpActionGeneric(async (_ctx, request) => {
+            const activeServer = await resolveServer(request);
+            const invoke = activeServer === server ? fallback : getServerRouteInvoker(activeServer, method, path) ?? fallback;
+            return invoke(request);
+          }),
+        });
+        return;
+      }
+    }
     http.route(spec);
   };
   server.registerRoutes(proxyHttp);
 
-  const asmHandler = httpActionGeneric(async () =>
-    jsonRes(server.authorizationServerMetadata(), 200, PUBLIC_OAUTH_CORS),
+  const asmHandler = httpActionGeneric(async (_ctx, request) =>
+    jsonRes((await resolveServer(request)).authorizationServerMetadata(), 200, PUBLIC_OAUTH_CORS),
   );
   const preflightHandler = httpActionGeneric(
     async () => new Response(null, { status: 204, headers: PUBLIC_OAUTH_CORS }),

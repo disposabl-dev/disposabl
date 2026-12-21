@@ -33,6 +33,25 @@ export function ConsentPage({ appName, children }: { appName: string; children: 
   )
 }
 
+function resolveOAuthRedirectUrl(redirectUrl: string): string {
+  try {
+    const url = new URL(redirectUrl)
+    const iss = url.searchParams.get('iss')
+    if (
+      iss &&
+      /\.convex\.site$/i.test(new URL(iss).hostname) &&
+      window.location.protocol === 'https:' &&
+      !/\.convex\.site$/i.test(window.location.hostname)
+    ) {
+      url.searchParams.set('iss', window.location.origin)
+      return url.toString()
+    }
+  } catch {
+    // Leave non-standard redirect URLs untouched.
+  }
+  return redirectUrl
+}
+
 /** Render inside the app's existing Convex auth provider. */
 export function McpConsent({ api, appName, requestId, signedOut, account }: ConsentProps) {
   const request = useQuery(api.getAuthRequest, { requestId })
@@ -44,7 +63,7 @@ export function McpConsent({ api, appName, requestId, signedOut, account }: Cons
     setSubmission('pending')
     try {
       const { redirectUrl } = await authorize({ requestId, approve })
-      window.location.assign(redirectUrl)
+      window.location.assign(resolveOAuthRedirectUrl(redirectUrl))
     } catch {
       setSubmission('failed')
     }

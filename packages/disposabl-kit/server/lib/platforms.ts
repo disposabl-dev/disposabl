@@ -7,6 +7,7 @@ import {
   buildMcpAppRegistry,
   createStaticHostingUiLoader,
   registerMcpRoutesWithApps,
+  verifyGatewayOrigin,
   type McpUiHtmlLoader,
   type StaticHostingLike,
 } from "./mcpApps";
@@ -135,56 +136,21 @@ export const DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS = [
   "vscode.dev",
 ] as const;
 
-const CONVEX_SITE_HOST_RE = /\.convex\.site$/i;
+const ORIGIN_SERVER_CACHE_MAX = 16;
 
-function normalizeOrigin(raw?: string): string | undefined {
-  const trimmed = raw?.trim();
-  if (!trimmed) return undefined;
+function consentPathOf(consentUrl: string): string {
   try {
-    return new URL(trimmed).origin;
+    const parsed = new URL(consentUrl);
+    return parsed.pathname + parsed.search + parsed.hash;
   } catch {
-    return undefined;
+    return "/connect";
   }
-}
-
-function readEnv(name: string): string | undefined {
-  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
-  return proc?.env?.[name];
-}
-
-export function resolvePlatformSiteUrl(explicitSiteUrl?: string): string | undefined {
-  const explicit = normalizeOrigin(explicitSiteUrl);
-  const publicEnv = normalizeOrigin(readEnv("DISPOSABL_SITE_URL"));
-  const fallback = normalizeOrigin(readEnv("CONVEX_SITE_URL"));
-  if (explicit && !CONVEX_SITE_HOST_RE.test(new URL(explicit).hostname)) return explicit;
-  if (publicEnv) return publicEnv;
-  return explicit ?? fallback;
-}
-
-export function resolvePlatformConsentUrl(consentUrl: string | undefined, siteUrl: string | undefined): string {
-  if (consentUrl) {
-    try {
-      const parsed = new URL(consentUrl);
-      if (siteUrl && CONVEX_SITE_HOST_RE.test(parsed.hostname) && !CONVEX_SITE_HOST_RE.test(new URL(siteUrl).hostname)) {
-        return new URL(parsed.pathname + parsed.search + parsed.hash, siteUrl).href;
-      }
-      return consentUrl;
-    } catch {
-      return consentUrl;
-    }
-  }
-  if (!siteUrl) {
-    throw new Error("createPlatforms: set `consentUrl`, `siteUrl`, or DISPOSABL_SITE_URL/CONVEX_SITE_URL");
-  }
-  return new URL("/connect", siteUrl).href;
 }
 
 export type CreatePlatformsOptions = Pick<
   McpServerOptions,
-  "name" | "version" | "siteUrl" | "clientMetadataDocumentHosts"
+  "name" | "version" | "consentUrl" | "siteUrl" | "clientMetadataDocumentHosts"
 > & {
-  /** Consent page URL. Defaults to `${siteUrl}/connect`; `.convex.site` origins are rewritten to `siteUrl` when a branded domain is configured. */
-  consentUrl?: string;
   /** Static hosting component used to serve built MCP App HTML bundles from `/_mcp-apps/<name>.html`. */
   hosting?: StaticHostingLike;
   /** Optional custom loader for MCP App HTML bundles (overrides `hosting`; useful in tests). */
@@ -196,22 +162,11 @@ export function createPlatforms(
   modules: Modules,
   options: CreatePlatformsOptions,
 ) {
-  const {
-    hosting,
-    readUiHtml,
-    clientMetadataDocumentHosts,
-    siteUrl: rawSiteUrl,
-    consentUrl: rawConsentUrl,
-    ...mcpOptions
-  } = options;
-  const siteUrl = resolvePlatformSiteUrl(rawSiteUrl);
-  const consentUrl = resolvePlatformConsentUrl(rawConsentUrl, siteUrl);
+  const { hosting, readUiHtml, clientMetadataDocumentHosts, ...mcpOptions } = options;
   const resolvedCimdHosts = [...new Set(clientMetadataDocumentHosts ?? DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS)];
-  const allowedOrigins = [...new Set([new URL(consentUrl).origin, ...(siteUrl ? [new URL(siteUrl).origin] : [])])];
+  const baseAllowedOrigins = [...new Set([new URL(mcpOptions.consentUrl).origin, ...(mcpOptions.siteUrl ? [new URL(mcpOptions.siteUrl).origin] : [])])];
   const resolvedMcpOptions = {
     ...mcpOptions,
-    ...(siteUrl ? { siteUrl } : {}),
-    consentUrl,
     ...(resolvedCimdHosts.length ? { clientMetadataDocumentHosts: resolvedCimdHosts } : {}),
   };
   const all = operations(modules);
@@ -249,8 +204,32 @@ export function createPlatforms(
     ...resolvedMcpOptions,
     tools,
     scopes,
-    allowedOrigins,
+    allowedOrigins: baseAllowedOrigins,
   });
+  const consentPath = consentPathOf(resolvedMcpOptions.consentUrl);
+  const originServers = new Map<string, McpServer>();
+  const serverForOrigin = (origin: string) => {
+    const existing = originServers.get(origin);
+    if (existing) return existing;
+    if (originServers.size >= ORIGIN_SERVER_CACHE_MAX) {
+      const oldest = originServers.keys().next().value;
+      if (oldest !== undefined) originServers.delete(oldest);
+    }
+    const created = new McpServer(component, {
+      ...resolvedMcpOptions,
+      siteUrl: origin,
+      consentUrl: new URL(consentPath, origin).href,
+      tools,
+      scopes,
+      allowedOrigins: [...new Set([origin, ...baseAllowedOrigins])],
+    });
+    originServers.set(origin, created);
+    return created;
+  };
+  const resolveServer = async (request: Request) => {
+    const origin = await verifyGatewayOrigin(request);
+    return origin ? serverForOrigin(origin) : server;
+  };
   // Personal keys may also grant API-only operations. Never advertise those to OAuth clients.
   const keys = new McpServer(component, { ...resolvedMcpOptions, tools: {}, scopes: keyScopes });
   const allKeyScopes = Object.keys(keyScopes);
@@ -301,6 +280,7 @@ export function createPlatforms(
         toolMeta: mcpApps.toolMeta,
         resources: mcpApps.resources,
         readHtml: uiHtmlLoader,
+        resolveServer,
       });
       for (const op of all) {
         if (!op.api) continue;
