@@ -504,7 +504,10 @@ export function evaluateProofConfidence(input: {
 
   if (!headShaMatches) vetoes.push("Proof headSha does not match PR head commit (stale proof)");
   for (const t of tamperingFindings) {
-    if (t.severity === "veto") vetoes.push(t.detail);
+    if (t.severity !== "veto") continue;
+    // Avoid duplicating protected-path gate vetoes already reported by compileProofContract.
+    if (t.kind === "gate_file_edit" && contract.protectedPaths.includes(t.file)) continue;
+    if (!vetoes.includes(t.detail)) vetoes.push(t.detail);
   }
   if (criticVerdict === "ABSTAIN") vetoes.push("Independent critic abstained");
 

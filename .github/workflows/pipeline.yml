@@ -342,11 +342,12 @@ jobs:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           BASE_REF: origin/${{ github.base_ref }}
           PREVIEW_URL: ${{ needs.web.outputs.preview_url }}
           REQUIRED_ROUTES: ${{ steps.gate.outputs.required_routes }}
         run: |
-          args=(scripts/verify-proof.ts --mode ci-smoke --base "$BASE_REF" --checks-from "$RUNNER_TEMP/web-checks.json" --pr "$PR_NUMBER" --post-pr)
+          args=(scripts/verify-proof.ts --mode ci-smoke --base "$BASE_REF" --head-sha "$HEAD_SHA" --checks-from "$RUNNER_TEMP/web-checks.json" --pr "$PR_NUMBER" --post-pr)
           if [[ -n "$PREVIEW_URL" ]]; then
             args+=(--preview-url "$PREVIEW_URL")
           fi

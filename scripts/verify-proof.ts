@@ -1639,6 +1639,7 @@ async function runStage(opts: {
   outDir: string
   stage: 'before' | 'after'
   ref: string
+  explicitSha?: string
   slots: string
   viewport: ViewportConfig
   routes: string[] | null
@@ -1656,6 +1657,7 @@ async function runStage(opts: {
     outDir,
     stage,
     ref,
+    explicitSha,
     slots,
     viewport,
     routes,
@@ -1669,8 +1671,10 @@ async function runStage(opts: {
     skipVideo,
   } = opts
   const appDir = join(repoRoot, 'apps/app')
-  const fullShaRes = runCmd(['git', 'rev-parse', 'HEAD'], repoRoot, 10_000)
-  const fullSha = fullShaRes.ok ? fullShaRes.stdout.trim() : ref
+  const shaTarget = stage === 'before' ? ref : 'HEAD'
+  const fullShaRes = explicitSha ? { ok: true, stdout: explicitSha } : runCmd(['git', 'rev-parse', shaTarget], repoRoot, 10_000)
+  const fallbackShaRes = fullShaRes.ok ? fullShaRes : runCmd(['git', 'rev-parse', 'HEAD'], repoRoot, 10_000)
+  const fullSha = fallbackShaRes.ok ? fallbackShaRes.stdout.trim() : ref
   const commitSha = fullSha.slice(0, 7)
 
   let checkErrors = 0
@@ -2701,6 +2705,7 @@ async function main() {
 
   const branchRes = runCmd(['git', 'rev-parse', '--abbrev-ref', 'HEAD'], repoRoot, 10_000)
   const currentRef = branchRes.ok && branchRes.stdout.trim() !== 'HEAD' ? branchRes.stdout.trim() : process.env.GITHUB_HEAD_REF || 'HEAD'
+  const explicitHeadSha = getFlag(argv, '--head-sha')
   const baseSha = baseRef ? runCmd(['git', 'rev-parse', baseRef], repoRoot, 10_000).stdout.trim() || baseRef : ''
   const precomputedChecks = loadChecksFromFile(checksFrom, repoRoot)
 
@@ -2723,23 +2728,23 @@ async function main() {
   if (beforeUrl && skipPeach) {
     // Fast remote Before/After comparison (e.g. prod URL vs preview URL) — zero local worktree or dev server!
     ;[after, before] = await Promise.all([
-      runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl }),
-      runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', beforeUrl, skipChecks: true, precomputedChecks: null }),
+      runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl }),
+      runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', explicitSha: baseSha || undefined, beforeUrl, skipChecks: true, precomputedChecks: null }),
     ])
   } else if (baseRef && skipPeach) {
     ;[after, before] = await Promise.all([
-      runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl }),
+      runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl }),
       withBaseWorktree(repoRoot, baseRef, (wtDir) =>
-        runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, skipChecks: true, precomputedChecks: null }),
+        runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, explicitSha: baseSha || undefined, skipChecks: true, precomputedChecks: null }),
       ),
     ])
   } else {
-    after = await runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, previewUrl })
+    after = await runStage({ ...commonStage, repoRoot, stage: 'after', ref: currentRef, explicitSha: explicitHeadSha, previewUrl })
     if (beforeUrl) {
-      before = await runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', beforeUrl, skipChecks: true, precomputedChecks: null })
+      before = await runStage({ ...commonStage, repoRoot, stage: 'before', ref: baseRef ?? 'main', explicitSha: baseSha || undefined, beforeUrl, skipChecks: true, precomputedChecks: null })
     } else if (baseRef) {
       before = await withBaseWorktree(repoRoot, baseRef, (wtDir) =>
-        runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, skipChecks: true, precomputedChecks: null }),
+        runStage({ ...commonStage, repoRoot: wtDir, stage: 'before', ref: baseRef, explicitSha: baseSha || undefined, skipChecks: true, precomputedChecks: null }),
       )
     }
   }
