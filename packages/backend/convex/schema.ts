@@ -115,6 +115,8 @@ export default defineSchema({
     userId: v.id("users"),
     name: v.string(),
     slug: v.string(),
+    packageName: v.optional(v.string()),
+    iconStorageId: v.optional(v.id("_storage")),
     platforms: v.array(platform),
     features: v.optional(v.array(v.literal("authentication"))),
     githubOwner: v.string(),

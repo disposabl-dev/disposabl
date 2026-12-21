@@ -227,7 +227,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Create new apps.",
+      "description": "Create new apps with optional package name and logo.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -256,11 +256,86 @@
             "items": {
               "const": "authentication"
             }
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
           }
         },
         "required": [
           "name"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/actions/setBranding",
+      "name": "apps_actions_setBranding",
+      "command": [
+        "apps",
+        "actions",
+        "set-branding"
+      ],
+      "aliases": [
+        "",
+        "",
+        "setBranding"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
+          },
+          "clearIcon": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/createIconUploadUrl",
+      "name": "apps_createIconUploadUrl",
+      "command": [
+        "apps",
+        "create-icon-upload-url"
+      ],
+      "aliases": [
+        "",
+        "createIconUploadUrl"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
         "additionalProperties": false
       }
     },
@@ -487,6 +562,45 @@
             "description": "ID of a document in \"apps\""
           },
           "includeStoreConnections": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "apps/updateBranding",
+      "name": "apps_updateBranding",
+      "command": [
+        "apps",
+        "update-branding"
+      ],
+      "aliases": [
+        "",
+        "updateBranding"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Update an app's package name and/or uploaded logo icon.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "clearIcon": {
             "type": "boolean"
           }
         },

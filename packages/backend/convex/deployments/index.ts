@@ -4,7 +4,7 @@ import { components } from "../_generated/api";
 import { env } from "../_generated/server";
 import { GITHUB_ACTIONS_ISSUER } from "../constants";
 import { mutation } from "../functions";
-import { ensure } from "../lib/core";
+import { artifactFilename, contentDispositionAttachment, ensure } from "../lib/core";
 import { deployment } from "../machines";
 import { findApp } from "./internal";
 
@@ -47,12 +47,16 @@ export const generateUploadUrls = mutation({
       .unique();
     ensure(build?.environment === "production" && build.state.kind === "building" && String(build.state.runId) === job.run_id, "No active native job for this platform.");
     ensure(build.state.artifacts.length === 0, "Upload URLs already issued for this build.");
-    const exts: Array<{ extension: string; name: string }> = [{ extension: primary[platform], name: `${app.slug}.${primary[platform]}` }];
-    if (platform === "ios" && includeSimulator) exts.push({ extension: "sim.zip", name: `${app.slug}-ios-sim.zip` });
+    const exts: Array<{ extension: string; name: string }> = [
+      { extension: primary[platform], name: artifactFilename(app.name, app.slug, primary[platform]) },
+    ];
+    if (platform === "ios" && includeSimulator) {
+      exts.push({ extension: "sim.zip", name: artifactFilename(app.name, app.slug, "sim.zip") });
+    }
     const artifacts: Array<{ fileId: string; name: string; url: string }> = [];
     const results: Array<{ extension: string; contentType: string; disposition: string; url: string }> = [];
     for (const item of exts) {
-      const disposition = `attachment; filename="${item.name}"`;
+      const disposition = contentDispositionAttachment(item.name);
       const { method, fileId, contentType, url } = await ctx.runMutation(components.files.lib.generateUploadUrl, {
         userId: app.userId,
         disposition,

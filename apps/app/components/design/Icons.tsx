@@ -67,6 +67,7 @@ export type GlyphName =
   | 'globe'
   | 'crosshair'
   | 'tablet'
+  | 'image'
 
 type Shape =
   | { t: 'p'; d: string; f?: 'tint' | 'solid' | 'op'; op?: number; sw?: number; s?: 'none' }
@@ -348,6 +349,11 @@ const GLYPHS: Record<GlyphName, readonly Shape[]> = {
   tablet: [
     { t: 'r', x: 4.5, y: 2.5, w: 15, h: 19, rx: 2.5, f: 'tint' },
     { t: 'c', cx: 12, cy: 18.2, r: 0.9, f: 'solid', s: 'none' },
+  ],
+  image: [
+    { t: 'r', x: 3.5, y: 4.5, w: 17, h: 15, rx: 2.5, f: 'tint' },
+    { t: 'c', cx: 8.75, cy: 9.25, r: 1.4, f: 'solid', s: 'none' },
+    { t: 'p', d: 'M4.5 16.5 9.5 12l3.5 3.2 2.5-2.2 4 3.5' },
   ],
 }
 

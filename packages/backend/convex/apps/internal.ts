@@ -5,7 +5,17 @@ import type { QueryCtx } from "../_generated/server";
 import { connectionKey, getConnections } from "../connections/internal";
 import { latestDeployments, latestSuccessfulWebUrl, type PresentedDeployment } from "../deployments/internal";
 import { internalMutation, internalQuery as rawInternalQuery, platform } from "../functions";
-import { appOrigin, brandDeployment, convexSiteOrigin, ensure, MAX_DNS_LABEL } from "../lib/core";
+import {
+  ALLOWED_APP_ICON_TYPES,
+  appOrigin,
+  brandDeployment,
+  convexSiteOrigin,
+  defaultPackageName,
+  ensure,
+  MAX_APP_ICON_BYTES,
+  MAX_DNS_LABEL,
+  normalizePackageName,
+} from "../lib/core";
 import { appDomain as appDomainMachine, deployment as deploymentMachine, preview as previewMachine } from "../machines";
 import schema, { github } from "../schema";
 import { presentedDeployment } from "../states";
@@ -13,30 +23,59 @@ import { deleteApp, deleteFields, deleteResult } from "./actions";
 
 export const presentedApp = schema
   .doc("apps")
-  .omit("activePreviewCount", "latestDeployments")
-  .extend({ url: v.optional(v.string()) });
+  .omit("activePreviewCount", "latestDeployments", "iconStorageId")
+  .extend({ url: v.optional(v.string()), iconUrl: v.optional(v.string()) });
 export const getAppResult = v.union(v.object({ app: presentedApp, deployments: v.array(presentedDeployment) }), v.null());
 export const getOwnedApp = async (ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) => {
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
 };
-export const presentApp = (
+
+export async function validateIconStorage(ctx: QueryCtx, iconStorageId: Id<"_storage">) {
+  const meta = await ctx.db.system.get("_storage", iconStorageId);
+  ensure(meta, "Uploaded app icon not found.");
+  ensure(meta.size <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.");
+  const contentType = meta.contentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
+  ensure(
+    !contentType || ALLOWED_APP_ICON_TYPES.has(contentType),
+    "App icon must be a PNG, JPEG, WebP, or SVG image.",
+  );
+  return meta;
+}
+
+export async function presentApp(
+  ctx: Pick<QueryCtx, "storage">,
   app: Doc<"apps">,
   fallbackSite?: string,
-): Omit<Doc<"apps">, "activePreviewCount" | "latestDeployments"> & { url?: string } => {
-  const { activePreviewCount: _c, latestDeployments: _d, ...rest } = app;
-  return convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { ...rest, url: appOrigin(app.slug) } : rest;
-};
+): Promise<Omit<Doc<"apps">, "activePreviewCount" | "latestDeployments" | "iconStorageId"> & { url?: string; iconUrl?: string }> {
+  const { activePreviewCount: _c, latestDeployments: _d, iconStorageId, ...rest } = app;
+  const iconUrl = iconStorageId ? (await ctx.storage.getUrl(iconStorageId)) ?? undefined : undefined;
+  const packageName = app.packageName ?? defaultPackageName(app.githubOwner, app.slug);
+  return {
+    ...rest,
+    packageName,
+    ...(iconUrl ? { iconUrl } : {}),
+    ...(convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { url: appOrigin(app.slug) } : {}),
+  };
+}
 
-export function presentAppDeployments(app: Doc<"apps">, deployments: PresentedDeployment[]) {
-  const presented = presentApp(app, deployments.find((d) => d.platform === "web" && d.status === "success")?.url);
+export async function presentAppDeployments(
+  ctx: Pick<QueryCtx, "storage">,
+  app: Doc<"apps">,
+  deployments: PresentedDeployment[],
+) {
+  const presented = await presentApp(
+    ctx,
+    app,
+    deployments.find((d) => d.platform === "web" && d.status === "success")?.url,
+  );
   return { app: presented, deployments: deployments.map((d) => brandDeployment(d, presented.url)) };
 }
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
   const app = await getOwnedApp(ctx, userId, appId);
   if (!app) return null;
   const deployments = app.latestDeployments ?? (await latestDeployments(ctx, appId, undefined, app.platforms));
-  return presentAppDeployments(app, deployments);
+  return presentAppDeployments(ctx, app, deployments);
 }
 
 export const get = platform.internalQuery({
@@ -59,7 +98,9 @@ export const list = platform.internalQuery({
   returns: v.array(presentedApp),
   handler: async (ctx, { userId }) => {
     const rows = await ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect();
-    return Promise.all(rows.map(async (r) => presentApp(r, r.convexSiteUrl ? undefined : await latestSuccessfulWebUrl(ctx, r._id))));
+    return Promise.all(
+      rows.map(async (r) => presentApp(ctx, r, r.convexSiteUrl ? undefined : await latestSuccessfulWebUrl(ctx, r._id))),
+    );
   },
 });
 
@@ -80,16 +121,22 @@ export const nextSlug = rawInternalQuery({ args: target, returns: v.object({ slu
 export const create = internalMutation({
   args: {
     target: v.object(target),
-    ...schema.doc("apps").pick("githubRepoName", "githubRepositoryId", "convexProjectId", "convexSiteUrl", "feedbackKeyHash", "platforms", "features").fields,
+    ...schema
+      .doc("apps")
+      .pick("packageName", "iconStorageId", "githubRepoName", "githubRepositoryId", "convexProjectId", "convexSiteUrl", "feedbackKeyHash", "platforms", "features")
+      .fields,
   },
   returns: v.id("apps"),
   handler: async (ctx, { target: t, ...app }) => {
     const { slug } = await availableSlug(ctx, t);
+    const packageName = app.packageName ? normalizePackageName(app.packageName) : defaultPackageName(t.github.owner, slug);
+    if (app.iconStorageId) await validateIconStorage(ctx, app.iconStorageId);
     return ctx.db.insert("apps", {
       ...app,
       userId: t.userId,
       name: t.name,
       slug,
+      packageName,
       githubOwner: t.github.owner,
       githubInstallationId: t.github.installationId,
       activePreviewCount: 0,
@@ -103,11 +150,69 @@ export const getOwned = rawInternalQuery({
   handler: (ctx, { userId, appId }) => getOwnedApp(ctx, userId, appId),
 });
 
+export const brandingResult = v.object({
+  appId: v.id("apps"),
+  packageName: v.string(),
+  iconUrl: v.optional(v.string()),
+});
+
+export const createIconUploadUrl = platform.internalMutation({
+  platforms: true,
+  description: "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
+  args: { userId: v.id("users") },
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => ({ uploadUrl: await ctx.storage.generateUploadUrl(), maxBytes: MAX_APP_ICON_BYTES }),
+});
+
+export const updateBranding = platform.internalMutation({
+  platforms: true,
+  description: "Update an app's package name and/or uploaded logo icon.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    packageName: v.optional(v.string()),
+    iconStorageId: v.optional(v.id("_storage")),
+    clearIcon: v.optional(v.boolean()),
+  },
+  returns: brandingResult,
+  handler: async (ctx, { userId, appId, packageName, iconStorageId, clearIcon }) => {
+    const app = await getOwnedApp(ctx, userId, appId);
+    ensure(app, "App not found.");
+    const nextPackageName =
+      packageName !== undefined
+        ? normalizePackageName(packageName)
+        : (app.packageName ?? defaultPackageName(app.githubOwner, app.slug));
+
+    let nextIconStorageId = app.iconStorageId;
+    if (clearIcon) {
+      nextIconStorageId = undefined;
+    } else if (iconStorageId !== undefined) {
+      await validateIconStorage(ctx, iconStorageId);
+      nextIconStorageId = iconStorageId;
+    }
+
+    if (app.iconStorageId && app.iconStorageId !== nextIconStorageId) {
+      if (await ctx.db.system.get("_storage", app.iconStorageId)) {
+        await ctx.storage.delete(app.iconStorageId);
+      }
+    }
+
+    await ctx.db.patch("apps", appId, {
+      packageName: nextPackageName,
+      iconStorageId: nextIconStorageId,
+    });
+
+    const iconUrl = nextIconStorageId ? ((await ctx.storage.getUrl(nextIconStorageId)) ?? undefined) : undefined;
+    return { appId, packageName: nextPackageName, ...(iconUrl ? { iconUrl } : {}) };
+  },
+});
+
 export const purgeRecords = internalMutation({
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.object({ done: v.boolean(), deletedDeployments: v.number(), deletedPreviews: v.number(), deletedFiles: v.number() }),
   handler: async (ctx, { userId, appId }) => {
-    if (!(await getOwnedApp(ctx, userId, appId))) return { done: true, deletedDeployments: 0, deletedPreviews: 0, deletedFiles: 0 };
+    const app = await getOwnedApp(ctx, userId, appId);
+    if (!app) return { done: true, deletedDeployments: 0, deletedPreviews: 0, deletedFiles: 0 };
     const deployments = await ctx.db.query("deployments").withIndex("by_commit", (q) => q.eq("appId", appId)).take(25);
     const fileIds = deployments.flatMap((d) =>
       d.state.kind === "building" || d.state.kind === "success" ? d.state.artifacts.map((a) => a.fileId) : [],
@@ -138,6 +243,10 @@ export const purgeRecords = internalMutation({
       await appDomainMachine.purge(ctx, dom._id, { force: true });
     }
     if (domains.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
+      await ctx.storage.delete(app.iconStorageId);
+      deletedFiles++;
+    }
     await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(appId) });
     await ctx.db.delete("apps", appId);
     return { done: true, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };

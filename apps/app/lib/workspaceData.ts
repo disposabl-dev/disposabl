@@ -19,6 +19,7 @@ export const SAMPLE_APPS: AppItem[] = [
     _id: 'sample_pocket_chef',
     name: 'Pocket Chef',
     slug: 'pocket-chef',
+    packageName: 'dev.disposabl.pocketchef',
     platforms: ['web', 'ios', 'android', 'macos', 'mcp', 'api'],
     features: ['authentication'],
     githubOwner: 'disposabl',
@@ -73,6 +74,7 @@ export const SAMPLE_APPS: AppItem[] = [
     _id: 'sample_neon_drift',
     name: 'Neon Drift',
     slug: 'neon-drift',
+    packageName: 'dev.disposabl.neondrift',
     platforms: ['web', 'ios', 'android'],
     features: [],
     githubOwner: 'disposabl',
@@ -107,6 +109,7 @@ export const SAMPLE_APPS: AppItem[] = [
     _id: 'sample_inbox_zero',
     name: 'Inbox Zero',
     slug: 'inbox-zero',
+    packageName: 'dev.disposabl.inboxzero',
     platforms: ['web', 'macos', 'cli', 'mcp', 'claude-plugin'],
     features: ['authentication'],
     githubOwner: 'disposabl',
@@ -354,6 +357,14 @@ export type WorkspaceChatData = {
   chatLoading: boolean
 }
 
+export type UpdateAppBrandingInput = {
+  appId: string
+  packageName?: string
+  iconFile?: { uri: string; mediaType?: string; blob?: Blob }
+  iconSvg?: string
+  clearIcon?: boolean
+}
+
 export type WorkspaceBackendData = {
   isAuthenticated: boolean
   isDemo: boolean
@@ -364,7 +375,12 @@ export type WorkspaceBackendData = {
     name: string
     platforms: PlatformKey[]
     features: Array<'authentication'>
+    packageName?: string
+    iconSvg?: string
   }) => Promise<string>
+  updateAppBranding: (
+    input: UpdateAppBrandingInput,
+  ) => Promise<{ packageName: string; iconUrl?: string }>
   deleteApp: (appId: string) => Promise<void>
   activeAppPreviews: AppPreviewItem[]
   connections: ConnectionsState
@@ -487,6 +503,8 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       name: string
       platforms: PlatformKey[]
       features: Array<'authentication'>
+      packageName?: string
+      iconSvg?: string
     }) => {
       const slug =
         input.name
@@ -498,6 +516,11 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
         _id: `local_${now}`,
         name: input.name.trim(),
         slug,
+        packageName:
+          input.packageName ?? `com.disposabl.${slug.replace(/[^a-z0-9]/g, '') || 'app'}`,
+        ...(input.iconSvg
+          ? { iconUrl: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(input.iconSvg)}` }
+          : {}),
         platforms: input.platforms,
         features: input.features,
         githubOwner: 'disposabl',
@@ -522,6 +545,37 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
     },
     [],
   )
+
+  const updateAppBranding = useCallback(async (input: UpdateAppBrandingInput) => {
+    let nextIconUrl: string | undefined
+    if (input.clearIcon) {
+      nextIconUrl = undefined
+    } else if (input.iconFile?.uri) {
+      nextIconUrl = input.iconFile.uri
+    } else if (input.iconSvg) {
+      nextIconUrl = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(input.iconSvg)}`
+    }
+    let resolvedPkg = input.packageName?.trim().toLowerCase() ?? ''
+    setLocalApps((prev) =>
+      prev.map((a) => {
+        if (a._id !== input.appId) return a
+        resolvedPkg =
+          resolvedPkg ||
+          a.packageName ||
+          `com.disposabl.${a.slug.replace(/[^a-z0-9]/g, '') || 'app'}`
+        return {
+          ...a,
+          packageName: resolvedPkg,
+          ...(input.clearIcon
+            ? { iconUrl: undefined }
+            : nextIconUrl !== undefined
+              ? { iconUrl: nextIconUrl }
+              : {}),
+        }
+      }),
+    )
+    return { packageName: resolvedPkg, ...(nextIconUrl ? { iconUrl: nextIconUrl } : {}) }
+  }, [])
 
   const deleteApp = useCallback(async (appId: string) => {
     setLocalApps((prev) => prev.filter((a) => a._id !== appId))
@@ -643,6 +697,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       apps: localApps,
       appsLoading: false,
       createApp,
+      updateAppBranding,
       deleteApp,
       activeAppPreviews,
       connections,
@@ -665,6 +720,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       connectProvider,
       connections,
       createApp,
+      updateAppBranding,
       deleteApp,
       generateUploadUrl,
       localActive,
@@ -700,6 +756,9 @@ export function useLiveWorkspaceData(
   const liveAccount = useQuery(api.auth.account, {})
   const liveBalance = useQuery(api.payments.cachedBalance, {})
   const createAction = useAction(api.apps.index.create)
+  const setBrandingAction = useAction(api.apps.index.setBranding)
+  const createIconUploadUrlMutation = useMutation(api.apps.index.createIconUploadUrl)
+  const updateBrandingMutation = useMutation(api.apps.index.updateBranding)
   const deleteAction = useAction(api.apps.index.delete)
   const liveConnections = useQuery(api.connections.index.status, {})
   const startFlow = useAction(api.connections.index.startFlow)
@@ -886,9 +945,55 @@ export function useLiveWorkspaceData(
   }, [livePreviews])
 
   const createApp = useCallback(
-    async (input: { name: string; platforms: PlatformKey[]; features: Array<'authentication'> }) =>
-      String(await createAction(input)),
+    async (input: {
+      name: string
+      platforms: PlatformKey[]
+      features: Array<'authentication'>
+      packageName?: string
+      iconSvg?: string
+    }) => String(await createAction(input)),
     [createAction],
+  )
+
+  const updateAppBranding = useCallback(
+    async (input: UpdateAppBrandingInput) => {
+      const appId = input.appId as Id<'apps'>
+      if (input.iconFile) {
+        const { uploadUrl } = await createIconUploadUrlMutation({})
+        const blob: Blob =
+          input.iconFile.blob ?? (await fetch(input.iconFile.uri).then((r) => r.blob()))
+        const contentType = input.iconFile.mediaType || blob?.type || 'image/png'
+        const res = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': contentType },
+          body: blob,
+        })
+        if (!res.ok) throw new Error('Could not upload app logo')
+        const { storageId } = (await res.json()) as { storageId?: string }
+        if (!storageId) throw new Error('Logo upload missing storageId')
+        const updated = await updateBrandingMutation({
+          appId,
+          ...(input.packageName !== undefined ? { packageName: input.packageName } : {}),
+          iconStorageId: storageId as Id<'_storage'>,
+        })
+        return { packageName: updated.packageName, iconUrl: updated.iconUrl }
+      }
+      if (input.iconSvg !== undefined) {
+        const updated = await setBrandingAction({
+          appId,
+          ...(input.packageName !== undefined ? { packageName: input.packageName } : {}),
+          iconSvg: input.iconSvg,
+        })
+        return { packageName: updated.packageName, iconUrl: updated.iconUrl }
+      }
+      const updated = await updateBrandingMutation({
+        appId,
+        ...(input.packageName !== undefined ? { packageName: input.packageName } : {}),
+        ...(input.clearIcon ? { clearIcon: true } : {}),
+      })
+      return { packageName: updated.packageName, iconUrl: updated.iconUrl }
+    },
+    [createIconUploadUrlMutation, setBrandingAction, updateBrandingMutation],
   )
 
   const deleteApp = useCallback(
@@ -990,6 +1095,7 @@ export function useLiveWorkspaceData(
       apps,
       appsLoading,
       createApp,
+      updateAppBranding,
       deleteApp,
       activeAppPreviews,
       connections,
@@ -1016,6 +1122,7 @@ export function useLiveWorkspaceData(
       connections,
       connectionsLoaded,
       createApp,
+      updateAppBranding,
       deleteApp,
       generateUploadUrl,
       liveAccount?.label,

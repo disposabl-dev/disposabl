@@ -42,6 +42,8 @@ type Project = {
   macosId?: string;
   version?: string;
   scheme: string;
+  icon?: string;
+  iconBackgroundColor?: string;
   platforms?: string[];
   updates?: { runtimeVersion: string };
 };
@@ -53,6 +55,8 @@ export function resolveApp({
   macosId = id,
   version,
   scheme,
+  icon = "./public/app-icon.png",
+  iconBackgroundColor = "#F8F5EF",
   platforms = [],
   updates,
 }: Project) {
@@ -91,7 +95,7 @@ export function resolveApp({
         name,
         ...(version && { version }),
         scheme: scheme.toLowerCase(),
-        icon: { source: "./public/app-icon.png", backgroundColor: "#F8F5EF" },
+        icon: { source: icon, backgroundColor: iconBackgroundColor },
       },
       web: {
         defaultRenderMode: "ssg",

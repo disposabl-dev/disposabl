@@ -725,7 +725,12 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               }}
             >
               <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
-                <AppGlyphTile name={mentionedApp.name} slug={mentionedApp.slug} size={32} />
+                <AppGlyphTile
+                  name={mentionedApp.name}
+                  slug={mentionedApp.slug}
+                  iconUrl={mentionedApp.iconUrl}
+                  size={32}
+                />
                 <div className="ds-row" style={{ minWidth: 0, gap: 8 }}>
                   <span
                     className="ds-truncate"

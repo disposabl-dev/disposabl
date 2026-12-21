@@ -72,3 +72,70 @@ export function brandDeployment<T extends { platform: string; url?: string }>(d:
   const url = origin + path + parsed.search + parsed.hash;
   return url === d.url ? d : { ...d, url };
 }
+
+const PACKAGE_NAME_RE = /^[a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*){1,7}$/;
+const MAX_PACKAGE_NAME_LEN = 150;
+export const MAX_APP_ICON_BYTES = 5 * 1024 * 1024;
+export const MAX_APP_ICON_SVG_BYTES = 64 * 1024;
+export const ALLOWED_APP_ICON_TYPES = new Set(["image/png", "image/jpeg", "image/webp", "image/svg+xml"]);
+
+const cleanPackageSegment = (value: string, fallback: string) => {
+  const cleaned = value.toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 48);
+  if (!cleaned) return fallback;
+  return /^[a-z]/.test(cleaned) ? cleaned : `a${cleaned}`;
+};
+
+export function defaultPackageName(githubOwner: string, slug: string): string {
+  return `com.${cleanPackageSegment(githubOwner, "disposabl")}.${cleanPackageSegment(slug, "app")}`;
+}
+
+export function normalizePackageName(raw: string): string {
+  const normalized = raw.trim().toLowerCase();
+  ensure(
+    normalized.length <= MAX_PACKAGE_NAME_LEN && PACKAGE_NAME_RE.test(normalized),
+    "Use a reverse-domain package name like com.yourname.myapp (letters, numbers, and dots).",
+  );
+  return normalized;
+}
+
+export function sanitizeArtifactBaseName(appName: string, fallbackSlug: string): string {
+  const cleaned = appName
+    .normalize("NFKC")
+    .replace(/[\p{Cc}\p{Cf}]/gu, "")
+    .replace(/[/\\:*?"<>|]/g, " ")
+    .replace(/\s+/g, " ")
+    .replace(/^[.\s]+|[.\s]+$/g, "")
+    .slice(0, 80)
+    .trim();
+  return cleaned || fallbackSlug.trim() || "app";
+}
+
+export function artifactFilename(appName: string, fallbackSlug: string, extension: string): string {
+  const base = sanitizeArtifactBaseName(appName, fallbackSlug);
+  return extension === "sim.zip" ? `${base} iOS Simulator.zip` : `${base}.${extension}`;
+}
+
+export function contentDispositionAttachment(filename: string): string {
+  const asciiFallback =
+    filename
+      .replace(/[^\x20-\x7e]/g, "_")
+      .replace(/["\\]/g, "")
+      .replace(/\s+/g, " ")
+      .trim() || "download";
+  const encoded = encodeURIComponent(filename).replace(
+    /['()*]/g,
+    (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
+  return `attachment; filename="${asciiFallback}"; filename*=UTF-8''${encoded}`;
+}
+
+const UNSAFE_SVG_RE =
+  /<\s*(?:script|foreignObject|iframe|object|embed|audio|video)\b|\bon[a-z]+\s*=|javascript\s*:|data\s*:\s*text\/html|(?:xlink:)?href\s*=\s*["']\s*(?:https?:|\/\/)/i;
+
+export function sanitizeSvgIcon(raw: string): string {
+  const trimmed = raw.trim();
+  ensure(trimmed.length > 0 && new TextEncoder().encode(trimmed).byteLength <= MAX_APP_ICON_SVG_BYTES, "App icon SVG must be 64 KB or smaller.");
+  ensure(/^<svg\b[^>]*>[\s\S]*<\/svg>$/i.test(trimmed), "App icon SVG must be a valid <svg>...</svg> document.");
+  ensure(!UNSAFE_SVG_RE.test(trimmed), "App icon SVG cannot contain scripts, event handlers, or external links.");
+  return trimmed;
+}

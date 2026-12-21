@@ -5,21 +5,59 @@ import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
 import { requireConnections } from "../connections/flows";
 import { resolveStoreGithubEntries } from "../connections/stores";
-import { appSecretScope, ensure, hashState, sealSecret, secretFingerprint } from "../lib/core";
+import {
+  appSecretScope,
+  defaultPackageName,
+  ensure,
+  hashState,
+  normalizePackageName,
+  sanitizeSvgIcon,
+  sealSecret,
+  secretFingerprint,
+} from "../lib/core";
 import schema from "../schema";
 
-const { name, platforms, features } = schema.doc("apps").fields;
-export const createFields = { name, platforms: v.optional(platforms), features };
+const { name, platforms, features, packageName, iconStorageId } = schema.doc("apps").fields;
+export const createFields = {
+  name,
+  platforms: v.optional(platforms),
+  features,
+  packageName,
+  iconStorageId,
+  iconSvg: v.optional(v.string()),
+};
+export const setBrandingFields = {
+  appId: v.id("apps"),
+  packageName: v.optional(v.string()),
+  iconStorageId: v.optional(v.id("_storage")),
+  iconSvg: v.optional(v.string()),
+  clearIcon: v.optional(v.boolean()),
+};
+export const brandingActionResult = v.object({
+  appId: v.id("apps"),
+  packageName: v.string(),
+  iconUrl: v.optional(v.string()),
+});
 export const deleteFields = { appId: v.id("apps") };
 export const deleteResult = v.object({ appId: v.id("apps"), deletedGithubRepo: v.boolean(), deletedConvexProject: v.boolean(), deletedPreviews: v.number(), deletedDeployments: v.number(), deletedFiles: v.number() });
 const args = { userId: v.id("users"), ...createFields };
+const setBrandingArgs = { userId: v.id("users"), ...setBrandingFields };
 
-export const create = internalAction({ platforms: true, description: "Create new apps.", args, returns: v.id("apps"), handler: createApp });
+export const create = internalAction({ platforms: true, description: "Create new apps with optional package name and logo.", args, returns: v.id("apps"), handler: createApp });
+export const setBranding = internalAction({
+  platforms: true,
+  description: "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
+  args: setBrandingArgs,
+  returns: brandingActionResult,
+  handler: setAppBranding,
+});
 
 export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>): Promise<Id<"apps">> {
   const tStart = Date.now(), log = (event: string, durationMs: number, data?: Record<string, unknown>) => ctx.runMutation(internal.telemetry.logEvent, { category: "app", event, userId: input.userId, durationMs, data }).catch(() => {});
   const { userId, platforms = [], features } = input, appName = input.name.trim(), len = [...appName].length;
   ensure(len >= 3 && len <= 100 && /[\p{L}\p{N}]/u.test(appName) && !/[\p{Cc}]/u.test(appName), "Use a name of 3–100 characters containing a letter or number.");
+  const explicitPackageName = input.packageName !== undefined ? normalizePackageName(input.packageName) : undefined;
+  const cleanSvg = input.iconSvg !== undefined ? sanitizeSvgIcon(input.iconSvg) : undefined;
 
   const tConn = Date.now();
   const { github, teamId, createRepo, deleteRepo, getRepoPublicKey, putRepoSecret, createConvexProject } = await requireConnections(ctx, userId);
@@ -58,9 +96,23 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   const syncedAt = Date.now();
   void log("github_put_secrets", syncedAt - tSecrets, { slug, count: prepared.encrypted.length });
 
+  let resolvedIconStorageId = input.iconStorageId;
+  if (!resolvedIconStorageId && cleanSvg) {
+    resolvedIconStorageId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
+  }
+  const resolvedPackageName = explicitPackageName ?? defaultPackageName(github.owner, slug);
+
   const appId = await ctx.runMutation(internal.apps.internal.create, {
-    target: { ...target, from: attempt }, githubRepoName: slug, githubRepositoryId, convexProjectId: convexProject.projectId, convexSiteUrl: convexProject.convexSiteUrl,
-    feedbackKeyHash, platforms: [...new Set(["web" as const, ...platforms])], features: features && [...new Set(features)],
+    target: { ...target, from: attempt },
+    packageName: resolvedPackageName,
+    ...(resolvedIconStorageId ? { iconStorageId: resolvedIconStorageId } : {}),
+    githubRepoName: slug,
+    githubRepositoryId,
+    convexProjectId: convexProject.projectId,
+    convexSiteUrl: convexProject.convexSiteUrl,
+    feedbackKeyHash,
+    platforms: [...new Set(["web" as const, ...platforms])],
+    features: features && [...new Set(features)],
   });
   const persistEntries: Array<{ name: string; value: string; target: "github" | "convex"; syncedGithubAt?: number; syncedConvexAt?: number }> = [
     ...prepared.appSecrets.map((s) => ({ ...s, target: "github" as const, syncedGithubAt: syncedAt })),
@@ -77,8 +129,27 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
     })),
   );
   await ctx.runMutation(internal.apps.secrets.upsertMany, { userId, appId, rows: sealedRows });
-  void log("app_create_done", Date.now() - tStart, { appId, slug, owner: github.owner });
+  void log("app_create_done", Date.now() - tStart, { appId, slug, packageName: resolvedPackageName, owner: github.owner });
   return appId;
+}
+
+export async function setAppBranding(
+  ctx: ActionCtx,
+  input: ObjectType<typeof setBrandingArgs>,
+): Promise<ObjectType<typeof brandingActionResult.fields>> {
+  const { userId, appId, packageName: pkg, clearIcon } = input;
+  const cleanSvg = !clearIcon && input.iconSvg !== undefined ? sanitizeSvgIcon(input.iconSvg) : undefined;
+  let nextIconStorageId = input.iconStorageId;
+  if (!clearIcon && !nextIconStorageId && cleanSvg) {
+    nextIconStorageId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
+  }
+  return ctx.runMutation(internal.apps.internal.updateBranding, {
+    userId,
+    appId,
+    ...(pkg !== undefined ? { packageName: pkg } : {}),
+    ...(nextIconStorageId !== undefined ? { iconStorageId: nextIconStorageId } : {}),
+    ...(clearIcon !== undefined ? { clearIcon } : {}),
+  });
 }
 
 export async function deleteApp(ctx: ActionCtx, { userId, appId }: { userId: Id<"users">; appId: Id<"apps"> }): Promise<ObjectType<typeof deleteResult.fields>> {

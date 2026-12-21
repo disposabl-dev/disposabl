@@ -45,6 +45,7 @@ import {
   useLiveWorkspaceData,
   useOfflineWorkspaceData,
   type SendAttachmentInput,
+  type UpdateAppBrandingInput,
   type WorkspaceBackendData,
   type WorkspaceChatData,
 } from '../../lib/workspaceData'
@@ -105,7 +106,12 @@ export type WorkspaceContextValue = {
     name: string
     platforms: PlatformKey[]
     features: Array<'authentication'>
+    packageName?: string
+    iconSvg?: string
   }) => Promise<string>
+  updateAppBranding: (
+    input: UpdateAppBrandingInput,
+  ) => Promise<{ packageName: string; iconUrl?: string }>
   deleteApp: (appId: string) => Promise<void>
   connections: ConnectionsState
   connectionsLoaded: boolean
@@ -342,6 +348,7 @@ function WorkspaceProviderInner({
     credits,
     activePlan,
     createApp,
+    updateAppBranding,
     deleteApp,
     connections,
     connectionsLoaded,
@@ -493,6 +500,7 @@ function WorkspaceProviderInner({
       credits,
       activePlan,
       createApp,
+      updateAppBranding,
       deleteApp,
       connections,
       connectionsLoaded,
@@ -555,6 +563,7 @@ function WorkspaceProviderInner({
       connectionsLoaded,
       consumeAppsSearchFocus,
       createApp,
+      updateAppBranding,
       credits,
       deleteApp,
       effectiveTab,

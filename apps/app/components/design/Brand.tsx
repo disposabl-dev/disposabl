@@ -1,6 +1,7 @@
 import { platform } from 'one'
 import { Glass } from 'one/ui'
-import type { ComponentProps, ReactNode } from 'react'
+import { useEffect, useState, type ComponentProps, type ReactNode } from 'react'
+import { resolveAppIconDesign, type AppIconMotif } from '../../lib/appIcon'
 import { MaterialSurface } from './MaterialSurface'
 import { useAppScheme } from '../../lib/useScheme'
 
@@ -86,33 +87,189 @@ export function DisposablInlineLoader() {
   return <SpinBrand size={18} mark={10} />
 }
 
-const TILE_PALETTES = [
-  { bg: 'light-dark(#e9e5dc, #1b1d21)', fg: 'light-dark(#101a32, #f8f5ef)' },
-  { bg: 'light-dark(#e4eae5, #16201b)', fg: 'light-dark(#143828, #d9efe3)' },
-  { bg: 'light-dark(#efe3df, #241918)', fg: 'light-dark(#5f1d17, #f8dbd6)' },
-  { bg: 'light-dark(#e4e8f0, #181e2a)', fg: 'light-dark(#1a2d52, #dce6f8)' },
-  { bg: 'light-dark(#eee8da, #221e16)', fg: 'light-dark(#4e3610, #f4e6c4)' },
-] as const
+function AppIconMotifGlyph({
+  motif,
+  fg,
+  accent,
+}: {
+  motif: AppIconMotif
+  fg: string
+  accent: string
+}) {
+  switch (motif) {
+    case 'cloche':
+      return (
+        <>
+          <circle cx={32} cy={18} r={3} fill={accent} />
+          <path d="M16 39a16 16 0 0 1 32 0H16Z" fill={fg} />
+          <rect x={13} y={42} width={38} height={4.5} rx={2.25} fill={accent} />
+        </>
+      )
+    case 'chevron':
+      return (
+        <>
+          <path d="M18 44 32 18l14 26-14-7-14 7Z" fill={fg} />
+          <path d="M24.5 46.5 32 34l7.5 12.5-7.5-3.2-7.5 3.2Z" fill={accent} />
+        </>
+      )
+    case 'envelope':
+      return (
+        <>
+          <rect x={14} y={19} width={36} height={26} rx={5.5} fill={fg} />
+          <path
+            d="M17.5 23.5 32 34.5l14.5-11"
+            stroke={accent}
+            strokeWidth={3.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+          <circle cx={46} cy={20} r={4.5} fill={accent} />
+        </>
+      )
+    case 'compass':
+      return (
+        <>
+          <circle cx={32} cy={32} r={17} stroke={accent} strokeWidth={3} fill="none" />
+          <path d="M39.5 24.5 35 35l-10.5 4.5L29 29l10.5-4.5Z" fill={fg} />
+          <circle cx={32} cy={32} r={2.4} fill={accent} />
+        </>
+      )
+    case 'layers':
+      return (
+        <>
+          <path d="M32 16 48 25 32 34 16 25 32 16Z" fill={fg} />
+          <path
+            d="M16 33.5 32 42.5 48 33.5"
+            stroke={accent}
+            strokeWidth={3.6}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+          <path
+            d="M16 41.5 32 50.5 48 41.5"
+            stroke={fg}
+            strokeOpacity={0.72}
+            strokeWidth={3.2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            fill="none"
+          />
+        </>
+      )
+    case 'spark':
+      return (
+        <>
+          <path
+            d="M32 13c1.6 10.2 8.8 17.4 19 19-10.2 1.6-17.4 8.8-19 19-1.6-10.2-8.8-17.4-19-19 10.2-1.6 17.4-8.8 19-19Z"
+            fill={fg}
+          />
+          <circle cx={46.5} cy={17.5} r={3.2} fill={accent} />
+        </>
+      )
+    case 'orbit':
+      return (
+        <>
+          <ellipse
+            cx={32}
+            cy={32}
+            rx={19}
+            ry={9.5}
+            transform="rotate(-28 32 32)"
+            stroke={accent}
+            strokeWidth={3.2}
+            fill="none"
+          />
+          <circle cx={32} cy={32} r={8.5} fill={fg} />
+          <circle cx={46} cy={23} r={3.4} fill={fg} />
+        </>
+      )
+    case 'wave':
+      return (
+        <>
+          <path
+            d="M14 33c4.5-8 9.5-8 14 0s9.5 8 14 0 5.5-5 8-2"
+            stroke={fg}
+            strokeWidth={4.4}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <path
+            d="M14 43c4.5-6 9.5-6 14 0s9.5 6 14 0 5.5-4 8-1.5"
+            stroke={accent}
+            strokeWidth={3.4}
+            strokeLinecap="round"
+            fill="none"
+          />
+          <circle cx={24} cy={21} r={3.5} fill={accent} />
+        </>
+      )
+    case 'aperture':
+      return (
+        <>
+          <circle cx={32} cy={32} r={16.5} stroke={fg} strokeWidth={3.4} fill="none" />
+          <circle cx={32} cy={32} r={7} fill={accent} />
+          <path
+            d="M32 15.5 39 28M46.3 23.8 39 36.2M46.3 40.2 32 40.2M32 48.5 25 36M17.7 40.2 25 27.8M17.7 23.8 32 23.8"
+            stroke={fg}
+            strokeWidth={2.4}
+            strokeLinecap="round"
+          />
+        </>
+      )
+    case 'prism':
+    default:
+      return (
+        <>
+          <path d="M32 14 49 44H15L32 14Z" fill={fg} />
+          <path d="M32 14 49 44H32V14Z" fill={accent} fillOpacity={0.55} />
+        </>
+      )
+  }
+}
 
 export function AppGlyphTile({
   name,
   slug,
+  iconUrl,
   size = 40,
+  variantOffset = 0,
 }: {
   name: string
   slug: string
+  iconUrl?: string | null
   size?: number
+  variantOffset?: number
 }) {
-  let hash = 0
-  for (let i = 0; i < slug.length; i++) hash = (hash * 31 + slug.charCodeAt(i)) >>> 0
-  const palette = TILE_PALETTES[hash % TILE_PALETTES.length]!
-  const words = name.trim().split(/\s+/).filter(Boolean)
-  const initials =
-    words.length >= 2
-      ? `${words[0]![0] ?? ''}${words[1]![0] ?? ''}`.toUpperCase()
-      : (name.trim().slice(0, 2) || 'AP').toUpperCase()
-  const radius = Math.max(6, Math.round(size * 0.25))
-  const fontSize = Math.max(11, Math.round(size * 0.35))
+  const [imgFailed, setImgFailed] = useState(false)
+  useEffect(() => {
+    setImgFailed(false)
+  }, [iconUrl])
+
+  const radius = Math.max(6, Math.round(size * 0.24))
+  if (iconUrl && !imgFailed) {
+    return (
+      <img
+        src={iconUrl}
+        alt=""
+        aria-hidden="true"
+        onError={() => setImgFailed(true)}
+        style={{
+          width: size,
+          height: size,
+          borderRadius: radius,
+          objectFit: 'cover',
+          flexShrink: 0,
+          display: 'block',
+          border: '1px solid var(--ds-border)',
+          backgroundColor: 'var(--ds-surface-2)',
+        }}
+      />
+    )
+  }
+
+  const { palette, motif, gradientId } = resolveAppIconDesign(name, slug, variantOffset)
 
   return (
     <div
@@ -121,22 +278,43 @@ export function AppGlyphTile({
         width: size,
         height: size,
         borderRadius: radius,
-        backgroundColor: palette.bg,
-        color: palette.fg,
+        overflow: 'hidden',
         border: '1px solid var(--ds-border)',
         display: 'inline-flex',
         alignItems: 'center',
         justifyContent: 'center',
         flexShrink: 0,
-        fontSize,
-        fontWeight: 600,
-        letterSpacing: 0,
+        backgroundColor: palette.bgEnd,
       }}
     >
-      {initials}
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 64 64"
+        fill="none"
+        style={{ width: size, height: size, display: 'block' }}
+      >
+        <defs>
+          <linearGradient
+            id={gradientId}
+            x1={8}
+            y1={6}
+            x2={56}
+            y2={58}
+            gradientUnits="userSpaceOnUse"
+          >
+            <stop offset="0%" stopColor={palette.bgStart} />
+            <stop offset="100%" stopColor={palette.bgEnd} />
+          </linearGradient>
+        </defs>
+        <rect width={64} height={64} fill={`url(#${gradientId})`} />
+        <AppIconMotifGlyph motif={motif} fg={palette.fg} accent={palette.accent} />
+      </svg>
     </div>
   )
 }
+
+export const AppIconTile = AppGlyphTile
 
 /**
  * Cross-platform floating chrome surface:

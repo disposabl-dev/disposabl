@@ -287,7 +287,7 @@ export function DesktopRail({
                   }}
                   style={{ minHeight: 34, padding: '0 8px', gap: 8 }}
                 >
-                  <AppGlyphTile name={app.name} slug={app.slug} size={20} />
+                  <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={20} />
                   <span
                     className="ds-truncate"
                     style={{ flex: 1, textAlign: 'left', fontSize: 13.5, fontWeight: 500 }}
