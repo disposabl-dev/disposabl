@@ -12,6 +12,7 @@ Follow this workflow by default for every feature, bug fix, UI/design change, or
 Once the user asks for a change, run **Steps 1 → 6 continuously without stopping to ask** whether to run tests, update `CHANGELOG.md`, commit, push, open a PR, record Proof v2, watch CI, or merge a Tier 1 (`LOW RISK`) PR:
 
 - **Ask up front** only if a missing product decision would materially change what you build.
+- **Keep changes minimal and upstream shared fixes:** Avoid speculative UI/modals or broad refactors beyond what was asked. When a change belongs in the shared starter, kit, CI pipeline, or skills (`packages/create-disposabl-app/`, `packages/disposabl-kit/`, `.agents/skills/`), make it cleanly in `create-disposabl-app` as well so both repos stay aligned.
 - **Maximize automated confidence**: add targeted unit/UI tests, run `--sheet` visual hill-climbing, record assertion-backed Proof v2 (`--steps` + `--post-pr`), and let CI (`web` + `pr-proof`) verify the exact PR head SHA.
 - **Auto-merge vs. Human Handoff**:
   - **Tier 1 (`LOW RISK`)** → merge automatically once CI is green and the proof SHA matches `HEAD`, then remove the worktree.

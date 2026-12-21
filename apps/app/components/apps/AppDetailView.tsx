@@ -18,7 +18,6 @@ import {
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon, PreviewStatusIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
-import { AppBrandingModal } from './AppBrandingModal'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
@@ -88,7 +87,6 @@ export function AppDetailView({
   const [previewSearch, setPreviewSearch] = useState('')
   const [previewFilter, setPreviewFilter] = useState<'all' | 'open' | 'archived'>('all')
   const [qrOpen, setQrOpen] = useState(false)
-  const [brandingOpen, setBrandingOpen] = useState(false)
   const [devOpen, setDevOpen] = useState(false)
   const [errorInspect, setErrorInspect] = useState<AppDeployment | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -204,38 +202,13 @@ export function AppDetailView({
             className="ds-row"
             style={{ gap: 14, flex: '1 1 240px', minWidth: 'min(100%, 220px)' }}
           >
-            <button
-              type="button"
-              className="ds-btn ds-detail-icon-btn"
-              aria-label={`Edit ${app.name} logo and package name`}
-              onClick={() => {
-                hapticSelection()
-                setBrandingOpen(true)
-              }}
-            >
-              <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={56} />
-            </button>
+            <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={56} />
             <div className="ds-col" style={{ flex: 1, minWidth: 0, gap: 3 }}>
               <h2 className="ds-detail-hero-title ds-truncate">{app.name}</h2>
               <span className="ds-detail-hero-meta ds-truncate">
                 {platformSummary ? `${platformSummary} · ` : ''}
                 {formatRelativeTime(app.lastActivityAt)}
               </span>
-              {app.packageName ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-detail-pkg-btn ds-mono"
-                  aria-label={`Copy package name ${app.packageName}`}
-                  onClick={() => {
-                    void copyText(app.packageName!)
-                    hapticSelection()
-                    showToast('Package name copied', 'success')
-                  }}
-                >
-                  <span className="ds-truncate">{app.packageName}</span>
-                  <Glyph name="copy" size={11} color="var(--ds-ink-muted)" />
-                </button>
-              ) : null}
             </div>
           </div>
           <div className="ds-row" style={{ gap: 8, flexShrink: 0, flexWrap: 'wrap' }}>
@@ -271,18 +244,6 @@ export function AppDetailView({
                 <Glyph name="more" size={16} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
-                <Menu.Item
-                  className="ds-menu-item"
-                  onClick={() => {
-                    hapticSelection()
-                    setBrandingOpen(true)
-                  }}
-                >
-                  <Menu.ItemIcon ios={{ name: 'app.badge' }}>
-                    <Glyph name="image" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>App identity & logo</span>
-                </Menu.Item>
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
@@ -456,18 +417,6 @@ export function AppDetailView({
                 <Glyph name="more" size={15} />
               </Menu.Trigger>
               <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
-                <Menu.Item
-                  className="ds-menu-item"
-                  onClick={() => {
-                    hapticSelection()
-                    setBrandingOpen(true)
-                  }}
-                >
-                  <Menu.ItemIcon ios={{ name: 'app.badge' }}>
-                    <Glyph name="image" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>App identity & logo</span>
-                </Menu.Item>
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
@@ -959,8 +908,6 @@ export function AppDetailView({
           <QrShareModal open onOpenChange={setQrOpen} app={app} />
         </Suspense>
       ) : null}
-
-      <AppBrandingModal open={brandingOpen} onOpenChange={setBrandingOpen} app={app} />
 
       <AlertDialog.Root
         open={deleteOpen}

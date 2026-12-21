@@ -145,7 +145,8 @@ describe("app branding, package names, and artifact filenames", () => {
     const nextIconId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], { type: "image/png" })),
     );
-    const updated = await authed.mutation(api.apps.index.updateBranding, {
+    const updated = await t.mutation(internal.apps.internal.updateBranding, {
+      userId,
       appId,
       packageName: "dev.acme.pocketchef",
       iconStorageId: nextIconId,

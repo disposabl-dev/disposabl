@@ -120,8 +120,8 @@ function PublishModalInner({
   const [playJson, setPlayJson] = useState('')
 
   // Per-app store binding fields
-  const [identifier, setIdentifier] = useState(
-    () => app.packageName || defaultIdentifierForApp(app.slug, app.githubOwner, defaultStore),
+  const [identifier, setIdentifier] = useState(() =>
+    defaultIdentifierForApp(app.slug, app.githubOwner, defaultStore),
   )
   const [autoPublish, setAutoPublish] = useState(true)
   const [rolloutMode, setRolloutMode] = useState<RolloutMode>('full')
@@ -169,7 +169,7 @@ function PublishModalInner({
       setRolloutMode(cfg.rolloutMode)
       setShowSetup(false)
     } else {
-      setIdentifier(app.packageName || defaultIdentifierForApp(app.slug, app.githubOwner, store))
+      setIdentifier(defaultIdentifierForApp(app.slug, app.githubOwner, store))
       setAutoPublish(true)
       setRolloutMode('full')
       setShowSetup(true)
@@ -1482,7 +1482,7 @@ function DemoPublishModal({
                 (store === 'apple'
                   ? prev.configs.apple?.identifier
                   : prev.configs.play?.identifier) ??
-                (app.packageName || defaultIdentifierForApp(app.slug, app.githubOwner, store)),
+                defaultIdentifierForApp(app.slug, app.githubOwner, store),
               versionName,
               buildNumber,
               status: 'submitted',

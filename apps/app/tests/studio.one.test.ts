@@ -103,23 +103,12 @@ test('mobile bottom dock navigates between Chat, Apps, and Guides and New App op
   await app.clock.advance(80)
   await expect(app.getByRole('textbox', { name: 'Search apps' })).toExist()
 
-  // Tapping Create new app opens adaptive New App modal with app identity, logo, and platform controls
+  // Tapping Create new app opens adaptive New App modal with compact platform dropdown
   await app.getByRole('button', { name: 'Create new app' }).tap()
   await app.clock.advance(80)
-  await expect(app.getByRole('textbox', { name: 'App name' })).toExist()
-  await expect(app.getByRole('textbox', { name: 'Package name' })).toExist()
-  await expect(app.getByRole('button', { name: 'Upload app logo' })).toExist()
-  await expect(app.getByRole('button', { name: 'Generate app logo' })).toExist()
   await expect(app.getByRole('textbox', { name: 'Describe your app' })).toExist()
   await expect(app.getByRole('button', { name: 'Target platforms: Web, iOS, Android' })).toExist()
   await expect(app.getByRole('button', { name: 'Dinner timer & grocery list' })).toExist()
-  await expect(app.getByRole('button', { name: 'Start building' })).toExist()
-
-  // Typing an app name with spaces enables Start building and generates a logo cleanly
-  await app.getByRole('textbox', { name: 'App name' }).fill('Garden Planner')
-  await app.clock.advance(40)
-  await app.getByRole('button', { name: 'Generate app logo' }).tap()
-  await app.clock.advance(40)
   await expect(app.getByRole('button', { name: 'Start building' })).toExist()
 })
 
@@ -250,29 +239,4 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await pendingChip.tap()
   await app.clock.advance(80)
   await expect(app.getByText('Build in progress. Link updates automatically when ready.')).toExist()
-})
-
-test('app details displays package name and opens app identity & logo editor', async () => {
-  const app = await open({
-    path: '/apps',
-    width: 390,
-    height: 844,
-    appearance: 'dark',
-  })
-
-  await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
-  await app.clock.advance(80)
-
-  await expect(
-    app.getByRole('button', { name: 'Copy package name dev.disposabl.pocketchef' }),
-  ).toExist()
-
-  await app.getByRole('button', { name: 'Edit Pocket Chef logo and package name' }).tap()
-  await app.clock.advance(200)
-
-  await expect(app.getByRole('heading', { name: 'App identity' })).toExist()
-  await expect(app.getByRole('textbox', { name: 'Package name' })).toExist()
-  await expect(app.getByRole('button', { name: 'Upload app logo' })).toExist()
-  await expect(app.getByRole('button', { name: 'Generate new logo' })).toExist()
-  await expect(app.getByRole('button', { name: 'Save changes' })).toExist()
 })
