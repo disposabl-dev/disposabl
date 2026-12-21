@@ -2,6 +2,15 @@
 
 ## 2026-12-21
 
+### Store-ready subscriptions, mobile store policy compliance, and fresh store previews
+Platforms: iOS, Android, Mac, Web
+
+Subscriptions on TestFlight and App Store Review now verify reliably, and mobile builds strictly link only to official TestFlight and Google Play releases.
+
+- Fixed in-app subscription verification for TestFlight, App Store Review, and Google Play license testers, including subscriptions and renewals without an existing account token.
+- Mobile apps on iPhone and Android now only open official TestFlight, App Store, or Google Play links (or guide you to Store Publishing) and never show direct binary downloads or browser sideload handoffs, while Mac and Web retain full download options.
+- Updated App Store, Google Play, Mac, and iPhone Duo store screenshots and listing metadata to match the redesigned studio.
+
 ### Custom app logos, package names, and real installer filenames
 Platforms: iOS, Android, Mac, Web
 

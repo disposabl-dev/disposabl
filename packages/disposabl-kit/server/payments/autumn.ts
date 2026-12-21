@@ -43,6 +43,7 @@ export type VerifiedPurchase = {
   store: Store;
   account: string;
   legacyOwnership?: boolean;
+  sandbox?: boolean;
   product: StoreProduct;
   order: string;
   expires?: number;
@@ -261,7 +262,9 @@ export function billing(secretKey: string, customer_id: string) {
       if (store === "test" && !sandbox) throw new ConvexError("Test purchases are unavailable.");
       // One deterministic ID per paid period / consumable. Autumn enforces its
       // uniqueness even if a notification races a restore or the original sale.
-      const subscription_id = store + "_" + order;
+      // Prefix sandbox transactions separately so TestFlight/App Review IDs never collide with live orders.
+      const subscription_id =
+        store !== "test" && purchase.sandbox ? `${store}_sandbox_${order}` : `${store}_${order}`;
       const params = { subscription_id, no_billing_changes: true };
       const state = await customer();
       const existing = state.subscriptions.find((sub) => sub.id === subscription_id);

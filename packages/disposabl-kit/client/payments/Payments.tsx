@@ -20,6 +20,16 @@ import './payments.css'
 type Props = { store?: NativeStore; es?: boolean; visible?: boolean; site?: string; defaultExpanded?: boolean }
 type Status = typeof api.payments.current._returnType
 
+function paymentErrorMessage(error: unknown, fallback: string): string {
+  if (error && typeof error === 'object') {
+    const data = 'data' in error ? (error as { data?: unknown }).data : undefined
+    if (typeof data === 'string' && data.trim().length > 0 && data.trim().length <= 140) {
+      return data.trim()
+    }
+  }
+  return fallback
+}
+
 export function Payments({ defaultExpanded = true, site }: { defaultExpanded?: boolean; site?: string } = {}) {
   return usePaymentPanel({ defaultExpanded, site })
 }
@@ -164,13 +174,12 @@ function usePaymentPanelController({
         setBusy(false)
         setNotice('')
       },
-      fail() {
+      fail(error?: unknown) {
         setBusy(false)
-        setNotice(
-          es
-            ? 'No se pudo verificar la compra. Vuelve a intentarlo.'
-            : 'Couldn’t verify the purchase. Try restoring purchases.',
-        )
+        const fallback = es
+          ? 'No se pudo verificar la compra. Vuelve a intentarlo.'
+          : 'Couldn’t verify the purchase. Try restoring purchases.'
+        setNotice(paymentErrorMessage(error, fallback))
       },
     }),
     [sync, refresh, es],
@@ -217,7 +226,15 @@ function usePaymentPanelController({
           const loaded = offers ?? (await store.load().catch(() => ({}) as Record<string, Offer>))
           if (!offers) setOffers(loaded)
           const offer = loaded[product.id]
-          if (!offer) return events.cancel()
+          if (!offer) {
+            setBusy(false)
+            setNotice(
+              es
+                ? 'Este plan aún no está disponible en la tienda.'
+                : 'This plan isn’t available in the store yet.',
+            )
+            return
+          }
           const account = await prepare({ productId: product.id, store: store.id })
           await store.buy(product, offer, account, events)
         } else {
@@ -225,8 +242,8 @@ function usePaymentPanelController({
           await openCheckout(url)
           setBusy(false)
         }
-      } catch {
-        events.fail()
+      } catch (error) {
+        events.fail(error)
       }
     },
     [busy, order, store, testing, beginTest, offers, events, prepare, open],
@@ -272,8 +289,8 @@ function usePaymentPanelController({
       await refresh()
       setBusy(false)
       setNotice((prev) => prev || (es ? 'Compras sincronizadas.' : 'Purchases synced.'))
-    } catch {
-      events.fail()
+    } catch (error) {
+      events.fail(error)
     }
   }
 

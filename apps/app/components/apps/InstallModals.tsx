@@ -2,11 +2,7 @@ import { ModalClose, Segmented } from '@disposabl/kit/client/ui'
 import { One, platform } from 'one'
 import { Dialog } from 'one/ui'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import {
-  browserInstallUrl,
-  resolveBinaryArtifactUrl,
-  resolveStoreUrl,
-} from '../../lib/appDistribution'
+import { resolveBinaryArtifactUrl, resolveStoreUrl } from '../../lib/appDistribution'
 import { copyText, hapticSelection, openExternalUrl } from '../../lib/native'
 import { encodeQrVector } from '../../lib/qr'
 import type { AppItem } from '../../lib/types'
@@ -146,7 +142,6 @@ function MobileInstallModal({
   const isIos = kind === 'ios'
   const storeUrl = resolveStoreUrl(app, kind, downloadUrl)
   const binaryUrl = resolveBinaryArtifactUrl(app, kind, downloadUrl)
-  const handoffUrl = browserInstallUrl(app.slug, kind)
   const [choice, setChoice] = useState<InstallChoiceId>(() =>
     IS_MACOS && onOpenNearby ? 'mac' : 'direct',
   )
@@ -183,12 +178,18 @@ function MobileInstallModal({
       <ModalShell
         open={open}
         onOpenChange={onOpenChange}
-        ariaLabel={`Install ${app.name} on ${isIos ? 'iPhone' : 'Android'}`}
-        title={isIos ? 'Install on iPhone' : 'Install on Android'}
+        ariaLabel={isIos ? `${app.name} on App Store & TestFlight` : `${app.name} on Google Play`}
+        title={isIos ? 'TestFlight & App Store' : 'Google Play'}
         leading={<PlatformIcon platform={kind} size={22} />}
       >
         <p className="ds-modal-lead">
-          Open in your browser to choose how to install on your phone.
+          {storeUrl
+            ? isIos
+              ? 'Open this release in TestFlight or the App Store.'
+              : 'Open this release on Google Play.'
+            : isIos
+              ? 'Publish this app to TestFlight or the App Store to install on iPhone.'
+              : 'Publish this app to Google Play to install on Android.'}
         </p>
         <button
           type="button"
@@ -196,11 +197,23 @@ function MobileInstallModal({
           style={{ width: '100%', minHeight: 44 }}
           onClick={() => {
             onOpenChange(false)
-            void openExternalUrl(handoffUrl)
+            if (storeUrl) {
+              void openExternalUrl(storeUrl)
+            } else if (onOpenPublish) {
+              onOpenPublish(isIos ? 'apple' : 'play')
+            }
           }}
         >
-          <span>Open in browser</span>
-          <Glyph name="external" size={14} />
+          <span>
+            {storeUrl
+              ? isIos
+                ? 'Open TestFlight'
+                : 'Open Google Play'
+              : isIos
+                ? 'Set up App Store'
+                : 'Set up Google Play'}
+          </span>
+          <Glyph name={storeUrl ? 'external' : 'chevron-right'} size={14} />
         </button>
       </ModalShell>
     )

@@ -11,10 +11,10 @@ import {
 } from 'react'
 import { platform as runtimePlatform } from 'one'
 import {
-  browserInstallUrl,
   devSurfaceCommand,
   findPlatformDeployment,
   isDevSurfacePlatform,
+  resolveStoreUrl,
 } from '../../lib/appDistribution'
 import {
   copyText,
@@ -429,7 +429,12 @@ function WorkspaceProviderInner({
       }
       if (target === 'ios' || target === 'android') {
         if (isStoreMobile) {
-          void openExternalUrl(browserInstallUrl(app.slug, target))
+          const officialUrl = resolveStoreUrl(app, target, dep?.url)
+          if (officialUrl) {
+            void openExternalUrl(officialUrl)
+          } else {
+            setPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+          }
           return
         }
         setInstallSheet({
@@ -442,10 +447,7 @@ function WorkspaceProviderInner({
         return
       }
       if (target === 'macos') {
-        if (isStoreMobile) {
-          void openExternalUrl(browserInstallUrl(app.slug, 'macos'))
-          return
-        }
+        if (isStoreMobile) return
         if (dep?.url) void openExternalUrl(dep.url)
         else showToast('macOS build is packaging')
         return

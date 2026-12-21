@@ -16,7 +16,8 @@ async function deliver(item: Transaction, events: StoreEvents, finish = true, re
     store: 'apple',
     token: item.id,
     subscription: isSubscription(product),
-    ...(restore && { signedTransaction: item.jws, restore: true }),
+    ...(item.jws ? { signedTransaction: item.jws } : {}),
+    ...(restore ? { restore: true } : {}),
   })
   if (!finish) return verified
   const delivery = verified.then(() => One.Purchases.finishTransaction(item.id))

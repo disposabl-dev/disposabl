@@ -32,16 +32,17 @@ Add these secrets in **GitHub → Settings → Secrets and variables → Actions
 
 ## 2. Convex Production Environment Variables (`patient-giraffe-483`)
 
-Set via `bunx convex env set --prod <KEY> <VALUE>`:
+Verified set on `prod:patient-giraffe-483`:
 
-| Env Var | Purpose |
-|---|---|
-| `AUTUMN_SECRET_KEY` | Live Autumn API secret key (`am_live_...`) |
-| `APP_STORE_ISSUER_ID` | Apple In-App Purchase API Issuer UUID |
-| `APP_STORE_KEY_ID` | Apple In-App Purchase API Key ID |
-| `APP_STORE_PRIVATE_KEY` | Apple In-App Purchase `.p8` key contents |
-| `GOOGLE_PLAY_SERVICE_ACCOUNT` | Google Play Service Account JSON (Android Publisher API read/acknowledge) |
-| `STORE_WEBHOOK_SECRET` | Random secret appended as `?token=<secret>` to webhook URLs |
+| Env Var | Status | Purpose |
+|---|---|---|
+| `AUTUMN_SECRET_KEY` | Configured (`am_sk_live_...`) | Live Autumn API secret key |
+| `APP_STORE_ISSUER_ID` | Configured | Apple In-App Purchase API Issuer UUID |
+| `APP_STORE_KEY_ID` | Configured (`M33VFJYU93`) | Apple In-App Purchase API Key ID |
+| `APP_STORE_PRIVATE_KEY` | Configured | Apple In-App Purchase `.p8` key contents (Production + Sandbox fallback for TestFlight & App Review) |
+| `GOOGLE_PLAY_SERVICE_ACCOUNT` | Configured | Google Play Service Account JSON (Android Publisher API read/acknowledge/consume) |
+| `STORE_WEBHOOK_SECRET` | Configured | Random secret appended as `?token=<secret>` to webhook URLs |
+| `AUTH_APPLE_CLIENT_ID`, `AUTH_APPLE_KEY_ID`, `AUTH_APPLE_TEAM_ID`, `AUTH_APPLE_PRIVATE_KEY` | **Required before iOS App Store submission** | Sign in with Apple (required by Apple Guideline 4.8 whenever Sign in with Google is enabled on iOS) |
 
 ---
 
@@ -49,11 +50,16 @@ Set via `bunx convex env set --prod <KEY> <VALUE>`:
 
 Ensure the three products match the exact simple billing rules across all 3 platforms:
 
-| Internal / Store Product ID | Autumn Product ID | Type | Price | Credits |
-|---|---|---|---|---|
-| `credits_500_monthly` | `disposabl_monthly` | Monthly Subscription | **$5 / month** | **750 credits / month** |
-| `disposabl_factory` | `disposabl_factory` | Monthly Subscription | **$49 / month** *(update from legacy $99)* | **10,000 credits / month** |
-| `credits_500_topup` | `disposabl_topup` | One-Time Consumable | **$5 once** | **500 credits (never expire)** |
+| Internal / Store Product ID | Autumn Product ID | Type | Price | Credits | Play Console Status |
+|---|---|---|---|---|---|
+| `credits_500_monthly` | `disposabl_monthly` | Monthly Subscription | **$5 / month** | **750 credits / month** | ACTIVE (`basePlanId: monthly`) |
+| `disposabl_factory` | `disposabl_factory` | Monthly Subscription | **$49 / month** | **10,000 credits / month** | **Create in Play Console (`basePlanId: monthly`)** |
+| `credits_500_topup` | `disposabl_topup` | One-Time Consumable | **$5 once** | **500 credits (never expire)** | ACTIVE (`purchaseOptionId: standard`) |
+
+### Pre-Provisioned App Review Accounts (Production `patient-giraffe-483`)
+- **Apple App Review**: `disposabl_ios_review` — Pro plan (`10,000` credits) active
+- **Google Play Review**: `disposabl_android_review` — Pro plan (`10,000` credits) active
+*(Enter the generated passwords in App Store Connect → App Review Information and Google Play Console → App access.)*
 
 ### Webhook Endpoints to Register
 - **Apple App Store Server Notifications V2** (Production & Sandbox):
