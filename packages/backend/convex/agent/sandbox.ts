@@ -9,11 +9,14 @@ import { env, type ActionCtx } from "../_generated/server";
 import { resolveConvexToken } from "../lib/convex";
 import { resolveGithubToken } from "../lib/github";
 import { MODELS, SANDBOX_SNAPSHOT } from "./config";
+import { buildBackgroundToolchainSyncCommand } from "./toolchainSync";
 
 const { boat: boatComp } = components;
 export const boat = new Boat(boatComp), SANDBOX_TYPE = "default" as const, READY_STATES = new Set(["ready", "idle", "running"]);
 export { SANDBOX_SNAPSHOT };
 const BROKEN_STATES = new Set(["error", "cancelled", "deleted"]), OPTS = { type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 3600 } as const;
+const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const lastWarmSyncAt = new Map<string, number>();
 const GH_CRED_HELPER = '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
 const MIME_EXT: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", gif: "image/gif" };
 
@@ -93,17 +96,32 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
     }
   }
   let peachReady: Promise<void> | undefined;
+  const peachKey = env.PEACH_API_KEY?.trim();
+  const keyB64 = peachKey ? Buffer.from(peachKey, "utf8").toString("base64") : undefined;
+  const now = Date.now();
   if (actionKind !== "warm") {
-    const peachKey = env.PEACH_API_KEY?.trim();
-    if (peachKey) {
-      const keyB64 = Buffer.from(peachKey, "utf8").toString("base64");
-      // Run Peach bridge bootstrap concurrently instead of blocking turn startup and first LLM token.
-      peachReady = boat.exec(ctx, {
-        ...ref,
-        command: `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`,
-        timeoutSeconds: 25,
-      }).then(() => undefined, () => undefined);
-    }
+    lastWarmSyncAt.set(ref.key, now);
+    const cmds = [
+      ...(keyB64
+        ? [`if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`]
+        : []),
+      buildBackgroundToolchainSyncCommand(keyB64),
+    ];
+    // Run Peach bridge bootstrap + non-blocking background One/Peach sync concurrently so
+    // sandbox boot, agent startup, and `disposabl devices` are never blocked or interrupted.
+    peachReady = boat.exec(ctx, {
+      ...ref,
+      command: cmds.join("\n"),
+      timeoutSeconds: 25,
+    }).then(() => undefined, () => undefined);
+  } else if (now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS) {
+    lastWarmSyncAt.set(ref.key, now);
+    // Warm sandboxes running past 6h silently kick off background sync with zero turn delay.
+    peachReady = boat.exec(ctx, {
+      ...ref,
+      command: buildBackgroundToolchainSyncCommand(keyB64),
+      timeoutSeconds: 10,
+    }).then(() => undefined, () => undefined);
   }
   await ctx.runMutation(internal.metering.startSandboxBilling, { userId });
   log("sandbox_ready", Date.now() - t0, { actionKind, snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, threadId });
@@ -185,7 +203,7 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
   });
   if (readOnly) return [listFiles, readFile, webSearch];
   return [
-    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); if (peachReady && /\bpeach\b/i.test(command)) await peachReady; const r = await boat.exec(ctx, { ...ref, command: `export PATH="$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(redactSecrets(r.stdout)), stderr: trim(redactSecrets(r.stderr)) }; }),
+    hostTool<{ command: string; timeoutSeconds?: number }>("bash", "Run one shell command in the user's persistent Ubuntu Boat sandbox.", { command: "string", timeoutSeconds: "integer" }, ["command"], true, async ({ command, timeoutSeconds }, { signal }) => { signal.throwIfAborted(); if (peachReady && /\bpeach\b/i.test(command)) await peachReady; const r = await boat.exec(ctx, { ...ref, command: `[ -x /opt/disposabl/bin/one ] && export ONE_CLI_PREFIX=/opt/disposabl\nexport PATH="/opt/disposabl/bin:$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"\n${command}`, timeoutSeconds: Math.max(5, Math.min(600, Math.floor(timeoutSeconds ?? 300))) }); return { exitCode: r.exitCode, timedOut: r.timedOut, stdout: trim(redactSecrets(r.stdout)), stderr: trim(redactSecrets(r.stderr)) }; }),
     readFile,
     hostTool<{ path: string; content: string }>("write_file", "Create or overwrite a UTF-8 file in the Boat sandbox.", { path: "string", content: "string" }, ["path", "content"], true, async ({ path, content }, { signal }) => { signal.throwIfAborted(); await boat.writeFile(ctx, { ...ref, path, content, encoding: "utf8" }); return { ok: true, path, bytes: Buffer.byteLength(content, "utf8") }; }),
     hostTool<{ path: string; old_string: string; new_string: string }>("edit_file", "Replace one exact unique substring in a UTF-8 file in the Boat sandbox.", { path: "string", old_string: "string", new_string: "string" }, ["path", "old_string", "new_string"], true, async ({ path, old_string, new_string }, { signal }) => {

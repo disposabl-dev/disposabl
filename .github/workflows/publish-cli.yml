@@ -9,9 +9,6 @@ on:
 permissions:
   contents: read
 
-env:
-  ONE_VERSION: '3.19.1'
-
 concurrency: publish-cli-${{ github.ref }}
 
 jobs:
@@ -41,13 +38,28 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: |
             bun-${{ runner.os }}-
+      - name: Resolve One CLI version
+        id: one-version
+        shell: bash
+        env:
+          PINNED_ONE_VERSION: ${{ vars.ONE_VERSION }}
+        run: |
+          ver="${PINNED_ONE_VERSION:-}"
+          if [[ -z "$ver" ]]; then
+            ver=$(curl -fsSL --max-time 5 https://r2.rnxsim.com/one-cli/channels/latest | tr -d '[:space:]' || true)
+          fi
+          echo "version=${ver:-latest}" >> "$GITHUB_OUTPUT"
       - name: Cache One CLI
         uses: actions/cache@v5
         with:
           path: ~/.local/bin/one
-          key: one-cli-${{ runner.os }}-${{ env.ONE_VERSION }}
+          key: one-cli-${{ runner.os }}-${{ steps.one-version.outputs.version }}
+          restore-keys: |
+            one-cli-${{ runner.os }}-
       - name: Install workspace dependencies
         working-directory: .
+        env:
+          ONE_VERSION: ${{ steps.one-version.outputs.version != 'latest' && steps.one-version.outputs.version || '' }}
         run: bun install --frozen-lockfile
       - name: Verify generated CLI manifest is up to date
         working-directory: .

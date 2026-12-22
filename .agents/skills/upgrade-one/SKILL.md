@@ -1,81 +1,33 @@
 ---
 name: upgrade-one
-description: Upgrade the One framework across Disposabl end to end (create-disposabl-app CI & npm release, disposabl repo & agent prompts, and the Boat sandbox snapshot). Use whenever the user asks for one upgrade, one update, upgrade one, or update one framework.
+description: Manage One CLI & Peach toolchain versions across Disposabl (automatic latest tracking, 6-hour Boat snapshot refresh, and emergency version pinning). Use whenever the user asks about upgrading, refreshing, or pinning One or Peach.
 ---
 
-# Upgrade One Framework Across Disposabl
+# One & Peach Toolchain Auto-Sync
 
-Follow this exact sequence to roll out a new One version cleanly across the starter template, Disposabl production, and the Boat sandbox snapshot.
+Disposabl and `create-disposabl-app` no longer pin `"one"` in `package.json` or hardcode `ONE_VERSION` in GitHub Actions:
 
-## 1. Check Target Version & Upgrade Local CLI
+1. **Local machines**: `scripts/install-one.ts` (invoked via `postinstall` and detached in `scripts/dev.ts`) installs `one` if missing and triggers a 6-hour-throttled, non-blocking background `one upgrade` when writable.
+2. **GitHub Actions**: `.github/workflows/pipeline.yml`, `create-disposabl-app.yml`, and `publish-cli.yml` resolve `https://r2.rnxsim.com/one-cli/channels/latest` (~80ms) and key `one-cli`, `one-ota`, `one-native`, and `android-gradle` caches off that exact version.
+3. **Boat sandboxes (new & existing)**:
+   - `.github/workflows/refresh-sandbox-snapshot.yml` runs every 6 hours (`cron: '0 */6 * * *'`) via `bun scripts/refresh-sandbox-snapshot.ts --skip-if-unchanged` to keep `disposabl-lite-v4` updated with the latest `one` + `peach` CLI and runtime.
+   - `ensureSandbox()` in `packages/backend/convex/agent/sandbox.ts` (shared by Disposabl Agent, Mobile App, and `disposabl devices`) launches `/usr/local/sbin/disposabl-toolchain-sync` in the background (`systemd-run --no-block`), throttled to once every 6 hours, upgrading `one` atomically into root-owned `/opt/disposabl/bin/one` (immune to old-repo `bun install` downgrades) and upgrading `peach` without interrupting active sessions.
 
-```bash
-TARGET_VERSION=$(npm view one version) # or the user-requested version
-one upgrade --to "$TARGET_VERSION"
-one --version
-```
+## Manual Commands
 
-Inspect upstream release notes / commits (`gh api repos/onejs/one/commits?per_page=10`) to include a concise summary in PR descriptions.
-
-## 2. Upgrade `create-disposabl-app` First
-
-In `/Users/vivekbezawada/Work/create-disposabl-app` (on a fresh branch `chore/upgrade-one-<version>` from `origin/main`):
-
-1. Update `"one"` in root `package.json` to `<version>`.
-2. Update `env.ONE_VERSION` at the top of `.github/workflows/pipeline.yml` to `<version>`.
-3. Run `bun install` (updates `bun.lock` and verifies `scripts/install-one.ts`).
-4. Verify:
-   ```bash
-   ./node_modules/.bin/one version
-   bun run check
-   bun run lint
-   bun run --cwd apps/app format --check
-   (cd apps/app && one check --target ios && one check --target android && one check --target macos)
-   ```
-5. Commit with `chore: upgrade One framework to <version>` (prefix `chore:` satisfies the changelog check without adding a customer `CHANGELOG.md` entry), push, open a PR, wait for checks, and merge to `main`.
-   - Merging to `main` triggers `.github/workflows/create-disposabl-app.yml`, which packs `starter.tar` and publishes `create-disposabl-app@latest` to npm.
-
-## 3. Update the Boat Snapshot
-
-Read `SANDBOX_SNAPSHOT` from `packages/backend/convex/agent/config.ts` (currently `disposabl-lite-v4`).
+### Refresh `disposabl-lite-v4` immediately
 
 ```bash
-# 1. Boot a clean sandbox from the current saved snapshot (no user secrets)
-SANDBOX_ID=$(boat new --from disposabl-lite-v4 --no-env --name "one-upgrade-${TARGET_VERSION//./-}" --json \
-  | jq -r 'select(.event=="created") | .id')
-
-# 2. Upgrade One CLI inside the sandbox and verify
-boat exec "$SANDBOX_ID" -- bash -lc \
-  'export PATH="$HOME/.local/bin:$PATH"; one upgrade --to '"$TARGET_VERSION"' && one --version'
-
-# 3. Overwrite the named saved snapshot in place
-boat snapshot "$SANDBOX_ID" disposabl-lite-v4
-
-# 4. Clean up the temporary sandbox
-boat delete "$SANDBOX_ID" --yes
-boat list
+bun scripts/refresh-sandbox-snapshot.ts
 ```
 
-## 4. Upstream in `disposabl`
+### Force local `one` upgrade immediately
 
-In `/Users/vivekbezawada/Work/disposabl` (use a clean git worktree from `origin/main` if the main working tree has unrelated in-progress edits):
+```bash
+one upgrade
+```
 
-1. Update `"one"` in root `package.json` to `<version>`.
-2. Update `env.ONE_VERSION` at the top of `.github/workflows/pipeline.yml` to `<version>`.
-3. Update all `<old>` version references in `packages/backend/convex/agent/config.ts` to `<version>`.
-4. Run `bun install` (updates `bun.lock`).
-5. Verify:
-   ```bash
-   ./node_modules/.bin/one version
-   bun run check
-   bun run lint
-   bun run --cwd apps/app format --check
-   (cd apps/app && one check --target ios && one check --target android && one check --target macos)
-   ```
-6. Commit with `chore: upgrade One framework to <version>`, push branch `chore/upgrade-one-<version>`, open a PR referencing the `create-disposabl-app` PR, wait for checks, and merge to `main`.
+### Emergency version pin (if upstream ships a regression)
 
-## 5. Confirm Live Rollout
-
-- Confirm both PRs merged to `main` and `create-disposabl-app` published the new version on npm (`npm view create-disposabl-app version`).
-- Confirm `boat snapshots` shows `disposabl-lite-v4` `ready` from the upgrade sandbox and `boat list` has no leftover temp sandbox.
-- Note: `one` upgrades are internal (`chore:`) — do **not** add customer-facing `CHANGELOG.md` entries.
+- **GitHub Actions**: Set repository variable `ONE_VERSION` (e.g. `3.19.2`) in repo Settings → Secrets and variables → Actions → Variables. Clear it to resume tracking `latest`.
+- **Local shell**: `ONE_VERSION=3.19.2 bun scripts/install-one.ts --strict` or `one upgrade --to 3.19.2`.

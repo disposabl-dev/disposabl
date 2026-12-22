@@ -137,6 +137,20 @@ describe('plan-release surface & native change detection', () => {
     ).toEqual(['.github/workflows/pipeline.yml (ONE_VERSION)'])
   })
 
+  test('does not trigger native rebuild when package.json changes without a pinned one dependency', () => {
+    const oldPkg = JSON.stringify({ devDependencies: { convex: '^1.51.1', turbo: '2.11.14' } })
+    const newPkg = JSON.stringify({ devDependencies: { convex: '^1.51.2', turbo: '2.11.14' } })
+    expect(
+      detectNativeChanges({
+        platform: 'ios',
+        changedFiles: ['package.json'],
+        headProject: project,
+        basePackageText: oldPkg,
+        headPackageText: newPkg,
+      }),
+    ).toEqual([])
+  })
+
   test('triggers native rebuild when app-icon.svg or disposabl.json icon fields change', () => {
     const baseManifest = JSON.stringify(project)
     const headProject: ProjectConfig = {

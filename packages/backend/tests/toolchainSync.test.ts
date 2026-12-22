@@ -1,0 +1,45 @@
+import { describe, expect, test } from "bun:test";
+import {
+  buildBackgroundToolchainSyncCommand,
+  SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
+  TOOLCHAIN_SYNC_KEY_FILE,
+  TOOLCHAIN_SYNC_MARKER,
+  TOOLCHAIN_SYNC_PATH,
+} from "../convex/agent/toolchainSync";
+
+function assertValidBash(script: string) {
+  const res = Bun.spawnSync(["bash", "-n"], {
+    stdin: Buffer.from(script, "utf8"),
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  if (res.exitCode !== 0) {
+    throw new Error(`Invalid bash syntax:\n${res.stderr.toString()}`);
+  }
+}
+
+describe("sandbox toolchain background sync", () => {
+  test("SANDBOX_TOOLCHAIN_SYNC_SCRIPT has valid bash syntax and required markers", () => {
+    assertValidBash(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain(TOOLCHAIN_SYNC_MARKER);
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("/opt/disposabl/bin/one");
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('"$peach_bin" upgrade');
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("active_tunnels");
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("flock -n 9");
+  });
+
+  test("buildBackgroundToolchainSyncCommand generates valid non-blocking bash with and without peach key", () => {
+    const withoutKey = buildBackgroundToolchainSyncCommand();
+    assertValidBash(withoutKey);
+    expect(withoutKey).toContain(TOOLCHAIN_SYNC_PATH);
+    expect(withoutKey).toContain("systemd-run --quiet --no-block");
+    expect(withoutKey).not.toContain(TOOLCHAIN_SYNC_KEY_FILE);
+
+    const keyB64 = Buffer.from("pk_test_123", "utf8").toString("base64");
+    const withKey = buildBackgroundToolchainSyncCommand(keyB64);
+    assertValidBash(withKey);
+    expect(withKey).toContain(TOOLCHAIN_SYNC_KEY_FILE);
+    expect(withKey).toContain("chmod 0600");
+    expect(withKey).toContain(keyB64);
+  });
+});
