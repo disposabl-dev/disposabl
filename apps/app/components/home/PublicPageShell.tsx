@@ -199,7 +199,7 @@ export function PublicPageShell({
             <a href="/legal/delete-account" className="ds-pub-nav-link">
               Delete Account
             </a>
-            <a href="/support" className="ds-pub-nav-link">
+            <a href="/legal/support" className="ds-pub-nav-link">
               Support
             </a>
           </div>

@@ -2,6 +2,15 @@
 
 ## 2026-12-22
 
+### Clearer options to delete specific data without closing your account
+Platforms: iOS, Android, Mac, Web
+
+You can now see how to remove individual apps, chats, or uploaded files—or request deletion of specific data—without deleting your whole account.
+
+- Added clear guidance for removing some or all account data while keeping your account open, processed within 30 days.
+- Standardized support links across the website footer and store listings.
+- Updated sample preview chat messages to match the current SnowGlobe 3D and Neon Drift showcase.
+
 ### Clearer Google Play permission guidance when publishing
 Platforms: Android, Web, iOS, Mac, CLI
 
