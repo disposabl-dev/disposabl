@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v3";
+export const TOOLCHAIN_SYNC_VERSION = "v4";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -213,10 +213,11 @@ sync_peach() {
   fi
 
   # Step 2b: When PEACH_KEY is available, upgrade the shared Peach runtime as isolated user peachd.
+  # Keep group=user with g+rX during the install so user processes retain full read access with zero interruption.
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
     mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
-    chmod g+w /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    [ -e /home/user/.peach/runtimes/active ] && chmod g+w /home/user/.peach/runtimes/active 2>/dev/null || true
+    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    chmod -R g+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
     rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
     if ! timeout 180 sudo -u peachd -g user -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
       log "peach: runtime install failed"
