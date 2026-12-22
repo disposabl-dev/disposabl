@@ -1,8 +1,10 @@
+import { Segmented } from '@disposabl/kit/client/ui'
 import { platform, useCommand, useCommandShortcut, usePathname, useSafeAreaInsets } from 'one'
-import { Tooltip } from 'one/ui'
+import { Menu, Tooltip } from 'one/ui'
 import { useState, type ReactNode } from 'react'
 import { hapticImpact, hapticSelection, readStorage, writeStorage } from '../../lib/native'
-import { appHealth, type TabId } from '../../lib/types'
+import { appHealth, type AppItem, type TabId } from '../../lib/types'
+import type { AppSection } from '../../lib/urlSync'
 import { useAppScheme } from '../../lib/useScheme'
 import { AppGlyphTile, DisposablInlineLoader, DisposablMark } from '../design/Brand'
 import { Glyph, type GlyphName } from '../design/Icons'
@@ -115,8 +117,11 @@ export function DesktopRail({
     activeTab,
     setActiveTab,
     apps,
+    activeApp,
     selectedAppSlug,
     selectApp,
+    appSection,
+    openAppSection,
     startNewApp,
     chatActive,
     credits,
@@ -137,15 +142,9 @@ export function DesktopRail({
 
   const newShortcut = useCommandShortcut('app.new')
   const chatShortcut = useCommandShortcut('nav.chat')
-  const appsShortcut = useCommandShortcut('nav.apps')
   const guidesShortcut = useCommandShortcut('nav.guides')
   const splitShortcut = useCommandShortcut('view.split')
   const settingsShortcut = useCommandShortcut('nav.settings')
-  const tabShortcuts: Record<TabId, string | undefined> = {
-    chat: chatShortcut,
-    apps: appsShortcut,
-    guides: guidesShortcut,
-  }
 
   const toggleSidebar = () => {
     hapticSelection()
@@ -155,8 +154,21 @@ export function DesktopRail({
   }
   useCommand('view.sidebar', toggleSidebar)
 
-  const sidebarApps = apps.slice(0, 5)
   const isLowCredits = credits !== null && credits <= 50
+  const isChatActive = !isSettingsActive && activeTab === 'chat'
+  const isGuidesActive = !isSettingsActive && activeTab === 'guides'
+  const isAllAppsActive = !isSettingsActive && activeTab === 'apps' && !selectedAppSlug
+  const isViewingApp = !isSettingsActive && activeTab === 'apps' && Boolean(selectedAppSlug)
+
+  const appSections: ReadonlyArray<{
+    id: AppSection
+    label: string
+    icon: GlyphName
+  }> = [
+    { id: 'details', label: 'Details', icon: 'apps' },
+    { id: 'settings', label: 'Secrets & Settings', icon: 'lock' },
+    { id: 'publish', label: 'Publishing', icon: 'share' },
+  ]
 
   return (
     <Tooltip.Provider delay={400}>
@@ -165,6 +177,7 @@ export function DesktopRail({
         data-expanded={expanded ? 'true' : undefined}
         aria-label="Workspace navigation"
       >
+        {/* Top Row: Disposabl Logo + Collapse Toggle */}
         <div
           style={{
             display: 'flex',
@@ -172,7 +185,7 @@ export function DesktopRail({
             alignItems: 'center',
             justifyContent: expanded ? 'space-between' : 'center',
             width: '100%',
-            marginBottom: 8,
+            marginBottom: 6,
             gap: 8,
             paddingInline: expanded ? 4 : 0,
           }}
@@ -182,11 +195,11 @@ export function DesktopRail({
               display: 'inline-flex',
               alignItems: 'center',
               gap: 8,
-              minHeight: 36,
+              minHeight: 34,
               color: 'var(--ds-ink)',
             }}
           >
-            <DisposablMark size={24} />
+            <DisposablMark size={22} />
             {expanded ? (
               <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.02em' }}>
                 Disposabl
@@ -200,116 +213,213 @@ export function DesktopRail({
             aria-expanded={expanded}
             onClick={toggleSidebar}
             style={{
-              width: 32,
-              height: 32,
-              minWidth: 32,
-              minHeight: 32,
+              width: 30,
+              height: 30,
+              minWidth: 30,
+              minHeight: 30,
               borderRadius: 8,
               color: 'var(--ds-ink-muted)',
             }}
           >
-            <Glyph name="sidebar" size={16} />
+            <Glyph name="sidebar" size={15} />
           </button>
         </div>
 
+        {/* App Selector Dropdown right below Disposabl logo */}
+        <Menu.Root>
+          <Menu.Trigger
+            className={`ds-btn ds-app-switcher${expanded ? '' : ' is-collapsed'}`}
+            aria-label={activeApp ? `Switch app (${activeApp.name})` : 'Select app'}
+          >
+            {activeApp ? (
+              <AppGlyphTile
+                name={activeApp.name}
+                slug={activeApp.slug}
+                iconUrl={activeApp.iconUrl}
+                size={20}
+              />
+            ) : (
+              <Glyph name="apps" size={16} color="var(--ds-ink-secondary)" />
+            )}
+            {expanded ? (
+              <>
+                <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
+                  {activeApp ? activeApp.name : 'All apps'}
+                </span>
+                <Glyph name="chevron-down" size={13} color="var(--ds-ink-muted)" />
+              </>
+            ) : null}
+          </Menu.Trigger>
+          <Menu.Popup side="bottom" align="start" sideOffset={6} className="ds-menu-popup">
+            {apps.length > 0 ? (
+              <>
+                <Menu.Group>
+                  <Menu.GroupLabel className="ds-menu-group-label">Apps</Menu.GroupLabel>
+                  {apps.map((app) => {
+                    const isCurrent = activeApp?.slug === app.slug
+                    const health = appHealth(app.deployments)
+                    return (
+                      <Menu.Item
+                        key={app._id}
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          const targetSection: AppSection = isViewingApp ? appSection : 'details'
+                          openAppSection(app, targetSection)
+                        }}
+                      >
+                        <AppGlyphTile
+                          name={app.name}
+                          slug={app.slug}
+                          iconUrl={app.iconUrl}
+                          size={18}
+                        />
+                        <span className="ds-truncate" style={{ flex: 1 }}>
+                          {app.name}
+                        </span>
+                        {health === 'building' ? <DisposablInlineLoader /> : null}
+                        {health === 'error' ? (
+                          <Glyph name="alert" size={13} color="var(--ds-error)" />
+                        ) : null}
+                        {isCurrent ? <Glyph name="check" size={13} color="var(--ds-ink)" /> : null}
+                      </Menu.Item>
+                    )
+                  })}
+                </Menu.Group>
+                <Menu.Separator className="ds-menu-sep" />
+              </>
+            ) : null}
+            <Menu.Item
+              className="ds-menu-item"
+              onClick={() => {
+                hapticSelection()
+                selectApp(null, true)
+              }}
+            >
+              <Glyph name="apps" size={14} color="var(--ds-ink-secondary)" />
+              <span style={{ flex: 1 }}>All apps</span>
+              {apps.length > 0 ? (
+                <span
+                  className="ds-tabular"
+                  style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}
+                >
+                  {apps.length}
+                </span>
+              ) : null}
+            </Menu.Item>
+            <Menu.Item
+              className="ds-menu-item"
+              onClick={() => {
+                hapticImpact('light')
+                startNewApp()
+              }}
+            >
+              <Glyph name="plus" size={14} color="var(--ds-ink-secondary)" />
+              <span style={{ flex: 1 }}>New app</span>
+              {newShortcut ? <kbd className="ds-kbd">{newShortcut}</kbd> : null}
+            </Menu.Item>
+          </Menu.Popup>
+        </Menu.Root>
+
+        {/* Primary Chat CTA right below App Selector */}
         <RailActionButton
           expanded={expanded}
-          tooltip="New app"
-          shortcut={newShortcut}
-          className="ds-btn ds-rail-tab ds-rail-new"
-          ariaLabel="Create new app"
+          tooltip="New prompt"
+          shortcut={chatShortcut}
+          className="ds-btn ds-rail-tab ds-rail-cta"
+          dataActive={isChatActive ? 'true' : undefined}
+          ariaLabel="New prompt"
+          ariaCurrent={isChatActive ? 'page' : undefined}
           onClick={() => {
             hapticImpact('light')
-            startNewApp()
+            setActiveTab('chat')
           }}
           width={expanded ? '100%' : 36}
         >
-          <Glyph name="plus" size={15} />
-          {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>New app</span> : null}
-          {expanded && newShortcut ? <kbd className="ds-kbd">{newShortcut}</kbd> : null}
+          <span className="ds-badge-host">
+            <Glyph name="chat" size={16} filled={isChatActive} />
+            {chatActive ? <span className="ds-dot-badge" /> : null}
+          </span>
+          {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>New prompt</span> : null}
+          {expanded && chatShortcut ? <kbd className="ds-kbd">{chatShortcut}</kbd> : null}
         </RailActionButton>
 
-        <nav aria-label="Primary tabs" className="ds-col" style={{ gap: 2, width: '100%' }}>
-          {NAV_TABS.map((tab) => {
-            const active = !isSettingsActive && activeTab === tab.id
-            const shortcut = tabShortcuts[tab.id]
-            return (
-              <RailActionButton
-                key={tab.id}
-                expanded={expanded}
-                tooltip={tab.label}
-                shortcut={shortcut}
-                className="ds-btn ds-rail-tab"
-                dataActive={active ? 'true' : undefined}
-                ariaLabel={tab.label}
-                ariaCurrent={active ? 'page' : undefined}
-                onClick={() => {
-                  hapticSelection()
-                  if (tab.id === 'apps' && activeTab === 'apps') selectApp(null, true)
-                  else setActiveTab(tab.id)
-                }}
-              >
-                <span className="ds-badge-host">
-                  <Glyph name={tab.icon} size={18} filled={active} />
-                  {tab.id === 'chat' && chatActive ? <span className="ds-dot-badge" /> : null}
-                </span>
-                {expanded ? (
-                  <span style={{ flex: 1, textAlign: 'left', lineHeight: 1.2 }}>{tab.label}</span>
-                ) : null}
-                {expanded && tab.id === 'apps' && apps.length > 0 ? (
-                  <span
-                    className="ds-tabular"
-                    style={{ fontSize: 12, fontWeight: 500, color: 'var(--ds-ink-muted)' }}
-                  >
-                    {apps.length}
-                  </span>
-                ) : expanded && shortcut ? (
-                  <kbd className="ds-kbd">{shortcut}</kbd>
-                ) : null}
-              </RailActionButton>
-            )
-          })}
-        </nav>
-
-        {expanded && sidebarApps.length > 0 ? (
-          <div className="ds-rail-section">
-            <span className="ds-eyebrow" style={{ padding: '0 8px 8px' }}>
-              Recent
-            </span>
-            {sidebarApps.map((app) => {
-              const selected = activeTab === 'apps' && selectedAppSlug === app.slug
-              const health = appHealth(app.deployments)
+        {/* Contextual App Sections Menu */}
+        {activeApp ? (
+          <nav aria-label={`${activeApp.name} sections`} className="ds-rail-app-nav">
+            {appSections.map((sec) => {
+              const active =
+                isViewingApp && activeApp.slug === selectedAppSlug && appSection === sec.id
               return (
-                <button
-                  key={app._id}
-                  type="button"
+                <RailActionButton
+                  key={sec.id}
+                  expanded={expanded}
+                  tooltip={sec.label}
                   className="ds-btn ds-rail-tab"
-                  data-active={selected ? 'true' : undefined}
+                  dataActive={active ? 'true' : undefined}
+                  ariaLabel={sec.label}
+                  ariaCurrent={active ? 'page' : undefined}
                   onClick={() => {
                     hapticSelection()
-                    selectApp(app.slug, true)
+                    openAppSection(activeApp, sec.id)
                   }}
-                  style={{ minHeight: 34, padding: '0 8px', gap: 8 }}
                 >
-                  <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={20} />
-                  <span
-                    className="ds-truncate"
-                    style={{ flex: 1, textAlign: 'left', fontSize: 13.5, fontWeight: 500 }}
-                  >
-                    {app.name}
-                  </span>
-                  {health === 'building' ? <DisposablInlineLoader /> : null}
-                  {health === 'error' ? (
-                    <Glyph name="alert" size={13} color="var(--ds-error)" />
+                  <Glyph name={sec.icon} size={16} filled={active} />
+                  {expanded ? (
+                    <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
+                      {sec.label}
+                    </span>
                   ) : null}
-                </button>
+                </RailActionButton>
               )
             })}
-          </div>
-        ) : null}
+          </nav>
+        ) : (
+          <nav aria-label="Workspace views" className="ds-rail-app-nav">
+            <RailActionButton
+              expanded={expanded}
+              tooltip="All apps"
+              className="ds-btn ds-rail-tab"
+              dataActive={isAllAppsActive ? 'true' : undefined}
+              ariaLabel="All apps"
+              ariaCurrent={isAllAppsActive ? 'page' : undefined}
+              onClick={() => {
+                hapticSelection()
+                selectApp(null, true)
+              }}
+            >
+              <Glyph name="apps" size={16} filled={isAllAppsActive} />
+              {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>All apps</span> : null}
+            </RailActionButton>
+          </nav>
+        )}
+
+        <div className="ds-rail-divider" role="separator" />
+
+        {/* Secondary workspace link: Guides */}
+        <nav aria-label="Resources" className="ds-col" style={{ gap: 2, width: '100%' }}>
+          <RailActionButton
+            expanded={expanded}
+            tooltip="Guides"
+            shortcut={guidesShortcut}
+            className="ds-btn ds-rail-tab"
+            dataActive={isGuidesActive ? 'true' : undefined}
+            ariaLabel="Guides"
+            ariaCurrent={isGuidesActive ? 'page' : undefined}
+            onClick={() => {
+              hapticSelection()
+              setActiveTab('guides')
+            }}
+          >
+            <Glyph name="guides" size={16} filled={isGuidesActive} />
+            {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>Guides</span> : null}
+            {expanded && guidesShortcut ? <kbd className="ds-kbd">{guidesShortcut}</kbd> : null}
+          </RailActionButton>
+        </nav>
 
         <div style={{ flex: 1 }} />
 
+        {/* Calm Footer */}
         <div className="ds-rail-footer">
           {canToggleDuo ? (
             <RailActionButton
@@ -321,7 +431,7 @@ export function DesktopRail({
               ariaLabel={duoActive ? 'Hide split preview' : 'Show split preview'}
               onClick={onToggleDuo}
             >
-              <Glyph name="split" size={18} filled={duoActive} />
+              <Glyph name="split" size={16} filled={duoActive} />
               {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>Split preview</span> : null}
               {expanded && splitShortcut ? <kbd className="ds-kbd">{splitShortcut}</kbd> : null}
             </RailActionButton>
@@ -338,13 +448,13 @@ export function DesktopRail({
             <span className="ds-badge-host">
               <Glyph
                 name="credit"
-                size={17}
+                size={16}
                 color={isLowCredits ? 'var(--ds-coral)' : 'var(--ds-ink-secondary)'}
               />
               {isLowCredits ? <span className="ds-dot-badge" /> : null}
             </span>
             {expanded ? (
-              <span className="ds-tabular" style={{ flex: 1, textAlign: 'left', fontSize: 13.5 }}>
+              <span className="ds-tabular" style={{ flex: 1, textAlign: 'left', fontSize: 13 }}>
                 {credits !== null ? `${credits.toLocaleString()} credits` : 'Plans & credits'}
               </span>
             ) : null}
@@ -352,18 +462,18 @@ export function DesktopRail({
 
           <RailActionButton
             expanded={expanded}
-            tooltip="Settings & connections"
+            tooltip="Connections"
             className="ds-btn ds-rail-tab"
             dataActive={isSettingsActive ? 'true' : undefined}
-            ariaLabel="Settings and connections"
+            ariaLabel="Account connections"
             ariaCurrent={isSettingsActive ? 'page' : undefined}
             onClick={() => {
               hapticSelection()
               setSettingsPageOpen(true)
             }}
           >
-            <Glyph name="settings" size={17} filled={isSettingsActive} />
-            {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>Settings</span> : null}
+            <Glyph name="plug" size={16} filled={isSettingsActive} />
+            {expanded ? <span style={{ flex: 1, textAlign: 'left' }}>Connections</span> : null}
           </RailActionButton>
 
           {!onOpenSettings && canToggleScheme ? (
@@ -377,7 +487,7 @@ export function DesktopRail({
                 setScheme(scheme === 'dark' ? 'light' : 'dark')
               }}
             >
-              <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={18} />
+              <Glyph name={scheme === 'dark' ? 'sun' : 'moon'} size={16} />
               {expanded ? <span>{scheme === 'dark' ? 'Light mode' : 'Dark mode'}</span> : null}
             </RailActionButton>
           ) : null}
@@ -385,10 +495,10 @@ export function DesktopRail({
           {onOpenSettings ? (
             <RailActionButton
               expanded={expanded}
-              tooltip={isAuthenticated ? 'Account' : 'Settings'}
+              tooltip={isAuthenticated ? 'Account' : 'Sign in'}
               shortcut={settingsShortcut}
               className="ds-btn ds-rail-tab"
-              ariaLabel={isAuthenticated ? 'Account and settings' : 'Settings'}
+              ariaLabel={isAuthenticated ? 'Account and settings' : 'Sign in'}
               onClick={onOpenSettings}
             >
               {isAuthenticated ? (
@@ -396,11 +506,11 @@ export function DesktopRail({
                   {initials || <Glyph name="user" size={13} />}
                 </span>
               ) : (
-                <Glyph name="settings" size={18} />
+                <Glyph name="user" size={16} />
               )}
               {expanded ? (
                 <span className="ds-truncate" style={{ flex: 1, textAlign: 'left' }}>
-                  {isAuthenticated ? 'Account' : 'Settings'}
+                  {isAuthenticated ? 'Account' : 'Account'}
                 </span>
               ) : null}
               {expanded && settingsShortcut ? (
@@ -510,8 +620,34 @@ export function DesktopTopBar({
   return <div className="ds-desktop-float-bar">{actions}</div>
 }
 
+export function AppSectionBar({
+  app,
+  value,
+  onChange,
+}: {
+  app: AppItem
+  value: AppSection
+  onChange: (next: AppSection) => void
+}) {
+  return (
+    <div className="ds-app-section-bar">
+      <Segmented
+        aria-label={`${app.name} sections`}
+        value={value}
+        options={[
+          { value: 'details', label: 'Details' },
+          { value: 'settings', label: 'Secrets' },
+          { value: 'publish', label: 'Publishing' },
+        ]}
+        onChange={onChange}
+      />
+    </div>
+  )
+}
+
 export function TopChromeBar({
   title,
+  appContext,
   duoActive,
   canToggleDuo,
   onToggleDuo,
@@ -522,6 +658,7 @@ export function TopChromeBar({
   topPad,
 }: {
   title: string
+  appContext?: AppItem | null
   duoActive: boolean
   canToggleDuo: boolean
   onToggleDuo: () => void
@@ -533,6 +670,7 @@ export function TopChromeBar({
 }) {
   const {
     activeTab,
+    setActiveTab,
     apps,
     credits,
     openPlans,
@@ -541,11 +679,7 @@ export function TopChromeBar({
     isAuthenticated,
     userLabel,
     onOpenSettings,
-    settingsPageOpen,
-    setSettingsPageOpen,
   } = useWorkspace()
-  const pathname = usePathname()
-  const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const initials = getUserInitials(userLabel)
   const isRegularWidth = useWidthAtLeast(768)
   const insets =
@@ -557,7 +691,9 @@ export function TopChromeBar({
     platform === 'ios' && !duoActive && insets.right >= 12 ? Math.max(58, insets.right + 44) : 16
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
   const showPreviewToggle =
-    apps.length > 0 && (canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat'))
+    !appContext &&
+    apps.length > 0 &&
+    (canToggleDuo || (!duoActive && showRailControls && activeTab === 'chat'))
   const isLowCredits = credits !== null && credits <= 50
 
   return (
@@ -590,16 +726,37 @@ export function TopChromeBar({
             onClick={onBack}
             style={{
               minHeight: platform === 'ios' || platform === 'android' ? 44 : 36,
-              padding: '0 10px 0 4px',
+              padding: '0 8px 0 2px',
               borderRadius: 999,
               gap: 6,
               color: 'var(--ds-ink)',
+              minWidth: 0,
             }}
           >
             <Glyph name="back" size={16} />
-            <span className="ds-topbar-title" style={isIpadTopTabs ? { maxWidth: 180 } : undefined}>
-              {title}
-            </span>
+            {appContext ? (
+              <>
+                <AppGlyphTile
+                  name={appContext.name}
+                  slug={appContext.slug}
+                  iconUrl={appContext.iconUrl}
+                  size={22}
+                />
+                <span
+                  className="ds-topbar-title"
+                  style={isIpadTopTabs ? { maxWidth: 180 } : undefined}
+                >
+                  {appContext.name}
+                </span>
+              </>
+            ) : (
+              <span
+                className="ds-topbar-title"
+                style={isIpadTopTabs ? { maxWidth: 180 } : undefined}
+              >
+                {title}
+              </span>
+            )}
           </button>
         ) : (
           <h1 className={isIpadTopTabs ? 'ds-sr-only' : 'ds-topbar-title'}>{title}</h1>
@@ -607,6 +764,22 @@ export function TopChromeBar({
       </div>
 
       <div className="ds-topbar-right">
+        {appContext ? (
+          <button
+            type="button"
+            className="ds-btn ds-secondary-pill ds-pill-sm"
+            aria-label="New prompt in Chat"
+            onClick={() => {
+              hapticSelection()
+              setActiveTab('chat')
+            }}
+            style={{ minHeight: 32, padding: '0 10px', gap: 5, fontSize: 12.5 }}
+          >
+            <Glyph name="chat" size={14} />
+            <span>Chat</span>
+          </button>
+        ) : null}
+
         {showPreviewToggle ? (
           <button
             type="button"
@@ -628,7 +801,7 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {showRailControls && !onOpenSettings && canToggleScheme ? (
+        {showRailControls && !appContext && !onOpenSettings && canToggleScheme ? (
           <button
             type="button"
             className="ds-btn ds-icon-circle-sm"
@@ -642,7 +815,7 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {showRailControls && !onOpenSettings ? (
+        {showRailControls && !appContext && !onOpenSettings ? (
           <button
             type="button"
             className="ds-btn ds-icon-circle-sm"
@@ -666,7 +839,7 @@ export function TopChromeBar({
           </button>
         ) : null}
 
-        {actions}
+        {!appContext ? actions : null}
 
         {showRailControls && onOpenSettings ? (
           <button

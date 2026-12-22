@@ -1,4 +1,9 @@
-import { ModalClose } from '@disposabl/kit/client/ui'
+import {
+  AlertDialog as KitAlertDialog,
+  Button,
+  ModalClose,
+  Segmented,
+} from '@disposabl/kit/client/ui'
 import { useAction, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { Dialog, SafeArea, Scroll, Switch } from 'one/ui'
@@ -17,10 +22,11 @@ import {
 } from '../../lib/settingsData'
 import { formatRelativeTime, type AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
+import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
-type SettingsTab = 'auth' | 'secrets' | 'general'
+type SettingsTab = 'secrets' | 'auth' | 'general'
 
 function CopyRow({
   label,
@@ -86,16 +92,27 @@ function AppSettingsContent({
   liveMode,
   actions,
   onClose,
+  showDangerZone = false,
 }: {
   app: AppItem
   payload: AppSettingsPayload
   liveMode: boolean
   actions?: AppSettingsActions
   onClose: () => void
+  showDangerZone?: boolean
 }) {
-  const { openConnectionsModal, openDomainsSheet, openPublishSheet, showToast } = useWorkspace()
+  const {
+    openConnectionsModal,
+    openDomainsSheet,
+    openPublishSheet,
+    deleteApp,
+    selectApp,
+    showToast,
+  } = useWorkspace()
 
-  const [tab, setTab] = useState<SettingsTab>('auth')
+  const [tab, setTab] = useState<SettingsTab>('secrets')
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleting, setDeleting] = useState(false)
 
   // Apple auth state
   const [appleServicesId, setAppleServicesId] = useState(
@@ -292,37 +309,36 @@ function AppSettingsContent({
     }
   }
 
+  const handleDeleteApp = async () => {
+    if (deleting) return
+    setDeleting(true)
+    try {
+      await deleteApp(app._id)
+      setDeleteOpen(false)
+      selectApp(null, true)
+      showToast(`Deleted ${app.name}`, 'neutral')
+    } catch {
+      showToast('Could not delete app', 'error')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   return (
     <div className="ds-col" style={{ gap: 16 }}>
-      <div className="ds-settings-segmented" role="tablist" aria-label="App settings sections">
-        {(
-          [
-            { id: 'auth', label: 'Sign-In' },
-            {
-              id: 'secrets',
-              label: `Secrets${customSecrets.length ? ` (${customSecrets.length})` : ''}`,
-            },
-            { id: 'general', label: 'General' },
-          ] as const
-        ).map((item) => {
-          const active = tab === item.id
-          return (
-            <button
-              key={item.id}
-              type="button"
-              role="tab"
-              aria-selected={active}
-              className={`ds-btn ds-settings-seg-item${active ? ' is-active' : ''}`}
-              onClick={() => {
-                hapticSelection()
-                setTab(item.id)
-              }}
-            >
-              {item.label}
-            </button>
-          )
-        })}
-      </div>
+      <Segmented
+        aria-label="App settings sections"
+        value={tab}
+        options={[
+          {
+            value: 'secrets',
+            label: customSecrets.length ? `Secrets (${customSecrets.length})` : 'Secrets',
+          },
+          { value: 'auth', label: 'Sign-In' },
+          { value: 'general', label: 'General' },
+        ]}
+        onChange={setTab}
+      />
 
       {tab === 'auth' ? (
         <div className="ds-col" style={{ gap: 16 }}>
@@ -824,13 +840,57 @@ function AppSettingsContent({
               <span>Account connections</span>
             </button>
           </div>
+
+          {showDangerZone ? (
+            <div className="ds-settings-group" style={{ marginTop: 8 }}>
+              <div className="ds-settings-row">
+                <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                  <span className="ds-settings-row-title">Delete {app.name}</span>
+                  <span className="ds-settings-row-sub">
+                    Permanently remove this app and its deployments.
+                  </span>
+                </div>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    hapticNotification('warning')
+                    setDeleteOpen(true)
+                  }}
+                >
+                  Delete app
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
+
+      <KitAlertDialog
+        open={deleteOpen}
+        onOpenChange={(next) => {
+          if (!deleting) setDeleteOpen(next)
+        }}
+        title={`Delete ${app.name}?`}
+        description={`This permanently removes ${app.name} and its deployments.`}
+        confirmLabel={deleting ? 'Deleting…' : 'Delete'}
+        destructive
+        loading={deleting}
+        onConfirm={() => void handleDeleteApp()}
+      />
     </div>
   )
 }
 
-function LiveAppSettingsModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
+function LiveAppSettingsModalBody({
+  app,
+  onClose,
+  showDangerZone = false,
+}: {
+  app: AppItem
+  onClose: () => void
+  showDangerZone?: boolean
+}) {
   const payload = useQuery(api.apps.settings.get, { appId: app._id as Id<'apps'> }) as
     AppSettingsPayload | null | undefined
   const configureAuth = useAction(api.apps.settings.configureAuth)
@@ -866,7 +926,61 @@ function LiveAppSettingsModalBody({ app, onClose }: { app: AppItem; onClose: () 
         syncApp,
       }}
       onClose={onClose}
+      showDangerZone={showDangerZone}
     />
+  )
+}
+
+/**
+ * Dedicated full-pane Secrets & Settings workspace for an app (/apps/:slug/settings).
+ */
+export function AppSettingsWorkspace({
+  app,
+  hideHeader = false,
+}: {
+  app: AppItem
+  hideHeader?: boolean
+}) {
+  const { isDemo, isAuthenticated } = useWorkspace()
+  const isLive =
+    !isDemo &&
+    isAuthenticated &&
+    canUseLiveConvex() &&
+    !app._id.startsWith('sample_') &&
+    !app._id.startsWith('local_')
+
+  return (
+    <div className="ds-app-settings-shell">
+      {!hideHeader ? (
+        <header className="ds-pubpage-header">
+          <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
+            <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={32} />
+            <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
+              <h1 style={{ margin: 0, fontSize: 17, fontWeight: 600, letterSpacing: '-0.02em' }}>
+                Secrets &amp; Settings
+              </h1>
+              <span className="ds-truncate" style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                {app.name}
+              </span>
+            </div>
+          </div>
+        </header>
+      ) : null}
+
+      <div className="ds-settings-page">
+        {isLive ? (
+          <LiveAppSettingsModalBody app={app} onClose={() => {}} showDangerZone />
+        ) : (
+          <AppSettingsContent
+            app={app}
+            payload={getDemoAppSettingsPayload(app)}
+            liveMode={false}
+            onClose={() => {}}
+            showDangerZone
+          />
+        )}
+      </div>
+    </div>
   )
 }
 

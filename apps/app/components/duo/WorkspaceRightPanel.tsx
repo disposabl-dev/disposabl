@@ -8,6 +8,8 @@ import { LivePreview } from '../apps/LivePreview'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph } from '../design/Icons'
+import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
+import { AppSectionBar } from '../shell/NavChrome'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 export function WorkspaceRightPanel({
@@ -23,10 +25,11 @@ export function WorkspaceRightPanel({
     apps,
     activeApp,
     selectApp,
+    appSection,
+    openAppSection,
     isDemo,
     chatActive,
     startNewApp,
-    publishSheet,
     closePublishSheet,
     launchPromptInChat,
     showToast,
@@ -57,10 +60,6 @@ export function WorkspaceRightPanel({
   useEffect(() => {
     if (!chatActive && canvasMode) setCanvasMode(false)
   }, [chatActive, canvasMode])
-
-  if (publishSheet) {
-    return <PublishingWorkspace app={publishSheet.app} onBack={closePublishSheet} />
-  }
 
   if (!activeApp) {
     return (
@@ -404,48 +403,69 @@ export function WorkspaceRightPanel({
         </div>
       </div>
 
-      {/* Live Web Preview Stage + Unified Releases & Previews List */}
-      <Scroll
-        style={{ flex: 1, minHeight: 0 }}
-        contentStyle={{
-          paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
-          boxSizing: 'border-box',
-        }}
-      >
-        <LivePreview
-          app={activeApp}
-          url={stageUrl}
-          building={webDep?.status === 'building' || webDep?.status === 'pending'}
-          viewportPreset={viewportPreset}
-          appearance={appearance}
-          annotateMode={annotateMode}
-          onSendAnnotation={(prompt) => {
-            launchPromptInChat(prompt, { autoSend: true })
-            showToast('Sent design annotation to Chat', 'success')
+      {/* Clean Details · Secrets · Publishing section bar inside right pane */}
+      <AppSectionBar
+        app={activeApp}
+        value={appSection}
+        onChange={(next) => openAppSection(activeApp, next)}
+      />
+
+      {appSection === 'publish' ? (
+        <PublishingWorkspace app={activeApp} hideHeader onBack={closePublishSheet} />
+      ) : appSection === 'settings' ? (
+        <Scroll
+          style={{ flex: 1, minHeight: 0 }}
+          contentStyle={{
+            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
+            boxSizing: 'border-box',
           }}
-          onDraftAnnotation={(prompt) => {
-            launchPromptInChat(prompt, { autoSend: false })
-            showToast('Added annotation to Chat draft', 'neutral')
+        >
+          <AppSettingsWorkspace app={activeApp} hideHeader />
+        </Scroll>
+      ) : (
+        /* Live Web Preview Stage + Unified Releases & Previews List */
+        <Scroll
+          style={{ flex: 1, minHeight: 0 }}
+          contentStyle={{
+            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
+            boxSizing: 'border-box',
           }}
-          onExitAnnotate={() => setAnnotateMode(false)}
-          canvasMode={canvasMode}
-          chatActive={chatActive}
-          reloadKey={reloadKey}
-          onReload={() => setReloadKey((k) => k + 1)}
-          onExitCanvas={() => setCanvasMode(false)}
-          isDemo={isDemo}
-          compact={compact}
-          flush
-        />
-        <AppDetailView
-          app={activeApp}
-          embeddedInSplit
-          selectedPreviewUrl={stageUrl ?? null}
-          onSelectPreviewUrl={(url, label) =>
-            setSelectedPreview(url ? { url, label: label ?? null } : null)
-          }
-        />
-      </Scroll>
+        >
+          <LivePreview
+            app={activeApp}
+            url={stageUrl}
+            building={webDep?.status === 'building' || webDep?.status === 'pending'}
+            viewportPreset={viewportPreset}
+            appearance={appearance}
+            annotateMode={annotateMode}
+            onSendAnnotation={(prompt) => {
+              launchPromptInChat(prompt, { autoSend: true })
+              showToast('Sent design annotation to Chat', 'success')
+            }}
+            onDraftAnnotation={(prompt) => {
+              launchPromptInChat(prompt, { autoSend: false })
+              showToast('Added annotation to Chat draft', 'neutral')
+            }}
+            onExitAnnotate={() => setAnnotateMode(false)}
+            canvasMode={canvasMode}
+            chatActive={chatActive}
+            reloadKey={reloadKey}
+            onReload={() => setReloadKey((k) => k + 1)}
+            onExitCanvas={() => setCanvasMode(false)}
+            isDemo={isDemo}
+            compact={compact}
+            flush
+          />
+          <AppDetailView
+            app={activeApp}
+            embeddedInSplit
+            selectedPreviewUrl={stageUrl ?? null}
+            onSelectPreviewUrl={(url, label) =>
+              setSelectedPreview(url ? { url, label: label ?? null } : null)
+            }
+          />
+        </Scroll>
+      )}
     </section>
   )
 }

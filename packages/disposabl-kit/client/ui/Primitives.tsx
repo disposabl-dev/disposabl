@@ -527,11 +527,11 @@ export function Dialog({
   if (One.platform === 'ios' && !open) return null
   return (
     <UiDialog.Root open={open} onOpenChange={onOpenChange} presentation={presentation}>
-      <UiDialog.Backdrop className="dsui-overlay-backdrop" />
       <UiDialog.Viewport
         className="dsui-overlay-viewport"
         nativeSheet={{ presentationDragIndicator: 'visible' }}
       >
+        <UiDialog.Backdrop className="dsui-overlay-backdrop" />
         <UiDialog.Popup className="dsui-overlay-popup" aria-label={title}>
           <div className="dsui-overlay-head">
             <UiDialog.Title className="dsui-overlay-title">{title}</UiDialog.Title>
@@ -560,8 +560,8 @@ export function AlertDialog({
 }: AlertDialogProps) {
   return (
     <UiAlertDialog.Root open={open} onOpenChange={onOpenChange} presentation="adaptive">
-      <UiAlertDialog.Backdrop className="dsui-overlay-backdrop" />
       <UiAlertDialog.Viewport className="dsui-overlay-viewport">
+        <UiAlertDialog.Backdrop className="dsui-overlay-backdrop" />
         <UiAlertDialog.Popup className="dsui-overlay-popup" aria-label={title}>
           <UiAlertDialog.Title className="dsui-overlay-title">{title}</UiAlertDialog.Title>
           {description ? (
