@@ -14,6 +14,7 @@ import {
 import {
   cancelAppleReviewSubmission,
   commitAppleMediaAssetOnly,
+  deleteAppleMediaAsset,
   ensureAppleWebhook,
   getAppleVersionSnapshot,
   inspectAppleListing,
@@ -36,6 +37,7 @@ import {
   parseStoreNotificationEmail,
 } from "./mail";
 import {
+  deletePlayStoreImage,
   fetchPlayOverview,
   inspectPlayStoreListing,
   PlayApiError,
@@ -523,6 +525,60 @@ export const createReleaseInternal = internalMutation({
   returns: releaseView,
   handler: async (ctx, args) => {
     const now = Date.now();
+    const submittedAt = args.status === "submitted" || args.status === "reviewing" ? now : undefined;
+    const liveAt = args.status === "live" ? now : undefined;
+    const nextCheckAt = computeNextCheckAt(args.store, args.status, now, submittedAt);
+
+    // Promote a webhook-created placeholder row (versionName "latest" / buildNumber "0") before
+    // superseding prior releases, in case Apple's webhook arrived before submitRelease persisted.
+    if (args.storeVersionId && args.status === "submitted") {
+      const recent = await ctx.db
+        .query("releases")
+        .withIndex("by_appId_and_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+        .order("desc")
+        .take(10);
+      const stub = recent.find(
+        (r) =>
+          r.storeVersionId === args.storeVersionId &&
+          (r.versionName === "latest" || r.buildNumber === "0"),
+      );
+      if (stub) {
+        await ctx.db.patch("releases", stub._id, {
+          identifier: args.identifier,
+          versionName: args.versionName,
+          buildNumber: args.buildNumber,
+          status: args.status,
+          rawStoreStatus: args.rawStoreStatus ?? stub.rawStoreStatus,
+          reviewSubmissionId: args.reviewSubmissionId ?? stub.reviewSubmissionId,
+          phasedReleaseId: args.phasedReleaseId ?? stub.phasedReleaseId,
+          autoPublish: args.autoPublish,
+          rolloutMode: args.rolloutMode,
+          rolloutPercent: args.rolloutPercent,
+          whatsNew: args.whatsNew,
+          reviewNotes: args.reviewNotes,
+          consoleUrl: args.consoleUrl ?? stub.consoleUrl,
+          errorMessage: args.errorMessage,
+          nextCheckAt,
+          submittedAt: stub.submittedAt ?? submittedAt,
+          updatedAt: now,
+        });
+        await appendReleaseEvent(ctx, {
+          releaseId: stub._id,
+          appId: args.appId,
+          store: args.store,
+          toStatus: args.status,
+          rawStoreStatus: args.rawStoreStatus,
+          source: args.source,
+          title: args.eventTitle,
+          comment: args.eventComment,
+          ts: now,
+        });
+        const merged = await ctx.db.get("releases", stub._id);
+        if (!merged) throw new ConvexError("Failed to read promoted release.");
+        return presentRelease(merged);
+      }
+    }
+
     // Mark any prior active release for this store as canceled/superseded when a brand new release is submitted.
     if (args.status === "submitted" || args.status === "reviewing") {
       const prior = await latestReleaseForStore(ctx, args.appId, args.store);
@@ -547,10 +603,6 @@ export const createReleaseInternal = internalMutation({
         });
       }
     }
-
-    const submittedAt = args.status === "submitted" || args.status === "reviewing" ? now : undefined;
-    const liveAt = args.status === "live" ? now : undefined;
-    const nextCheckAt = computeNextCheckAt(args.store, args.status, now, submittedAt);
 
     const releaseId = await ctx.db.insert("releases", {
       appId: args.appId,
@@ -1033,6 +1085,7 @@ export const submitRelease = action({
         packageName: cfg.identifier,
         versionCode: args.buildNumber.trim(),
         versionName: args.versionName.trim(),
+        locale: args.locale,
         whatsNew: args.whatsNew,
         stagedRolloutFraction: mode === "staged_10" ? 0.1 : undefined,
         replaceInReview: args.replaceInReview,
@@ -1899,6 +1952,9 @@ export const updateListing = action({
     marketingUrl: v.optional(v.string()),
     privacyPolicyUrl: v.optional(v.string()),
     videoUrl: v.optional(v.string()),
+    defaultLanguage: v.optional(v.string()),
+    track: v.optional(v.string()),
+    versionCode: v.optional(v.string()),
     primaryCategory: v.optional(v.string()),
     secondaryCategory: v.optional(v.string()),
     copyright: v.optional(v.string()),
@@ -1981,11 +2037,74 @@ export const updateListing = action({
       shortDescription: args.shortDescription,
       fullDescription: args.description,
       video: args.videoUrl,
+      defaultLanguage: args.defaultLanguage,
       contactEmail: args.contactEmail,
       contactPhone: args.contactPhone,
       contactWebsite: args.contactWebsite ?? args.marketingUrl ?? args.supportUrl,
+      track: args.track,
+      versionCode: args.versionCode,
+      releaseNotes: args.whatsNew,
     });
     return { store: "play" as const, ...res };
+  },
+});
+
+export const deleteMediaAsset = action({
+  args: {
+    appId: v.string(),
+    store: storeKind,
+    kind: v.optional(mediaKind),
+    assetId: v.optional(v.string()),
+    imageType: v.optional(v.string()),
+    locale: v.optional(v.string()),
+    appleCreds: v.optional(appleCredsValidator),
+    playServiceAccountJson: v.optional(v.string()),
+  },
+  returns: v.object({
+    store: storeKind,
+    deleted: v.boolean(),
+    assetId: v.optional(v.string()),
+    imageType: v.optional(v.string()),
+    clearedAll: v.optional(v.boolean()),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    store: "apple" | "play";
+    deleted: boolean;
+    assetId?: string;
+    imageType?: string;
+    clearedAll?: boolean;
+  }> => {
+    const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
+      appId: args.appId,
+      store: args.store,
+    });
+    if (!cfg) {
+      throw new ConvexError(`Configure ${args.store === "apple" ? "App Store" : "Google Play"} for this app first.`);
+    }
+    if (args.store === "apple") {
+      if (!args.appleCreds) throw new ConvexError("Apple App Store Connect credentials missing.");
+      if (!args.assetId?.trim()) throw new ConvexError("Missing assetId to delete.");
+      await deleteAppleMediaAsset(args.appleCreds, args.kind ?? "screenshot", args.assetId.trim());
+      return { store: "apple", deleted: true, assetId: args.assetId.trim() };
+    }
+    if (!args.playServiceAccountJson) throw new ConvexError("Google Play service account credentials missing.");
+    if (!args.imageType?.trim()) throw new ConvexError("Missing imageType to delete.");
+    const res = await deletePlayStoreImage(args.playServiceAccountJson, {
+      packageName: cfg.identifier,
+      locale: args.locale,
+      imageType: args.imageType.trim(),
+      imageId: args.assetId,
+    });
+    return {
+      store: "play",
+      deleted: true,
+      ...(res.deletedId ? { assetId: res.deletedId } : {}),
+      imageType: res.imageType,
+      clearedAll: res.clearedAll,
+    };
   },
 });
 

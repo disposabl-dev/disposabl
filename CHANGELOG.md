@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Manage App Store and Google Play listings and media in every app
+Platforms: iOS, Android, Mac, Web, CLI
+
+You can now inspect and edit your full App Store and Google Play listings, upload screenshots (including iPhone Duo) and App Preview videos, remove outdated assets, and manage releases directly inside Disposabl — without logging into App Store Connect or Play Console.
+
+- Added `Listing` and `Media` tabs inside the Publish sheet across web, iPhone, Android, and Mac with live character counters, locale selection, reviewer details, Play tracks, promo video URLs, and thumbnail previews.
+- Added `disposabl publish delete-media`, Google Play `defaultLanguage` and per-track release notes editing, sequential multi-store build listing, and cleaner Apple webhook sync when submissions fire immediately.
+
 ### New 3D showcase and trending 2027 holiday starter apps
 Platforms: iOS, Android, Mac, Web
 

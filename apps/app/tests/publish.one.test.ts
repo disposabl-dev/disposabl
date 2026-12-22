@@ -24,4 +24,30 @@ test('app details shows store review summary and Publish modal works for App Sto
   await expect(app.getByRole('button', { name: 'App Store' })).toExist()
   await expect(app.getByRole('button', { name: 'Google Play' })).toExist()
   await expect(app.getByRole('button', { name: 'Publish to App Store' })).toExist()
+
+  // Switch to Listing tab for Apple
+  await app.getByRole('button', { name: 'Listing' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Store copy')).toExist()
+  await expect(app.getByText('App Review details')).toExist()
+  await expect(app.getByRole('button', { name: 'Save listing' })).toExist()
+
+  // Switch to Media tab for Apple (includes iPhone Duo and App Preview video)
+  await app.getByRole('button', { name: 'Media' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Upload screenshots')).toExist()
+  await expect(app.getByText('App Preview video')).toExist()
+  await expect(app.getByText('iPhone Duo')).toExist()
+
+  // Switch to Google Play and verify Listing & Media parity
+  await app.getByRole('button', { name: 'Google Play' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Promo video')).toExist()
+  await expect(app.getByRole('button', { name: 'Save video URL' })).toExist()
+  await expect(app.getByText('Feature graphic (1024×500)')).toExist()
+
+  await app.getByRole('button', { name: 'Listing' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByText('Release notes & links')).toExist()
+  await expect(app.getByText('Tracks')).toExist()
 })

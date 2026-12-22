@@ -4904,6 +4904,80 @@
       }
     },
     {
+      "path": "publishing/index/deleteMediaAssetForUser",
+      "name": "publishing_index_deleteMediaAssetForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "screenshot",
+              "preview"
+            ]
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "imageType": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "deleted": {
+            "type": "boolean"
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "imageType": {
+            "type": "string"
+          },
+          "clearedAll": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "store",
+          "deleted"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "publishing/index/getDetailsForUser",
       "name": "publishing_index_getDetailsForUser",
       "kind": "query",
@@ -6098,6 +6172,15 @@
             "type": "string"
           },
           "videoUrl": {
+            "type": "string"
+          },
+          "defaultLanguage": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "versionCode": {
             "type": "string"
           },
           "primaryCategory": {

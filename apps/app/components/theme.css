@@ -2944,6 +2944,68 @@ button.ds-gate-plan:active:not(:disabled) {
   align-items: flex-start;
   gap: 9px;
 }
+.ds-publish-section-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ds-ink);
+}
+.ds-publish-field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+.ds-publish-field-label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ds-ink-secondary);
+}
+.ds-publish-counter {
+  font-size: 11px;
+  color: var(--ds-ink-muted);
+}
+.ds-publish-counter.is-over {
+  color: var(--ds-error);
+}
+.ds-publish-textarea-lg {
+  min-height: 112px;
+}
+.ds-publish-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ds-publish-media-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.ds-publish-media-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 10px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  min-width: 0;
+}
+.ds-publish-media-thumb {
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  border-radius: 6px;
+  background-color: var(--ds-surface-3);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.ds-publish-media-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
 
 /* Custom Domains Manager & MCP App (Calm Hairline Studio Craft) */
 .ds-dom-root {

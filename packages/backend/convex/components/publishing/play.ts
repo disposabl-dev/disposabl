@@ -257,6 +257,7 @@ export async function promotePlayBuildToProduction(
     packageName: string;
     versionCode: string;
     versionName: string;
+    locale?: string;
     whatsNew?: string;
     stagedRolloutFraction?: number;
     replaceInReview?: boolean;
@@ -288,7 +289,7 @@ export async function promotePlayBuildToProduction(
     const trimmedNotes = params.whatsNew?.trim();
     if (trimmedNotes) {
       releaseBody.releaseNotes = [
-        { language: "en-US", text: trimmedNotes.slice(0, 500) },
+        { language: params.locale?.trim() || "en-US", text: trimmedNotes.slice(0, 500) },
       ];
     }
 
@@ -412,9 +413,13 @@ export type PlayListingUpdateInput = {
   shortDescription?: string;
   fullDescription?: string;
   video?: string;
+  defaultLanguage?: string;
   contactEmail?: string;
   contactPhone?: string;
   contactWebsite?: string;
+  track?: string;
+  versionCode?: string;
+  releaseNotes?: string;
 };
 
 export async function updatePlayStoreListing(
@@ -470,6 +475,7 @@ export async function updatePlayStoreListing(
     }
 
     const hasDetails =
+      input.defaultLanguage !== undefined ||
       input.contactEmail !== undefined ||
       input.contactPhone !== undefined ||
       input.contactWebsite !== undefined;
@@ -480,6 +486,10 @@ export async function updatePlayStoreListing(
         `${editPath}/details`,
       ).catch(() => ({}));
       const merged: Record<string, unknown> = { ...existing };
+      if (input.defaultLanguage !== undefined) {
+        merged.defaultLanguage = input.defaultLanguage.trim();
+        updatedFields.push("defaultLanguage");
+      }
       if (input.contactEmail !== undefined) {
         merged.contactEmail = input.contactEmail.trim();
         updatedFields.push("contactEmail");
@@ -493,6 +503,35 @@ export async function updatePlayStoreListing(
         updatedFields.push("contactWebsite");
       }
       await api("PUT", `${editPath}/details`, merged);
+    }
+
+    if (input.releaseNotes !== undefined) {
+      const trackName = input.track?.trim() || "production";
+      const trackRes = await api<{ track?: string; releases?: any[] }>(
+        "GET",
+        `${editPath}/tracks/${encodeURIComponent(trackName)}`,
+      );
+      const releases = Array.isArray(trackRes?.releases) ? trackRes.releases : [];
+      const targetIdx = input.versionCode?.trim()
+        ? releases.findIndex((r) => (r.versionCodes ?? []).map(String).includes(input.versionCode!.trim()))
+        : 0;
+      if (targetIdx < 0 || !releases[targetIdx]) {
+        throw new Error(`No matching release found on Google Play track "${trackName}".`);
+      }
+      const nextReleases = releases.map((rel, idx) => {
+        if (idx !== targetIdx) return rel;
+        const notes = Array.isArray(rel.releaseNotes) ? [...rel.releaseNotes] : [];
+        const existingIdx = notes.findIndex((n: { language?: string }) => n?.language === locale);
+        const entry = { language: locale, text: input.releaseNotes!.trim().slice(0, 500) };
+        if (existingIdx >= 0) notes[existingIdx] = entry;
+        else notes.push(entry);
+        return { ...rel, releaseNotes: notes };
+      });
+      await api("PUT", `${editPath}/tracks/${encodeURIComponent(trackName)}`, {
+        track: trackName,
+        releases: nextReleases,
+      });
+      updatedFields.push("whatsNew");
     }
 
     await api("POST", `${editPath}:commit`);
@@ -510,6 +549,16 @@ export async function updatePlayStoreListing(
   }
 }
 
+const PLAY_IMAGE_TYPES = [
+  "phoneScreenshots",
+  "sevenInchScreenshots",
+  "tenInchScreenshots",
+  "featureGraphic",
+  "icon",
+  "tvBanner",
+  "wearScreenshots",
+] as const;
+
 export async function inspectPlayStoreListing(
   serviceAccountJson: string,
   packageName: string,
@@ -522,33 +571,107 @@ export async function inspectPlayStoreListing(
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
 
   try {
-    const [listing, details, phoneShots, sevenInch, tenInch, featureGraphic, icon] =
-      await Promise.all([
-        api<Record<string, unknown>>("GET", `${editPath}/listings/${encodeURIComponent(locale)}`).catch(() => null),
-        api<Record<string, unknown>>("GET", `${editPath}/details`).catch(() => null),
-        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/phoneScreenshots`).catch(() => ({ images: [] })),
-        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/sevenInchScreenshots`).catch(() => ({ images: [] })),
-        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/tenInchScreenshots`).catch(() => ({ images: [] })),
-        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/featureGraphic`).catch(() => ({ images: [] })),
-        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/icon`).catch(() => ({ images: [] })),
-      ]);
+    const [listing, allListings, details, tracksRes, ...imageResponses] = await Promise.all([
+      api<Record<string, unknown>>("GET", `${editPath}/listings/${encodeURIComponent(locale)}`).catch(() => null),
+      api<{ listings?: Array<{ language?: string }> }>("GET", `${editPath}/listings`).catch(() => ({ listings: [] })),
+      api<Record<string, unknown>>("GET", `${editPath}/details`).catch(() => null),
+      api<{ tracks?: any[] }>("GET", `${editPath}/tracks`).catch(() => ({ tracks: [] })),
+      ...PLAY_IMAGE_TYPES.map((type) =>
+        api<{ images?: Array<{ id?: string; url?: string; sha256?: string }> }>(
+          "GET",
+          `${editPath}/listings/${encodeURIComponent(locale)}/${type}`,
+        ).catch(() => ({ images: [] })),
+      ),
+    ]);
+
+    const locales = [
+      ...new Set([
+        locale,
+        ...(allListings?.listings ?? [])
+          .map((l) => (typeof l?.language === "string" ? l.language : ""))
+          .filter(Boolean),
+      ]),
+    ];
+
+    const images: Record<string, number> = {};
+    const imageSets: Record<string, Array<{ id: string; url?: string; sha256?: string }>> = {};
+    PLAY_IMAGE_TYPES.forEach((type, idx) => {
+      const list = Array.isArray(imageResponses[idx]?.images) ? imageResponses[idx].images : [];
+      images[type] = list.length;
+      imageSets[type] = list.map((img) => ({
+        id: String(img?.id ?? ""),
+        ...(typeof img?.url === "string" ? { url: img.url } : {}),
+        ...(typeof img?.sha256 === "string" ? { sha256: img.sha256 } : {}),
+      }));
+    });
+
+    const tracks = (tracksRes?.tracks ?? []).map((t) => ({
+      track: String(t?.track ?? ""),
+      releases: (t?.releases ?? []).map((r: any) => ({
+        name: String(r?.name ?? ""),
+        status: String(r?.status ?? ""),
+        versionCodes: (r?.versionCodes ?? []).map(String),
+        ...(typeof r?.userFraction === "number" ? { userFraction: r.userFraction } : {}),
+        releaseNotes: Array.isArray(r?.releaseNotes)
+          ? r.releaseNotes.map((n: any) => ({
+              language: String(n?.language ?? ""),
+              text: String(n?.text ?? ""),
+            }))
+          : [],
+      })),
+    }));
 
     return {
       locale,
+      locales,
       packageName,
       listing,
       details,
-      images: {
-        phoneScreenshots: phoneShots?.images?.length ?? 0,
-        sevenInchScreenshots: sevenInch?.images?.length ?? 0,
-        tenInchScreenshots: tenInch?.images?.length ?? 0,
-        featureGraphic: featureGraphic?.images?.length ?? 0,
-        icon: icon?.images?.length ?? 0,
-      },
+      tracks,
+      images,
+      imageSets,
       consoleUrl: playConsoleUrl(packageName),
     };
   } finally {
     await api("DELETE", editPath).catch(() => {});
+  }
+}
+
+export async function deletePlayStoreImage(
+  serviceAccountJson: string,
+  params: {
+    packageName: string;
+    locale?: string;
+    imageType: string;
+    imageId?: string;
+  },
+): Promise<{ locale: string; imageType: string; deletedId?: string; clearedAll: boolean }> {
+  const locale = params.locale?.trim() || "en-US";
+  const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
+  const api = createPublisherClient(params.packageName, accessToken);
+  const edit = await api<{ id?: string }>("POST", "/edits", {});
+  if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
+  const editPath = `/edits/${encodeURIComponent(edit.id)}`;
+  let committed = false;
+
+  try {
+    const baseImgPath = `${editPath}/listings/${encodeURIComponent(locale)}/${encodeURIComponent(params.imageType)}`;
+    const target = params.imageId?.trim()
+      ? `${baseImgPath}/${encodeURIComponent(params.imageId.trim())}`
+      : baseImgPath;
+    await api("DELETE", target);
+    await api("POST", `${editPath}:commit`);
+    committed = true;
+    return {
+      locale,
+      imageType: params.imageType,
+      ...(params.imageId?.trim() ? { deletedId: params.imageId.trim() } : {}),
+      clearedAll: !params.imageId?.trim(),
+    };
+  } finally {
+    if (!committed) {
+      await api("DELETE", editPath).catch(() => {});
+    }
   }
 }
 

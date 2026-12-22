@@ -24,8 +24,8 @@ const APPLE_DISPLAY_ALIASES = {
 };
 
 const APPLE_PREVIEW_ALIASES = {
-  "iphone-6.9": "IPHONE_69",
-  "iphone69": "IPHONE_69",
+  "iphone-6.9": "IPHONE_67",
+  "iphone69": "IPHONE_67",
   "iphone-6.7": "IPHONE_67",
   "iphone67": "IPHONE_67",
   "iphone-6.5": "IPHONE_65",
@@ -244,6 +244,9 @@ function formatHelp(bin) {
     "  video           --app <slug|id> --store <apple|play> [--display <type>] [--locale en-US]",
     "                  [--version <x.y.z>] [--poster-time HH:MM:SS:FF] [--replace] <file.mp4>",
     "                  (For Play, pass --video-url <youtube-url> instead of a file)",
+    "  delete-media    --app <slug|id> --store <apple|play> [--kind screenshot|preview] [--asset-id <id>]",
+    "                  [--display <type>] [--locale en-US] [--all]",
+    "                  Delete a single Apple screenshot/preview or a Play image (or entire set with --all)",
     "  submit          --app <slug|id> --store <apple|play> --version <x.y.z> --build <num>",
     "                  [--build-id <id>] [--locale en-US] [--whats-new <text> | --whats-new-file <path>]",
     "                  [--review-notes <text> | --review-notes-file <path>]",
@@ -270,14 +273,16 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     const appId = await resolveAppId(opts["--app"], callApi);
     const target = (opts["--store"] || "all").toLowerCase();
     if (target === "all") {
-      const [apple, play] = await Promise.allSettled([
-        callApi("publishing/index/listBuildsForUser", "POST", { appId, store: "apple" }),
-        callApi("publishing/index/listBuildsForUser", "POST", { appId, store: "play" }),
-      ]);
-      return output({
-        apple: apple.status === "fulfilled" ? apple.value : { error: apple.reason?.message || String(apple.reason) },
-        play: play.status === "fulfilled" ? play.value : { error: play.reason?.message || String(play.reason) },
-      });
+      // Run sequentially so CLI key rotation never races across parallel requests.
+      const out = {};
+      for (const store of ["apple", "play"]) {
+        try {
+          out[store] = await callApi("publishing/index/listBuildsForUser", "POST", { appId, store });
+        } catch (err) {
+          out[store] = { error: err?.message || String(err) };
+        }
+      }
+      return output(out);
     }
     const store = normalizeStore(target);
     return output(await callApi("publishing/index/listBuildsForUser", "POST", { appId, store }));
@@ -320,6 +325,9 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
       "--marketing-url": "string",
       "--privacy-url": "string",
       "--video-url": "string",
+      "--default-language": "string",
+      "--track": "string",
+      "--version-code": "string",
       "--primary-category": "string",
       "--secondary-category": "string",
       "--copyright": "string",
@@ -359,6 +367,9 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
       ...(opts["--marketing-url"] !== undefined ? { marketingUrl: opts["--marketing-url"] } : {}),
       ...(opts["--privacy-url"] !== undefined ? { privacyPolicyUrl: opts["--privacy-url"] } : {}),
       ...(opts["--video-url"] !== undefined ? { videoUrl: opts["--video-url"] } : {}),
+      ...(opts["--default-language"] !== undefined ? { defaultLanguage: opts["--default-language"] } : {}),
+      ...(opts["--track"] !== undefined ? { track: opts["--track"] } : {}),
+      ...(opts["--version-code"] !== undefined ? { versionCode: opts["--version-code"] } : {}),
       ...(opts["--primary-category"] !== undefined ? { primaryCategory: opts["--primary-category"] } : {}),
       ...(opts["--secondary-category"] !== undefined ? { secondaryCategory: opts["--secondary-category"] } : {}),
       ...(opts["--copyright"] !== undefined ? { copyright: opts["--copyright"] } : {}),
@@ -519,6 +530,47 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
         },
         120_000,
       ),
+    );
+  }
+
+  if (sub === "delete-media") {
+    const { opts } = parseFlags(rest, {
+      "--app": "string",
+      "--store": "string",
+      "--kind": "string",
+      "--asset-id": "string",
+      "--image-id": "string",
+      "--display": "string",
+      "--locale": "string",
+      "--all": "boolean",
+    });
+    const appId = await resolveAppId(opts["--app"], callApi);
+    const store = normalizeStore(opts["--store"]);
+    const assetId = opts["--asset-id"] ?? opts["--image-id"];
+    if (store === "apple") {
+      if (!assetId) throw new Error("Missing required option --asset-id <id> for Apple media deletion.");
+      const kind = opts["--kind"] === "preview" ? "preview" : "screenshot";
+      return output(
+        await callApi("publishing/index/deleteMediaAssetForUser", "POST", {
+          appId,
+          store: "apple",
+          kind,
+          assetId,
+        }),
+      );
+    }
+    const imageType = resolveDisplayType("play", opts["--display"]);
+    if (!assetId && !opts["--all"]) {
+      throw new Error("Pass --image-id <id> to delete one Play image or --all to clear the set.");
+    }
+    return output(
+      await callApi("publishing/index/deleteMediaAssetForUser", "POST", {
+        appId,
+        store: "play",
+        imageType,
+        ...(assetId ? { assetId } : {}),
+        ...(opts["--locale"] ? { locale: opts["--locale"] } : {}),
+      }),
     );
   }
 

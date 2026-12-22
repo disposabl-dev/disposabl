@@ -20,7 +20,7 @@ export function extractGlobalFlags(argv) {
     } else if (arg.startsWith("--origin=")) origin = arg.slice(9);
     else if (arg === "--no-update") noUpdate = true;
     else if (arg === "--help" || arg === "-h") help = true;
-    else if (arg === "--version" || arg === "-v") version = true;
+    else if ((arg === "--version" || arg === "-v") && rest.length === 0) version = true;
     else rest.push(arg);
   }
   return { origin, noUpdate, help, version, rest };

@@ -1,7 +1,8 @@
+import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import type { ActionCtx } from "../_generated/server";
+import { action, type ActionCtx } from "../_generated/server";
 import { resolveStorePublishingCredentials } from "../connections/stores";
 import { platform } from "../functions";
 import { ensure } from "../lib/core";
@@ -139,266 +140,308 @@ async function requireOwnedApp(ctx: ActionCtx, userId: Id<"users">, appId: Id<"a
   return app;
 }
 
+const uploadScreenshotsArgs = {
+  appId: v.id("apps"),
+  store: storeKind,
+  displayType: v.string(),
+  locale: v.optional(v.string()),
+  versionName: v.optional(v.string()),
+  replace: v.optional(v.boolean()),
+  assets: v.array(assetInputValidator),
+};
+
+const uploadScreenshotsResult = v.object({
+  store: storeKind,
+  locale: v.string(),
+  displayType: v.string(),
+  uploadedCount: v.number(),
+  deletedCount: v.optional(v.number()),
+  versionName: v.optional(v.string()),
+  storeVersionId: v.optional(v.string()),
+  consoleUrl: v.string(),
+  assets: v.array(
+    v.object({
+      id: v.string(),
+      fileName: v.string(),
+      state: v.optional(v.string()),
+      sha256: v.optional(v.string()),
+      errors: v.optional(v.array(v.string())),
+    }),
+  ),
+});
+
+async function uploadScreenshotsImpl(
+  ctx: ActionCtx,
+  args: {
+    userId: Id<"users">;
+    appId: Id<"apps">;
+    store: "apple" | "play";
+    displayType: string;
+    locale?: string;
+    versionName?: string;
+    replace?: boolean;
+    assets: Array<{ storageId: Id<"_storage">; fileName: string; contentType?: string }>;
+  },
+): Promise<{
+  store: "apple" | "play";
+  locale: string;
+  displayType: string;
+  uploadedCount: number;
+  deletedCount?: number;
+  versionName?: string;
+  storeVersionId?: string;
+  consoleUrl: string;
+  assets: Array<{
+    id: string;
+    fileName: string;
+    state?: string;
+    sha256?: string;
+    errors?: string[];
+  }>;
+}> {
+  await requireOwnedApp(ctx, args.userId, args.appId);
+  ensure(args.assets.length > 0, "Provide at least one screenshot to upload.");
+  ensure(args.assets.length <= 10, "Upload at most 10 screenshots per display type.");
+
+  const storageIds = args.assets.map((a) => a.storageId);
+  const locale = args.locale?.trim() || "en-US";
+  const replace = Boolean(args.replace);
+
+  try {
+    const creds = await resolveStorePublishingCredentials(ctx, args.userId);
+    const staged = await ctx.runQuery(internal.publishing.index.getStorageAssetUrls, { storageIds });
+    for (let i = 0; i < args.assets.length; i++) {
+      if (!staged[i]?.url) {
+        throw new ConvexError(`Staged file "${args.assets[i].fileName}" was not found in storage.`);
+      }
+    }
+
+    if (args.store === "play") {
+      if (!creds.play?.serviceAccountJson) {
+        throw new ConvexError("Connect your Google Play Service Account first.");
+      }
+      const res = await ctx.runAction(components.publishing.lib.uploadPlayImages, {
+        appId: String(args.appId),
+        locale,
+        imageType: args.displayType.trim(),
+        replace,
+        playServiceAccountJson: creds.play.serviceAccountJson,
+        assets: args.assets.map((a, i) => ({
+          storageUrl: staged[i].url!,
+          fileName: a.fileName,
+          contentType: a.contentType || staged[i]?.contentType || "image/png",
+        })),
+      });
+      return {
+        store: "play" as const,
+        locale: res.locale,
+        displayType: res.imageType,
+        uploadedCount: res.uploadedCount,
+        deletedCount: res.deletedPrevious ? 1 : 0,
+        consoleUrl: res.consoleUrl,
+        assets: res.assets.map((a) => ({
+          id: a.id,
+          fileName: a.fileName,
+          state: "UPLOADED",
+          ...(a.sha256 ? { sha256: a.sha256 } : {}),
+        })),
+      };
+    }
+
+    if (!creds.apple) {
+      throw new ConvexError("Connect your Apple App Store Connect API key first.");
+    }
+    const prep = await ctx.runAction(components.publishing.lib.prepareAppleMedia, {
+      appId: String(args.appId),
+      locale,
+      versionName: args.versionName,
+      kind: "screenshot",
+      mediaType: args.displayType.trim().toUpperCase(),
+      replace,
+      appleCreds: creds.apple,
+    });
+
+    const uploaded: Array<{
+      id: string;
+      fileName: string;
+      state: string;
+      errors?: string[];
+    }> = [];
+    for (let i = 0; i < args.assets.length; i++) {
+      const meta = args.assets[i];
+      const url = staged[i].url!;
+      const dl = await fetch(url, { redirect: "error" });
+      if (!dl.ok) throw new ConvexError(`Failed reading staged file "${meta.fileName}".`);
+      const bytes = new Uint8Array(await dl.arrayBuffer());
+      ensure(isPngOrJpeg(bytes), `"${meta.fileName}" must be a valid PNG or JPEG image.`);
+      const checksum = md5Hex(bytes);
+
+      const reserved = await ctx.runAction(components.publishing.lib.reserveAppleMediaAsset, {
+        kind: "screenshot",
+        setId: prep.setId,
+        fileName: meta.fileName,
+        fileSize: bytes.byteLength,
+        appleCreds: creds.apple,
+      });
+      await uploadToApplePresignedUrls(reserved.uploadOperations, bytes);
+      const committed = await ctx.runAction(components.publishing.lib.commitAppleMediaAsset, {
+        kind: "screenshot",
+        assetId: reserved.id,
+        fileName: meta.fileName,
+        md5Hex: checksum,
+        appleCreds: creds.apple,
+      });
+      uploaded.push(committed);
+    }
+
+    return {
+      store: "apple" as const,
+      locale,
+      displayType: args.displayType.trim().toUpperCase(),
+      uploadedCount: uploaded.length,
+      deletedCount: prep.deletedCount,
+      versionName: prep.versionName,
+      storeVersionId: prep.storeVersionId,
+      consoleUrl: prep.consoleUrl,
+      assets: uploaded,
+    };
+  } finally {
+    await ctx.runMutation(internal.publishing.index.deleteTempAssets, { storageIds }).catch(() => {});
+  }
+}
+
+export const uploadScreenshots = action({
+  args: uploadScreenshotsArgs,
+  returns: uploadScreenshotsResult,
+  handler: async (ctx, args) =>
+    uploadScreenshotsImpl(ctx, { userId: await requireUserId(ctx), ...args }),
+});
+
 export const uploadScreenshotsForUser = platform.internalAction({
   platforms: true,
   description: "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
+  args: { userId: v.id("users"), ...uploadScreenshotsArgs },
+  returns: uploadScreenshotsResult,
+  handler: async (ctx, args) => uploadScreenshotsImpl(ctx, args),
+});
+
+const uploadVideoArgs = {
+  appId: v.id("apps"),
+  previewType: v.string(),
+  locale: v.optional(v.string()),
+  versionName: v.optional(v.string()),
+  previewFrameTimeCode: v.optional(v.string()),
+  replace: v.optional(v.boolean()),
+  storageId: v.id("_storage"),
+  fileName: v.string(),
+};
+
+const uploadVideoResult = v.object({
+  store: v.literal("apple"),
+  locale: v.string(),
+  previewType: v.string(),
+  versionName: v.string(),
+  storeVersionId: v.string(),
+  deletedCount: v.number(),
+  consoleUrl: v.string(),
+  asset: appleAssetResult,
+});
+
+async function uploadVideoImpl(
+  ctx: ActionCtx,
   args: {
-    userId: v.id("users"),
-    appId: v.id("apps"),
-    store: storeKind,
-    displayType: v.string(),
-    locale: v.optional(v.string()),
-    versionName: v.optional(v.string()),
-    replace: v.optional(v.boolean()),
-    assets: v.array(assetInputValidator),
-  },
-  returns: v.object({
-    store: storeKind,
-    locale: v.string(),
-    displayType: v.string(),
-    uploadedCount: v.number(),
-    deletedCount: v.optional(v.number()),
-    versionName: v.optional(v.string()),
-    storeVersionId: v.optional(v.string()),
-    consoleUrl: v.string(),
-    assets: v.array(
-      v.object({
-        id: v.string(),
-        fileName: v.string(),
-        state: v.optional(v.string()),
-        sha256: v.optional(v.string()),
-        errors: v.optional(v.array(v.string())),
-      }),
-    ),
-  }),
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{
-    store: "apple" | "play";
-    locale: string;
-    displayType: string;
-    uploadedCount: number;
-    deletedCount?: number;
+    userId: Id<"users">;
+    appId: Id<"apps">;
+    previewType: string;
+    locale?: string;
     versionName?: string;
-    storeVersionId?: string;
-    consoleUrl: string;
-    assets: Array<{
-      id: string;
-      fileName: string;
-      state?: string;
-      sha256?: string;
-      errors?: string[];
-    }>;
-  }> => {
-    await requireOwnedApp(ctx, args.userId, args.appId);
-    ensure(args.assets.length > 0, "Provide at least one screenshot to upload.");
-    ensure(args.assets.length <= 10, "Upload at most 10 screenshots per display type.");
-
-    const storageIds = args.assets.map((a) => a.storageId);
-    const locale = args.locale?.trim() || "en-US";
-    const replace = Boolean(args.replace);
-
-    try {
-      const creds = await resolveStorePublishingCredentials(ctx, args.userId);
-      const staged = await ctx.runQuery(internal.publishing.index.getStorageAssetUrls, { storageIds });
-      for (let i = 0; i < args.assets.length; i++) {
-        if (!staged[i]?.url) {
-          throw new ConvexError(`Staged file "${args.assets[i].fileName}" was not found in storage.`);
-        }
-      }
-
-      if (args.store === "play") {
-        if (!creds.play?.serviceAccountJson) {
-          throw new ConvexError("Connect your Google Play Service Account first.");
-        }
-        const res = await ctx.runAction(components.publishing.lib.uploadPlayImages, {
-          appId: String(args.appId),
-          locale,
-          imageType: args.displayType.trim(),
-          replace,
-          playServiceAccountJson: creds.play.serviceAccountJson,
-          assets: args.assets.map((a, i) => ({
-            storageUrl: staged[i].url!,
-            fileName: a.fileName,
-            contentType: a.contentType || staged[i]?.contentType || "image/png",
-          })),
-        });
-        return {
-          store: "play" as const,
-          locale: res.locale,
-          displayType: res.imageType,
-          uploadedCount: res.uploadedCount,
-          deletedCount: res.deletedPrevious ? 1 : 0,
-          consoleUrl: res.consoleUrl,
-          assets: res.assets.map((a) => ({
-            id: a.id,
-            fileName: a.fileName,
-            state: "UPLOADED",
-            ...(a.sha256 ? { sha256: a.sha256 } : {}),
-          })),
-        };
-      }
-
-      if (!creds.apple) {
-        throw new ConvexError("Connect your Apple App Store Connect API key first.");
-      }
-      const prep = await ctx.runAction(components.publishing.lib.prepareAppleMedia, {
-        appId: String(args.appId),
-        locale,
-        versionName: args.versionName,
-        kind: "screenshot",
-        mediaType: args.displayType.trim().toUpperCase(),
-        replace,
-        appleCreds: creds.apple,
-      });
-
-      const uploaded: Array<{
-        id: string;
-        fileName: string;
-        state: string;
-        errors?: string[];
-      }> = [];
-      for (let i = 0; i < args.assets.length; i++) {
-        const meta = args.assets[i];
-        const url = staged[i].url!;
-        const dl = await fetch(url, { redirect: "error" });
-        if (!dl.ok) throw new ConvexError(`Failed reading staged file "${meta.fileName}".`);
-        const bytes = new Uint8Array(await dl.arrayBuffer());
-        ensure(isPngOrJpeg(bytes), `"${meta.fileName}" must be a valid PNG or JPEG image.`);
-        const checksum = md5Hex(bytes);
-
-        const reserved = await ctx.runAction(components.publishing.lib.reserveAppleMediaAsset, {
-          kind: "screenshot",
-          setId: prep.setId,
-          fileName: meta.fileName,
-          fileSize: bytes.byteLength,
-          appleCreds: creds.apple,
-        });
-        await uploadToApplePresignedUrls(reserved.uploadOperations, bytes);
-        const committed = await ctx.runAction(components.publishing.lib.commitAppleMediaAsset, {
-          kind: "screenshot",
-          assetId: reserved.id,
-          fileName: meta.fileName,
-          md5Hex: checksum,
-          appleCreds: creds.apple,
-        });
-        uploaded.push(committed);
-      }
-
-      return {
-        store: "apple" as const,
-        locale,
-        displayType: args.displayType.trim().toUpperCase(),
-        uploadedCount: uploaded.length,
-        deletedCount: prep.deletedCount,
-        versionName: prep.versionName,
-        storeVersionId: prep.storeVersionId,
-        consoleUrl: prep.consoleUrl,
-        assets: uploaded,
-      };
-    } finally {
-      await ctx.runMutation(internal.publishing.index.deleteTempAssets, { storageIds }).catch(() => {});
-    }
+    previewFrameTimeCode?: string;
+    replace?: boolean;
+    storageId: Id<"_storage">;
+    fileName: string;
   },
+): Promise<{
+  store: "apple";
+  locale: string;
+  previewType: string;
+  versionName: string;
+  storeVersionId: string;
+  deletedCount: number;
+  consoleUrl: string;
+  asset: { id: string; fileName: string; state: string; errors?: string[] };
+}> {
+  await requireOwnedApp(ctx, args.userId, args.appId);
+  const locale = args.locale?.trim() || "en-US";
+  const storageIds = [args.storageId];
+
+  try {
+    const creds = await resolveStorePublishingCredentials(ctx, args.userId);
+    if (!creds.apple) {
+      throw new ConvexError("Connect your Apple App Store Connect API key first.");
+    }
+    const staged = await ctx.runQuery(internal.publishing.index.getStorageAssetUrls, { storageIds });
+    const url = staged[0]?.url;
+    if (!url) throw new ConvexError(`Staged video "${args.fileName}" was not found in storage.`);
+
+    const dl = await fetch(url, { redirect: "error" });
+    if (!dl.ok) throw new ConvexError(`Failed reading staged video "${args.fileName}".`);
+    const bytes = new Uint8Array(await dl.arrayBuffer());
+    ensure(isIsoVideo(bytes), `"${args.fileName}" must be a valid MP4/MOV/M4V video file.`);
+    const checksum = md5Hex(bytes);
+
+    const prep = await ctx.runAction(components.publishing.lib.prepareAppleMedia, {
+      appId: String(args.appId),
+      locale,
+      versionName: args.versionName,
+      kind: "preview" as const,
+      mediaType: args.previewType.trim().toUpperCase(),
+      replace: Boolean(args.replace),
+      appleCreds: creds.apple,
+    });
+
+    const reserved = await ctx.runAction(components.publishing.lib.reserveAppleMediaAsset, {
+      kind: "preview" as const,
+      setId: prep.setId,
+      fileName: args.fileName,
+      fileSize: bytes.byteLength,
+      previewFrameTimeCode: args.previewFrameTimeCode,
+      appleCreds: creds.apple,
+    });
+    await uploadToApplePresignedUrls(reserved.uploadOperations, bytes);
+    const asset = await ctx.runAction(components.publishing.lib.commitAppleMediaAsset, {
+      kind: "preview" as const,
+      assetId: reserved.id,
+      fileName: args.fileName,
+      md5Hex: checksum,
+      previewFrameTimeCode: args.previewFrameTimeCode,
+      appleCreds: creds.apple,
+    });
+
+    return {
+      store: "apple" as const,
+      locale,
+      previewType: args.previewType.trim().toUpperCase(),
+      versionName: prep.versionName,
+      storeVersionId: prep.storeVersionId,
+      deletedCount: prep.deletedCount,
+      consoleUrl: prep.consoleUrl,
+      asset,
+    };
+  } finally {
+    await ctx.runMutation(internal.publishing.index.deleteTempAssets, { storageIds }).catch(() => {});
+  }
+}
+
+export const uploadVideo = action({
+  args: uploadVideoArgs,
+  returns: uploadVideoResult,
+  handler: async (ctx, args) => uploadVideoImpl(ctx, { userId: await requireUserId(ctx), ...args }),
 });
 
 export const uploadVideoForUser = platform.internalAction({
   platforms: true,
   description: "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
-  args: {
-    userId: v.id("users"),
-    appId: v.id("apps"),
-    previewType: v.string(),
-    locale: v.optional(v.string()),
-    versionName: v.optional(v.string()),
-    previewFrameTimeCode: v.optional(v.string()),
-    replace: v.optional(v.boolean()),
-    storageId: v.id("_storage"),
-    fileName: v.string(),
-  },
-  returns: v.object({
-    store: v.literal("apple"),
-    locale: v.string(),
-    previewType: v.string(),
-    versionName: v.string(),
-    storeVersionId: v.string(),
-    deletedCount: v.number(),
-    consoleUrl: v.string(),
-    asset: appleAssetResult,
-  }),
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{
-    store: "apple";
-    locale: string;
-    previewType: string;
-    versionName: string;
-    storeVersionId: string;
-    deletedCount: number;
-    consoleUrl: string;
-    asset: { id: string; fileName: string; state: string; errors?: string[] };
-  }> => {
-    await requireOwnedApp(ctx, args.userId, args.appId);
-    const locale = args.locale?.trim() || "en-US";
-    const storageIds = [args.storageId];
-
-    try {
-      const creds = await resolveStorePublishingCredentials(ctx, args.userId);
-      if (!creds.apple) {
-        throw new ConvexError("Connect your Apple App Store Connect API key first.");
-      }
-      const staged = await ctx.runQuery(internal.publishing.index.getStorageAssetUrls, { storageIds });
-      const url = staged[0]?.url;
-      if (!url) throw new ConvexError(`Staged video "${args.fileName}" was not found in storage.`);
-
-      const dl = await fetch(url, { redirect: "error" });
-      if (!dl.ok) throw new ConvexError(`Failed reading staged video "${args.fileName}".`);
-      const bytes = new Uint8Array(await dl.arrayBuffer());
-      ensure(isIsoVideo(bytes), `"${args.fileName}" must be a valid MP4/MOV/M4V video file.`);
-      const checksum = md5Hex(bytes);
-
-      const prep = await ctx.runAction(components.publishing.lib.prepareAppleMedia, {
-        appId: String(args.appId),
-        locale,
-        versionName: args.versionName,
-        kind: "preview" as const,
-        mediaType: args.previewType.trim().toUpperCase(),
-        replace: Boolean(args.replace),
-        appleCreds: creds.apple,
-      });
-
-      const reserved = await ctx.runAction(components.publishing.lib.reserveAppleMediaAsset, {
-        kind: "preview" as const,
-        setId: prep.setId,
-        fileName: args.fileName,
-        fileSize: bytes.byteLength,
-        previewFrameTimeCode: args.previewFrameTimeCode,
-        appleCreds: creds.apple,
-      });
-      await uploadToApplePresignedUrls(reserved.uploadOperations, bytes);
-      const asset = await ctx.runAction(components.publishing.lib.commitAppleMediaAsset, {
-        kind: "preview" as const,
-        assetId: reserved.id,
-        fileName: args.fileName,
-        md5Hex: checksum,
-        previewFrameTimeCode: args.previewFrameTimeCode,
-        appleCreds: creds.apple,
-      });
-
-      return {
-        store: "apple" as const,
-        locale,
-        previewType: args.previewType.trim().toUpperCase(),
-        versionName: prep.versionName,
-        storeVersionId: prep.storeVersionId,
-        deletedCount: prep.deletedCount,
-        consoleUrl: prep.consoleUrl,
-        asset,
-      };
-    } finally {
-      await ctx.runMutation(internal.publishing.index.deleteTempAssets, { storageIds }).catch(() => {});
-    }
-  },
+  args: { userId: v.id("users"), ...uploadVideoArgs },
+  returns: uploadVideoResult,
+  handler: async (ctx, args) => uploadVideoImpl(ctx, args),
 });

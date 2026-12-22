@@ -16,61 +16,57 @@
 `Build Apps, Games & AI Agents` *(29 chars)*
 
 ## Promotional Text (max 170 chars — editable anytime without a new build)
-`New: full iPhone Duo split studio, 3D WebGPU games, 24/7 AI agents, voice building, and simple $5/mo Lite plans. Build once and ship to iOS, Android, Mac, and Web.` *(163 chars)*
+`Turn any idea into a real app, 3D game, or helpful AI assistant in minutes. Just talk or type — no coding needed. Made for iPhone, iPhone Duo, iPad & Mac.` *(150 chars)*
 
 ## Keywords (max 100 chars, comma-separated, no spaces after commas)
-`app builder,ai coder,game maker,ai agent,iphone duo,foldable,no code,voice coding,3d game,xcode,dev` *(99 chars)*
+`app builder,make an app,no code,game maker,ai assistant,iphone duo,foldable,voice app,3d game,creator` *(99 chars)*
 
 ---
 
 ## Full Description (max 4,000 chars)
 
-Turn any idea into a real native app, 3D game, or autonomous AI agent — right from your iPhone, iPhone Duo, iPad, or Mac.
+Have an idea for an app, a fun game, or a personal helper? Just say it — Disposabl builds it for you.
 
-Describe what you want by typing or speaking. Disposabl writes real cross-platform code, designs custom app icons, shows live interactive previews, and connects straight to your own GitHub repository, database, and store releases.
+No coding. No confusing setup. Simply type what you want or talk out loud, and watch your idea come to life in minutes on your iPhone, iPhone Duo, iPad, or Mac.
 
-### BUILD APPS, 3D GAMES & AI AGENTS
-Go far beyond simple mockups or web wrappers:
-• **Native Apps (like RunClub)** — Smooth fitness trackers, social planners, habit apps, and personal tools with real storage, dark mode, and shareable links.
-• **Playable 3D Games (like Neon Drift)** — Real physics, PBR materials, glowing night circuits, spatial audio, and ergonomic thumb controls rendered natively at 60 fps.
-• **Autonomous AI Agents (like Scout)** — Personal flight monitors, daily inbox briefs, deal watchers, and MCP-connected workflows that keep running around the clock.
+WHAT YOU CAN MAKE
+• Everyday Apps — Like RunClub, a running tracker that keeps your routes, goals, and group challenges in one calm place.
+• Playable 3D Games — Like Neon Drift, a smooth night-racing game with real steering, lights, and sound.
+• Personal AI Assistants — Like Scout, a helper that plans trips, watches prices, summarizes your day, and keeps things organized.
 
-Every creation gets its own bespoke icon, clean navigation, and a shareable preview link in seconds — plus real native code you own 100%.
+Every app you create gets its own custom icon, a clean look in light or dark mode, and a simple link you can share with friends or family right away.
 
-### BUILT FOR IPHONE DUO & FOLDABLES
-Unfold your iPhone Duo into Book mode to chat with your builder on the left while playing or testing your live app or 3D game on the right — hinge-aware, zero wasted pixels, and instant switching between mobile and widescreen layouts.
+MADE FOR IPHONE DUO
+Open your iPhone Duo like a book to tell Disposabl what to change on the left while trying out your live app or game on the right. Fold it shut and everything adapts smoothly to the cover screen.
 
-### SPEAK OR TYPE — SHIP EVERYWHERE
-• **Voice-First Composer**: Tap the microphone and steer features, physics, or UI layouts hands-free.
-• **Pure OLED Dark Mode**: Designed for calm focus and late-night building on iPhone, iPad, and Mac.
-• **Real Code Ownership**: Connect your GitHub and Convex accounts so every repo, backend, and custom domain stays yours.
-• **Seamless Cross-Device Sync**: Start a project on iPhone, unfold on iPhone Duo, and polish on macOS or Web.
+SIMPLE AS HAVING A CHAT
+• Talk or type — Change colors, add features, or tweak how a game feels just by asking.
+• Ready to share — Preview your app immediately and share it with one link.
+• Always yours — Your projects stay synced across your iPhone, iPad, Mac, and web.
 
-### SIMPLE, TRANSPARENT CREDITS
-No confusing tiers or surprise overages:
-• **Lite — $5/month**: 750 monthly credits for apps, games, and agents.
-• **Factory — $49/month**: 10,000 monthly credits (13× more capacity) for studios and power builders.
-• **One-Time Top-Up — $5 once**: 500 non-expiring credits anytime — no subscription required.
+SIMPLE, HONEST PRICING
+• Lite — $5/month for 750 credits each month.
+• Factory — $49/month for 10,000 credits each month (for big ideas and busy creators).
+• One-Time Top-Up — $5 once for 500 credits that never expire (no subscription needed).
 
----
-
-### SUBSCRIPTION & BILLING INFORMATION
-• Payment is charged to your Apple Account at confirmation of purchase.
-• Monthly subscriptions (Lite and Factory) renew automatically unless canceled at least 24 hours before the end of the current billing period.
-• Manage or cancel your subscription anytime in Settings → Apple Account → Subscriptions.
-• One-time 500-credit packs never expire and can be purchased with or without an active monthly plan.
+Subscription & Billing Details
+• Payment is charged to your Apple Account when you confirm a purchase.
+• Monthly plans (Lite and Factory) renew automatically unless canceled at least 24 hours before the end of the current period.
+• Unused monthly credits reset each billing cycle. One-time top-up credits never expire.
+• Manage or cancel anytime in Settings → Apple Account → Subscriptions.
 • Privacy Policy: https://www.disposabl.dev/legal/privacy
 • Terms of Use: https://www.disposabl.dev/legal/terms-of-use
+• Support: https://www.disposabl.dev/support
 
 ---
 
 ## What's New in Version 1.2.0 (Release Notes)
 
-• **Build Apps, Games & AI Agents**: Create full native apps with custom icons, real 60 fps 3D games with physics, and scheduled 24/7 AI agents from one studio.
-• **Native iPhone Duo Split Studio**: Automatic hinge-aware Book mode (Chat left, live interactive app or 3D game right) plus adaptive Closed & Tabletop layouts.
-• **Voice-First Studio & OLED Dark Mode**: Redesigned 3-tab interface (Chat, Apps, Guides), expandable voice composer, live previews, and custom domains.
-• **Simple In-App Plans & Credits**: Subscribe to Lite ($5/mo · 750 cr), Factory ($49/mo · 10,000 cr), or buy a one-time $5 Top-Up (500 non-expiring cr) via Apple In-App Purchase.
-• **Safety & Control**: One-tap AI response reporting and permanent in-app account deletion directly in Settings.
+• Build everyday apps, playable 3D games, and helpful AI assistants just by chatting or speaking — no coding needed.
+• Made for iPhone Duo: open in Book mode to chat on one side and try your live app or game on the other.
+• Every app now gets its own custom icon, smooth dark mode, and shareable preview links.
+• Simple plans right inside the app: Lite ($5/mo), Factory ($49/mo), or a $5 one-time credit pack that never expires.
+• Added one-tap response reporting and easy in-app account deletion in Settings.
 
 ---
 

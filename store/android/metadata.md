@@ -12,46 +12,46 @@
 `Disposabl: AI App Builder` *(25 chars)*
 
 ## Short Description (max 80 chars)
-`Build native apps, 3D games & AI agents with voice. Sync across Android & Web.` *(78 chars)*
+`Turn ideas into real apps, games & helpful AI assistants — no coding.` *(69 chars)*
 
 ---
 
 ## Full Description (max 4,000 chars)
 
-Build real native apps, playable 3D games, and autonomous AI agents right from your Android phone, tablet, or foldable — just by typing or speaking what you want.
+Have an idea for an app, a fun game, or a personal helper? Just say it — Disposabl builds it for you.
 
-Disposabl turns everyday ideas into complete cross-platform products with custom app icons, instant live previews, and real source code you own 100%.
+No coding. No confusing setup. Simply type what you want or talk out loud, and watch your idea come to life in minutes on your Android phone, tablet, foldable, or computer.
 
-### BUILD APPS, 3D GAMES & AI AGENTS
-Go beyond static templates or throwaway prototypes:
-• **Real Apps (like RunClub)** — Fitness trackers, group planners, habit tools, and dashboards with persistent data, dark mode, and shareable links.
-• **Playable 3D Games (like Neon Drift)** — Real physics, stylized PBR lighting, glowing night circuits, audio, and ergonomic thumb controls running at 60 fps.
-• **Autonomous AI Agents (like Scout)** — Personal flight monitors, daily inbox briefs, deal watchers, and scheduled cloud workflows that work while you sleep.
+WHAT YOU CAN MAKE
+• Everyday Apps — Like RunClub, a running tracker that keeps your routes, goals, and group challenges in one clean place.
+• Playable 3D Games — Like Neon Drift, a smooth night-racing game with real steering, lights, and sound.
+• Personal AI Assistants — Like Scout, a helper that plans trips, watches prices, summarizes your day, and keeps things organized.
 
-### CRAFTED FOR ANDROID & FOLDABLES
-• **Material 3 Native Craft**: Smooth interface tuned for Pixel, Galaxy, tablets, and foldables with edge-to-edge navigation and pure OLED Dark Mode.
-• **Voice-First Building**: Tap the mic to describe features, game physics, or layouts hands-free.
-• **Live Previews & Custom Icons**: Every creation ships with its own bespoke icon and live interactive preview you can share with a link.
-• **100% Your Code**: Connect GitHub and Convex so every repo, backend, and custom domain belongs completely to you.
-• **Cross-Device Sync**: Build on Android, open on the web, or continue on Mac, iPhone, and iPhone Duo.
+Every app you create gets its own custom icon, light and dark mode, and a simple link you can share with friends or family right away.
 
-### SIMPLE, HONEST CREDITS
-• **Lite — $5/month**: 750 monthly credits for apps, games, and agents.
-• **Factory — $49/month**: 10,000 monthly credits (13× more capacity) for studios and power builders.
-• **One-Time Top-Up — $5 once**: 500 non-expiring credits anytime — no monthly plan required.
+EASY AS HAVING A CHAT
+• Talk or type — Change colors, add features, or tweak how a game feels just by asking.
+• Made for Android & foldables — Smooth, clean layout on phones, tablets, and big screens.
+• Syncs everywhere — Start on your phone and keep going on your computer, tablet, or web.
+
+SIMPLE, HONEST PRICING
+• Lite — $5/month for 750 credits each month.
+• Factory — $49/month for 10,000 credits each month (for big ideas and busy creators).
+• One-Time Top-Up — $5 once for 500 credits that never expire (no monthly plan needed).
 
 Manage or cancel subscriptions anytime in Google Play → Payments & subscriptions.
 Privacy Policy: https://www.disposabl.dev/legal/privacy
 Terms of Use: https://www.disposabl.dev/legal/terms-of-use
+Support: https://www.disposabl.dev/support
 
 ---
 
 ## Release Notes (max 500 chars)
-`• Build real native apps, 60 fps 3D games & 24/7 AI agents with bespoke icons
-• Redesigned Material 3 Studio with 3 focused tabs (Chat, Apps, Guides)
-• Voice-first composer, live previews, OLED dark mode & custom domains
-• Simple Google Play Billing: Lite ($5/mo · 750 cr), Factory ($49/mo · 10k cr), or $5 Top-Up (500 cr)
-• 1-tap AI response reporting & in-app account deletion` *(384 chars)*
+`• Make everyday apps, playable 3D games & helpful AI assistants just by chatting or speaking
+• Fresh custom app icons, dark mode & instant shareable links
+• Simple, easy layout for phones, tablets & foldables
+• Clear plans: Lite ($5/mo), Factory ($49/mo), or $5 credit pack that never expires
+• One-tap feedback reporting & easy account deletion in Settings` *(349 chars)*
 
 ---
 

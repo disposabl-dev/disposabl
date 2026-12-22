@@ -125,6 +125,374 @@ export type StoreBuildItem = {
   ready: boolean
 }
 
+export type StoreMediaAssetItem = {
+  id: string
+  fileName?: string
+  state?: string
+  width?: number
+  height?: number
+  url?: string
+  sha256?: string
+  posterFrameTimeCode?: string
+  errors?: string[]
+}
+
+export type AppleScreenshotSet = {
+  id: string
+  displayType: string
+  count: number
+  items?: StoreMediaAssetItem[]
+}
+
+export type ApplePreviewSet = {
+  id: string
+  previewType: string
+  count: number
+  items?: StoreMediaAssetItem[]
+}
+
+export type AppleReviewDetail = {
+  notes?: string
+  demoAccountRequired?: boolean
+  demoAccountName?: string
+  hasDemoAccountPassword?: boolean
+  contactFirstName?: string
+  contactLastName?: string
+  contactEmail?: string
+  contactPhone?: string
+}
+
+export type AppleListingSnapshot = {
+  locale: string
+  locales?: string[]
+  appleAppId: string
+  primaryCategory?: string
+  secondaryCategory?: string
+  versions: Array<{
+    id: string
+    versionName: string
+    buildNumber?: string
+    rawState: string
+    status: ReleaseStatus
+    consoleUrl: string
+  }>
+  appInfo: {
+    id?: string
+    locale?: string
+    name?: string
+    subtitle?: string
+    privacyPolicyUrl?: string
+  } | null
+  versionLocalization: {
+    id?: string
+    locale?: string
+    description?: string
+    keywords?: string
+    promotionalText?: string
+    whatsNew?: string
+    supportUrl?: string
+    marketingUrl?: string
+  } | null
+  reviewDetail?: AppleReviewDetail | null
+  screenshotSets: AppleScreenshotSet[]
+  previewSets: ApplePreviewSet[]
+}
+
+export type PlayTrackRelease = {
+  name: string
+  status: string
+  versionCodes: string[]
+  userFraction?: number
+  releaseNotes?: Array<{ language: string; text: string }>
+}
+
+export type PlayTrackItem = {
+  track: string
+  releases: PlayTrackRelease[]
+}
+
+export type PlayListingSnapshot = {
+  locale: string
+  locales?: string[]
+  packageName: string
+  listing: {
+    language?: string
+    title?: string
+    shortDescription?: string
+    fullDescription?: string
+    video?: string
+  } | null
+  details: {
+    defaultLanguage?: string
+    contactEmail?: string
+    contactPhone?: string
+    contactWebsite?: string
+  } | null
+  tracks?: PlayTrackItem[]
+  images: Record<string, number>
+  imageSets?: Record<string, StoreMediaAssetItem[]>
+  consoleUrl: string
+}
+
+export type StoreListingSnapshot = AppleListingSnapshot | PlayListingSnapshot
+
+export type ListingUpdateInput = {
+  store: StoreKind
+  locale?: string
+  versionName?: string
+  title?: string
+  subtitle?: string
+  promotionalText?: string
+  shortDescription?: string
+  description?: string
+  keywords?: string
+  whatsNew?: string
+  supportUrl?: string
+  marketingUrl?: string
+  privacyPolicyUrl?: string
+  videoUrl?: string
+  defaultLanguage?: string
+  track?: string
+  versionCode?: string
+  primaryCategory?: string
+  secondaryCategory?: string
+  copyright?: string
+  reviewNotes?: string
+  demoAccountName?: string
+  demoAccountPassword?: string
+  demoAccountRequired?: boolean
+  contactFirstName?: string
+  contactLastName?: string
+  contactEmail?: string
+  contactPhone?: string
+  contactWebsite?: string
+}
+
+export const APPLE_DISPLAY_OPTIONS = [
+  { value: 'APP_IPHONE_67', label: 'iPhone 6.7"' },
+  { value: 'APP_IPHONE_DUO', label: 'iPhone Duo' },
+  { value: 'APP_IPHONE_61', label: 'iPhone 6.1"' },
+  { value: 'APP_IPHONE_65', label: 'iPhone 6.5"' },
+  { value: 'APP_IPAD_PRO_3GEN_129', label: 'iPad Pro 13"' },
+  { value: 'APP_DESKTOP', label: 'Mac Desktop' },
+] as const
+
+export const APPLE_PREVIEW_OPTIONS = [
+  { value: 'IPHONE_67', label: 'iPhone 6.7" / 6.9"' },
+  { value: 'IPHONE_DUO', label: 'iPhone Duo' },
+  { value: 'IPHONE_61', label: 'iPhone 6.1"' },
+  { value: 'IPHONE_65', label: 'iPhone 6.5"' },
+  { value: 'IPAD_PRO_3GEN_129', label: 'iPad Pro 13"' },
+] as const
+
+export const PLAY_IMAGE_OPTIONS = [
+  { value: 'phoneScreenshots', label: 'Phone' },
+  { value: 'sevenInchScreenshots', label: 'Tablet 7" / Foldable' },
+  { value: 'tenInchScreenshots', label: 'Tablet 10" / Duo' },
+  { value: 'featureGraphic', label: 'Feature graphic (1024×500)' },
+  { value: 'icon', label: 'App icon' },
+  { value: 'tvBanner', label: 'TV banner' },
+  { value: 'wearScreenshots', label: 'Wear OS' },
+] as const
+
+export function displayTypeLabel(store: StoreKind, key: string): string {
+  const list =
+    store === 'apple'
+      ? [...APPLE_DISPLAY_OPTIONS, ...APPLE_PREVIEW_OPTIONS]
+      : [...PLAY_IMAGE_OPTIONS]
+  return list.find((item) => item.value === key)?.label ?? key
+}
+
+export function getDemoListingSnapshot(store: StoreKind, locale = 'en-US'): StoreListingSnapshot {
+  if (store === 'apple') {
+    return {
+      locale,
+      locales: ['en-US', 'en-GB'],
+      appleAppId: '6805446871',
+      primaryCategory: 'DEVELOPER_TOOLS',
+      secondaryCategory: 'PRODUCTIVITY',
+      versions: [
+        {
+          id: 'demo_ver_121',
+          versionName: '1.2.1',
+          buildNumber: '30042',
+          rawState: 'PREPARE_FOR_SUBMISSION',
+          status: 'preparing',
+          consoleUrl: 'https://appstoreconnect.apple.com/apps',
+        },
+      ],
+      appInfo: {
+        id: 'demo_info_loc',
+        locale,
+        name: 'Disposabl: Build Apps',
+        subtitle: 'Apps, Games & AI Agents',
+        privacyPolicyUrl: 'https://www.disposabl.dev/privacy',
+      },
+      versionLocalization: {
+        id: 'demo_ver_loc',
+        locale,
+        promotionalText:
+          'Split-screen studio now ready for iPhone Duo. Build RunClub, Neon Drift, and Scout right from your pocket.',
+        keywords:
+          'app builder,ai coder,game maker,agent builder,iphone duo,foldable,swift,react native',
+        description:
+          'Build real mobile apps, arcade games, and AI agents directly from your phone or Mac.',
+        whatsNew:
+          'Added iPhone Duo split-screen studio, refreshed showcase templates (RunClub, Neon Drift, Scout), and direct store management.',
+        supportUrl: 'https://www.disposabl.dev/support',
+        marketingUrl: 'https://www.disposabl.dev',
+      },
+      reviewDetail: {
+        notes: 'Sign in with demo account or explore Guest Demo mode.',
+        demoAccountRequired: false,
+        contactFirstName: 'Disposabl',
+        contactLastName: 'Team',
+        contactEmail: 'support@disposabl.dev',
+      },
+      screenshotSets: [
+        {
+          id: 'demo_set_69',
+          displayType: 'APP_IPHONE_69',
+          count: 3,
+          items: [
+            {
+              id: 'demo_s1',
+              fileName: '01-apps-games-agents.png',
+              state: 'COMPLETE',
+              width: 1320,
+              height: 2868,
+            },
+            {
+              id: 'demo_s2',
+              fileName: '02-iphone-duo.png',
+              state: 'COMPLETE',
+              width: 1320,
+              height: 2868,
+            },
+            {
+              id: 'demo_s3',
+              fileName: '03-voice-agent-dark.png',
+              state: 'COMPLETE',
+              width: 1320,
+              height: 2868,
+            },
+          ],
+        },
+        {
+          id: 'demo_set_duo',
+          displayType: 'APP_IPHONE_DUO',
+          count: 2,
+          items: [
+            {
+              id: 'demo_d1',
+              fileName: 'iphone-duo-inner-2853x2007.png',
+              state: 'COMPLETE',
+              width: 2853,
+              height: 2007,
+            },
+            {
+              id: 'demo_d2',
+              fileName: 'iphone-duo-outer-1398x2034.png',
+              state: 'COMPLETE',
+              width: 1398,
+              height: 2034,
+            },
+          ],
+        },
+      ],
+      previewSets: [
+        {
+          id: 'demo_prev_set',
+          previewType: 'IPHONE_69',
+          count: 1,
+          items: [
+            {
+              id: 'demo_p1',
+              fileName: 'ios-app-preview-886x1920.mp4',
+              state: 'COMPLETE',
+              width: 886,
+              height: 1920,
+              posterFrameTimeCode: '00:00:02:00',
+            },
+          ],
+        },
+      ],
+    }
+  }
+  return {
+    locale,
+    locales: ['en-US', 'en-GB'],
+    packageName: 'com.yastai.disposabl',
+    listing: {
+      language: locale,
+      title: 'Disposabl: Build Apps',
+      shortDescription: 'Build real apps, games & AI agents from your phone and publish fast.',
+      fullDescription:
+        'Describe what you want and ship real apps like RunClub, games like Neon Drift, and AI agents like Scout from your phone.',
+      video: '',
+    },
+    details: {
+      defaultLanguage: 'en-US',
+      contactEmail: 'support@disposabl.dev',
+      contactWebsite: 'https://www.disposabl.dev',
+    },
+    tracks: [
+      {
+        track: 'production',
+        releases: [
+          {
+            name: '1.2.0 (29001)',
+            status: 'completed',
+            versionCodes: ['29001'],
+            releaseNotes: [
+              { language: 'en-US', text: 'Refreshed app studio and faster previews.' },
+            ],
+          },
+        ],
+      },
+      {
+        track: 'internal',
+        releases: [
+          {
+            name: '1.2.1 (30042)',
+            status: 'completed',
+            versionCodes: ['30042'],
+            releaseNotes: [
+              { language: 'en-US', text: 'Direct Play listing and media management.' },
+            ],
+          },
+        ],
+      },
+    ],
+    images: {
+      phoneScreenshots: 2,
+      sevenInchScreenshots: 0,
+      tenInchScreenshots: 1,
+      featureGraphic: 1,
+      icon: 1,
+      tvBanner: 0,
+      wearScreenshots: 0,
+    },
+    imageSets: {
+      phoneScreenshots: [
+        { id: 'demo_g1', fileName: '01-apps-games-agents.png', state: 'UPLOADED' },
+        { id: 'demo_g2', fileName: '02-apps-with-soul.png', state: 'UPLOADED' },
+      ],
+      tenInchScreenshots: [
+        { id: 'demo_gt1', fileName: 'iphone-duo-inner-2853x2007.png', state: 'UPLOADED' },
+      ],
+      featureGraphic: [
+        { id: 'demo_fg1', fileName: 'feature-graphic-1024x500.png', state: 'UPLOADED' },
+      ],
+      icon: [{ id: 'demo_ic1', fileName: 'app-icon.png', state: 'UPLOADED' }],
+      sevenInchScreenshots: [],
+      tvBanner: [],
+      wearScreenshots: [],
+    },
+    consoleUrl: 'https://play.google.com/console/developers',
+  }
+}
+
 export type AppPublishingDetails = {
   configs: {
     apple: StoreConfigItem | null
