@@ -126,11 +126,9 @@ export function PublishListingPanel({
       setContactPhone(listing.details?.contactPhone ?? '')
       setContactWebsite(listing.details?.contactWebsite ?? '')
       const firstTrack =
-        listing.tracks?.find((t) => t.track === track) ??
-        listing.tracks?.find((t) => t.track === 'production') ??
-        listing.tracks?.[0]
+        listing.tracks?.find((t) => t.track === 'production') ?? listing.tracks?.[0]
       const firstRel = firstTrack?.releases?.[0]
-      if (firstTrack && firstTrack.track !== track) setTrack(firstTrack.track)
+      if (firstTrack) setTrack(firstTrack.track)
       setVersionCode(firstRel?.versionCodes?.[0] ?? '')
       const note =
         firstRel?.releaseNotes?.find((n) => n.language === locale)?.text ??
@@ -138,7 +136,6 @@ export function PublishListingPanel({
         ''
       setWhatsNew(note)
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [listing, store, locale])
 
   const localeOptions = useMemo(() => {
