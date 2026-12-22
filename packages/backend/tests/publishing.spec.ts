@@ -1,4 +1,4 @@
-import { generateKeyPairSync } from "node:crypto";
+import { createHash, generateKeyPairSync } from "node:crypto";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { convexTest } from "convex-test";
 import { defineSchema, queryGeneric } from "convex/server";
@@ -14,6 +14,7 @@ import {
   parseStoreNotificationEmail,
 } from "../convex/components/publishing/mail";
 import publishingSchema from "../convex/components/publishing/schema";
+import { md5Hex } from "../convex/publishing/media";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
@@ -926,5 +927,10 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(playShotRes.uploadedCount).toBe(1);
     expect(playUploadedBytes).toBe(pngBytes.byteLength);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", playShotStorageId))).toBeNull();
+
+    // Pure-TS MD5 matches Node crypto exactly
+    for (const sample of ["", "abc", "disposabl-iphone-duo-store-checksum-check", "x".repeat(200)]) {
+      expect(md5Hex(new TextEncoder().encode(sample))).toBe(createHash("md5").update(sample).digest("hex"));
+    }
   });
 });

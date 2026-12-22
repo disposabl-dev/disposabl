@@ -1,6 +1,3 @@
-"use node";
-
-import { createHash } from "node:crypto";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -9,6 +6,61 @@ import { resolveStorePublishingCredentials } from "../connections/stores";
 import { platform } from "../functions";
 import { ensure } from "../lib/core";
 import { storeKind } from "../components/publishing/schema";
+
+const MD5_S = [
+  7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+  5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+  4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+  6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+];
+const MD5_K = Array.from({ length: 64 }, (_, i) => Math.floor(Math.abs(Math.sin(i + 1)) * 0x100000000) >>> 0);
+
+/** Pure-TS RFC 1321 MD5 hex digest (Convex V8 isolate safe; required by App Store Connect `sourceFileChecksum`). */
+export function md5Hex(input: Uint8Array): string {
+  const len = input.length;
+  const paddedLen = Math.ceil((len + 9) / 64) * 64;
+  const buf = new Uint8Array(paddedLen);
+  buf.set(input);
+  buf[len] = 0x80;
+  const view = new DataView(buf.buffer);
+  const bitLen = len * 8;
+  view.setUint32(paddedLen - 8, bitLen >>> 0, true);
+  view.setUint32(paddedLen - 4, Math.floor(bitLen / 0x100000000) >>> 0, true);
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  const m = new Uint32Array(16);
+
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let j = 0; j < 16; j++) m[j] = view.getUint32(offset + j * 4, true);
+    let a = a0, b = b0, c = c0, d = d0;
+    for (let i = 0; i < 64; i++) {
+      let f: number, g: number;
+      if (i < 16) { f = (b & c) | (~b & d); g = i; }
+      else if (i < 32) { f = (d & b) | (~d & c); g = (5 * i + 1) % 16; }
+      else if (i < 48) { f = b ^ c ^ d; g = (3 * i + 5) % 16; }
+      else { f = c ^ (b | ~d); g = (7 * i) % 16; }
+      const sum = (a + f + MD5_K[i] + m[g]) >>> 0;
+      const shift = MD5_S[i];
+      a = d; d = c; c = b;
+      b = (b + (((sum << shift) | (sum >>> (32 - shift))) >>> 0)) >>> 0;
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+
+  const out = new Uint8Array(16);
+  const ov = new DataView(out.buffer);
+  ov.setUint32(0, a0, true);
+  ov.setUint32(4, b0, true);
+  ov.setUint32(8, c0, true);
+  ov.setUint32(12, d0, true);
+  return Array.from(out, (b) => b.toString(16).padStart(2, "0")).join("");
+}
 
 const assetInputValidator = v.object({
   storageId: v.id("_storage"),
@@ -214,7 +266,7 @@ export const uploadScreenshotsForUser = platform.internalAction({
         if (!dl.ok) throw new ConvexError(`Failed reading staged file "${meta.fileName}".`);
         const bytes = new Uint8Array(await dl.arrayBuffer());
         ensure(isPngOrJpeg(bytes), `"${meta.fileName}" must be a valid PNG or JPEG image.`);
-        const md5Hex = createHash("md5").update(bytes).digest("hex");
+        const checksum = md5Hex(bytes);
 
         const reserved = await ctx.runAction(components.publishing.lib.reserveAppleMediaAsset, {
           kind: "screenshot",
@@ -228,7 +280,7 @@ export const uploadScreenshotsForUser = platform.internalAction({
           kind: "screenshot",
           assetId: reserved.id,
           fileName: meta.fileName,
-          md5Hex,
+          md5Hex: checksum,
           appleCreds: creds.apple,
         });
         uploaded.push(committed);
@@ -305,7 +357,7 @@ export const uploadVideoForUser = platform.internalAction({
       if (!dl.ok) throw new ConvexError(`Failed reading staged video "${args.fileName}".`);
       const bytes = new Uint8Array(await dl.arrayBuffer());
       ensure(isIsoVideo(bytes), `"${args.fileName}" must be a valid MP4/MOV/M4V video file.`);
-      const md5Hex = createHash("md5").update(bytes).digest("hex");
+      const checksum = md5Hex(bytes);
 
       const prep = await ctx.runAction(components.publishing.lib.prepareAppleMedia, {
         appId: String(args.appId),
@@ -330,7 +382,7 @@ export const uploadVideoForUser = platform.internalAction({
         kind: "preview" as const,
         assetId: reserved.id,
         fileName: args.fileName,
-        md5Hex,
+        md5Hex: checksum,
         previewFrameTimeCode: args.previewFrameTimeCode,
         appleCreds: creds.apple,
       });
