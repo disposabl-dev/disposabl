@@ -698,7 +698,9 @@ export function useLiveWorkspaceData(
 
   const liveApps = useQuery(api.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
-  const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(null)
+  const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(
+    null,
+  )
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
   const liveConnections = useQuery(api.connections.index.status, {})
