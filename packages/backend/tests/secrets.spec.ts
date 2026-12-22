@@ -249,15 +249,15 @@ describe("Account store connections and encrypted appSecrets", () => {
     const appId = await t.run((ctx) =>
       ctx.db.insert("apps", {
         userId,
-        name: "Pocket Chef",
-        slug: "pocket-chef",
+        name: "SnowGlobe 3D",
+        slug: "snowglobe-3d",
         platforms: ["web", "ios", "android"],
         features: ["authentication"],
         githubOwner: "disposabl-dev",
-        githubRepoName: "pocket-chef",
+        githubRepoName: "snowglobe-3d",
         githubRepositoryId: 777111,
         convexProjectId: 777222,
-        convexSiteUrl: "https://pocket-chef-123.convex.site",
+        convexSiteUrl: "https://snowglobe-3d-123.convex.site",
       }),
     );
 
@@ -266,7 +266,7 @@ describe("Account store connections and encrypted appSecrets", () => {
       appId,
       sync: false,
       entries: [
-        { name: "CONVEX_DEPLOY_KEY", value: "prod:pocket-chef-123|deploy_tok_999", target: "github" },
+        { name: "CONVEX_DEPLOY_KEY", value: "prod:snowglobe-3d-123|deploy_tok_999", target: "github" },
       ],
     });
 
@@ -279,7 +279,7 @@ describe("Account store connections and encrypted appSecrets", () => {
         return new Response(
           JSON.stringify({
             status: "success",
-            value: { enabled: true, google: true, apple: true, site: "https://pocket-chef-123.convex.site" },
+            value: { enabled: true, google: true, apple: true, site: "https://snowglobe-3d-123.convex.site" },
           }),
           { status: 200, headers: { "Content-Type": "application/json" } },
         );
@@ -329,7 +329,7 @@ describe("Account store connections and encrypted appSecrets", () => {
       appId,
       provider: "apple",
       enabled: true,
-      servicesId: "dev.pocketchef.auth",
+      servicesId: "dev.snowglobe3d.auth",
     });
     expect(enableAppleRes.syncedConvex).toBe(true);
     expect(enableAppleRes.syncedVars).toEqual([
@@ -339,11 +339,11 @@ describe("Account store connections and encrypted appSecrets", () => {
       "AUTH_APPLE_PRIVATE_KEY",
     ]);
     expect(envCalls[0]?.url).toBe(
-      "https://pocket-chef-123.convex.cloud/api/v1/update_environment_variables",
+      "https://snowglobe-3d-123.convex.cloud/api/v1/update_environment_variables",
     );
     expect(envCalls[0]?.body).toEqual({
       changes: [
-        { name: "AUTH_APPLE_CLIENT_ID", value: "dev.pocketchef.auth" },
+        { name: "AUTH_APPLE_CLIENT_ID", value: "dev.snowglobe3d.auth" },
         { name: "AUTH_APPLE_TEAM_ID", value: "XP9JVYA69J" },
         { name: "AUTH_APPLE_KEY_ID", value: "787Z4JVC22" },
         { name: "AUTH_APPLE_PRIVATE_KEY", value: applePem },
@@ -368,12 +368,12 @@ describe("Account store connections and encrypted appSecrets", () => {
     // 5. Query App Settings: callbacks, account connections, and enabled states match.
     const settings = await authed.query(api.apps.settings.get, { appId });
     expect(settings?.callbacks).toEqual({
-      appleDomain: "pocket-chef-123.convex.site",
-      appleReturnUrl: "https://pocket-chef-123.convex.site/oauth/apple/callback",
-      googleRedirectUri: "https://pocket-chef-123.convex.site/oauth/google/callback",
+      appleDomain: "snowglobe-3d-123.convex.site",
+      appleReturnUrl: "https://snowglobe-3d-123.convex.site/oauth/apple/callback",
+      googleRedirectUri: "https://snowglobe-3d-123.convex.site/oauth/google/callback",
     });
     expect(settings?.auth.apple.enabled).toBe(true);
-    expect(settings?.auth.apple.servicesId).toBe("dev.pocketchef.auth");
+    expect(settings?.auth.apple.servicesId).toBe("dev.snowglobe3d.auth");
     expect(settings?.auth.google.enabled).toBe(true);
     expect(settings?.auth.google.mode).toBe("account");
 
@@ -404,7 +404,7 @@ describe("Account store connections and encrypted appSecrets", () => {
       enabled: true,
       google: true,
       apple: true,
-      site: "https://pocket-chef-123.convex.site",
+      site: "https://snowglobe-3d-123.convex.site",
     });
 
     // 8. Disabling Apple clears all 4 AUTH_APPLE_* vars on Convex prod.

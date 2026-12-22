@@ -525,6 +525,60 @@ export const createReleaseInternal = internalMutation({
   returns: releaseView,
   handler: async (ctx, args) => {
     const now = Date.now();
+    const submittedAt = args.status === "submitted" || args.status === "reviewing" ? now : undefined;
+    const liveAt = args.status === "live" ? now : undefined;
+    const nextCheckAt = computeNextCheckAt(args.store, args.status, now, submittedAt);
+
+    // Promote a webhook-created placeholder row (versionName "latest" / buildNumber "0") before
+    // superseding prior releases, in case Apple's webhook arrived before submitRelease persisted.
+    if (args.storeVersionId && args.status === "submitted") {
+      const recent = await ctx.db
+        .query("releases")
+        .withIndex("by_appId_and_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+        .order("desc")
+        .take(10);
+      const stub = recent.find(
+        (r) =>
+          r.storeVersionId === args.storeVersionId &&
+          (r.versionName === "latest" || r.buildNumber === "0"),
+      );
+      if (stub) {
+        await ctx.db.patch("releases", stub._id, {
+          identifier: args.identifier,
+          versionName: args.versionName,
+          buildNumber: args.buildNumber,
+          status: args.status,
+          rawStoreStatus: args.rawStoreStatus ?? stub.rawStoreStatus,
+          reviewSubmissionId: args.reviewSubmissionId ?? stub.reviewSubmissionId,
+          phasedReleaseId: args.phasedReleaseId ?? stub.phasedReleaseId,
+          autoPublish: args.autoPublish,
+          rolloutMode: args.rolloutMode,
+          rolloutPercent: args.rolloutPercent,
+          whatsNew: args.whatsNew,
+          reviewNotes: args.reviewNotes,
+          consoleUrl: args.consoleUrl ?? stub.consoleUrl,
+          errorMessage: args.errorMessage,
+          nextCheckAt,
+          submittedAt: stub.submittedAt ?? submittedAt,
+          updatedAt: now,
+        });
+        await appendReleaseEvent(ctx, {
+          releaseId: stub._id,
+          appId: args.appId,
+          store: args.store,
+          toStatus: args.status,
+          rawStoreStatus: args.rawStoreStatus,
+          source: args.source,
+          title: args.eventTitle,
+          comment: args.eventComment,
+          ts: now,
+        });
+        const merged = await ctx.db.get("releases", stub._id);
+        if (!merged) throw new ConvexError("Failed to read promoted release.");
+        return presentRelease(merged);
+      }
+    }
+
     // Mark any prior active release for this store as canceled/superseded when a brand new release is submitted.
     if (args.status === "submitted" || args.status === "reviewing") {
       const prior = await latestReleaseForStore(ctx, args.appId, args.store);
@@ -549,10 +603,6 @@ export const createReleaseInternal = internalMutation({
         });
       }
     }
-
-    const submittedAt = args.status === "submitted" || args.status === "reviewing" ? now : undefined;
-    const liveAt = args.status === "live" ? now : undefined;
-    const nextCheckAt = computeNextCheckAt(args.store, args.status, now, submittedAt);
 
     const releaseId = await ctx.db.insert("releases", {
       appId: args.appId,

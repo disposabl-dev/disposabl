@@ -1003,4 +1003,59 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(deletedUrls.some((u) => u.includes("/v1/appScreenshots/shot_1"))).toBe(true);
     expect(deletedUrls.some((u) => u.includes("/listings/en-US/phoneScreenshots/img_1"))).toBe(true);
   });
+
+  test("promotes webhook placeholder release instead of creating duplicate latest/0 row", async () => {
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+    const appId = "app_webhook_race_1";
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      externalAppId: "6805446871",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    // Simulate Apple webhook arriving before submitRelease writes the real row
+    await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      versionName: "latest",
+      buildNumber: "0",
+      status: "submitted",
+      rawStoreStatus: "WAITING_FOR_REVIEW",
+      storeVersionId: "ver_race_120",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "apple_webhook",
+      eventTitle: "Waiting for review",
+    });
+    const promoted = await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      versionName: "1.2.0",
+      buildNumber: "30341",
+      status: "submitted",
+      rawStoreStatus: "WAITING_FOR_REVIEW",
+      storeVersionId: "ver_race_120",
+      reviewSubmissionId: "sub_120",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "apple_api",
+      eventTitle: "Submitted to App Store",
+    });
+    const details = await compTest.query(compApi.lib.getAppDetails, { appId });
+    expect(details.releases).toHaveLength(1);
+    expect(promoted.versionName).toBe("1.2.0");
+    expect(promoted.buildNumber).toBe("30341");
+    expect(promoted.reviewSubmissionId).toBe("sub_120");
+    expect(details.events).toHaveLength(2);
+  });
 });

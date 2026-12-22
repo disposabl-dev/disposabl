@@ -208,10 +208,10 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await app.clock.advance(80)
   await app.getByRole('menuitemradio', { name: 'Android' }).tap()
   await app.clock.advance(80)
-  await expect(app.getByText('Pocket Chef')).toExist()
+  await expect(app.getByText('SnowGlobe 3D')).toExist()
 
   // Verify Apps list shows clickable platform icons and opens clean 3-choice install modals
-  const iosQuickBtn = app.getByRole('button', { name: 'Install or open Pocket Chef on iOS' })
+  const iosQuickBtn = app.getByRole('button', { name: 'Install or open SnowGlobe 3D on iOS' })
   await expect(iosQuickBtn).toExist()
   await iosQuickBtn.tap()
   await app.clock.advance(350)
@@ -223,7 +223,7 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await app.clock.advance(350)
 
   const androidQuickBtn = app.getByRole('button', {
-    name: 'Install or open Pocket Chef on Android',
+    name: 'Install or open SnowGlobe 3D on Android',
   })
   await expect(androidQuickBtn).toExist()
   await androidQuickBtn.tap()
@@ -235,7 +235,7 @@ test('apps list filters by platform and opens pending status popover on tap', as
   await app.getByRole('button', { name: 'Close' }).tap()
   await app.clock.advance(350)
 
-  await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
+  await app.getByRole('button', { name: 'Open SnowGlobe 3D details' }).tap()
   await app.clock.advance(80)
   const pendingChip = app.getByRole('button', { name: 'android production (building)' })
   await expect(pendingChip).toExist()

@@ -8,7 +8,15 @@ Platforms: iOS, Android, Mac, Web, CLI
 You can now inspect and edit your full App Store and Google Play listings, upload screenshots (including iPhone Duo) and App Preview videos, remove outdated assets, and manage releases directly inside Disposabl — without logging into App Store Connect or Play Console.
 
 - Added `Listing` and `Media` tabs inside the Publish sheet across web, iPhone, Android, and Mac with live character counters, locale selection, reviewer details, Play tracks, promo video URLs, and thumbnail previews.
-- Added `disposabl publish delete-media`, Google Play `defaultLanguage` and per-track release notes editing, and sequential multi-store build listing so CLI and UI stay in full parity.
+- Added `disposabl publish delete-media`, Google Play `defaultLanguage` and per-track release notes editing, sequential multi-store build listing, and cleaner Apple webhook sync when submissions fire immediately.
+
+### New 3D showcase and trending 2027 holiday starter apps
+Platforms: iOS, Android, Mac, Web
+
+Replaced the sample Pocket Chef showcase across the landing page, welcome carousel, and starter prompts with **SnowGlobe 3D** (Astra 6.3), **Neon Drift** (Opus 5.6), and **Scout**, plus trending 2027 Christmas and 3D starter templates.
+
+- Replaced the demo app showcase, chat examples, and welcome artwork with a custom studio-lit 3D Christmas snow globe (`SnowGlobe 3D`) alongside `Neon Drift` and `Scout`.
+- Updated starter prompts to feature trending 2027 and holiday concepts including 3D snow globes, Tokyo drift racing, Secret Santa wishlists, RunClub 3D terrain routes, longevity tracking, and voice AI agents.
 
 ### Full App Store and Google Play publishing from the command line
 Platforms: iOS, Android, CLI
