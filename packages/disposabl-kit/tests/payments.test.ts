@@ -61,24 +61,97 @@ function mockAutumn(state: {
 }) {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    const endpoint = url.replace("https://api.useautumn.com/v1/", "");
-    const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+    const reqUrl = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const reqMethod = init?.method ?? (input instanceof Request ? input.method : "POST");
+    const rawBody =
+      init?.body !== undefined
+        ? String(init.body)
+        : input instanceof Request
+          ? await input.clone().text()
+          : "";
+    const endpoint = reqUrl.replace("https://api.useautumn.com/v1/", "");
+    const body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
     state.calls?.push({ endpoint, body });
 
     if (endpoint === "customers.get_or_create") {
       return Response.json({
-        subscriptions: state.subscriptions,
-        balances: { disposabl_credits: { remaining: state.credits } },
+        id: String(body.customer_id ?? "user_1"),
+        created_at: Date.now(),
+        env: "sandbox",
+        name: null,
+        email: null,
+        fingerprint: null,
+        metadata: {},
+        send_email_receipts: false,
+        billing_controls: {},
+        licenses: [],
+        subscriptions: state.subscriptions.map((s) => ({
+          id: s.id,
+          plan_id: s.plan_id,
+          status: s.status,
+          past_due: s.past_due,
+          expires_at: s.expires_at,
+          canceled_at: null,
+          started_at: Date.now(),
+          current_period_start: Date.now(),
+          current_period_end: s.expires_at ?? Date.now() + 86_400_000,
+          trial_ends_at: null,
+          quantity: 1,
+          auto_enable: true,
+          add_on: false,
+          default: false,
+        })),
+        purchases: [],
+        balances: {
+          disposabl_credits: {
+            feature_id: "disposabl_credits",
+            granted: state.credits,
+            remaining: state.credits,
+            usage: 0,
+            unlimited: false,
+            overage_allowed: false,
+            max_purchase: null,
+            next_reset_at: null,
+            breakdown: [],
+          },
+        },
+        flags: {},
       });
     }
     if (endpoint === "plans.get") {
       const plan = liveCatalog[String(body.plan_id)];
-      return plan ? Response.json(plan) : new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+      if (!plan) return new Response(JSON.stringify({ message: "Not found" }), { status: 404 });
+      const items = (plan.items as Array<Record<string, unknown>>).map((it) => ({
+        unlimited: false,
+        pooled: false,
+        price: null,
+        ...it,
+        ...(it.price && typeof it.price === "object"
+          ? { price: { max_purchase: null, ...(it.price as Record<string, unknown>) } }
+          : {}),
+      }));
+      return Response.json({
+        name: String(plan.id),
+        description: null,
+        group: null,
+        version: 1,
+        default: false,
+        auto_enable: false,
+        env: "sandbox",
+        created_at: Date.now(),
+        free_trial: null,
+        config: {},
+        metadata: {},
+        ...plan,
+        items,
+      });
     }
     if (endpoint === "billing.attach") {
       if (body.redirect_mode === "always") {
-        return Response.json({ payment_url: "https://checkout.stripe.com/pay/cs_test_123" });
+        return Response.json({
+          customer_id: String(body.customer_id ?? "user_1"),
+          payment_url: "https://checkout.stripe.com/pay/cs_test_123",
+        });
       }
       const planId = String(body.plan_id);
       if (planId === "disposabl_topup") {
@@ -93,20 +166,59 @@ function mockAutumn(state: {
         });
         state.credits += planId === "disposabl_factory" ? 10_000 : 750;
       }
-      return Response.json({ ok: true });
+      return Response.json({ customer_id: String(body.customer_id ?? "user_1") });
     }
     if (endpoint === "billing.update") {
       state.subscriptions = state.subscriptions.filter((s) => s.id !== body.subscription_id);
-      return Response.json({ ok: true });
+      return Response.json({ customer_id: String(body.customer_id ?? "user_1") });
     }
     if (endpoint === "billing.open_customer_portal") {
-      return Response.json({ url: "https://billing.stripe.com/p/session/test" });
+      return Response.json({
+        customer_id: String(body.customer_id ?? "user_1"),
+        url: "https://billing.stripe.com/p/session/test",
+      });
     }
-    if (endpoint === "track") {
+    if (endpoint === "balances.check") {
+      const req = Number(body.required_balance ?? 1);
+      return Response.json({
+        allowed: state.credits >= req,
+        customer_id: String(body.customer_id ?? "user_1"),
+        entity_id: null,
+        required_balance: req,
+        balance: {
+          feature_id: "disposabl_credits",
+          granted: state.credits,
+          remaining: state.credits,
+          usage: 0,
+          unlimited: false,
+          overage_allowed: false,
+          max_purchase: null,
+          next_reset_at: null,
+          breakdown: [],
+        },
+        flag: null,
+      });
+    }
+    if (endpoint === "balances.track" || endpoint === "track") {
       state.credits = Math.max(0, state.credits - Number(body.value ?? 0));
-      return Response.json({ ok: true });
+      return Response.json({
+        customer_id: String(body.customer_id ?? "user_1"),
+        entity_id: null,
+        value: Number(body.value ?? 0),
+        balance: {
+          feature_id: "disposabl_credits",
+          granted: state.credits,
+          remaining: state.credits,
+          usage: 0,
+          unlimited: false,
+          overage_allowed: false,
+          max_purchase: null,
+          next_reset_at: null,
+          breakdown: [],
+        },
+      });
     }
-    return new Response("Unhandled", { status: 500 });
+    return new Response(`Unhandled ${reqMethod} ${endpoint}`, { status: 500 });
   }) as typeof fetch;
   return () => {
     globalThis.fetch = originalFetch;
@@ -190,11 +302,28 @@ describe("Disposabl billing catalog and rules", () => {
       });
       expect(state.credits).toBe(11_250);
 
-      // Deduct credits idempotently
-      await customer.trackCredits(25, "thread1:1:s0");
+      // Deduct credits idempotently with labeled metadata (AI vs sandbox)
+      await customer.trackCredits(25, {
+        idempotencyKey: "thread1:1:s0",
+        properties: { kind: "ai", description: "AI usage (test-model)" },
+      });
       expect(state.credits).toBe(11_225);
-      const trackCall = calls.find((c) => c.endpoint === "track");
+      const trackCall = calls.find((c) => c.endpoint === "balances.track");
       expect(trackCall?.body.idempotency_key).toBe("thread1:1:s0");
+      expect(trackCall?.body.overage_behavior).toBe("cap");
+      expect(trackCall?.body.properties).toEqual({
+        kind: "ai",
+        description: "AI usage (test-model)",
+      });
+
+      await customer.trackCredits(3, {
+        idempotencyKey: "sandbox:user1:123:heartbeat",
+        properties: { kind: "sandbox", description: "Sandbox compute (3 min)", minutes: 3 },
+      });
+      expect(state.credits).toBe(11_222);
+      const sbCheck = await customer.checkCredits(1);
+      expect(sbCheck.allowed).toBe(true);
+      expect(sbCheck.balance).toBe(11_222);
     } finally {
       restore();
     }

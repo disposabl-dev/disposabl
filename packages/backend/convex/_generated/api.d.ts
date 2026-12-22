@@ -52,6 +52,7 @@ import type * as lib_domains from "../lib/domains.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
+import type * as metering from "../metering.js";
 import type * as payments from "../payments.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as previews_index from "../previews/index.js";
@@ -117,6 +118,7 @@ declare const fullApi: ApiFromModules<{
   "lib/github": typeof lib_github;
   "lib/secretsNode": typeof lib_secretsNode;
   machines: typeof machines;
+  metering: typeof metering;
   payments: typeof payments;
   platformKeys: typeof platformKeys;
   "previews/index": typeof previews_index;
@@ -167,6 +169,7 @@ export declare const components: {
   authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;

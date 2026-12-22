@@ -2,6 +2,14 @@
 
 ## 2026-12-23
 
+### Real-time credit balance checks and accurate AI & sandbox metering
+Platforms: Web, iOS, Android, Mac
+
+Credit balances and usage deductions are now powered directly by Autumn as the single source of truth, with unified metering across both AI and sandbox compute.
+
+- Removed the separate cached balance table in favor of live Autumn balance checks before every AI model call and sandbox heartbeat, stopping both the active reply and sandbox immediately when credits run out.
+- Switched billing integration to `autumn-js` and routed both AI usage (via `@convex-dev/ai-budget`) and sandbox compute (1 credit/minute) into one metered ledger with clear labels (`ai` vs `sandbox`) and automatic retries on transient errors.
+
 ### Cleaner, more accurate App Store & Google Play release tracking
 Platforms: Web, iOS, Android, Mac
 

@@ -90,12 +90,6 @@ export const purgeAccount = internalMutation({
       .unique();
     if (storeAccount) await ctx.db.delete("storeAccounts", storeAccount._id);
 
-    const balance = await ctx.db
-      .query("creditBalances")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    if (balance) await ctx.db.delete("creditBalances", balance._id);
-
     await ctx.db.delete("users", userId);
     return null;
   },

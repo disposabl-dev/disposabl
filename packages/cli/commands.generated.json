@@ -1347,7 +1347,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Read your current subscription and remaining credits.",
+      "description": "Read your current subscription and remaining credits directly from Autumn.",
       "inputSchema": {
         "type": "object",
         "properties": {},

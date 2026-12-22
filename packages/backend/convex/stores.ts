@@ -21,8 +21,6 @@ export const reconcile = internalAction({
       const reference = [txSandbox ? "test" : "live", purchase.store, purchase.account].join(":");
       owner = await ctx.runMutation(internal.payments.legacyOwner, { reference });
       if (!owner) {
-        // A notification cannot create an ownership link. First binding requires
-        // device-held signed transaction proof (from purchase or explicit restore).
         if (!userId) return null;
         await verifyLegacyRestore(receipt, purchase, txSandbox);
         owner = await ctx.runMutation(internal.payments.legacyOwner, { reference, userId });
@@ -36,14 +34,6 @@ export const reconcile = internalAction({
     const customer = billing(key, owner);
     await customer.sync(purchase);
     await finish?.();
-    const updated = await customer.status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId: owner,
-      credits: updated.credits,
-      plan: updated.plan,
-      source: updated.source,
-      sandbox: updated.sandbox,
-    });
     return null;
   },
 });
@@ -56,42 +46,45 @@ export const checkCredits = internalAction({
     balance: v.number(),
     plan: v.union(v.string(), v.null()),
   }),
-  handler: async (ctx, { userId, required = 1 }) => {
+  handler: async (_ctx, { userId, required = 1 }) => {
     const key = autumnConfigured(env);
     if (!key) return { enabled: false, allowed: true, balance: 0, plan: null };
-    const status = await billing(key, userId).status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: status.credits,
-      plan: status.plan,
-      source: status.source,
-      sandbox: status.sandbox,
-    });
+    const customer = billing(key, userId);
+    const res = await customer.checkCredits(required);
+    if (res.allowed) {
+      return { enabled: true, allowed: true, balance: res.balance, plan: null };
+    }
+    // Only fetch full customer status when blocked so the out-of-credits card can show upgrade tiers.
+    const full = await customer.status(env).catch(() => null);
     return {
       enabled: true,
-      allowed: status.credits >= required,
-      balance: status.credits,
-      plan: status.plan,
+      allowed: false,
+      balance: full?.credits ?? res.balance,
+      plan: full?.plan ?? null,
     };
   },
 });
 
 export const deductCredits = internalAction({
-  args: { userId: v.id("users"), credits: v.number(), idempotencyKey: v.string() },
-  returns: v.null(),
-  handler: async (ctx, { userId, credits, idempotencyKey }) => {
+  args: {
+    userId: v.id("users"),
+    credits: v.number(),
+    idempotencyKey: v.string(),
+    properties: v.optional(v.record(v.string(), v.any())),
+  },
+  returns: v.object({
+    enabled: v.boolean(),
+    balance: v.union(v.number(), v.null()),
+    duplicate: v.boolean(),
+  }),
+  handler: async (_ctx, { userId, credits, idempotencyKey, properties }) => {
     const key = autumnConfigured(env);
-    if (!key || credits <= 0) return null;
-    const customer = billing(key, userId);
-    await customer.trackCredits(credits, idempotencyKey);
-    const updated = await customer.status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: updated.credits,
-      plan: updated.plan,
-      source: updated.source,
-      sandbox: updated.sandbox,
+    if (!key || credits <= 0) return { enabled: Boolean(key), balance: null, duplicate: false };
+    const res = await billing(key, userId).trackCredits(credits, {
+      idempotencyKey,
+      ...(properties ? { properties } : {}),
+      async: false,
     });
-    return null;
+    return { enabled: true, balance: res.balance, duplicate: res.duplicate };
   },
 });

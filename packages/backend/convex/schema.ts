@@ -67,14 +67,6 @@ export default defineSchema({
   storeAccounts: defineTable({ userId: v.id("users"), token: v.string() })
     .index("by_user", ["userId"])
     .index("by_token", ["token"]),
-  creditBalances: defineTable({
-    userId: v.id("users"),
-    credits: v.number(),
-    plan: v.union(v.string(), v.null()),
-    source: v.union(mobileStore, v.literal("test"), v.literal("web"), v.null()),
-    sandbox: v.boolean(),
-    updatedAt: v.number(),
-  }).index("by_user", ["userId"]),
 
   connections: defineTable({
     userId: v.id("users"),
@@ -111,6 +103,12 @@ export default defineSchema({
     lastUserOrder: v.optional(v.number()),
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- coordinates 5-minute warm sandbox idle teardown
     lastTurnFinishedAt: v.optional(v.number()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- sub-cent AI cost remainder awaiting the next whole credit deduction
+    pendingAiNanos: v.optional(v.number()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- tracks active Boat sandbox compute metering heartbeat
+    sandboxBillingActive: v.optional(v.boolean()),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- timestamp through which Boat sandbox compute minutes have been billed
+    sandboxBilledThroughAt: v.optional(v.number()),
   }).index("by_userId", ["userId"]),
 
   fxSessions: defineTable({

@@ -104,6 +104,7 @@ export const finished = internalMutation({
     } else {
       const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
       if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+      await ctx.scheduler.runAfter(0, internal.metering.flushSandboxBilling, { userId });
       await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     }
     return null;
@@ -121,6 +122,7 @@ export const stopSandboxIfIdle = internalMutation({
     if (READY.has((await boat.get(ctx, ref))?.state ?? "")) {
       await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
     }
+    await ctx.scheduler.runAfter(0, internal.metering.flushSandboxBilling, { userId });
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
   },

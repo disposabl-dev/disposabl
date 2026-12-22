@@ -1,4 +1,5 @@
 import agent from "@convex-dev/agent/convex.config.js";
+import aiBudget from "@convex-dev/ai-budget/convex.config.js";
 import boat from "@boatdev/convex/convex.config.js";
 import auth from "@convex-dev/auth/convex.config.js";
 import password from "@convex-dev/auth/components/password/convex.config.js";
@@ -32,6 +33,7 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
 app.use(agent);
+app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",
   env: { BOAT_API_KEY: app.env.BOAT_API_KEY, BOAT_WEBHOOK_SECRET: app.env.BOAT_WEBHOOK_SECRET },
