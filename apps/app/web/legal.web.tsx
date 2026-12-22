@@ -12,23 +12,26 @@ import { PublicPageShell } from '../components/home/PublicPageShell'
 export const hydrate = 'intent' as const
 
 export default function LegalRoute() {
-  const page = resolveLegalPage(usePathname()) ?? {
+  const pathname = usePathname()
+  const page = resolveLegalPage(pathname) ?? {
     id: 'privacy' as const,
     title: 'Privacy Policy',
     description: 'How data is collected, stored, used, and protected.',
   }
+  const dataRequest = pathname.includes('privacy-request') || pathname.includes('data-deletion')
+  const title = page.id === 'delete-account' && dataRequest ? 'Data & Account Deletion' : page.title
 
   return (
     <>
       <Head>
-        <title>{`${page.title} · ${project.name}`}</title>
+        <title>{`${title} · ${project.name}`}</title>
         <meta name="description" content={page.description} />
       </Head>
       <PublicPageShell activePage="legal">
         {page.id === 'terms' ? (
           <TermsOfUse embedded />
         ) : page.id === 'delete-account' ? (
-          <DeleteAccountPage embedded />
+          <DeleteAccountPage embedded dataRequest={dataRequest} />
         ) : page.id === 'support' ? (
           <SupportPage embedded />
         ) : (

@@ -153,12 +153,21 @@ export function TermsOfUse({ embedded = false }: { embedded?: boolean } = {}) {
   )
 }
 
-export function DeleteAccountPage({ embedded = false }: { embedded?: boolean } = {}) {
+export function DeleteAccountPage({
+  embedded = false,
+  dataRequest = false,
+}: {
+  embedded?: boolean
+  dataRequest?: boolean
+} = {}) {
   return (
-    <LegalPage title="Delete Account & Data" embedded={embedded}>
+    <LegalPage
+      title={dataRequest ? 'Data & Account Deletion' : 'Delete Account & Data'}
+      embedded={embedded}
+    >
       <p>
-        You can permanently delete your {project.name} account (published by {developerName}) and
-        its associated workspace data at any time.
+        You can permanently delete your {project.name} account (published by {developerName}) or
+        request deletion of specific data at any time.
       </p>
       <h2>Delete directly in the app or on the web</h2>
       <ol>
@@ -166,6 +175,22 @@ export function DeleteAccountPage({ embedded = false }: { embedded?: boolean } =
         <li>Go to Settings.</li>
         <li>Select Delete account and confirm permanent deletion.</li>
       </ol>
+      <h2>Delete specific data without deleting your account</h2>
+      <p>
+        You can delete individual apps, chats, and uploaded files directly inside {project.name}{' '}
+        while keeping your account active. To request deletion of some or all associated data{' '}
+        <strong>without</strong> deleting your account,{' '}
+        {supportEmail ? (
+          <>
+            email <a href={`mailto:${supportEmail}`}>{supportEmail}</a>
+          </>
+        ) : (
+          <>contact the operator of {project.name}</>
+        )}{' '}
+        from your registered email address (or include your username) with the subject &ldquo;Data
+        deletion request — {project.name}&rdquo; and list the data you want removed. Verified
+        requests are processed within 30 days.
+      </p>
       <h2>Request deletion without signing in</h2>
       <p>
         If you have already uninstalled the app or can no longer access your account,{' '}
