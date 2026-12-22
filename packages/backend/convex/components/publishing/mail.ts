@@ -1,5 +1,8 @@
 import type { ReleaseStatus, StoreKind } from "./state";
 
+export const MAX_EMAIL_BODY_CHARS = 20_000;
+export const MAX_EMAIL_COMMENT_CHARS = 4_000;
+
 export type ParsedStoreEmail = {
   store?: StoreKind;
   matchedStatus?: ReleaseStatus;
@@ -35,7 +38,14 @@ function stripHtml(html: string): string {
 }
 
 export function extractTextBody(text?: string | null, html?: string | null): string {
-  if (text && text.trim()) return text.replace(/\s+/g, " ").trim();
+  if (text && text.trim()) {
+    return text
+      .replace(/\r\n?/g, "\n")
+      .replace(/[ \t]+/g, " ")
+      .replace(/ *\n */g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
   if (html && html.trim()) return stripHtml(html);
   return "";
 }
@@ -72,7 +82,7 @@ export function parseStoreNotificationEmail(input: {
     `${subject} ${body}`.match(/\b(?:version|v)\s*([0-9]+\.[0-9]+(?:\.[0-9]+)?)\b/i)?.[1] ??
     `${subject} ${body}`.match(/\bversion\s*code\s*[:#]?\s*(\d{2,10})\b/i)?.[1];
 
-  const snippet = body ? body.slice(0, 600) : subject;
+  const snippet = body ? body.slice(0, MAX_EMAIL_COMMENT_CHARS) : subject;
 
   // Test or verification emails (e.g. Play Console email recipient confirmation / verification / test alert).
   if (

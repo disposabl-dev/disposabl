@@ -1058,4 +1058,139 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(promoted.reviewSubmissionId).toBe("sub_120");
     expect(details.events).toHaveLength(2);
   });
+
+  test("preserves long Google Play rejection emails, hydrates truncated legacy rows from Resend, and syncs without releaseId", async () => {
+    const longBody = [
+      "Google Play Developer update",
+      "Hi Developers at Yast AI,",
+      "When reviewing your app, Disposabl: AI App Builder (com.yastai.disposabl), we found that it doesn't comply with one or more of our Google Play policies, which has affected your app's status.",
+      "Publishing Status App Status: Rejected",
+      "Changes to your app weren't published because of the policy issue(s) listed below. If you have an older version of your app, it will still be available on Google Play. You can learn more about this issue and how to fix it on Play Console.",
+      "See Issue details",
+      "Issue found: Invalid account deletion link on your Data safety form",
+      "Your link https://www.disposabl.dev/delete-account returned HTTP 404. Provide a working web link where users can request account deletion.",
+    ].join("\n\n");
+    expect(longBody.length).toBeGreaterThan(600);
+
+    const parsed = parseStoreNotificationEmail({
+      from: "no-reply-googleplay-developer@google.com",
+      subject: "Action Required: Your app is not compliant with Google Play Policies (Disposabl: AI App Builder)",
+      bodyText: longBody,
+    });
+    expect(parsed.store).toBe("play");
+    expect(parsed.matchedStatus).toBe("rejected");
+    expect(parsed.comment).toContain("Invalid account deletion link on your Data safety form");
+    expect(parsed.comment).toContain("https://www.disposabl.dev/delete-account");
+
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web", "android"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 111,
+        convexProjectId: 222,
+      }),
+    );
+
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+    const compAppId = "app_email_hydrate_1";
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId: compAppId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      autoPublish: true,
+      rolloutMode: "full",
+      notificationToken: "tok_legacy_600",
+    });
+    await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId: compAppId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      versionName: "1.2.0",
+      buildNumber: "30349",
+      status: "submitted",
+      rawStoreStatus: "PRODUCTION_COMMITTED",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "play_api",
+      eventTitle: "Promoted to Google Play Production",
+    });
+
+    const truncatedSnippet = longBody.slice(0, 600);
+    await compTest.mutation(compInternal.lib.recordInboundEmailInternal, {
+      emailId: "em_resend_legacy_1",
+      from: "no-reply-googleplay-developer@google.com",
+      to: ["publish+tok_legacy_600@releases.disposabl.dev"],
+      subject: "Action Required: Your app is not compliant with Google Play Policies",
+      snippet: truncatedSnippet,
+      token: "tok_legacy_600",
+      store: "play",
+      matchedStatus: "rejected",
+      title: "Google Play rejected the update",
+      comment: truncatedSnippet,
+    });
+
+    const detailsBefore = await compTest.query(compApi.lib.getAppDetails, { appId: compAppId });
+    const legacyEmailId = detailsBefore.inboxEmails[0]!.id;
+    expect(detailsBefore.inboxEmails[0]!.bodyText).toBeUndefined();
+    expect(detailsBefore.releases[0]!.lastComment).toBe(truncatedSnippet);
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/emails/receiving/em_resend_legacy_1")) {
+        return new Response(
+          JSON.stringify({
+            from: "no-reply-googleplay-developer@google.com",
+            to: ["publish+tok_legacy_600@releases.disposabl.dev"],
+            subject: "Action Required: Your app is not compliant with Google Play Policies",
+            text: longBody,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response("not found", { status: 404 });
+    }) as typeof fetch;
+
+    const hydrated = await compTest.action(compApi.lib.getInboxEmail, {
+      appId: compAppId,
+      emailId: legacyEmailId,
+    });
+    expect(hydrated.fetchedFromResend).toBe(true);
+    expect(hydrated.bodyText).toContain("https://www.disposabl.dev/delete-account");
+
+    // Second call uses cached DB value without hitting Resend again
+    globalThis.fetch = (async () => {
+      throw new Error("should not fetch Resend when bodyText is already cached");
+    }) as typeof fetch;
+    const cached = await compTest.action(compApi.lib.getInboxEmail, {
+      appId: compAppId,
+      emailId: legacyEmailId,
+    });
+    expect(cached.fetchedFromResend).toBe(false);
+    expect(cached.bodyText).toContain("https://www.disposabl.dev/delete-account");
+
+    // Verify release.lastComment and releaseEvents.comment were upgraded too
+    const detailsAfter = await compTest.query(compApi.lib.getAppDetails, { appId: compAppId });
+    expect(detailsAfter.releases[0]!.lastComment).toContain(
+      "https://www.disposabl.dev/delete-account",
+    );
+    expect(
+      detailsAfter.events.find((e) => e.source === "resend_email")?.comment,
+    ).toContain("https://www.disposabl.dev/delete-account");
+
+    // Verify syncAllForUser reconciles latest release across configured stores without releaseId
+    const syncAll = await t.action(internal.publishing.index.syncAllForUser, { userId, appId });
+    expect(syncAll).toHaveProperty("synced");
+    expect(syncAll).toHaveProperty("errors");
+  });
 });

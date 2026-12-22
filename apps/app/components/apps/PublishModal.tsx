@@ -106,6 +106,13 @@ type PublishActions = {
     imageType?: string
     locale?: string
   }) => Promise<unknown>
+  getInboxEmail: (emailId: string) => Promise<{
+    id: string
+    bodyText?: string
+    snippet: string
+    fetchedFromResend: boolean
+    fetchError?: string
+  }>
 }
 
 function errorText(err: unknown): string {
@@ -181,6 +188,10 @@ function PublishModalInner({
   // Store comment paste drawer
   const [showCommentBox, setShowCommentBox] = useState(false)
   const [commentDraft, setCommentDraft] = useState('')
+  const [expandedEmailId, setExpandedEmailId] = useState<string | null>(null)
+  const [loadingEmailId, setLoadingEmailId] = useState<string | null>(null)
+  const [loadedEmailBodies, setLoadedEmailBodies] = useState<Record<string, string>>({})
+  const [emailErrors, setEmailErrors] = useState<Record<string, string>>({})
 
   const activeConfig = store === 'apple' ? details?.configs.apple : details?.configs.play
   const accountConnected =
@@ -1474,30 +1485,111 @@ function PublishModalInner({
                             >
                               Recent store emails
                             </span>
-                            {storeInbox.slice(0, 3).map((m) => (
-                              <div key={m.id} className="ds-col" style={{ gap: 1 }}>
-                                <div className="ds-row-between" style={{ gap: 8 }}>
-                                  <span
-                                    className="ds-truncate"
-                                    style={{ fontSize: 12, fontWeight: 560 }}
+                            {storeInbox.slice(0, 5).map((m) => {
+                              const isExpanded = expandedEmailId === m.id
+                              const fullBody = loadedEmailBodies[m.id] ?? m.bodyText
+                              const displayText = fullBody || m.snippet
+                              const looksTruncated = !fullBody && m.snippet.length >= 590
+                              const emailErr = emailErrors[m.id]
+                              const isLoadingEmail = loadingEmailId === m.id
+                              const handleToggleEmail = async () => {
+                                if (isExpanded) {
+                                  setExpandedEmailId(null)
+                                  return
+                                }
+                                setExpandedEmailId(m.id)
+                                if (!fullBody && m.emailId) {
+                                  setLoadingEmailId(m.id)
+                                  setEmailErrors((prev) => {
+                                    const next = { ...prev }
+                                    delete next[m.id]
+                                    return next
+                                  })
+                                  try {
+                                    const res = await actions.getInboxEmail(m.id)
+                                    const body = res.bodyText || res.snippet
+                                    if (body) {
+                                      setLoadedEmailBodies((prev) => ({ ...prev, [m.id]: body }))
+                                    }
+                                    if (res.fetchError) {
+                                      setEmailErrors((prev) => ({
+                                        ...prev,
+                                        [m.id]: res.fetchError ?? '',
+                                      }))
+                                    }
+                                  } catch (err) {
+                                    setEmailErrors((prev) => ({ ...prev, [m.id]: errorText(err) }))
+                                  } finally {
+                                    setLoadingEmailId(null)
+                                  }
+                                }
+                              }
+                              return (
+                                <div key={m.id} className="ds-col" style={{ gap: 4 }}>
+                                  <button
+                                    type="button"
+                                    className="ds-btn"
+                                    onClick={() => void handleToggleEmail()}
+                                    style={{
+                                      display: 'flex',
+                                      flexDirection: 'column',
+                                      alignItems: 'stretch',
+                                      gap: 2,
+                                      padding: 0,
+                                      background: 'transparent',
+                                      textAlign: 'left',
+                                      cursor: 'pointer',
+                                    }}
                                   >
-                                    {m.subject}
-                                  </span>
-                                  <span
-                                    className="ds-tabular"
-                                    style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                                  >
-                                    {formatRelativeTime(m.receivedAt)}
-                                  </span>
+                                    <div className="ds-row-between" style={{ gap: 8 }}>
+                                      <span
+                                        className="ds-truncate"
+                                        style={{ fontSize: 12, fontWeight: 560 }}
+                                      >
+                                        {m.subject}
+                                      </span>
+                                      <span
+                                        className="ds-tabular"
+                                        style={{
+                                          fontSize: 11,
+                                          color: 'var(--ds-ink-muted)',
+                                          flexShrink: 0,
+                                        }}
+                                      >
+                                        {formatRelativeTime(m.receivedAt)}
+                                      </span>
+                                    </div>
+                                    <span
+                                      className={isExpanded ? undefined : 'ds-truncate'}
+                                      style={{
+                                        fontSize: 11.5,
+                                        lineHeight: 1.45,
+                                        color: 'var(--ds-ink-muted)',
+                                        whiteSpace: isExpanded ? 'pre-wrap' : undefined,
+                                        overflowWrap: 'anywhere',
+                                      }}
+                                    >
+                                      {displayText}
+                                    </span>
+                                  </button>
+                                  {isExpanded && isLoadingEmail ? (
+                                    <span style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}>
+                                      Loading full email…
+                                    </span>
+                                  ) : null}
+                                  {isExpanded && emailErr ? (
+                                    <span style={{ fontSize: 11, color: 'var(--ds-danger)' }}>
+                                      {emailErr}
+                                    </span>
+                                  ) : null}
+                                  {!isExpanded && looksTruncated ? (
+                                    <span style={{ fontSize: 11, color: 'var(--ds-accent)' }}>
+                                      Tap to load full email
+                                    </span>
+                                  ) : null}
                                 </div>
-                                <span
-                                  className="ds-truncate"
-                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
-                                >
-                                  {m.snippet}
-                                </span>
-                              </div>
-                            ))}
+                              )
+                            })}
                           </div>
                         ) : null}
                       </div>
@@ -1582,6 +1674,7 @@ function LivePublishModal({
   const uploadScreenshotsAct = useAction(api.publishing.media.uploadScreenshots)
   const uploadVideoAct = useAction(api.publishing.media.uploadVideo)
   const deleteMediaAct = useAction(api.publishing.index.deleteMediaAsset)
+  const getInboxEmailAct = useAction(api.publishing.index.getInboxEmail)
 
   const stagePickedFile = useCallback(
     async (
@@ -1655,6 +1748,7 @@ function LivePublishModal({
         })
       },
       deleteMediaAsset: (input) => deleteMediaAct({ appId, ...input }),
+      getInboxEmail: (emailId) => getInboxEmailAct({ appId, emailId }),
     }),
     [
       addCommentMut,
@@ -1664,6 +1758,7 @@ function LivePublishModal({
       connectAppleAct,
       connectPlayAct,
       deleteMediaAct,
+      getInboxEmailAct,
       goLiveAct,
       inspectListingAct,
       listBuildsAct,
@@ -2030,8 +2125,17 @@ function DemoPublishModal({
           return prev
         })
       },
+      getInboxEmail: async (emailId) => {
+        const hit = details.inboxEmails.find((m) => m.id === emailId)
+        return {
+          id: emailId,
+          snippet: hit?.snippet ?? '',
+          bodyText: hit?.bodyText ?? hit?.snippet ?? '',
+          fetchedFromResend: false,
+        }
+      },
     }),
-    [app._id, app.githubOwner, app.slug],
+    [app._id, app.githubOwner, app.slug, details.inboxEmails],
   )
 
   return (

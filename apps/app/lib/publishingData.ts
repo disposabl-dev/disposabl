@@ -107,10 +107,12 @@ export type StoreReleaseEventItem = {
 
 export type StoreInboxEmailItem = {
   id: string
+  emailId?: string
   store?: StoreKind
   from: string
   subject: string
   snippet: string
+  bodyText?: string
   matchedStatus?: ReleaseStatus
   receivedAt: number
 }

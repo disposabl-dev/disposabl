@@ -5393,6 +5393,9 @@
                     "id": {
                       "type": "string"
                     },
+                    "emailId": {
+                      "type": "string"
+                    },
                     "store": {
                       "enum": [
                         "apple",
@@ -5406,6 +5409,9 @@
                       "type": "string"
                     },
                     "snippet": {
+                      "type": "string"
+                    },
+                    "bodyText": {
                       "type": "string"
                     },
                     "matchedStatus": {
@@ -5505,6 +5511,95 @@
             "type": "null"
           }
         ]
+      }
+    },
+    {
+      "path": "publishing/index/getInboxEmailForUser",
+      "name": "publishing_index_getInboxEmailForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "emailId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "emailId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "emailId": {
+            "type": "string"
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "subject": {
+            "type": "string"
+          },
+          "snippet": {
+            "type": "string"
+          },
+          "bodyText": {
+            "type": "string"
+          },
+          "matchedStatus": {
+            "enum": [
+              "preparing",
+              "submitted",
+              "reviewing",
+              "additional_review",
+              "approved",
+              "rolling_out",
+              "live",
+              "rejected",
+              "canceled",
+              "failed"
+            ]
+          },
+          "receivedAt": {
+            "type": "number"
+          },
+          "fetchedFromResend": {
+            "type": "boolean"
+          },
+          "fetchError": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "from",
+          "subject",
+          "snippet",
+          "receivedAt",
+          "fetchedFromResend"
+        ],
+        "additionalProperties": false
       }
     },
     {
@@ -5959,6 +6054,190 @@
           "autoPublish",
           "rolloutMode",
           "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/syncAllForUser",
+      "name": "publishing_index_syncAllForUser",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "synced": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "appId": {
+                  "type": "string"
+                },
+                "store": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                },
+                "identifier": {
+                  "type": "string"
+                },
+                "versionName": {
+                  "type": "string"
+                },
+                "buildNumber": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "preparing",
+                    "submitted",
+                    "reviewing",
+                    "additional_review",
+                    "approved",
+                    "rolling_out",
+                    "live",
+                    "rejected",
+                    "canceled",
+                    "failed"
+                  ]
+                },
+                "rawStoreStatus": {
+                  "type": "string"
+                },
+                "storeVersionId": {
+                  "type": "string"
+                },
+                "reviewSubmissionId": {
+                  "type": "string"
+                },
+                "phasedReleaseId": {
+                  "type": "string"
+                },
+                "autoPublish": {
+                  "type": "boolean"
+                },
+                "rolloutMode": {
+                  "enum": [
+                    "full",
+                    "phased",
+                    "staged_10"
+                  ]
+                },
+                "rolloutPercent": {
+                  "type": "number"
+                },
+                "rolloutPaused": {
+                  "type": "boolean"
+                },
+                "whatsNew": {
+                  "type": "string"
+                },
+                "reviewNotes": {
+                  "type": "string"
+                },
+                "lastComment": {
+                  "type": "string"
+                },
+                "lastCommentSource": {
+                  "enum": [
+                    "apple_webhook",
+                    "apple_api",
+                    "play_api",
+                    "play_reporting",
+                    "resend_email",
+                    "user_action"
+                  ]
+                },
+                "consoleUrl": {
+                  "type": "string"
+                },
+                "errorMessage": {
+                  "type": "string"
+                },
+                "submittedAt": {
+                  "type": "number"
+                },
+                "reviewStartedAt": {
+                  "type": "number"
+                },
+                "approvedAt": {
+                  "type": "number"
+                },
+                "liveAt": {
+                  "type": "number"
+                },
+                "updatedAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "id",
+                "appId",
+                "store",
+                "identifier",
+                "versionName",
+                "buildNumber",
+                "status",
+                "autoPublish",
+                "rolloutMode",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "releaseId": {
+                  "type": "string"
+                },
+                "store": {
+                  "enum": [
+                    "apple",
+                    "play"
+                  ]
+                },
+                "error": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "releaseId",
+                "store",
+                "error"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "synced",
+          "errors"
         ],
         "additionalProperties": false
       }

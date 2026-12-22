@@ -258,6 +258,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           inboundDomain?: string;
           inboundReady: boolean;
           inboxEmails: Array<{
+            bodyText?: string;
+            emailId?: string;
             from: string;
             id: string;
             matchedStatus?:
@@ -375,6 +377,35 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             updatedAt?: number;
             versionName?: string;
           };
+        },
+        Name
+      >;
+      getInboxEmail: FunctionReference<
+        "action",
+        "internal",
+        { appId: string; emailId: string },
+        {
+          bodyText?: string;
+          emailId?: string;
+          fetchError?: string;
+          fetchedFromResend: boolean;
+          from: string;
+          id: string;
+          matchedStatus?:
+            | "preparing"
+            | "submitted"
+            | "reviewing"
+            | "additional_review"
+            | "approved"
+            | "rolling_out"
+            | "live"
+            | "rejected"
+            | "canceled"
+            | "failed";
+          receivedAt: number;
+          snippet: string;
+          store?: "apple" | "play";
+          subject: string;
         },
         Name
       >;
