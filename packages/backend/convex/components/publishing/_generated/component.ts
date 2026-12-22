@@ -766,6 +766,9 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           title?: string;
           versionName?: string;
           videoUrl?: string;
+          defaultLanguage?: string;
+          track?: string;
+          versionCode?: string;
           whatsNew?: string;
         },
         {
@@ -775,6 +778,28 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           storeVersionId?: string;
           updatedFields: Array<string>;
           versionName?: string;
+        },
+        Name
+      >;
+      deleteMediaAsset: FunctionReference<
+        "action",
+        "internal",
+        {
+          appId: string;
+          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
+          assetId?: string;
+          imageType?: string;
+          kind?: "screenshot" | "preview";
+          locale?: string;
+          playServiceAccountJson?: string;
+          store: "apple" | "play";
+        },
+        {
+          assetId?: string;
+          clearedAll?: boolean;
+          deleted: boolean;
+          imageType?: string;
+          store: "apple" | "play";
         },
         Name
       >;

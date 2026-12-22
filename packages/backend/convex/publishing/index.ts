@@ -472,9 +472,161 @@ export const publishForUser = platform.internalAction({
   handler: async (ctx, { userId, ...args }) => publishImpl(ctx, userId, args),
 });
 
+async function inspectListingImpl(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  appId: Id<"apps">,
+  store: "apple" | "play",
+  locale?: string,
+) {
+  await requireOwnedApp(ctx, userId, appId);
+  const creds = await resolveStorePublishingCredentials(ctx, userId);
+  return ctx.runAction(components.publishing.lib.inspectListing, {
+    appId: String(appId),
+    store,
+    locale,
+    appleCreds: store === "apple" ? creds.apple : undefined,
+    playServiceAccountJson: store === "play" ? creds.play?.serviceAccountJson : undefined,
+  });
+}
+
+const updateListingArgs = {
+  appId: v.id("apps"),
+  store: storeKind,
+  locale: v.optional(v.string()),
+  versionName: v.optional(v.string()),
+  title: v.optional(v.string()),
+  subtitle: v.optional(v.string()),
+  promotionalText: v.optional(v.string()),
+  shortDescription: v.optional(v.string()),
+  description: v.optional(v.string()),
+  keywords: v.optional(v.string()),
+  whatsNew: v.optional(v.string()),
+  supportUrl: v.optional(v.string()),
+  marketingUrl: v.optional(v.string()),
+  privacyPolicyUrl: v.optional(v.string()),
+  videoUrl: v.optional(v.string()),
+  defaultLanguage: v.optional(v.string()),
+  track: v.optional(v.string()),
+  versionCode: v.optional(v.string()),
+  primaryCategory: v.optional(v.string()),
+  secondaryCategory: v.optional(v.string()),
+  copyright: v.optional(v.string()),
+  reviewNotes: v.optional(v.string()),
+  demoAccountName: v.optional(v.string()),
+  demoAccountPassword: v.optional(v.string()),
+  demoAccountRequired: v.optional(v.boolean()),
+  contactFirstName: v.optional(v.string()),
+  contactLastName: v.optional(v.string()),
+  contactEmail: v.optional(v.string()),
+  contactPhone: v.optional(v.string()),
+  contactWebsite: v.optional(v.string()),
+};
+
+const updateListingResult = v.object({
+  store: storeKind,
+  locale: v.string(),
+  updatedFields: v.array(v.string()),
+  storeVersionId: v.optional(v.string()),
+  versionName: v.optional(v.string()),
+  consoleUrl: v.string(),
+});
+
+async function updateListingImpl(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  args: {
+    appId: Id<"apps">;
+    store: "apple" | "play";
+    locale?: string;
+    versionName?: string;
+    title?: string;
+    subtitle?: string;
+    promotionalText?: string;
+    shortDescription?: string;
+    description?: string;
+    keywords?: string;
+    whatsNew?: string;
+    supportUrl?: string;
+    marketingUrl?: string;
+    privacyPolicyUrl?: string;
+    videoUrl?: string;
+    defaultLanguage?: string;
+    track?: string;
+    versionCode?: string;
+    primaryCategory?: string;
+    secondaryCategory?: string;
+    copyright?: string;
+    reviewNotes?: string;
+    demoAccountName?: string;
+    demoAccountPassword?: string;
+    demoAccountRequired?: boolean;
+    contactFirstName?: string;
+    contactLastName?: string;
+    contactEmail?: string;
+    contactPhone?: string;
+    contactWebsite?: string;
+  },
+) {
+  const { appId, ...rest } = args;
+  await requireOwnedApp(ctx, userId, appId);
+  const creds = await resolveStorePublishingCredentials(ctx, userId);
+  return ctx.runAction(components.publishing.lib.updateListing, {
+    appId: String(appId),
+    ...rest,
+    appleCreds: rest.store === "apple" ? creds.apple : undefined,
+    playServiceAccountJson: rest.store === "play" ? creds.play?.serviceAccountJson : undefined,
+  });
+}
+
+async function deleteMediaAssetImpl(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  args: {
+    appId: Id<"apps">;
+    store: "apple" | "play";
+    kind?: "screenshot" | "preview";
+    assetId?: string;
+    imageType?: string;
+    locale?: string;
+  },
+) {
+  await requireOwnedApp(ctx, userId, args.appId);
+  const creds = await resolveStorePublishingCredentials(ctx, userId);
+  return ctx.runAction(components.publishing.lib.deleteMediaAsset, {
+    appId: String(args.appId),
+    store: args.store,
+    kind: args.kind,
+    assetId: args.assetId,
+    imageType: args.imageType,
+    locale: args.locale,
+    appleCreds: args.store === "apple" ? creds.apple : undefined,
+    playServiceAccountJson: args.store === "play" ? creds.play?.serviceAccountJson : undefined,
+  });
+}
+
+const deleteMediaResult = v.object({
+  store: storeKind,
+  deleted: v.boolean(),
+  assetId: v.optional(v.string()),
+  imageType: v.optional(v.string()),
+  clearedAll: v.optional(v.boolean()),
+});
+
+export const inspectListing = action({
+  args: {
+    appId: v.id("apps"),
+    store: storeKind,
+    locale: v.optional(v.string()),
+  },
+  returns: v.any(),
+  handler: async (ctx, { appId, store, locale }) =>
+    inspectListingImpl(ctx, await requireUserId(ctx), appId, store, locale),
+});
+
 export const inspectListingForUser = platform.internalAction({
   platforms: true,
-  description: "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+  description: "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
@@ -482,73 +634,69 @@ export const inspectListingForUser = platform.internalAction({
     locale: v.optional(v.string()),
   },
   returns: v.any(),
-  handler: async (ctx, { userId, appId, store, locale }) => {
-    await requireOwnedApp(ctx, userId, appId);
-    const creds = await resolveStorePublishingCredentials(ctx, userId);
-    return ctx.runAction(components.publishing.lib.inspectListing, {
-      appId: String(appId),
-      store,
-      locale,
-      appleCreds: store === "apple" ? creds.apple : undefined,
-      playServiceAccountJson: store === "play" ? creds.play?.serviceAccountJson : undefined,
-    });
-  },
+  handler: async (ctx, { userId, appId, store, locale }) =>
+    inspectListingImpl(ctx, userId, appId, store, locale),
+});
+
+export const updateListing = action({
+  args: updateListingArgs,
+  returns: updateListingResult,
+  handler: async (ctx, args) => updateListingImpl(ctx, await requireUserId(ctx), args),
 });
 
 export const updateListingForUser = platform.internalAction({
   platforms: true,
-  description: "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+  description: "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
+  args: {
+    userId: v.id("users"),
+    ...updateListingArgs,
+  },
+  returns: updateListingResult,
+  handler: async (ctx, { userId, ...args }) => updateListingImpl(ctx, userId, args),
+});
+
+export const deleteMediaAsset = action({
+  args: {
+    appId: v.id("apps"),
+    store: storeKind,
+    kind: v.optional(v.union(v.literal("screenshot"), v.literal("preview"))),
+    assetId: v.optional(v.string()),
+    imageType: v.optional(v.string()),
+    locale: v.optional(v.string()),
+  },
+  returns: deleteMediaResult,
+  handler: async (ctx, args) => deleteMediaAssetImpl(ctx, await requireUserId(ctx), args),
+});
+
+export const deleteMediaAssetForUser = platform.internalAction({
+  platforms: true,
+  description: "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
   args: {
     userId: v.id("users"),
     appId: v.id("apps"),
     store: storeKind,
+    kind: v.optional(v.union(v.literal("screenshot"), v.literal("preview"))),
+    assetId: v.optional(v.string()),
+    imageType: v.optional(v.string()),
     locale: v.optional(v.string()),
-    versionName: v.optional(v.string()),
-    title: v.optional(v.string()),
-    subtitle: v.optional(v.string()),
-    promotionalText: v.optional(v.string()),
-    shortDescription: v.optional(v.string()),
-    description: v.optional(v.string()),
-    keywords: v.optional(v.string()),
-    whatsNew: v.optional(v.string()),
-    supportUrl: v.optional(v.string()),
-    marketingUrl: v.optional(v.string()),
-    privacyPolicyUrl: v.optional(v.string()),
-    videoUrl: v.optional(v.string()),
-    primaryCategory: v.optional(v.string()),
-    secondaryCategory: v.optional(v.string()),
-    copyright: v.optional(v.string()),
-    reviewNotes: v.optional(v.string()),
-    demoAccountName: v.optional(v.string()),
-    demoAccountPassword: v.optional(v.string()),
-    demoAccountRequired: v.optional(v.boolean()),
-    contactFirstName: v.optional(v.string()),
-    contactLastName: v.optional(v.string()),
-    contactEmail: v.optional(v.string()),
-    contactPhone: v.optional(v.string()),
-    contactWebsite: v.optional(v.string()),
   },
-  returns: v.object({
-    store: storeKind,
-    locale: v.string(),
-    updatedFields: v.array(v.string()),
-    storeVersionId: v.optional(v.string()),
-    versionName: v.optional(v.string()),
-    consoleUrl: v.string(),
-  }),
-  handler: async (ctx, { userId, appId, ...args }) => {
-    await requireOwnedApp(ctx, userId, appId);
-    const creds = await resolveStorePublishingCredentials(ctx, userId);
-    return ctx.runAction(components.publishing.lib.updateListing, {
-      appId: String(appId),
-      ...args,
-      appleCreds: args.store === "apple" ? creds.apple : undefined,
-      playServiceAccountJson: args.store === "play" ? creds.play?.serviceAccountJson : undefined,
-    });
-  },
+  returns: deleteMediaResult,
+  handler: async (ctx, { userId, ...args }) => deleteMediaAssetImpl(ctx, userId, args),
 });
 
 const MAX_STORE_ASSET_BYTES = 200 * 1024 * 1024;
+
+export const generateAssetUploadUrl = mutation({
+  args: {},
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => {
+    await requireUserId(ctx);
+    return {
+      uploadUrl: await ctx.storage.generateUploadUrl(),
+      maxBytes: MAX_STORE_ASSET_BYTES,
+    };
+  },
+});
 
 export const createAssetUploadUrl = platform.internalMutation({
   platforms: true,

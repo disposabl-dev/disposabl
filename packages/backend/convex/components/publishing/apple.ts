@@ -1003,6 +1003,31 @@ export async function updateAppleAppListing(
   };
 }
 
+function formatAppleTemplateUrl(asset: { templateUrl?: string; width?: number; height?: number } | undefined, maxWidth = 480): string | undefined {
+  const tpl = asset?.templateUrl;
+  if (!tpl || typeof tpl !== "string") return undefined;
+  const w = typeof asset?.width === "number" && asset.width > 0 ? Math.min(asset.width, maxWidth) : maxWidth;
+  const h =
+    typeof asset?.height === "number" && asset.height > 0 && typeof asset?.width === "number" && asset.width > 0
+      ? Math.max(1, Math.round((asset.height * w) / asset.width))
+      : w;
+  return tpl
+    .replace("{w}", String(w))
+    .replace("{h}", String(h))
+    .replace("{f}", "png");
+}
+
+function extractAppleDelivery(attrs: Record<string, any> | undefined): { state: string; errors?: string[] } {
+  const delivery = attrs?.assetDeliveryState;
+  const errors = (delivery?.errors ?? [])
+    .map((e: { description?: string; code?: string }) => [e?.code, e?.description].filter(Boolean).join(": "))
+    .filter(Boolean);
+  return {
+    state: String(delivery?.state ?? "UPLOAD_COMPLETE"),
+    ...(errors.length ? { errors } : {}),
+  };
+}
+
 export async function inspectAppleListing(
   creds: AppleCredentials,
   appleAppId: string,
@@ -1023,6 +1048,14 @@ export async function inspectAppleListing(
     infoList.find((i) => EDITABLE_APPLE_STATES.has(String(i?.attributes?.appStoreState ?? i?.attributes?.state ?? ""))) ??
     infoList[0];
 
+  const primaryCategory = primaryInfo?.relationships?.primaryCategory?.data?.id
+    ? String(primaryInfo.relationships.primaryCategory.data.id)
+    : undefined;
+  const secondaryCategory = primaryInfo?.relationships?.secondaryCategory?.data?.id
+    ? String(primaryInfo.relationships.secondaryCategory.data.id)
+    : undefined;
+
+  const localeSet = new Set<string>([locale]);
   let appInfoLoc: Record<string, unknown> | null = null;
   if (primaryInfo?.id) {
     const infoLocs = await ascRequest<{ data?: any[] }>(
@@ -1030,19 +1063,73 @@ export async function inspectAppleListing(
       "GET",
       `/v1/appInfos/${encodeURIComponent(primaryInfo.id)}/appInfoLocalizations?limit=50`,
     ).catch(() => ({ data: [] }));
+    for (const l of infoLocs?.data ?? []) {
+      if (typeof l?.attributes?.locale === "string") localeSet.add(l.attributes.locale);
+    }
     const match = (infoLocs?.data ?? []).find((l) => l?.attributes?.locale === locale) ?? infoLocs?.data?.[0];
     if (match) appInfoLoc = { id: match.id, ...match.attributes };
   }
 
   let versionLoc: Record<string, unknown> | null = null;
-  let screenshotSets: Array<{ id: string; displayType: string; count: number }> = [];
-  let previewSets: Array<{ id: string; previewType: string; count: number }> = [];
+  let reviewDetail: Record<string, unknown> | null = null;
+  let screenshotSets: Array<{
+    id: string;
+    displayType: string;
+    count: number;
+    items: Array<{
+      id: string;
+      fileName: string;
+      state: string;
+      width?: number;
+      height?: number;
+      url?: string;
+      errors?: string[];
+    }>;
+  }> = [];
+  let previewSets: Array<{
+    id: string;
+    previewType: string;
+    count: number;
+    items: Array<{
+      id: string;
+      fileName: string;
+      state: string;
+      width?: number;
+      height?: number;
+      url?: string;
+      posterFrameTimeCode?: string;
+      errors?: string[];
+    }>;
+  }> = [];
   if (primaryVersion?.id) {
-    const verLocs = await ascRequest<{ data?: any[] }>(
-      creds,
-      "GET",
-      `/v1/appStoreVersions/${encodeURIComponent(primaryVersion.id)}/appStoreVersionLocalizations?limit=50`,
-    ).catch(() => ({ data: [] }));
+    const [verLocs, revDetailRes] = await Promise.all([
+      ascRequest<{ data?: any[] }>(
+        creds,
+        "GET",
+        `/v1/appStoreVersions/${encodeURIComponent(primaryVersion.id)}/appStoreVersionLocalizations?limit=50`,
+      ).catch(() => ({ data: [] })),
+      ascRequest<{ data?: { id?: string; attributes?: Record<string, any> } }>(
+        creds,
+        "GET",
+        `/v1/appStoreVersions/${encodeURIComponent(primaryVersion.id)}/appStoreReviewDetail`,
+      ).catch(() => null),
+    ]);
+    if (revDetailRes?.data?.attributes) {
+      const a = revDetailRes.data.attributes;
+      reviewDetail = {
+        notes: typeof a.notes === "string" ? a.notes : undefined,
+        demoAccountRequired: Boolean(a.demoAccountRequired),
+        demoAccountName: typeof a.demoAccountName === "string" ? a.demoAccountName : undefined,
+        hasDemoAccountPassword: Boolean(a.demoAccountPassword),
+        contactFirstName: typeof a.contactFirstName === "string" ? a.contactFirstName : undefined,
+        contactLastName: typeof a.contactLastName === "string" ? a.contactLastName : undefined,
+        contactEmail: typeof a.contactEmail === "string" ? a.contactEmail : undefined,
+        contactPhone: typeof a.contactPhone === "string" ? a.contactPhone : undefined,
+      };
+    }
+    for (const l of verLocs?.data ?? []) {
+      if (typeof l?.attributes?.locale === "string") localeSet.add(l.attributes.locale);
+    }
     const match = (verLocs?.data ?? []).find((l) => l?.attributes?.locale === locale) ?? verLocs?.data?.[0];
     if (match?.id) {
       versionLoc = { id: match.id, ...match.attributes };
@@ -1058,26 +1145,83 @@ export async function inspectAppleListing(
           `/v1/appStoreVersionLocalizations/${encodeURIComponent(match.id)}/appPreviewSets?limit=50&include=appPreviews`,
         ).catch(() => ({ data: [], included: [] })),
       ]);
-      screenshotSets = (sSets?.data ?? []).map((s) => ({
-        id: String(s.id),
-        displayType: String(s.attributes?.screenshotDisplayType ?? ""),
-        count: Array.isArray(s.relationships?.appScreenshots?.data)
-          ? s.relationships.appScreenshots.data.length
-          : 0,
-      }));
-      previewSets = (pSets?.data ?? []).map((p) => ({
-        id: String(p.id),
-        previewType: String(p.attributes?.previewType ?? ""),
-        count: Array.isArray(p.relationships?.appPreviews?.data)
-          ? p.relationships.appPreviews.data.length
-          : 0,
-      }));
+      const includedShots = new Map<string, any>();
+      for (const inc of sSets?.included ?? []) {
+        if (inc?.type === "appScreenshots" && inc.id) includedShots.set(String(inc.id), inc);
+      }
+      const includedPreviews = new Map<string, any>();
+      for (const inc of pSets?.included ?? []) {
+        if (inc?.type === "appPreviews" && inc.id) includedPreviews.set(String(inc.id), inc);
+      }
+
+      screenshotSets = (sSets?.data ?? []).map((s) => {
+        const refs: Array<{ id?: string }> = Array.isArray(s.relationships?.appScreenshots?.data)
+          ? s.relationships.appScreenshots.data
+          : [];
+        const items = refs
+          .map((ref) => (ref?.id ? includedShots.get(String(ref.id)) : null))
+          .filter(Boolean)
+          .map((shot) => {
+            const attrs = shot.attributes ?? {};
+            const delivery = extractAppleDelivery(attrs);
+            const img = attrs.imageAsset;
+            return {
+              id: String(shot.id),
+              fileName: String(attrs.fileName ?? "screenshot.png"),
+              state: delivery.state,
+              ...(typeof img?.width === "number" ? { width: img.width } : {}),
+              ...(typeof img?.height === "number" ? { height: img.height } : {}),
+              ...(formatAppleTemplateUrl(img, 420) ? { url: formatAppleTemplateUrl(img, 420) } : {}),
+              ...(delivery.errors ? { errors: delivery.errors } : {}),
+            };
+          });
+        return {
+          id: String(s.id),
+          displayType: String(s.attributes?.screenshotDisplayType ?? ""),
+          count: refs.length,
+          items,
+        };
+      });
+      previewSets = (pSets?.data ?? []).map((p) => {
+        const refs: Array<{ id?: string }> = Array.isArray(p.relationships?.appPreviews?.data)
+          ? p.relationships.appPreviews.data
+          : [];
+        const items = refs
+          .map((ref) => (ref?.id ? includedPreviews.get(String(ref.id)) : null))
+          .filter(Boolean)
+          .map((prev) => {
+            const attrs = prev.attributes ?? {};
+            const delivery = extractAppleDelivery(attrs);
+            const img = attrs.previewImage;
+            return {
+              id: String(prev.id),
+              fileName: String(attrs.fileName ?? "preview.mp4"),
+              state: delivery.state,
+              ...(typeof img?.width === "number" ? { width: img.width } : {}),
+              ...(typeof img?.height === "number" ? { height: img.height } : {}),
+              ...(formatAppleTemplateUrl(img, 420) ? { url: formatAppleTemplateUrl(img, 420) } : {}),
+              ...(typeof attrs.previewFrameTimeCode === "string"
+                ? { posterFrameTimeCode: attrs.previewFrameTimeCode }
+                : {}),
+              ...(delivery.errors ? { errors: delivery.errors } : {}),
+            };
+          });
+        return {
+          id: String(p.id),
+          previewType: String(p.attributes?.previewType ?? ""),
+          count: refs.length,
+          items,
+        };
+      });
     }
   }
 
   return {
     locale,
+    locales: [...localeSet],
     appleAppId,
+    primaryCategory,
+    secondaryCategory,
     versions: versions.map((v) => ({
       id: v.id,
       versionName: v.versionName,
@@ -1088,9 +1232,19 @@ export async function inspectAppleListing(
     })),
     appInfo: appInfoLoc,
     versionLocalization: versionLoc,
+    reviewDetail,
     screenshotSets,
     previewSets,
   };
+}
+
+export async function deleteAppleMediaAsset(
+  creds: AppleCredentials,
+  kind: "screenshot" | "preview",
+  assetId: string,
+): Promise<void> {
+  const endpoint = kind === "screenshot" ? "appScreenshots" : "appPreviews";
+  await ascRequest(creds, "DELETE", `/v1/${endpoint}/${encodeURIComponent(assetId)}`);
 }
 
 export async function prepareAppleMediaSet(

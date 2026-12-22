@@ -2,25 +2,38 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { AlertDialog, Dialog, Input, SafeArea, Scroll, Switch, TextArea } from 'one/ui'
 import { ModalClose, Segmented } from '@disposabl/kit/client/ui'
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
-import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
+import {
+  copyText,
+  hapticNotification,
+  hapticSelection,
+  openExternalUrl,
+  revokePreviewUri,
+} from '../../lib/native'
 import {
   DEMO_BUILDS,
   defaultIdentifierForApp,
+  getDemoListingSnapshot,
   getDemoPublishingDetails,
   sourceLabel,
   statusMeta,
   type AppPublishingDetails,
+  type ListingUpdateInput,
   type RolloutMode,
   type StoreBuildItem,
   type StoreKind,
+  type StoreListingSnapshot,
 } from '../../lib/publishingData'
 import { formatRelativeTime, type AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
+import { PublishListingPanel } from './PublishListingPanel'
+import { PublishMediaPanel, type PickedStoreFile } from './PublishMediaPanel'
+
+type PublishSection = 'release' | 'listing' | 'media'
 
 type PublishActions = {
   connectApple: (input: {
@@ -70,6 +83,29 @@ type PublishActions = {
     comment: string
     markStatus?: 'rejected' | 'additional_review'
   }) => Promise<unknown>
+  inspectListing: (input: { store: StoreKind; locale: string }) => Promise<StoreListingSnapshot>
+  updateListing: (input: ListingUpdateInput) => Promise<unknown>
+  uploadScreenshots: (input: {
+    store: StoreKind
+    displayType: string
+    locale: string
+    replace: boolean
+    files: PickedStoreFile[]
+  }) => Promise<unknown>
+  uploadVideo: (input: {
+    previewType: string
+    locale: string
+    posterTimeCode?: string
+    replace: boolean
+    file: PickedStoreFile
+  }) => Promise<unknown>
+  deleteMediaAsset: (input: {
+    store: StoreKind
+    kind?: 'screenshot' | 'preview'
+    assetId?: string
+    imageType?: string
+    locale?: string
+  }) => Promise<unknown>
 }
 
 function errorText(err: unknown): string {
@@ -103,11 +139,17 @@ function PublishModalInner({
     initialStore === 'play' && supportsPlay ? 'play' : supportsApple ? 'apple' : 'play'
 
   const [store, setStore] = useState<StoreKind>(defaultStore)
+  const [section, setSection] = useState<PublishSection>('release')
   const [showSetup, setShowSetup] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [replacePrompt, setReplacePrompt] = useState(false)
+
+  // Live store listing & media state
+  const [locale, setLocale] = useState('en-US')
+  const [listing, setListing] = useState<StoreListingSnapshot | null>(null)
+  const [listingLoading, setListingLoading] = useState(false)
 
   // Account setup fields
   const [showChangeAccount, setShowChangeAccount] = useState(false)
@@ -196,11 +238,33 @@ function PublishModalInner({
     }
   }, [actions, activeConfig, store])
 
+  const loadListing = useCallback(async () => {
+    if (!activeConfig) return
+    setListingLoading(true)
+    setError(null)
+    try {
+      const snap = await actions.inspectListing({ store, locale })
+      setListing(snap)
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setListingLoading(false)
+    }
+  }, [actions, activeConfig, locale, store])
+
+  useEffect(() => {
+    setListing(null)
+  }, [store, locale])
+
   useEffect(() => {
     if (open && activeConfig && !showSetup) {
-      void loadBuilds()
+      if (section === 'release') {
+        void loadBuilds()
+      } else {
+        void loadListing()
+      }
     }
-  }, [open, activeConfig, showSetup, loadBuilds])
+  }, [open, activeConfig, showSetup, section, loadBuilds, loadListing])
 
   const selectedBuild = useMemo(
     () => builds.find((b) => b.id === selectedBuildId) ?? null,
@@ -400,6 +464,112 @@ function PublishModalInner({
     }
   }
 
+  const handleSaveListing = async (input: ListingUpdateInput) => {
+    if (busy) return
+    setBusy('save-listing')
+    setError(null)
+    try {
+      await actions.updateListing(input)
+      hapticNotification('success')
+      showToast(
+        store === 'apple' ? 'App Store listing updated' : 'Google Play listing updated',
+        'success',
+      )
+      await loadListing()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleUploadScreenshots = async (input: {
+    displayType: string
+    replace: boolean
+    files: PickedStoreFile[]
+  }) => {
+    if (busy) return
+    setBusy('upload-media')
+    setError(null)
+    try {
+      await actions.uploadScreenshots({
+        store,
+        locale,
+        ...input,
+      })
+      hapticNotification('success')
+      showToast(`Uploaded ${input.files.length} screenshot(s)`, 'success')
+      await loadListing()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleUploadVideo = async (input: {
+    previewType: string
+    replace: boolean
+    posterTimeCode?: string
+    file: PickedStoreFile
+  }) => {
+    if (busy) return
+    setBusy('upload-media')
+    setError(null)
+    try {
+      await actions.uploadVideo({
+        locale,
+        ...input,
+      })
+      hapticNotification('success')
+      showToast('Uploaded App Preview video', 'success')
+      await loadListing()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleSavePlayVideoUrl = async (videoUrl: string) => {
+    if (busy) return
+    setBusy('save-listing')
+    setError(null)
+    try {
+      await actions.updateListing({ store: 'play', locale, videoUrl })
+      hapticNotification('success')
+      showToast('Updated Play promo video URL', 'success')
+      await loadListing()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const handleDeleteMedia = async (
+    target:
+      | { store: 'apple'; kind: 'screenshot' | 'preview'; assetId: string }
+      | { store: 'play'; imageType: string; assetId?: string },
+  ) => {
+    setBusy('delete-media')
+    setError(null)
+    try {
+      await actions.deleteMediaAsset(
+        target.store === 'apple'
+          ? { store: 'apple', kind: target.kind, assetId: target.assetId }
+          : { store: 'play', imageType: target.imageType, assetId: target.assetId, locale },
+      )
+      hapticNotification('success')
+      showToast('Removed store media', 'neutral')
+      await loadListing()
+    } catch (err) {
+      setError(errorText(err))
+    } finally {
+      setBusy(null)
+    }
+  }
+
   const handleFixInChat = () => {
     const storeName = store === 'apple' ? 'Apple App Store' : 'Google Play'
     const note = latestRelease?.lastComment || latestRelease?.errorMessage || ''
@@ -492,6 +662,21 @@ function PublishModalInner({
                   options={[
                     { value: 'apple', label: 'App Store' },
                     { value: 'play', label: 'Google Play' },
+                  ]}
+                />
+              ) : null}
+              {activeConfig && !showSetup ? (
+                <Segmented<PublishSection>
+                  aria-label="Choose publishing section"
+                  value={section}
+                  onChange={(next) => {
+                    hapticSelection()
+                    setSection(next)
+                  }}
+                  options={[
+                    { value: 'release', label: 'Release' },
+                    { value: 'listing', label: 'Listing' },
+                    { value: 'media', label: 'Media' },
                   ]}
                 />
               ) : null}
@@ -724,6 +909,33 @@ function PublishModalInner({
                           </div>
                         </div>
                       </div>
+                    ) : section === 'listing' ? (
+                      <PublishListingPanel
+                        store={store}
+                        locale={locale}
+                        onLocaleChange={(next) => {
+                          hapticSelection()
+                          setLocale(next)
+                        }}
+                        listing={listing}
+                        loading={listingLoading}
+                        saving={busy === 'save-listing'}
+                        onRefresh={() => void loadListing()}
+                        onSave={handleSaveListing}
+                      />
+                    ) : section === 'media' ? (
+                      <PublishMediaPanel
+                        store={store}
+                        locale={locale}
+                        listing={listing}
+                        loading={listingLoading}
+                        uploading={busy === 'upload-media' || busy === 'save-listing'}
+                        onRefresh={() => void loadListing()}
+                        onUploadScreenshots={handleUploadScreenshots}
+                        onUploadVideo={handleUploadVideo}
+                        onSavePlayVideoUrl={handleSavePlayVideoUrl}
+                        onDeleteMedia={handleDeleteMedia}
+                      />
                     ) : (
                       <div className="ds-col" style={{ gap: 12 }}>
                         {/* Current Status Card */}
@@ -1364,6 +1576,49 @@ function LivePublishModal({
   const cancelAct = useAction(api.publishing.index.cancel)
   const syncAct = useAction(api.publishing.index.sync)
   const addCommentMut = useMutation(api.publishing.index.addComment)
+  const inspectListingAct = useAction(api.publishing.index.inspectListing)
+  const updateListingAct = useAction(api.publishing.index.updateListing)
+  const generateUploadUrlMut = useMutation(api.publishing.index.generateAssetUploadUrl)
+  const uploadScreenshotsAct = useAction(api.publishing.media.uploadScreenshots)
+  const uploadVideoAct = useAction(api.publishing.media.uploadVideo)
+  const deleteMediaAct = useAction(api.publishing.index.deleteMediaAsset)
+
+  const stagePickedFile = useCallback(
+    async (
+      file: PickedStoreFile,
+    ): Promise<{ storageId: Id<'_storage'>; fileName: string; contentType: string }> => {
+      try {
+        const { uploadUrl, maxBytes } = await generateUploadUrlMut({})
+        const localRes = await fetch(file.uri)
+        const blob = await localRes.blob()
+        if (blob.size > maxBytes) {
+          throw new Error(`"${file.fileName}" exceeds the maximum upload size.`)
+        }
+        const uploadRes = await fetch(uploadUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': file.contentType || blob.type || 'application/octet-stream' },
+          body: blob,
+        })
+        if (!uploadRes.ok) {
+          throw new Error(`Failed staging "${file.fileName}" (HTTP ${uploadRes.status}).`)
+        }
+        const payload = (await uploadRes.json().catch(() => null)) as {
+          storageId?: Id<'_storage'>
+        } | null
+        if (!payload?.storageId) {
+          throw new Error(`Storage did not return an ID for "${file.fileName}".`)
+        }
+        return {
+          storageId: payload.storageId,
+          fileName: file.fileName,
+          contentType: file.contentType || blob.type || 'application/octet-stream',
+        }
+      } finally {
+        revokePreviewUri(file.uri)
+      }
+    },
+    [generateUploadUrlMut],
+  )
 
   const actions: PublishActions = useMemo(
     () => ({
@@ -1377,6 +1632,29 @@ function LivePublishModal({
       cancel: (releaseId) => cancelAct({ appId, releaseId }),
       sync: (releaseId) => syncAct({ appId, releaseId }),
       addComment: (input) => addCommentMut({ appId, ...input }),
+      inspectListing: async ({ store, locale }) =>
+        (await inspectListingAct({ appId, store, locale })) as StoreListingSnapshot,
+      updateListing: (input) => updateListingAct({ appId, ...input }),
+      uploadScreenshots: async ({ store, displayType, locale, replace, files }) => {
+        const assets = []
+        for (const f of files) {
+          assets.push(await stagePickedFile(f))
+        }
+        return uploadScreenshotsAct({ appId, store, displayType, locale, replace, assets })
+      },
+      uploadVideo: async ({ previewType, locale, posterTimeCode, replace, file }) => {
+        const staged = await stagePickedFile(file)
+        return uploadVideoAct({
+          appId,
+          previewType,
+          locale,
+          ...(posterTimeCode ? { previewFrameTimeCode: posterTimeCode } : {}),
+          replace,
+          storageId: staged.storageId,
+          fileName: staged.fileName,
+        })
+      },
+      deleteMediaAsset: (input) => deleteMediaAct({ appId, ...input }),
     }),
     [
       addCommentMut,
@@ -1385,11 +1663,17 @@ function LivePublishModal({
       configureAct,
       connectAppleAct,
       connectPlayAct,
+      deleteMediaAct,
       goLiveAct,
+      inspectListingAct,
       listBuildsAct,
       publishAct,
+      stagePickedFile,
       syncAct,
+      updateListingAct,
       updateRolloutAct,
+      uploadScreenshotsAct,
+      uploadVideoAct,
     ],
   )
 
@@ -1419,6 +1703,15 @@ function DemoPublishModal({
   const [details, setDetails] = useState<AppPublishingDetails>(() =>
     getDemoPublishingDetails(app._id),
   )
+  const demoListingsRef = useRef<Record<string, StoreListingSnapshot>>({
+    'apple:en-US': getDemoListingSnapshot('apple', 'en-US'),
+    'play:en-US': getDemoListingSnapshot('play', 'en-US'),
+  })
+  const updateDemoListings = (
+    fn: (prev: Record<string, StoreListingSnapshot>) => Record<string, StoreListingSnapshot>,
+  ) => {
+    demoListingsRef.current = fn(demoListingsRef.current)
+  }
 
   const actions: PublishActions = useMemo(
     () => ({
@@ -1558,6 +1851,184 @@ function DemoPublishModal({
               : r,
           ),
         }))
+      },
+      inspectListing: async ({ store, locale }) => {
+        const key = `${store}:${locale}`
+        return demoListingsRef.current[key] ?? getDemoListingSnapshot(store, locale)
+      },
+      updateListing: async (input) => {
+        const key = `${input.store}:${input.locale ?? 'en-US'}`
+        updateDemoListings((prev) => {
+          const current = prev[key] ?? getDemoListingSnapshot(input.store, input.locale ?? 'en-US')
+          if (input.store === 'apple' && 'appInfo' in current) {
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                primaryCategory: input.primaryCategory ?? current.primaryCategory,
+                secondaryCategory: input.secondaryCategory ?? current.secondaryCategory,
+                appInfo: {
+                  ...current.appInfo,
+                  name: input.title ?? current.appInfo?.name,
+                  subtitle: input.subtitle ?? current.appInfo?.subtitle,
+                  privacyPolicyUrl: input.privacyPolicyUrl ?? current.appInfo?.privacyPolicyUrl,
+                },
+                versionLocalization: {
+                  ...current.versionLocalization,
+                  promotionalText:
+                    input.promotionalText ?? current.versionLocalization?.promotionalText,
+                  keywords: input.keywords ?? current.versionLocalization?.keywords,
+                  description: input.description ?? current.versionLocalization?.description,
+                  whatsNew: input.whatsNew ?? current.versionLocalization?.whatsNew,
+                  supportUrl: input.supportUrl ?? current.versionLocalization?.supportUrl,
+                  marketingUrl: input.marketingUrl ?? current.versionLocalization?.marketingUrl,
+                },
+                reviewDetail: {
+                  ...current.reviewDetail,
+                  notes: input.reviewNotes ?? current.reviewDetail?.notes,
+                  demoAccountRequired:
+                    input.demoAccountRequired ?? current.reviewDetail?.demoAccountRequired,
+                  demoAccountName: input.demoAccountName ?? current.reviewDetail?.demoAccountName,
+                  contactFirstName:
+                    input.contactFirstName ?? current.reviewDetail?.contactFirstName,
+                  contactLastName: input.contactLastName ?? current.reviewDetail?.contactLastName,
+                  contactEmail: input.contactEmail ?? current.reviewDetail?.contactEmail,
+                  contactPhone: input.contactPhone ?? current.reviewDetail?.contactPhone,
+                },
+              },
+            }
+          }
+          if (input.store === 'play' && 'listing' in current) {
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                listing: {
+                  ...current.listing,
+                  title: input.title ?? current.listing?.title,
+                  shortDescription: input.shortDescription ?? current.listing?.shortDescription,
+                  fullDescription: input.description ?? current.listing?.fullDescription,
+                  video: input.videoUrl ?? current.listing?.video,
+                },
+                details: {
+                  ...current.details,
+                  defaultLanguage: input.defaultLanguage ?? current.details?.defaultLanguage,
+                  contactEmail: input.contactEmail ?? current.details?.contactEmail,
+                  contactPhone: input.contactPhone ?? current.details?.contactPhone,
+                  contactWebsite: input.contactWebsite ?? current.details?.contactWebsite,
+                },
+              },
+            }
+          }
+          return prev
+        })
+      },
+      uploadScreenshots: async ({ store, displayType, locale, replace, files }) => {
+        const key = `${store}:${locale}`
+        updateDemoListings((prev) => {
+          const current = prev[key] ?? getDemoListingSnapshot(store, locale)
+          const added = files.map((f, idx) => ({
+            id: `demo_up_${Date.now()}_${idx}`,
+            fileName: f.fileName,
+            state: store === 'apple' ? 'COMPLETE' : 'UPLOADED',
+          }))
+          if (store === 'apple' && 'screenshotSets' in current) {
+            const exists = current.screenshotSets.some((s) => s.displayType === displayType)
+            const nextSets = exists
+              ? current.screenshotSets.map((s) => {
+                  if (s.displayType !== displayType) return s
+                  const items = replace ? added : [...(s.items ?? []), ...added]
+                  return { ...s, items, count: items.length }
+                })
+              : [
+                  ...current.screenshotSets,
+                  { id: `demo_set_${displayType}`, displayType, count: added.length, items: added },
+                ]
+            return { ...prev, [key]: { ...current, screenshotSets: nextSets } }
+          }
+          if (store === 'play' && 'images' in current) {
+            const existing = current.imageSets?.[displayType] ?? []
+            const items = replace ? added : [...existing, ...added]
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                images: { ...current.images, [displayType]: items.length },
+                imageSets: { ...(current.imageSets ?? {}), [displayType]: items },
+              },
+            }
+          }
+          return prev
+        })
+      },
+      uploadVideo: async ({ previewType, locale, posterTimeCode, replace, file }) => {
+        const key = `apple:${locale}`
+        updateDemoListings((prev) => {
+          const current = prev[key] ?? getDemoListingSnapshot('apple', locale)
+          if (!('previewSets' in current)) return prev
+          const added = {
+            id: `demo_vid_${Date.now()}`,
+            fileName: file.fileName,
+            state: 'COMPLETE',
+            posterFrameTimeCode: posterTimeCode,
+          }
+          const exists = current.previewSets.some((s) => s.previewType === previewType)
+          const nextSets = exists
+            ? current.previewSets.map((s) => {
+                if (s.previewType !== previewType) return s
+                const items = replace ? [added] : [...(s.items ?? []), added]
+                return { ...s, items, count: items.length }
+              })
+            : [
+                ...current.previewSets,
+                { id: `demo_pset_${previewType}`, previewType, count: 1, items: [added] },
+              ]
+          return { ...prev, [key]: { ...current, previewSets: nextSets } }
+        })
+      },
+      deleteMediaAsset: async ({ store, kind, assetId, imageType, locale }) => {
+        const key = `${store}:${locale ?? 'en-US'}`
+        updateDemoListings((prev) => {
+          const current = prev[key] ?? getDemoListingSnapshot(store, locale ?? 'en-US')
+          if (store === 'apple' && 'screenshotSets' in current) {
+            if (kind === 'preview') {
+              return {
+                ...prev,
+                [key]: {
+                  ...current,
+                  previewSets: current.previewSets.map((s) => {
+                    const items = (s.items ?? []).filter((i) => i.id !== assetId)
+                    return { ...s, items, count: items.length }
+                  }),
+                },
+              }
+            }
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                screenshotSets: current.screenshotSets.map((s) => {
+                  const items = (s.items ?? []).filter((i) => i.id !== assetId)
+                  return { ...s, items, count: items.length }
+                }),
+              },
+            }
+          }
+          if (store === 'play' && 'images' in current && imageType) {
+            const items = assetId
+              ? (current.imageSets?.[imageType] ?? []).filter((i) => i.id !== assetId)
+              : []
+            return {
+              ...prev,
+              [key]: {
+                ...current,
+                images: { ...current.images, [imageType]: items.length },
+                imageSets: { ...(current.imageSets ?? {}), [imageType]: items },
+              },
+            }
+          }
+          return prev
+        })
       },
     }),
     [app._id, app.githubOwner, app.slug],

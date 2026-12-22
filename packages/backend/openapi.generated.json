@@ -8305,6 +8305,158 @@
         }
       }
     },
+    "/api/publishing/index/deleteMediaAssetForUser": {
+      "post": {
+        "operationId": "publishing_index_deleteMediaAssetForUser",
+        "summary": "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
+        "description": "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_deleteMediaAssetForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_deleteMediaAssetForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "store": {
+                    "enum": [
+                      "apple",
+                      "play"
+                    ]
+                  },
+                  "kind": {
+                    "enum": [
+                      "screenshot",
+                      "preview"
+                    ]
+                  },
+                  "assetId": {
+                    "type": "string"
+                  },
+                  "imageType": {
+                    "type": "string"
+                  },
+                  "locale": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "store"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "deleted": {
+                      "type": "boolean"
+                    },
+                    "assetId": {
+                      "type": "string"
+                    },
+                    "imageType": {
+                      "type": "string"
+                    },
+                    "clearedAll": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "store",
+                    "deleted"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/publishing/index/getDetailsForUser": {
       "get": {
         "operationId": "publishing_index_getDetailsForUser",
@@ -9135,8 +9287,8 @@
     "/api/publishing/index/inspectListingForUser": {
       "post": {
         "operationId": "publishing_index_inspectListingForUser",
-        "summary": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
-        "description": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+        "summary": "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
+        "description": "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
         "tags": [
           "publishing"
         ],
@@ -9903,8 +10055,8 @@
     "/api/publishing/index/updateListingForUser": {
       "post": {
         "operationId": "publishing_index_updateListingForUser",
-        "summary": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
-        "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+        "summary": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
+        "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
         "tags": [
           "publishing"
         ],
@@ -9971,6 +10123,15 @@
                     "type": "string"
                   },
                   "videoUrl": {
+                    "type": "string"
+                  },
+                  "defaultLanguage": {
+                    "type": "string"
+                  },
+                  "track": {
+                    "type": "string"
+                  },
+                  "versionCode": {
                     "type": "string"
                   },
                   "primaryCategory": {

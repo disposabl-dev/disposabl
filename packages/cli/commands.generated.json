@@ -1735,6 +1735,59 @@
       }
     },
     {
+      "path": "publishing/index/deleteMediaAssetForUser",
+      "name": "publishing_index_deleteMediaAssetForUser",
+      "command": [
+        "publishing",
+        "index",
+        "delete-media-asset-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "deleteMediaAssetForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "screenshot",
+              "preview"
+            ]
+          },
+          "assetId": {
+            "type": "string"
+          },
+          "imageType": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "publishing/index/getDetailsForUser",
       "name": "publishing_index_getDetailsForUser",
       "command": [
@@ -1816,7 +1869,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+      "description": "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2001,7 +2054,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+      "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -2052,6 +2105,15 @@
             "type": "string"
           },
           "videoUrl": {
+            "type": "string"
+          },
+          "defaultLanguage": {
+            "type": "string"
+          },
+          "track": {
+            "type": "string"
+          },
+          "versionCode": {
             "type": "string"
           },
           "primaryCategory": {

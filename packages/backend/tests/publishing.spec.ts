@@ -844,6 +844,19 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
       if (url.endsWith("/edits/edit_aso_1/tracks")) {
         return new Response(JSON.stringify({ tracks: [] }), { status: 200 });
       }
+      if (url.includes("/edits/edit_aso_1/details") && method === "PUT") {
+        recorded.push({ method, url, body: JSON.parse(String(init?.body)) });
+        return new Response(String(init?.body), { status: 200 });
+      }
+      if (url.includes("/edits/edit_aso_1/details") && method === "GET") {
+        return new Response(JSON.stringify({ defaultLanguage: "en-US" }), { status: 200 });
+      }
+      if (url.includes("/edits/edit_aso_1/listings/") && method === "GET") {
+        return new Response(JSON.stringify({ images: [] }), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_aso_1/listings") && method === "GET") {
+        return new Response(JSON.stringify({ listings: [{ language: "en-US", title: "Disposabl" }] }), { status: 200 });
+      }
       throw new Error(`Unhandled fetch in ASO/media test: ${method} ${url}`);
     }) as typeof fetch;
 
@@ -932,5 +945,62 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     for (const sample of ["", "abc", "disposabl-iphone-duo-store-checksum-check", "x".repeat(200)]) {
       expect(md5Hex(new TextEncoder().encode(sample))).toBe(createHash("md5").update(sample).digest("hex"));
     }
+
+    // Public UI wrappers work for authenticated owners (Apple + Play inspect/update/delete)
+    const playListingSnap = await authed.action(api.publishing.index.inspectListing, {
+      appId,
+      store: "play",
+      locale: "en-US",
+    });
+    expect(playListingSnap.packageName).toBe("com.yastai.disposabl");
+    expect(playListingSnap.imageSets).toBeDefined();
+
+    const playUpdateViaUi = await authed.action(api.publishing.index.updateListing, {
+      appId,
+      store: "play",
+      defaultLanguage: "en-US",
+      shortDescription: "Ship apps, games & AI agents from your phone.",
+    });
+    expect(playUpdateViaUi.updatedFields).toEqual(["shortDescription", "defaultLanguage"]);
+
+    const uploadUrlInfo = await authed.mutation(api.publishing.index.generateAssetUploadUrl, {});
+    expect(uploadUrlInfo.uploadUrl).toBeTruthy();
+    expect(uploadUrlInfo.maxBytes).toBeGreaterThan(0);
+
+    // Apple delete media asset via public wrapper
+    const prevFetch = globalThis.fetch;
+    const deletedUrls: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "DELETE" && url.includes("/v1/appScreenshots/shot_1")) {
+        deletedUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      if (method === "DELETE" && url.includes("/listings/en-US/phoneScreenshots/img_1")) {
+        deletedUrls.push(url);
+        return new Response(null, { status: 204 });
+      }
+      return prevFetch(input, init);
+    }) as typeof fetch;
+
+    const delApple = await authed.action(api.publishing.index.deleteMediaAsset, {
+      appId,
+      store: "apple",
+      kind: "screenshot",
+      assetId: "shot_1",
+    });
+    expect(delApple.deleted).toBe(true);
+
+    const delPlay = await authed.action(api.publishing.index.deleteMediaAsset, {
+      appId,
+      store: "play",
+      imageType: "phoneScreenshots",
+      assetId: "img_1",
+      locale: "en-US",
+    });
+    expect(delPlay.deleted).toBe(true);
+    expect(deletedUrls.some((u) => u.includes("/v1/appScreenshots/shot_1"))).toBe(true);
+    expect(deletedUrls.some((u) => u.includes("/listings/en-US/phoneScreenshots/img_1"))).toBe(true);
   });
 });
