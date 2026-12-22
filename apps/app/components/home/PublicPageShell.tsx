@@ -196,6 +196,12 @@ export function PublicPageShell({
             <a href="/legal/terms-of-use" className="ds-pub-nav-link">
               Terms
             </a>
+            <a href="/legal/delete-account" className="ds-pub-nav-link">
+              Delete Account
+            </a>
+            <a href="/support" className="ds-pub-nav-link">
+              Support
+            </a>
           </div>
         </div>
       </footer>

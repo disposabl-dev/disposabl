@@ -47,6 +47,15 @@
   margin: 0;
   color: light-dark(#3b4658, #b4bac6);
 }
+.legal-page ul,
+.legal-page ol {
+  margin: 10px 0 0;
+  padding-left: 1.35rem;
+  color: light-dark(#3b4658, #b4bac6);
+}
+.legal-page li + li {
+  margin-top: 6px;
+}
 .legal-page nav {
   display: flex;
   flex-wrap: wrap;

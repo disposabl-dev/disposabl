@@ -315,6 +315,8 @@ export function ChangelogPage({
             <a href="/">Home</a>
             <a href="/legal/privacy">Privacy Policy</a>
             <a href="/legal/terms-of-use">Terms of Use</a>
+            <a href="/legal/delete-account">Delete Account</a>
+            <a href="/legal/support">Support</a>
             {showTechnical ? (
               <>
                 <a href="/changelog.md">Markdown</a>

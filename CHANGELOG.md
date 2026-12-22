@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Built-in privacy, terms, account deletion, and support pages
+Platforms: iOS, Android, Mac, Web, CLI
+
+All common privacy, terms, account deletion, and support web links now work out of the box across Disposabl and every newly created app so store submissions never trip over missing pages.
+
+- Added dedicated Delete Account & Data and Support pages alongside Privacy Policy and Terms of Use, reachable from all common short links.
+- Added a store URL health check in the command-line publishing tool to verify every required link responds before submitting for review.
+
 ### Read full App Store and Google Play review emails
 Platforms: iOS, Android, Mac, Web, CLI
 

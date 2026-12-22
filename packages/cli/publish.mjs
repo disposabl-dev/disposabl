@@ -220,6 +220,29 @@ function resolvePreviewType(raw) {
   return APPLE_PREVIEW_ALIASES[clean.toLowerCase()] || clean.toUpperCase();
 }
 
+const STORE_COMPLIANCE_SCHEMA = [
+  { id: "privacy", canonical: "/legal/privacy", aliases: ["/privacy", "/privacy-policy"] },
+  {
+    id: "terms",
+    canonical: "/legal/terms-of-use",
+    aliases: ["/legal/terms", "/terms", "/terms-of-use", "/terms-of-service"],
+  },
+  {
+    id: "delete-account",
+    canonical: "/legal/delete-account",
+    aliases: [
+      "/delete-account",
+      "/account-deletion",
+      "/account/delete",
+      "/legal/privacy-request",
+      "/privacy-request",
+      "/legal/data-deletion",
+      "/data-deletion",
+    ],
+  },
+  { id: "support", canonical: "/legal/support", aliases: ["/support", "/help", "/contact"] },
+];
+
 function formatHelp(bin) {
   return [
     `Usage: ${bin} publish <subcommand> [options]`,
@@ -230,6 +253,8 @@ function formatHelp(bin) {
     "Subcommands:",
     "  status          --app <slug|id>",
     "                  Inspect store configs, live versions, active releases & history",
+    "  check-urls      --url <origin> [--aliases]",
+    "                  Verify canonical App Store & Google Play compliance URLs return HTTP 200",
     "  logs            --app <slug|id> [--store apple|play] [--email <id>] [--no-fetch]",
     "                  Show release events, store errors & full notification emails (hydrates truncated emails)",
     "  builds          --app <slug|id> [--store apple|play|all]",
@@ -263,6 +288,52 @@ function formatHelp(bin) {
 export async function runPublishCommand({ bin, tail, showHelp, callApi, output }) {
   if (showHelp || !tail.length) return console.log(formatHelp(bin));
   const [sub, ...rest] = tail;
+
+  if (sub === "check-urls") {
+    const { opts } = parseFlags(rest, { "--url": "string", "--aliases": "boolean" });
+    const rawOrigin = opts["--url"]?.trim() || "https://www.disposabl.dev";
+    const origin = rawOrigin.replace(/\/+$/, "");
+    const includeAliases = Boolean(opts["--aliases"]);
+    const paths = STORE_COMPLIANCE_SCHEMA.flatMap((page) =>
+      includeAliases
+        ? [page.canonical, ...page.aliases].map((path) => ({ id: page.id, path, canonical: path === page.canonical }))
+        : [{ id: page.id, path: page.canonical, canonical: true }],
+    );
+    const checks = [];
+    for (const item of paths) {
+      const url = `${origin}${item.path}`;
+      try {
+        const res = await fetch(url, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(15_000) });
+        checks.push({
+          id: item.id,
+          path: item.path,
+          url,
+          canonical: item.canonical,
+          status: res.status,
+          ok: res.status === 200,
+        });
+      } catch (err) {
+        checks.push({
+          id: item.id,
+          path: item.path,
+          url,
+          canonical: item.canonical,
+          status: 0,
+          ok: false,
+          error: err?.message || String(err),
+        });
+      }
+    }
+    const canonicalUrls = Object.fromEntries(
+      STORE_COMPLIANCE_SCHEMA.map((page) => [page.id, `${origin}${page.canonical}`]),
+    );
+    return output({
+      ok: checks.every((c) => c.ok),
+      origin,
+      canonicalUrls,
+      checks,
+    });
+  }
 
   if (sub === "status") {
     const { opts } = parseFlags(rest, { "--app": "string" });

@@ -24,3 +24,11 @@ export const appVersion =
   'version' in project && typeof project.version === 'string' && project.version
     ? project.version
     : '1.2.0'
+export const developerName =
+  'developerName' in project && typeof project.developerName === 'string' && project.developerName
+    ? project.developerName
+    : project.name
+export const supportEmail =
+  'supportEmail' in project && typeof project.supportEmail === 'string' && project.supportEmail
+    ? project.supportEmail
+    : undefined
