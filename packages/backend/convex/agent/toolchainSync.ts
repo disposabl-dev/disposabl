@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v2";
+export const TOOLCHAIN_SYNC_VERSION = "v3";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -216,6 +216,7 @@ sync_peach() {
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
     mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
     chmod g+w /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    [ -e /home/user/.peach/runtimes/active ] && chmod g+w /home/user/.peach/runtimes/active 2>/dev/null || true
     rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
     if ! timeout 180 sudo -u peachd -g user -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
       log "peach: runtime install failed"
@@ -225,6 +226,7 @@ sync_peach() {
     rm -f "$rt_log"
     chown -R user:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
     chmod 0755 /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    [ -f /home/user/.peach/runtimes/active ] && chmod 0644 /home/user/.peach/runtimes/active 2>/dev/null || true
   fi
 
   after="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
@@ -286,6 +288,8 @@ sync_peach || ALL_OK=0
 
 if [ "$ALL_OK" -eq 1 ]; then
   printf '%s\\n' "$(date +%s)" > "$STAMP_FILE"
+elif [ "$FORCE" -eq 1 ]; then
+  exit 1
 fi
 `;
 
