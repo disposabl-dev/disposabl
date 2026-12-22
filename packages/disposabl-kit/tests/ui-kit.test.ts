@@ -116,4 +116,22 @@ describe('@disposabl/kit/client/ui contract', () => {
     expect(mobileSrc).toContain('function readAppInfo()')
     expect(mobileSrc).not.toMatch(/^\s*const\s*\{\s*version,\s*build\s*\}\s*=\s*One\.AppInfo/m)
   })
+
+  test('never forces closed Select/ActionMenu popups or Disclosure panels open on Web', () => {
+    const uiCss = readFileSync(resolve(UI_DIR, 'ui.css'), 'utf8')
+    const basePopupMatch = uiCss.match(/\.dsui-menu-popup,\s*\.dsui-select-popup\s*\{([^}]*)\}/)
+    expect(basePopupMatch, 'base .dsui-menu-popup, .dsui-select-popup rule must exist').toBeTruthy()
+    expect(
+      basePopupMatch![1],
+      'base popup rule must not set display: flex unconditionally (breaks UA [popover]:not(:popover-open))',
+    ).not.toMatch(/\bdisplay\s*:/)
+    expect(uiCss).toContain('.dsui-select-popup[data-open]')
+    expect(uiCss).toContain('.dsui-select-popup[data-closed]')
+    expect(uiCss).toContain('.dsui-menu-popup[data-closed]')
+    expect(uiCss).toContain('.dsui-disclosure-panel[hidden]')
+    expect(uiCss).toContain('.dsui-overlay-backdrop[data-closed]')
+    const primitives = readFileSync(resolve(UI_DIR, 'Primitives.tsx'), 'utf8')
+    expect(primitives).not.toMatch(/<UiDialog\.Backdrop[^>]*\/>\s*<UiDialog\.Viewport/)
+    expect(primitives).not.toMatch(/<UiAlertDialog\.Backdrop[^>]*\/>\s*<UiAlertDialog\.Viewport/)
+  })
 })

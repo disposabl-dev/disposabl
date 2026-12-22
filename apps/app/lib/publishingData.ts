@@ -842,9 +842,45 @@ export function getReleasePipelineState(status?: ReleaseStatus): {
   return { steps, activeIndex, isError, isWarning }
 }
 
+function truncateAtWord(text: string, maxLen: number): string {
+  const clean = text.trim()
+  if (clean.length <= maxLen) return clean
+  const cut = clean
+    .slice(0, maxLen)
+    .replace(/\s+\S*$/, '')
+    .trim()
+  return `${cut || clean.slice(0, maxLen).trim()}…`
+}
+
+function cleanApiNoise(raw: string): string {
+  let text = raw.trim()
+  // Extract embedded JSON error message if present
+  const jsonMsg = /"message"\s*:\s*"([^"]{8,400})"/.exec(text)
+  if (jsonMsg?.[1]) {
+    text = jsonMsg[1].replace(/\\n/g, ' ').replace(/\\"/g, '"').trim()
+  }
+  // Strip raw HTTP verb + endpoint prefixes like "POST /edits/123:commit failed (400):"
+  text = text
+    .replace(
+      /^(?:Google Play(?: API)?|App Store(?: Connect)?(?: API)?)\s*(?:error|request failed)?\s*(?:\(\d{3}\))?\s*:?\s*/i,
+      '',
+    )
+    .replace(/^(?:GET|POST|PUT|PATCH|DELETE)\s+\/\S+\s*(?:failed\s*)?(?:\(\d{3}\))?\s*:?\s*/i, '')
+    .replace(/^HTTP\s+\d{3}\s*:?\s*/i, '')
+    .trim()
+
+  if (/changesNotSentForReview/i.test(text)) {
+    return 'Changes were saved in Play Console. Open Publishing overview to send them for review.'
+  }
+  if (/FAILED_PRECONDITION/i.test(text) && /review/i.test(text)) {
+    return 'A release is already in review. Replace the in-review release or wait for review to complete.'
+  }
+  return text
+}
+
 /**
- * Strips repetitive Google Play / Apple email framing so pipeline banners
- * highlight the actual actionable issue immediately (full text stays behind expand).
+ * Strips repetitive Google Play / Apple email framing and raw HTTP paths so
+ * pipeline banners highlight the actual actionable issue cleanly without mid-word truncation.
  */
 export function summarizeStoreFeedback(raw?: string): string {
   const clean = stripEmailNoise(raw)
@@ -856,20 +892,20 @@ export function summarizeStoreFeedback(raw?: string): string {
   ]
   const urlIssues = [...clean.matchAll(/URL provided\s+https?:\/\/\S+[^"\n]*/gi)]
   if (urlIssues.length > 0) {
-    return urlIssues.map((m) => m[0].trim()).join('\n')
+    return truncateAtWord(urlIssues.map((m) => m[0].trim()).join(' '), 220)
   }
   if (issueMatches.length > 0) {
-    return issueMatches.map((m) => m[0].trim()).join('\n')
+    return truncateAtWord(issueMatches.map((m) => m[0].trim()).join(' '), 220)
   }
   const firstMeaningful = clean
     .split(/\n+/)
-    .map((line) => line.trim())
+    .map((line) => cleanApiNoise(line))
     .find(
       (line) =>
         line.length > 12 &&
         !/^(google play|developer update|hi developers|publishing status|app status:)/i.test(line),
     )
-  return firstMeaningful || clean.slice(0, 220)
+  return truncateAtWord(firstMeaningful || cleanApiNoise(clean), 200)
 }
 
 export function stripEmailNoise(raw?: string): string {

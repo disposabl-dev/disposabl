@@ -21,9 +21,7 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { LivePreview } from './LivePreview'
 import { PlatformStatusChip } from './PlatformStatusChip'
 import { ProofVideo } from './ProofVideo'
-import { PublishSummaryRow } from './PublishSummaryRow'
 import { DomainsSummaryRow } from '../domains/DomainsSummaryRow'
-import { AppSettingsSummaryRow } from '../settings/AppSettingsSummaryRow'
 
 const QrShareModal = lazy(() =>
   import('./InstallModals').then((m) => ({ default: m.QrShareModal })),
@@ -653,21 +651,6 @@ export function AppDetailView({
         </div>
       ) : null}
 
-      {hasMobileStores ? (
-        <PublishSummaryRow
-          app={app}
-          isDemo={isDemo}
-          isAuthenticated={isAuthenticated}
-          onOpenPublish={(initialStore) => {
-            hapticSelection()
-            openPublishSheet({
-              app,
-              store: initialStore ?? (app.platforms.includes('ios') ? 'apple' : 'play'),
-            })
-          }}
-        />
-      ) : null}
-
       <DomainsSummaryRow
         app={app}
         isDemo={isDemo}
@@ -675,16 +658,6 @@ export function AppDetailView({
         onOpenDomains={() => {
           hapticSelection()
           openDomainsSheet({ app })
-        }}
-      />
-
-      <AppSettingsSummaryRow
-        app={app}
-        isDemo={isDemo}
-        isAuthenticated={isAuthenticated}
-        onOpenSettings={() => {
-          hapticSelection()
-          openAppSettingsSheet({ app })
         }}
       />
 

@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef } from 'react'
 import { hapticImpact, hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
+import { useWidthAtLeast } from '../duo/useDuoLayout'
+import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
@@ -17,16 +19,19 @@ export function AppsListScreen() {
     isSplit,
     selectedAppSlug,
     selectApp,
+    appSection,
+    openAppSection,
     pendingAppsSearchFocus,
     consumeAppsSearchFocus,
     openAppPlatform,
-    publishSheet,
     openPublishSheet,
     closePublishSheet,
     openNearbySheet,
     launchPromptInChat,
     startNewApp,
   } = useWorkspace()
+  const isWide = useWidthAtLeast(768)
+  const useDesktopChrome = platform === 'macos' || (platform === 'web' && isWide)
 
   const selectedApp = useMemo(
     () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
@@ -44,11 +49,20 @@ export function AppsListScreen() {
     return () => clearTimeout(timer)
   }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
 
-  if (!isSplit && publishSheet) {
-    return <PublishingWorkspace app={publishSheet.app} onBack={closePublishSheet} />
-  }
-
   if (!isSplit && selectedApp) {
+    if (appSection === 'publish') {
+      return (
+        <PublishingWorkspace
+          app={selectedApp}
+          hideHeader={!useDesktopChrome}
+          showBack={false}
+          onBack={closePublishSheet}
+        />
+      )
+    }
+    if (appSection === 'settings') {
+      return <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
+    }
     return <AppDetailView app={selectedApp} />
   }
 
@@ -61,7 +75,7 @@ export function AppsListScreen() {
       loadingSlot={<DisposablLoader label="Loading apps" />}
       selectedSlug={isSplit ? (activeApp?.slug ?? null) : null}
       onSelectionFeedback={hapticSelection}
-      onSelectApp={(app) => selectApp(app.slug, !isSplit)}
+      onSelectApp={(app) => openAppSection(app, 'details')}
       onPlatformClick={(app, target) => openAppPlatform(app, target)}
       onOpenUrl={(url) => void openExternalUrl(url)}
       onCreateApp={() => {

@@ -584,6 +584,89 @@ body {
   font-weight: 600;
 }
 
+.ds-app-switcher {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 8px;
+  border-radius: 10px;
+  border: 1px solid var(--ds-border);
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+  margin-bottom: 6px;
+  box-sizing: border-box;
+  transition:
+    background-color var(--ds-dur-fast) var(--ds-ease),
+    border-color var(--ds-dur-fast) var(--ds-ease);
+}
+
+.ds-app-switcher:hover {
+  border-color: var(--ds-border-strong);
+  background-color: var(--ds-hover);
+}
+
+.ds-app-switcher.is-collapsed {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+.ds-rail-cta {
+  min-height: 36px;
+  border: 1px solid var(--ds-border);
+  background-color: var(--ds-surface-2);
+  color: var(--ds-ink);
+  font-weight: 560;
+  margin-bottom: 10px;
+}
+
+.ds-rail-cta:hover {
+  background-color: var(--ds-hover);
+  border-color: var(--ds-border-strong);
+}
+
+.ds-rail-cta[data-active='true'] {
+  background-color: var(--ds-ink);
+  border-color: var(--ds-ink);
+  color: var(--ds-bg);
+}
+
+.ds-rail-app-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+}
+
+.ds-rail-divider {
+  width: 100%;
+  height: 1px;
+  background-color: var(--ds-border);
+  margin: 10px 0;
+}
+
+.ds-app-section-bar {
+  padding: 6px 16px 10px;
+  background-color: var(--ds-bg);
+  border-bottom: 1px solid var(--ds-border);
+  flex-shrink: 0;
+}
+
+.ds-app-settings-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--ds-bg);
+  color: var(--ds-ink);
+}
+
 /* Resizable desktop split divider */
 .ds-split-divider {
   position: relative;
@@ -3164,6 +3247,18 @@ button.ds-gate-plan:active:not(:disabled) {
   text-overflow: ellipsis;
   max-width: 100%;
 }
+@media (max-width: 440px) {
+  .ds-pubpage-card {
+    padding: 14px;
+  }
+  .ds-sm-track {
+    gap: 2px;
+  }
+  .ds-sm-label {
+    font-size: 9.5px;
+    letter-spacing: -0.015em;
+  }
+}
 .ds-sm-label.is-current,
 .ds-sm-label.is-done {
   color: var(--ds-ink-secondary);
@@ -3177,6 +3272,19 @@ button.ds-gate-plan:active:not(:disabled) {
   font-weight: 600;
 }
 .ds-pubpage-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ds-pubpage-actions-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ds-pubpage-toolbar-inline {
   display: flex;
   align-items: center;
   justify-content: space-between;

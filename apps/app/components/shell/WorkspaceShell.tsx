@@ -31,7 +31,13 @@ import { WorkspaceRightPanel } from '../duo/WorkspaceRightPanel'
 import { GUIDE_STORIES } from '../guides/catalog'
 import { LandingPage } from '../home/LandingPage'
 import { getAndroidTabBarColors } from './androidTabBar'
-import { DesktopRail, DesktopTopBar, TopChromeBar, WebFlushTabBar } from './NavChrome'
+import {
+  AppSectionBar,
+  DesktopRail,
+  DesktopTopBar,
+  TopChromeBar,
+  WebFlushTabBar,
+} from './NavChrome'
 import { PlansModal } from './PlansModal'
 import { WorkspaceProvider, useWorkspace } from './WorkspaceContext'
 
@@ -348,10 +354,13 @@ function DesktopSidebarBody() {
     activeTab,
     selectedAppSlug,
     selectApp,
+    appSection,
+    openAppSection,
     apps,
     connections,
     watchedGuides,
     isAuthenticated,
+    demoWorkspaceOpen,
     webLandingOpen,
     setWebLandingOpen,
     setActiveTab,
@@ -377,7 +386,7 @@ function DesktopSidebarBody() {
     [apps, selectedAppSlug],
   )
 
-  if (platform === 'web' && (!isAuthenticated || webLandingOpen)) {
+  if (platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)) {
     const canSignIn = canUseLiveConvex()
     return (
       <>
@@ -443,13 +452,7 @@ function DesktopSidebarBody() {
               fixedStage ? { height: '100vh', maxHeight: '100vh', overflow: 'hidden' } : undefined
             }
           >
-            {!duo.isSplit ? (
-              <DesktopTopBar
-                title={topTitle}
-                showBack={showDetailBack}
-                onBack={() => selectApp(null, true)}
-              />
-            ) : null}
+            {!duo.isSplit && !showDetailBack ? <DesktopTopBar title={topTitle} /> : null}
             {settingsPageOpen ? (
               <Scroll style={{ flex: 1, minHeight: 0 }} contentStyle={{ flexGrow: 1 }}>
                 <SettingsView embeddedPage />
@@ -551,6 +554,7 @@ function DesktopSidebarBody() {
       >
         <TopChromeBar
           title={topTitle}
+          appContext={showDetailBack ? selectedApp : null}
           duoActive={duo.isSplit}
           canToggleDuo={duo.canToggleSplit}
           onToggleDuo={duo.toggleSplit}
@@ -558,6 +562,13 @@ function DesktopSidebarBody() {
           onBack={() => selectApp(null, true)}
           showRailControls
         />
+        {showDetailBack && selectedApp ? (
+          <AppSectionBar
+            app={selectedApp}
+            value={appSection}
+            onChange={(next) => openAppSection(selectedApp, next)}
+          />
+        ) : null}
         <div
           style={{
             flex: 1,
@@ -598,6 +609,7 @@ function RoutedWorkspaceHost({
 
   const handleNavigateTab = useCallback(
     (tab: TabId) => {
+      if (tab === 'apps' && (pathname === '/apps' || pathname.startsWith('/apps/'))) return
       const target = pathForTab(tab)
       if (target !== pathname) {
         router.replace(target)
@@ -678,7 +690,7 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { activeTab, selectedAppSlug, selectApp, apps } = useWorkspace()
+  const { activeTab, selectedAppSlug, selectApp, appSection, openAppSection, apps } = useWorkspace()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -732,6 +744,7 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
     >
       <TopChromeBar
         title={title}
+        appContext={showDetailBack ? selectedApp : null}
         duoActive={duo.isSplit}
         canToggleDuo={duo.canToggleSplit}
         onToggleDuo={duo.toggleSplit}
@@ -740,6 +753,13 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         noSafeTop={duo.posture === 'duo-tabletop'}
         showRailControls
       />
+      {showDetailBack && selectedApp ? (
+        <AppSectionBar
+          app={selectedApp}
+          value={appSection}
+          onChange={(next) => openAppSection(selectedApp, next)}
+        />
+      ) : null}
       <div
         style={{
           flex: 1,

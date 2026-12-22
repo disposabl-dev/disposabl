@@ -40,6 +40,7 @@ import {
   saveDraftPrompt,
   subscribeRoutePop,
   syncRouteUrl,
+  type AppSection,
   type InstallQueryTarget,
 } from '../../lib/urlSync'
 import {
@@ -96,6 +97,10 @@ export type WorkspaceContextValue = {
   isSplit: boolean
   selectedAppSlug: string | null
   selectApp: (slug: string | null, openAppsTab?: boolean) => void
+  appSection: AppSection
+  openAppSection: (appOrSlug: AppItem | string, section: AppSection) => void
+  demoWorkspaceOpen: boolean
+  setDemoWorkspaceOpen: (open: boolean) => void
   pendingAppsSearchFocus: boolean
   focusAppsSearch: () => void
   consumeAppsSearchFocus: () => void
@@ -243,6 +248,8 @@ function WorkspaceProviderInner({
   }, [])
   const [newAppSheetOpen, setNewAppSheetOpen] = useState(false)
   const [webLandingOpen, setWebLandingOpen] = useState(false)
+  const [demoWorkspaceOpen, setDemoWorkspaceOpen] = useState(() => readInitialRoute().demoRequested)
+  const [appSection, setAppSection] = useState<AppSection>('details')
   const [plansModalOpen, setPlansModalOpen] = useState(false)
   const [installSheet, setInstallSheet] = useState<InstallSheetRequest | null>(null)
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
@@ -258,7 +265,10 @@ function WorkspaceProviderInner({
     slug: string
     target: InstallQueryTarget
   } | null>(null)
-  const [pendingPublishSlug, setPendingPublishSlug] = useState<string | null>(null)
+  const [pendingAppRoute, setPendingAppRoute] = useState<{
+    slug: string
+    section: AppSection
+  } | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [pendingAppsSearchFocus, setPendingAppsSearchFocus] = useState(false)
   const [watchedGuides, setWatchedGuides] = useState<string[]>([])
@@ -278,13 +288,15 @@ function WorkspaceProviderInner({
       // Ignore malformed storage entries.
     }
     const initial = readInitialRoute()
+    if (initial.demoRequested) setDemoWorkspaceOpen(true)
     if (initial.tab !== 'chat') {
       setActiveTabState(initial.tab)
       onNavigateTab?.(initial.tab)
     }
-    if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
-    if (initial.appSlug && initial.publishView) {
-      setPendingPublishSlug(initial.appSlug)
+    if (initial.appSlug) {
+      setSelectedAppSlug(initial.appSlug)
+      setAppSection(initial.appSection)
+      setPendingAppRoute({ slug: initial.appSlug, section: initial.appSection })
     }
     if (initial.appSlug && initial.installTarget) {
       setPendingInstallTarget({ slug: initial.appSlug, target: initial.installTarget })
@@ -319,29 +331,39 @@ function WorkspaceProviderInner({
   const setActiveTab = useCallback(
     (tab: TabId) => {
       setSettingsPageOpen(false)
+      setWebLandingOpen(false)
       setActiveTabState(tab)
       if (onNavigateTab) {
         onNavigateTab(tab)
-      } else {
-        syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null)
       }
+      queueMicrotask(() => {
+        syncRouteUrl(tab, tab === 'apps' ? selectedAppSlug : null, appSection)
+      })
     },
-    [onNavigateTab, selectedAppSlug, setActiveTabState],
+    [appSection, onNavigateTab, selectedAppSlug, setActiveTabState],
   )
 
   const selectApp = useCallback(
     (slug: string | null, openAppsTab = false) => {
       setSettingsPageOpen(false)
+      setWebLandingOpen(false)
       setSelectedAppSlug(slug)
+      if (!slug) {
+        setAppSection('details')
+        setPublishSheet(null)
+      }
       if (openAppsTab) {
+        const nextSection: AppSection = slug ? 'details' : 'details'
+        setAppSection(nextSection)
+        setPublishSheet(null)
         setActiveTabState('apps')
         if (onNavigateTab) onNavigateTab('apps')
-        else syncRouteUrl('apps', slug)
-      } else if (!onNavigateTab) {
-        syncRouteUrl(effectiveTab, slug)
+        queueMicrotask(() => syncRouteUrl('apps', slug, nextSection))
+      } else {
+        queueMicrotask(() => syncRouteUrl(effectiveTab, slug, appSection))
       }
     },
-    [effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
+    [appSection, effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
   )
 
   const focusAppsSearch = useCallback(() => {
@@ -442,42 +464,82 @@ function WorkspaceProviderInner({
     return apps[0] ?? null
   }, [apps, selectedAppSlug])
 
-  const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
-  const openPublishSheet = useCallback(
-    (req: PublishSheetRequest) => {
+  const openAppSection = useCallback(
+    (appOrSlug: AppItem | string, section: AppSection) => {
+      const targetApp =
+        typeof appOrSlug === 'string'
+          ? (apps.find(
+              (a) => a.slug.toLowerCase() === appOrSlug.toLowerCase() || a._id === appOrSlug,
+            ) ?? null)
+          : appOrSlug
+      const slug = targetApp?.slug ?? (typeof appOrSlug === 'string' ? appOrSlug : null)
+      if (!slug) return
       setSettingsPageOpen(false)
+      setWebLandingOpen(false)
       setAppSettingsSheet(null)
       setInstallSheet(null)
       setDomainsSheet(null)
-      setSelectedAppSlug(req.app.slug)
-      setActiveTabState('apps')
-      setPublishSheet(req)
-      if (onNavigateTab) onNavigateTab('apps')
-      syncRouteUrl('apps', req.app.slug, true)
+      setSelectedAppSlug(slug)
+      setAppSection(section)
+      if (section === 'publish' && targetApp) {
+        setPublishSheet({
+          app: targetApp,
+          store: targetApp.platforms.includes('ios') ? 'apple' : 'play',
+        })
+      } else {
+        setPublishSheet(null)
+      }
+      if (!isSplit) {
+        setActiveTabState('apps')
+        if (onNavigateTab) onNavigateTab('apps')
+      }
+      queueMicrotask(() => syncRouteUrl('apps', slug, section))
     },
-    [onNavigateTab, setActiveTabState, setSelectedAppSlug],
+    [apps, isSplit, onNavigateTab, setActiveTabState, setSelectedAppSlug],
+  )
+
+  const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
+  const openPublishSheet = useCallback(
+    (req: PublishSheetRequest) => {
+      openAppSection(req.app, 'publish')
+      setPublishSheet(req)
+    },
+    [openAppSection],
   )
   const closePublishSheet = useCallback(() => {
     setPublishSheet(null)
-    syncRouteUrl('apps', selectedAppSlug, false)
+    setAppSection('details')
+    queueMicrotask(() => syncRouteUrl('apps', selectedAppSlug, 'details'))
   }, [selectedAppSlug])
+  const openAppSettingsSheet = useCallback(
+    (req: AppSettingsSheetRequest) => {
+      openAppSection(req.app, 'settings')
+    },
+    [openAppSection],
+  )
   useEffect(() => {
     return subscribeRoutePop((route) => {
-      if (route.publishView && route.appSlug) {
-        const match = apps.find((a) => a.slug === route.appSlug)
+      if (route.appSlug) {
+        const match = apps.find(
+          (a) => a.slug.toLowerCase() === route.appSlug!.toLowerCase() || a._id === route.appSlug,
+        )
         if (match) {
           setSelectedAppSlug(match.slug)
           setActiveTabState('apps')
-          setPublishSheet({
-            app: match,
-            store: match.platforms.includes('ios') ? 'apple' : 'play',
-          })
+          setAppSection(route.appSection)
+          setPublishSheet(
+            route.appSection === 'publish'
+              ? { app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' }
+              : null,
+          )
           return
         }
       }
       setPublishSheet(null)
+      setAppSection('details')
       if (route.hasExplicitTab) setActiveTabState(route.tab)
       if (route.appSlug) setSelectedAppSlug(route.appSlug)
+      else if (route.tab === 'apps') setSelectedAppSlug(null)
     })
   }, [apps, setActiveTabState, setSelectedAppSlug])
   const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
@@ -553,16 +615,20 @@ function WorkspaceProviderInner({
   )
 
   useEffect(() => {
-    if (!pendingPublishSlug || !apps.length) return
+    if (!pendingAppRoute || !apps.length) return
     const match = apps.find(
       (a) =>
-        a.slug.toLowerCase() === pendingPublishSlug.toLowerCase() || a._id === pendingPublishSlug,
+        a.slug.toLowerCase() === pendingAppRoute.slug.toLowerCase() ||
+        a._id === pendingAppRoute.slug,
     )
     if (!match) return
-    setPendingPublishSlug(null)
+    setPendingAppRoute(null)
     setSelectedAppSlug(match.slug)
-    setPublishSheet({ app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' })
-  }, [apps, pendingPublishSlug, setSelectedAppSlug])
+    setAppSection(pendingAppRoute.section)
+    if (pendingAppRoute.section === 'publish') {
+      setPublishSheet({ app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' })
+    }
+  }, [apps, pendingAppRoute, setSelectedAppSlug])
 
   useEffect(() => {
     if (!pendingInstallTarget || !apps.length) return
@@ -586,6 +652,10 @@ function WorkspaceProviderInner({
       isSplit: Boolean(isSplit),
       selectedAppSlug,
       selectApp,
+      appSection,
+      openAppSection,
+      demoWorkspaceOpen,
+      setDemoWorkspaceOpen,
       pendingAppsSearchFocus,
       focusAppsSearch,
       consumeAppsSearchFocus,
@@ -636,7 +706,7 @@ function WorkspaceProviderInner({
       openDomainsSheet: setDomainsSheet,
       closeDomainsSheet,
       appSettingsSheet,
-      openAppSettingsSheet: setAppSettingsSheet,
+      openAppSettingsSheet,
       closeAppSettingsSheet,
       connectionsModal,
       openConnectionsModal,
@@ -659,12 +729,16 @@ function WorkspaceProviderInner({
       activeAppPreviews,
       activePlan,
       activeStoryId,
+      appSection,
       appSettingsSheet,
       apps,
       appsLoading,
       closeAppSettingsSheet,
       closeConnectionsModal,
       connectionsModal,
+      demoWorkspaceOpen,
+      openAppSection,
+      openAppSettingsSheet,
       openConnectionsModal,
       settingsPageOpen,
       chatActive,

@@ -42,6 +42,7 @@ import {
 } from '../../lib/publishingData'
 import { formatRelativeTime, type AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
+import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { PublishListingPanel } from './PublishListingPanel'
@@ -780,130 +781,170 @@ function StorePipelineCard({
         <>
           <ReleasePipelineTrack status={latestRelease?.status} />
 
-          {latestRelease &&
-          (latestRelease.status === 'submitted' ||
-            latestRelease.status === 'reviewing' ||
-            latestRelease.status === 'additional_review') ? (
-            <Banner
-              tone="warning"
-              title={
-                latestRelease.status === 'additional_review'
-                  ? 'Store needs more information'
-                  : 'Waiting for store review'
-              }
-              action={
-                store === 'apple' && latestRelease.reviewSubmissionId ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    disabled={busy !== null}
-                    onClick={() => setConfirmCancel(true)}
-                  >
-                    Cancel review
-                  </Button>
-                ) : undefined
-              }
-            />
-          ) : null}
+          {/* Single calm contextual banner per store (never stack warning + danger banners) */}
+          {(() => {
+            if (!latestRelease) return null
+            const canCancelApple = store === 'apple' && Boolean(latestRelease.reviewSubmissionId)
+            const hasFeedbackIssue =
+              latestRelease.status === 'rejected' ||
+              latestRelease.status === 'failed' ||
+              latestRelease.status === 'additional_review' ||
+              Boolean(rawFeedback)
 
-          {latestRelease?.status === 'approved' ? (
-            <Banner
-              tone="success"
-              title={
-                store === 'play' && config.playManagedPublishingDetected
-                  ? 'Approved — publish in Play Console'
-                  : 'Approved and ready to go live'
-              }
-              action={
-                store === 'apple' ? (
+            if (hasFeedbackIssue) {
+              const tone = latestRelease.status === 'additional_review' ? 'warning' : 'danger'
+              const title =
+                latestRelease.status === 'rejected'
+                  ? 'Action required'
+                  : latestRelease.status === 'failed'
+                    ? 'Submission needs attention'
+                    : latestRelease.status === 'additional_review'
+                      ? 'Store needs more information'
+                      : 'Review note'
+              return (
+                <div className="ds-col" style={{ gap: 8 }}>
+                  <Banner
+                    tone={tone}
+                    title={title}
+                    description={
+                      showFullFeedback
+                        ? cleanedFeedback
+                        : feedbackSummary || 'Open the store console for full review details.'
+                    }
+                    action={
+                      <Button variant="primary" size="sm" onClick={handleFixInChat}>
+                        Fix in Chat
+                      </Button>
+                    }
+                  />
+                  <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    {hasLongFeedback ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => setShowFullFeedback((v) => !v)}
+                      >
+                        {showFullFeedback ? 'Show summary' : 'Full message'}
+                      </Button>
+                    ) : null}
+                    {canCancelApple &&
+                    (latestRelease.status === 'submitted' ||
+                      latestRelease.status === 'reviewing' ||
+                      latestRelease.status === 'additional_review') ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() => setConfirmCancel(true)}
+                      >
+                        Cancel review
+                      </Button>
+                    ) : null}
+                    <Button variant="ghost" size="sm" onClick={() => setShowCommentBox((v) => !v)}>
+                      {showCommentBox ? 'Hide note' : 'Add note'}
+                    </Button>
+                  </div>
+                </div>
+              )
+            }
+
+            if (latestRelease.status === 'submitted' || latestRelease.status === 'reviewing') {
+              return (
+                <Banner
+                  tone="info"
+                  title={
+                    latestRelease.status === 'reviewing'
+                      ? 'In store review'
+                      : 'Waiting for store review'
+                  }
+                  action={
+                    canCancelApple ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() => setConfirmCancel(true)}
+                      >
+                        Cancel review
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )
+            }
+
+            if (latestRelease.status === 'approved') {
+              return (
+                <Banner
+                  tone="success"
+                  title={
+                    store === 'play' && config.playManagedPublishingDetected
+                      ? 'Approved — publish in Play Console'
+                      : 'Approved and ready to go live'
+                  }
+                  action={
+                    store === 'apple' ? (
+                      <Button
+                        variant="primary"
+                        size="sm"
+                        disabled={busy !== null}
+                        onClick={() => void handleGoLive()}
+                      >
+                        {busy === 'go-live' ? 'Releasing…' : 'Go live'}
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() =>
+                          void openExternalUrl(latestRelease.consoleUrl || config.consoleUrl)
+                        }
+                      >
+                        Open console
+                      </Button>
+                    )
+                  }
+                />
+              )
+            }
+
+            if (latestRelease.status === 'rolling_out') {
+              return (
+                <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
                   <Button
                     variant="primary"
                     size="sm"
                     disabled={busy !== null}
-                    onClick={() => void handleGoLive()}
+                    onClick={() => void handleRollout('complete')}
                   >
-                    {busy === 'go-live' ? 'Releasing…' : 'Go live'}
+                    Release to 100%
                   </Button>
-                ) : (
+                  {store === 'play' && (latestRelease.rolloutPercent ?? 10) < 50 ? (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy !== null}
+                      onClick={() => void handleRollout('expand', 50)}
+                    >
+                      50%
+                    </Button>
+                  ) : null}
                   <Button
                     variant="secondary"
                     size="sm"
+                    disabled={busy !== null}
                     onClick={() =>
-                      void openExternalUrl(latestRelease.consoleUrl || config.consoleUrl)
+                      void handleRollout(latestRelease.rolloutPaused ? 'resume' : 'pause')
                     }
                   >
-                    Open console
+                    {latestRelease.rolloutPaused ? 'Resume' : 'Pause'}
                   </Button>
-                )
-              }
-            />
-          ) : null}
+                </div>
+              )
+            }
 
-          {latestRelease?.status === 'rolling_out' ? (
-            <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <Button
-                variant="primary"
-                size="sm"
-                disabled={busy !== null}
-                onClick={() => void handleRollout('complete')}
-              >
-                Release to 100%
-              </Button>
-              {store === 'play' && (latestRelease.rolloutPercent ?? 10) < 50 ? (
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={busy !== null}
-                  onClick={() => void handleRollout('expand', 50)}
-                >
-                  50%
-                </Button>
-              ) : null}
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy !== null}
-                onClick={() => void handleRollout(latestRelease.rolloutPaused ? 'resume' : 'pause')}
-              >
-                {latestRelease.rolloutPaused ? 'Resume' : 'Pause'}
-              </Button>
-            </div>
-          ) : null}
-
-          {rawFeedback ||
-          latestRelease?.status === 'rejected' ||
-          latestRelease?.status === 'additional_review' ? (
-            <div className="ds-col" style={{ gap: 8 }}>
-              <Banner
-                tone="danger"
-                title={latestRelease?.status === 'rejected' ? 'Action required' : 'Review feedback'}
-                description={
-                  showFullFeedback
-                    ? cleanedFeedback
-                    : feedbackSummary || 'Open the store console for details.'
-                }
-                action={
-                  <Button variant="primary" size="sm" onClick={handleFixInChat}>
-                    Fix in Chat
-                  </Button>
-                }
-              />
-              <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {hasLongFeedback ? (
-                  <Button
-                    variant="secondary"
-                    size="sm"
-                    onClick={() => setShowFullFeedback((v) => !v)}
-                  >
-                    {showFullFeedback ? 'Show summary' : 'Full message'}
-                  </Button>
-                ) : null}
-                <Button variant="ghost" size="sm" onClick={() => setShowCommentBox((v) => !v)}>
-                  {showCommentBox ? 'Hide note' : 'Add note'}
-                </Button>
-              </div>
-            </div>
-          ) : null}
+            return null
+          })()}
 
           {showCommentBox && latestRelease ? (
             <div className="ds-col" style={{ gap: 8 }}>
@@ -934,10 +975,23 @@ function StorePipelineCard({
             </div>
           ) : null}
 
-          {/* Latest Build Selector (compact default + dropdown for older versions) */}
+          {/* Latest Build Selector (single clean row — dropdown for older versions when >1 build) */}
           <div className="ds-col" style={{ gap: 10 }}>
             <div className="ds-pubpage-section-head">
-              <span style={{ fontSize: 13, fontWeight: 600 }}>Build</span>
+              <div className="ds-row" style={{ gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 600 }}>Build</span>
+                {builds.length > 0 && !buildsLoading ? (
+                  <Badge
+                    tone={selectedBuild ? (selectedBuild.ready ? 'success' : 'warning') : 'neutral'}
+                  >
+                    {selectedBuild
+                      ? selectedBuild.ready
+                        ? 'Ready'
+                        : selectedBuild.state
+                      : 'Custom'}
+                  </Badge>
+                ) : null}
+              </div>
               <Button
                 variant="ghost"
                 size="sm"
@@ -951,49 +1005,21 @@ function StorePipelineCard({
 
             {buildsLoading ? (
               <Skeleton height={44} />
-            ) : builds.length > 0 ? (
+            ) : builds.length > 1 || selectedBuildId === '__manual__' ? (
               <div className="ds-col" style={{ gap: 8 }}>
-                <div className="ds-pubpage-build-bar">
-                  <div className="ds-pubpage-build-summary">
-                    <span className="ds-tabular" style={{ fontSize: 13.5, fontWeight: 600 }}>
-                      {selectedBuild
-                        ? `v${selectedBuild.versionName} (#${selectedBuild.buildNumber})`
-                        : `v${manualVersion || '—'} (#${manualBuild || '—'})`}
-                    </span>
-                    <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                      {selectedBuild
-                        ? `${selectedBuild.id === latestBuild?.id ? 'Latest · ' : ''}${selectedBuild.track}`
-                        : 'Manual entry'}
-                    </span>
-                  </div>
-                  <Badge
-                    tone={selectedBuild ? (selectedBuild.ready ? 'success' : 'warning') : 'neutral'}
-                  >
-                    {selectedBuild
-                      ? selectedBuild.ready
-                        ? 'Ready'
-                        : selectedBuild.state
-                      : 'Custom'}
-                  </Badge>
-                </div>
-
-                {builds.length > 1 || selectedBuildId === '__manual__' ? (
-                  <Field label="Build version">
-                    <Select
-                      aria-label={`${storeName} build version`}
-                      value={selectedBuildId || latestBuild?.id || '__manual__'}
-                      options={buildOptions}
-                      onChange={(val) => {
-                        setSelectedBuildId(val)
-                        const match = builds.find((b) => b.id === val)
-                        if (match) {
-                          setManualVersion(match.versionName)
-                          setManualBuild(match.buildNumber)
-                        }
-                      }}
-                    />
-                  </Field>
-                ) : null}
+                <Select
+                  aria-label={`${storeName} build version`}
+                  value={selectedBuildId || latestBuild?.id || '__manual__'}
+                  options={buildOptions}
+                  onChange={(val) => {
+                    setSelectedBuildId(val)
+                    const match = builds.find((b) => b.id === val)
+                    if (match) {
+                      setManualVersion(match.versionName)
+                      setManualBuild(match.buildNumber)
+                    }
+                  }}
+                />
 
                 {selectedBuildId === '__manual__' ? (
                   <div className="ds-row" style={{ gap: 8 }}>
@@ -1011,6 +1037,17 @@ function StorePipelineCard({
                     />
                   </div>
                 ) : null}
+              </div>
+            ) : builds.length === 1 && selectedBuild ? (
+              <div className="ds-pubpage-build-bar">
+                <div className="ds-pubpage-build-summary">
+                  <span className="ds-tabular" style={{ fontSize: 13.5, fontWeight: 600 }}>
+                    v{selectedBuild.versionName} (#{selectedBuild.buildNumber})
+                  </span>
+                  <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
+                    Latest · {selectedBuild.track}
+                  </span>
+                </div>
               </div>
             ) : (
               <div className="ds-row" style={{ gap: 8 }}>
@@ -1059,24 +1096,25 @@ function StorePipelineCard({
               </div>
             ) : null}
 
-            <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
-              <Select
-                aria-label={`${storeName} rollout`}
-                value={rolloutMode}
-                options={
-                  store === 'apple'
-                    ? [
-                        { value: 'full', label: '100% rollout' },
-                        { value: 'phased', label: '7-day phased' },
-                      ]
-                    : [
-                        { value: 'full', label: '100% rollout' },
-                        { value: 'staged_10', label: '10% staged' },
-                      ]
-                }
-                onChange={(val) => setRolloutMode(val as RolloutMode)}
-                style={{ minWidth: 140 }}
-              />
+            <div className="ds-pubpage-actions-row">
+              <div style={{ flex: '0 1 176px', minWidth: 152 }}>
+                <Select
+                  aria-label={`${storeName} rollout`}
+                  value={rolloutMode}
+                  options={
+                    store === 'apple'
+                      ? [
+                          { value: 'full', label: '100% rollout' },
+                          { value: 'phased', label: '7-day phased' },
+                        ]
+                      : [
+                          { value: 'full', label: '100% rollout' },
+                          { value: 'staged_10', label: '10% staged' },
+                        ]
+                  }
+                  onChange={(val) => setRolloutMode(val as RolloutMode)}
+                />
+              </div>
               <Button
                 variant="primary"
                 disabled={
@@ -1482,11 +1520,15 @@ function PublishingWorkspaceInner({
   details,
   actions,
   onBack,
+  hideHeader = false,
+  showBack = false,
 }: {
   app: AppItem
   details: AppPublishingDetails | null | undefined
   actions: PublishActions
   onBack: () => void
+  hideHeader?: boolean
+  showBack?: boolean
 }) {
   const supportsApple = app.platforms.includes('ios')
   const supportsPlay = app.platforms.includes('android')
@@ -1517,52 +1559,72 @@ function PublishingWorkspaceInner({
     }
   }
 
+  const headerActions =
+    details !== undefined && configuredStores.length > 0 ? (
+      <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Sync all stores"
+          disabled={syncingAll}
+          onClick={() => void handleSyncAll()}
+        >
+          <Glyph name="refresh" size={15} />
+          <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-label="Store connections"
+          onClick={() => {
+            const next = !allConfiguredSetupOpen
+            setSetupOpenByStore(Object.fromEntries(configuredStores.map((s) => [s, next])))
+          }}
+        >
+          <Glyph name="settings" size={16} />
+        </Button>
+      </div>
+    ) : null
+
   return (
-    <SafeArea.View edges={['top', 'left', 'right', 'bottom']} className="ds-pubpage-shell">
-      <header className="ds-pubpage-header">
-        <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
-          <Button variant="ghost" size="sm" aria-label="Back to app" onClick={onBack}>
-            <Glyph name="back" size={16} />
-            <span>Back</span>
-          </Button>
-          <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
-            <h1 style={{ margin: 0, fontSize: 17, fontWeight: 600, letterSpacing: '-0.02em' }}>
-              Publishing
-            </h1>
-            <span className="ds-truncate" style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-              {app.name}
-            </span>
+    <SafeArea.View
+      edges={hideHeader ? ['left', 'right', 'bottom'] : ['top', 'left', 'right', 'bottom']}
+      className="ds-pubpage-shell"
+    >
+      {!hideHeader ? (
+        <header className="ds-pubpage-header">
+          <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
+            {showBack ? (
+              <Button variant="ghost" size="sm" aria-label="Back to app" onClick={onBack}>
+                <Glyph name="back" size={16} />
+                <span>Back</span>
+              </Button>
+            ) : (
+              <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={32} />
+            )}
+            <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
+              <h1 style={{ margin: 0, fontSize: 17, fontWeight: 600, letterSpacing: '-0.02em' }}>
+                Publishing
+              </h1>
+              <span className="ds-truncate" style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                {app.name}
+              </span>
+            </div>
           </div>
-        </div>
-        {details !== undefined && configuredStores.length > 0 ? (
-          <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Sync all stores"
-              disabled={syncingAll}
-              onClick={() => void handleSyncAll()}
-            >
-              <Glyph name="refresh" size={15} />
-              <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
-            </Button>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Store connections"
-              onClick={() => {
-                const next = !allConfiguredSetupOpen
-                setSetupOpenByStore(Object.fromEntries(configuredStores.map((s) => [s, next])))
-              }}
-            >
-              <Glyph name="settings" size={16} />
-            </Button>
-          </div>
-        ) : null}
-      </header>
+          {headerActions}
+        </header>
+      ) : null}
 
       <Scroll style={{ flex: 1, minHeight: 0 }}>
         <div className="ds-pubpage-inner">
+          {hideHeader && headerActions ? (
+            <div className="ds-pubpage-toolbar-inline">
+              <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--ds-ink-secondary)' }}>
+                Store releases
+              </span>
+              {headerActions}
+            </div>
+          ) : null}
           {stores.length === 0 ? (
             <Banner tone="info" title="No mobile store platforms enabled for this app." />
           ) : details === undefined ? (
@@ -1602,7 +1664,17 @@ function PublishingWorkspaceInner({
   )
 }
 
-function LivePublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => void }) {
+function LivePublishingWorkspace({
+  app,
+  onBack,
+  hideHeader,
+  showBack,
+}: {
+  app: AppItem
+  onBack: () => void
+  hideHeader?: boolean
+  showBack?: boolean
+}) {
   const appId = app._id as Id<'apps'>
   const details = useQuery(api.publishing.index.getDetails, { appId })
   const connectAppleAct = useAction(api.publishing.index.connectApple)
@@ -1726,11 +1798,23 @@ function LivePublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
       details={details as AppPublishingDetails | null | undefined}
       actions={actions}
       onBack={onBack}
+      hideHeader={hideHeader}
+      showBack={showBack}
     />
   )
 }
 
-function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => void }) {
+function DemoPublishingWorkspace({
+  app,
+  onBack,
+  hideHeader,
+  showBack,
+}: {
+  app: AppItem
+  onBack: () => void
+  hideHeader?: boolean
+  showBack?: boolean
+}) {
   const [details, setDetails] = useState<AppPublishingDetails>(() =>
     getDemoPublishingDetails(app._id),
   )
@@ -2068,10 +2152,29 @@ function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
     [app._id, app.githubOwner, app.slug],
   )
 
-  return <PublishingWorkspaceInner app={app} details={details} actions={actions} onBack={onBack} />
+  return (
+    <PublishingWorkspaceInner
+      app={app}
+      details={details}
+      actions={actions}
+      onBack={onBack}
+      hideHeader={hideHeader}
+      showBack={showBack}
+    />
+  )
 }
 
-export function PublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => void }) {
+export function PublishingWorkspace({
+  app,
+  onBack,
+  hideHeader = false,
+  showBack = false,
+}: {
+  app: AppItem
+  onBack: () => void
+  hideHeader?: boolean
+  showBack?: boolean
+}) {
   const { isDemo, isAuthenticated } = useWorkspace()
   if (
     !isDemo &&
@@ -2080,7 +2183,21 @@ export function PublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () 
     !app._id.startsWith('sample_') &&
     !app._id.startsWith('local_')
   ) {
-    return <LivePublishingWorkspace app={app} onBack={onBack} />
+    return (
+      <LivePublishingWorkspace
+        app={app}
+        onBack={onBack}
+        hideHeader={hideHeader}
+        showBack={showBack}
+      />
+    )
   }
-  return <DemoPublishingWorkspace app={app} onBack={onBack} />
+  return (
+    <DemoPublishingWorkspace
+      app={app}
+      onBack={onBack}
+      hideHeader={hideHeader}
+      showBack={showBack}
+    />
+  )
 }

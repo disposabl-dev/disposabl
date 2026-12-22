@@ -2,6 +2,15 @@
 
 ## 2026-12-22
 
+### Cleaner app switcher sidebar, full-screen Secrets & Settings, and polished Publishing
+Platforms: iOS, Android, Mac, Web
+
+Navigating between your apps, chat prompts, settings, and store releases is now faster and cleaner across desktop, Mac, and mobile.
+
+- Added an app selector dropdown and an always-visible New prompt button at the top of the desktop and Mac sidebar, with dedicated Details, Secrets & Settings, and Publishing sections for the active app.
+- Moved app Secrets & Settings onto its own full-screen view with Secrets, Sign-In, and General tabs, and unified mobile and iPhone Duo app headers into one bar with a quick section switcher and Chat button.
+- Fixed dropdown pickers, action menus, and dialog overlays staying visible when closed on web browsers, and simplified Publishing store status banners into one clear message per store.
+
 ### Smoother Google Play updates when manual review submission is required
 Platforms: Android, Web, iOS, Mac, CLI
 
