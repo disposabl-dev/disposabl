@@ -1,5 +1,5 @@
 export type ShowcaseSlide = {
-  readonly id: 'pocket-chef' | 'habit-pulse' | 'trip-split'
+  readonly id: 'snowglobe-3d' | 'neon-drift' | 'scout-agent'
   readonly name: string
   readonly prompt: string
   readonly platforms: string
@@ -7,21 +7,21 @@ export type ShowcaseSlide = {
 
 export const SHOWCASE_SLIDES: readonly ShowcaseSlide[] = [
   {
-    id: 'pocket-chef',
-    name: 'Pocket Chef',
-    prompt: 'Dinner timer & shared grocery list',
+    id: 'snowglobe-3d',
+    name: 'SnowGlobe 3D',
+    prompt: '3D Christmas snow globe · Astra 6.3',
     platforms: 'Web · iOS · Android',
   },
   {
-    id: 'habit-pulse',
-    name: 'Habit Pulse',
-    prompt: 'Daily streaks & check-ins',
+    id: 'neon-drift',
+    name: 'Neon Drift',
+    prompt: '3D Tokyo drift racer · Opus 5.6',
     platforms: 'Web · iOS · Android',
   },
   {
-    id: 'trip-split',
-    name: 'Trip Split',
-    prompt: 'Shared trip receipts & balances',
+    id: 'scout-agent',
+    name: 'Scout',
+    prompt: 'Voice & spatial AI agent',
     platforms: 'Web · iOS · Mac',
   },
 ]
@@ -76,12 +76,12 @@ export function WelcomeShowcaseCard({
         </span>
       </div>
 
-      {slide.id === 'pocket-chef' ? (
+      {slide.id === 'snowglobe-3d' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, justifyContent: 'center' }}>
           {[
-            { title: 'Garlic herb chicken', meta: '35m · Oven 400°F', done: false },
-            { title: 'Sourdough stuffing', meta: '25m · Prep', done: false },
-            { title: 'Brown butter tart', meta: 'Ready', done: true },
+            { title: 'Glass dome refraction', meta: 'WebGPU · Astra 6.3', done: false },
+            { title: 'Swirling snow shaders', meta: '60 fps · Shake', done: false },
+            { title: 'Gift reveal card', meta: 'Ready', done: true },
           ].map((row) => (
             <div
               key={row.title}
@@ -127,18 +127,18 @@ export function WelcomeShowcaseCard({
         </div>
       ) : null}
 
-      {slide.id === 'habit-pulse' ? (
+      {slide.id === 'neon-drift' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 16, flex: 1, justifyContent: 'center' }}>
           <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}>
             <span style={{ fontSize: 32, fontWeight: 500, lineHeight: 1, fontVariantNumeric: 'tabular-nums' }}>
-              14 days
+              01:12.40
             </span>
             <span style={{ fontSize: 13, color: 'var(--accent-cta, var(--ds-coral))', fontWeight: 500 }}>
-              4 of 4 today
+              60 fps · 3D
             </span>
           </div>
           <div style={{ display: 'flex', flexDirection: 'row', gap: 8 }}>
-            {['M', 'T', 'W', 'T', 'F', 'S', 'S'].map((day, idx) => (
+            {['S1', 'S2', 'S3', 'S4', 'S5', 'S6', 'S7'].map((day, idx) => (
               <div
                 key={`${day}-${idx}`}
                 style={{
@@ -168,7 +168,7 @@ export function WelcomeShowcaseCard({
         </div>
       ) : null}
 
-      {slide.id === 'trip-split' ? (
+      {slide.id === 'scout-agent' ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, justifyContent: 'center' }}>
           <div
             style={{
@@ -179,15 +179,15 @@ export function WelcomeShowcaseCard({
               borderBottom: '1px solid var(--separator, var(--ds-border))',
             }}
           >
-            <span style={{ fontSize: 13, opacity: 0.65 }}>Kyoto weekend</span>
+            <span style={{ fontSize: 13, opacity: 0.65 }}>Holiday trip plan</span>
             <span style={{ fontSize: 22, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>
-              $412.00
+              3/3 done
             </span>
           </div>
           {[
-            { label: 'Ramen dinner', who: 'Paid by Maya', amount: '$86.40' },
-            { label: 'Train passes', who: 'Paid by Alex', amount: '$194.00' },
-            { label: 'Coffee & pastry', who: 'Paid by You', amount: '$31.60' },
+            { label: 'Flights compared', who: 'Scout · Voice', amount: 'Best $412' },
+            { label: 'Gift ideas ranked', who: 'Scout · Web', amount: '6 picks' },
+            { label: 'Dinner booked', who: 'Scout · Calendar', amount: 'Dec 24' },
           ].map((entry) => (
             <div
               key={entry.label}

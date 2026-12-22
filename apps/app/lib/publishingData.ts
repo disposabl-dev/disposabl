@@ -204,11 +204,11 @@ export function defaultIdentifierForApp(
 const DEMO_NOW = 1_765_800_000_000
 
 export function getDemoPublishingSummary(appId: string): AppPublishingSummary {
-  if (appId === 'sample_pocket_chef') {
+  if (appId === 'sample_snowglobe') {
     return {
       apple: {
         configured: true,
-        identifier: 'dev.disposabl.pocketchef',
+        identifier: 'dev.disposabl.snowglobe',
         status: 'reviewing',
         versionName: '1.2.1',
         buildNumber: '30042',
@@ -218,7 +218,7 @@ export function getDemoPublishingSummary(appId: string): AppPublishingSummary {
       },
       play: {
         configured: true,
-        identifier: 'dev.disposabl.pocketchef',
+        identifier: 'dev.disposabl.snowglobe',
         status: 'live',
         versionName: '1.2.1',
         buildNumber: '30042',
@@ -244,14 +244,14 @@ export function getDemoPublishingSummary(appId: string): AppPublishingSummary {
 }
 
 export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
-  if (appId === 'sample_pocket_chef') {
+  if (appId === 'sample_snowglobe') {
     return {
       configs: {
         apple: {
           store: 'apple',
-          identifier: 'dev.disposabl.pocketchef',
+          identifier: 'dev.disposabl.snowglobe',
           externalAppId: '6805446871',
-          storeAppName: 'Pocket Chef',
+          storeAppName: 'SnowGlobe 3D',
           autoPublish: true,
           rolloutMode: 'full',
           webhookActive: true,
@@ -263,7 +263,7 @@ export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
         },
         play: {
           store: 'play',
-          identifier: 'dev.disposabl.pocketchef',
+          identifier: 'dev.disposabl.snowglobe',
           autoPublish: true,
           rolloutMode: 'full',
           webhookActive: false,
@@ -283,14 +283,14 @@ export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
           id: 'demo_rel_apple_1',
           appId,
           store: 'apple',
-          identifier: 'dev.disposabl.pocketchef',
+          identifier: 'dev.disposabl.snowglobe',
           versionName: '1.2.1',
           buildNumber: '30042',
           status: 'reviewing',
           rawStoreStatus: 'IN_REVIEW',
           autoPublish: true,
           rolloutMode: 'full',
-          whatsNew: 'Pure black OLED dark mode and one-tap grocery checkoffs.',
+          whatsNew: 'Pure black OLED dark mode and Astra 6.3 glass snow globe shaders.',
           consoleUrl: 'https://appstoreconnect.apple.com/apps',
           submittedAt: DEMO_NOW - 5_400_000,
           reviewStartedAt: DEMO_NOW - 1_200_000,
@@ -300,7 +300,7 @@ export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
           id: 'demo_rel_play_1',
           appId,
           store: 'play',
-          identifier: 'dev.disposabl.pocketchef',
+          identifier: 'dev.disposabl.snowglobe',
           versionName: '1.2.1',
           buildNumber: '30042',
           status: 'live',
@@ -308,7 +308,7 @@ export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
           autoPublish: true,
           rolloutMode: 'full',
           rolloutPercent: 100,
-          whatsNew: 'Pure black OLED dark mode and one-tap grocery checkoffs.',
+          whatsNew: 'Pure black OLED dark mode and Astra 6.3 glass snow globe shaders.',
           consoleUrl: 'https://play.google.com/console/developers',
           submittedAt: DEMO_NOW - 7_200_000,
           liveAt: DEMO_NOW - 2_400_000,
@@ -354,7 +354,7 @@ export function getDemoPublishingDetails(appId: string): AppPublishingDetails {
       inboundDomain: 'releases.disposabl.dev',
       connections: {
         apple: { issuerId: '8ee12938-30bf-4a55-80b9-f920059a90a9' },
-        play: { clientEmail: 'play-release@pocket-chef.iam.gserviceaccount.com' },
+        play: { clientEmail: 'play-release@snowglobe-3d.iam.gserviceaccount.com' },
       },
     }
   }

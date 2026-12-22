@@ -8,12 +8,12 @@ test('unified domains flow adapts by input for Search & Buy, Connect Existing, a
     appearance: 'dark',
   })
 
-  await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
+  await app.getByRole('button', { name: 'Open SnowGlobe 3D details' }).tap()
   await app.clock.advance(80)
 
-  const summaryBtn = app.getByRole('button', { name: 'Manage custom domains for Pocket Chef' })
+  const summaryBtn = app.getByRole('button', { name: 'Manage custom domains for SnowGlobe 3D' })
   await expect(summaryBtn).toExist()
-  await expect(app.getByText('pocketchef.app')).toExist()
+  await expect(app.getByText('snowglobe3d.app')).toExist()
 
   await summaryBtn.tap()
   await app.clock.advance(200)
@@ -25,17 +25,17 @@ test('unified domains flow adapts by input for Search & Buy, Connect Existing, a
   await expect(app.getByText('Connected · 2')).toExist()
 
   // Refresh pending Convex domain right in place
-  await app.getByRole('button', { name: 'Refresh recipes.pocketchef.app' }).tap()
+  await app.getByRole('button', { name: 'Refresh gifts.snowglobe3d.app' }).tap()
   await app.clock.advance(160)
   await expect(app.getByRole('status')).toExist()
 
   // Search keyword -> live prices & availability -> 1-click Buy & Connect
-  await app.getByRole('button', { name: 'Search pocketchef domains' }).tap()
+  await app.getByRole('button', { name: 'Search snowglobe3d domains' }).tap()
   await app.clock.advance(160)
-  await expect(app.getByText('pocketchef.dev')).toExist()
+  await expect(app.getByText('snowglobe3d.dev')).toExist()
   await expect(app.getByText('11/12 left')).toExist()
 
-  await app.getByRole('button', { name: 'Buy and connect pocketchef.dev' }).tap()
+  await app.getByRole('button', { name: 'Buy and connect snowglobe3d.dev' }).tap()
   await app.clock.advance(160)
   await expect(app.getByText('Connected · 3')).toExist()
 

@@ -72,26 +72,26 @@ function createTestEnv() {
 
 describe("app branding, package names, and artifact filenames", () => {
   test("defaultPackageName and normalizePackageName enforce cross-platform reverse-DNS IDs", () => {
-    expect(defaultPackageName("Acme-Co", "pocket-chef")).toBe("com.acmeco.pocketchef");
+    expect(defaultPackageName("Acme-Co", "snowglobe-3d")).toBe("com.acmeco.snowglobe3d");
     expect(defaultPackageName("123Labs", "99-balloons")).toBe("com.a123labs.a99balloons");
-    expect(normalizePackageName("  Dev.Disposabl.PocketChef  ")).toBe("dev.disposabl.pocketchef");
+    expect(normalizePackageName("  Dev.Disposabl.SnowGlobe3D  ")).toBe("dev.disposabl.snowglobe3d");
     expect(() => normalizePackageName("invalid")).toThrow(/reverse-domain package name/i);
     expect(() => normalizePackageName("com.my-app.test")).toThrow(/reverse-domain package name/i);
     expect(() => normalizePackageName("com.123.app")).toThrow(/reverse-domain package name/i);
   });
 
   test("artifactFilename and contentDispositionAttachment preserve spaces and real app names", () => {
-    expect(sanitizeArtifactBaseName("Pocket Chef", "pocket-chef")).toBe("Pocket Chef");
+    expect(sanitizeArtifactBaseName("SnowGlobe 3D", "snowglobe-3d")).toBe("SnowGlobe 3D");
     expect(sanitizeArtifactBaseName("GTA 6: Lat Krabang / Neon", "gta-6")).toBe(
       "GTA 6 Lat Krabang Neon",
     );
-    expect(artifactFilename("Pocket Chef", "pocket-chef", "apk")).toBe("Pocket Chef.apk");
+    expect(artifactFilename("SnowGlobe 3D", "snowglobe-3d", "apk")).toBe("SnowGlobe 3D.apk");
     expect(artifactFilename("Most Wanted 3D", "most-wanted-3d", "ipa")).toBe("Most Wanted 3D.ipa");
-    expect(artifactFilename("Pocket Chef", "pocket-chef", "sim.zip")).toBe(
-      "Pocket Chef iOS Simulator.zip",
+    expect(artifactFilename("SnowGlobe 3D", "snowglobe-3d", "sim.zip")).toBe(
+      "SnowGlobe 3D iOS Simulator.zip",
     );
-    expect(contentDispositionAttachment("Pocket Chef.apk")).toBe(
-      'attachment; filename="Pocket Chef.apk"; filename*=UTF-8\'\'Pocket%20Chef.apk',
+    expect(contentDispositionAttachment("SnowGlobe 3D.apk")).toBe(
+      'attachment; filename="SnowGlobe 3D.apk"; filename*=UTF-8\'\'SnowGlobe%203D.apk',
     );
     expect(contentDispositionAttachment("Café Notes.apk")).toBe(
       'attachment; filename="Caf_ Notes.apk"; filename*=UTF-8\'\'Caf%C3%A9%20Notes.apk',
@@ -134,21 +134,21 @@ describe("app branding, package names, and artifact filenames", () => {
     const appId = await t.mutation(internal.apps.internal.create, {
       target: {
         userId,
-        name: "Pocket Chef",
+        name: "SnowGlobe 3D",
         github: { owner: "acme", installationId: "123", member: { id: 1, login: "acme" } },
         teamId: 42,
         from: 1,
       },
-      packageName: "com.acme.pocketchef",
+      packageName: "com.acme.snowglobe3d",
       iconStorageId,
-      githubRepoName: "pocket-chef",
+      githubRepoName: "snowglobe-3d",
       githubRepositoryId: 901,
       convexProjectId: 99,
       platforms: ["web", "android", "ios"],
     });
 
     const initial = await authed.query(api.apps.index.get, { appId });
-    expect(initial?.app.packageName).toBe("com.acme.pocketchef");
+    expect(initial?.app.packageName).toBe("com.acme.snowglobe3d");
     expect(initial?.app.iconUrl).toBeTruthy();
 
     // Update branding (new packageName + replacement icon)
@@ -158,16 +158,16 @@ describe("app branding, package names, and artifact filenames", () => {
     const updated = await t.mutation(internal.apps.internal.updateBranding, {
       userId,
       appId,
-      packageName: "dev.acme.pocketchef",
+      packageName: "dev.acme.snowglobe3d",
       iconStorageId: nextIconId,
     });
-    expect(updated.packageName).toBe("dev.acme.pocketchef");
+    expect(updated.packageName).toBe("dev.acme.snowglobe3d");
     expect(updated.iconUrl).toBeTruthy();
     // Old icon blob should have been cleaned up
     const oldBlob = await t.run(async (ctx) => ctx.db.system.get("_storage", iconStorageId));
     expect(oldBlob).toBeNull();
 
-    // Android native build upload URL uses real app name with spaces: "Pocket Chef.apk"
+    // Android native build upload URL uses real app name with spaces: "SnowGlobe 3D.apk"
     const now = Date.now();
     await t.mutation(internal.deployments.internal.report, {
       event: {
@@ -196,10 +196,10 @@ describe("app branding, package names, and artifact filenames", () => {
       issuer: GITHUB_ACTIONS_ISSUER,
       event_name: "push",
       ref: "refs/heads/main",
-      repository: "acme/pocket-chef",
+      repository: "acme/snowglobe-3d",
       repository_id: "901",
       run_id: "55",
-      workflow_ref: "acme/pocket-chef/.github/workflows/pipeline.yml@refs/heads/main",
+      workflow_ref: "acme/snowglobe-3d/.github/workflows/pipeline.yml@refs/heads/main",
       sha: "sha-apk-1",
     } as never);
 
@@ -209,7 +209,7 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(uploads).toHaveLength(1);
     expect(uploads[0]!.extension).toBe("apk");
     expect(uploads[0]!.disposition).toBe(
-      'attachment; filename="Pocket Chef.apk"; filename*=UTF-8\'\'Pocket%20Chef.apk',
+      'attachment; filename="SnowGlobe 3D.apk"; filename*=UTF-8\'\'SnowGlobe%203D.apk',
     );
 
     await t.mutation(internal.deployments.internal.report, {
@@ -226,7 +226,7 @@ describe("app branding, package names, and artifact filenames", () => {
 
     const withBuild = await authed.query(api.apps.index.get, { appId });
     const androidDep = withBuild?.deployments.find((d) => d.platform === "android");
-    expect(androidDep?.artifacts?.[0]?.name).toBe("Pocket Chef.apk");
+    expect(androidDep?.artifacts?.[0]?.name).toBe("SnowGlobe 3D.apk");
 
     // Purge cleans up the current icon storage file as well
     const purged = await t.mutation(internal.apps.internal.purgeRecords, { userId, appId });

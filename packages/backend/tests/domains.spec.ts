@@ -68,11 +68,11 @@ async function seedUserAndApp(
   const appId = await t.run(async (ctx) =>
     ctx.db.insert("apps", {
       userId,
-      name: "Pocket Chef",
-      slug: "pocket-chef",
+      name: "SnowGlobe 3D",
+      slug: "snowglobe-3d",
       platforms: ["web", "ios", "android"],
       githubOwner: "disposabl",
-      githubRepoName: "pocket-chef",
+      githubRepoName: "snowglobe-3d",
       githubRepositoryId: 9001,
       convexProjectId: 4242,
       convexSiteUrl: "https://cool-chef-123.convex.site",
@@ -95,7 +95,7 @@ async function seedUserAndApp(
 describe("domain utilities", () => {
   test("normalizes valid domains and rejects reserved/invalid hosts", () => {
     expect(normalizeDomain("  HTTPS://App.MyBrand.COM/path?x=1 ")).toBe("app.mybrand.com");
-    expect(normalizeDomain("pocketchef.app.")).toBe("pocketchef.app");
+    expect(normalizeDomain("snowglobe3d.app.")).toBe("snowglobe3d.app");
     expect(() => normalizeDomain("my-app.disposabl.xyz")).toThrow(/reserved/i);
     expect(() => normalizeDomain("foo.convex.site")).toThrow(/reserved/i);
     expect(() => normalizeDomain("127.0.0.1")).toThrow(/valid domain/i);
@@ -103,16 +103,16 @@ describe("domain utilities", () => {
   });
 
   test("parses apex vs subdomain and two-part ccTLDs", () => {
-    expect(parseDomainParts("pocketchef.app")).toEqual({
-      hostname: "pocketchef.app",
-      apexDomain: "pocketchef.app",
+    expect(parseDomainParts("snowglobe3d.app")).toEqual({
+      hostname: "snowglobe3d.app",
+      apexDomain: "snowglobe3d.app",
       subdomain: "",
       isApex: true,
       tld: "app",
     });
-    expect(parseDomainParts("api.v2.pocketchef.co.uk")).toEqual({
-      hostname: "api.v2.pocketchef.co.uk",
-      apexDomain: "pocketchef.co.uk",
+    expect(parseDomainParts("api.v2.snowglobe3d.co.uk")).toEqual({
+      hostname: "api.v2.snowglobe3d.co.uk",
+      apexDomain: "snowglobe3d.co.uk",
       subdomain: "api.v2",
       isApex: false,
       tld: "co.uk",
@@ -120,8 +120,8 @@ describe("domain utilities", () => {
   });
 
   test("builds prioritized search candidates", () => {
-    const cands = buildSearchCandidates("Pocket Chef.dev");
-    expect(cands[0]).toEqual({ domain: "pocket-chef.dev", tld: "dev" });
+    const cands = buildSearchCandidates("SnowGlobe 3D.dev");
+    expect(cands[0]).toEqual({ domain: "snowglobe-3d.dev", tld: "dev" });
     expect(cands.length).toBeGreaterThanOrEqual(6);
   });
 
@@ -132,7 +132,7 @@ describe("domain utilities", () => {
       subdomain: "app",
       isApex: false,
       routingMode: "convex",
-      appSlug: "pocket-chef",
+      appSlug: "snowglobe-3d",
       convexDeploymentName: "cool-chef-123",
       verificationToken: "tok123",
     });
@@ -149,14 +149,14 @@ describe("domain utilities", () => {
       subdomain: "",
       isApex: true,
       routingMode: "gateway",
-      appSlug: "pocket-chef",
+      appSlug: "snowglobe-3d",
       verificationToken: "tok123",
     });
     expect(edgeRecs).toHaveLength(2);
     expect(edgeRecs[0]).toMatchObject({
       type: "ALIAS",
       host: "@",
-      value: "pocket-chef.disposabl.xyz",
+      value: "snowglobe-3d.disposabl.xyz",
     });
     expect(edgeRecs[1]).toMatchObject({
       type: "TXT",
@@ -192,9 +192,9 @@ describe("domains backend workflows", () => {
         return new Response(
           JSON.stringify({
             results: [
-              { domain: "pocketchef.com", available: false },
-              { domain: "pocketchef.app", available: true, price: 14, renewalPrice: 14, premium: false },
-              { domain: "pocketchef.dev", available: true, price: 13, renewalPrice: 13, premium: false },
+              { domain: "snowglobe3d.com", available: false },
+              { domain: "snowglobe3d.app", available: true, price: 14, renewalPrice: 14, premium: false },
+              { domain: "snowglobe3d.dev", available: true, price: 13, renewalPrice: 13, premium: false },
             ],
           }),
           { status: 200 },
@@ -205,17 +205,17 @@ describe("domains backend workflows", () => {
 
     const first = await t.action(internal.domains.internal.search, {
       userId,
-      query: "pocketchef",
+      query: "snowglobe3d",
       tlds: ["com", "app", "dev"],
     });
     expect(first.pricingSource).toBe("live");
     expect(first.availabilitySource).toBe("live");
     expect(first.rateLimit.remaining).toBe(SEARCH_WINDOW_LIMIT - 1);
-    expect(first.results.find((r) => r.domain === "pocketchef.com")).toMatchObject({
+    expect(first.results.find((r) => r.domain === "snowglobe3d.com")).toMatchObject({
       available: "taken",
       source: "live",
     });
-    expect(first.results.find((r) => r.domain === "pocketchef.app")).toMatchObject({
+    expect(first.results.find((r) => r.domain === "snowglobe3d.app")).toMatchObject({
       available: "available",
       priceCents: 1400,
       source: "live",
@@ -247,20 +247,20 @@ describe("domains backend workflows", () => {
       if (url.includes("/v1/registrar/domains/search")) {
         return new Response("Unavailable", { status: 503 });
       }
-      if (url.includes("pocketchef.com")) return new Response("{}", { status: 200 });
+      if (url.includes("snowglobe3d.com")) return new Response("{}", { status: 200 });
       if (url.includes("rdap")) return new Response("Not Found", { status: 404 });
       return new Response(JSON.stringify({ Answer: [] }), { status: 200 });
     }) as typeof fetch;
 
     const res = await t.action(internal.domains.internal.search, {
       userId,
-      query: "pocketchef",
+      query: "snowglobe3d",
       tlds: ["com", "app"],
     });
     expect(res.pricingSource).toBe("fallback");
     expect(res.availabilitySource).toBe("rdap");
-    expect(res.results.find((r) => r.domain === "pocketchef.com")?.available).toBe("taken");
-    expect(res.results.find((r) => r.domain === "pocketchef.app")).toMatchObject({
+    expect(res.results.find((r) => r.domain === "snowglobe3d.com")?.available).toBe("taken");
+    expect(res.results.find((r) => r.domain === "snowglobe3d.app")).toMatchObject({
       available: "available",
       priceCents: 1400,
       source: "rdap",
@@ -294,7 +294,7 @@ describe("domains backend workflows", () => {
                 creationTime: 1700000000000,
                 deploymentName: "cool-chef-123",
                 requestDestination: "convexSite",
-                domain: "app.pocketchef.io",
+                domain: "app.snowglobe3d.io",
                 verificationTime: convexVerified ? 1700000050000 : null,
               },
             ],
@@ -311,7 +311,7 @@ describe("domains backend workflows", () => {
     const connected = await t.action(internal.domains.internal.connect, {
       userId,
       appId,
-      domain: "app.pocketchef.io",
+      domain: "app.snowglobe3d.io",
     });
     expect(connected.routingMode).toBe("convex");
     expect(connected.status).toBe("pending_dns");
@@ -334,7 +334,7 @@ describe("domains backend workflows", () => {
       appId,
       domainId: connected._id,
     });
-    expect(removed).toEqual({ removed: true, hostname: "app.pocketchef.io" });
+    expect(removed).toEqual({ removed: true, hostname: "app.snowglobe3d.io" });
   });
 
   test("falls back automatically to Free Disposabl Edge when Convex requires Pro and routes via gateway", async () => {
@@ -357,7 +357,7 @@ describe("domains backend workflows", () => {
       }
       if (url.includes("dns-query") && dnsReady) {
         if (url.includes("type=CNAME")) {
-          return new Response(JSON.stringify({ Answer: [{ data: "pocket-chef.disposabl.xyz." }] }), {
+          return new Response(JSON.stringify({ Answer: [{ data: "snowglobe-3d.disposabl.xyz." }] }), {
             status: 200,
           });
         }
@@ -438,7 +438,7 @@ describe("domains backend workflows", () => {
     expect(bought.domain.hostname).toBe("mynewchef.app");
     expect(bought.domain.source).toBe("purchased");
     expect(bought.domain.status).toBe("pending_dns");
-    expect(bought.domain.dnsRecords.some((r) => r.type === "ALIAS" && r.value === "pocket-chef.disposabl.xyz")).toBe(true);
+    expect(bought.domain.dnsRecords.some((r) => r.type === "ALIAS" && r.value === "snowglobe-3d.disposabl.xyz")).toBe(true);
     expect(bought.domain.dnsRecords.some((r) => r.type === "TXT" && r.host === "_disposabl")).toBe(true);
   });
 });

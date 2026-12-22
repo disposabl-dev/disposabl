@@ -7,11 +7,11 @@ export type PreviewFrameMode = 'ios' | 'web' | 'both'
 
 export type DemoChecklistItem = { id: string; title: string; meta: string; done: boolean }
 
-export const INITIAL_CHEF_ITEMS: readonly DemoChecklistItem[] = [
-  { id: 'c1', title: 'Garlic herb chicken', meta: '35m · Oven 400°F', done: false },
-  { id: 'c2', title: 'Sourdough stuffing', meta: '25m · Prep', done: false },
-  { id: 'c3', title: 'Charred broccolini', meta: '12m · Stovetop', done: false },
-  { id: 'c4', title: 'Brown butter tart', meta: 'Ready', done: true },
+export const INITIAL_SNOWGLOBE_ITEMS: readonly DemoChecklistItem[] = [
+  { id: 'sg1', title: 'Glass dome refraction', meta: 'WebGPU · Astra 6.3', done: false },
+  { id: 'sg2', title: 'Warm cabin lighting', meta: 'HDR · 60 fps', done: false },
+  { id: 'sg3', title: 'Swirling snow shaders', meta: 'Shake active', done: false },
+  { id: 'sg4', title: 'Gift reveal card', meta: 'Ready', done: true },
 ]
 
 export const INITIAL_INBOX_ITEMS: readonly DemoChecklistItem[] = [
@@ -71,7 +71,7 @@ export function DemoAppCanvas({
   const [localItems, setLocalItems] = useState<DemoChecklistItem[]>(() =>
     isInbox
       ? INITIAL_INBOX_ITEMS.map((x) => ({ ...x }))
-      : INITIAL_CHEF_ITEMS.map((x) => ({ ...x })),
+      : INITIAL_SNOWGLOBE_ITEMS.map((x) => ({ ...x })),
   )
   const [localFilter, setLocalFilter] = useState<'all' | 'open' | 'done'>('all')
   const [localDrift, setLocalDrift] = useState<DriftLapState>(INITIAL_DRIFT_STATE)
@@ -297,7 +297,7 @@ export function DemoAppCanvas({
   const heading = isInbox ? 'Inbox' : app.name
   const subtitle = isInbox
     ? `${remainingCount} to triage`
-    : `${remainingCount} cooking · ${doneCount} ready`
+    : `${remainingCount} layers · ${doneCount} baked`
   const nextUp = items.find((i) => !i.done)
 
   return (
@@ -443,7 +443,7 @@ export function DemoAppCanvas({
               }}
             >
               <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
-                {nextUp ? (isInbox ? 'Next item' : 'Active timer') : 'Status'}
+                {nextUp ? (isInbox ? 'Next item' : '3D engine') : 'Status'}
               </span>
               <div
                 style={{
@@ -455,10 +455,10 @@ export function DemoAppCanvas({
                   color: nextUp ? 'var(--ds-ink)' : 'var(--ds-emerald)',
                 }}
               >
-                {nextUp ? (isInbox ? `${remainingCount} open` : '34:50') : 'Done'}
+                {nextUp ? (isInbox ? `${remainingCount} open` : '60 fps') : 'Done'}
               </div>
               <div style={{ fontSize: 13, color: 'var(--ds-ink-secondary)', lineHeight: 1.4 }}>
-                {nextUp ? nextUp.title : 'All dishes are ready to serve'}
+                {nextUp ? nextUp.title : 'All 3D layers ready to share'}
               </div>
               <div
                 style={{

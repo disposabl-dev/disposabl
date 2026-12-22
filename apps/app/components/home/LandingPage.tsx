@@ -8,8 +8,8 @@ import { joinSpeech, useDictation } from '../../lib/useDictation'
 import { SAMPLE_APPS } from '../../lib/workspaceData'
 import {
   DemoAppCanvas,
-  INITIAL_CHEF_ITEMS,
   INITIAL_DRIFT_STATE,
+  INITIAL_SNOWGLOBE_ITEMS,
   type DemoChecklistItem,
   type DriftLapState,
 } from '../apps/DemoAppCanvas'
@@ -20,7 +20,7 @@ import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSele
 import { PublicPageShell } from './PublicPageShell'
 
 const SHOWCASE_APPS = SAMPLE_APPS.filter(
-  (app) => app.slug === 'pocket-chef' || app.slug === 'neon-drift',
+  (app) => app.slug === 'snowglobe-3d' || app.slug === 'neon-drift',
 )
 const DEFAULT_TARGETS: PlatformKey[] = ['web', 'ios', 'android']
 
@@ -43,7 +43,7 @@ export function LandingPage({
   const pendingFilesRef = useRef<PendingAttachment[]>([])
   pendingFilesRef.current = pendingFiles
   const voice = useDictation(setPrompt)
-  const [showcaseSlug, setShowcaseSlug] = useState<'pocket-chef' | 'neon-drift'>('pocket-chef')
+  const [showcaseSlug, setShowcaseSlug] = useState<'snowglobe-3d' | 'neon-drift'>('snowglobe-3d')
   const [mobileDevice, setMobileDevice] = useState<'ios' | 'web'>('ios')
 
   useEffect(() => {
@@ -57,17 +57,17 @@ export function LandingPage({
   }, [])
 
   // Shared live state between the Web browser and iPhone frames so both update together
-  const [chefItems, setChefItems] = useState<DemoChecklistItem[]>(() =>
-    INITIAL_CHEF_ITEMS.map((item) => ({ ...item })),
+  const [sceneItems, setSceneItems] = useState<DemoChecklistItem[]>(() =>
+    INITIAL_SNOWGLOBE_ITEMS.map((item) => ({ ...item })),
   )
-  const [chefFilter, setChefFilter] = useState<'all' | 'open' | 'done'>('all')
+  const [sceneFilter, setSceneFilter] = useState<'all' | 'open' | 'done'>('all')
   const [driftState, setDriftState] = useState<DriftLapState>(INITIAL_DRIFT_STATE)
 
   const showcaseApp =
     SHOWCASE_APPS.find((app) => app.slug === showcaseSlug) ?? SHOWCASE_APPS[0] ?? SAMPLE_APPS[0]
 
-  const toggleChefItem = (id: string) => {
-    setChefItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
+  const toggleSceneItem = (id: string) => {
+    setSceneItems((prev) => prev.map((it) => (it.id === id ? { ...it, done: !it.done } : it)))
   }
 
   const livePrompt = voice.phase === 'listening' ? joinSpeech(prompt, voice.transcript) : prompt
@@ -106,7 +106,8 @@ export function LandingPage({
       <section className="ds-pub-hero" aria-label="Start building">
         <h1 className="ds-pub-h1">Build native apps from one prompt</h1>
         <p className="ds-pub-subtitle">
-          Describe an app, game, or agent and ship it to iPhone, Android, Mac, and the web
+          Built for 3D apps, games, and agents with Astra 6.3 and Opus 5.6 — ship to iPhone,
+          Android, Mac, and web
         </p>
       </section>
 
@@ -207,7 +208,7 @@ export function LandingPage({
                     type="button"
                     className="ds-pub-showcase-tab"
                     aria-pressed={active}
-                    onClick={() => setShowcaseSlug(app.slug as 'pocket-chef' | 'neon-drift')}
+                    onClick={() => setShowcaseSlug(app.slug as 'snowglobe-3d' | 'neon-drift')}
                   >
                     {app.name}
                   </button>
@@ -261,10 +262,10 @@ export function LandingPage({
               <DemoAppCanvas
                 key={`web-${showcaseApp.slug}`}
                 app={showcaseApp}
-                items={chefItems}
-                onToggleItem={toggleChefItem}
-                filter={chefFilter}
-                onFilterChange={setChefFilter}
+                items={sceneItems}
+                onToggleItem={toggleSceneItem}
+                filter={sceneFilter}
+                onFilterChange={setSceneFilter}
                 driftState={driftState}
                 onDriftChange={setDriftState}
               />
@@ -281,10 +282,10 @@ export function LandingPage({
                   key={`ios-${showcaseApp.slug}`}
                   app={showcaseApp}
                   compact
-                  items={chefItems}
-                  onToggleItem={toggleChefItem}
-                  filter={chefFilter}
-                  onFilterChange={setChefFilter}
+                  items={sceneItems}
+                  onToggleItem={toggleSceneItem}
+                  filter={sceneFilter}
+                  onFilterChange={setSceneFilter}
                   driftState={driftState}
                   onDriftChange={setDriftState}
                 />

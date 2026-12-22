@@ -12,7 +12,7 @@ import {
 import type { AppItem } from '../../../apps/app/lib/types'
 
 const sampleApp: Pick<AppItem, 'slug' | 'deployments'> = {
-  slug: 'pocket-chef',
+  slug: 'snowglobe-3d',
   deployments: [
     {
       _id: 'd1',
@@ -24,7 +24,7 @@ const sampleApp: Pick<AppItem, 'slug' | 'deployments'> = {
       url: 'https://testflight.apple.com/join/abc123',
       updatedAt: 1000,
       artifacts: [
-        { fileId: 'f1', name: 'PocketChef.ipa', url: 'https://cdn.example.com/PocketChef.ipa' },
+        { fileId: 'f1', name: 'SnowGlobe3D.ipa', url: 'https://cdn.example.com/SnowGlobe3D.ipa' },
       ],
     },
     {
@@ -34,7 +34,7 @@ const sampleApp: Pick<AppItem, 'slug' | 'deployments'> = {
       status: 'success',
       type: 'native',
       commitSha: 'abc1234',
-      url: 'https://cdn.example.com/PocketChef.apk',
+      url: 'https://cdn.example.com/SnowGlobe3D.apk',
       updatedAt: 1000,
     },
   ],
@@ -59,17 +59,17 @@ describe('appDistribution helpers', () => {
     expect(resolveStoreUrl(sampleApp, 'ios')).toBe('https://testflight.apple.com/join/abc123')
     expect(resolveStoreUrl(sampleApp, 'android')).toBeNull()
     expect(resolveBinaryArtifactUrl(sampleApp, 'ios')).toBe(
-      'https://cdn.example.com/PocketChef.ipa',
+      'https://cdn.example.com/SnowGlobe3D.ipa',
     )
     expect(resolveBinaryArtifactUrl(sampleApp, 'android')).toBe(
-      'https://cdn.example.com/PocketChef.apk',
+      'https://cdn.example.com/SnowGlobe3D.apk',
     )
   })
 
   test('isDirectMobileDownloadUrl and sanitizeMobileMarkdownLinks block direct IPA/APK/AppDrop downloads while allowing official stores', () => {
     expect(isDirectMobileDownloadUrl('https://www.disposabl.dev/download?file=j57abc')).toBe(true)
-    expect(isDirectMobileDownloadUrl('https://cdn.example.com/PocketChef.ipa')).toBe(true)
-    expect(isDirectMobileDownloadUrl('https://cdn.example.com/PocketChef.apk')).toBe(true)
+    expect(isDirectMobileDownloadUrl('https://cdn.example.com/SnowGlobe3D.ipa')).toBe(true)
+    expect(isDirectMobileDownloadUrl('https://cdn.example.com/SnowGlobe3D.apk')).toBe(true)
     expect(isDirectMobileDownloadUrl('https://appdrop.app/d/gfreugzvhb')).toBe(true)
     expect(
       isDirectMobileDownloadUrl('https://www.disposabl.dev/?tab=apps&app=x30&install=ios'),
@@ -78,10 +78,10 @@ describe('appDistribution helpers', () => {
     expect(
       isDirectMobileDownloadUrl('https://play.google.com/store/apps/details?id=com.yastai.disposabl'),
     ).toBe(false)
-    expect(isDirectMobileDownloadUrl('https://pocket-chef.disposabl.dev')).toBe(false)
+    expect(isDirectMobileDownloadUrl('https://snowglobe-3d.disposabl.dev')).toBe(false)
 
     const input = [
-      'Try [Web Preview](https://pocket-chef.disposabl.dev),',
+      'Try [Web Preview](https://snowglobe-3d.disposabl.dev),',
       '[TestFlight](https://testflight.apple.com/join/abc123),',
       '[Google Play](https://play.google.com/store/apps/details?id=com.yastai.disposabl),',
       '[Download IPA](https://www.disposabl.dev/download?file=abc),',
@@ -89,7 +89,7 @@ describe('appDistribution helpers', () => {
       'or bare https://cdn.example.com/app.apk',
     ].join(' ')
     const sanitized = sanitizeMobileMarkdownLinks(input)
-    expect(sanitized).toContain('[Web Preview](https://pocket-chef.disposabl.dev)')
+    expect(sanitized).toContain('[Web Preview](https://snowglobe-3d.disposabl.dev)')
     expect(sanitized).toContain('[TestFlight](https://testflight.apple.com/join/abc123)')
     expect(sanitized).toContain(
       '[Google Play](https://play.google.com/store/apps/details?id=com.yastai.disposabl)',
@@ -101,16 +101,16 @@ describe('appDistribution helpers', () => {
   })
 
   test('browserInstallUrl builds deep link for native mobile browser handoff', () => {
-    expect(browserInstallUrl('pocket-chef', 'ios')).toBe(
-      'https://www.disposabl.dev/?tab=apps&app=pocket-chef&install=ios',
+    expect(browserInstallUrl('snowglobe-3d', 'ios')).toBe(
+      'https://www.disposabl.dev/?tab=apps&app=snowglobe-3d&install=ios',
     )
-    expect(browserInstallUrl('pocket-chef', 'android')).toBe(
-      'https://www.disposabl.dev/?tab=apps&app=pocket-chef&install=android',
+    expect(browserInstallUrl('snowglobe-3d', 'android')).toBe(
+      'https://www.disposabl.dev/?tab=apps&app=snowglobe-3d&install=android',
     )
   })
 
   test('devSurfaceCommand formats ready-to-copy endpoints and CLI commands', () => {
-    expect(devSurfaceCommand('pocket-chef', 'mcp')).toBe('https://pocket-chef.disposabl.dev/mcp')
-    expect(devSurfaceCommand('pocket-chef', 'cli')).toBe('npx disposabl-cli pocket-chef')
+    expect(devSurfaceCommand('snowglobe-3d', 'mcp')).toBe('https://snowglobe-3d.disposabl.dev/mcp')
+    expect(devSurfaceCommand('snowglobe-3d', 'cli')).toBe('npx disposabl-cli snowglobe-3d')
   })
 })
