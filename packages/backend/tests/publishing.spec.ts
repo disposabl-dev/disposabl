@@ -13,10 +13,14 @@ import {
   extractNotificationToken,
   parseStoreNotificationEmail,
 } from "../convex/components/publishing/mail";
+import { ConvexError } from "convex/values";
 import {
+  deletePlayStoreImage,
   formatPlayPermissionHelp,
   PLAY_USERS_PERMISSIONS_URL,
+  promotePlayBuildToProduction,
   updatePlayStoreListing,
+  uploadPlayStoreImages,
 } from "../convex/components/publishing/play";
 import publishingSchema from "../convex/components/publishing/schema";
 import { md5Hex } from "../convex/publishing/media";
@@ -1244,5 +1248,218 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(help).toContain("Release apps to testing tracks");
     expect(help).toContain("Release to production");
     expect(help).toContain("com.example.snowglobe");
+  });
+
+  test("retries Google Play :commit with changesNotSentForReview=true across listing, images, delete, and release promotion, and wraps Play errors in ConvexError", async () => {
+    const serviceAccountJson = JSON.stringify({
+      type: "service_account",
+      client_email: "play-bot@demo-project.iam.gserviceaccount.com",
+      private_key: TEST_RSA_PRIVATE_KEY,
+    });
+    const changesNotSentMessage =
+      "Changes cannot be sent for review automatically. Please set the query parameter changesNotSentForReview to true. Once committed, the changes in this edit can be sent for review from the Google Play Console UI.";
+    const commitUrls: string[] = [];
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+      }
+      if (url === "https://storage.example/phone.png") {
+        return new Response(pngBytes, { status: 200 });
+      }
+      if (url.endsWith("/edits") && method === "POST") {
+        return new Response(JSON.stringify({ id: "edit_manual_1" }), { status: 200 });
+      }
+      if (url.includes(":commit") && method === "POST") {
+        commitUrls.push(url);
+        if (!url.includes("changesNotSentForReview=true")) {
+          return new Response(JSON.stringify({ error: { message: changesNotSentMessage } }), {
+            status: 400,
+          });
+        }
+        return new Response(JSON.stringify({ id: "edit_manual_1" }), { status: 200 });
+      }
+      if (url.includes("/listings/en-US/phoneScreenshots?uploadType=media") && method === "POST") {
+        return new Response(JSON.stringify({ image: { id: "img_manual_1", sha256: "deadbeef" } }), {
+          status: 200,
+        });
+      }
+      if (url.includes("/listings/en-US/phoneScreenshots") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/listings/en-US") && method === "GET") {
+        return new Response(JSON.stringify({ language: "en-US", title: "Demo" }), { status: 200 });
+      }
+      if (url.includes("/listings/en-US") && method === "PUT") {
+        return new Response(String(init?.body ?? "{}"), { status: 200 });
+      }
+      if (url.includes("/tracks/production") && method === "PUT") {
+        return new Response(String(init?.body ?? "{}"), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_manual_1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unhandled fetch in changesNotSentForReview test: ${method} ${url}`);
+    }) as typeof fetch;
+
+    // 1. updatePlayStoreListing retries with changesNotSentForReview=true
+    const listingRes = await updatePlayStoreListing(serviceAccountJson, {
+      packageName: "com.example.demo",
+      locale: "en-US",
+      title: "Demo App",
+    });
+    expect(listingRes.changesNotSentForReview).toBe(true);
+    expect(listingRes.updatedFields).toEqual(["title"]);
+    expect(commitUrls.slice(-2)).toEqual([
+      expect.stringContaining("/edits/edit_manual_1:commit"),
+      expect.stringContaining("/edits/edit_manual_1:commit?changesNotSentForReview=true"),
+    ]);
+
+    // 2. promotePlayBuildToProduction retries with changesNotSentForReview=true
+    const promoRes = await promotePlayBuildToProduction(serviceAccountJson, {
+      packageName: "com.example.demo",
+      versionCode: "42",
+      versionName: "1.2.3",
+      whatsNew: "Bug fixes.",
+    });
+    expect(promoRes.changesNotSentForReview).toBe(true);
+    expect(promoRes.rawStoreStatus).toBe("COMMITTED_DRAFT_FOR_CONSOLE_REVIEW");
+    expect(commitUrls.slice(-2)).toEqual([
+      expect.stringContaining("changesInReviewBehavior=ERROR_IF_IN_REVIEW"),
+      expect.stringContaining("/edits/edit_manual_1:commit?changesNotSentForReview=true"),
+    ]);
+
+    // 3. uploadPlayStoreImages & deletePlayStoreImage retry cleanly too
+    const uploadRes = await uploadPlayStoreImages(serviceAccountJson, {
+      packageName: "com.example.demo",
+      locale: "en-US",
+      imageType: "phoneScreenshots",
+      replace: false,
+      assets: [{ storageUrl: "https://storage.example/phone.png", fileName: "phone.png", contentType: "image/png" }],
+    });
+    expect(uploadRes.changesNotSentForReview).toBe(true);
+    expect(uploadRes.uploadedCount).toBe(1);
+
+    const deleteRes = await deletePlayStoreImage(serviceAccountJson, {
+      packageName: "com.example.demo",
+      locale: "en-US",
+      imageType: "phoneScreenshots",
+      imageId: "img_manual_1",
+    });
+    expect(deleteRes.changesNotSentForReview).toBe(true);
+
+    // 4. Component submitRelease records preparing + CHANGES_NOT_SENT_FOR_REVIEW + console link
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId: "app_play_manual_1",
+      userId: "user_1",
+      store: "play",
+      identifier: "com.example.demo",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+    const submitted = await compTest.action(compApi.lib.submitRelease, {
+      appId: "app_play_manual_1",
+      userId: "user_1",
+      store: "play",
+      versionName: "1.2.3",
+      buildNumber: "42",
+      whatsNew: "Bug fixes.",
+      playServiceAccountJson: serviceAccountJson,
+    });
+    expect(submitted.status).toBe("preparing");
+    expect(submitted.rawStoreStatus).toBe("CHANGES_NOT_SENT_FOR_REVIEW");
+    expect(submitted.lastComment).toContain("changesNotSentForReview=true");
+    expect(submitted.lastComment).toContain(promoRes.consoleUrl);
+    const details = await compTest.query(compApi.lib.getAppDetails, { appId: "app_play_manual_1" });
+    expect(details.events[0]?.title).toBe(
+      "Committed to Google Play — click Send for review in Play Console",
+    );
+
+    // 5. Component updateListing / deleteMediaAsset / uploadPlayImages wrap PlayApiError in ConvexError
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+      }
+      if (url === "https://storage.example/phone.png") {
+        return new Response(pngBytes, { status: 200 });
+      }
+      if (url.endsWith("/edits") && method === "POST") {
+        return new Response(JSON.stringify({ id: "edit_err_1" }), { status: 200 });
+      }
+      if (url.includes(":commit") && method === "POST") {
+        return new Response(JSON.stringify({ error: { message: "Store listing validation failed" } }), {
+          status: 400,
+        });
+      }
+      if (url.includes("/listings/en-US/phoneScreenshots?uploadType=media") && method === "POST") {
+        return new Response(JSON.stringify({ image: { id: "img_err_1" } }), { status: 200 });
+      }
+      if (url.includes("/listings/en-US/phoneScreenshots") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      if (url.includes("/listings/en-US") && method === "GET") {
+        return new Response(JSON.stringify({ language: "en-US", title: "Demo" }), { status: 200 });
+      }
+      if (url.includes("/listings/en-US") && method === "PUT") {
+        return new Response(String(init?.body ?? "{}"), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_err_1") && method === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unhandled fetch in ConvexError wrap test: ${method} ${url}`);
+    }) as typeof fetch;
+
+    for (const call of [
+      () =>
+        compTest.action(compApi.lib.updateListing, {
+          appId: "app_play_manual_1",
+          store: "play",
+          title: "Bad Title",
+          playServiceAccountJson: serviceAccountJson,
+        }),
+      () =>
+        compTest.action(compApi.lib.deleteMediaAsset, {
+          appId: "app_play_manual_1",
+          store: "play",
+          imageType: "phoneScreenshots",
+          assetId: "img_err_1",
+          playServiceAccountJson: serviceAccountJson,
+        }),
+      () =>
+        compTest.action(compApi.lib.uploadPlayImages, {
+          appId: "app_play_manual_1",
+          locale: "en-US",
+          imageType: "phoneScreenshots",
+          replace: false,
+          assets: [
+            {
+              storageUrl: "https://storage.example/phone.png",
+              fileName: "phone.png",
+              contentType: "image/png",
+            },
+          ],
+          playServiceAccountJson: serviceAccountJson,
+        }),
+    ]) {
+      let caught: unknown;
+      try {
+        await call();
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(ConvexError);
+      expect(String((caught as ConvexError<string>).data)).toContain(
+        "Store listing validation failed",
+      );
+    }
   });
 });

@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Smoother Google Play updates when manual review submission is required
+Platforms: Android, Web, iOS, Mac, CLI
+
+When Google Play requires you to click Send for review manually in Play Console—such as after a policy rejection or with Managed Publishing enabled—Disposabl now saves your listing edits, images, and releases automatically and clearly tells you the one remaining step.
+
+- Listing changes, screenshots, and release promotions are saved instead of failing, with a direct link to Play Console Publishing overview to submit for review.
+- Any remaining Google Play error now surfaces the exact message clearly across the app and command line instead of a generic server error.
+
 ### Full-screen Publishing workspace with release pipelines
 Platforms: iOS, Android, Mac, Web
 

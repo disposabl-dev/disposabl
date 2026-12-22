@@ -282,6 +282,34 @@ export async function fetchPlayOverview(
   }
 }
 
+async function commitPlayEdit(
+  api: ReturnType<typeof createPublisherClient>,
+  editPath: string,
+  opts?: {
+    replaceInReview?: boolean;
+    changesInReviewBehavior?: "CANCEL_IN_REVIEW_AND_SUBMIT" | "ERROR_IF_IN_REVIEW";
+  },
+): Promise<{ changesNotSentForReview: boolean }> {
+  const behavior = opts?.replaceInReview
+    ? "CANCEL_IN_REVIEW_AND_SUBMIT"
+    : opts?.changesInReviewBehavior;
+  const primaryPath = behavior
+    ? `${editPath}:commit?changesInReviewBehavior=${behavior}`
+    : `${editPath}:commit`;
+  try {
+    await api("POST", primaryPath);
+    return { changesNotSentForReview: false };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    const requiresManualSend =
+      (err instanceof PlayApiError && err.reason === "changes_not_sent_for_review") ||
+      message.toLowerCase().includes("changesnotsentforreview");
+    if (!requiresManualSend) throw err;
+    await api("POST", `${editPath}:commit?changesNotSentForReview=true`);
+    return { changesNotSentForReview: true };
+  }
+}
+
 export async function promotePlayBuildToProduction(
   serviceAccountJson: string,
   params: {
@@ -297,6 +325,7 @@ export async function promotePlayBuildToProduction(
   rawStoreStatus: string;
   rolloutPercent: number;
   consoleUrl: string;
+  changesNotSentForReview: boolean;
 }> {
   const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
@@ -330,16 +359,21 @@ export async function promotePlayBuildToProduction(
       releases: [releaseBody],
     });
 
-    const behavior = params.replaceInReview
-      ? "CANCEL_IN_REVIEW_AND_SUBMIT"
-      : "ERROR_IF_IN_REVIEW";
-    await api("POST", `${editPath}:commit?changesInReviewBehavior=${behavior}`);
+    const commitRes = await commitPlayEdit(api, editPath, {
+      replaceInReview: params.replaceInReview,
+      changesInReviewBehavior: "ERROR_IF_IN_REVIEW",
+    });
     committed = true;
 
     return {
-      rawStoreStatus: isStaged ? "PRODUCTION_IN_PROGRESS" : "PRODUCTION_COMMITTED",
+      rawStoreStatus: commitRes.changesNotSentForReview
+        ? "COMMITTED_DRAFT_FOR_CONSOLE_REVIEW"
+        : isStaged
+          ? "PRODUCTION_IN_PROGRESS"
+          : "PRODUCTION_COMMITTED",
       rolloutPercent: isStaged ? Math.round((params.stagedRolloutFraction ?? 0.1) * 100) : 100,
       consoleUrl: playConsoleUrl(params.packageName),
+      changesNotSentForReview: commitRes.changesNotSentForReview,
     };
   } finally {
     if (!committed) {
@@ -462,6 +496,7 @@ export async function updatePlayStoreListing(
   locale: string;
   updatedFields: string[];
   consoleUrl: string;
+  changesNotSentForReview?: boolean;
 }> {
   const locale = input.locale?.trim() || "en-US";
   const { clientEmail } = parseServiceAccount(serviceAccountJson);
@@ -568,13 +603,14 @@ export async function updatePlayStoreListing(
       updatedFields.push("whatsNew");
     }
 
-    await api("POST", `${editPath}:commit`);
+    const commitRes = await commitPlayEdit(api, editPath);
     committed = true;
 
     return {
       locale,
       updatedFields,
       consoleUrl: playConsoleUrl(input.packageName),
+      changesNotSentForReview: commitRes.changesNotSentForReview,
     };
   } finally {
     if (!committed) {
@@ -680,7 +716,13 @@ export async function deletePlayStoreImage(
     imageType: string;
     imageId?: string;
   },
-): Promise<{ locale: string; imageType: string; deletedId?: string; clearedAll: boolean }> {
+): Promise<{
+  locale: string;
+  imageType: string;
+  deletedId?: string;
+  clearedAll: boolean;
+  changesNotSentForReview?: boolean;
+}> {
   const locale = params.locale?.trim() || "en-US";
   const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
@@ -696,13 +738,14 @@ export async function deletePlayStoreImage(
       ? `${baseImgPath}/${encodeURIComponent(params.imageId.trim())}`
       : baseImgPath;
     await api("DELETE", target);
-    await api("POST", `${editPath}:commit`);
+    const commitRes = await commitPlayEdit(api, editPath);
     committed = true;
     return {
       locale,
       imageType: params.imageType,
       ...(params.imageId?.trim() ? { deletedId: params.imageId.trim() } : {}),
       clearedAll: !params.imageId?.trim(),
+      changesNotSentForReview: commitRes.changesNotSentForReview,
     };
   } finally {
     if (!committed) {
@@ -727,6 +770,7 @@ export async function uploadPlayStoreImages(
   deletedPrevious: boolean;
   assets: Array<{ id: string; fileName: string; sha256?: string }>;
   consoleUrl: string;
+  changesNotSentForReview?: boolean;
 }> {
   const locale = params.locale?.trim() || "en-US";
   const { clientEmail } = parseServiceAccount(serviceAccountJson);
@@ -763,7 +807,7 @@ export async function uploadPlayStoreImages(
       });
     }
 
-    await api("POST", `${editPath}:commit`);
+    const commitRes = await commitPlayEdit(api, editPath);
     committed = true;
 
     return {
@@ -773,6 +817,7 @@ export async function uploadPlayStoreImages(
       deletedPrevious: params.replace,
       assets: uploaded,
       consoleUrl: playConsoleUrl(params.packageName),
+      changesNotSentForReview: commitRes.changesNotSentForReview,
     };
   } finally {
     if (!committed) {

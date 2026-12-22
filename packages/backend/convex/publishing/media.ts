@@ -159,6 +159,7 @@ const uploadScreenshotsResult = v.object({
   versionName: v.optional(v.string()),
   storeVersionId: v.optional(v.string()),
   consoleUrl: v.string(),
+  changesNotSentForReview: v.optional(v.boolean()),
   assets: v.array(
     v.object({
       id: v.string(),
@@ -191,6 +192,7 @@ async function uploadScreenshotsImpl(
   versionName?: string;
   storeVersionId?: string;
   consoleUrl: string;
+  changesNotSentForReview?: boolean;
   assets: Array<{
     id: string;
     fileName: string;
@@ -239,6 +241,9 @@ async function uploadScreenshotsImpl(
         uploadedCount: res.uploadedCount,
         deletedCount: res.deletedPrevious ? 1 : 0,
         consoleUrl: res.consoleUrl,
+        ...(res.changesNotSentForReview !== undefined
+          ? { changesNotSentForReview: res.changesNotSentForReview }
+          : {}),
         assets: res.assets.map((a) => ({
           id: a.id,
           fileName: a.fileName,
@@ -305,6 +310,11 @@ async function uploadScreenshotsImpl(
       consoleUrl: prep.consoleUrl,
       assets: uploaded,
     };
+  } catch (err) {
+    if (err instanceof ConvexError) throw err;
+    throw new ConvexError(
+      err instanceof Error && err.message ? err.message : "Failed to upload screenshots.",
+    );
   } finally {
     await ctx.runMutation(internal.publishing.index.deleteTempAssets, { storageIds }).catch(() => {});
   }
