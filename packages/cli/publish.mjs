@@ -230,6 +230,8 @@ function formatHelp(bin) {
     "Subcommands:",
     "  status          --app <slug|id>",
     "                  Inspect store configs, live versions, active releases & history",
+    "  logs            --app <slug|id> [--store apple|play] [--email <id>] [--no-fetch]",
+    "                  Show release events, store errors & full notification emails (hydrates truncated emails)",
     "  builds          --app <slug|id> [--store apple|play|all]",
     "                  List TestFlight and Google Play Testing builds ready to promote",
     "  inspect-listing --app <slug|id> --store <apple|play> [--locale en-US]",
@@ -251,7 +253,7 @@ function formatHelp(bin) {
     "                  [--build-id <id>] [--locale en-US] [--whats-new <text> | --whats-new-file <path>]",
     "                  [--review-notes <text> | --review-notes-file <path>]",
     "                  [--rollout full|phased|staged_10] [--manual | --auto-publish] [--replace-in-review]",
-    "  sync            --app <slug|id> --release <id>",
+    "  sync            --app <slug|id> [--release <id>]",
     "  go-live         --app <slug|id> --release <id>",
     "  cancel          --app <slug|id> --release <id>",
     "  rollout         --app <slug|id> --release <id> --action expand|complete|pause|resume [--percent <n>]",
@@ -266,6 +268,68 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     const { opts } = parseFlags(rest, { "--app": "string" });
     const appId = await resolveAppId(opts["--app"], callApi);
     return output(await callApi("publishing/index/getDetailsForUser", "GET", { appId }));
+  }
+
+  if (sub === "logs") {
+    const { opts } = parseFlags(rest, {
+      "--app": "string",
+      "--store": "string",
+      "--email": "string",
+      "--no-fetch": "boolean",
+    });
+    const appId = await resolveAppId(opts["--app"], callApi);
+    const storeFilter = opts["--store"] ? normalizeStore(opts["--store"]) : null;
+    if (opts["--email"]) {
+      return output(
+        await callApi("publishing/index/getInboxEmailForUser", "POST", {
+          appId,
+          emailId: opts["--email"],
+        }),
+      );
+    }
+    let details = await callApi("publishing/index/getDetailsForUser", "GET", { appId });
+    const rawEmails = Array.isArray(details?.inboxEmails) ? details.inboxEmails : [];
+    const matchingEmails = storeFilter
+      ? rawEmails.filter((m) => !m.store || m.store === storeFilter)
+      : rawEmails;
+    const emails = [];
+    let hydratedAny = false;
+    // Hydrate sequentially so CLI key rotation never races across parallel requests.
+    for (const mail of matchingEmails.slice(0, 5)) {
+      if (!opts["--no-fetch"] && !mail.bodyText && mail.id) {
+        console.error(`Loading full email body for ${mail.id} (${mail.subject})...`);
+        try {
+          const full = await callApi("publishing/index/getInboxEmailForUser", "POST", {
+            appId,
+            emailId: mail.id,
+          });
+          if (full?.fetchedFromResend) hydratedAny = true;
+          emails.push(full || mail);
+          continue;
+        } catch (err) {
+          emails.push({ ...mail, fetchError: err?.message || String(err) });
+          continue;
+        }
+      }
+      emails.push(mail);
+    }
+    if (hydratedAny) {
+      details = await callApi("publishing/index/getDetailsForUser", "GET", { appId });
+    }
+    const releases = (Array.isArray(details?.releases) ? details.releases : []).filter(
+      (r) => !storeFilter || r.store === storeFilter,
+    );
+    const events = (Array.isArray(details?.events) ? details.events : []).filter(
+      (e) => !storeFilter || e.store === storeFilter,
+    );
+    const tailEmails = matchingEmails.slice(5);
+    return output({
+      appId,
+      ...(storeFilter ? { store: storeFilter } : {}),
+      releases,
+      events,
+      inboxEmails: [...emails, ...tailEmails],
+    });
   }
 
   if (sub === "builds") {
@@ -574,16 +638,26 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     );
   }
 
-  if (sub === "sync" || sub === "go-live" || sub === "cancel") {
+  if (sub === "sync") {
+    const { opts } = parseFlags(rest, { "--app": "string", "--release": "string" });
+    const appId = await resolveAppId(opts["--app"], callApi);
+    if (opts["--release"]) {
+      return output(
+        await callApi("publishing/index/syncForUser", "POST", {
+          appId,
+          releaseId: opts["--release"],
+        }),
+      );
+    }
+    return output(await callApi("publishing/index/syncAllForUser", "POST", { appId }));
+  }
+
+  if (sub === "go-live" || sub === "cancel") {
     const { opts } = parseFlags(rest, { "--app": "string", "--release": "string" });
     const appId = await resolveAppId(opts["--app"], callApi);
     if (!opts["--release"]) throw new Error("Missing required option --release <id>.");
     const endpoint =
-      sub === "sync"
-        ? "publishing/index/syncForUser"
-        : sub === "go-live"
-          ? "publishing/index/goLiveForUser"
-          : "publishing/index/cancelForUser";
+      sub === "go-live" ? "publishing/index/goLiveForUser" : "publishing/index/cancelForUser";
     return output(await callApi(endpoint, "POST", { appId, releaseId: opts["--release"] }));
   }
 

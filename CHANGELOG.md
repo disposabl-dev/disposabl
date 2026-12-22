@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Read full App Store and Google Play review emails
+Platforms: iOS, Android, Mac, Web, CLI
+
+Read complete store review feedback and policy messages directly inside Disposabl without details getting cut off.
+
+- Tap any store email in the Publish sheet (or check publishing logs from the command line) to read the full message and fetch older shortened emails on demand.
+- Refresh statuses across both stores in one step without selecting a release ID first.
+
 ### Manage App Store and Google Play listings and media in every app
 Platforms: iOS, Android, Mac, Web, CLI
 

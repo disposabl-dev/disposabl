@@ -34,6 +34,8 @@ import {
   extractNotificationToken,
   extractTextBody,
   fetchResendReceivedEmail,
+  MAX_EMAIL_BODY_CHARS,
+  MAX_EMAIL_COMMENT_CHARS,
   parseStoreNotificationEmail,
 } from "./mail";
 import {
@@ -127,10 +129,12 @@ const eventView = v.object({
 
 const inboxEmailView = v.object({
   id: v.string(),
+  emailId: v.optional(v.string()),
   store: v.optional(storeKind),
   from: v.string(),
   subject: v.string(),
   snippet: v.string(),
+  bodyText: v.optional(v.string()),
   matchedStatus: v.optional(releaseStatus),
   receivedAt: v.number(),
 });
@@ -393,10 +397,12 @@ export const getAppDetails = query({
       events: events.map(presentEvent),
       inboxEmails: inboxEmails.map((m) => ({
         id: String(m._id),
+        emailId: m.emailId,
         store: m.store,
         from: m.from,
         subject: m.subject,
         snippet: m.snippet,
+        bodyText: m.bodyText,
         matchedStatus: m.matchedStatus,
         receivedAt: m.receivedAt,
       })),
@@ -1782,7 +1788,8 @@ export const processInboundEmail = internalAction({
       from,
       to,
       subject,
-      snippet: (bodyText || subject).slice(0, 600),
+      snippet: (bodyText || subject).slice(0, MAX_EMAIL_COMMENT_CHARS),
+      bodyText: bodyText ? bodyText.slice(0, MAX_EMAIL_BODY_CHARS) : undefined,
       token: token ?? undefined,
       packageHint: parsed.packageHint,
       store: parsed.store,
@@ -1803,6 +1810,7 @@ export const recordInboundEmailInternal = internalMutation({
     to: v.array(v.string()),
     subject: v.string(),
     snippet: v.string(),
+    bodyText: v.optional(v.string()),
     token: v.optional(v.string()),
     packageHint: v.optional(v.string()),
     store: v.optional(storeKind),
@@ -1845,6 +1853,7 @@ export const recordInboundEmailInternal = internalMutation({
       to: args.to,
       subject: args.subject,
       snippet: args.snippet,
+      ...(args.bodyText !== undefined ? { bodyText: args.bodyText } : {}),
       matchedStatus: args.matchedStatus,
       matchedReason: args.title,
       receivedAt: now,
@@ -1899,6 +1908,161 @@ export const recordInboundEmailInternal = internalMutation({
       }
     }
     return null;
+  },
+});
+
+export const getInboxEmailInternal = internalQuery({
+  args: { appId: v.string(), emailId: v.string() },
+  returns: v.union(inboxEmailView, v.null()),
+  handler: async (ctx, { appId, emailId }) => {
+    const byDocId = ctx.db.normalizeId("inboxEmails", emailId);
+    let doc = byDocId ? await ctx.db.get("inboxEmails", byDocId) : null;
+    if (!doc) {
+      doc = await ctx.db
+        .query("inboxEmails")
+        .withIndex("by_emailId", (q) => q.eq("emailId", emailId))
+        .first();
+    }
+    if (!doc || doc.appId !== appId) return null;
+    return {
+      id: String(doc._id),
+      emailId: doc.emailId,
+      store: doc.store,
+      from: doc.from,
+      subject: doc.subject,
+      snippet: doc.snippet,
+      bodyText: doc.bodyText,
+      matchedStatus: doc.matchedStatus,
+      receivedAt: doc.receivedAt,
+    };
+  },
+});
+
+export const hydrateInboxEmailInternal = internalMutation({
+  args: {
+    inboxId: v.id("inboxEmails"),
+    appId: v.string(),
+    bodyText: v.string(),
+    snippet: v.string(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { inboxId, appId, bodyText, snippet }) => {
+    const doc = await ctx.db.get("inboxEmails", inboxId);
+    if (!doc || doc.appId !== appId) return null;
+    const oldSnippet = doc.snippet;
+    await ctx.db.patch("inboxEmails", inboxId, { bodyText, snippet });
+
+    // Upgrade any matching release event or release lastComment that was stored from the old truncated snippet.
+    const dedupeKey = `resend:${doc.emailId}`;
+    const events = await ctx.db
+      .query("releaseEvents")
+      .withIndex("by_dedupeKey", (q) => q.eq("dedupeKey", dedupeKey))
+      .collect();
+    for (const ev of events) {
+      if (ev.appId === appId && ev.source === "resend_email" && (!ev.comment || ev.comment === oldSnippet)) {
+        await ctx.db.patch("releaseEvents", ev._id, { comment: snippet });
+        const release = await ctx.db.get("releases", ev.releaseId);
+        if (
+          release &&
+          release.appId === appId &&
+          release.lastCommentSource === "resend_email" &&
+          (!release.lastComment || release.lastComment === oldSnippet)
+        ) {
+          await ctx.db.patch("releases", release._id, { lastComment: snippet });
+        }
+      }
+    }
+    return null;
+  },
+});
+
+export const getInboxEmail = action({
+  args: { appId: v.string(), emailId: v.string() },
+  returns: v.object({
+    id: v.string(),
+    emailId: v.optional(v.string()),
+    store: v.optional(storeKind),
+    from: v.string(),
+    subject: v.string(),
+    snippet: v.string(),
+    bodyText: v.optional(v.string()),
+    matchedStatus: v.optional(releaseStatus),
+    receivedAt: v.number(),
+    fetchedFromResend: v.boolean(),
+    fetchError: v.optional(v.string()),
+  }),
+  handler: async (
+    ctx,
+    { appId, emailId },
+  ): Promise<{
+    id: string;
+    emailId?: string;
+    store?: "apple" | "play";
+    from: string;
+    subject: string;
+    snippet: string;
+    bodyText?: string;
+    matchedStatus?: Infer<typeof releaseStatus>;
+    receivedAt: number;
+    fetchedFromResend: boolean;
+    fetchError?: string;
+  }> => {
+    const doc: Infer<typeof inboxEmailView> | null = await ctx.runQuery(
+      internal.lib.getInboxEmailInternal,
+      { appId, emailId },
+    );
+    if (!doc) {
+      throw new ConvexError("Store email not found.");
+    }
+    if (doc.bodyText && doc.bodyText.length >= doc.snippet.length) {
+      return { ...doc, fetchedFromResend: false };
+    }
+    const apiKey = env.RESEND_API_KEY?.trim();
+    if (!apiKey || !doc.emailId) {
+      return {
+        ...doc,
+        fetchedFromResend: false,
+        fetchError: apiKey ? "Missing Resend email identifier." : "RESEND_API_KEY is not configured.",
+      };
+    }
+    let full: Awaited<ReturnType<typeof fetchResendReceivedEmail>>;
+    try {
+      full = await fetchResendReceivedEmail(apiKey, doc.emailId);
+    } catch (err) {
+      return {
+        ...doc,
+        fetchedFromResend: false,
+        fetchError: err instanceof Error ? err.message : "Failed fetching full email from Resend.",
+      };
+    }
+    if (!full) {
+      return {
+        ...doc,
+        fetchedFromResend: false,
+        fetchError: "Could not load full email body from Resend.",
+      };
+    }
+    const bodyText = extractTextBody(full.text, full.html).slice(0, MAX_EMAIL_BODY_CHARS);
+    if (!bodyText) {
+      return {
+        ...doc,
+        fetchedFromResend: false,
+        fetchError: "Resend returned an empty email body.",
+      };
+    }
+    const snippet = bodyText.slice(0, MAX_EMAIL_COMMENT_CHARS);
+    await ctx.runMutation(internal.lib.hydrateInboxEmailInternal, {
+      inboxId: doc.id as Id<"inboxEmails">,
+      appId,
+      bodyText,
+      snippet,
+    });
+    return {
+      ...doc,
+      snippet,
+      bodyText,
+      fetchedFromResend: true,
+    };
   },
 });
 

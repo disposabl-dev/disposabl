@@ -1819,6 +1819,41 @@
       }
     },
     {
+      "path": "publishing/index/getInboxEmailForUser",
+      "name": "publishing_index_getInboxEmailForUser",
+      "command": [
+        "publishing",
+        "index",
+        "get-inbox-email-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "getInboxEmailForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Fetch the full plain-text body of a store notification email (loading and caching it from Resend if previously truncated).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "emailId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "emailId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "publishing/index/goLiveForUser",
       "name": "publishing_index_goLiveForUser",
       "command": [
@@ -1999,6 +2034,37 @@
           "store",
           "versionName",
           "buildNumber"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/syncAllForUser",
+      "name": "publishing_index_syncAllForUser",
+      "command": [
+        "publishing",
+        "index",
+        "sync-all-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "syncAllForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Reconcile the live status of the latest release on each configured store for an app.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          }
+        },
+        "required": [
+          "appId"
         ],
         "additionalProperties": false
       }

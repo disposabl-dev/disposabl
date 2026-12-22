@@ -128,6 +128,7 @@ export default defineSchema({
     to: v.array(v.string()),
     subject: v.string(),
     snippet: v.string(),
+    bodyText: v.optional(v.string()),
     matchedStatus: v.optional(releaseStatus),
     matchedReason: v.optional(v.string()),
     receivedAt: v.number(),

@@ -94,12 +94,39 @@ const eventValidator = v.object({
 
 const inboxEmailValidator = v.object({
   id: v.string(),
+  emailId: v.optional(v.string()),
   store: v.optional(storeKind),
   from: v.string(),
   subject: v.string(),
   snippet: v.string(),
+  bodyText: v.optional(v.string()),
   matchedStatus: v.optional(releaseStatus),
   receivedAt: v.number(),
+});
+
+const inboxEmailDetailValidator = v.object({
+  id: v.string(),
+  emailId: v.optional(v.string()),
+  store: v.optional(storeKind),
+  from: v.string(),
+  subject: v.string(),
+  snippet: v.string(),
+  bodyText: v.optional(v.string()),
+  matchedStatus: v.optional(releaseStatus),
+  receivedAt: v.number(),
+  fetchedFromResend: v.boolean(),
+  fetchError: v.optional(v.string()),
+});
+
+const syncAllResultValidator = v.object({
+  synced: v.array(releaseValidator),
+  errors: v.array(
+    v.object({
+      releaseId: v.string(),
+      store: storeKind,
+      error: v.string(),
+    }),
+  ),
 });
 
 const buildValidator = v.object({
@@ -808,6 +835,69 @@ export const cancelForUser = platform.internalAction({
   },
 });
 
+async function syncAllImpl(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  appId: Id<"apps">,
+): Promise<Infer<typeof syncAllResultValidator>> {
+  await requireOwnedApp(ctx, userId, appId);
+  const creds = await resolveStorePublishingCredentials(ctx, userId);
+  const details = await ctx.runQuery(components.publishing.lib.getAppDetails, {
+    appId: String(appId),
+  });
+  const targets: Array<{ id: string; store: "apple" | "play" }> = [];
+  for (const store of ["apple", "play"] as const) {
+    const latest = details.releases.find((r) => r.store === store);
+    if (latest) targets.push({ id: latest.id, store });
+  }
+  const synced: Array<Infer<typeof releaseValidator>> = [];
+  const errors: Array<{ releaseId: string; store: "apple" | "play"; error: string }> = [];
+  for (const target of targets) {
+    try {
+      const updated = await ctx.runAction(components.publishing.lib.reconcileRelease, {
+        releaseId: target.id as any,
+        appleCreds: target.store === "apple" ? creds.apple : undefined,
+        playServiceAccountJson: target.store === "play" ? creds.play?.serviceAccountJson : undefined,
+      });
+      synced.push(updated);
+    } catch (err) {
+      errors.push({
+        releaseId: target.id,
+        store: target.store,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return { synced, errors };
+}
+
+export const getInboxEmail = action({
+  args: { appId: v.id("apps"), emailId: v.string() },
+  returns: inboxEmailDetailValidator,
+  handler: async (ctx, { appId, emailId }) => {
+    const userId = await requireUserId(ctx);
+    await requireOwnedApp(ctx, userId, appId);
+    return ctx.runAction(components.publishing.lib.getInboxEmail, {
+      appId: String(appId),
+      emailId,
+    });
+  },
+});
+
+export const getInboxEmailForUser = platform.internalAction({
+  platforms: true,
+  description: "Fetch the full plain-text body of a store notification email (loading and caching it from Resend if previously truncated).",
+  args: { userId: v.id("users"), appId: v.id("apps"), emailId: v.string() },
+  returns: inboxEmailDetailValidator,
+  handler: async (ctx, { userId, appId, emailId }) => {
+    await requireOwnedApp(ctx, userId, appId);
+    return ctx.runAction(components.publishing.lib.getInboxEmail, {
+      appId: String(appId),
+      emailId,
+    });
+  },
+});
+
 export const syncForUser = platform.internalAction({
   platforms: true,
   description: "Reconcile the live status of an App Store or Google Play release.",
@@ -822,6 +912,14 @@ export const syncForUser = platform.internalAction({
       playServiceAccountJson: creds.play?.serviceAccountJson,
     });
   },
+});
+
+export const syncAllForUser = platform.internalAction({
+  platforms: true,
+  description: "Reconcile the live status of the latest release on each configured store for an app.",
+  args: { userId: v.id("users"), appId: v.id("apps") },
+  returns: syncAllResultValidator,
+  handler: async (ctx, { userId, appId }) => syncAllImpl(ctx, userId, appId),
 });
 
 export const goLive = action({
@@ -891,6 +989,12 @@ export const sync = action({
       playServiceAccountJson: creds.play?.serviceAccountJson,
     });
   },
+});
+
+export const syncAll = action({
+  args: { appId: v.id("apps") },
+  returns: syncAllResultValidator,
+  handler: async (ctx, { appId }) => syncAllImpl(ctx, await requireUserId(ctx), appId),
 });
 
 export const addComment = mutation({
