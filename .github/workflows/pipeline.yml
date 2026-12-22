@@ -15,7 +15,7 @@ permissions:
   contents: read
 
 env:
-  ONE_VERSION: '3.18.1'
+  ONE_VERSION: '3.19.1'
 
 concurrency:
   group: pipeline-${{ github.event.pull_request.number || github.ref_name }}

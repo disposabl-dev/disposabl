@@ -1,5 +1,5 @@
-import { Android } from 'one/android'
-import { useEffect, useRef, useState, type ComponentRef } from 'react'
+import { WebView, type WebViewHandle } from 'one/ui'
+import { useEffect, useRef, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { DisposablInlineLoader, DisposablLoader } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
@@ -23,7 +23,7 @@ export function LivePreview({
   const safeUrl = isHttpUrl(url) ? url.trim() : undefined
   const canRenderLive = Boolean(safeUrl && !isDemo)
   const cleanHost = safeUrl ? safeUrl.replace(/^https?:\/\//i, '') : `${app.slug}.disposabl.dev`
-  const webViewRef = useRef<ComponentRef<typeof Android.WebView>>(null)
+  const webViewRef = useRef<WebViewHandle>(null)
   const prevReloadKeyRef = useRef(reloadKey)
   const [loading, setLoading] = useState(false)
 
@@ -117,10 +117,10 @@ export function LivePreview({
           <DisposablLoader label="Building live preview" />
         </div>
       ) : canRenderLive && safeUrl ? (
-        <Android.WebView
+        <WebView
           key={safeUrl}
           ref={webViewRef}
-          source={{ uri: safeUrl }}
+          source={safeUrl}
           onLoadStart={() => setLoading(true)}
           onLoadEnd={() => setLoading(false)}
           onError={() => setLoading(false)}
