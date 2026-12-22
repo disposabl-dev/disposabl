@@ -145,15 +145,15 @@ const DEMO_TLD_PRICES: ReadonlyArray<{
 ]
 
 function buildInitialDemoDomains(appId: string, appSlug: string): AppDomainItem[] {
-  if (appId === 'sample_pocket_chef') {
+  if (appId === 'sample_snowglobe') {
     return [
       {
-        _id: 'dom_demo_pc_1',
+        _id: 'dom_demo_sg_1',
         appId,
-        hostname: 'pocketchef.app',
-        apexDomain: 'pocketchef.app',
+        hostname: 'snowglobe3d.app',
+        apexDomain: 'snowglobe3d.app',
         isApex: true,
-        url: 'https://pocketchef.app',
+        url: 'https://snowglobe3d.app',
         routingMode: 'gateway',
         source: 'purchased',
         isPrimary: true,
@@ -166,16 +166,16 @@ function buildInitialDemoDomains(appId: string, appSlug: string): AppDomainItem[
           {
             type: 'ALIAS',
             host: '@',
-            name: 'pocketchef.app',
-            value: 'pocket-chef.disposabl.xyz',
+            name: 'snowglobe3d.app',
+            value: 'snowglobe-3d.disposabl.xyz',
             purpose: 'routing',
             verified: true,
-            observed: 'pocket-chef.disposabl.xyz',
+            observed: 'snowglobe-3d.disposabl.xyz',
           },
           {
             type: 'TXT',
             host: '_disposabl',
-            name: '_disposabl.pocketchef.app',
+            name: '_disposabl.snowglobe3d.app',
             value: 'disposabl-verify=8a9c41ef72b0',
             purpose: 'verification',
             verified: true,
@@ -188,24 +188,24 @@ function buildInitialDemoDomains(appId: string, appSlug: string): AppDomainItem[
         updatedAt: DEMO_NOW - 300_000,
       },
       {
-        _id: 'dom_demo_pc_2',
+        _id: 'dom_demo_sg_2',
         appId,
-        hostname: 'recipes.pocketchef.app',
-        apexDomain: 'pocketchef.app',
+        hostname: 'gifts.snowglobe3d.app',
+        apexDomain: 'snowglobe3d.app',
         isApex: false,
-        url: 'https://recipes.pocketchef.app',
+        url: 'https://gifts.snowglobe3d.app',
         routingMode: 'convex',
         source: 'external',
         isPrimary: false,
         status: 'pending_dns',
-        statusSummary: 'Waiting for DNS · Point CNAME to pocket-chef.convex.site',
+        statusSummary: 'Waiting for DNS · Point CNAME to snowglobe-3d.convex.site',
         convexSyncStatus: 'pending_verification',
         dnsRecords: [
           {
             type: 'CNAME',
-            host: 'recipes',
-            name: 'recipes.pocketchef.app',
-            value: 'pocket-chef.convex.site',
+            host: 'gifts',
+            name: 'gifts.snowglobe3d.app',
+            value: 'snowglobe-3d.convex.site',
             purpose: 'routing',
             verified: false,
           },

@@ -137,14 +137,14 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const appId = await t.run((ctx) =>
       ctx.db.insert("apps", {
         userId,
-        name: "Pocket Chef",
-        slug: "pocket-chef",
+        name: "SnowGlobe 3D",
+        slug: "snowglobe-3d",
         platforms: ["web", "ios"],
         githubOwner: "disposabl-dev",
-        githubRepoName: "pocket-chef",
+        githubRepoName: "snowglobe-3d",
         githubRepositoryId: 1001,
         convexProjectId: 2002,
-        convexSiteUrl: "https://pocket-chef.convex.site",
+        convexSiteUrl: "https://snowglobe-3d.convex.site",
       }),
     );
 
@@ -237,7 +237,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const callListJson = (await callListRes.json()) as any;
     const listed = JSON.parse(callListJson.result.content[0].text);
     expect(listed).toHaveLength(1);
-    expect(listed[0].slug).toBe("pocket-chef");
+    expect(listed[0].slug).toBe("snowglobe-3d");
 
     const callGetRes = await postMcp({
       jsonrpc: "2.0",
@@ -246,7 +246,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       params: { name: "apps_get", arguments: { appId } },
     });
     const callGetJson = (await callGetRes.json()) as any;
-    expect(callGetJson.result.structuredContent.app.slug).toBe("pocket-chef");
+    expect(callGetJson.result.structuredContent.app.slug).toBe("snowglobe-3d");
   });
 
   test("modern MCP 2026-07-28 supports server/discover, resources/read header checks, and scope enforcement", async () => {
@@ -418,8 +418,8 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       ).toString("base64url");
 
     for (const publicOrigin of [
-      "https://pocket-chef.disposabl.xyz",
-      "https://pocket-chef--pr-42.disposabl.xyz",
+      "https://snowglobe-3d.disposabl.xyz",
+      "https://snowglobe-3d--pr-42.disposabl.xyz",
       "https://chef.example.com",
     ]) {
       const sig = await sign("https://reliable-caiman-910.convex.site", publicOrigin);
@@ -430,22 +430,22 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     }
 
     // Wrong upstream origin (cross-tenant replay) is rejected
-    const replaySig = await sign("https://other-app.convex.site", "https://pocket-chef.disposabl.xyz");
+    const replaySig = await sign("https://other-app.convex.site", "https://snowglobe-3d.disposabl.xyz");
     expect(
       await verifyGatewayOrigin(
         new Request("https://reliable-caiman-910.convex.site/mcp", {
-          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: replaySig },
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://snowglobe-3d.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: replaySig },
         }),
         spki,
       ),
     ).toBeNull();
 
     // Missing or tampered signature, http://, path, or *.convex.site origin are rejected
-    const goodSig = await sign("https://reliable-caiman-910.convex.site", "https://pocket-chef.disposabl.xyz");
+    const goodSig = await sign("https://reliable-caiman-910.convex.site", "https://snowglobe-3d.disposabl.xyz");
     expect(
       await verifyGatewayOrigin(
         new Request("https://reliable-caiman-910.convex.site/mcp", {
-          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz" },
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://snowglobe-3d.disposabl.xyz" },
         }),
         spki,
       ),
@@ -472,7 +472,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     expect(
       await verifyGatewayOrigin(
         new Request("https://reliable-caiman-910.convex.site/mcp", {
-          headers: { [GATEWAY_ORIGIN_HEADER]: "https://pocket-chef.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
+          headers: { [GATEWAY_ORIGIN_HEADER]: "https://snowglobe-3d.disposabl.xyz", [GATEWAY_ORIGIN_SIG_HEADER]: goodSig },
         }),
       ),
     ).toBeNull();

@@ -8,10 +8,10 @@ test('app details shows store review summary and Publish modal works for App Sto
     appearance: 'dark',
   })
 
-  await app.getByRole('button', { name: 'Open Pocket Chef details' }).tap()
+  await app.getByRole('button', { name: 'Open SnowGlobe 3D details' }).tap()
   await app.clock.advance(80)
 
-  const summaryBtn = app.getByRole('button', { name: 'Open store publishing for Pocket Chef' })
+  const summaryBtn = app.getByRole('button', { name: 'Open store publishing for SnowGlobe 3D' })
   await expect(summaryBtn).toExist()
   await expect(app.getByText('Review in progress')).toExist()
   await expect(app.getByText('Not live yet')).toExist()
