@@ -272,6 +272,25 @@ async function appendReleaseEvent(
   return true;
 }
 
+function isPlaceholderRelease(r: Doc<"releases">): boolean {
+  return r.versionName === "latest" || r.buildNumber === "0";
+}
+
+function pickBestMatchingRelease(candidates: Doc<"releases">[]): Doc<"releases"> | null {
+  if (candidates.length === 0) return null;
+  return (
+    [...candidates].sort((a, b) => {
+      const aReal = isPlaceholderRelease(a) ? 0 : 1;
+      const bReal = isPlaceholderRelease(b) ? 0 : 1;
+      if (aReal !== bReal) return bReal - aReal;
+      const aActive = a.status === "canceled" ? 0 : 1;
+      const bActive = b.status === "canceled" ? 0 : 1;
+      if (aActive !== bActive) return bActive - aActive;
+      return b._creationTime - a._creationTime;
+    })[0] ?? null
+  );
+}
+
 async function latestReleaseForStore(
   ctx: { db: MutationCtx["db"] },
   appId: string,
@@ -281,8 +300,9 @@ async function latestReleaseForStore(
     .query("releases")
     .withIndex("by_appId_and_store", (q) => q.eq("appId", appId).eq("store", store))
     .order("desc")
-    .take(1);
-  return rows[0] ?? null;
+    .take(10);
+  if (rows.length === 0) return null;
+  return rows.find((r) => !isPlaceholderRelease(r) && r.status !== "canceled") ?? rows[0] ?? null;
 }
 
 const summaryStoreView = v.object({
@@ -543,16 +563,17 @@ export const createReleaseInternal = internalMutation({
 
     // Promote a webhook-created placeholder row (versionName "latest" / buildNumber "0") before
     // superseding prior releases, in case Apple's webhook arrived before submitRelease persisted.
-    if (args.storeVersionId && args.status === "submitted") {
+    if (
+      args.storeVersionId &&
+      (args.status === "preparing" || args.status === "submitted" || args.status === "reviewing")
+    ) {
       const recent = await ctx.db
         .query("releases")
         .withIndex("by_appId_and_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
         .order("desc")
         .take(10);
       const stub = recent.find(
-        (r) =>
-          r.storeVersionId === args.storeVersionId &&
-          (r.versionName === "latest" || r.buildNumber === "0"),
+        (r) => r.storeVersionId === args.storeVersionId && isPlaceholderRelease(r),
       );
       if (stub) {
         await ctx.db.patch("releases", stub._id, {
@@ -568,6 +589,8 @@ export const createReleaseInternal = internalMutation({
           rolloutPercent: args.rolloutPercent,
           whatsNew: args.whatsNew,
           reviewNotes: args.reviewNotes,
+          lastComment: args.eventComment,
+          lastCommentSource: args.eventComment ? args.source : undefined,
           consoleUrl: args.consoleUrl ?? stub.consoleUrl,
           errorMessage: args.errorMessage,
           nextCheckAt,
@@ -578,6 +601,7 @@ export const createReleaseInternal = internalMutation({
           releaseId: stub._id,
           appId: args.appId,
           store: args.store,
+          fromStatus: stub.status,
           toStatus: args.status,
           rawStoreStatus: args.rawStoreStatus,
           source: args.source,
@@ -587,6 +611,62 @@ export const createReleaseInternal = internalMutation({
         });
         const merged = await ctx.db.get("releases", stub._id);
         if (!merged) throw new ConvexError("Failed to read promoted release.");
+        return presentRelease(merged);
+      }
+    }
+
+    // Reuse an existing non-live release row when retrying the same buildNumber so retries
+    // (e.g. Google Play ERROR_IF_IN_REVIEW / policy rejection / changesNotSentForReview) keep a
+    // single release record with full event history instead of creating duplicate cards.
+    if (args.buildNumber !== "0") {
+      const recent = await ctx.db
+        .query("releases")
+        .withIndex("by_appId_and_store", (q) => q.eq("appId", args.appId).eq("store", args.store))
+        .order("desc")
+        .take(10);
+      const retryable = recent.find(
+        (r) =>
+          r.buildNumber === args.buildNumber &&
+          r.status !== "live" &&
+          r.status !== "rolling_out",
+      );
+      if (retryable) {
+        await ctx.db.patch("releases", retryable._id, {
+          identifier: args.identifier,
+          versionName: args.versionName,
+          status: args.status,
+          rawStoreStatus: args.rawStoreStatus ?? retryable.rawStoreStatus,
+          storeVersionId: args.storeVersionId ?? retryable.storeVersionId,
+          reviewSubmissionId: args.reviewSubmissionId ?? retryable.reviewSubmissionId,
+          phasedReleaseId: args.phasedReleaseId ?? retryable.phasedReleaseId,
+          autoPublish: args.autoPublish,
+          rolloutMode: args.rolloutMode,
+          rolloutPercent: args.rolloutPercent ?? retryable.rolloutPercent,
+          whatsNew: args.whatsNew ?? retryable.whatsNew,
+          reviewNotes: args.reviewNotes ?? retryable.reviewNotes,
+          lastComment: args.eventComment,
+          lastCommentSource: args.eventComment ? args.source : undefined,
+          consoleUrl: args.consoleUrl ?? retryable.consoleUrl,
+          errorMessage: args.errorMessage,
+          nextCheckAt,
+          submittedAt: submittedAt ?? retryable.submittedAt,
+          liveAt: liveAt ?? retryable.liveAt,
+          updatedAt: now,
+        });
+        await appendReleaseEvent(ctx, {
+          releaseId: retryable._id,
+          appId: args.appId,
+          store: args.store,
+          fromStatus: retryable.status,
+          toStatus: args.status,
+          rawStoreStatus: args.rawStoreStatus,
+          source: args.source,
+          title: args.eventTitle,
+          comment: args.eventComment,
+          ts: now,
+        });
+        const merged = await ctx.db.get("releases", retryable._id);
+        if (!merged) throw new ConvexError("Failed to read updated release.");
         return presentRelease(merged);
       }
     }
@@ -702,6 +782,15 @@ export const applyReleaseUpdateInternal = internalMutation({
 
     const nextCheckAt = computeNextCheckAt(existing.store, args.status, now, existing.submittedAt);
 
+    const clearStaleComment =
+      !args.comment &&
+      (args.status === "live" || args.status === "rolling_out") &&
+      (existing.status === "preparing" ||
+        existing.status === "additional_review" ||
+        existing.status === "failed" ||
+        existing.status === "rejected" ||
+        Boolean(existing.errorMessage));
+
     await ctx.db.patch("releases", existing._id, {
       status: args.status,
       rawStoreStatus: args.rawStoreStatus ?? existing.rawStoreStatus,
@@ -711,9 +800,13 @@ export const applyReleaseUpdateInternal = internalMutation({
       rolloutPercent: args.rolloutPercent ?? existing.rolloutPercent,
       rolloutPaused: args.rolloutPaused ?? existing.rolloutPaused,
       consoleUrl: args.consoleUrl ?? existing.consoleUrl,
-      errorMessage: args.errorMessage,
-      lastComment: args.comment ?? existing.lastComment,
-      lastCommentSource: args.comment ? args.source : existing.lastCommentSource,
+      errorMessage: clearStaleComment ? undefined : args.errorMessage,
+      lastComment: clearStaleComment ? undefined : (args.comment ?? existing.lastComment),
+      lastCommentSource: clearStaleComment
+        ? undefined
+        : args.comment
+          ? args.source
+          : existing.lastCommentSource,
       nextCheckAt,
       reviewStartedAt:
         args.status === "reviewing" && !existing.reviewStartedAt ? now : existing.reviewStartedAt,
@@ -1613,13 +1706,13 @@ export const resolveAppleWebhookConfig = internalQuery({
   handler: async (ctx, { appId, storeVersionId }) => {
     let resolvedAppId = appId;
     if (!resolvedAppId && storeVersionId) {
-      const rel = await ctx.db
+      const matches = await ctx.db
         .query("releases")
         .withIndex("by_store_and_storeVersionId", (q) =>
           q.eq("store", "apple").eq("storeVersionId", storeVersionId),
         )
-        .first();
-      resolvedAppId = rel?.appId;
+        .collect();
+      resolvedAppId = pickBestMatchingRelease(matches)?.appId;
     }
     if (!resolvedAppId) return null;
     const cfg = await ctx.db
@@ -1654,14 +1747,17 @@ export const handleAppleWebhookEvent = internalMutation({
     if (args.eventType === "appStoreVersionAppVersionStateUpdated" && args.newValue) {
       const mapped = mapAppleVersionState(args.newValue);
       const now = Date.now();
-      let release = args.storeVersionId
+      const versionMatches = args.storeVersionId
         ? await ctx.db
             .query("releases")
             .withIndex("by_store_and_storeVersionId", (q) =>
               q.eq("store", "apple").eq("storeVersionId", args.storeVersionId),
             )
-            .first()
-        : null;
+            .collect()
+        : [];
+      let release = pickBestMatchingRelease(
+        versionMatches.filter((r) => r.appId === args.appId),
+      );
       if (!release) {
         release = await latestReleaseForStore(ctx, args.appId, "apple");
       }
@@ -1706,7 +1802,7 @@ export const handleAppleWebhookEvent = internalMutation({
           .query("appConfigs")
           .withIndex("by_appId_and_store", (q) => q.eq("appId", args.appId).eq("store", "apple"))
           .unique();
-        if (cfg && mapped.status === "live") {
+        if (cfg && mapped.status === "live" && !isPlaceholderRelease(release)) {
           await ctx.db.patch("appConfigs", cfg._id, {
             lastLiveVersionName: release.versionName,
             lastLiveBuildNumber: release.buildNumber,
