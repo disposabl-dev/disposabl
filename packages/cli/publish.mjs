@@ -24,8 +24,8 @@ const APPLE_DISPLAY_ALIASES = {
 };
 
 const APPLE_PREVIEW_ALIASES = {
-  "iphone-6.9": "IPHONE_69",
-  "iphone69": "IPHONE_69",
+  "iphone-6.9": "IPHONE_67",
+  "iphone69": "IPHONE_67",
   "iphone-6.7": "IPHONE_67",
   "iphone67": "IPHONE_67",
   "iphone-6.5": "IPHONE_65",

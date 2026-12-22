@@ -269,18 +269,18 @@ export type ListingUpdateInput = {
 }
 
 export const APPLE_DISPLAY_OPTIONS = [
-  { value: 'APP_IPHONE_69', label: 'iPhone 6.9"' },
-  { value: 'APP_IPHONE_DUO', label: 'iPhone Duo' },
   { value: 'APP_IPHONE_67', label: 'iPhone 6.7"' },
+  { value: 'APP_IPHONE_DUO', label: 'iPhone Duo' },
+  { value: 'APP_IPHONE_61', label: 'iPhone 6.1"' },
   { value: 'APP_IPHONE_65', label: 'iPhone 6.5"' },
   { value: 'APP_IPAD_PRO_3GEN_129', label: 'iPad Pro 13"' },
   { value: 'APP_DESKTOP', label: 'Mac Desktop' },
 ] as const
 
 export const APPLE_PREVIEW_OPTIONS = [
-  { value: 'IPHONE_69', label: 'iPhone 6.9"' },
+  { value: 'IPHONE_67', label: 'iPhone 6.7" / 6.9"' },
   { value: 'IPHONE_DUO', label: 'iPhone Duo' },
-  { value: 'IPHONE_67', label: 'iPhone 6.7"' },
+  { value: 'IPHONE_61', label: 'iPhone 6.1"' },
   { value: 'IPHONE_65', label: 'iPhone 6.5"' },
   { value: 'IPAD_PRO_3GEN_129', label: 'iPad Pro 13"' },
 ] as const

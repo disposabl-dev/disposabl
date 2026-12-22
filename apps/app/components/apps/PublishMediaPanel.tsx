@@ -83,9 +83,9 @@ export function PublishMediaPanel({
   onDeleteMedia: (target: PendingDelete) => Promise<void>
 }) {
   const [displayType, setDisplayType] = useState<string>(
-    store === 'apple' ? 'APP_IPHONE_69' : 'phoneScreenshots',
+    store === 'apple' ? 'APP_IPHONE_67' : 'phoneScreenshots',
   )
-  const [previewType, setPreviewType] = useState<string>('IPHONE_69')
+  const [previewType, setPreviewType] = useState<string>('IPHONE_67')
   const [posterTimeCode, setPosterTimeCode] = useState('00:00:02:00')
   const [replaceExisting, setReplaceExisting] = useState(false)
   const [playVideoUrl, setPlayVideoUrl] = useState(

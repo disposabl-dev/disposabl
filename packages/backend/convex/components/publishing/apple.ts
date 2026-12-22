@@ -770,7 +770,48 @@ export async function updateAppleAppListing(
   const locale = input.locale?.trim() || "en-US";
   const updatedFields: string[] = [];
 
-  // 1. App Info localization (name, subtitle, privacyPolicyUrl) + categories
+  // 1. Ensure an editable version exists first when version-level fields or versionName are provided
+  //    so subsequent appInfo category/name/subtitle edits target the unlocked editable appInfo.
+  const hasLocFields =
+    input.description !== undefined ||
+    input.keywords !== undefined ||
+    input.promotionalText !== undefined ||
+    input.whatsNew !== undefined ||
+    input.supportUrl !== undefined ||
+    input.marketingUrl !== undefined;
+  const hasOnlyPromo =
+    input.promotionalText !== undefined &&
+    input.description === undefined &&
+    input.keywords === undefined &&
+    input.whatsNew === undefined &&
+    input.supportUrl === undefined &&
+    input.marketingUrl === undefined &&
+    input.copyright === undefined;
+  const hasReviewFields =
+    input.reviewNotes !== undefined ||
+    input.demoAccountName !== undefined ||
+    input.demoAccountPassword !== undefined ||
+    input.demoAccountRequired !== undefined ||
+    input.contactFirstName !== undefined ||
+    input.contactLastName !== undefined ||
+    input.contactEmail !== undefined ||
+    input.contactPhone !== undefined;
+
+  let storeVersionId: string | undefined;
+  let versionName = input.versionName?.trim();
+
+  if (hasLocFields || input.copyright !== undefined || hasReviewFields) {
+    const ver = await getOrCreateEditableAppleVersion(
+      creds,
+      input.appleAppId,
+      input.versionName,
+      hasOnlyPromo && !hasReviewFields,
+    );
+    storeVersionId = ver.versionId;
+    versionName = ver.versionName;
+  }
+
+  // 2. App Info localization (name, subtitle, privacyPolicyUrl) + categories
   const hasAppInfoLocFields =
     input.name !== undefined || input.subtitle !== undefined || input.privacyPolicyUrl !== undefined;
   const hasCategoryFields = input.primaryCategory !== undefined || input.secondaryCategory !== undefined;
@@ -849,44 +890,9 @@ export async function updateAppleAppListing(
     }
   }
 
-  // 2. Version-level fields
-  const hasLocFields =
-    input.description !== undefined ||
-    input.keywords !== undefined ||
-    input.promotionalText !== undefined ||
-    input.whatsNew !== undefined ||
-    input.supportUrl !== undefined ||
-    input.marketingUrl !== undefined;
-  const hasOnlyPromo =
-    input.promotionalText !== undefined &&
-    input.description === undefined &&
-    input.keywords === undefined &&
-    input.whatsNew === undefined &&
-    input.supportUrl === undefined &&
-    input.marketingUrl === undefined &&
-    input.copyright === undefined;
-  const hasReviewFields =
-    input.reviewNotes !== undefined ||
-    input.demoAccountName !== undefined ||
-    input.demoAccountPassword !== undefined ||
-    input.demoAccountRequired !== undefined ||
-    input.contactFirstName !== undefined ||
-    input.contactLastName !== undefined ||
-    input.contactEmail !== undefined ||
-    input.contactPhone !== undefined;
-
-  let storeVersionId: string | undefined;
-  let versionName = input.versionName?.trim();
-
-  if (hasLocFields || input.copyright !== undefined || hasReviewFields) {
-    const ver = await getOrCreateEditableAppleVersion(
-      creds,
-      input.appleAppId,
-      input.versionName,
-      hasOnlyPromo && !hasReviewFields,
-    );
-    storeVersionId = ver.versionId;
-    versionName = ver.versionName;
+  // 3. Version-level fields
+  if (storeVersionId) {
+    const ver = { versionId: storeVersionId };
 
     if (input.copyright !== undefined) {
       await ascRequest(creds, "PATCH", `/v1/appStoreVersions/${encodeURIComponent(ver.versionId)}`, {
