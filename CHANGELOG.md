@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-12-23
+
+### Cleaner, more accurate App Store & Google Play release tracking
+Platforms: Web, iOS, Android, Mac
+
+Publishing release history now stays clean and up to date as your apps move through review and go live.
+
+- Fixed real-time App Store status updates so they always update the active release instead of reviving an older superseded placeholder.
+- Fixed retried Google Play submissions for the same build so they stay consolidated into one release card with full history, and cleared stale submission notes once a release is live.
+
 ## 2026-12-22
 
 ### Cleaner app switcher sidebar, full-screen Secrets & Settings, and polished Publishing

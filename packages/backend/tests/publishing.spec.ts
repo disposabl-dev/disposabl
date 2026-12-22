@@ -1462,4 +1462,187 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
       );
     }
   });
+
+  test("Apple webhooks target the real release over a canceled placeholder sharing the same storeVersionId", async () => {
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+
+    const appId = "app_apple_dup_1";
+    const storeVersionId = "5cebd7e4-0aa3-48af-acf4-c932ad17079f";
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId,
+      userId: "user_1",
+      store: "apple",
+      identifier: "dev.disposabl.mobile",
+      externalAppId: "6805446871",
+      autoPublish: true,
+      rolloutMode: "full",
+      appleWebhookId: "wh_dup_1",
+      appleWebhookSecret: "secret_dup_1",
+      appleWebhookUrl: "https://patient-giraffe-483.convex.site/publishing/webhooks/apple",
+    });
+
+    // Simulate the already-duplicated DB state from prod: an older canceled vlatest (0) stub AND
+    // the real v1.2.0 (30341) row both sharing the same storeVersionId.
+    const [stubId, realId] = await compTest.run(async (ctx) => {
+      const now = Date.now();
+      const sId = await ctx.db.insert("releases", {
+        appId,
+        userId: "user_1",
+        store: "apple",
+        identifier: "dev.disposabl.mobile",
+        versionName: "latest",
+        buildNumber: "0",
+        status: "canceled",
+        rawStoreStatus: "READY_FOR_REVIEW",
+        storeVersionId,
+        autoPublish: true,
+        rolloutMode: "full",
+        updatedAt: now - 10_000,
+      });
+      const rId = await ctx.db.insert("releases", {
+        appId,
+        userId: "user_1",
+        store: "apple",
+        identifier: "dev.disposabl.mobile",
+        versionName: "1.2.0",
+        buildNumber: "30341",
+        status: "submitted",
+        rawStoreStatus: "WAITING_FOR_REVIEW",
+        storeVersionId,
+        autoPublish: true,
+        rolloutMode: "full",
+        updatedAt: now - 5_000,
+      });
+      return [String(sId), String(rId)];
+    });
+
+    // Resolve config without explicit appId should pick the real release's appId.
+    const resolved = await compTest.query(compInternal.lib.resolveAppleWebhookConfig, {
+      storeVersionId,
+    });
+    expect(resolved?.appId).toBe(appId);
+
+    // Webhook transitions must update the real release, never revive the canceled stub.
+    await compTest.mutation(compInternal.lib.handleAppleWebhookEvent, {
+      appId,
+      userId: "user_1",
+      identifier: "dev.disposabl.mobile",
+      externalAppId: "6805446871",
+      eventId: "evt_dup_review",
+      eventType: "appStoreVersionAppVersionStateUpdated",
+      storeVersionId,
+      oldValue: "WAITING_FOR_REVIEW",
+      newValue: "IN_REVIEW",
+    });
+    await compTest.mutation(compInternal.lib.handleAppleWebhookEvent, {
+      appId,
+      userId: "user_1",
+      identifier: "dev.disposabl.mobile",
+      externalAppId: "6805446871",
+      eventId: "evt_dup_live",
+      eventType: "appStoreVersionAppVersionStateUpdated",
+      storeVersionId,
+      oldValue: "IN_REVIEW",
+      newValue: "READY_FOR_DISTRIBUTION",
+    });
+
+    const details = await compTest.query(compApi.lib.getAppDetails, { appId });
+    expect(details.releases.find((r) => r.id === stubId)?.status).toBe("canceled");
+    expect(details.releases.find((r) => r.id === realId)?.status).toBe("live");
+    expect(details.configs.apple?.lastLiveVersionName).toBe("1.2.0");
+    expect(details.configs.apple?.lastLiveBuildNumber).toBe("30341");
+  });
+
+  test("Google Play retries reuse the same build row and clear stale comments when live", async () => {
+    const compTest = convexTest(publishingSchema, publishingModules);
+    const { api: compApi, internal: compInternal } = await import(
+      "../convex/components/publishing/_generated/api"
+    );
+
+    const appId = "app_play_retry_1";
+    await compTest.mutation(compInternal.lib.upsertConfigInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      autoPublish: true,
+      rolloutMode: "full",
+    });
+
+    const first = await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      versionName: "1.2.0",
+      buildNumber: "30349",
+      status: "failed",
+      autoPublish: true,
+      rolloutMode: "full",
+      errorMessage: "ERROR_IF_IN_REVIEW",
+      source: "play_api",
+      eventTitle: "Google Play promotion failed",
+      eventComment: "You already have changes in review.",
+    });
+    const second = await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      versionName: "1.2.0",
+      buildNumber: "30349",
+      status: "submitted",
+      rawStoreStatus: "PRODUCTION_COMMITTED",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "play_api",
+      eventTitle: "Promoted to Google Play Production",
+    });
+    const third = await compTest.mutation(compInternal.lib.createReleaseInternal, {
+      appId,
+      userId: "user_1",
+      store: "play",
+      identifier: "com.yastai.disposabl",
+      versionName: "1.2.0",
+      buildNumber: "30349",
+      status: "preparing",
+      rawStoreStatus: "CHANGES_NOT_SENT_FOR_REVIEW",
+      autoPublish: true,
+      rolloutMode: "full",
+      source: "play_api",
+      eventTitle: "Committed — click Send for review",
+      eventComment: "Google Play required changesNotSentForReview=true.",
+    });
+
+    expect(second.id).toBe(first.id);
+    expect(third.id).toBe(first.id);
+
+    // Going live via Play Reporting clears the stale changesNotSentForReview comment.
+    const live = await compTest.mutation(compInternal.lib.applyReleaseUpdateInternal, {
+      releaseId: third.id as never,
+      status: "live",
+      rawStoreStatus: "PRODUCTION_SERVING",
+      rolloutPercent: 100,
+      rolloutPaused: false,
+      source: "play_reporting",
+      title: "Live on Google Play (verified serving)",
+    });
+
+    expect(live.status).toBe("live");
+    expect(live.lastComment).toBeUndefined();
+    expect(live.lastCommentSource).toBeUndefined();
+    expect(live.errorMessage).toBeUndefined();
+
+    const details = await compTest.query(compApi.lib.getAppDetails, { appId });
+    expect(details.releases.filter((r) => r.store === "play")).toHaveLength(1);
+    expect(details.events.map((e) => e.toStatus)).toEqual([
+      "live",
+      "preparing",
+      "submitted",
+      "failed",
+    ]);
+  });
 });
