@@ -10,6 +10,7 @@ import {
   SwitchRow,
   TextArea,
 } from '@disposabl/kit/client/ui'
+import { storeCompliancePages } from '@disposabl/kit/routes'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { AlertDialog, SafeArea, Scroll } from 'one/ui'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -89,6 +90,7 @@ type PublishActions = {
   }) => Promise<unknown>
   cancel: (releaseId: string) => Promise<unknown>
   sync: (releaseId: string) => Promise<unknown>
+  syncAll: () => Promise<unknown>
   addComment: (input: {
     releaseId: string
     comment: string
@@ -125,6 +127,9 @@ type PublishActions = {
     fetchError?: string
   }>
 }
+
+const PLAY_USERS_PERMISSIONS_URL =
+  'https://play.google.com/console/developers/users-and-permissions'
 
 function errorText(err: unknown): string {
   if (typeof err === 'object' && err !== null && 'data' in err) {
@@ -185,15 +190,15 @@ function StorePipelineCard({
   store,
   details,
   actions,
-  forceSetup,
-  onSetupClosed,
+  setupOpen,
+  onSetupOpenChange,
 }: {
   app: AppItem
   store: StoreKind
   details: AppPublishingDetails | null | undefined
   actions: PublishActions
-  forceSetup: boolean
-  onSetupClosed: () => void
+  setupOpen: boolean
+  onSetupOpenChange: (open: boolean) => void
 }) {
   const { launchPromptInChat, showToast } = useWorkspace()
   const config = store === 'apple' ? details?.configs.apple : details?.configs.play
@@ -217,7 +222,6 @@ function StorePipelineCard({
     [details?.inboxEmails, store],
   )
 
-  const [showSetup, setShowSetup] = useState(false)
   const [showChangeAccount, setShowChangeAccount] = useState(false)
   const [identifier, setIdentifier] = useState(() =>
     defaultIdentifierForApp(app.slug, app.githubOwner, store),
@@ -256,39 +260,45 @@ function StorePipelineCard({
   const [loadedEmailBodies, setLoadedEmailBodies] = useState<Record<string, string>>({})
   const [emailErrors, setEmailErrors] = useState<Record<string, string>>({})
 
+  const configId = config?.identifier ?? null
+
   useEffect(() => {
     if (config) {
       setIdentifier(config.identifier)
       setAutoPublish(config.autoPublish)
       setRolloutMode(config.rolloutMode)
-      if (!forceSetup) setShowSetup(false)
     } else {
       setIdentifier(defaultIdentifierForApp(app.slug, app.githubOwner, store))
-      setShowSetup(true)
     }
-  }, [app.githubOwner, app.slug, config, forceSetup, store])
+    // Only re-sync editable fields when store or identifier actually changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [app.githubOwner, app.slug, configId, store])
 
   const loadBuilds = useCallback(async () => {
-    if (!config) return
+    if (!configId) return
     setBuildsLoading(true)
     try {
       const res = await actions.listBuilds(store)
       setBuilds(res.builds)
       const latest = res.builds.find((b) => b.ready) ?? res.builds[0]
       if (latest) {
-        setSelectedBuildId(latest.id)
-        setManualVersion(latest.versionName)
-        setManualBuild(latest.buildNumber)
+        setSelectedBuildId((prev) => {
+          if (prev === '__manual__') return prev
+          if (prev && res.builds.some((b) => b.id === prev)) return prev
+          setManualVersion(latest.versionName)
+          setManualBuild(latest.buildNumber)
+          return latest.id
+        })
       }
     } catch (err) {
       setError(errorText(err))
     } finally {
       setBuildsLoading(false)
     }
-  }, [actions, config, store])
+  }, [actions, configId, store])
 
   const loadListing = useCallback(async () => {
-    if (!config) return
+    if (!configId) return
     setListingLoading(true)
     try {
       const snap = await actions.inspectListing({ store, locale })
@@ -298,14 +308,14 @@ function StorePipelineCard({
     } finally {
       setListingLoading(false)
     }
-  }, [actions, config, locale, store])
+  }, [actions, configId, locale, store])
 
   useEffect(() => {
-    if (config && !showSetup && !forceSetup) {
+    if (configId && !setupOpen) {
       void loadBuilds()
       void loadListing()
     }
-  }, [config, forceSetup, loadBuilds, loadListing, showSetup])
+  }, [configId, loadBuilds, loadListing, setupOpen])
 
   const latestBuild = useMemo(() => builds.find((b) => b.ready) ?? builds[0] ?? null, [builds])
   const selectedBuild = useMemo(() => {
@@ -323,7 +333,14 @@ function StorePipelineCard({
   }, [builds])
 
   const releaseStatusInfo = latestRelease ? statusMeta(latestRelease.status) : null
-  const isSetupOpen = !config || showSetup || forceSetup
+  const isSetupOpen = !config || setupOpen
+  const liveWebUrl = useMemo(() => {
+    const prod = app.deployments.find(
+      (d) => d.platform === 'web' && d.environment === 'production' && d.url,
+    )
+    const fallback = app.deployments.find((d) => d.platform === 'web' && d.url)
+    return (prod?.url ?? fallback?.url)?.replace(/\/+$/, '')
+  }, [app.deployments])
   const rawFeedback = latestRelease?.lastComment || latestRelease?.errorMessage || ''
   const feedbackSummary = summarizeStoreFeedback(rawFeedback)
   const cleanedFeedback = stripEmailNoise(rawFeedback)
@@ -383,8 +400,7 @@ function StorePipelineCard({
         autoPublish,
         rolloutMode,
       })
-      setShowSetup(false)
-      onSetupClosed()
+      onSetupOpenChange(false)
       hapticNotification('success')
       showToast(`${storeName} linked`, 'success')
     } catch (err) {
@@ -610,15 +626,28 @@ function StorePipelineCard({
           tone="danger"
           title={error}
           action={
-            replacePrompt ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                disabled={busy !== null}
-                onClick={() => void handlePublish(true)}
-              >
-                Replace in-review release
-              </Button>
+            error.includes('users-and-permissions') || replacePrompt ? (
+              <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                {error.includes('users-and-permissions') ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void openExternalUrl(PLAY_USERS_PERMISSIONS_URL)}
+                  >
+                    Open Play permissions
+                  </Button>
+                ) : null}
+                {replacePrompt ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy !== null}
+                    onClick={() => void handlePublish(true)}
+                  >
+                    Replace in-review release
+                  </Button>
+                ) : null}
+              </div>
             ) : undefined
           }
         />
@@ -678,6 +707,10 @@ function StorePipelineCard({
                       onValueChange={setPlayJson}
                     />
                   </Field>
+                  <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)', lineHeight: 1.4 }}>
+                    Enable View app information, Manage store presence, Release apps to testing
+                    tracks &amp; Release to production
+                  </span>
                   <Button
                     variant="primary"
                     size="sm"
@@ -729,14 +762,7 @@ function StorePipelineCard({
           />
           <div className="ds-row" style={{ gap: 8, justifyContent: 'flex-end' }}>
             {config ? (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  setShowSetup(false)
-                  onSetupClosed()
-                }}
-              >
+              <Button variant="secondary" size="sm" onClick={() => onSetupOpenChange(false)}>
                 Cancel
               </Button>
             ) : null}
@@ -1071,28 +1097,96 @@ function StorePipelineCard({
                 value: 'listing',
                 title: 'Store listing',
                 content: (
-                  <PublishListingPanel
-                    store={store}
-                    locale={locale}
-                    onLocaleChange={setLocale}
-                    listing={listing}
-                    loading={listingLoading}
-                    saving={busy === 'listing'}
-                    onRefresh={() => void loadListing()}
-                    onSave={async (input) => {
-                      setBusy('listing')
-                      setError(null)
-                      try {
-                        await actions.updateListing(input)
-                        await loadListing()
-                        showToast(`${storeName} listing saved`, 'success')
-                      } catch (err) {
-                        setError(errorText(err))
-                      } finally {
-                        setBusy(null)
-                      }
-                    }}
-                  />
+                  <div className="ds-col" style={{ gap: 14 }}>
+                    <PublishListingPanel
+                      store={store}
+                      locale={locale}
+                      onLocaleChange={setLocale}
+                      listing={listing}
+                      loading={listingLoading}
+                      saving={busy === 'listing'}
+                      onRefresh={() => void loadListing()}
+                      onSave={async (input) => {
+                        setBusy('listing')
+                        setError(null)
+                        try {
+                          await actions.updateListing(input)
+                          await loadListing()
+                          showToast(`${storeName} listing saved`, 'success')
+                        } catch (err) {
+                          setError(errorText(err))
+                        } finally {
+                          setBusy(null)
+                        }
+                      }}
+                    />
+                    <div
+                      className="ds-col"
+                      style={{
+                        gap: 6,
+                        paddingTop: 12,
+                        borderTop: '1px solid var(--ds-border)',
+                      }}
+                    >
+                      <span style={{ fontSize: 12.5, fontWeight: 600 }}>Store compliance URLs</span>
+                      <div className="ds-col">
+                        {storeCompliancePages.map((page, idx) => {
+                          const target = liveWebUrl
+                            ? `${liveWebUrl}${page.canonicalPath}`
+                            : page.canonicalPath
+                          return (
+                            <div
+                              key={page.id}
+                              className="ds-row-between"
+                              style={{
+                                gap: 8,
+                                padding: '6px 0',
+                                borderBottom:
+                                  idx < storeCompliancePages.length - 1
+                                    ? '1px solid var(--ds-border)'
+                                    : undefined,
+                              }}
+                            >
+                              <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>
+                                <span style={{ fontSize: 12.5, fontWeight: 560 }}>
+                                  {page.title}
+                                </span>
+                                <span
+                                  className="ds-mono ds-truncate"
+                                  style={{ fontSize: 11, color: 'var(--ds-ink-muted)' }}
+                                >
+                                  {page.canonicalPath}
+                                </span>
+                              </div>
+                              <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+                                <Button
+                                  variant="ghost"
+                                  size="sm"
+                                  aria-label={`Copy ${page.title} URL`}
+                                  onClick={() => {
+                                    void copyText(target)
+                                    showToast(`${page.title} URL copied`, 'success')
+                                  }}
+                                >
+                                  Copy
+                                </Button>
+                                {liveWebUrl ? (
+                                  <Button
+                                    variant="ghost"
+                                    size="sm"
+                                    aria-label={`Open ${page.title}`}
+                                    onClick={() => void openExternalUrl(target)}
+                                  >
+                                    <Glyph name="external" size={13} />
+                                  </Button>
+                                ) : null}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  </div>
                 ),
               },
               {
@@ -1400,7 +1494,28 @@ function PublishingWorkspaceInner({
     ...(supportsApple ? (['apple'] as const) : []),
     ...(supportsPlay ? (['play'] as const) : []),
   ]
-  const [manageConnections, setManageConnections] = useState(false)
+  const { showToast } = useWorkspace()
+  const [setupOpenByStore, setSetupOpenByStore] = useState<Partial<Record<StoreKind, boolean>>>({})
+  const [syncingAll, setSyncingAll] = useState(false)
+  const configuredStores = stores.filter((s) =>
+    s === 'apple' ? Boolean(details?.configs.apple) : Boolean(details?.configs.play),
+  )
+  const allConfiguredSetupOpen =
+    configuredStores.length > 0 && configuredStores.every((s) => Boolean(setupOpenByStore[s]))
+
+  const handleSyncAll = async () => {
+    if (syncingAll) return
+    setSyncingAll(true)
+    try {
+      await actions.syncAll()
+      hapticSelection()
+      showToast('Store statuses refreshed', 'success')
+    } catch (err) {
+      showToast(errorText(err), 'error')
+    } finally {
+      setSyncingAll(false)
+    }
+  }
 
   return (
     <SafeArea.View edges={['top', 'left', 'right', 'bottom']} className="ds-pubpage-shell">
@@ -1419,15 +1534,30 @@ function PublishingWorkspaceInner({
             </span>
           </div>
         </div>
-        {stores.length > 0 ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            aria-label="Store connections"
-            onClick={() => setManageConnections((v) => !v)}
-          >
-            <Glyph name="settings" size={16} />
-          </Button>
+        {details !== undefined && configuredStores.length > 0 ? (
+          <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Sync all stores"
+              disabled={syncingAll}
+              onClick={() => void handleSyncAll()}
+            >
+              <Glyph name="refresh" size={15} />
+              <span>{syncingAll ? 'Syncing…' : 'Sync all'}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-label="Store connections"
+              onClick={() => {
+                const next = !allConfiguredSetupOpen
+                setSetupOpenByStore(Object.fromEntries(configuredStores.map((s) => [s, next])))
+              }}
+            >
+              <Glyph name="settings" size={16} />
+            </Button>
+          </div>
         ) : null}
       </header>
 
@@ -1435,6 +1565,20 @@ function PublishingWorkspaceInner({
         <div className="ds-pubpage-inner">
           {stores.length === 0 ? (
             <Banner tone="info" title="No mobile store platforms enabled for this app." />
+          ) : details === undefined ? (
+            <div className={`ds-pubpage-grid${stores.length > 1 ? ' is-dual' : ''}`}>
+              {stores.map((store) => (
+                <section
+                  key={store}
+                  className="ds-pubpage-card"
+                  aria-label={`Loading ${store === 'apple' ? 'App Store' : 'Google Play'}`}
+                >
+                  <Skeleton height={24} width={160} />
+                  <Skeleton height={44} />
+                  <Skeleton height={64} />
+                </section>
+              ))}
+            </div>
           ) : (
             <div className={`ds-pubpage-grid${stores.length > 1 ? ' is-dual' : ''}`}>
               {stores.map((store) => (
@@ -1444,8 +1588,10 @@ function PublishingWorkspaceInner({
                   store={store}
                   details={details}
                   actions={actions}
-                  forceSetup={manageConnections}
-                  onSetupClosed={() => setManageConnections(false)}
+                  setupOpen={Boolean(setupOpenByStore[store])}
+                  onSetupOpenChange={(open) =>
+                    setSetupOpenByStore((prev) => ({ ...prev, [store]: open }))
+                  }
                 />
               ))}
             </div>
@@ -1468,6 +1614,7 @@ function LivePublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
   const updateRolloutAct = useAction(api.publishing.index.updateRollout)
   const cancelAct = useAction(api.publishing.index.cancel)
   const syncAct = useAction(api.publishing.index.sync)
+  const syncAllAct = useAction(api.publishing.index.syncAll)
   const addCommentMut = useMutation(api.publishing.index.addComment)
   const inspectListingAct = useAction(api.publishing.index.inspectListing)
   const updateListingAct = useAction(api.publishing.index.updateListing)
@@ -1525,6 +1672,7 @@ function LivePublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
       updateRollout: (input) => updateRolloutAct({ appId, ...input }),
       cancel: (releaseId) => cancelAct({ appId, releaseId }),
       sync: (releaseId) => syncAct({ appId, releaseId }),
+      syncAll: () => syncAllAct({ appId }),
       addComment: (input) => addCommentMut({ appId, ...input }),
       inspectListing: async ({ store, locale }) =>
         (await inspectListingAct({ appId, store, locale })) as StoreListingSnapshot,
@@ -1564,6 +1712,7 @@ function LivePublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
       publishAct,
       stagePickedFile,
       syncAct,
+      syncAllAct,
       updateListingAct,
       updateRolloutAct,
       uploadScreenshotsAct,
@@ -1585,6 +1734,8 @@ function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
   const [details, setDetails] = useState<AppPublishingDetails>(() =>
     getDemoPublishingDetails(app._id),
   )
+  const detailsRef = useRef(details)
+  detailsRef.current = details
   const demoListingsRef = useRef<Record<string, StoreListingSnapshot>>({
     'apple:en-US': getDemoListingSnapshot('apple', 'en-US'),
     'play:en-US': getDemoListingSnapshot('play', 'en-US'),
@@ -1720,6 +1871,7 @@ function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
         }))
       },
       sync: async () => {},
+      syncAll: async () => {},
       addComment: async ({ releaseId, comment, markStatus }) => {
         const now = Date.now()
         setDetails((prev) => ({
@@ -1904,7 +2056,7 @@ function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
         })
       },
       getInboxEmail: async (emailId) => {
-        const hit = details.inboxEmails.find((m) => m.id === emailId)
+        const hit = detailsRef.current.inboxEmails.find((m) => m.id === emailId)
         return {
           id: emailId,
           snippet: hit?.snippet ?? '',
@@ -1913,7 +2065,7 @@ function DemoPublishingWorkspace({ app, onBack }: { app: AppItem; onBack: () => 
         }
       },
     }),
-    [app._id, app.githubOwner, app.slug, details.inboxEmails],
+    [app._id, app.githubOwner, app.slug],
   )
 
   return <PublishingWorkspaceInner app={app} details={details} actions={actions} onBack={onBack} />

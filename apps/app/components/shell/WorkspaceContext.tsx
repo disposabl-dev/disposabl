@@ -38,6 +38,7 @@ import {
   loadDraftPrompt,
   readInitialRoute,
   saveDraftPrompt,
+  subscribeRoutePop,
   syncRouteUrl,
   type InstallQueryTarget,
 } from '../../lib/urlSync'
@@ -445,6 +446,9 @@ function WorkspaceProviderInner({
   const openPublishSheet = useCallback(
     (req: PublishSheetRequest) => {
       setSettingsPageOpen(false)
+      setAppSettingsSheet(null)
+      setInstallSheet(null)
+      setDomainsSheet(null)
       setSelectedAppSlug(req.app.slug)
       setActiveTabState('apps')
       setPublishSheet(req)
@@ -457,6 +461,25 @@ function WorkspaceProviderInner({
     setPublishSheet(null)
     syncRouteUrl('apps', selectedAppSlug, false)
   }, [selectedAppSlug])
+  useEffect(() => {
+    return subscribeRoutePop((route) => {
+      if (route.publishView && route.appSlug) {
+        const match = apps.find((a) => a.slug === route.appSlug)
+        if (match) {
+          setSelectedAppSlug(match.slug)
+          setActiveTabState('apps')
+          setPublishSheet({
+            app: match,
+            store: match.platforms.includes('ios') ? 'apple' : 'play',
+          })
+          return
+        }
+      }
+      setPublishSheet(null)
+      if (route.hasExplicitTab) setActiveTabState(route.tab)
+      if (route.appSlug) setSelectedAppSlug(route.appSlug)
+    })
+  }, [apps, setActiveTabState, setSelectedAppSlug])
   const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
   const closeAppSettingsSheet = useCallback(() => setAppSettingsSheet(null), [])
   const openConnectionsModal = useCallback((section: SettingsFocusSection = 'overview') => {

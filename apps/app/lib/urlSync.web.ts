@@ -69,7 +69,7 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, publishView = f
     if (publishView && appSlug) {
       const target = `/apps/${encodeURIComponent(appSlug)}/publish`
       if (url.pathname !== target || url.search) {
-        window.history.replaceState(null, '', target)
+        window.history.pushState(null, '', target)
       }
       return
     }
@@ -83,6 +83,15 @@ export function syncRouteUrl(tab: TabId, appSlug: string | null, publishView = f
   } catch {
     // Ignore history API errors in sandboxed iframes.
   }
+}
+
+export function subscribeRoutePop(
+  handler: (route: ReturnType<typeof readInitialRoute>) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const listener = () => handler(readInitialRoute())
+  window.addEventListener('popstate', listener)
+  return () => window.removeEventListener('popstate', listener)
 }
 
 export function loadDraftPrompt(): string {

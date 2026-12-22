@@ -26,6 +26,12 @@ export function syncRouteUrl(_tab: TabId, _appSlug: string | null, _publishView 
   // No-op on native platforms.
 }
 
+export function subscribeRoutePop(
+  _handler: (route: ReturnType<typeof readInitialRoute>) => void,
+): () => void {
+  return () => {}
+}
+
 export function loadDraftPrompt(): string {
   return ''
 }

@@ -39,4 +39,17 @@ test('app details opens full-screen Publishing page with dual state-machine pipe
   await app.getByRole('button', { name: 'Store listing' }).tap()
   await app.clock.advance(80)
   await expect(app.getByText('Store copy')).toExist()
+  await expect(app.getByText('Store compliance URLs')).toExist()
+  await expect(app.getByText('/legal/privacy')).toExist()
+  await expect(app.getByText('/legal/delete-account')).toExist()
+
+  // Store connections gear opens per-store setup; closing one does not close the other
+  await app.getByRole('button', { name: 'Store connections' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByRole('button', { name: 'Save App Store' })).toExist()
+  await expect(app.getByRole('button', { name: 'Save Google Play' })).toExist()
+  await app.getByRole('button', { name: 'Cancel' }).tap()
+  await app.clock.advance(80)
+  await expect(app.getByRole('button', { name: 'Save Google Play' })).toExist()
+  await expect(app.getByRole('button', { name: 'Submit to App Store' })).toExist()
 })

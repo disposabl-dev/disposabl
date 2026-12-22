@@ -271,6 +271,7 @@ export type ListingUpdateInput = {
 }
 
 export const APPLE_DISPLAY_OPTIONS = [
+  { value: 'APP_IPHONE_69', label: 'iPhone 6.9"' },
   { value: 'APP_IPHONE_67', label: 'iPhone 6.7"' },
   { value: 'APP_IPHONE_DUO', label: 'iPhone Duo' },
   { value: 'APP_IPHONE_61', label: 'iPhone 6.1"' },
@@ -328,7 +329,7 @@ export function getDemoListingSnapshot(store: StoreKind, locale = 'en-US'): Stor
         locale,
         name: 'Disposabl: Build Apps',
         subtitle: 'Apps, Games & AI Agents',
-        privacyPolicyUrl: 'https://www.disposabl.dev/privacy',
+        privacyPolicyUrl: 'https://www.disposabl.dev/legal/privacy',
       },
       versionLocalization: {
         id: 'demo_ver_loc',
@@ -341,7 +342,7 @@ export function getDemoListingSnapshot(store: StoreKind, locale = 'en-US'): Stor
           'Build real mobile apps, arcade games, and AI agents directly from your phone or Mac.',
         whatsNew:
           'Added iPhone Duo split-screen studio, refreshed showcase templates (RunClub, Neon Drift, Scout), and direct store management.',
-        supportUrl: 'https://www.disposabl.dev/support',
+        supportUrl: 'https://www.disposabl.dev/legal/support',
         marketingUrl: 'https://www.disposabl.dev',
       },
       reviewDetail: {
