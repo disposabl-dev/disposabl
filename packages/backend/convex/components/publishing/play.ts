@@ -24,11 +24,28 @@ export type PlayOverview = {
   consoleUrl: string;
 };
 
+export const PLAY_USERS_PERMISSIONS_URL =
+  "https://play.google.com/console/developers/users-and-permissions";
+
+export function formatPlayPermissionHelp(packageName: string, clientEmail?: string): string {
+  const acct = clientEmail || "your Google Play service account";
+  return [
+    `Google Play service account "${acct}" is missing required permissions for "${packageName}".`,
+    `Open ${PLAY_USERS_PERMISSIONS_URL}`,
+    `Steps: 1) Find and click "${acct}". 2) Open "App permissions" (or "Account permissions"). 3) Select "${packageName}" and enable: "View app information and download bulk reports", "Manage store presence" (Edit store listing, screenshots & metadata), "Release apps to testing tracks", and "Release to production, exclude devices, and use Play App Signing". 4) Click "Apply" and "Save changes", then retry.`,
+  ].join(" ");
+}
+
 export class PlayApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
-    readonly reason?: "in_review_conflict" | "changes_not_sent_for_review" | "draft_app" | "other",
+    readonly reason?:
+      | "in_review_conflict"
+      | "changes_not_sent_for_review"
+      | "draft_app"
+      | "permission_denied"
+      | "other",
   ) {
     super(message);
   }
@@ -92,8 +109,16 @@ async function mintGoogleAccessToken(serviceAccountJson: string, scope: string):
   return data.access_token;
 }
 
-function classifyPlayError(message: string): PlayApiError["reason"] {
+function classifyPlayError(message: string, status?: number): PlayApiError["reason"] {
   const lower = message.toLowerCase();
+  if (
+    status === 403 ||
+    lower.includes("caller does not have permission") ||
+    lower.includes("insufficient permission") ||
+    lower.includes("permission_denied")
+  ) {
+    return "permission_denied";
+  }
   if (lower.includes("changesnotsentforreview") || lower.includes("cannot be sent for review automatically")) {
     return "changes_not_sent_for_review";
   }
@@ -111,7 +136,7 @@ function classifyPlayError(message: string): PlayApiError["reason"] {
   return "other";
 }
 
-function createPublisherClient(packageName: string, accessToken: string) {
+function createPublisherClient(packageName: string, accessToken: string, clientEmail?: string) {
   const pkg = encodeURIComponent(packageName);
   return async <T = any>(
     method: "GET" | "POST" | "PUT" | "DELETE",
@@ -144,10 +169,15 @@ function createPublisherClient(packageName: string, accessToken: string) {
         typeof payload?.error?.message === "string"
           ? payload.error.message
           : `HTTP ${res.status}`;
+      const reason = classifyPlayError(apiMessage, res.status);
+      const detail =
+        reason === "permission_denied"
+          ? `${apiMessage}. ${formatPlayPermissionHelp(packageName, clientEmail)}`
+          : apiMessage;
       throw new PlayApiError(
-        `Google Play ${method} ${subPath}: ${apiMessage}`,
+        `Google Play ${method} ${subPath}: ${detail}`,
         res.status,
-        classifyPlayError(apiMessage),
+        reason,
       );
     }
     if (res.status === 204) return null as T;
@@ -198,8 +228,9 @@ export async function fetchPlayOverview(
   serviceAccountJson: string,
   packageName: string,
 ): Promise<PlayOverview> {
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(packageName, accessToken);
+  const api = createPublisherClient(packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -267,8 +298,9 @@ export async function promotePlayBuildToProduction(
   rolloutPercent: number;
   consoleUrl: string;
 }> {
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(params.packageName, accessToken);
+  const api = createPublisherClient(params.packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -331,8 +363,9 @@ export async function updatePlayProductionRollout(
   rolloutPercent: number;
   paused: boolean;
 }> {
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(params.packageName, accessToken);
+  const api = createPublisherClient(params.packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -431,8 +464,9 @@ export async function updatePlayStoreListing(
   consoleUrl: string;
 }> {
   const locale = input.locale?.trim() || "en-US";
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(input.packageName, accessToken);
+  const api = createPublisherClient(input.packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -564,8 +598,9 @@ export async function inspectPlayStoreListing(
   packageName: string,
   locale = "en-US",
 ): Promise<Record<string, unknown>> {
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(packageName, accessToken);
+  const api = createPublisherClient(packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -647,8 +682,9 @@ export async function deletePlayStoreImage(
   },
 ): Promise<{ locale: string; imageType: string; deletedId?: string; clearedAll: boolean }> {
   const locale = params.locale?.trim() || "en-US";
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(params.packageName, accessToken);
+  const api = createPublisherClient(params.packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
@@ -693,8 +729,9 @@ export async function uploadPlayStoreImages(
   consoleUrl: string;
 }> {
   const locale = params.locale?.trim() || "en-US";
+  const { clientEmail } = parseServiceAccount(serviceAccountJson);
   const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
-  const api = createPublisherClient(params.packageName, accessToken);
+  const api = createPublisherClient(params.packageName, accessToken, clientEmail);
   const edit = await api<{ id?: string }>("POST", "/edits", {});
   if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
   const editPath = `/edits/${encodeURIComponent(edit.id)}`;
