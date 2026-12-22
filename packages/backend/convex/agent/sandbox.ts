@@ -52,13 +52,27 @@ async function resolveSandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<R
   };
 }
 
+export class OutOfCreditsError extends Error {
+  balance: number;
+  plan: string | null;
+  constructor(balance = 0, plan: string | null = null) {
+    super("Out of credits");
+    this.name = "OutOfCreditsError";
+    this.balance = balance;
+    this.plan = plan;
+  }
+}
+
 export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadId: string, ref: SandboxRef, check: boolean, halted: () => Promise<boolean>, log: (event: string, durationMs: number, data?: Record<string, unknown>) => void): Promise<{ ready: boolean; peachReady?: Promise<void> }> {
   const t0 = Date.now();
   let row = await ctx.runQuery(boatComp.sandboxes.get, ref), envCache: Record<string, string> | undefined, actionKind = "warm";
   const getEnv = async () => (envCache ??= await resolveSandboxEnv(ctx, userId));
   const boot = async (kind: "create" | "recreate" | "resume") => {
     const ts = Date.now();
-    if (kind === "recreate") await boat.destroy(ctx, ref);
+    if (kind === "recreate") {
+      await ctx.runAction(internal.metering.flushSandboxBilling, { userId }).catch(() => {});
+      await boat.destroy(ctx, ref);
+    }
     const next = kind === "resume" ? await boat.resume(ctx, { ...ref, options: { ...OPTS, env: await getEnv() } }) : await boat.create(ctx, { ...ref, options: { ...OPTS, from: SANDBOX_SNAPSHOT, env: await getEnv() } });
     actionKind = kind;
     log(`sandbox_${kind}`, Date.now() - ts, { snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, state: next.state });
@@ -91,6 +105,7 @@ export async function ensureSandbox(ctx: ActionCtx, userId: Id<"users">, threadI
       }).then(() => undefined, () => undefined);
     }
   }
+  await ctx.runMutation(internal.metering.startSandboxBilling, { userId });
   log("sandbox_ready", Date.now() - t0, { actionKind, snapshot: SANDBOX_SNAPSHOT, type: SANDBOX_TYPE, threadId });
   return { ready: true, peachReady };
 }
@@ -133,12 +148,32 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
     const start = Math.max(0, (offset ?? 1) - 1), lines = content.split("\n");
     return trim(lines.slice(start, limit !== undefined ? start + Math.max(1, limit) : lines.length).join("\n"));
   });
-  const webSearch = hostTool<{ query: string; maxResults?: number }>("web_search", "Search the web via Convex AI Gateway native grounding.", { query: "string", maxResults: "integer" }, ["query"], false, async ({ query, maxResults }, { signal }) => {
+  const webSearch = hostTool<{ query: string; maxResults?: number }>("web_search", "Search the web via Convex AI Gateway native grounding.", { query: "string", maxResults: "integer" }, ["query"], false, async ({ query, maxResults }, { signal, executionId }) => {
     signal.throwIfAborted();
+    const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
+    if (creditCheck?.enabled && !creditCheck.allowed) {
+      throw new OutOfCreditsError(creditCheck.effectiveBalance, creditCheck.plan);
+    }
+    const t0 = Date.now();
     const res = await fetch(`${gatewayBaseUrl}/chat/completions`, { method: "POST", redirect: "manual", signal, headers: { Authorization: `Bearer ${await getServiceToken("ai-gateway")}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: MODELS.webSearch, user: userId, web_search_options: { search_context_size: "medium" }, plugins: [{ id: "web", engine: "native", max_results: Math.max(1, Math.min(10, Math.floor(maxResults ?? 5))) }], messages: [{ role: "system", content: "Return concise, factual answers with versions, dates, and cited URLs." }, { role: "user", content: query }] }) });
     if (!res.ok) throw new Error(`Web search failed (${res.status}): ${(await res.text().catch(() => "")).slice(0, 300)}`);
     const json = (await res.json()) as { choices?: Array<{ message?: { content?: string; annotations?: Array<{ type?: string; url_citation?: { title?: string; url?: string } }> } }>; usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number }; cost?: number } };
-    if (json.usage) onUsage({ inputTokens: json.usage.prompt_tokens, outputTokens: json.usage.completion_tokens, cacheReadTokens: json.usage.prompt_tokens_details?.cached_tokens, cost: json.usage.cost });
+    if (json.usage) {
+      onUsage({ inputTokens: json.usage.prompt_tokens, outputTokens: json.usage.completion_tokens, cacheReadTokens: json.usage.prompt_tokens_details?.cached_tokens, cost: json.usage.cost });
+      await ctx.runAction(internal.metering.settleAiUsage, {
+        userId,
+        model: MODELS.webSearch,
+        actionName: "tool.web_search",
+        idempotencyKey: `ws:${userId}:${executionId ?? Date.now()}:${Date.now()}`,
+        ...(typeof json.usage.prompt_tokens === "number" ? { promptTokens: json.usage.prompt_tokens } : {}),
+        ...(typeof json.usage.completion_tokens === "number" ? { completionTokens: json.usage.completion_tokens } : {}),
+        ...(typeof json.usage.prompt_tokens_details?.cached_tokens === "number" ? { cachedTokens: json.usage.prompt_tokens_details.cached_tokens } : {}),
+        ...(typeof json.usage.cost === "number" && Number.isFinite(json.usage.cost) ? { costUsd: json.usage.cost } : {}),
+        latencyMs: Date.now() - t0,
+      }).catch((err) => {
+        console.error(JSON.stringify({ category: "metering", event: "web_search_settle_failed", userId, error: err instanceof Error ? err.message : String(err) }));
+      });
+    }
     const msg = json.choices?.[0]?.message;
     return { query, answer: trim(msg?.content?.trim() ?? ""), sources: (msg?.annotations ?? []).filter((a) => a.type === "url_citation" && a.url_citation?.url).map((a) => ({ title: a.url_citation!.title ?? a.url_citation!.url!, url: a.url_citation!.url! })) };
   });

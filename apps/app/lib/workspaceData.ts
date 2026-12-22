@@ -698,7 +698,9 @@ export function useLiveWorkspaceData(
 
   const liveApps = useQuery(api.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
-  const liveBalance = useQuery(api.payments.cachedBalance, {})
+  const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(
+    null,
+  )
   const createAction = useAction(api.apps.index.create)
   const deleteAction = useAction(api.apps.index.delete)
   const liveConnections = useQuery(api.connections.index.status, {})
@@ -925,8 +927,27 @@ export function useLiveWorkspaceData(
   )
 
   const refreshBalance = useCallback(async () => {
-    await fetchPaymentStatus({}).catch(() => {})
+    try {
+      const next = await fetchPaymentStatus({})
+      if (next) {
+        setLiveBalance({ credits: next.credits, plan: next.plan })
+      }
+    } catch {
+      // Keep last known balance on transient network error.
+    }
   }, [fetchPaymentStatus])
+
+  const prevChatActiveRef = useRef(false)
+  useEffect(() => {
+    void refreshBalance()
+  }, [refreshBalance])
+  useEffect(() => {
+    const isActive = Boolean(effectiveHistory?.isActive)
+    if (prevChatActiveRef.current && !isActive) {
+      void refreshBalance()
+    }
+    prevChatActiveRef.current = isActive
+  }, [effectiveHistory?.isActive, refreshBalance])
 
   const loadEarlierMessages = useCallback(() => {
     if (!effectiveHistory?.hasMore || loadingEarlier) return

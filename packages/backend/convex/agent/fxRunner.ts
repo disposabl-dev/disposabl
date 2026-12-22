@@ -2,7 +2,7 @@
 
 import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev/agent";
 import { boatError } from "@boatdev/convex";
-import { creditsFromUsage, isSubscription, plans, topups } from "@disposabl/kit/payments";
+import { isSubscription, plans, topups } from "@disposabl/kit/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
@@ -16,7 +16,7 @@ import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, 
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
 import { createRevylMcpAdapter } from "./revylMcp";
-import { buildSandboxTools, detectImageMediaType, ensureSandbox, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
+import { buildSandboxTools, detectImageMediaType, ensureSandbox, OutOfCreditsError, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
 
 const { agent: agentComp, files } = components;
 const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
@@ -31,9 +31,64 @@ const addUsage = (t: Usage, u?: FxUsage & { cost?: number }) => {
   if (typeof u.cost === "number" && Number.isFinite(u.cost)) { t.costUsd += u.cost; t.hasCost = true; }
 };
 
-const createGatewayFetch = (sessionId: string, userId: string, onErr?: (s: number, m: string) => void): FxFetch => async (input, init) => {
+async function postOutOfCreditsCard(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  threadId: string,
+  order: number,
+  plan: string | null,
+) {
+  const sortedPlans = [...plans].sort((a, b) => a.dollars - b.dollars);
+  const currentPlan = sortedPlans.find((p) => p.id === plan) ?? null;
+  const eligiblePlans = currentPlan
+    ? sortedPlans.filter((p) => p.dollars > currentPlan.dollars)
+    : sortedPlans;
+  const eligibleProducts = [...eligiblePlans, ...topups];
+  const checkouts = await Promise.all(
+    eligibleProducts.map(async (item) => {
+      const res = await ctx.runAction(internal.payments.checkout, { userId, productId: item.id }).catch(() => null);
+      return { item, url: res?.url ?? null };
+    }),
+  );
+  const links = checkouts
+    .map(({ item, url }) => {
+      const sub = isSubscription(item);
+      const price = `$${item.dollars}${sub ? "/mo" : " once"}`;
+      const detail = `${item.name} — ${price} (${item.credits.toLocaleString()} credits)`;
+      return url ? `- [${detail}](${url}) <!-- product:${item.id} -->` : `- **${item.name}** — ${price} (${item.credits.toLocaleString()} credits)`;
+    })
+    .join("\n");
+  const heading = currentPlan
+    ? eligiblePlans.length > 0
+      ? "You're out of credits. Upgrade your plan or add a credit pack to keep building:"
+      : "You're out of credits. Add a credit pack to keep building:"
+    : "Add credits or choose a plan to start building:";
+  const outOfCreditsMsg = ["[[disposabl:billing]]", heading, links].join("\n\n");
+  await saveMessage(ctx, agentComp, {
+    threadId,
+    userId,
+    order,
+    message: { role: "assistant", content: outOfCreditsMsg },
+    metadata: { status: "success" },
+  });
+}
+
+const createGatewayFetch = (
+  ctx: ActionCtx,
+  sessionId: string,
+  userId: Id<"users">,
+  onErr?: (s: number, m: string) => void,
+  onOutOfCredits?: (err: OutOfCreditsError) => void,
+): FxFetch => async (input, init) => {
   let nextInit = init;
   if (input.endsWith("/chat/completions") && init?.body) {
+    // Check live Autumn balance before every single LLM request across main turns and subagents.
+    const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
+    if (creditCheck?.enabled && !creditCheck.allowed) {
+      const err = new OutOfCreditsError(creditCheck.effectiveBalance, creditCheck.plan);
+      onOutOfCredits?.(err);
+      throw err;
+    }
     const raw = typeof init.body === "string" ? init.body : init.body instanceof Uint8Array || init.body instanceof ArrayBuffer ? new TextDecoder().decode(init.body) : null;
     if (raw) try { const b = JSON.parse(raw) as Record<string, unknown>; Object.assign(b, { session_id: sessionId, prompt_cache_key: sessionId, user: userId, cache_control: b.cache_control ?? { type: "ephemeral" }, ...(Array.isArray(b.tools) && b.tools.length > 0 && b.tool_choice === undefined && { tool_choice: "auto" }) }); nextInit = { ...init, body: JSON.stringify(b) }; } catch { /* ignore */ }
   }
@@ -42,14 +97,14 @@ const createGatewayFetch = (sessionId: string, userId: string, onErr?: (s: numbe
   return res;
 };
 
-const makeEngine = (p: { gatewayBaseUrl: string; model: FxModelOptions; sessionId: string; userId: string; instructions: string; tools: FxTool[]; persistence?: ReturnType<typeof createConvexPersistence>; extraIds?: readonly string[]; onErr?: (s: number, m: string) => void; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) => {
-  const base = { provider: buildConvexGatewayProvider(p.gatewayBaseUrl, p.extraIds), model: p.model, sessionId: p.sessionId, instructions: p.instructions, tools: p.tools, credentials: async () => ({ apiKey: await getServiceToken("ai-gateway") }), fetch: createGatewayFetch(p.sessionId, p.userId, p.onErr), ...(p.observe && { observe: p.observe }) };
+const makeEngine = (p: { ctx: ActionCtx; gatewayBaseUrl: string; model: FxModelOptions; sessionId: string; userId: Id<"users">; instructions: string; tools: FxTool[]; persistence?: ReturnType<typeof createConvexPersistence>; extraIds?: readonly string[]; onErr?: (s: number, m: string) => void; onOutOfCredits?: (err: OutOfCreditsError) => void; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) => {
+  const base = { provider: buildConvexGatewayProvider(p.gatewayBaseUrl, p.extraIds), model: p.model, sessionId: p.sessionId, instructions: p.instructions, tools: p.tools, credentials: async () => ({ apiKey: await getServiceToken("ai-gateway") }), fetch: createGatewayFetch(p.ctx, p.sessionId, p.userId, p.onErr, p.onOutOfCredits), ...(p.observe && { observe: p.observe }) };
   return p.persistence ? createFxEngine({ ...base, persistence: p.persistence }) : createFxEngine(base);
 };
 
 const ALL_ROLES = ["architect", "design", "frontend", "ios", "android", "qa", "cto", "reviewer"] as const;
 const REVYL_ROLES = new Set<SubagentRole>(["qa", "ios", "android", "cto", "reviewer"]);
-type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => void; deadlineMs: number; peachReady?: Promise<void>; imageCache: ImageCache };
+type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => void; deadlineMs: number; peachReady?: Promise<void>; imageCache: ImageCache; onOutOfCredits?: (err: OutOfCreditsError) => void; pendingMeters: Array<Promise<unknown>> };
 
 async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentRole; task: string; model?: string; readOnly?: boolean; extraSystem?: string; executionId: string; signal: AbortSignal; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) {
   const t0 = Date.now(), base = MODELS.subagents[opts.role] ?? MODELS.subagents.frontend, chosen = opts.model?.trim() ? { id: opts.model.trim(), effort: base.effort } : base;
@@ -57,8 +112,40 @@ async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentR
   const childTimeoutMs = Math.min(240_000, Math.max(45_000, p.deadlineMs - Date.now()));
   const childSignal = AbortSignal.any([opts.signal, AbortSignal.timeout(childTimeoutMs)]);
   const revylTools = REVYL_ROLES.has(opts.role) ? p.revyl.tools : [];
+  const childModels = new Map<number, string>();
+  const childObserve: NonNullable<Parameters<typeof createFxEngine>[0]["observe"]> = {
+    onEvent(ev) {
+      void opts.observe?.onEvent(ev);
+      if (ev.type === "model.start") {
+        childModels.set(ev.data.modelCallId, ev.data.model);
+      } else if (ev.type === "model.end" && ev.data.usage) {
+        const u = ev.data.usage;
+        const model = childModels.get(ev.data.modelCallId) ?? chosen.id;
+        childModels.delete(ev.data.modelCallId);
+        addUsage(p.usage, {
+          ...(typeof u.inputTokens === "number" && { inputTokens: u.inputTokens }),
+          ...(typeof u.outputTokens === "number" && { outputTokens: u.outputTokens }),
+          ...(typeof u.cacheReadTokens === "number" && { cacheReadTokens: u.cacheReadTokens }),
+        });
+        p.pendingMeters.push(
+          p.ctx.runAction(internal.metering.settleAiUsage, {
+            userId: p.userId,
+            model,
+            actionName: `subagent.${opts.role}`,
+            idempotencyKey: `${p.threadId}:${opts.label}:${opts.executionId}:m${ev.data.modelCallId}`,
+            ...(typeof u.inputTokens === "number" && { promptTokens: u.inputTokens }),
+            ...(typeof u.outputTokens === "number" && { completionTokens: u.outputTokens }),
+            ...(typeof u.cacheReadTokens === "number" && { cachedTokens: u.cacheReadTokens }),
+            ...(ev.data.error && { error: ev.data.error.slice(0, 200) }),
+          }).catch((err) => {
+            console.error(JSON.stringify({ category: "metering", event: "child_settle_failed", userId: p.userId, error: err instanceof Error ? err.message : String(err) }));
+          }),
+        );
+      }
+    },
+  };
   const child = await makeEngine({
-    gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: opts.observe,
+    ctx: p.ctx, gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: childObserve, onOutOfCredits: p.onOutOfCredits,
     sessionId: `${p.threadId}-${opts.label}-${opts.executionId}`.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255),
     instructions: [ROLE_PROMPTS[opts.role], opts.extraSystem, "SPEED DISCIPLINE: Batch parallel `read_file` / `write_file` calls and finish your assignment in <=12 tool calls (~60–110s). Return a crisp, verified engineering/design report with exact file paths.", p.skills.instructions, revylTools.length ? p.revyl.instructions : ""].filter(Boolean).join("\n\n"),
     tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly, peachReady: p.peachReady, imageCache: p.imageCache }), ...revylTools, ...p.skills.tools],
@@ -205,42 +292,12 @@ export const runTurn = internalAction({
       if (!promptDoc || (promptDoc.order === activeOrder && promptDoc.status === "failed" && promptDoc.error === stopped) || (await halted())) return { kind: "done" };
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
 
-      const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
+      const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
       if (creditCheck?.enabled && !creditCheck.allowed) {
-        const sortedPlans = [...plans].sort((a, b) => a.dollars - b.dollars);
-        const currentPlan = sortedPlans.find((p) => p.id === creditCheck.plan) ?? null;
-        const eligiblePlans = currentPlan
-          ? sortedPlans.filter((p) => p.dollars > currentPlan.dollars)
-          : sortedPlans;
-        const eligibleProducts = [...eligiblePlans, ...topups];
-        const checkouts = await Promise.all(
-          eligibleProducts.map(async (item) => {
-            const res = await ctx.runAction(internal.payments.checkout, { userId, productId: item.id }).catch(() => null);
-            return { item, url: res?.url ?? null };
-          }),
-        );
-        const links = checkouts
-          .map(({ item, url }) => {
-            const sub = isSubscription(item);
-            const price = `$${item.dollars}${sub ? "/mo" : " once"}`;
-            const detail = `${item.name} — ${price} (${item.credits.toLocaleString()} credits)`;
-            return url ? `- [${detail}](${url}) <!-- product:${item.id} -->` : `- **${item.name}** — ${price} (${item.credits.toLocaleString()} credits)`;
-          })
-          .join("\n");
-        const heading = currentPlan
-          ? eligiblePlans.length > 0
-            ? "You're out of credits. Upgrade your plan or add a credit pack to keep building:"
-            : "You're out of credits. Add a credit pack to keep building:"
-          : "Add credits or choose a plan to start building:";
-        const outOfCreditsMsg = ["[[disposabl:billing]]", heading, links].join("\n\n");
-        await saveMessage(ctx, agentComp, {
-          threadId,
-          userId,
-          order: activeOrder,
-          message: { role: "assistant", content: outOfCreditsMsg },
-          metadata: { status: "success" },
-        });
-        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.balance, plan: creditCheck.plan });
+        await ctx.runAction(internal.metering.flushSandboxBilling, { userId }).catch(() => {});
+        await ctx.runMutation(internal.metering.haltForOutOfCredits, { userId }).catch(() => {});
+        await postOutOfCreditsCard(ctx, userId, threadId, activeOrder, creditCheck.plan);
+        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.effectiveBalance, unbilledMinutes: creditCheck.unbilledMinutes, plan: creditCheck.plan });
         return { kind: "done" };
       }
 
@@ -278,24 +335,45 @@ export const runTurn = internalAction({
       if (latestPending.order > activeOrder) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: latestPending.order }); activeOrder = latestPending.order; activePromptId = latestPending._id; }
 
       const gatewayBaseUrl = `${(rawGatewayUrl || GATEWAY_HOST).replace(/\/+$/, "")}/v1`, usage: Usage = { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, costUsd: 0, hasTokens: false, hasCost: false };
-      let observedUsage = false;
+      let outOfCreditsErr: OutOfCreditsError | null = null;
+      const pendingMeters: Array<Promise<unknown>> = [];
+      const modelByCall = new Map<number, string>();
       const observeUsage: NonNullable<Parameters<typeof createFxEngine>[0]["observe"]> = {
         onEvent(ev) {
-          if (ev.type === "model.end" && ev.data.usage) {
-            observedUsage = true;
+          if (ev.type === "model.start") {
+            modelByCall.set(ev.data.modelCallId, ev.data.model);
+          } else if (ev.type === "model.end" && ev.data.usage) {
+            const u = ev.data.usage;
+            const model = modelByCall.get(ev.data.modelCallId) ?? MODELS.main.id;
+            modelByCall.delete(ev.data.modelCallId);
             addUsage(usage, {
-              ...(typeof ev.data.usage.inputTokens === "number" && { inputTokens: ev.data.usage.inputTokens }),
-              ...(typeof ev.data.usage.outputTokens === "number" && { outputTokens: ev.data.usage.outputTokens }),
-              ...(typeof ev.data.usage.cacheReadTokens === "number" && { cacheReadTokens: ev.data.usage.cacheReadTokens }),
+              ...(typeof u.inputTokens === "number" && { inputTokens: u.inputTokens }),
+              ...(typeof u.outputTokens === "number" && { outputTokens: u.outputTokens }),
+              ...(typeof u.cacheReadTokens === "number" && { cacheReadTokens: u.cacheReadTokens }),
             });
+            pendingMeters.push(
+              ctx.runAction(internal.metering.settleAiUsage, {
+                userId,
+                model,
+                actionName: "agent.main",
+                idempotencyKey: `${threadId}:${activeOrder}:s${stepIndex}:m${ev.data.modelCallId}`,
+                ...(typeof u.inputTokens === "number" && { promptTokens: u.inputTokens }),
+                ...(typeof u.outputTokens === "number" && { completionTokens: u.outputTokens }),
+                ...(typeof u.cacheReadTokens === "number" && { cachedTokens: u.cacheReadTokens }),
+                ...(ev.data.error && { error: ev.data.error.slice(0, 200) }),
+              }).catch((err) => {
+                console.error(JSON.stringify({ category: "metering", event: "main_settle_failed", userId, error: err instanceof Error ? err.message : String(err) }));
+              }),
+            );
           }
         },
       };
       let permanentErr: { status: number; message: string } | null = null, fallbackResume = false;
       const imageCache: ImageCache = new Map();
-      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS, peachReady: sandboxRes.peachReady, imageCache };
+      const onOutOfCredits = (err: OutOfCreditsError) => { outOfCreditsErr ??= err; };
+      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS, peachReady: sandboxRes.peachReady, imageCache, onOutOfCredits, pendingMeters };
       const engOpts = {
-        gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId, observe: observeUsage,
+        ctx, gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId, observe: observeUsage, onOutOfCredits,
         instructions: [BASE_INSTRUCTIONS, skills.instructions, revyl.instructions].filter(Boolean).join("\n\n"),
         tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u), peachReady: sandboxRes.peachReady, imageCache }), ...revyl.tools, buildSubagentTool(childCtx), buildTeamRunTool(childCtx), buildCtoReviewTool(childCtx), ...skills.tools],
         onErr: (status: number, message: string) => { log("agent", "gateway_error", undefined, { stepIndex, status, message: message.slice(0, 300) }); if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
@@ -376,10 +454,18 @@ export const runTurn = internalAction({
         }
 
         await closeText();
-        const result = await fxTurn.result.catch((err) => { if (handedOff || ctrl.signal.aborted) return { stopReason: handedOff ? ("yielded" as const) : ("cancelled" as const), usage: {} }; throw err; });
-        if (!observedUsage) addUsage(usage, result.usage);
-        void log("agent", "turn_result", Date.now() - tTurn, { stepIndex, stopReason: result.stopReason, handedOff, toolCalls: tools.size, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd });
+        const result = await fxTurn.result.catch((err) => { if (handedOff || ctrl.signal.aborted || err instanceof OutOfCreditsError) return { stopReason: handedOff ? ("yielded" as const) : ("cancelled" as const), usage: {} }; throw err; });
+        void log("agent", "turn_result", Date.now() - tTurn, { stepIndex, stopReason: result.stopReason, handedOff, outOfCredits: Boolean(outOfCreditsErr), toolCalls: tools.size, inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens, costUsd: usage.costUsd });
 
+        if (outOfCreditsErr) {
+          await streamer.finish().catch(() => {});
+          await persistStep().catch(() => {});
+          await ctx.runAction(internal.metering.flushSandboxBilling, { userId }).catch(() => {});
+          await ctx.runMutation(internal.metering.haltForOutOfCredits, { userId }).catch(() => {});
+          await postOutOfCreditsCard(ctx, userId, threadId, activeOrder, (outOfCreditsErr as OutOfCreditsError).plan);
+          log("agent", "credit_gate_blocked_mid_turn", Date.now() - tTurn, { stepIndex, balance: (outOfCreditsErr as OutOfCreditsError).balance, plan: (outOfCreditsErr as OutOfCreditsError).plan });
+          return { kind: "done" };
+        }
         if (handedOff || result.stopReason === "yielded") { await streamer.finish().catch(() => {}); await persistStep(); return { kind: "continue", promptMessageId: activePromptId, order: activeOrder, resume: true, nextStepIndex: stepIndex + 1 }; }
         if (ctrl.signal.aborted || (await halted())) { await streamer.fail(stopped).catch(() => {}); await saveFailed(assistantText); return { kind: "done" }; }
         if (permanentErr) { await streamer.fail((permanentErr as { message: string }).message || "Gateway error").catch(() => {}); return { kind: "failed" }; }
@@ -393,6 +479,16 @@ export const runTurn = internalAction({
         if (nextSteered) { await ctx.runMutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: nextSteered.order }); return { kind: "continue", promptMessageId: nextSteered._id, order: nextSteered.order, resume: false, nextStepIndex: stepIndex + 1 }; }
         return { kind: "done" };
       } catch (err) {
+        if (err instanceof OutOfCreditsError || outOfCreditsErr) {
+          const ooc = (err instanceof OutOfCreditsError ? err : outOfCreditsErr)!;
+          await streamer.finish().catch(() => {});
+          await persistStep().catch(() => {});
+          await ctx.runAction(internal.metering.flushSandboxBilling, { userId }).catch(() => {});
+          await ctx.runMutation(internal.metering.haltForOutOfCredits, { userId }).catch(() => {});
+          await postOutOfCreditsCard(ctx, userId, threadId, activeOrder, ooc.plan);
+          log("agent", "credit_gate_blocked_mid_turn", Date.now() - tTurn, { stepIndex, balance: ooc.balance, plan: ooc.plan });
+          return { kind: "done" };
+        }
         const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
         void log("agent", "turn_error", Date.now() - tTurn, { stepIndex, resume, phase: "inner", message: msg.slice(0, 400) });
         await streamer.fail(msg).catch(() => {});
@@ -403,12 +499,8 @@ export const runTurn = internalAction({
         }
         throw err;
       } finally {
-        if (usage.hasTokens || usage.hasCost) {
-          await ctx.runMutation(internal.agent.internal.recordUsage, { userId, ...(usage.hasTokens && { inputTokens: usage.inputTokens, cachedInputTokens: usage.cachedInputTokens, outputTokens: usage.outputTokens }), ...(usage.hasCost && { costUsd: usage.costUsd }) }).catch(() => {});
-          const creditsUsed = creditsFromUsage(usage);
-          if (creditsUsed > 0) {
-            await ctx.runAction(internal.stores.deductCredits, { userId, credits: creditsUsed, idempotencyKey: `${threadId}:${activeOrder}:s${stepIndex}` }).catch(() => {});
-          }
+        if (pendingMeters.length) {
+          await Promise.allSettled(pendingMeters);
         }
         await engine.close().catch(() => {});
         await revyl.close().catch(() => {});

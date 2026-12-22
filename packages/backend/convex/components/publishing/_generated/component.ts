@@ -133,6 +133,20 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         Name
       >;
+      commitAppleMediaAsset: FunctionReference<
+        "action",
+        "internal",
+        {
+          appleCreds: { issuerId: string; keyId: string; privateKey: string };
+          assetId: string;
+          fileName: string;
+          kind: "screenshot" | "preview";
+          md5Hex: string;
+          previewFrameTimeCode?: string;
+        },
+        { errors?: Array<string>; fileName: string; id: string; state: string },
+        Name
+      >;
       configureStore: FunctionReference<
         "action",
         "internal",
@@ -167,6 +181,29 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           updatedAt: number;
           webhookActive: boolean;
           webhookWarning?: string;
+        },
+        Name
+      >;
+      deleteMediaAsset: FunctionReference<
+        "action",
+        "internal",
+        {
+          appId: string;
+          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
+          assetId?: string;
+          imageType?: string;
+          kind?: "screenshot" | "preview";
+          locale?: string;
+          playServiceAccountJson?: string;
+          store: "apple" | "play";
+        },
+        {
+          assetId?: string;
+          changesNotSentForReview?: boolean;
+          clearedAll?: boolean;
+          deleted: boolean;
+          imageType?: string;
+          store: "apple" | "play";
         },
         Name
       >;
@@ -464,6 +501,19 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         Name
       >;
+      inspectListing: FunctionReference<
+        "action",
+        "internal",
+        {
+          appId: string;
+          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
+          locale?: string;
+          playServiceAccountJson?: string;
+          store: "apple" | "play";
+        },
+        any,
+        Name
+      >;
       listBuilds: FunctionReference<
         "action",
         "internal",
@@ -499,6 +549,28 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           store: "apple" | "play";
           userId: string;
         }>,
+        Name
+      >;
+      prepareAppleMedia: FunctionReference<
+        "action",
+        "internal",
+        {
+          appId: string;
+          appleCreds: { issuerId: string; keyId: string; privateKey: string };
+          kind: "screenshot" | "preview";
+          locale: string;
+          mediaType: string;
+          replace: boolean;
+          versionName?: string;
+        },
+        {
+          consoleUrl: string;
+          deletedCount: number;
+          localizationId: string;
+          setId: string;
+          storeVersionId: string;
+          versionName: string;
+        },
         Name
       >;
       purgeApp: FunctionReference<
@@ -563,6 +635,29 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           updatedAt: number;
           versionName: string;
           whatsNew?: string;
+        },
+        Name
+      >;
+      reserveAppleMediaAsset: FunctionReference<
+        "action",
+        "internal",
+        {
+          appleCreds: { issuerId: string; keyId: string; privateKey: string };
+          fileName: string;
+          fileSize: number;
+          kind: "screenshot" | "preview";
+          previewFrameTimeCode?: string;
+          setId: string;
+        },
+        {
+          id: string;
+          uploadOperations: Array<{
+            length: number;
+            method?: string;
+            offset: number;
+            requestHeaders?: Array<{ name: string; value: string }>;
+            url: string;
+          }>;
         },
         Name
       >;
@@ -631,6 +726,54 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         Name
       >;
+      updateListing: FunctionReference<
+        "action",
+        "internal",
+        {
+          appId: string;
+          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
+          contactEmail?: string;
+          contactFirstName?: string;
+          contactLastName?: string;
+          contactPhone?: string;
+          contactWebsite?: string;
+          copyright?: string;
+          defaultLanguage?: string;
+          demoAccountName?: string;
+          demoAccountPassword?: string;
+          demoAccountRequired?: boolean;
+          description?: string;
+          keywords?: string;
+          locale?: string;
+          marketingUrl?: string;
+          playServiceAccountJson?: string;
+          primaryCategory?: string;
+          privacyPolicyUrl?: string;
+          promotionalText?: string;
+          reviewNotes?: string;
+          secondaryCategory?: string;
+          shortDescription?: string;
+          store: "apple" | "play";
+          subtitle?: string;
+          supportUrl?: string;
+          title?: string;
+          track?: string;
+          versionCode?: string;
+          versionName?: string;
+          videoUrl?: string;
+          whatsNew?: string;
+        },
+        {
+          changesNotSentForReview?: boolean;
+          consoleUrl: string;
+          locale: string;
+          store: "apple" | "play";
+          storeVersionId?: string;
+          updatedFields: Array<string>;
+          versionName?: string;
+        },
+        Name
+      >;
       updateRollout: FunctionReference<
         "action",
         "internal",
@@ -685,154 +828,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           updatedAt: number;
           versionName: string;
           whatsNew?: string;
-        },
-        Name
-      >;
-      commitAppleMediaAsset: FunctionReference<
-        "action",
-        "internal",
-        {
-          appleCreds: { issuerId: string; keyId: string; privateKey: string };
-          assetId: string;
-          fileName: string;
-          kind: "screenshot" | "preview";
-          md5Hex: string;
-          previewFrameTimeCode?: string;
-        },
-        {
-          errors?: Array<string>;
-          fileName: string;
-          id: string;
-          state: string;
-        },
-        Name
-      >;
-      inspectListing: FunctionReference<
-        "action",
-        "internal",
-        {
-          appId: string;
-          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
-          locale?: string;
-          playServiceAccountJson?: string;
-          store: "apple" | "play";
-        },
-        any,
-        Name
-      >;
-      prepareAppleMedia: FunctionReference<
-        "action",
-        "internal",
-        {
-          appId: string;
-          appleCreds: { issuerId: string; keyId: string; privateKey: string };
-          kind: "screenshot" | "preview";
-          locale: string;
-          mediaType: string;
-          replace: boolean;
-          versionName?: string;
-        },
-        {
-          consoleUrl: string;
-          deletedCount: number;
-          localizationId: string;
-          setId: string;
-          storeVersionId: string;
-          versionName: string;
-        },
-        Name
-      >;
-      reserveAppleMediaAsset: FunctionReference<
-        "action",
-        "internal",
-        {
-          appleCreds: { issuerId: string; keyId: string; privateKey: string };
-          fileName: string;
-          fileSize: number;
-          kind: "screenshot" | "preview";
-          previewFrameTimeCode?: string;
-          setId: string;
-        },
-        {
-          id: string;
-          uploadOperations: Array<{
-            length: number;
-            method?: string;
-            offset: number;
-            requestHeaders?: Array<{ name: string; value: string }>;
-            url: string;
-          }>;
-        },
-        Name
-      >;
-      updateListing: FunctionReference<
-        "action",
-        "internal",
-        {
-          appId: string;
-          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
-          contactEmail?: string;
-          contactFirstName?: string;
-          contactLastName?: string;
-          contactPhone?: string;
-          contactWebsite?: string;
-          copyright?: string;
-          demoAccountName?: string;
-          demoAccountPassword?: string;
-          demoAccountRequired?: boolean;
-          description?: string;
-          keywords?: string;
-          locale?: string;
-          marketingUrl?: string;
-          playServiceAccountJson?: string;
-          primaryCategory?: string;
-          privacyPolicyUrl?: string;
-          promotionalText?: string;
-          reviewNotes?: string;
-          secondaryCategory?: string;
-          shortDescription?: string;
-          store: "apple" | "play";
-          subtitle?: string;
-          supportUrl?: string;
-          title?: string;
-          versionName?: string;
-          videoUrl?: string;
-          defaultLanguage?: string;
-          track?: string;
-          versionCode?: string;
-          whatsNew?: string;
-        },
-        {
-          changesNotSentForReview?: boolean;
-          consoleUrl: string;
-          locale: string;
-          store: "apple" | "play";
-          storeVersionId?: string;
-          updatedFields: Array<string>;
-          versionName?: string;
-        },
-        Name
-      >;
-      deleteMediaAsset: FunctionReference<
-        "action",
-        "internal",
-        {
-          appId: string;
-          appleCreds?: { issuerId: string; keyId: string; privateKey: string };
-          assetId?: string;
-          imageType?: string;
-          kind?: "screenshot" | "preview";
-          locale?: string;
-          playServiceAccountJson?: string;
-          store: "apple" | "play";
-        },
-        {
-          assetId?: string;
-          changesNotSentForReview?: boolean;
-          clearedAll?: boolean;
-          deleted: boolean;
-          imageType?: string;
-          store: "apple" | "play";
         },
         Name
       >;

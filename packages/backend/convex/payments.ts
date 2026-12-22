@@ -1,4 +1,3 @@
-import { getAuthUserId } from "@convex-dev/auth/server";
 import { paymentsEnabled } from "@disposabl/kit/features";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { internalAction } from "@disposabl/kit/server/lib/functions";
@@ -13,66 +12,14 @@ import {
 } from "@disposabl/kit/server/payments/config";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
-import { action, env, internalMutation, internalQuery, query } from "./_generated/server";
+import { action, env, internalMutation, internalQuery } from "./_generated/server";
 
 const identity = { userId: v.id("users") };
 const product = { productId: v.string() };
 const link = v.object({ url: v.string() });
-const cachedStatus = v.object({
-  credits: v.number(),
-  plan: v.union(v.string(), v.null()),
-  source: v.union(mobileStore, v.literal("test"), v.literal("web"), v.null()),
-  sandbox: v.boolean(),
-  updatedAt: v.number(),
-});
 
 const account = (userId: string) => billing(autumnKey(env), userId);
 const webOrigin = () => env.PUBLISHING_WEBHOOK_ORIGIN?.trim() || env.CONVEX_SITE_URL;
-
-export const writeBalance = internalMutation({
-  args: {
-    ...identity,
-    credits: v.number(),
-    plan: v.union(v.string(), v.null()),
-    source: v.union(mobileStore, v.literal("test"), v.literal("web"), v.null()),
-    sandbox: v.boolean(),
-  },
-  returns: v.null(),
-  handler: async (ctx, { userId, credits, plan, source, sandbox }) => {
-    const existing = await ctx.db
-      .query("creditBalances")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    const patch = { credits, plan, source, sandbox, updatedAt: Date.now() };
-    if (existing) {
-      await ctx.db.patch("creditBalances", existing._id, patch);
-    } else {
-      await ctx.db.insert("creditBalances", { userId, ...patch });
-    }
-    return null;
-  },
-});
-
-export const cachedBalance = query({
-  args: {},
-  returns: v.union(cachedStatus, v.null()),
-  handler: async (ctx) => {
-    const userId = await getAuthUserId(ctx);
-    if (!userId) return null;
-    const row = await ctx.db
-      .query("creditBalances")
-      .withIndex("by_user", (q) => q.eq("userId", userId))
-      .unique();
-    if (!row) return null;
-    return {
-      credits: row.credits,
-      plan: row.plan,
-      source: row.source,
-      sandbox: row.sandbox,
-      updatedAt: row.updatedAt,
-    };
-  },
-});
 
 export const checkout = internalAction({
   platforms: paymentsEnabled,
@@ -86,20 +33,10 @@ export const checkout = internalAction({
 
 export const balance = internalAction({
   platforms: paymentsEnabled,
-  description: "Read your current subscription and remaining credits.",
+  description: "Read your current subscription and remaining credits directly from Autumn.",
   args: identity,
   returns: status,
-  handler: async (ctx, { userId }) => {
-    const result = await account(userId).status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: result.credits,
-      plan: result.plan,
-      source: result.source,
-      sandbox: result.sandbox,
-    });
-    return result;
-  },
+  handler: async (_ctx, { userId }) => account(userId).status(env),
 });
 
 export const current = action({
@@ -107,15 +44,7 @@ export const current = action({
   returns: status,
   handler: async (ctx): Promise<Status> => {
     const userId = await requireUserId(ctx);
-    const result = await account(userId).status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: result.credits,
-      plan: result.plan,
-      source: result.source,
-      sandbox: result.sandbox,
-    });
-    return result;
+    return account(userId).status(env);
   },
 });
 

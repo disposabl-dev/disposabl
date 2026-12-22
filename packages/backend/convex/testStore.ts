@@ -70,14 +70,6 @@ export const confirm = action({
       expires: isSubscription(product) ? Math.floor(created) + 30 * 86_400_000 : undefined,
       revoked: false,
     });
-    const updated = await customer.status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: updated.credits,
-      plan: updated.plan,
-      source: updated.source,
-      sandbox: updated.sandbox,
-    });
     return null;
   },
 });
@@ -89,14 +81,6 @@ export const endSubscription = action({
     const userId = await requireUserId(ctx);
     const customer = billing(autumnKey(env), userId);
     await customer.endTestSubscription();
-    const updated = await customer.status(env);
-    await ctx.runMutation(internal.payments.writeBalance, {
-      userId,
-      credits: updated.credits,
-      plan: updated.plan,
-      source: updated.source,
-      sandbox: updated.sandbox,
-    });
     return null;
   },
 });

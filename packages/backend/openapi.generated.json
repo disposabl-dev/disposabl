@@ -6365,8 +6365,8 @@
     "/api/payments/balance": {
       "post": {
         "operationId": "payments_balance",
-        "summary": "Read your current subscription and remaining credits.",
-        "description": "Read your current subscription and remaining credits.",
+        "summary": "Read your current subscription and remaining credits directly from Autumn.",
+        "description": "Read your current subscription and remaining credits directly from Autumn.",
         "tags": [
           "payments"
         ],
