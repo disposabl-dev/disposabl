@@ -261,18 +261,18 @@ function StorePipelineCard({
   const [emailErrors, setEmailErrors] = useState<Record<string, string>>({})
 
   const configId = config?.identifier ?? null
+  const configAutoPublish = config?.autoPublish
+  const configRolloutMode = config?.rolloutMode
 
   useEffect(() => {
-    if (config) {
-      setIdentifier(config.identifier)
-      setAutoPublish(config.autoPublish)
-      setRolloutMode(config.rolloutMode)
+    if (configId) {
+      setIdentifier(configId)
+      if (configAutoPublish !== undefined) setAutoPublish(configAutoPublish)
+      if (configRolloutMode !== undefined) setRolloutMode(configRolloutMode)
     } else {
       setIdentifier(defaultIdentifierForApp(app.slug, app.githubOwner, store))
     }
-    // Only re-sync editable fields when store or identifier actually changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [app.githubOwner, app.slug, configId, store])
+  }, [app.githubOwner, app.slug, configAutoPublish, configId, configRolloutMode, store])
 
   const loadBuilds = useCallback(async () => {
     if (!configId) return
