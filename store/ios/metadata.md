@@ -56,6 +56,7 @@ Subscription & Billing Details
 • Manage or cancel anytime in Settings → Apple Account → Subscriptions.
 • Privacy Policy: https://www.disposabl.dev/legal/privacy
 • Terms of Use: https://www.disposabl.dev/legal/terms-of-use
+• Account Deletion: https://www.disposabl.dev/legal/delete-account
 • Support: https://www.disposabl.dev/support
 
 ---

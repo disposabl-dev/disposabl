@@ -1,5 +1,7 @@
 {
   "name": "Disposabl",
+  "developerName": "Yast AI",
+  "supportEmail": "support@disposabl.dev",
   "id": "dev.disposabl.mobile",
   "androidId": "com.yastai.disposabl",
   "macosId": "dev.disposabl.one",
