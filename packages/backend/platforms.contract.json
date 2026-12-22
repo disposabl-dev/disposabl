@@ -4968,6 +4968,9 @@
           },
           "clearedAll": {
             "type": "boolean"
+          },
+          "changesNotSentForReview": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6531,6 +6534,9 @@
           },
           "consoleUrl": {
             "type": "string"
+          },
+          "changesNotSentForReview": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -6799,6 +6805,9 @@
           },
           "consoleUrl": {
             "type": "string"
+          },
+          "changesNotSentForReview": {
+            "type": "boolean"
           },
           "assets": {
             "type": "array",

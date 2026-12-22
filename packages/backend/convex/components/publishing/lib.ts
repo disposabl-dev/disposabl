@@ -58,6 +58,12 @@ import {
   type ReleaseStatus,
 } from "./state";
 
+function toConvexError(err: unknown, fallback: string): ConvexError<string> {
+  if (err instanceof ConvexError) return err;
+  const message = err instanceof Error && err.message ? err.message : fallback;
+  return new ConvexError(message);
+}
+
 const appleCredsValidator = v.object({
   issuerId: v.string(),
   keyId: v.string(),
@@ -1104,18 +1110,26 @@ export const submitRelease = action({
         identifier: cfg.identifier,
         versionName: args.versionName.trim(),
         buildNumber: args.buildNumber.trim(),
-        status: "submitted",
-        rawStoreStatus: res.rawStoreStatus,
+        status: res.changesNotSentForReview ? "preparing" : "submitted",
+        rawStoreStatus: res.changesNotSentForReview
+          ? "CHANGES_NOT_SENT_FOR_REVIEW"
+          : res.rawStoreStatus,
         autoPublish: true,
         rolloutMode: mode,
         rolloutPercent: res.rolloutPercent,
         whatsNew: args.whatsNew,
         consoleUrl: res.consoleUrl,
         source: "play_api",
-        eventTitle:
-          mode === "staged_10"
+        eventTitle: res.changesNotSentForReview
+          ? "Committed to Google Play — click Send for review in Play Console"
+          : mode === "staged_10"
             ? "Promoted to Google Play Production (10% rollout on approval)"
             : "Promoted to Google Play Production (auto-publish on approval)",
+        ...(res.changesNotSentForReview
+          ? {
+              eventComment: `Google Play required changesNotSentForReview=true (for example, after a policy rejection or when Managed Publishing is enabled). Open Publishing overview in Play Console (${res.consoleUrl}) and click "Send for review" to submit this release.`,
+            }
+          : {}),
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : "Google Play promotion failed.";
@@ -2141,6 +2155,7 @@ export const updateListing = action({
     storeVersionId: v.optional(v.string()),
     versionName: v.optional(v.string()),
     consoleUrl: v.string(),
+    changesNotSentForReview: v.optional(v.boolean()),
   }),
   handler: async (
     ctx,
@@ -2152,6 +2167,7 @@ export const updateListing = action({
     storeVersionId?: string;
     versionName?: string;
     consoleUrl: string;
+    changesNotSentForReview?: boolean;
   }> => {
     const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
       appId: args.appId,
@@ -2160,56 +2176,60 @@ export const updateListing = action({
     if (!cfg) {
       throw new ConvexError(`Configure ${args.store === "apple" ? "App Store" : "Google Play"} for this app first.`);
     }
-    if (args.store === "apple") {
-      if (!args.appleCreds || !cfg.externalAppId) {
-        throw new ConvexError("Apple App Store Connect credentials or App ID missing.");
+    try {
+      if (args.store === "apple") {
+        if (!args.appleCreds || !cfg.externalAppId) {
+          throw new ConvexError("Apple App Store Connect credentials or App ID missing.");
+        }
+        const res = await updateAppleAppListing(args.appleCreds, {
+          appleAppId: cfg.externalAppId,
+          locale: args.locale,
+          versionName: args.versionName,
+          name: args.title,
+          subtitle: args.subtitle,
+          privacyPolicyUrl: args.privacyPolicyUrl,
+          primaryCategory: args.primaryCategory,
+          secondaryCategory: args.secondaryCategory,
+          description: args.description,
+          keywords: args.keywords,
+          promotionalText: args.promotionalText,
+          whatsNew: args.whatsNew,
+          supportUrl: args.supportUrl,
+          marketingUrl: args.marketingUrl,
+          copyright: args.copyright,
+          reviewNotes: args.reviewNotes,
+          demoAccountName: args.demoAccountName,
+          demoAccountPassword: args.demoAccountPassword,
+          demoAccountRequired: args.demoAccountRequired,
+          contactFirstName: args.contactFirstName,
+          contactLastName: args.contactLastName,
+          contactEmail: args.contactEmail,
+          contactPhone: args.contactPhone,
+        });
+        return { store: "apple" as const, ...res };
       }
-      const res = await updateAppleAppListing(args.appleCreds, {
-        appleAppId: cfg.externalAppId,
+      if (!args.playServiceAccountJson) {
+        throw new ConvexError("Google Play service account credentials missing.");
+      }
+      const res = await updatePlayStoreListing(args.playServiceAccountJson, {
+        packageName: cfg.identifier,
         locale: args.locale,
-        versionName: args.versionName,
-        name: args.title,
-        subtitle: args.subtitle,
-        privacyPolicyUrl: args.privacyPolicyUrl,
-        primaryCategory: args.primaryCategory,
-        secondaryCategory: args.secondaryCategory,
-        description: args.description,
-        keywords: args.keywords,
-        promotionalText: args.promotionalText,
-        whatsNew: args.whatsNew,
-        supportUrl: args.supportUrl,
-        marketingUrl: args.marketingUrl,
-        copyright: args.copyright,
-        reviewNotes: args.reviewNotes,
-        demoAccountName: args.demoAccountName,
-        demoAccountPassword: args.demoAccountPassword,
-        demoAccountRequired: args.demoAccountRequired,
-        contactFirstName: args.contactFirstName,
-        contactLastName: args.contactLastName,
+        title: args.title,
+        shortDescription: args.shortDescription,
+        fullDescription: args.description,
+        video: args.videoUrl,
+        defaultLanguage: args.defaultLanguage,
         contactEmail: args.contactEmail,
         contactPhone: args.contactPhone,
+        contactWebsite: args.contactWebsite ?? args.marketingUrl ?? args.supportUrl,
+        track: args.track,
+        versionCode: args.versionCode,
+        releaseNotes: args.whatsNew,
       });
-      return { store: "apple" as const, ...res };
+      return { store: "play" as const, ...res };
+    } catch (err) {
+      throw toConvexError(err, "Failed to update store listing.");
     }
-    if (!args.playServiceAccountJson) {
-      throw new ConvexError("Google Play service account credentials missing.");
-    }
-    const res = await updatePlayStoreListing(args.playServiceAccountJson, {
-      packageName: cfg.identifier,
-      locale: args.locale,
-      title: args.title,
-      shortDescription: args.shortDescription,
-      fullDescription: args.description,
-      video: args.videoUrl,
-      defaultLanguage: args.defaultLanguage,
-      contactEmail: args.contactEmail,
-      contactPhone: args.contactPhone,
-      contactWebsite: args.contactWebsite ?? args.marketingUrl ?? args.supportUrl,
-      track: args.track,
-      versionCode: args.versionCode,
-      releaseNotes: args.whatsNew,
-    });
-    return { store: "play" as const, ...res };
   },
 });
 
@@ -2230,6 +2250,7 @@ export const deleteMediaAsset = action({
     assetId: v.optional(v.string()),
     imageType: v.optional(v.string()),
     clearedAll: v.optional(v.boolean()),
+    changesNotSentForReview: v.optional(v.boolean()),
   }),
   handler: async (
     ctx,
@@ -2240,6 +2261,7 @@ export const deleteMediaAsset = action({
     assetId?: string;
     imageType?: string;
     clearedAll?: boolean;
+    changesNotSentForReview?: boolean;
   }> => {
     const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
       appId: args.appId,
@@ -2248,27 +2270,34 @@ export const deleteMediaAsset = action({
     if (!cfg) {
       throw new ConvexError(`Configure ${args.store === "apple" ? "App Store" : "Google Play"} for this app first.`);
     }
-    if (args.store === "apple") {
-      if (!args.appleCreds) throw new ConvexError("Apple App Store Connect credentials missing.");
-      if (!args.assetId?.trim()) throw new ConvexError("Missing assetId to delete.");
-      await deleteAppleMediaAsset(args.appleCreds, args.kind ?? "screenshot", args.assetId.trim());
-      return { store: "apple", deleted: true, assetId: args.assetId.trim() };
+    try {
+      if (args.store === "apple") {
+        if (!args.appleCreds) throw new ConvexError("Apple App Store Connect credentials missing.");
+        if (!args.assetId?.trim()) throw new ConvexError("Missing assetId to delete.");
+        await deleteAppleMediaAsset(args.appleCreds, args.kind ?? "screenshot", args.assetId.trim());
+        return { store: "apple", deleted: true, assetId: args.assetId.trim() };
+      }
+      if (!args.playServiceAccountJson) throw new ConvexError("Google Play service account credentials missing.");
+      if (!args.imageType?.trim()) throw new ConvexError("Missing imageType to delete.");
+      const res = await deletePlayStoreImage(args.playServiceAccountJson, {
+        packageName: cfg.identifier,
+        locale: args.locale,
+        imageType: args.imageType.trim(),
+        imageId: args.assetId,
+      });
+      return {
+        store: "play",
+        deleted: true,
+        ...(res.deletedId ? { assetId: res.deletedId } : {}),
+        imageType: res.imageType,
+        clearedAll: res.clearedAll,
+        ...(res.changesNotSentForReview !== undefined
+          ? { changesNotSentForReview: res.changesNotSentForReview }
+          : {}),
+      };
+    } catch (err) {
+      throw toConvexError(err, "Failed to delete store media asset.");
     }
-    if (!args.playServiceAccountJson) throw new ConvexError("Google Play service account credentials missing.");
-    if (!args.imageType?.trim()) throw new ConvexError("Missing imageType to delete.");
-    const res = await deletePlayStoreImage(args.playServiceAccountJson, {
-      packageName: cfg.identifier,
-      locale: args.locale,
-      imageType: args.imageType.trim(),
-      imageId: args.assetId,
-    });
-    return {
-      store: "play",
-      deleted: true,
-      ...(res.deletedId ? { assetId: res.deletedId } : {}),
-      imageType: res.imageType,
-      clearedAll: res.clearedAll,
-    };
   },
 });
 
@@ -2407,6 +2436,7 @@ export const uploadPlayImages = action({
       }),
     ),
     consoleUrl: v.string(),
+    changesNotSentForReview: v.optional(v.boolean()),
   }),
   handler: async (
     ctx,
@@ -2418,6 +2448,7 @@ export const uploadPlayImages = action({
     deletedPrevious: boolean;
     assets: Array<{ id: string; fileName: string; sha256?: string }>;
     consoleUrl: string;
+    changesNotSentForReview?: boolean;
   }> => {
     const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
       appId: args.appId,
@@ -2426,12 +2457,16 @@ export const uploadPlayImages = action({
     if (!cfg) {
       throw new ConvexError("Configure Google Play publishing for this app first.");
     }
-    return uploadPlayStoreImages(args.playServiceAccountJson, {
-      packageName: cfg.identifier,
-      locale: args.locale,
-      imageType: args.imageType,
-      replace: args.replace,
-      assets: args.assets,
-    });
+    try {
+      return await uploadPlayStoreImages(args.playServiceAccountJson, {
+        packageName: cfg.identifier,
+        locale: args.locale,
+        imageType: args.imageType,
+        replace: args.replace,
+        assets: args.assets,
+      });
+    } catch (err) {
+      throw toConvexError(err, "Failed to upload Google Play images.");
+    }
   },
 });

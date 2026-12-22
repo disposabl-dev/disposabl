@@ -803,6 +803,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           whatsNew?: string;
         },
         {
+          changesNotSentForReview?: boolean;
           consoleUrl: string;
           locale: string;
           store: "apple" | "play";
@@ -827,6 +828,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         {
           assetId?: string;
+          changesNotSentForReview?: boolean;
           clearedAll?: boolean;
           deleted: boolean;
           imageType?: string;
@@ -851,6 +853,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         {
           assets: Array<{ fileName: string; id: string; sha256?: string }>;
+          changesNotSentForReview?: boolean;
           consoleUrl: string;
           deletedPrevious: boolean;
           imageType: string;

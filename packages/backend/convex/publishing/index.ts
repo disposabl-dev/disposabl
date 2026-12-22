@@ -557,6 +557,7 @@ const updateListingResult = v.object({
   storeVersionId: v.optional(v.string()),
   versionName: v.optional(v.string()),
   consoleUrl: v.string(),
+  changesNotSentForReview: v.optional(v.boolean()),
 });
 
 async function updateListingImpl(
@@ -638,6 +639,7 @@ const deleteMediaResult = v.object({
   assetId: v.optional(v.string()),
   imageType: v.optional(v.string()),
   clearedAll: v.optional(v.boolean()),
+  changesNotSentForReview: v.optional(v.boolean()),
 });
 
 export const inspectListing = action({
