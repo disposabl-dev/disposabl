@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   buildBackgroundToolchainSyncCommand,
   SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
@@ -24,8 +26,14 @@ describe("sandbox toolchain background sync", () => {
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain(TOOLCHAIN_SYNC_MARKER);
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("/opt/disposabl/bin/one");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('"$peach_bin" upgrade');
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("peach runtime install");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("active_tunnels");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("flock -n 9");
+  });
+
+  test("toolchainSync.ts avoids Node Buffer global so Convex V8 analysis succeeds", () => {
+    const source = readFileSync(resolve(import.meta.dir, "../convex/agent/toolchainSync.ts"), "utf8");
+    expect(source).not.toContain("Buffer.from");
   });
 
   test("buildBackgroundToolchainSyncCommand generates valid non-blocking bash with and without peach key", () => {

@@ -39,6 +39,7 @@ jobs:
         shell: bash
         env:
           BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
+          PEACH_API_KEY: ${{ secrets.PEACH_API_KEY }}
           FORCE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.force_snapshot == true }}
         run: |
           if [[ -z "$BOAT_API_KEY" ]]; then

@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 /**
  * Refreshes the shared Boat sandbox snapshot (`SANDBOX_SNAPSHOT`) with the latest
- * `one` CLI, `peach` CLI + runtime, and `/usr/local/sbin/disposabl-toolchain-sync`.
+ * `one` CLI, `peach` CLI (+ runtime when `PEACH_API_KEY` is provided), and
+ * `/usr/local/sbin/disposabl-toolchain-sync`.
  *
  * Usage:
  *   bun scripts/refresh-sandbox-snapshot.ts [--skip-if-unchanged] [--snapshot <name>]
@@ -9,6 +10,7 @@
 import { SANDBOX_SNAPSHOT } from "../packages/backend/convex/agent/config";
 import {
   SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
+  TOOLCHAIN_SYNC_KEY_FILE,
   TOOLCHAIN_SYNC_MARKER,
   TOOLCHAIN_SYNC_PATH,
 } from "../packages/backend/convex/agent/toolchainSync";
@@ -34,6 +36,18 @@ function runBoat(args: string[], options: { allowFail?: boolean } = {}): { ok: b
   return { ok: res.exitCode === 0, stdout, stderr };
 }
 
+function extractExecStdout(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("{")) return trimmed;
+  try {
+    const parsed = JSON.parse(trimmed) as { stdout?: unknown };
+    if (typeof parsed.stdout === "string") return parsed.stdout.trim();
+  } catch {
+    // Non-JSON stdout
+  }
+  return trimmed;
+}
+
 function parseCreatedSandboxId(jsonl: string): string {
   for (const line of jsonl.split("\n")) {
     const trimmed = line.trim();
@@ -49,6 +63,9 @@ function parseCreatedSandboxId(jsonl: string): string {
 }
 
 const scriptB64 = Buffer.from(SANDBOX_TOOLCHAIN_SYNC_SCRIPT, "utf8").toString("base64");
+const peachKey = process.env.PEACH_API_KEY?.trim();
+const peachKeyB64 = peachKey ? Buffer.from(peachKey, "utf8").toString("base64") : undefined;
+
 const name = `toolchain-sync-${Date.now()}`;
 console.log(`Creating temporary sandbox from ${snapshotName}...`);
 const created = runBoat(["new", "--from", snapshotName, "--no-env", "--name", name, "--json"]);
@@ -58,11 +75,11 @@ console.log(`Created temp sandbox ${sandboxId}`);
 try {
   const probeCmd = [
     `echo "ONE=$(command -v one >/dev/null 2>&1 && one version 2>/dev/null || echo none)"`,
-    `echo "PEACH=$(/home/user/.local/bin/peach --version 2>/dev/null | tr '\\n' ' ' || echo none)"`,
+    `echo "PEACH=$(/home/user/.local/bin/peach --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || echo none)"`,
     `echo "SYNC=$(grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null && echo ok || echo missing)"`,
   ].join("\n");
 
-  const before = runBoat(["exec", "--timeout", "60", sandboxId, "--", "bash", "-lc", probeCmd]).stdout.trim();
+  const before = extractExecStdout(runBoat(["exec", "--timeout", "60", sandboxId, "--", "bash", "-lc", probeCmd]).stdout);
   console.log(`Before:\n${before}`);
 
   const installAndSyncCmd = [
@@ -71,18 +88,22 @@ try {
     `sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp'`,
     `sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp'`,
     `sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}'`,
+    ...(peachKeyB64
+      ? [
+          `printf '%s' '${peachKeyB64}' | base64 -d | sudo sh -c 'umask 077 && cat > "${TOOLCHAIN_SYNC_KEY_FILE}" && chmod 0600 "${TOOLCHAIN_SYNC_KEY_FILE}"'`,
+        ]
+      : []),
     `sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`,
-    // Clear any stale temp logs before snapshotting.
-    `rm -f /tmp/disposabl-toolchain-sync.log`,
-    // Verify systemd-run works cleanly in the snapshot environment.
+    // Ensure no ephemeral key file or temp log is ever persisted into the snapshot.
+    `sudo rm -f '${TOOLCHAIN_SYNC_KEY_FILE}' /var/lib/peachd/.init.key /tmp/disposabl-toolchain-sync.log`,
     `command -v one && one version`,
     `/home/user/.local/bin/peach --version`,
   ].join("\n");
 
-  const synced = runBoat(["exec", "--timeout", "300", sandboxId, "--", "bash", "-lc", installAndSyncCmd]);
-  console.log(synced.stdout.trim());
+  const synced = extractExecStdout(runBoat(["exec", "--timeout", "300", sandboxId, "--", "bash", "-lc", installAndSyncCmd]).stdout);
+  console.log(synced);
 
-  const after = runBoat(["exec", "--timeout", "60", sandboxId, "--", "bash", "-lc", probeCmd]).stdout.trim();
+  const after = extractExecStdout(runBoat(["exec", "--timeout", "60", sandboxId, "--", "bash", "-lc", probeCmd]).stdout);
   console.log(`After:\n${after}`);
 
   if (skipIfUnchanged && before === after) {

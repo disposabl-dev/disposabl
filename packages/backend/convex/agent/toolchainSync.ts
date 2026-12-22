@@ -1,7 +1,16 @@
-export const TOOLCHAIN_SYNC_VERSION = "v1";
+export const TOOLCHAIN_SYNC_VERSION = "v2";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
+
+function encodeUtf8Base64(input: string): string {
+  const bytes = new TextEncoder().encode(input);
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary);
+}
 
 /**
  * Root-executed script installed at `/usr/local/sbin/disposabl-toolchain-sync` inside Boat sandboxes.
@@ -10,10 +19,11 @@ export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
  * 1. Keep `one` in root-owned `/opt/disposabl/bin/one` (symlinked from `/usr/local/bin/one` and
  *    `/home/user/.local/bin/one`) so old app repos running `bun install` can never downgrade it.
  * 2. Atomically upgrade `one` (SHA-256 verified + `mv -f`) with zero interruption to running processes.
- * 3. Upgrade `peach` CLI + shared runtime (`/home/user/.peach/runtimes`, symlinked by `peachd`) as `user`.
+ * 3. Upgrade `peach` CLI + native host as `user`, and (when an ephemeral 0600 root key file is supplied)
+ *    upgrade the shared Peach runtime as the isolated `peachd` user (never exposing `PEACH_API_KEY` to `user`).
  * 4. If `peach` upgraded and no active `disposabl devices` tunnel is connected, gracefully reload
- *    `peach-bridge.service` + `peach-canvas.service` (using an ephemeral 0600 root key file when present).
- *    If an active tunnel is streaming, leave the running bridge untouched so nothing is interrupted.
+ *    `peach-bridge.service` + `peach-canvas.service`. If an active tunnel is streaming, leave the
+ *    running bridge untouched so nothing is interrupted.
  */
 export const SANDBOX_TOOLCHAIN_SYNC_SCRIPT = `#!/usr/bin/env bash
 ${TOOLCHAIN_SYNC_MARKER}
@@ -164,7 +174,8 @@ sync_one() {
   return 0
 }
 
-# 2. Peach CLI + runtime upgrade (runs as user; peachd shares /home/user/.peach/runtimes via symlink).
+# 2. Peach CLI + runtime upgrade (CLI/host upgraded anonymously as user; authenticated runtime
+#    upgraded as isolated peachd user so PEACH_API_KEY never touches /home/user).
 sync_peach() {
   local peach_bin="/home/user/.local/bin/peach"
   if [ ! -x "$peach_bin" ]; then
@@ -172,21 +183,25 @@ sync_peach() {
     return 0
   fi
 
-  local before after peach_log
+  local before after peach_log rt_log ok=1
   before="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   peach_log="$(mktemp /tmp/peach-upgrade.XXXXXX)"
 
-  if ! timeout 240 sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach PATH="/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
-    log "peach: upgrade failed; keeping current ($before)"
-    tail -n 20 "$peach_log" | while IFS= read -r line; do log "peach: $line"; done
-    rm -f "$peach_log"
-    return 1
+  # Step 2a: Upgrade Peach CLI + native host anonymously (without PEACH_API_KEY).
+  # Note: when no key is passed, peach upgrade exits non-zero at the final runtime step even after
+  # successfully upgrading the CLI and native host, so we inspect the log instead of failing early.
+  if ! timeout 180 sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach PATH="/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
+    if ! grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null; then
+      log "peach: CLI upgrade failed"
+      tail -n 15 "$peach_log" | while IFS= read -r line; do log "peach: $line"; done
+      ok=0
+    fi
   fi
   rm -f "$peach_log"
 
   ln -sfn "$peach_bin" /usr/local/bin/peach
 
-  # Ensure peachd shares user's upgraded runtimes/compilers/kotlin/cache if missing symlinks.
+  # Ensure peachd shares user's runtimes/compilers/kotlin/cache via symlinks.
   if [ -d /var/lib/peachd/.peach ]; then
     for sub in runtimes compilers kotlin cache; do
       if [ -d "/home/user/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ]; then
@@ -197,20 +212,35 @@ sync_peach() {
     done
   fi
 
+  # Step 2b: When PEACH_KEY is available, upgrade the shared Peach runtime as isolated user peachd.
+  if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
+    mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
+    chmod g+w /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
+    if ! timeout 180 sudo -u peachd -g user -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
+      log "peach: runtime install failed"
+      tail -n 15 "$rt_log" | while IFS= read -r line; do log "peach: $line"; done
+      ok=0
+    fi
+    rm -f "$rt_log"
+    chown -R user:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    chmod 0755 /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+  fi
+
   after="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   if [ "$before" = "$after" ]; then
     log "peach: up-to-date ($after)"
-    return 0
+    [ "$ok" -eq 1 ] && return 0 || return 1
   fi
 
   log "peach: upgraded ($before) -> ($after)"
 
   # Reload peach-bridge + peach-canvas ONLY if no active tunnel is streaming and we have the key.
   if [ "$NO_RESTART" -eq 1 ]; then
-    return 0
+    [ "$ok" -eq 1 ] && return 0 || return 1
   fi
   if ! systemctl is-active --quiet peach-bridge.service 2>/dev/null; then
-    return 0
+    [ "$ok" -eq 1 ] && return 0 || return 1
   fi
 
   local active_tunnels="0"
@@ -220,11 +250,11 @@ sync_peach() {
   fi
   if [ "$active_tunnels" != "0" ]; then
     log "peach: active tunnels ($active_tunnels) present; deferring bridge reload to next restart"
-    return 0
+    [ "$ok" -eq 1 ] && return 0 || return 1
   fi
   if [ -z "$PEACH_KEY" ]; then
     log "peach: upgraded on disk; no reload key supplied, next bootstrap will pick it up"
-    return 0
+    [ "$ok" -eq 1 ] && return 0 || return 1
   fi
 
   mkdir -p /var/lib/peachd
@@ -248,7 +278,7 @@ sync_peach() {
   systemctl reset-failed peach-canvas.service >/dev/null 2>&1 || true
   systemctl restart --no-block peach-canvas.service >/dev/null 2>&1 || true
   log "peach: reloaded idle peach-bridge and peach-canvas onto latest runtime"
-  return 0
+  [ "$ok" -eq 1 ] && return 0 || return 1
 }
 
 sync_one || ALL_OK=0
@@ -259,7 +289,7 @@ if [ "$ALL_OK" -eq 1 ]; then
 fi
 `;
 
-const SCRIPT_B64 = Buffer.from(SANDBOX_TOOLCHAIN_SYNC_SCRIPT, "utf8").toString("base64");
+const SCRIPT_B64 = encodeUtf8Base64(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
 
 /**
  * Builds a fast (<50ms) non-blocking shell snippet that:
