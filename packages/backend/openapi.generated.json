@@ -7778,6 +7778,233 @@
         }
       }
     },
+    "/api/publishing/index/cancelForUser": {
+      "post": {
+        "operationId": "publishing_index_cancelForUser",
+        "summary": "Cancel an in-review App Store submission.",
+        "description": "Cancel an in-review App Store submission.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_cancelForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_cancelForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "releaseId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "releaseId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "appId": {
+                      "type": "string"
+                    },
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "buildNumber": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "preparing",
+                        "submitted",
+                        "reviewing",
+                        "additional_review",
+                        "approved",
+                        "rolling_out",
+                        "live",
+                        "rejected",
+                        "canceled",
+                        "failed"
+                      ]
+                    },
+                    "rawStoreStatus": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "reviewSubmissionId": {
+                      "type": "string"
+                    },
+                    "phasedReleaseId": {
+                      "type": "string"
+                    },
+                    "autoPublish": {
+                      "type": "boolean"
+                    },
+                    "rolloutMode": {
+                      "enum": [
+                        "full",
+                        "phased",
+                        "staged_10"
+                      ]
+                    },
+                    "rolloutPercent": {
+                      "type": "number"
+                    },
+                    "rolloutPaused": {
+                      "type": "boolean"
+                    },
+                    "whatsNew": {
+                      "type": "string"
+                    },
+                    "reviewNotes": {
+                      "type": "string"
+                    },
+                    "lastComment": {
+                      "type": "string"
+                    },
+                    "lastCommentSource": {
+                      "enum": [
+                        "apple_webhook",
+                        "apple_api",
+                        "play_api",
+                        "play_reporting",
+                        "resend_email",
+                        "user_action"
+                      ]
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "submittedAt": {
+                      "type": "number"
+                    },
+                    "reviewStartedAt": {
+                      "type": "number"
+                    },
+                    "approvedAt": {
+                      "type": "number"
+                    },
+                    "liveAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "appId",
+                    "store",
+                    "identifier",
+                    "versionName",
+                    "buildNumber",
+                    "status",
+                    "autoPublish",
+                    "rolloutMode",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/publishing/index/configureForUser": {
       "post": {
         "operationId": "publishing_index_configureForUser",
@@ -7917,6 +8144,104 @@
                     "webhookActive",
                     "consoleUrl",
                     "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/createAssetUploadUrl": {
+      "post": {
+        "operationId": "publishing_index_createAssetUploadUrl",
+        "summary": "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
+        "description": "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_createAssetUploadUrl"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "mutation",
+        "x-disposabl-scope": "publishing_index_createAssetUploadUrl",
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "uploadUrl": {
+                      "type": "string"
+                    },
+                    "maxBytes": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "uploadUrl",
+                    "maxBytes"
                   ],
                   "additionalProperties": false
                 }
@@ -8580,6 +8905,511 @@
         }
       }
     },
+    "/api/publishing/index/goLiveForUser": {
+      "post": {
+        "operationId": "publishing_index_goLiveForUser",
+        "summary": "Trigger manual go-live for an approved App Store or Google Play release.",
+        "description": "Trigger manual go-live for an approved App Store or Google Play release.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_goLiveForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_goLiveForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "releaseId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "releaseId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "appId": {
+                      "type": "string"
+                    },
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "buildNumber": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "preparing",
+                        "submitted",
+                        "reviewing",
+                        "additional_review",
+                        "approved",
+                        "rolling_out",
+                        "live",
+                        "rejected",
+                        "canceled",
+                        "failed"
+                      ]
+                    },
+                    "rawStoreStatus": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "reviewSubmissionId": {
+                      "type": "string"
+                    },
+                    "phasedReleaseId": {
+                      "type": "string"
+                    },
+                    "autoPublish": {
+                      "type": "boolean"
+                    },
+                    "rolloutMode": {
+                      "enum": [
+                        "full",
+                        "phased",
+                        "staged_10"
+                      ]
+                    },
+                    "rolloutPercent": {
+                      "type": "number"
+                    },
+                    "rolloutPaused": {
+                      "type": "boolean"
+                    },
+                    "whatsNew": {
+                      "type": "string"
+                    },
+                    "reviewNotes": {
+                      "type": "string"
+                    },
+                    "lastComment": {
+                      "type": "string"
+                    },
+                    "lastCommentSource": {
+                      "enum": [
+                        "apple_webhook",
+                        "apple_api",
+                        "play_api",
+                        "play_reporting",
+                        "resend_email",
+                        "user_action"
+                      ]
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "submittedAt": {
+                      "type": "number"
+                    },
+                    "reviewStartedAt": {
+                      "type": "number"
+                    },
+                    "approvedAt": {
+                      "type": "number"
+                    },
+                    "liveAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "appId",
+                    "store",
+                    "identifier",
+                    "versionName",
+                    "buildNumber",
+                    "status",
+                    "autoPublish",
+                    "rolloutMode",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/inspectListingForUser": {
+      "post": {
+        "operationId": "publishing_index_inspectListingForUser",
+        "summary": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+        "description": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_inspectListingForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_inspectListingForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "store": {
+                    "enum": [
+                      "apple",
+                      "play"
+                    ]
+                  },
+                  "locale": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "store"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/listBuildsForUser": {
+      "post": {
+        "operationId": "publishing_index_listBuildsForUser",
+        "summary": "List TestFlight and Google Play Testing builds ready for store submission.",
+        "description": "List TestFlight and Google Play Testing builds ready for store submission.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_listBuildsForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_listBuildsForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "store": {
+                    "enum": [
+                      "apple",
+                      "play"
+                    ]
+                  }
+                },
+                "required": [
+                  "appId",
+                  "store"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "builds": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "versionName": {
+                            "type": "string"
+                          },
+                          "buildNumber": {
+                            "type": "string"
+                          },
+                          "track": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "uploadedDate": {
+                            "type": "string"
+                          },
+                          "ready": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "versionName",
+                          "buildNumber",
+                          "track",
+                          "state",
+                          "ready"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "liveVersionName": {
+                      "type": "string"
+                    },
+                    "liveBuildNumber": {
+                      "type": "string"
+                    },
+                    "reportingAvailable": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "builds"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/publishing/index/publishForUser": {
       "post": {
         "operationId": "publishing_index_publishForUser",
@@ -8627,6 +9457,9 @@
                     "type": "string"
                   },
                   "reviewNotes": {
+                    "type": "string"
+                  },
+                  "locale": {
                     "type": "string"
                   },
                   "autoPublish": {
@@ -8777,6 +9610,1100 @@
                     "autoPublish",
                     "rolloutMode",
                     "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/syncForUser": {
+      "post": {
+        "operationId": "publishing_index_syncForUser",
+        "summary": "Reconcile the live status of an App Store or Google Play release.",
+        "description": "Reconcile the live status of an App Store or Google Play release.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_syncForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_syncForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "releaseId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "releaseId"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "appId": {
+                      "type": "string"
+                    },
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "buildNumber": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "preparing",
+                        "submitted",
+                        "reviewing",
+                        "additional_review",
+                        "approved",
+                        "rolling_out",
+                        "live",
+                        "rejected",
+                        "canceled",
+                        "failed"
+                      ]
+                    },
+                    "rawStoreStatus": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "reviewSubmissionId": {
+                      "type": "string"
+                    },
+                    "phasedReleaseId": {
+                      "type": "string"
+                    },
+                    "autoPublish": {
+                      "type": "boolean"
+                    },
+                    "rolloutMode": {
+                      "enum": [
+                        "full",
+                        "phased",
+                        "staged_10"
+                      ]
+                    },
+                    "rolloutPercent": {
+                      "type": "number"
+                    },
+                    "rolloutPaused": {
+                      "type": "boolean"
+                    },
+                    "whatsNew": {
+                      "type": "string"
+                    },
+                    "reviewNotes": {
+                      "type": "string"
+                    },
+                    "lastComment": {
+                      "type": "string"
+                    },
+                    "lastCommentSource": {
+                      "enum": [
+                        "apple_webhook",
+                        "apple_api",
+                        "play_api",
+                        "play_reporting",
+                        "resend_email",
+                        "user_action"
+                      ]
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "submittedAt": {
+                      "type": "number"
+                    },
+                    "reviewStartedAt": {
+                      "type": "number"
+                    },
+                    "approvedAt": {
+                      "type": "number"
+                    },
+                    "liveAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "appId",
+                    "store",
+                    "identifier",
+                    "versionName",
+                    "buildNumber",
+                    "status",
+                    "autoPublish",
+                    "rolloutMode",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/updateListingForUser": {
+      "post": {
+        "operationId": "publishing_index_updateListingForUser",
+        "summary": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+        "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_updateListingForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_updateListingForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "store": {
+                    "enum": [
+                      "apple",
+                      "play"
+                    ]
+                  },
+                  "locale": {
+                    "type": "string"
+                  },
+                  "versionName": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "subtitle": {
+                    "type": "string"
+                  },
+                  "promotionalText": {
+                    "type": "string"
+                  },
+                  "shortDescription": {
+                    "type": "string"
+                  },
+                  "description": {
+                    "type": "string"
+                  },
+                  "keywords": {
+                    "type": "string"
+                  },
+                  "whatsNew": {
+                    "type": "string"
+                  },
+                  "supportUrl": {
+                    "type": "string"
+                  },
+                  "marketingUrl": {
+                    "type": "string"
+                  },
+                  "privacyPolicyUrl": {
+                    "type": "string"
+                  },
+                  "videoUrl": {
+                    "type": "string"
+                  },
+                  "primaryCategory": {
+                    "type": "string"
+                  },
+                  "secondaryCategory": {
+                    "type": "string"
+                  },
+                  "copyright": {
+                    "type": "string"
+                  },
+                  "reviewNotes": {
+                    "type": "string"
+                  },
+                  "demoAccountName": {
+                    "type": "string"
+                  },
+                  "demoAccountPassword": {
+                    "type": "string"
+                  },
+                  "demoAccountRequired": {
+                    "type": "boolean"
+                  },
+                  "contactFirstName": {
+                    "type": "string"
+                  },
+                  "contactLastName": {
+                    "type": "string"
+                  },
+                  "contactEmail": {
+                    "type": "string"
+                  },
+                  "contactPhone": {
+                    "type": "string"
+                  },
+                  "contactWebsite": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "store"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "updatedFields": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "store",
+                    "locale",
+                    "updatedFields",
+                    "consoleUrl"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/index/updateRolloutForUser": {
+      "post": {
+        "operationId": "publishing_index_updateRolloutForUser",
+        "summary": "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
+        "description": "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_index_updateRolloutForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_index_updateRolloutForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "releaseId": {
+                    "type": "string"
+                  },
+                  "action": {
+                    "enum": [
+                      "expand",
+                      "complete",
+                      "pause",
+                      "resume"
+                    ]
+                  },
+                  "percent": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "releaseId",
+                  "action"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "appId": {
+                      "type": "string"
+                    },
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "identifier": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "buildNumber": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "enum": [
+                        "preparing",
+                        "submitted",
+                        "reviewing",
+                        "additional_review",
+                        "approved",
+                        "rolling_out",
+                        "live",
+                        "rejected",
+                        "canceled",
+                        "failed"
+                      ]
+                    },
+                    "rawStoreStatus": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "reviewSubmissionId": {
+                      "type": "string"
+                    },
+                    "phasedReleaseId": {
+                      "type": "string"
+                    },
+                    "autoPublish": {
+                      "type": "boolean"
+                    },
+                    "rolloutMode": {
+                      "enum": [
+                        "full",
+                        "phased",
+                        "staged_10"
+                      ]
+                    },
+                    "rolloutPercent": {
+                      "type": "number"
+                    },
+                    "rolloutPaused": {
+                      "type": "boolean"
+                    },
+                    "whatsNew": {
+                      "type": "string"
+                    },
+                    "reviewNotes": {
+                      "type": "string"
+                    },
+                    "lastComment": {
+                      "type": "string"
+                    },
+                    "lastCommentSource": {
+                      "enum": [
+                        "apple_webhook",
+                        "apple_api",
+                        "play_api",
+                        "play_reporting",
+                        "resend_email",
+                        "user_action"
+                      ]
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "submittedAt": {
+                      "type": "number"
+                    },
+                    "reviewStartedAt": {
+                      "type": "number"
+                    },
+                    "approvedAt": {
+                      "type": "number"
+                    },
+                    "liveAt": {
+                      "type": "number"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "appId",
+                    "store",
+                    "identifier",
+                    "versionName",
+                    "buildNumber",
+                    "status",
+                    "autoPublish",
+                    "rolloutMode",
+                    "updatedAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/media/uploadScreenshotsForUser": {
+      "post": {
+        "operationId": "publishing_media_uploadScreenshotsForUser",
+        "summary": "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
+        "description": "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_media_uploadScreenshotsForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_media_uploadScreenshotsForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "store": {
+                    "enum": [
+                      "apple",
+                      "play"
+                    ]
+                  },
+                  "displayType": {
+                    "type": "string"
+                  },
+                  "locale": {
+                    "type": "string"
+                  },
+                  "versionName": {
+                    "type": "string"
+                  },
+                  "replace": {
+                    "type": "boolean"
+                  },
+                  "assets": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "storageId": {
+                          "type": "string",
+                          "description": "ID of a document in \"_storage\""
+                        },
+                        "fileName": {
+                          "type": "string"
+                        },
+                        "contentType": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "storageId",
+                        "fileName"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "appId",
+                  "store",
+                  "displayType",
+                  "assets"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "store": {
+                      "enum": [
+                        "apple",
+                        "play"
+                      ]
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "displayType": {
+                      "type": "string"
+                    },
+                    "uploadedCount": {
+                      "type": "number"
+                    },
+                    "deletedCount": {
+                      "type": "number"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "assets": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "fileName": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string"
+                          },
+                          "sha256": {
+                            "type": "string"
+                          },
+                          "errors": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "fileName"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "store",
+                    "locale",
+                    "displayType",
+                    "uploadedCount",
+                    "consoleUrl",
+                    "assets"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid arguments or domain error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer API key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "API key does not include required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/publishing/media/uploadVideoForUser": {
+      "post": {
+        "operationId": "publishing_media_uploadVideoForUser",
+        "summary": "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
+        "description": "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
+        "tags": [
+          "publishing"
+        ],
+        "security": [
+          {
+            "bearerAuth": [
+              "publishing_media_uploadVideoForUser"
+            ]
+          }
+        ],
+        "x-disposabl-kind": "action",
+        "x-disposabl-scope": "publishing_media_uploadVideoForUser",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"apps\""
+                  },
+                  "previewType": {
+                    "type": "string"
+                  },
+                  "locale": {
+                    "type": "string"
+                  },
+                  "versionName": {
+                    "type": "string"
+                  },
+                  "previewFrameTimeCode": {
+                    "type": "string"
+                  },
+                  "replace": {
+                    "type": "boolean"
+                  },
+                  "storageId": {
+                    "type": "string",
+                    "description": "ID of a document in \"_storage\""
+                  },
+                  "fileName": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "previewType",
+                  "storageId",
+                  "fileName"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "store": {
+                      "const": "apple"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "previewType": {
+                      "type": "string"
+                    },
+                    "versionName": {
+                      "type": "string"
+                    },
+                    "storeVersionId": {
+                      "type": "string"
+                    },
+                    "deletedCount": {
+                      "type": "number"
+                    },
+                    "consoleUrl": {
+                      "type": "string"
+                    },
+                    "asset": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "fileName": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "errors": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "fileName",
+                        "state"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "required": [
+                    "store",
+                    "locale",
+                    "previewType",
+                    "versionName",
+                    "storeVersionId",
+                    "deletedCount",
+                    "consoleUrl",
+                    "asset"
                   ],
                   "additionalProperties": false
                 }

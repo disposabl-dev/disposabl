@@ -13,7 +13,8 @@ import * as module10 from "./convex/feedback";
 import * as module11 from "./convex/payments";
 import * as module12 from "./convex/previews/internal";
 import * as module13 from "./convex/publishing/index";
-import * as module14 from "./convex/users";
+import * as module14 from "./convex/publishing/media";
+import * as module15 from "./convex/users";
 
 export default {
   "agent/internal": module0,
@@ -30,5 +31,6 @@ export default {
   "payments": module11,
   "previews/internal": module12,
   "publishing/index": module13,
-  "users": module14,
+  "publishing/media": module14,
+  "users": module15,
 };

@@ -3,7 +3,7 @@ import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { ConvexError, v, type Infer } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { action, env, internalAction, mutation, query, type ActionCtx } from "../_generated/server";
+import { action, env, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
 import { getConnections } from "../connections/internal";
 import { resolveStorePublishingCredentials } from "../connections/stores";
@@ -375,6 +375,28 @@ export const listBuilds = action({
   },
 });
 
+export const listBuildsForUser = platform.internalAction({
+  platforms: true,
+  description: "List TestFlight and Google Play Testing builds ready for store submission.",
+  args: { userId: v.id("users"), appId: v.id("apps"), store: storeKind },
+  returns: v.object({
+    builds: v.array(buildValidator),
+    liveVersionName: v.optional(v.string()),
+    liveBuildNumber: v.optional(v.string()),
+    reportingAvailable: v.optional(v.boolean()),
+  }),
+  handler: async (ctx, { userId, appId, store }) => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.listBuilds, {
+      appId: String(appId),
+      store,
+      appleCreds: store === "apple" ? creds.apple : undefined,
+      playServiceAccountJson: store === "play" ? creds.play?.serviceAccountJson : undefined,
+    });
+  },
+});
+
 async function publishImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -386,6 +408,7 @@ async function publishImpl(
     buildNumber: string;
     whatsNew?: string;
     reviewNotes?: string;
+    locale?: string;
     autoPublish?: boolean;
     rolloutMode?: "full" | "phased" | "staged_10";
     replaceInReview?: boolean;
@@ -402,6 +425,7 @@ async function publishImpl(
     buildNumber: args.buildNumber,
     whatsNew: args.whatsNew,
     reviewNotes: args.reviewNotes,
+    locale: args.locale,
     autoPublish: args.autoPublish,
     rolloutMode: args.rolloutMode,
     replaceInReview: args.replaceInReview,
@@ -439,12 +463,217 @@ export const publishForUser = platform.internalAction({
     buildNumber: v.string(),
     whatsNew: v.optional(v.string()),
     reviewNotes: v.optional(v.string()),
+    locale: v.optional(v.string()),
     autoPublish: v.optional(v.boolean()),
     rolloutMode: v.optional(rolloutMode),
     replaceInReview: v.optional(v.boolean()),
   },
   returns: releaseValidator,
   handler: async (ctx, { userId, ...args }) => publishImpl(ctx, userId, args),
+});
+
+export const inspectListingForUser = platform.internalAction({
+  platforms: true,
+  description: "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    store: storeKind,
+    locale: v.optional(v.string()),
+  },
+  returns: v.any(),
+  handler: async (ctx, { userId, appId, store, locale }) => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.inspectListing, {
+      appId: String(appId),
+      store,
+      locale,
+      appleCreds: store === "apple" ? creds.apple : undefined,
+      playServiceAccountJson: store === "play" ? creds.play?.serviceAccountJson : undefined,
+    });
+  },
+});
+
+export const updateListingForUser = platform.internalAction({
+  platforms: true,
+  description: "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    store: storeKind,
+    locale: v.optional(v.string()),
+    versionName: v.optional(v.string()),
+    title: v.optional(v.string()),
+    subtitle: v.optional(v.string()),
+    promotionalText: v.optional(v.string()),
+    shortDescription: v.optional(v.string()),
+    description: v.optional(v.string()),
+    keywords: v.optional(v.string()),
+    whatsNew: v.optional(v.string()),
+    supportUrl: v.optional(v.string()),
+    marketingUrl: v.optional(v.string()),
+    privacyPolicyUrl: v.optional(v.string()),
+    videoUrl: v.optional(v.string()),
+    primaryCategory: v.optional(v.string()),
+    secondaryCategory: v.optional(v.string()),
+    copyright: v.optional(v.string()),
+    reviewNotes: v.optional(v.string()),
+    demoAccountName: v.optional(v.string()),
+    demoAccountPassword: v.optional(v.string()),
+    demoAccountRequired: v.optional(v.boolean()),
+    contactFirstName: v.optional(v.string()),
+    contactLastName: v.optional(v.string()),
+    contactEmail: v.optional(v.string()),
+    contactPhone: v.optional(v.string()),
+    contactWebsite: v.optional(v.string()),
+  },
+  returns: v.object({
+    store: storeKind,
+    locale: v.string(),
+    updatedFields: v.array(v.string()),
+    storeVersionId: v.optional(v.string()),
+    versionName: v.optional(v.string()),
+    consoleUrl: v.string(),
+  }),
+  handler: async (ctx, { userId, appId, ...args }) => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.updateListing, {
+      appId: String(appId),
+      ...args,
+      appleCreds: args.store === "apple" ? creds.apple : undefined,
+      playServiceAccountJson: args.store === "play" ? creds.play?.serviceAccountJson : undefined,
+    });
+  },
+});
+
+const MAX_STORE_ASSET_BYTES = 200 * 1024 * 1024;
+
+export const createAssetUploadUrl = platform.internalMutation({
+  platforms: true,
+  description: "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
+  args: { userId: v.id("users") },
+  returns: v.object({ uploadUrl: v.string(), maxBytes: v.number() }),
+  handler: async (ctx) => ({
+    uploadUrl: await ctx.storage.generateUploadUrl(),
+    maxBytes: MAX_STORE_ASSET_BYTES,
+  }),
+});
+
+export const getStorageAssetUrls = internalQuery({
+  args: { storageIds: v.array(v.id("_storage")) },
+  returns: v.array(
+    v.object({
+      storageId: v.id("_storage"),
+      url: v.union(v.string(), v.null()),
+      size: v.optional(v.number()),
+      contentType: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, { storageIds }) => {
+    return Promise.all(
+      storageIds.map(async (storageId) => {
+        const [url, meta] = await Promise.all([
+          ctx.storage.getUrl(storageId),
+          ctx.db.system.get("_storage", storageId),
+        ]);
+        return {
+          storageId,
+          url,
+          size: meta?.size,
+          contentType: meta?.contentType,
+        };
+      }),
+    );
+  },
+});
+
+export const deleteTempAssets = internalMutation({
+  args: { storageIds: v.array(v.id("_storage")) },
+  returns: v.null(),
+  handler: async (ctx, { storageIds }) => {
+    for (const id of storageIds) {
+      if (await ctx.db.system.get("_storage", id)) {
+        await ctx.storage.delete(id);
+      }
+    }
+    return null;
+  },
+});
+
+export const goLiveForUser = platform.internalAction({
+  platforms: true,
+  description: "Trigger manual go-live for an approved App Store or Google Play release.",
+  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  returns: releaseValidator,
+  handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.goLive, {
+      appId: String(appId),
+      releaseId: releaseId as any,
+      appleCreds: creds.apple,
+      playServiceAccountJson: creds.play?.serviceAccountJson,
+    });
+  },
+});
+
+export const updateRolloutForUser = platform.internalAction({
+  platforms: true,
+  description: "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    releaseId: v.string(),
+    action: v.union(v.literal("expand"), v.literal("complete"), v.literal("pause"), v.literal("resume")),
+    percent: v.optional(v.number()),
+  },
+  returns: releaseValidator,
+  handler: async (ctx, { userId, appId, releaseId, action: rolloutAction, percent }): Promise<Infer<typeof releaseValidator>> => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.updateRollout, {
+      appId: String(appId),
+      releaseId: releaseId as any,
+      action: rolloutAction,
+      percent,
+      appleCreds: creds.apple,
+      playServiceAccountJson: creds.play?.serviceAccountJson,
+    });
+  },
+});
+
+export const cancelForUser = platform.internalAction({
+  platforms: true,
+  description: "Cancel an in-review App Store submission.",
+  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  returns: releaseValidator,
+  handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.cancelRelease, {
+      appId: String(appId),
+      releaseId: releaseId as any,
+      appleCreds: creds.apple,
+    });
+  },
+});
+
+export const syncForUser = platform.internalAction({
+  platforms: true,
+  description: "Reconcile the live status of an App Store or Google Play release.",
+  args: { userId: v.id("users"), appId: v.id("apps"), releaseId: v.string() },
+  returns: releaseValidator,
+  handler: async (ctx, { userId, appId, releaseId }): Promise<Infer<typeof releaseValidator>> => {
+    await requireOwnedApp(ctx, userId, appId);
+    const creds = await resolveStorePublishingCredentials(ctx, userId);
+    return ctx.runAction(components.publishing.lib.reconcileRelease, {
+      releaseId: releaseId as any,
+      appleCreds: creds.apple,
+      playServiceAccountJson: creds.play?.serviceAccountJson,
+    });
+  },
 });
 
 export const goLive = action({

@@ -58,6 +58,7 @@ import type * as previews_index from "../previews/index.js";
 import type * as previews_internal from "../previews/internal.js";
 import type * as previews_machine from "../previews/machine.js";
 import type * as publishing_index from "../publishing/index.js";
+import type * as publishing_media from "../publishing/media.js";
 import type * as states from "../states.js";
 import type * as stores from "../stores.js";
 import type * as telemetry from "../telemetry.js";
@@ -122,6 +123,7 @@ declare const fullApi: ApiFromModules<{
   "previews/internal": typeof previews_internal;
   "previews/machine": typeof previews_machine;
   "publishing/index": typeof publishing_index;
+  "publishing/media": typeof publishing_media;
   states: typeof states;
   stores: typeof stores;
   telemetry: typeof telemetry;

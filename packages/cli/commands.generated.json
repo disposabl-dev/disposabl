@@ -1622,6 +1622,41 @@
       }
     },
     {
+      "path": "publishing/index/cancelForUser",
+      "name": "publishing_index_cancelForUser",
+      "command": [
+        "publishing",
+        "index",
+        "cancel-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "cancelForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Cancel an in-review App Store submission.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "releaseId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "releaseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "publishing/index/configureForUser",
       "name": "publishing_index_configureForUser",
       "command": [
@@ -1677,6 +1712,29 @@
       }
     },
     {
+      "path": "publishing/index/createAssetUploadUrl",
+      "name": "publishing_index_createAssetUploadUrl",
+      "command": [
+        "publishing",
+        "index",
+        "create-asset-upload-url"
+      ],
+      "aliases": [
+        "",
+        "",
+        "createAssetUploadUrl"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "publishing/index/getDetailsForUser",
       "name": "publishing_index_getDetailsForUser",
       "command": [
@@ -1703,6 +1761,120 @@
         },
         "required": [
           "appId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/goLiveForUser",
+      "name": "publishing_index_goLiveForUser",
+      "command": [
+        "publishing",
+        "index",
+        "go-live-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "goLiveForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Trigger manual go-live for an approved App Store or Google Play release.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "releaseId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "releaseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/inspectListingForUser",
+      "name": "publishing_index_inspectListingForUser",
+      "command": [
+        "publishing",
+        "index",
+        "inspect-listing-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "inspectListingForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Inspect live App Store Connect or Google Play store listing metadata, screenshot sets, and preview sets.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "locale": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/listBuildsForUser",
+      "name": "publishing_index_listBuildsForUser",
+      "command": [
+        "publishing",
+        "index",
+        "list-builds-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "listBuildsForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "List TestFlight and Google Play Testing builds ready for store submission.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "store"
         ],
         "additionalProperties": false
       }
@@ -1752,6 +1924,9 @@
           "reviewNotes": {
             "type": "string"
           },
+          "locale": {
+            "type": "string"
+          },
           "autoPublish": {
             "type": "boolean"
           },
@@ -1771,6 +1946,332 @@
           "store",
           "versionName",
           "buildNumber"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/syncForUser",
+      "name": "publishing_index_syncForUser",
+      "command": [
+        "publishing",
+        "index",
+        "sync-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "syncForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Reconcile the live status of an App Store or Google Play release.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "releaseId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "releaseId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/updateListingForUser",
+      "name": "publishing_index_updateListingForUser",
+      "command": [
+        "publishing",
+        "index",
+        "update-listing-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "updateListingForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, and review details.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "locale": {
+            "type": "string"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "promotionalText": {
+            "type": "string"
+          },
+          "shortDescription": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "keywords": {
+            "type": "string"
+          },
+          "whatsNew": {
+            "type": "string"
+          },
+          "supportUrl": {
+            "type": "string"
+          },
+          "marketingUrl": {
+            "type": "string"
+          },
+          "privacyPolicyUrl": {
+            "type": "string"
+          },
+          "videoUrl": {
+            "type": "string"
+          },
+          "primaryCategory": {
+            "type": "string"
+          },
+          "secondaryCategory": {
+            "type": "string"
+          },
+          "copyright": {
+            "type": "string"
+          },
+          "reviewNotes": {
+            "type": "string"
+          },
+          "demoAccountName": {
+            "type": "string"
+          },
+          "demoAccountPassword": {
+            "type": "string"
+          },
+          "demoAccountRequired": {
+            "type": "boolean"
+          },
+          "contactFirstName": {
+            "type": "string"
+          },
+          "contactLastName": {
+            "type": "string"
+          },
+          "contactEmail": {
+            "type": "string"
+          },
+          "contactPhone": {
+            "type": "string"
+          },
+          "contactWebsite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "store"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/index/updateRolloutForUser",
+      "name": "publishing_index_updateRolloutForUser",
+      "command": [
+        "publishing",
+        "index",
+        "update-rollout-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "updateRolloutForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "releaseId": {
+            "type": "string"
+          },
+          "action": {
+            "enum": [
+              "expand",
+              "complete",
+              "pause",
+              "resume"
+            ]
+          },
+          "percent": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "releaseId",
+          "action"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/media/uploadScreenshotsForUser",
+      "name": "publishing_media_uploadScreenshotsForUser",
+      "command": [
+        "publishing",
+        "media",
+        "upload-screenshots-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "uploadScreenshotsForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "store": {
+            "enum": [
+              "apple",
+              "play"
+            ]
+          },
+          "displayType": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "assets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "storageId": {
+                  "type": "string",
+                  "description": "ID of a document in \"_storage\""
+                },
+                "fileName": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "storageId",
+                "fileName"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "appId",
+          "store",
+          "displayType",
+          "assets"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "publishing/media/uploadVideoForUser",
+      "name": "publishing_media_uploadVideoForUser",
+      "command": [
+        "publishing",
+        "media",
+        "upload-video-for-user"
+      ],
+      "aliases": [
+        "",
+        "",
+        "uploadVideoForUser"
+      ],
+      "method": "POST",
+      "kind": "action",
+      "destructive": false,
+      "description": "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "previewType": {
+            "type": "string"
+          },
+          "locale": {
+            "type": "string"
+          },
+          "versionName": {
+            "type": "string"
+          },
+          "previewFrameTimeCode": {
+            "type": "string"
+          },
+          "replace": {
+            "type": "boolean"
+          },
+          "storageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "fileName": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "appId",
+          "previewType",
+          "storageId",
+          "fileName"
         ],
         "additionalProperties": false
       }
