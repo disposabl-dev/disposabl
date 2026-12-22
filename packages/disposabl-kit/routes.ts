@@ -39,8 +39,16 @@ export const storeCompliancePages: readonly StoreCompliancePageSpec[] = [
     title: 'Delete Account & Data',
     description: 'Step-by-step instructions to permanently delete your account and associated data.',
     canonicalPath: '/legal/delete-account',
-    aliases: ['/delete-account', '/account-deletion', '/account/delete'],
-    storeFields: ['play.accountDeletionUrl', 'apple.accountDeletionNote'],
+    aliases: [
+      '/delete-account',
+      '/account-deletion',
+      '/account/delete',
+      '/legal/privacy-request',
+      '/privacy-request',
+      '/legal/data-deletion',
+      '/data-deletion',
+    ],
+    storeFields: ['play.accountDeletionUrl', 'play.dataDeletionUrl', 'apple.accountDeletionNote'],
   },
   {
     id: 'support',

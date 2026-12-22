@@ -230,7 +230,15 @@ const STORE_COMPLIANCE_SCHEMA = [
   {
     id: "delete-account",
     canonical: "/legal/delete-account",
-    aliases: ["/delete-account", "/account-deletion", "/account/delete"],
+    aliases: [
+      "/delete-account",
+      "/account-deletion",
+      "/account/delete",
+      "/legal/privacy-request",
+      "/privacy-request",
+      "/legal/data-deletion",
+      "/data-deletion",
+    ],
   },
   { id: "support", canonical: "/legal/support", aliases: ["/support", "/help", "/contact"] },
 ];
