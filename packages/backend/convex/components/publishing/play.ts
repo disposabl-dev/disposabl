@@ -117,14 +117,25 @@ function createPublisherClient(packageName: string, accessToken: string) {
     method: "GET" | "POST" | "PUT" | "DELETE",
     subPath: string,
     body?: unknown,
+    opts?: { upload?: boolean; contentType?: string },
   ): Promise<T> => {
-    const res = await fetch(`${PUBLISHER_BASE}/${pkg}${subPath}`, {
+    const base = opts?.upload
+      ? `https://androidpublisher.googleapis.com/upload/androidpublisher/v3/applications/${pkg}`
+      : `${PUBLISHER_BASE}/${pkg}`;
+    const contentType = opts?.contentType ?? "application/json";
+    const serializedBody =
+      body === undefined
+        ? undefined
+        : contentType === "application/json"
+          ? JSON.stringify(body)
+          : (body as BodyInit);
+    const res = await fetch(`${base}${subPath}`, {
       method,
       headers: {
         Authorization: `Bearer ${accessToken}`,
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(body !== undefined ? { "Content-Type": contentType } : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: serializedBody,
       redirect: "error",
     });
     if (!res.ok) {
@@ -386,6 +397,222 @@ export async function updatePlayProductionRollout(
       rawStoreStatus: `PRODUCTION_${trackStatus.toUpperCase()}`,
       rolloutPercent: trackStatus === "completed" ? 100 : Math.round((nextFraction ?? currentFraction) * 100),
       paused,
+    };
+  } finally {
+    if (!committed) {
+      await api("DELETE", editPath).catch(() => {});
+    }
+  }
+}
+
+export type PlayListingUpdateInput = {
+  packageName: string;
+  locale?: string;
+  title?: string;
+  shortDescription?: string;
+  fullDescription?: string;
+  video?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+  contactWebsite?: string;
+};
+
+export async function updatePlayStoreListing(
+  serviceAccountJson: string,
+  input: PlayListingUpdateInput,
+): Promise<{
+  locale: string;
+  updatedFields: string[];
+  consoleUrl: string;
+}> {
+  const locale = input.locale?.trim() || "en-US";
+  const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
+  const api = createPublisherClient(input.packageName, accessToken);
+  const edit = await api<{ id?: string }>("POST", "/edits", {});
+  if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
+  const editPath = `/edits/${encodeURIComponent(edit.id)}`;
+  const updatedFields: string[] = [];
+  let committed = false;
+
+  try {
+    const hasListing =
+      input.title !== undefined ||
+      input.shortDescription !== undefined ||
+      input.fullDescription !== undefined ||
+      input.video !== undefined;
+
+    if (hasListing) {
+      const existing = await api<Record<string, unknown>>(
+        "GET",
+        `${editPath}/listings/${encodeURIComponent(locale)}`,
+      ).catch(() => ({}));
+      const merged: Record<string, unknown> = {
+        ...existing,
+        language: locale,
+      };
+      if (input.title !== undefined) {
+        merged.title = input.title.trim().slice(0, 30);
+        updatedFields.push("title");
+      }
+      if (input.shortDescription !== undefined) {
+        merged.shortDescription = input.shortDescription.trim().slice(0, 80);
+        updatedFields.push("shortDescription");
+      }
+      if (input.fullDescription !== undefined) {
+        merged.fullDescription = input.fullDescription.trim().slice(0, 4000);
+        updatedFields.push("fullDescription");
+      }
+      if (input.video !== undefined) {
+        merged.video = input.video.trim();
+        updatedFields.push("video");
+      }
+      await api("PUT", `${editPath}/listings/${encodeURIComponent(locale)}`, merged);
+    }
+
+    const hasDetails =
+      input.contactEmail !== undefined ||
+      input.contactPhone !== undefined ||
+      input.contactWebsite !== undefined;
+
+    if (hasDetails) {
+      const existing = await api<Record<string, unknown>>(
+        "GET",
+        `${editPath}/details`,
+      ).catch(() => ({}));
+      const merged: Record<string, unknown> = { ...existing };
+      if (input.contactEmail !== undefined) {
+        merged.contactEmail = input.contactEmail.trim();
+        updatedFields.push("contactEmail");
+      }
+      if (input.contactPhone !== undefined) {
+        merged.contactPhone = input.contactPhone.trim();
+        updatedFields.push("contactPhone");
+      }
+      if (input.contactWebsite !== undefined) {
+        merged.contactWebsite = input.contactWebsite.trim();
+        updatedFields.push("contactWebsite");
+      }
+      await api("PUT", `${editPath}/details`, merged);
+    }
+
+    await api("POST", `${editPath}:commit`);
+    committed = true;
+
+    return {
+      locale,
+      updatedFields,
+      consoleUrl: playConsoleUrl(input.packageName),
+    };
+  } finally {
+    if (!committed) {
+      await api("DELETE", editPath).catch(() => {});
+    }
+  }
+}
+
+export async function inspectPlayStoreListing(
+  serviceAccountJson: string,
+  packageName: string,
+  locale = "en-US",
+): Promise<Record<string, unknown>> {
+  const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
+  const api = createPublisherClient(packageName, accessToken);
+  const edit = await api<{ id?: string }>("POST", "/edits", {});
+  if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
+  const editPath = `/edits/${encodeURIComponent(edit.id)}`;
+
+  try {
+    const [listing, details, phoneShots, sevenInch, tenInch, featureGraphic, icon] =
+      await Promise.all([
+        api<Record<string, unknown>>("GET", `${editPath}/listings/${encodeURIComponent(locale)}`).catch(() => null),
+        api<Record<string, unknown>>("GET", `${editPath}/details`).catch(() => null),
+        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/phoneScreenshots`).catch(() => ({ images: [] })),
+        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/sevenInchScreenshots`).catch(() => ({ images: [] })),
+        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/tenInchScreenshots`).catch(() => ({ images: [] })),
+        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/featureGraphic`).catch(() => ({ images: [] })),
+        api<{ images?: any[] }>("GET", `${editPath}/listings/${encodeURIComponent(locale)}/icon`).catch(() => ({ images: [] })),
+      ]);
+
+    return {
+      locale,
+      packageName,
+      listing,
+      details,
+      images: {
+        phoneScreenshots: phoneShots?.images?.length ?? 0,
+        sevenInchScreenshots: sevenInch?.images?.length ?? 0,
+        tenInchScreenshots: tenInch?.images?.length ?? 0,
+        featureGraphic: featureGraphic?.images?.length ?? 0,
+        icon: icon?.images?.length ?? 0,
+      },
+      consoleUrl: playConsoleUrl(packageName),
+    };
+  } finally {
+    await api("DELETE", editPath).catch(() => {});
+  }
+}
+
+export async function uploadPlayStoreImages(
+  serviceAccountJson: string,
+  params: {
+    packageName: string;
+    locale?: string;
+    imageType: string;
+    replace: boolean;
+    assets: Array<{ storageUrl: string; fileName: string; contentType: string }>;
+  },
+): Promise<{
+  locale: string;
+  imageType: string;
+  uploadedCount: number;
+  deletedPrevious: boolean;
+  assets: Array<{ id: string; fileName: string; sha256?: string }>;
+  consoleUrl: string;
+}> {
+  const locale = params.locale?.trim() || "en-US";
+  const accessToken = await mintGoogleAccessToken(serviceAccountJson, PUBLISHER_SCOPE);
+  const api = createPublisherClient(params.packageName, accessToken);
+  const edit = await api<{ id?: string }>("POST", "/edits", {});
+  if (!edit?.id) throw new Error("Google Play did not return an edit ID.");
+  const editPath = `/edits/${encodeURIComponent(edit.id)}`;
+  let committed = false;
+
+  try {
+    const imgPath = `${editPath}/listings/${encodeURIComponent(locale)}/${encodeURIComponent(params.imageType)}`;
+    if (params.replace) {
+      await api("DELETE", imgPath).catch(() => {});
+    }
+
+    const uploaded: Array<{ id: string; fileName: string; sha256?: string }> = [];
+    for (const asset of params.assets) {
+      const fetchRes = await fetch(asset.storageUrl, { redirect: "error" });
+      if (!fetchRes.ok) {
+        throw new Error(`Could not download staged image "${asset.fileName}" (HTTP ${fetchRes.status}).`);
+      }
+      const bytes = new Uint8Array(await fetchRes.arrayBuffer());
+      const res = await api<{ image?: { id?: string; sha256?: string } }>(
+        "POST",
+        `${imgPath}?uploadType=media`,
+        bytes,
+        { upload: true, contentType: asset.contentType || "image/png" },
+      );
+      uploaded.push({
+        id: String(res?.image?.id ?? ""),
+        fileName: asset.fileName,
+        ...(res?.image?.sha256 ? { sha256: String(res.image.sha256) } : {}),
+      });
+    }
+
+    await api("POST", `${editPath}:commit`);
+    committed = true;
+
+    return {
+      locale,
+      imageType: params.imageType,
+      uploadedCount: uploaded.length,
+      deletedPrevious: params.replace,
+      assets: uploaded,
+      consoleUrl: playConsoleUrl(params.packageName),
     };
   } finally {
     if (!committed) {

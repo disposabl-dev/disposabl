@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Full App Store and Google Play publishing from the command line
+Platforms: iOS, Android, CLI
+
+You can now update store listings, upload screenshots (including iPhone Duo), upload App Preview videos, list testing builds, and submit apps for review straight from the CLI.
+
+- Added `disposabl publish` commands for managing store titles, subtitles, keywords, descriptions, release notes, links, and reviewer notes across Apple App Store and Google Play.
+- Added direct screenshot and App Preview video uploads with automatic formatting checks and iPhone Duo support, alongside refreshed Disposabl store screenshots featuring apps, 3D games, and AI agents.
+
 ### Every new app now ships with its own custom app icon
 Platforms: iOS, Android, Mac, Web
 

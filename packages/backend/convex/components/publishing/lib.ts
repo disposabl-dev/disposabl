@@ -13,13 +13,18 @@ import {
 } from "./_generated/server";
 import {
   cancelAppleReviewSubmission,
+  commitAppleMediaAssetOnly,
   ensureAppleWebhook,
   getAppleVersionSnapshot,
+  inspectAppleListing,
   listAppleTestFlightBuilds,
   listAppleVersions,
   lookupAppleAppByBundleId,
+  prepareAppleMediaSet,
   releaseApprovedAppleVersion,
+  reserveAppleMediaAssetOnly,
   submitAppleAppStoreRelease,
+  updateAppleAppListing,
   updateApplePhasedReleaseState,
   verifyAppleCredentials,
 } from "./apple";
@@ -32,9 +37,12 @@ import {
 } from "./mail";
 import {
   fetchPlayOverview,
+  inspectPlayStoreListing,
   PlayApiError,
   promotePlayBuildToProduction,
   updatePlayProductionRollout,
+  updatePlayStoreListing,
+  uploadPlayStoreImages,
 } from "./play";
 import { eventSource, releaseStatus, rolloutMode, storeKind } from "./schema";
 import {
@@ -933,6 +941,7 @@ export const submitRelease = action({
     buildNumber: v.string(),
     whatsNew: v.optional(v.string()),
     reviewNotes: v.optional(v.string()),
+    locale: v.optional(v.string()),
     autoPublish: v.optional(v.boolean()),
     rolloutMode: v.optional(rolloutMode),
     replaceInReview: v.optional(v.boolean()),
@@ -964,6 +973,7 @@ export const submitRelease = action({
           buildNumber: args.buildNumber.trim(),
           whatsNew: args.whatsNew,
           reviewNotes: args.reviewNotes,
+          locale: args.locale,
           autoPublish,
           phasedRelease: mode === "phased",
         });
@@ -1836,5 +1846,309 @@ export const recordInboundEmailInternal = internalMutation({
       }
     }
     return null;
+  },
+});
+
+const mediaKind = v.union(v.literal("screenshot"), v.literal("preview"));
+
+export const inspectListing = action({
+  args: {
+    appId: v.string(),
+    store: storeKind,
+    locale: v.optional(v.string()),
+    appleCreds: v.optional(appleCredsValidator),
+    playServiceAccountJson: v.optional(v.string()),
+  },
+  returns: v.any(),
+  handler: async (ctx, args): Promise<Record<string, unknown>> => {
+    const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
+      appId: args.appId,
+      store: args.store,
+    });
+    if (!cfg) {
+      throw new ConvexError(`Configure ${args.store === "apple" ? "App Store" : "Google Play"} for this app first.`);
+    }
+    const locale = args.locale?.trim() || "en-US";
+    if (args.store === "apple") {
+      if (!args.appleCreds || !cfg.externalAppId) {
+        throw new ConvexError("Apple App Store Connect credentials or App ID missing.");
+      }
+      return inspectAppleListing(args.appleCreds, cfg.externalAppId, locale);
+    }
+    if (!args.playServiceAccountJson) {
+      throw new ConvexError("Google Play service account credentials missing.");
+    }
+    return inspectPlayStoreListing(args.playServiceAccountJson, cfg.identifier, locale);
+  },
+});
+
+export const updateListing = action({
+  args: {
+    appId: v.string(),
+    store: storeKind,
+    locale: v.optional(v.string()),
+    versionName: v.optional(v.string()),
+    title: v.optional(v.string()),
+    subtitle: v.optional(v.string()),
+    promotionalText: v.optional(v.string()),
+    shortDescription: v.optional(v.string()),
+    description: v.optional(v.string()),
+    keywords: v.optional(v.string()),
+    whatsNew: v.optional(v.string()),
+    supportUrl: v.optional(v.string()),
+    marketingUrl: v.optional(v.string()),
+    privacyPolicyUrl: v.optional(v.string()),
+    videoUrl: v.optional(v.string()),
+    primaryCategory: v.optional(v.string()),
+    secondaryCategory: v.optional(v.string()),
+    copyright: v.optional(v.string()),
+    reviewNotes: v.optional(v.string()),
+    demoAccountName: v.optional(v.string()),
+    demoAccountPassword: v.optional(v.string()),
+    demoAccountRequired: v.optional(v.boolean()),
+    contactFirstName: v.optional(v.string()),
+    contactLastName: v.optional(v.string()),
+    contactEmail: v.optional(v.string()),
+    contactPhone: v.optional(v.string()),
+    contactWebsite: v.optional(v.string()),
+    appleCreds: v.optional(appleCredsValidator),
+    playServiceAccountJson: v.optional(v.string()),
+  },
+  returns: v.object({
+    store: storeKind,
+    locale: v.string(),
+    updatedFields: v.array(v.string()),
+    storeVersionId: v.optional(v.string()),
+    versionName: v.optional(v.string()),
+    consoleUrl: v.string(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    store: "apple" | "play";
+    locale: string;
+    updatedFields: string[];
+    storeVersionId?: string;
+    versionName?: string;
+    consoleUrl: string;
+  }> => {
+    const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
+      appId: args.appId,
+      store: args.store,
+    });
+    if (!cfg) {
+      throw new ConvexError(`Configure ${args.store === "apple" ? "App Store" : "Google Play"} for this app first.`);
+    }
+    if (args.store === "apple") {
+      if (!args.appleCreds || !cfg.externalAppId) {
+        throw new ConvexError("Apple App Store Connect credentials or App ID missing.");
+      }
+      const res = await updateAppleAppListing(args.appleCreds, {
+        appleAppId: cfg.externalAppId,
+        locale: args.locale,
+        versionName: args.versionName,
+        name: args.title,
+        subtitle: args.subtitle,
+        privacyPolicyUrl: args.privacyPolicyUrl,
+        primaryCategory: args.primaryCategory,
+        secondaryCategory: args.secondaryCategory,
+        description: args.description,
+        keywords: args.keywords,
+        promotionalText: args.promotionalText,
+        whatsNew: args.whatsNew,
+        supportUrl: args.supportUrl,
+        marketingUrl: args.marketingUrl,
+        copyright: args.copyright,
+        reviewNotes: args.reviewNotes,
+        demoAccountName: args.demoAccountName,
+        demoAccountPassword: args.demoAccountPassword,
+        demoAccountRequired: args.demoAccountRequired,
+        contactFirstName: args.contactFirstName,
+        contactLastName: args.contactLastName,
+        contactEmail: args.contactEmail,
+        contactPhone: args.contactPhone,
+      });
+      return { store: "apple" as const, ...res };
+    }
+    if (!args.playServiceAccountJson) {
+      throw new ConvexError("Google Play service account credentials missing.");
+    }
+    const res = await updatePlayStoreListing(args.playServiceAccountJson, {
+      packageName: cfg.identifier,
+      locale: args.locale,
+      title: args.title,
+      shortDescription: args.shortDescription,
+      fullDescription: args.description,
+      video: args.videoUrl,
+      contactEmail: args.contactEmail,
+      contactPhone: args.contactPhone,
+      contactWebsite: args.contactWebsite ?? args.marketingUrl ?? args.supportUrl,
+    });
+    return { store: "play" as const, ...res };
+  },
+});
+
+export const prepareAppleMedia = action({
+  args: {
+    appId: v.string(),
+    locale: v.string(),
+    versionName: v.optional(v.string()),
+    kind: mediaKind,
+    mediaType: v.string(),
+    replace: v.boolean(),
+    appleCreds: appleCredsValidator,
+  },
+  returns: v.object({
+    storeVersionId: v.string(),
+    versionName: v.string(),
+    localizationId: v.string(),
+    setId: v.string(),
+    deletedCount: v.number(),
+    consoleUrl: v.string(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    storeVersionId: string;
+    versionName: string;
+    localizationId: string;
+    setId: string;
+    deletedCount: number;
+    consoleUrl: string;
+  }> => {
+    const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
+      appId: args.appId,
+      store: "apple",
+    });
+    if (!cfg?.externalAppId) {
+      throw new ConvexError("Configure App Store publishing for this app first.");
+    }
+    return prepareAppleMediaSet(args.appleCreds, {
+      appleAppId: cfg.externalAppId,
+      locale: args.locale,
+      versionName: args.versionName,
+      kind: args.kind,
+      mediaType: args.mediaType,
+      replace: args.replace,
+    });
+  },
+});
+
+export const reserveAppleMediaAsset = action({
+  args: {
+    kind: mediaKind,
+    setId: v.string(),
+    fileName: v.string(),
+    fileSize: v.number(),
+    previewFrameTimeCode: v.optional(v.string()),
+    appleCreds: appleCredsValidator,
+  },
+  returns: v.object({
+    id: v.string(),
+    uploadOperations: v.array(
+      v.object({
+        method: v.optional(v.string()),
+        url: v.string(),
+        offset: v.number(),
+        length: v.number(),
+        requestHeaders: v.optional(
+          v.array(v.object({ name: v.string(), value: v.string() })),
+        ),
+      }),
+    ),
+  }),
+  handler: async (_ctx, args) => {
+    return reserveAppleMediaAssetOnly(args.appleCreds, {
+      kind: args.kind,
+      setId: args.setId,
+      fileName: args.fileName,
+      fileSize: args.fileSize,
+      previewFrameTimeCode: args.previewFrameTimeCode,
+    });
+  },
+});
+
+export const commitAppleMediaAsset = action({
+  args: {
+    kind: mediaKind,
+    assetId: v.string(),
+    fileName: v.string(),
+    md5Hex: v.string(),
+    previewFrameTimeCode: v.optional(v.string()),
+    appleCreds: appleCredsValidator,
+  },
+  returns: v.object({
+    id: v.string(),
+    fileName: v.string(),
+    state: v.string(),
+    errors: v.optional(v.array(v.string())),
+  }),
+  handler: async (_ctx, args) => {
+    return commitAppleMediaAssetOnly(args.appleCreds, {
+      kind: args.kind,
+      assetId: args.assetId,
+      fileName: args.fileName,
+      md5Hex: args.md5Hex,
+      previewFrameTimeCode: args.previewFrameTimeCode,
+    });
+  },
+});
+
+export const uploadPlayImages = action({
+  args: {
+    appId: v.string(),
+    locale: v.optional(v.string()),
+    imageType: v.string(),
+    replace: v.boolean(),
+    assets: v.array(
+      v.object({
+        storageUrl: v.string(),
+        fileName: v.string(),
+        contentType: v.string(),
+      }),
+    ),
+    playServiceAccountJson: v.string(),
+  },
+  returns: v.object({
+    locale: v.string(),
+    imageType: v.string(),
+    uploadedCount: v.number(),
+    deletedPrevious: v.boolean(),
+    assets: v.array(
+      v.object({
+        id: v.string(),
+        fileName: v.string(),
+        sha256: v.optional(v.string()),
+      }),
+    ),
+    consoleUrl: v.string(),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    locale: string;
+    imageType: string;
+    uploadedCount: number;
+    deletedPrevious: boolean;
+    assets: Array<{ id: string; fileName: string; sha256?: string }>;
+    consoleUrl: string;
+  }> => {
+    const cfg = await ctx.runQuery(internal.lib.getConfigInternal, {
+      appId: args.appId,
+      store: "play",
+    });
+    if (!cfg) {
+      throw new ConvexError("Configure Google Play publishing for this app first.");
+    }
+    return uploadPlayStoreImages(args.playServiceAccountJson, {
+      packageName: cfg.identifier,
+      locale: args.locale,
+      imageType: args.imageType,
+      replace: args.replace,
+      assets: args.assets,
+    });
   },
 });

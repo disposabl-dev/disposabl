@@ -684,4 +684,247 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     expect(playRel?.lastComment).toContain("App access credentials expired");
     expect(detailsAfterPlay.inboxEmails).toHaveLength(1);
   });
+
+  test("updates Apple & Google Play ASO listings, uploads iPhone Duo screenshots & App Preview video, and cleans up temp storage", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web", "ios", "android"],
+        githubOwner: "disposabl-dev",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 77777,
+        convexProjectId: 88888,
+      }),
+    );
+
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1]);
+    const mp4Bytes = new Uint8Array([0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x6d, 0x70, 0x34, 0x32, 0, 0, 0, 0]);
+    const shotStorageId = await t.run(async (ctx) => ctx.storage.store(new Blob([pngBytes], { type: "image/png" })));
+    const videoStorageId = await t.run(async (ctx) => ctx.storage.store(new Blob([mp4Bytes], { type: "video/mp4" })));
+    const playShotStorageId = await t.run(async (ctx) => ctx.storage.store(new Blob([pngBytes], { type: "image/png" })));
+    const storageUrls = await t.run(async (ctx) => ({
+      shot: (await ctx.storage.getUrl(shotStorageId))!,
+      video: (await ctx.storage.getUrl(videoStorageId))!,
+      playShot: (await ctx.storage.getUrl(playShotStorageId))!,
+    }));
+
+    const playServiceAccount = JSON.stringify({
+      type: "service_account",
+      client_email: "disposabl-play@disposabl-prod.iam.gserviceaccount.com",
+      private_key: TEST_RSA_PRIVATE_KEY,
+    });
+
+    const recorded: Array<{ method: string; url: string; body?: any }> = [];
+    let playUploadedBytes = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (url === storageUrls.video) return new Response(mp4Bytes, { status: 200 });
+      if (url === storageUrls.shot || url === storageUrls.playShot) return new Response(pngBytes, { status: 200 });
+      if (url.startsWith("https://upload.apple.example/")) {
+        recorded.push({ method, url });
+        return new Response(null, { status: 200 });
+      }
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+      }
+      if (url.includes("androidpublisher.googleapis.com")) {
+        if (url.endsWith("/edits") && method === "POST") {
+          return new Response(JSON.stringify({ id: "edit_aso_1" }), { status: 200 });
+        }
+        if (url.includes("/listings/en-US/phoneScreenshots?uploadType=media") && method === "POST") {
+          const b = init?.body as Uint8Array;
+          playUploadedBytes = b?.byteLength ?? 0;
+          return new Response(JSON.stringify({ image: { id: "img_1", sha256: "abc123" } }), { status: 200 });
+        }
+        if (url.includes("/listings/en-US/phoneScreenshots") && method === "DELETE") {
+          recorded.push({ method, url });
+          return new Response(null, { status: 204 });
+        }
+        if (url.includes("/listings/en-US") && method === "GET") {
+          return new Response(JSON.stringify({ language: "en-US", title: "Old Title" }), { status: 200 });
+        }
+        if (url.includes("/listings/en-US") && method === "PUT") {
+          recorded.push({ method, url, body: JSON.parse(String(init?.body)) });
+          return new Response(String(init?.body), { status: 200 });
+        }
+        if (url.includes(":commit") && method === "POST") {
+          recorded.push({ method, url });
+          return new Response(JSON.stringify({ id: "edit_aso_1" }), { status: 200 });
+        }
+        if (url.endsWith("/edits/edit_aso_1") && method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+      }
+      const body = init?.body && typeof init.body === "string" && init.body.startsWith("{") ? JSON.parse(init.body) : undefined;
+      recorded.push({ method, url, body });
+
+      if (url.includes("/v1/apps?limit=25") || url.includes("/v1/apps?filter[bundleId]")) {
+        return new Response(JSON.stringify({ data: [{ id: "6805446871", attributes: { name: "Disposabl", bundleId: "dev.disposabl.mobile" } }] }), { status: 200 });
+      }
+      if (url.includes("/v1/apps/6805446871/webhooks")) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      if (url.endsWith("/v1/webhooks")) return new Response(JSON.stringify({ data: { id: "wh_1" } }), { status: 201 });
+      if (url.includes("/v1/apps/6805446871/appStoreVersions")) {
+        return new Response(
+          JSON.stringify({
+            data: [{ id: "ver_120", attributes: { versionString: "1.2.0", appVersionState: "PREPARE_FOR_SUBMISSION" } }],
+            included: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/v1/apps/6805446871/appInfos")) {
+        return new Response(JSON.stringify({ data: [{ id: "info_1", attributes: { appStoreState: "PREPARE_FOR_SUBMISSION" } }] }), { status: 200 });
+      }
+      if (url.includes("/v1/appInfos/info_1/appInfoLocalizations")) {
+        return new Response(JSON.stringify({ data: [{ id: "infoloc_1", attributes: { locale: "en-US" } }] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/appInfoLocalizations/infoloc_1") && method === "PATCH") {
+        return new Response(JSON.stringify({ data: { id: "infoloc_1" } }), { status: 200 });
+      }
+      if (url.includes("/v1/appStoreVersions/ver_120/appStoreVersionLocalizations")) {
+        return new Response(JSON.stringify({ data: [{ id: "verloc_1", attributes: { locale: "en-US" } }] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/appStoreVersionLocalizations/verloc_1") && method === "PATCH") {
+        return new Response(JSON.stringify({ data: { id: "verloc_1" } }), { status: 200 });
+      }
+      if (url.includes("/appStoreVersionLocalizations/verloc_1/appScreenshotSets")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/appScreenshotSets") && method === "POST") {
+        return new Response(JSON.stringify({ data: { id: "set_duo_1" } }), { status: 201 });
+      }
+      if (url.endsWith("/v1/appScreenshots") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: "shot_1",
+              attributes: {
+                uploadOperations: [{ method: "PUT", url: "https://upload.apple.example/shot_1", offset: 0, length: pngBytes.byteLength, requestHeaders: [] }],
+              },
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/v1/appScreenshots/shot_1") && method === "PATCH") {
+        return new Response(JSON.stringify({ data: { id: "shot_1", attributes: { assetDeliveryState: { state: "UPLOAD_COMPLETE" } } } }), { status: 200 });
+      }
+      if (url.includes("/appStoreVersionLocalizations/verloc_1/appPreviewSets")) {
+        return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      }
+      if (url.endsWith("/v1/appPreviewSets") && method === "POST") {
+        return new Response(JSON.stringify({ data: { id: "pset_1" } }), { status: 201 });
+      }
+      if (url.endsWith("/v1/appPreviews") && method === "POST") {
+        return new Response(
+          JSON.stringify({
+            data: {
+              id: "prev_1",
+              attributes: {
+                uploadOperations: [{ method: "PUT", url: "https://upload.apple.example/prev_1", offset: 0, length: mp4Bytes.byteLength, requestHeaders: [] }],
+              },
+            },
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith("/v1/appPreviews/prev_1") && method === "PATCH") {
+        return new Response(JSON.stringify({ data: { id: "prev_1", attributes: { assetDeliveryState: { state: "UPLOAD_COMPLETE" } } } }), { status: 200 });
+      }
+      if (url.includes("playdeveloperreporting.googleapis.com")) {
+        return new Response(JSON.stringify({ tracks: [] }), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_aso_1/tracks")) {
+        return new Response(JSON.stringify({ tracks: [] }), { status: 200 });
+      }
+      throw new Error(`Unhandled fetch in ASO/media test: ${method} ${url}`);
+    }) as typeof fetch;
+
+    const authed = t.withIdentity({ subject: userId });
+    await authed.action(api.publishing.index.connectApple, {
+      issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
+      keyId: "ABC1234567",
+      privateKey: TEST_EC_PRIVATE_KEY,
+    });
+    await authed.action(api.publishing.index.connectPlay, {
+      serviceAccountJson: playServiceAccount,
+      packageName: "com.yastai.disposabl",
+    });
+    await authed.action(api.publishing.index.configure, { appId, store: "apple", identifier: "dev.disposabl.mobile" });
+    await authed.action(api.publishing.index.configure, { appId, store: "play", identifier: "com.yastai.disposabl" });
+
+    // Apple ASO listing update
+    const appleRes = await t.action(internal.publishing.index.updateListingForUser, {
+      userId,
+      appId,
+      store: "apple",
+      title: "Disposabl: AI App Builder",
+      subtitle: "Build Apps, Games & Agents",
+      keywords: "app builder,ai coder,iphone duo,game maker,agent builder,no code,foldable",
+      description: "Build apps, games, and AI agents right from your phone.",
+      promotionalText: "New iPhone Duo split studio.",
+    });
+    expect(appleRes.updatedFields).toContain("keywords");
+    expect(appleRes.updatedFields).toContain("subtitle");
+
+    // Google Play ASO listing update merges existing fields
+    const playRes = await t.action(internal.publishing.index.updateListingForUser, {
+      userId,
+      appId,
+      store: "play",
+      shortDescription: "Build custom apps, games & AI agents from your phone.",
+      videoUrl: "https://youtu.be/example123",
+    });
+    expect(playRes.updatedFields).toEqual(["shortDescription", "video"]);
+    const playPut = recorded.find((r) => r.method === "PUT" && r.url.includes("/listings/en-US"));
+    expect(playPut?.body?.title).toBe("Old Title");
+    expect(playPut?.body?.video).toBe("https://youtu.be/example123");
+
+    // Apple iPhone Duo screenshot upload (reserve -> PUT -> commit MD5 -> temp deleted)
+    const shotRes = await t.action(internal.publishing.media.uploadScreenshotsForUser, {
+      userId,
+      appId,
+      store: "apple",
+      displayType: "APP_IPHONE_DUO",
+      replace: true,
+      assets: [{ storageId: shotStorageId, fileName: "duo.png", contentType: "image/png" }],
+    });
+    expect(shotRes.uploadedCount).toBe(1);
+    expect(shotRes.assets[0]?.state).toBe("UPLOAD_COMPLETE");
+    expect(recorded.some((r) => r.url === "https://upload.apple.example/shot_1")).toBe(true);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", shotStorageId))).toBeNull();
+
+    // Apple App Preview video upload
+    const vidRes = await t.action(internal.publishing.media.uploadVideoForUser, {
+      userId,
+      appId,
+      previewType: "IPHONE_69",
+      previewFrameTimeCode: "00:00:02:00",
+      replace: true,
+      storageId: videoStorageId,
+      fileName: "preview.mp4",
+    });
+    expect(vidRes.asset.state).toBe("UPLOAD_COMPLETE");
+    expect(recorded.some((r) => r.url === "https://upload.apple.example/prev_1")).toBe(true);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", videoStorageId))).toBeNull();
+
+    // Google Play screenshot upload
+    const playShotRes = await t.action(internal.publishing.media.uploadScreenshotsForUser, {
+      userId,
+      appId,
+      store: "play",
+      displayType: "phoneScreenshots",
+      replace: true,
+      assets: [{ storageId: playShotStorageId, fileName: "phone-1.png", contentType: "image/png" }],
+    });
+    expect(playShotRes.uploadedCount).toBe(1);
+    expect(playUploadedBytes).toBe(pngBytes.byteLength);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", playShotStorageId))).toBeNull();
+  });
 });

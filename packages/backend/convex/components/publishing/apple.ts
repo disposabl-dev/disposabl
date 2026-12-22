@@ -85,9 +85,9 @@ async function ascRequest<T = any>(
       detail,
     );
   }
-  if (res.status === 204) return null as T;
-  return (await res.json()) as T;
+  return res.status === 204 ? (null as T) : ((await res.json()) as T);
 }
+
 
 export async function verifyAppleCredentials(creds: AppleCredentials): Promise<AppleAppRecord[]> {
   const res = await ascRequest<{ data?: any[] }>(
@@ -354,6 +354,7 @@ export async function submitAppleAppStoreRelease(
     buildNumber: string;
     whatsNew?: string;
     reviewNotes?: string;
+    locale?: string;
     autoPublish: boolean;
     phasedRelease: boolean;
   },
@@ -450,16 +451,19 @@ export async function submitAppleAppStoreRelease(
     { data: { type: "builds", id: build.id } },
   );
 
-  // 5. Set What's New release notes on the primary localization.
+  // 5. Set What's New release notes on the requested (or primary) localization.
   const whatsNew = params.whatsNew?.trim();
+  const locale = params.locale?.trim() || "en-US";
   if (whatsNew) {
     const locs = await ascRequest<{ data?: any[] }>(
       creds,
       "GET",
-      `/v1/appStoreVersions/${encodeURIComponent(storeVersionId)}/appStoreVersionLocalizations?limit=10`,
+      `/v1/appStoreVersions/${encodeURIComponent(storeVersionId)}/appStoreVersionLocalizations?limit=50`,
     );
     const primary =
-      (locs?.data ?? []).find((l) => l?.attributes?.locale === "en-US") ?? locs?.data?.[0];
+      (locs?.data ?? []).find((l) => l?.attributes?.locale === locale) ??
+      (locs?.data ?? []).find((l) => l?.attributes?.locale === "en-US") ??
+      locs?.data?.[0];
     if (primary?.id) {
       await ascRequest(
         creds,
@@ -476,7 +480,7 @@ export async function submitAppleAppStoreRelease(
     }
   }
 
-  // 6. Optional reviewer notes.
+  // 6. Optional reviewer notes (update existing or create review detail).
   const reviewNotes = params.reviewNotes?.trim();
   if (reviewNotes) {
     const detail = await ascRequest<{ data?: { id?: string } }>(
@@ -497,6 +501,16 @@ export async function submitAppleAppStoreRelease(
           },
         },
       );
+    } else {
+      await ascRequest(creds, "POST", "/v1/appStoreReviewDetails", {
+        data: {
+          type: "appStoreReviewDetails",
+          attributes: { notes: reviewNotes.slice(0, 4000) },
+          relationships: {
+            appStoreVersion: { data: { type: "appStoreVersions", id: storeVersionId } },
+          },
+        },
+      }).catch(() => {});
     }
   }
 
@@ -634,4 +648,623 @@ export async function updateApplePhasedReleaseState(
       },
     },
   );
+}
+
+export type AppleListingUpdateInput = {
+  appleAppId: string;
+  locale?: string;
+  versionName?: string;
+  name?: string;
+  subtitle?: string;
+  privacyPolicyUrl?: string;
+  primaryCategory?: string;
+  secondaryCategory?: string;
+  description?: string;
+  keywords?: string;
+  promotionalText?: string;
+  whatsNew?: string;
+  supportUrl?: string;
+  marketingUrl?: string;
+  copyright?: string;
+  reviewNotes?: string;
+  demoAccountName?: string;
+  demoAccountPassword?: string;
+  demoAccountRequired?: boolean;
+  contactFirstName?: string;
+  contactLastName?: string;
+  contactEmail?: string;
+  contactPhone?: string;
+};
+
+async function getOrCreateEditableAppleVersion(
+  creds: AppleCredentials,
+  appleAppId: string,
+  versionName?: string,
+  allowLiveFallback = false,
+): Promise<{ versionId: string; versionName: string; rawState: string; isEditable: boolean }> {
+  const versions = await listAppleVersions(creds, appleAppId);
+  const target = versionName?.trim();
+  const editable =
+    (target && versions.find((v) => v.versionName === target && EDITABLE_APPLE_STATES.has(v.rawState))) ||
+    versions.find((v) => EDITABLE_APPLE_STATES.has(v.rawState));
+
+  if (editable) {
+    return { versionId: editable.id, versionName: editable.versionName, rawState: editable.rawState, isEditable: true };
+  }
+
+  if (target) {
+    const existingTarget = versions.find((v) => v.versionName === target);
+    if (existingTarget) {
+      if (allowLiveFallback) {
+        return { versionId: existingTarget.id, versionName: existingTarget.versionName, rawState: existingTarget.rawState, isEditable: false };
+      }
+      throw new Error(`App Store version ${existingTarget.versionName} is ${existingTarget.rawState} and not editable.`);
+    }
+    const created = await ascRequest<{ data?: { id?: string } }>(creds, "POST", "/v1/appStoreVersions", {
+      data: {
+        type: "appStoreVersions",
+        attributes: {
+          platform: "IOS",
+          versionString: target,
+          releaseType: "AFTER_APPROVAL",
+        },
+        relationships: {
+          app: { data: { type: "apps", id: appleAppId } },
+        },
+      },
+    });
+    if (!created?.data?.id) throw new Error("App Store Connect did not return a new version ID.");
+    return { versionId: String(created.data.id), versionName: target, rawState: "PREPARE_FOR_SUBMISSION", isEditable: true };
+  }
+
+  if (allowLiveFallback && versions[0]) {
+    const v0 = versions[0];
+    return { versionId: v0.id, versionName: v0.versionName, rawState: v0.rawState, isEditable: false };
+  }
+
+  throw new Error("No editable App Store version found. Pass --version <x.y.z> to create one.");
+}
+
+async function getOrCreateVersionLocalization(
+  creds: AppleCredentials,
+  versionId: string,
+  locale: string,
+): Promise<{ id: string; attributes: Record<string, any> }> {
+  const locs = await ascRequest<{ data?: any[] }>(
+    creds,
+    "GET",
+    `/v1/appStoreVersions/${encodeURIComponent(versionId)}/appStoreVersionLocalizations?limit=50`,
+  );
+  const found = (locs?.data ?? []).find((l) => l?.attributes?.locale === locale);
+  if (found?.id) {
+    return { id: String(found.id), attributes: found.attributes ?? {} };
+  }
+  const created = await ascRequest<{ data?: { id?: string; attributes?: Record<string, any> } }>(
+    creds,
+    "POST",
+    "/v1/appStoreVersionLocalizations",
+    {
+      data: {
+        type: "appStoreVersionLocalizations",
+        attributes: { locale },
+        relationships: {
+          appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
+        },
+      },
+    },
+  );
+  if (!created?.data?.id) throw new Error(`Could not create localization "${locale}".`);
+  return { id: String(created.data.id), attributes: created.data.attributes ?? {} };
+}
+
+export async function updateAppleAppListing(
+  creds: AppleCredentials,
+  input: AppleListingUpdateInput,
+): Promise<{
+  storeVersionId?: string;
+  versionName?: string;
+  locale: string;
+  updatedFields: string[];
+  consoleUrl: string;
+}> {
+  const locale = input.locale?.trim() || "en-US";
+  const updatedFields: string[] = [];
+
+  // 1. App Info localization (name, subtitle, privacyPolicyUrl) + categories
+  const hasAppInfoLocFields =
+    input.name !== undefined || input.subtitle !== undefined || input.privacyPolicyUrl !== undefined;
+  const hasCategoryFields = input.primaryCategory !== undefined || input.secondaryCategory !== undefined;
+
+  if (hasAppInfoLocFields || hasCategoryFields) {
+    const infos = await ascRequest<{ data?: any[] }>(
+      creds,
+      "GET",
+      `/v1/apps/${encodeURIComponent(input.appleAppId)}/appInfos?limit=10`,
+    );
+    const infoList = infos?.data ?? [];
+    const editableInfo =
+      infoList.find((i) => EDITABLE_APPLE_STATES.has(String(i?.attributes?.appStoreState ?? i?.attributes?.state ?? ""))) ??
+      infoList[0];
+    if (!editableInfo?.id) {
+      throw new Error("No App Store appInfo record found. Create an editable version first (--version).");
+    }
+
+    if (hasCategoryFields) {
+      const relationships: Record<string, unknown> = {};
+      if (input.primaryCategory?.trim()) {
+        relationships.primaryCategory = {
+          data: { type: "appCategories", id: input.primaryCategory.trim().toUpperCase() },
+        };
+        updatedFields.push("primaryCategory");
+      }
+      if (input.secondaryCategory?.trim()) {
+        relationships.secondaryCategory = {
+          data: { type: "appCategories", id: input.secondaryCategory.trim().toUpperCase() },
+        };
+        updatedFields.push("secondaryCategory");
+      }
+      if (Object.keys(relationships).length) {
+        await ascRequest(creds, "PATCH", `/v1/appInfos/${encodeURIComponent(editableInfo.id)}`, {
+          data: { type: "appInfos", id: editableInfo.id, relationships },
+        });
+      }
+    }
+
+    if (hasAppInfoLocFields) {
+      const infoLocs = await ascRequest<{ data?: any[] }>(
+        creds,
+        "GET",
+        `/v1/appInfos/${encodeURIComponent(editableInfo.id)}/appInfoLocalizations?limit=50`,
+      );
+      const locAttrs: Record<string, string> = {};
+      if (input.name !== undefined) {
+        locAttrs.name = input.name.trim().slice(0, 30);
+        updatedFields.push("name");
+      }
+      if (input.subtitle !== undefined) {
+        locAttrs.subtitle = input.subtitle.trim().slice(0, 30);
+        updatedFields.push("subtitle");
+      }
+      if (input.privacyPolicyUrl !== undefined) {
+        locAttrs.privacyPolicyUrl = input.privacyPolicyUrl.trim();
+        updatedFields.push("privacyPolicyUrl");
+      }
+      const existingLoc = (infoLocs?.data ?? []).find((l) => l?.attributes?.locale === locale);
+      if (existingLoc?.id) {
+        await ascRequest(
+          creds,
+          "PATCH",
+          `/v1/appInfoLocalizations/${encodeURIComponent(existingLoc.id)}`,
+          { data: { type: "appInfoLocalizations", id: existingLoc.id, attributes: locAttrs } },
+        );
+      } else {
+        await ascRequest(creds, "POST", "/v1/appInfoLocalizations", {
+          data: {
+            type: "appInfoLocalizations",
+            attributes: { locale, ...locAttrs },
+            relationships: { appInfo: { data: { type: "appInfos", id: editableInfo.id } } },
+          },
+        });
+      }
+    }
+  }
+
+  // 2. Version-level fields
+  const hasLocFields =
+    input.description !== undefined ||
+    input.keywords !== undefined ||
+    input.promotionalText !== undefined ||
+    input.whatsNew !== undefined ||
+    input.supportUrl !== undefined ||
+    input.marketingUrl !== undefined;
+  const hasOnlyPromo =
+    input.promotionalText !== undefined &&
+    input.description === undefined &&
+    input.keywords === undefined &&
+    input.whatsNew === undefined &&
+    input.supportUrl === undefined &&
+    input.marketingUrl === undefined &&
+    input.copyright === undefined;
+  const hasReviewFields =
+    input.reviewNotes !== undefined ||
+    input.demoAccountName !== undefined ||
+    input.demoAccountPassword !== undefined ||
+    input.demoAccountRequired !== undefined ||
+    input.contactFirstName !== undefined ||
+    input.contactLastName !== undefined ||
+    input.contactEmail !== undefined ||
+    input.contactPhone !== undefined;
+
+  let storeVersionId: string | undefined;
+  let versionName = input.versionName?.trim();
+
+  if (hasLocFields || input.copyright !== undefined || hasReviewFields) {
+    const ver = await getOrCreateEditableAppleVersion(
+      creds,
+      input.appleAppId,
+      input.versionName,
+      hasOnlyPromo && !hasReviewFields,
+    );
+    storeVersionId = ver.versionId;
+    versionName = ver.versionName;
+
+    if (input.copyright !== undefined) {
+      await ascRequest(creds, "PATCH", `/v1/appStoreVersions/${encodeURIComponent(ver.versionId)}`, {
+        data: {
+          type: "appStoreVersions",
+          id: ver.versionId,
+          attributes: { copyright: input.copyright.trim() },
+        },
+      });
+      updatedFields.push("copyright");
+    }
+
+    if (hasLocFields) {
+      const loc = await getOrCreateVersionLocalization(creds, ver.versionId, locale);
+      const attrs: Record<string, string> = {};
+      if (input.description !== undefined) {
+        attrs.description = input.description.trim().slice(0, 4000);
+        updatedFields.push("description");
+      }
+      if (input.keywords !== undefined) {
+        attrs.keywords = input.keywords.trim().slice(0, 100);
+        updatedFields.push("keywords");
+      }
+      if (input.promotionalText !== undefined) {
+        attrs.promotionalText = input.promotionalText.trim().slice(0, 170);
+        updatedFields.push("promotionalText");
+      }
+      if (input.whatsNew !== undefined) {
+        attrs.whatsNew = input.whatsNew.trim().slice(0, 4000);
+        updatedFields.push("whatsNew");
+      }
+      if (input.supportUrl !== undefined) {
+        attrs.supportUrl = input.supportUrl.trim();
+        updatedFields.push("supportUrl");
+      }
+      if (input.marketingUrl !== undefined) {
+        attrs.marketingUrl = input.marketingUrl.trim();
+        updatedFields.push("marketingUrl");
+      }
+      await ascRequest(
+        creds,
+        "PATCH",
+        `/v1/appStoreVersionLocalizations/${encodeURIComponent(loc.id)}`,
+        { data: { type: "appStoreVersionLocalizations", id: loc.id, attributes: attrs } },
+      );
+    }
+
+    if (hasReviewFields) {
+      const reviewAttrs: Record<string, string | boolean> = {};
+      if (input.reviewNotes !== undefined) {
+        reviewAttrs.notes = input.reviewNotes.trim().slice(0, 4000);
+        updatedFields.push("reviewNotes");
+      }
+      if (input.demoAccountName !== undefined) {
+        reviewAttrs.demoAccountName = input.demoAccountName.trim();
+        updatedFields.push("demoAccountName");
+      }
+      if (input.demoAccountPassword !== undefined) {
+        reviewAttrs.demoAccountPassword = input.demoAccountPassword;
+        updatedFields.push("demoAccountPassword");
+      }
+      if (input.demoAccountRequired !== undefined) {
+        reviewAttrs.demoAccountRequired = input.demoAccountRequired;
+        updatedFields.push("demoAccountRequired");
+      }
+      if (input.contactFirstName !== undefined) {
+        reviewAttrs.contactFirstName = input.contactFirstName.trim();
+        updatedFields.push("contactFirstName");
+      }
+      if (input.contactLastName !== undefined) {
+        reviewAttrs.contactLastName = input.contactLastName.trim();
+        updatedFields.push("contactLastName");
+      }
+      if (input.contactEmail !== undefined) {
+        reviewAttrs.contactEmail = input.contactEmail.trim();
+        updatedFields.push("contactEmail");
+      }
+      if (input.contactPhone !== undefined) {
+        reviewAttrs.contactPhone = input.contactPhone.trim();
+        updatedFields.push("contactPhone");
+      }
+      const existing = await ascRequest<{ data?: { id?: string } }>(
+        creds,
+        "GET",
+        `/v1/appStoreVersions/${encodeURIComponent(ver.versionId)}/appStoreReviewDetail`,
+      ).catch(() => null);
+      if (existing?.data?.id) {
+        await ascRequest(
+          creds,
+          "PATCH",
+          `/v1/appStoreReviewDetails/${encodeURIComponent(existing.data.id)}`,
+          { data: { type: "appStoreReviewDetails", id: existing.data.id, attributes: reviewAttrs } },
+        );
+      } else {
+        await ascRequest(creds, "POST", "/v1/appStoreReviewDetails", {
+          data: {
+            type: "appStoreReviewDetails",
+            attributes: reviewAttrs,
+            relationships: {
+              appStoreVersion: { data: { type: "appStoreVersions", id: ver.versionId } },
+            },
+          },
+        });
+      }
+    }
+  }
+
+  return {
+    storeVersionId,
+    versionName,
+    locale,
+    updatedFields,
+    consoleUrl: appleConsoleUrl(input.appleAppId, storeVersionId),
+  };
+}
+
+export async function inspectAppleListing(
+  creds: AppleCredentials,
+  appleAppId: string,
+  locale = "en-US",
+): Promise<Record<string, unknown>> {
+  const [versions, infos] = await Promise.all([
+    listAppleVersions(creds, appleAppId),
+    ascRequest<{ data?: any[] }>(
+      creds,
+      "GET",
+      `/v1/apps/${encodeURIComponent(appleAppId)}/appInfos?limit=10`,
+    ),
+  ]);
+  const primaryVersion =
+    versions.find((v) => EDITABLE_APPLE_STATES.has(v.rawState)) ?? versions[0];
+  const infoList = infos?.data ?? [];
+  const primaryInfo =
+    infoList.find((i) => EDITABLE_APPLE_STATES.has(String(i?.attributes?.appStoreState ?? i?.attributes?.state ?? ""))) ??
+    infoList[0];
+
+  let appInfoLoc: Record<string, unknown> | null = null;
+  if (primaryInfo?.id) {
+    const infoLocs = await ascRequest<{ data?: any[] }>(
+      creds,
+      "GET",
+      `/v1/appInfos/${encodeURIComponent(primaryInfo.id)}/appInfoLocalizations?limit=50`,
+    ).catch(() => ({ data: [] }));
+    const match = (infoLocs?.data ?? []).find((l) => l?.attributes?.locale === locale) ?? infoLocs?.data?.[0];
+    if (match) appInfoLoc = { id: match.id, ...match.attributes };
+  }
+
+  let versionLoc: Record<string, unknown> | null = null;
+  let screenshotSets: Array<{ id: string; displayType: string; count: number }> = [];
+  let previewSets: Array<{ id: string; previewType: string; count: number }> = [];
+  if (primaryVersion?.id) {
+    const verLocs = await ascRequest<{ data?: any[] }>(
+      creds,
+      "GET",
+      `/v1/appStoreVersions/${encodeURIComponent(primaryVersion.id)}/appStoreVersionLocalizations?limit=50`,
+    ).catch(() => ({ data: [] }));
+    const match = (verLocs?.data ?? []).find((l) => l?.attributes?.locale === locale) ?? verLocs?.data?.[0];
+    if (match?.id) {
+      versionLoc = { id: match.id, ...match.attributes };
+      const [sSets, pSets] = await Promise.all([
+        ascRequest<{ data?: any[]; included?: any[] }>(
+          creds,
+          "GET",
+          `/v1/appStoreVersionLocalizations/${encodeURIComponent(match.id)}/appScreenshotSets?limit=50&include=appScreenshots`,
+        ).catch(() => ({ data: [], included: [] })),
+        ascRequest<{ data?: any[]; included?: any[] }>(
+          creds,
+          "GET",
+          `/v1/appStoreVersionLocalizations/${encodeURIComponent(match.id)}/appPreviewSets?limit=50&include=appPreviews`,
+        ).catch(() => ({ data: [], included: [] })),
+      ]);
+      screenshotSets = (sSets?.data ?? []).map((s) => ({
+        id: String(s.id),
+        displayType: String(s.attributes?.screenshotDisplayType ?? ""),
+        count: Array.isArray(s.relationships?.appScreenshots?.data)
+          ? s.relationships.appScreenshots.data.length
+          : 0,
+      }));
+      previewSets = (pSets?.data ?? []).map((p) => ({
+        id: String(p.id),
+        previewType: String(p.attributes?.previewType ?? ""),
+        count: Array.isArray(p.relationships?.appPreviews?.data)
+          ? p.relationships.appPreviews.data.length
+          : 0,
+      }));
+    }
+  }
+
+  return {
+    locale,
+    appleAppId,
+    versions: versions.map((v) => ({
+      id: v.id,
+      versionName: v.versionName,
+      buildNumber: v.buildNumber,
+      rawState: v.rawState,
+      status: v.status,
+      consoleUrl: v.consoleUrl,
+    })),
+    appInfo: appInfoLoc,
+    versionLocalization: versionLoc,
+    screenshotSets,
+    previewSets,
+  };
+}
+
+export async function prepareAppleMediaSet(
+  creds: AppleCredentials,
+  params: {
+    appleAppId: string;
+    locale: string;
+    versionName?: string;
+    kind: "screenshot" | "preview";
+    mediaType: string;
+    replace: boolean;
+  },
+): Promise<{
+  storeVersionId: string;
+  versionName: string;
+  localizationId: string;
+  setId: string;
+  deletedCount: number;
+  consoleUrl: string;
+}> {
+  const ver = await getOrCreateEditableAppleVersion(creds, params.appleAppId, params.versionName, false);
+  const loc = await getOrCreateVersionLocalization(creds, ver.versionId, params.locale);
+  const isShot = params.kind === "screenshot";
+  const setRel = isShot ? "appScreenshotSets" : "appPreviewSets";
+  const setType = isShot ? "appScreenshotSets" : "appPreviewSets";
+  const typeAttr = isShot ? "screenshotDisplayType" : "previewType";
+  const childRel = isShot ? "appScreenshots" : "appPreviews";
+
+  const listed = await ascRequest<{ data?: any[] }>(
+    creds,
+    "GET",
+    `/v1/appStoreVersionLocalizations/${encodeURIComponent(loc.id)}/${setRel}?limit=50`,
+  );
+  let setId = (listed?.data ?? []).find((s) => s?.attributes?.[typeAttr] === params.mediaType)?.id;
+
+  if (!setId) {
+    const created = await ascRequest<{ data?: { id?: string } }>(creds, "POST", `/v1/${setType}`, {
+      data: {
+        type: setType,
+        attributes: { [typeAttr]: params.mediaType },
+        relationships: {
+          appStoreVersionLocalization: {
+            data: { type: "appStoreVersionLocalizations", id: loc.id },
+          },
+        },
+      },
+    });
+    if (!created?.data?.id) {
+      throw new Error(`App Store Connect did not return a ${setType} ID for ${params.mediaType}.`);
+    }
+    setId = String(created.data.id);
+  }
+
+  let deletedCount = 0;
+  if (params.replace) {
+    const existing = await ascRequest<{ data?: any[] }>(
+      creds,
+      "GET",
+      `/v1/${setType}/${encodeURIComponent(setId)}/${childRel}?limit=50`,
+    ).catch(() => ({ data: [] }));
+    for (const item of existing?.data ?? []) {
+      if (!item?.id) continue;
+      await ascRequest(creds, "DELETE", `/v1/${childRel}/${encodeURIComponent(item.id)}`);
+      deletedCount++;
+    }
+  }
+
+  return {
+    storeVersionId: ver.versionId,
+    versionName: ver.versionName,
+    localizationId: loc.id,
+    setId: String(setId),
+    deletedCount,
+    consoleUrl: appleConsoleUrl(params.appleAppId, ver.versionId),
+  };
+}
+
+
+export async function reserveAppleMediaAssetOnly(
+  creds: AppleCredentials,
+  params: {
+    kind: "screenshot" | "preview";
+    setId: string;
+    fileName: string;
+    fileSize: number;
+    previewFrameTimeCode?: string;
+  },
+): Promise<{
+  id: string;
+  uploadOperations: Array<{
+    method?: string;
+    url: string;
+    offset: number;
+    length: number;
+    requestHeaders?: Array<{ name: string; value: string }>;
+  }>;
+}> {
+  const isShot = params.kind === "screenshot";
+  const endpoint = isShot ? "appScreenshots" : "appPreviews";
+  const setRelKey = isShot ? "appScreenshotSet" : "appPreviewSet";
+  const setType = isShot ? "appScreenshotSets" : "appPreviewSets";
+  const attrs: Record<string, unknown> = { fileName: params.fileName, fileSize: params.fileSize };
+  if (!isShot && params.previewFrameTimeCode) attrs.previewFrameTimeCode = params.previewFrameTimeCode;
+
+  const reserved = await ascRequest<{
+    data?: {
+      id?: string;
+      attributes?: {
+        uploadOperations?: Array<{
+          method?: string;
+          url: string;
+          offset: number;
+          length: number;
+          requestHeaders?: Array<{ name: string; value: string }>;
+        }>;
+      };
+    };
+  }>(creds, "POST", `/v1/${endpoint}`, {
+    data: {
+      type: endpoint,
+      attributes: attrs,
+      relationships: {
+        [setRelKey]: { data: { type: setType, id: params.setId } },
+      },
+    },
+  });
+  const assetId = reserved?.data?.id;
+  if (!assetId) throw new Error(`App Store Connect did not reserve ${endpoint} ID.`);
+  const ops = reserved?.data?.attributes?.uploadOperations ?? [];
+  if (!ops.length) throw new Error(`App Store Connect did not return uploadOperations for ${params.fileName}.`);
+  return { id: String(assetId), uploadOperations: ops };
+}
+
+export async function commitAppleMediaAssetOnly(
+  creds: AppleCredentials,
+  params: {
+    kind: "screenshot" | "preview";
+    assetId: string;
+    fileName: string;
+    md5Hex: string;
+    previewFrameTimeCode?: string;
+  },
+): Promise<{
+  id: string;
+  fileName: string;
+  state: string;
+  errors?: string[];
+}> {
+  const isShot = params.kind === "screenshot";
+  const endpoint = isShot ? "appScreenshots" : "appPreviews";
+  const commitAttrs: Record<string, unknown> = {
+    uploaded: true,
+    sourceFileChecksum: params.md5Hex,
+  };
+  if (!isShot && params.previewFrameTimeCode) {
+    commitAttrs.previewFrameTimeCode = params.previewFrameTimeCode;
+  }
+  const committed = await ascRequest<{
+    data?: {
+      attributes?: {
+        assetDeliveryState?: { state?: string; errors?: Array<{ description?: string; code?: string }> };
+      };
+    };
+  }>(creds, "PATCH", `/v1/${endpoint}/${encodeURIComponent(params.assetId)}`, {
+    data: { type: endpoint, id: params.assetId, attributes: commitAttrs },
+  });
+  const delivery = committed?.data?.attributes?.assetDeliveryState;
+  const errors = (delivery?.errors ?? [])
+    .map((e) => [e?.code, e?.description].filter(Boolean).join(": "))
+    .filter(Boolean);
+  return {
+    id: params.assetId,
+    fileName: params.fileName,
+    state: String(delivery?.state ?? "UPLOAD_COMPLETE"),
+    ...(errors.length ? { errors } : {}),
+  };
 }

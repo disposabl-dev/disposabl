@@ -2,6 +2,7 @@ import { text } from "node:stream/consumers";
 import { convexRpc, keysRpc, loginBrowser, loginPassword, logout, resolveApiKey, resolveCloudOrigin, resolveOrigin, rotateCliApiKey, sessionToken } from "./auth.mjs";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
 import { runDevicesCommand } from "./devices.mjs";
+import { runPublishCommand } from "./publish.mjs";
 import { runExplicitUpdate } from "./update.mjs";
 
 const output = (result) => console.log(JSON.stringify(result, null, 2));
@@ -61,6 +62,7 @@ function formatRootHelp(manifest, pkg, tree) {
     "Built-in commands:",
     "  auth [cmd]             Configure account-level & per-app Sign in with Apple / Google",
     "  devices [cmd]          Stream local dev server to Disposabl's 10-device Boat Canvas",
+    "  publish [cmd]          Update store ASO, screenshots (iPhone Duo), video & submit for review",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",
     "  whoami                 Show the currently signed-in account",
@@ -258,6 +260,16 @@ export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = pro
       showHelp,
       apiOrigin: origin,
       callDevicesApi: (path, args, timeoutMs = 180_000) => callOperation(origin, { path, method: "POST" }, args, authOpts, timeoutMs),
+    });
+  }
+  if (first === "publish") {
+    const origin = getOrigin(), authOpts = getAuthOpts(origin);
+    return runPublishCommand({
+      bin: manifest.bin,
+      tail,
+      showHelp,
+      callApi: (path, method, args, timeoutMs = 120_000) => callOperation(origin, { path, method }, args, authOpts, timeoutMs),
+      output,
     });
   }
   if (first === "login") {
