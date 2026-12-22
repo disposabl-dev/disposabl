@@ -19,7 +19,6 @@ import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
-import { PublishModal } from '../apps/PublishModal'
 import { DomainsModal } from '../domains/DomainsModal'
 import { AccountConnectionsModal } from '../settings/AccountConnectionsModal'
 import { AppSettingsModal } from '../settings/AppSettingsModal'
@@ -108,9 +107,7 @@ function SharedOverlays() {
     plansModalOpen,
     installSheet,
     closeInstallSheet,
-    publishSheet,
     openPublishSheet,
-    closePublishSheet,
     domainsSheet,
     closeDomainsSheet,
     appSettingsSheet,
@@ -192,17 +189,6 @@ function SharedOverlays() {
             initialPlatform={nearbySheet.platform}
           />
         </Suspense>
-      ) : null}
-
-      {publishSheet ? (
-        <PublishModal
-          open
-          onOpenChange={(open) => {
-            if (!open) closePublishSheet()
-          }}
-          app={publishSheet.app}
-          initialStore={publishSheet.store}
-        />
       ) : null}
 
       {domainsSheet ? (

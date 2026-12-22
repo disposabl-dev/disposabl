@@ -257,6 +257,7 @@ function WorkspaceProviderInner({
     slug: string
     target: InstallQueryTarget
   } | null>(null)
+  const [pendingPublishSlug, setPendingPublishSlug] = useState<string | null>(null)
   const [toast, setToast] = useState<ToastNotice | null>(null)
   const [pendingAppsSearchFocus, setPendingAppsSearchFocus] = useState(false)
   const [watchedGuides, setWatchedGuides] = useState<string[]>([])
@@ -281,6 +282,9 @@ function WorkspaceProviderInner({
       onNavigateTab?.(initial.tab)
     }
     if (initial.appSlug) setSelectedAppSlug(initial.appSlug)
+    if (initial.appSlug && initial.publishView) {
+      setPendingPublishSlug(initial.appSlug)
+    }
     if (initial.appSlug && initial.installTarget) {
       setPendingInstallTarget({ slug: initial.appSlug, target: initial.installTarget })
     }
@@ -438,7 +442,21 @@ function WorkspaceProviderInner({
   }, [apps, selectedAppSlug])
 
   const closeInstallSheet = useCallback(() => setInstallSheet(null), [])
-  const closePublishSheet = useCallback(() => setPublishSheet(null), [])
+  const openPublishSheet = useCallback(
+    (req: PublishSheetRequest) => {
+      setSettingsPageOpen(false)
+      setSelectedAppSlug(req.app.slug)
+      setActiveTabState('apps')
+      setPublishSheet(req)
+      if (onNavigateTab) onNavigateTab('apps')
+      syncRouteUrl('apps', req.app.slug, true)
+    },
+    [onNavigateTab, setActiveTabState, setSelectedAppSlug],
+  )
+  const closePublishSheet = useCallback(() => {
+    setPublishSheet(null)
+    syncRouteUrl('apps', selectedAppSlug, false)
+  }, [selectedAppSlug])
   const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
   const closeAppSettingsSheet = useCallback(() => setAppSettingsSheet(null), [])
   const openConnectionsModal = useCallback((section: SettingsFocusSection = 'overview') => {
@@ -512,6 +530,18 @@ function WorkspaceProviderInner({
   )
 
   useEffect(() => {
+    if (!pendingPublishSlug || !apps.length) return
+    const match = apps.find(
+      (a) =>
+        a.slug.toLowerCase() === pendingPublishSlug.toLowerCase() || a._id === pendingPublishSlug,
+    )
+    if (!match) return
+    setPendingPublishSlug(null)
+    setSelectedAppSlug(match.slug)
+    setPublishSheet({ app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' })
+  }, [apps, pendingPublishSlug, setSelectedAppSlug])
+
+  useEffect(() => {
     if (!pendingInstallTarget || !apps.length) return
     const match = apps.find((a) => a.slug === pendingInstallTarget.slug)
     if (!match) return
@@ -577,7 +607,7 @@ function WorkspaceProviderInner({
       openInstallSheet: setInstallSheet,
       closeInstallSheet,
       publishSheet,
-      openPublishSheet: setPublishSheet,
+      openPublishSheet,
       closePublishSheet,
       domainsSheet,
       openDomainsSheet: setDomainsSheet,

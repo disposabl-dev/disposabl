@@ -777,3 +777,106 @@ export const DEMO_BUILDS: Record<StoreKind, StoreBuildItem[]> = {
     },
   ],
 }
+
+export type PipelineStepId =
+  'preparing' | 'submitted' | 'reviewing' | 'approved' | 'rolling_out' | 'live'
+
+export type PipelineStepVisual = 'done' | 'current' | 'error' | 'warning' | 'upcoming'
+
+export type PipelineStepState = {
+  id: PipelineStepId
+  label: string
+  visual: PipelineStepVisual
+}
+
+export const RELEASE_PIPELINE_STEPS: ReadonlyArray<{ id: PipelineStepId; label: string }> = [
+  { id: 'preparing', label: 'Draft' },
+  { id: 'submitted', label: 'Submitted' },
+  { id: 'reviewing', label: 'Review' },
+  { id: 'approved', label: 'Approved' },
+  { id: 'rolling_out', label: 'Rollout' },
+  { id: 'live', label: 'Live' },
+]
+
+export function getReleasePipelineState(status?: ReleaseStatus): {
+  steps: PipelineStepState[]
+  activeIndex: number
+  isError: boolean
+  isWarning: boolean
+} {
+  if (!status) {
+    return {
+      steps: RELEASE_PIPELINE_STEPS.map((s) => ({ ...s, visual: 'upcoming' as const })),
+      activeIndex: -1,
+      isError: false,
+      isWarning: false,
+    }
+  }
+  const indexMap: Record<ReleaseStatus, number> = {
+    preparing: 0,
+    failed: 1,
+    canceled: 1,
+    submitted: 1,
+    reviewing: 2,
+    additional_review: 2,
+    rejected: 2,
+    approved: 3,
+    rolling_out: 4,
+    live: 5,
+  }
+  const activeIndex = indexMap[status]
+  const isError = status === 'rejected' || status === 'failed'
+  const isWarning = status === 'additional_review'
+  const steps: PipelineStepState[] = RELEASE_PIPELINE_STEPS.map((step, i) => {
+    if (status === 'live') return { ...step, visual: 'done' }
+    if (i < activeIndex) return { ...step, visual: 'done' }
+    if (i === activeIndex) {
+      if (isError) return { ...step, visual: 'error' }
+      if (isWarning) return { ...step, visual: 'warning' }
+      if (status === 'canceled') return { ...step, visual: 'upcoming' }
+      return { ...step, visual: 'current' }
+    }
+    return { ...step, visual: 'upcoming' }
+  })
+  return { steps, activeIndex, isError, isWarning }
+}
+
+/**
+ * Strips repetitive Google Play / Apple email framing so pipeline banners
+ * highlight the actual actionable issue immediately (full text stays behind expand).
+ */
+export function summarizeStoreFeedback(raw?: string): string {
+  const clean = stripEmailNoise(raw)
+  if (!clean) return ''
+  const issueMatches = [
+    ...clean.matchAll(
+      /Issue found:\s*([^\n]+(?:\n(?!\n|Submit an Appeal|Learn More|About the User Data)[^\n]+){0,3})/gi,
+    ),
+  ]
+  const urlIssues = [...clean.matchAll(/URL provided\s+https?:\/\/\S+[^"\n]*/gi)]
+  if (urlIssues.length > 0) {
+    return urlIssues.map((m) => m[0].trim()).join('\n')
+  }
+  if (issueMatches.length > 0) {
+    return issueMatches.map((m) => m[0].trim()).join('\n')
+  }
+  const firstMeaningful = clean
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .find(
+      (line) =>
+        line.length > 12 &&
+        !/^(google play|developer update|hi developers|publishing status|app status:)/i.test(line),
+    )
+  return firstMeaningful || clean.slice(0, 220)
+}
+
+export function stripEmailNoise(raw?: string): string {
+  if (!raw) return ''
+  return raw
+    .replace(/\[image:[^\]]*\]/gi, '')
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+}

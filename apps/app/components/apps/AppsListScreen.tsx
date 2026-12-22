@@ -7,6 +7,7 @@ import { Glyph } from '../design/Icons'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
+import { PublishingWorkspace } from './PublishingWorkspace'
 
 export function AppsListScreen() {
   const {
@@ -19,7 +20,9 @@ export function AppsListScreen() {
     pendingAppsSearchFocus,
     consumeAppsSearchFocus,
     openAppPlatform,
+    publishSheet,
     openPublishSheet,
+    closePublishSheet,
     openNearbySheet,
     launchPromptInChat,
     startNewApp,
@@ -40,6 +43,10 @@ export function AppsListScreen() {
     }, 0)
     return () => clearTimeout(timer)
   }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
+
+  if (!isSplit && publishSheet) {
+    return <PublishingWorkspace app={publishSheet.app} onBack={closePublishSheet} />
+  }
 
   if (!isSplit && selectedApp) {
     return <AppDetailView app={selectedApp} />

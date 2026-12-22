@@ -22,6 +22,31 @@ const http = createHttpRouter(
   ["/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
 );
 
+// Serve the SPA shell for deep-linked /apps/:slugOrId/publish routes on web refresh.
+http.route({
+  pathPrefix: "/apps/",
+  method: "GET",
+  handler: httpAction(async (ctx) => {
+    const resolved = await ctx.runQuery(components.staticHosting.lib.resolveAssetForHttp, {
+      path: "/apps.html",
+      spaFallback: false,
+    });
+    if (!resolved?.storageUrl) return new Response("Page unavailable", { status: 503 });
+    const res = await fetch(resolved.storageUrl);
+    if (!res.ok) return new Response("Page unavailable", { status: 503 });
+    return new Response(await res.text(), {
+      status: 200,
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Content-Security-Policy": "frame-ancestors 'none'",
+        "Referrer-Policy": "no-referrer",
+        "Cache-Control": "public, max-age=0, must-revalidate",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  }),
+});
+
 if (paymentsEnabled) {
   http.route({
     method: "POST",

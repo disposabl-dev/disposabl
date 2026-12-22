@@ -2,6 +2,14 @@
 
 ## 2026-12-22
 
+### Full-screen Publishing workspace with release pipelines
+Platforms: iOS, Android, Mac, Web
+
+App Store and Google Play management now lives on one calm, full-screen Publishing page per app with clear progress steps and fewer cluttered tabs.
+
+- Opening Publishing from app details shows only the platforms your app supports — side by side on wider screens and stacked cleanly on mobile — with a step-by-step release progress tracker for each store.
+- Automatically selects the latest testing build with a compact dropdown for older versions, and merges Release, Listing, Media, and Activity onto one screen with concise store feedback summaries.
+
 ### Clearer options to delete specific data without closing your account
 Platforms: iOS, Android, Mac, Web
 

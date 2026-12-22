@@ -3,6 +3,7 @@ import { Menu, Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
+import { PublishingWorkspace } from '../apps/PublishingWorkspace'
 import { LivePreview } from '../apps/LivePreview'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
 import { AppGlyphTile } from '../design/Brand'
@@ -25,6 +26,8 @@ export function WorkspaceRightPanel({
     isDemo,
     chatActive,
     startNewApp,
+    publishSheet,
+    closePublishSheet,
     launchPromptInChat,
     showToast,
   } = useWorkspace()
@@ -54,6 +57,10 @@ export function WorkspaceRightPanel({
   useEffect(() => {
     if (!chatActive && canvasMode) setCanvasMode(false)
   }, [chatActive, canvasMode])
+
+  if (publishSheet) {
+    return <PublishingWorkspace app={publishSheet.app} onBack={closePublishSheet} />
+  }
 
   if (!activeApp) {
     return (
