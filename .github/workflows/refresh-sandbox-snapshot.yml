@@ -1,0 +1,53 @@
+name: Refresh Sandbox Snapshot
+
+on:
+  schedule:
+    # Keep disposabl-lite-v4 synced with latest One CLI + Peach CLI/runtime every 6 hours.
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+    inputs:
+      force_snapshot:
+        description: 'Save a new snapshot even if One & Peach versions are unchanged'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: refresh-sandbox-snapshot
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'disposabl-dev/disposabl'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Install Boat CLI
+        shell: bash
+        run: |
+          curl -fsSL https://boat.dev/install | sh
+          echo "$HOME/.ascii/bin" >> "$GITHUB_PATH"
+          "$HOME/.ascii/bin/boat" --version
+      - name: Refresh Boat snapshot with latest One and Peach
+        shell: bash
+        env:
+          BOAT_API_KEY: ${{ secrets.BOAT_API_KEY }}
+          PEACH_API_KEY: ${{ secrets.PEACH_API_KEY }}
+          FORCE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.force_snapshot == true }}
+        run: |
+          if [[ -z "$BOAT_API_KEY" ]]; then
+            echo "::error::Set the BOAT_API_KEY repository secret to refresh disposabl-lite-v4 automatically."
+            exit 1
+          fi
+          args=(scripts/refresh-sandbox-snapshot.ts)
+          if [[ "$FORCE_SNAPSHOT" != "true" ]]; then
+            args+=(--skip-if-unchanged)
+          fi
+          bun "${args[@]}"

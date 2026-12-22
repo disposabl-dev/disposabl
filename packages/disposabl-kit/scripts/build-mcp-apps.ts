@@ -41,6 +41,9 @@ function createMcpAppPlugins(options: {
       name: "mcp-apps-one-shim",
       setup(build) {
         build.onResolve({ filter: /^one(\/ui)?$/ }, () => ({ path: shimPath }));
+        build.onResolve({ filter: /^one\/jsx(-dev)?-runtime$/ }, ({ path }) => ({
+          path: Bun.resolveSync(path.replace(/^one\//, "react/"), options.appDir),
+        }));
       },
     },
   ];
