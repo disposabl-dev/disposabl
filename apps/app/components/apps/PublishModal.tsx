@@ -707,6 +707,23 @@ function PublishModalInner({
                         style={{ flexDirection: 'column', alignItems: 'stretch' }}
                       >
                         <span style={{ overflowWrap: 'anywhere' }}>{error}</span>
+                        {error.includes(
+                          'play.google.com/console/developers/users-and-permissions',
+                        ) ? (
+                          <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
+                            <button
+                              type="button"
+                              className="ds-btn ds-secondary-pill ds-pill-sm"
+                              onClick={() =>
+                                void openExternalUrl(
+                                  'https://play.google.com/console/developers/users-and-permissions',
+                                )
+                              }
+                            >
+                              <span>Open Play permissions</span>
+                            </button>
+                          </div>
+                        ) : null}
                         {replacePrompt ? (
                           <div className="ds-row" style={{ justifyContent: 'flex-end', gap: 6 }}>
                             <button
@@ -816,9 +833,9 @@ function PublishModalInner({
                                 onValueChange={setPlayJson}
                                 className="ds-publish-textarea ds-mono"
                               />
-                              <div className="ds-row-between">
+                              <div className="ds-row-between" style={{ gap: 8, flexWrap: 'wrap' }}>
                                 <span style={{ fontSize: 11.5, color: 'var(--ds-ink-muted)' }}>
-                                  Needs Release to production permission
+                                  Enable Manage store presence, Release to testing &amp; production
                                 </span>
                                 <button
                                   type="button"

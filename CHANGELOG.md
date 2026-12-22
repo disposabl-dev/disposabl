@@ -2,6 +2,11 @@
 
 ## 2026-12-22
 
+### Clearer Google Play permission guidance when publishing
+Platforms: Android, Web, iOS, Mac, CLI
+
+If a Google Play service account is missing permissions to save store listings, screenshots, or releases, Disposabl now shows the exact service account email, missing checkboxes, direct Play Console link, and step-by-step fix instructions.
+
 ### Built-in privacy, terms, account deletion, and support pages
 Platforms: iOS, Android, Mac, Web, CLI
 

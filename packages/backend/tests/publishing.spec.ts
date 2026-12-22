@@ -13,6 +13,11 @@ import {
   extractNotificationToken,
   parseStoreNotificationEmail,
 } from "../convex/components/publishing/mail";
+import {
+  formatPlayPermissionHelp,
+  PLAY_USERS_PERMISSIONS_URL,
+  updatePlayStoreListing,
+} from "../convex/components/publishing/play";
 import publishingSchema from "../convex/components/publishing/schema";
 import { md5Hex } from "../convex/publishing/media";
 import schema from "../convex/schema";
@@ -1192,5 +1197,52 @@ describe("publishing local component end-to-end (Apple + Google Play + Resend)",
     const syncAll = await t.action(internal.publishing.index.syncAllForUser, { userId, appId });
     expect(syncAll).toHaveProperty("synced");
     expect(syncAll).toHaveProperty("errors");
+  });
+
+  test("formats actionable Google Play 403 permission error with service account, checkboxes, and URL", async () => {
+    const email = "play-bot@demo-project.iam.gserviceaccount.com";
+    const serviceAccountJson = JSON.stringify({
+      type: "service_account",
+      client_email: email,
+      private_key: TEST_RSA_PRIVATE_KEY,
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://oauth2.googleapis.com/token") {
+        return new Response(JSON.stringify({ access_token: "ya29.test" }), { status: 200 });
+      }
+      if (url.endsWith("/edits") && (init?.method ?? "GET").toUpperCase() === "POST") {
+        return new Response(JSON.stringify({ id: "edit_perm_1" }), { status: 200 });
+      }
+      if (url.includes(":commit")) {
+        return new Response(
+          JSON.stringify({ error: { message: "The caller does not have permission" } }),
+          { status: 403 },
+        );
+      }
+      if (url.includes("/listings/en-US")) {
+        return new Response(JSON.stringify({ language: "en-US", title: "Demo" }), { status: 200 });
+      }
+      if (url.endsWith("/edits/edit_perm_1") && (init?.method ?? "GET").toUpperCase() === "DELETE") {
+        return new Response(null, { status: 204 });
+      }
+      return prevFetch(input, init);
+    }) as typeof fetch;
+
+    await expect(
+      updatePlayStoreListing(serviceAccountJson, {
+        packageName: "com.example.snowglobe",
+        locale: "en-US",
+        title: "SnowGlobe 3D",
+      }),
+    ).rejects.toThrow(email);
+
+    const help = formatPlayPermissionHelp("com.example.snowglobe", email);
+    expect(help).toContain(PLAY_USERS_PERMISSIONS_URL);
+    expect(help).toContain("Manage store presence");
+    expect(help).toContain("Release apps to testing tracks");
+    expect(help).toContain("Release to production");
+    expect(help).toContain("com.example.snowglobe");
   });
 });
