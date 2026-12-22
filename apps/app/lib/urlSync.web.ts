@@ -18,11 +18,29 @@ export function readInitialRoute(): {
   hasExplicitTab: boolean
   appSlug: string | null
   installTarget: InstallQueryTarget | null
+  publishView: boolean
 } {
   if (typeof window === 'undefined') {
-    return { tab: 'chat', hasExplicitTab: false, appSlug: null, installTarget: null }
+    return {
+      tab: 'chat',
+      hasExplicitTab: false,
+      appSlug: null,
+      installTarget: null,
+      publishView: false,
+    }
   }
   try {
+    const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
+    const publishMatch = /^\/apps\/([^/]+)\/publish$/i.exec(pathname)
+    if (publishMatch?.[1]) {
+      return {
+        tab: 'apps',
+        hasExplicitTab: true,
+        appSlug: decodeURIComponent(publishMatch[1]),
+        installTarget: null,
+        publishView: true,
+      }
+    }
     const params = new URLSearchParams(window.location.search)
     const rawTab = params.get('tab') as TabId | null
     const hasExplicitTab = Boolean(rawTab && VALID_TABS.has(rawTab))
@@ -31,30 +49,49 @@ export function readInitialRoute(): {
     const rawInstall = params.get('install')
     const installTarget: InstallQueryTarget | null =
       rawInstall === 'ios' || rawInstall === 'android' ? rawInstall : null
-    return { tab, hasExplicitTab, appSlug, installTarget }
+    const publishView = params.get('view') === 'publish' && Boolean(appSlug)
+    return { tab, hasExplicitTab, appSlug, installTarget, publishView }
   } catch {
-    return { tab: 'chat', hasExplicitTab: false, appSlug: null, installTarget: null }
+    return {
+      tab: 'chat',
+      hasExplicitTab: false,
+      appSlug: null,
+      installTarget: null,
+      publishView: false,
+    }
   }
 }
 
-export function syncRouteUrl(tab: TabId, appSlug: string | null) {
+export function syncRouteUrl(tab: TabId, appSlug: string | null, publishView = false) {
   if (typeof window === 'undefined') return
   try {
     const url = new URL(window.location.href)
-    if (url.pathname !== '/') return
-    url.searchParams.delete('install')
-    if (tab === 'chat' && !appSlug) {
-      url.searchParams.delete('tab')
-      url.searchParams.delete('app')
-    } else {
-      url.searchParams.set('tab', tab)
-      if (appSlug) url.searchParams.set('app', appSlug)
-      else url.searchParams.delete('app')
+    if (publishView && appSlug) {
+      const target = `/apps/${encodeURIComponent(appSlug)}/publish`
+      if (url.pathname !== target || url.search) {
+        window.history.pushState(null, '', target)
+      }
+      return
     }
-    window.history.replaceState(null, '', url.pathname + url.search + url.hash)
+    if (url.pathname !== '/' && !/^\/apps\/[^/]+\/publish$/i.test(url.pathname)) return
+    const next = new URL('/', url.origin)
+    if (tab !== 'chat' || appSlug) {
+      next.searchParams.set('tab', tab)
+      if (appSlug) next.searchParams.set('app', appSlug)
+    }
+    window.history.replaceState(null, '', next.pathname + next.search + next.hash)
   } catch {
     // Ignore history API errors in sandboxed iframes.
   }
+}
+
+export function subscribeRoutePop(
+  handler: (route: ReturnType<typeof readInitialRoute>) => void,
+): () => void {
+  if (typeof window === 'undefined') return () => {}
+  const listener = () => handler(readInitialRoute())
+  window.addEventListener('popstate', listener)
+  return () => window.removeEventListener('popstate', listener)
 }
 
 export function loadDraftPrompt(): string {

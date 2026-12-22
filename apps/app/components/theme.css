@@ -3007,6 +3007,193 @@ button.ds-gate-plan:active:not(:disabled) {
   display: block;
 }
 
+/* Full-screen Publishing workspace (/apps/:slug/publish) */
+.ds-pubpage-shell {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--ds-bg);
+  color: var(--ds-ink);
+}
+.ds-pubpage-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--ds-border);
+  min-height: 56px;
+  flex-shrink: 0;
+}
+.ds-pubpage-inner {
+  width: 100%;
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 20px 16px 48px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  box-sizing: border-box;
+}
+.ds-pubpage-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+@media (min-width: 860px) {
+  .ds-pubpage-grid.is-dual {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.ds-pubpage-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px;
+  border-radius: 14px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  min-width: 0;
+}
+.ds-pubpage-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ds-pubpage-store-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ds-ink);
+}
+.ds-pubpage-build-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  min-width: 0;
+}
+.ds-pubpage-build-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.ds-sm-track {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 4px;
+  align-items: start;
+}
+.ds-sm-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  position: relative;
+}
+.ds-sm-rail {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  height: 14px;
+}
+.ds-sm-line {
+  position: absolute;
+  top: 50%;
+  height: 1.5px;
+  transform: translateY(-50%);
+  background-color: var(--ds-border);
+}
+.ds-sm-line.is-left {
+  left: 0;
+  right: 50%;
+}
+.ds-sm-line.is-right {
+  left: 50%;
+  right: 0;
+}
+.ds-sm-line.is-done {
+  background-color: var(--ds-emerald);
+}
+.ds-sm-node {
+  position: relative;
+  z-index: 1;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background-color: var(--ds-surface-3);
+  border: 1.5px solid var(--ds-border);
+  box-sizing: border-box;
+}
+.ds-sm-node.is-done {
+  background-color: var(--ds-emerald);
+  border-color: var(--ds-emerald);
+}
+.ds-sm-node.is-current {
+  background-color: var(--ds-amber);
+  border-color: var(--ds-amber);
+}
+.ds-sm-node.is-warning {
+  background-color: var(--ds-amber);
+  border-color: var(--ds-amber);
+}
+.ds-sm-node.is-error {
+  background-color: var(--ds-error);
+  border-color: var(--ds-error);
+}
+.ds-sm-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ds-ink-muted);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+.ds-sm-label.is-current,
+.ds-sm-label.is-done {
+  color: var(--ds-ink-secondary);
+}
+.ds-sm-label.is-error {
+  color: var(--ds-error);
+  font-weight: 600;
+}
+.ds-sm-label.is-warning {
+  color: var(--ds-amber);
+  font-weight: 600;
+}
+.ds-pubpage-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ds-pubpage-email-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--ds-border);
+}
+.ds-pubpage-email-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
 /* Custom Domains Manager & MCP App (Calm Hairline Studio Craft) */
 .ds-dom-root {
   gap: 14px;

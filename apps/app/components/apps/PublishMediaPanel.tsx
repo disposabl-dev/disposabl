@@ -10,7 +10,7 @@ import {
   SwitchRow,
 } from '@disposabl/kit/client/ui'
 import { AlertDialog } from 'one/ui'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { pickDocuments } from '../../lib/native'
 import {
   APPLE_DISPLAY_OPTIONS,
@@ -93,6 +93,14 @@ export function PublishMediaPanel({
   )
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const [deleting, setDeleting] = useState(false)
+
+  useEffect(() => {
+    if (isPlay(store, listing)) {
+      setPlayVideoUrl(listing.listing?.video ?? '')
+    } else {
+      setPlayVideoUrl('')
+    }
+  }, [listing, locale, store])
 
   const displayOptions = store === 'apple' ? [...APPLE_DISPLAY_OPTIONS] : [...PLAY_IMAGE_OPTIONS]
   const currentDisplay = displayOptions.some((o) => o.value === displayType)
