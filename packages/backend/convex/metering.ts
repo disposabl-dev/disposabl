@@ -2,7 +2,7 @@ import { AIBudget } from "@convex-dev/ai-budget";
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { internalAction } from "./_generated/server";
+import { internalAction, internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { agentThread } from "./machines";
 import { MODEL_ID, SANDBOX_SNAPSHOT } from "./agent/config";
@@ -13,7 +13,9 @@ export const aiBudget = new AIBudget(components.aiBudget, {
 
 /** 1 credit = $0.01 = 10,000,000 nanodollars (and 1 minute of Boat sandbox compute = 1 credit). */
 export const NANOS_PER_CREDIT = 10_000_000;
-const SANDBOX_TICK_MS = 60_000;
+export const MINUTE_MS = 60_000;
+/** Flush running sandbox compute at most once every 10 minutes (or on stop/depletion). */
+export const SANDBOX_FLUSH_MINUTES = 10;
 const MAX_TRACK_ATTEMPTS = 5;
 const READY_SANDBOX_STATES = new Set(["ready", "idle", "running"]);
 
@@ -21,6 +23,12 @@ const sandboxRef = (userId: Id<"users">) => ({
   ownerId: userId,
   key: `${userId}:${SANDBOX_SNAPSHOT}`,
 });
+
+export function nextSandboxCheckDelayMs(unbilledMinutes: number, effectiveBalance: number): number {
+  const untilFlush = Math.max(1, SANDBOX_FLUSH_MINUTES - unbilledMinutes);
+  const untilEmpty = Math.max(1, Math.floor(effectiveBalance));
+  return Math.min(untilFlush, untilEmpty) * MINUTE_MS;
+}
 
 export const consumePendingAiNanos = internalMutation({
   args: {
@@ -40,6 +48,82 @@ export const consumePendingAiNanos = internalMutation({
     const remainder = total - credits * NANOS_PER_CREDIT;
     await ctx.db.patch("agentThreads", row._id, { pendingAiNanos: remainder });
     return credits;
+  },
+});
+
+export const getSandboxBillingState = internalQuery({
+  args: { userId: v.id("users") },
+  returns: v.object({
+    active: v.boolean(),
+    billedThroughAt: v.number(),
+  }),
+  handler: async (ctx, { userId }) => {
+    const row = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .unique();
+    if (!row || !row.sandboxBillingActive || !row.sandboxBilledThroughAt) {
+      return { active: false, billedThroughAt: 0 };
+    }
+    return { active: true, billedThroughAt: row.sandboxBilledThroughAt };
+  },
+});
+
+function unbilledMinutesFromState(state: { active: boolean; billedThroughAt: number }, now = Date.now()): number {
+  if (!state.active || !state.billedThroughAt) return 0;
+  return Math.floor(Math.max(0, now - state.billedThroughAt) / MINUTE_MS);
+}
+
+/**
+ * Checks live Autumn balance minus any currently unbilled active sandbox minutes,
+ * so multi-step AI turns + subagents can never overshoot combined AI + compute balance.
+ */
+export const checkEffectiveCredits = internalAction({
+  args: { userId: v.id("users"), required: v.optional(v.number()) },
+  returns: v.object({
+    enabled: v.boolean(),
+    allowed: v.boolean(),
+    balance: v.number(),
+    unbilledMinutes: v.number(),
+    effectiveBalance: v.number(),
+    plan: v.union(v.string(), v.null()),
+  }),
+  handler: async (
+    ctx,
+    { userId, required = 1 },
+  ): Promise<{
+    enabled: boolean;
+    allowed: boolean;
+    balance: number;
+    unbilledMinutes: number;
+    effectiveBalance: number;
+    plan: string | null;
+  }> => {
+    const [autumn, sandboxState] = await Promise.all([
+      ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }),
+      ctx.runQuery(internal.metering.getSandboxBillingState, { userId }),
+    ]);
+    const unbilledMinutes = unbilledMinutesFromState(sandboxState);
+    if (!autumn.enabled) {
+      return {
+        enabled: false,
+        allowed: true,
+        balance: 0,
+        unbilledMinutes: 0,
+        effectiveBalance: 0,
+        plan: null,
+      };
+    }
+    const effectiveBalance = autumn.balance - unbilledMinutes;
+    const allowed = autumn.allowed && effectiveBalance >= required;
+    return {
+      enabled: true,
+      allowed,
+      balance: autumn.balance,
+      unbilledMinutes,
+      effectiveBalance,
+      plan: autumn.plan,
+    };
   },
 });
 
@@ -144,7 +228,6 @@ export const settleAiUsage = internalAction({
       return { costNanos: 0, creditsDeducted: 0 };
     }
 
-    // Track token/USD stats on the thread row when present.
     await ctx.runMutation(internal.agent.internal.recordUsage, {
       userId: args.userId,
       ...(args.promptTokens !== undefined ? { inputTokens: args.promptTokens } : {}),
@@ -188,14 +271,18 @@ export const startSandboxBilling = internalMutation({
       .query("agentThreads")
       .withIndex("by_userId", (q) => q.eq("userId", userId))
       .unique();
-    if (!row) return null;
-    if (row.sandboxBillingActive) return null;
+    if (!row || row.sandboxBillingActive) return null;
     const now = Date.now();
     await ctx.db.patch("agentThreads", row._id, {
       sandboxBillingActive: true,
       sandboxBilledThroughAt: now,
     });
-    await ctx.scheduler.runAfter(SANDBOX_TICK_MS, internal.metering.sandboxBillingTick, { userId });
+    // First check runs at most 10 minutes out (or earlier if caller sees low balance via AI calls).
+    await ctx.scheduler.runAfter(
+      SANDBOX_FLUSH_MINUTES * MINUTE_MS,
+      internal.metering.sandboxBillingTick,
+      { userId },
+    );
     return null;
   },
 });
@@ -223,11 +310,11 @@ export const claimSandboxMinutes = internalMutation({
     const minutes =
       mode === "stop"
         ? elapsedMs > 0
-          ? Math.ceil(elapsedMs / SANDBOX_TICK_MS)
+          ? Math.ceil(elapsedMs / MINUTE_MS)
           : 0
-        : Math.floor(elapsedMs / SANDBOX_TICK_MS);
+        : Math.floor(elapsedMs / MINUTE_MS);
     const nextBilledThrough =
-      mode === "stop" ? now : row.sandboxBilledThroughAt + minutes * SANDBOX_TICK_MS;
+      mode === "stop" ? now : row.sandboxBilledThroughAt + minutes * MINUTE_MS;
     await ctx.db.patch("agentThreads", row._id, {
       sandboxBillingActive: mode === "stop" ? false : true,
       sandboxBilledThroughAt: nextBilledThrough,
@@ -269,12 +356,12 @@ export const haltForOutOfCredits = internalMutation({
 
 async function recordSandboxMinutes(
   ctx: Parameters<typeof aiBudget.begin>[0] & {
-    runAction: typeof internalAction extends never ? never : any;
+    runAction: any;
   },
   userId: Id<"users">,
   minutes: number,
   billedThroughAt: number,
-  reason: "heartbeat" | "stop",
+  reason: "checkpoint" | "stop" | "depleted",
 ) {
   if (minutes <= 0) return;
   const costNanos = minutes * NANOS_PER_CREDIT;
@@ -306,29 +393,55 @@ async function recordSandboxMinutes(
   });
 }
 
+/**
+ * Adaptive 10-minute sandbox checkpoint:
+ * - No noisy 1-credit-per-minute events: flushes in 10-minute chunks (or once on stop).
+ * - If effective balance (Autumn minus unbilled minutes) <= 0, flushes, halts active turn, and stops sandbox immediately.
+ * - If effective balance < 10, reschedules for `effectiveBalance` minutes instead of 10 so balance cannot overshoot.
+ */
 export const sandboxBillingTick = internalAction({
   args: { userId: v.id("users") },
   returns: v.null(),
   handler: async (ctx, { userId }): Promise<null> => {
-    const claimed = await ctx.runMutation(internal.metering.claimSandboxMinutes, {
-      userId,
-      mode: "heartbeat",
-    });
-    if (!claimed.active) return null;
-
-    if (claimed.minutes > 0) {
-      await recordSandboxMinutes(ctx, userId, claimed.minutes, claimed.billedThroughAt, "heartbeat");
-    }
+    const state = await ctx.runQuery(internal.metering.getSandboxBillingState, { userId });
+    if (!state.active) return null;
+    const unbilledMinutes = unbilledMinutesFromState(state);
 
     const creditCheck = await ctx
       .runAction(internal.stores.checkCredits, { userId, required: 1 })
       .catch(() => null);
-    if (creditCheck?.enabled && !creditCheck.allowed) {
+
+    if (creditCheck?.enabled && creditCheck.balance - unbilledMinutes <= 0) {
+      const stopped = await ctx.runMutation(internal.metering.claimSandboxMinutes, {
+        userId,
+        mode: "stop",
+      });
+      if (stopped.minutes > 0) {
+        await recordSandboxMinutes(ctx, userId, stopped.minutes, stopped.billedThroughAt, "depleted");
+      }
       await ctx.runMutation(internal.metering.haltForOutOfCredits, { userId });
       return null;
     }
 
-    await ctx.scheduler.runAfter(SANDBOX_TICK_MS, internal.metering.sandboxBillingTick, { userId });
+    let remainingUnbilled = unbilledMinutes;
+    const remainingEffective = creditCheck?.enabled
+      ? creditCheck.balance - unbilledMinutes
+      : SANDBOX_FLUSH_MINUTES;
+
+    if (unbilledMinutes >= SANDBOX_FLUSH_MINUTES) {
+      const claimed = await ctx.runMutation(internal.metering.claimSandboxMinutes, {
+        userId,
+        mode: "heartbeat",
+      });
+      if (!claimed.active) return null;
+      if (claimed.minutes > 0) {
+        await recordSandboxMinutes(ctx, userId, claimed.minutes, claimed.billedThroughAt, "checkpoint");
+        remainingUnbilled = Math.max(0, unbilledMinutes - claimed.minutes);
+      }
+    }
+
+    const delayMs = nextSandboxCheckDelayMs(remainingUnbilled, remainingEffective);
+    await ctx.scheduler.runAfter(delayMs, internal.metering.sandboxBillingTick, { userId });
     return null;
   },
 });

@@ -150,9 +150,9 @@ export function buildSandboxTools(p: { ctx: ActionCtx; userId: Id<"users">; gate
   });
   const webSearch = hostTool<{ query: string; maxResults?: number }>("web_search", "Search the web via Convex AI Gateway native grounding.", { query: "string", maxResults: "integer" }, ["query"], false, async ({ query, maxResults }, { signal, executionId }) => {
     signal.throwIfAborted();
-    const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
+    const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
     if (creditCheck?.enabled && !creditCheck.allowed) {
-      throw new OutOfCreditsError(creditCheck.balance, creditCheck.plan);
+      throw new OutOfCreditsError(creditCheck.effectiveBalance, creditCheck.plan);
     }
     const t0 = Date.now();
     const res = await fetch(`${gatewayBaseUrl}/chat/completions`, { method: "POST", redirect: "manual", signal, headers: { Authorization: `Bearer ${await getServiceToken("ai-gateway")}`, "Content-Type": "application/json" }, body: JSON.stringify({ model: MODELS.webSearch, user: userId, web_search_options: { search_context_size: "medium" }, plugins: [{ id: "web", engine: "native", max_results: Math.max(1, Math.min(10, Math.floor(maxResults ?? 5))) }], messages: [{ role: "system", content: "Return concise, factual answers with versions, dates, and cited URLs." }, { role: "user", content: query }] }) });

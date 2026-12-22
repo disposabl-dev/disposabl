@@ -83,9 +83,9 @@ const createGatewayFetch = (
   let nextInit = init;
   if (input.endsWith("/chat/completions") && init?.body) {
     // Check live Autumn balance before every single LLM request across main turns and subagents.
-    const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
+    const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
     if (creditCheck?.enabled && !creditCheck.allowed) {
-      const err = new OutOfCreditsError(creditCheck.balance, creditCheck.plan);
+      const err = new OutOfCreditsError(creditCheck.effectiveBalance, creditCheck.plan);
       onOutOfCredits?.(err);
       throw err;
     }
@@ -292,10 +292,12 @@ export const runTurn = internalAction({
       if (!promptDoc || (promptDoc.order === activeOrder && promptDoc.status === "failed" && promptDoc.error === stopped) || (await halted())) return { kind: "done" };
       if (promptDoc.status === "failed" && !promptDoc.text) await ctx.runMutation(agentComp.messages.deleteByIds, { messageIds: [promptDoc._id] });
 
-      const creditCheck = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1 }).catch(() => null);
+      const creditCheck = await ctx.runAction(internal.metering.checkEffectiveCredits, { userId, required: 1 }).catch(() => null);
       if (creditCheck?.enabled && !creditCheck.allowed) {
+        await ctx.runAction(internal.metering.flushSandboxBilling, { userId }).catch(() => {});
+        await ctx.runMutation(internal.metering.haltForOutOfCredits, { userId }).catch(() => {});
         await postOutOfCreditsCard(ctx, userId, threadId, activeOrder, creditCheck.plan);
-        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.balance, plan: creditCheck.plan });
+        log("agent", "credit_gate_blocked", Date.now() - tTurn, { stepIndex, balance: creditCheck.effectiveBalance, unbilledMinutes: creditCheck.unbilledMinutes, plan: creditCheck.plan });
         return { kind: "done" };
       }
 
