@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v4";
+export const TOOLCHAIN_SYNC_VERSION = "v5";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -201,7 +201,7 @@ sync_peach() {
 
   ln -sfn "$peach_bin" /usr/local/bin/peach
 
-  # Ensure peachd shares user's runtimes/compilers/kotlin/cache via symlinks.
+  # Ensure peachd shares user's runtimes/compilers/kotlin/cache via symlinks and can write lazy packs.
   if [ -d /var/lib/peachd/.peach ]; then
     for sub in runtimes compilers kotlin cache; do
       if [ -d "/home/user/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ]; then
@@ -210,6 +210,12 @@ sync_peach() {
         chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true
       fi
     done
+  fi
+  if id peachd >/dev/null 2>&1; then
+    mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
+    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    chmod -R ug+rwX,o+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    find /home/user/.peach/runtimes /home/user/.peach/cache -type d -exec chmod g+s {} + 2>/dev/null || true
   fi
 
   # Step 2b: When PEACH_KEY is available, upgrade the shared Peach runtime as isolated user peachd.
@@ -225,9 +231,10 @@ sync_peach() {
       ok=0
     fi
     rm -f "$rt_log"
-    chown -R user:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    chmod 0755 /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    [ -f /home/user/.peach/runtimes/active ] && chmod 0644 /home/user/.peach/runtimes/active 2>/dev/null || true
+    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    chmod -R ug+rwX,o+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    find /home/user/.peach/runtimes /home/user/.peach/cache -type d -exec chmod g+s {} + 2>/dev/null || true
+    [ -f /home/user/.peach/runtimes/active ] && chmod 0664 /home/user/.peach/runtimes/active 2>/dev/null || true
   fi
 
   after="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"

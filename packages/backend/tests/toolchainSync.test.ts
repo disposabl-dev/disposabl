@@ -27,6 +27,7 @@ describe("sandbox toolchain background sync", () => {
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("/opt/disposabl/bin/one");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain('"$peach_bin" upgrade');
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("peach runtime install");
+    expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("chmod -R ug+rwX,o+rX /home/user/.peach/runtimes /home/user/.peach/cache");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("active_tunnels");
     expect(SANDBOX_TOOLCHAIN_SYNC_SCRIPT).toContain("flock -n 9");
   });
