@@ -6,21 +6,36 @@ const userArgs = { userId: v.id("users") };
 
 export const start = internalAction({
   platforms: true,
-  description: "Start or resume your 10-device Boat Peach Canvas and return its private hosted URL.",
+  description: "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
   returns: v.object({
     canvasUrl: v.string(),
+    browserUrl: v.optional(v.string()),
+    previewToken: v.optional(v.string()),
+    authMode: v.union(v.literal("boat_cookie"), v.literal("cubicle_token")),
+    provider: v.union(v.literal("boat"), v.literal("cubicle")),
     sandboxId: v.string(),
     snapshot: v.string(),
     ttlSeconds: v.number(),
   }),
-  handler: async (ctx, args): Promise<{ canvasUrl: string; sandboxId: string; snapshot: string; ttlSeconds: number }> =>
-    ctx.runAction(internal.devices.node.startSession, args),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    canvasUrl: string;
+    browserUrl?: string;
+    previewToken?: string;
+    authMode: "boat_cookie" | "cubicle_token";
+    provider: "boat" | "cubicle";
+    sandboxId: string;
+    snapshot: string;
+    ttlSeconds: number;
+  }> => ctx.runAction(internal.devices.node.startSession, args),
 });
 
 export const heartbeat = internalAction({
   platforms: true,
-  description: "Extend the active idle TTL for your running 10-device Boat sandbox.",
+  description: "Extend the active idle TTL for your running 10-device sandbox.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
   returns: v.object({ ok: v.boolean(), ttlSeconds: v.number() }),
   handler: async (ctx, args): Promise<{ ok: boolean; ttlSeconds: number }> =>
@@ -30,7 +45,7 @@ export const heartbeat = internalAction({
 export const stop = internalAction({
   platforms: true,
   description:
-    "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+    "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
   args: { ...userArgs, force: v.optional(v.boolean()) },
   returns: v.object({
     ok: v.boolean(),

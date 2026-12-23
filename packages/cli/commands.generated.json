@@ -929,7 +929,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Extend the active idle TTL for your running 10-device Boat sandbox.",
+      "description": "Extend the active idle TTL for your running 10-device sandbox.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -954,7 +954,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Start or resume your 10-device Boat Peach Canvas and return its private hosted URL.",
+      "description": "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -979,7 +979,7 @@
       "method": "POST",
       "kind": "action",
       "destructive": false,
-      "description": "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+      "description": "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
       "inputSchema": {
         "type": "object",
         "properties": {

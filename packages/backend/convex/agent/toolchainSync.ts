@@ -13,14 +13,16 @@ function encodeUtf8Base64(input: string): string {
 }
 
 /**
- * Root-executed script installed at `/usr/local/sbin/disposabl-toolchain-sync` inside Boat sandboxes.
+ * Root-executed script installed at `/usr/local/sbin/disposabl-toolchain-sync` inside
+ * Boat (`/home/user`) and Cubicle (`/home/cubicle`) sandboxes.
  *
  * Responsibilities:
  * 1. Keep `one` in root-owned `/opt/disposabl/bin/one` (symlinked from `/usr/local/bin/one` and
- *    `/home/user/.local/bin/one`) so old app repos running `bun install` can never downgrade it.
+ *    `$SANDBOX_HOME/.local/bin/one`) so old app repos running `bun install` can never downgrade it.
  * 2. Atomically upgrade `one` (SHA-256 verified + `mv -f`) with zero interruption to running processes.
- * 3. Upgrade `peach` CLI + native host as `user`, and (when an ephemeral 0600 root key file is supplied)
- *    upgrade the shared Peach runtime as the isolated `peachd` user (never exposing `PEACH_API_KEY` to `user`).
+ * 3. Upgrade `peach` CLI + native host as `$SANDBOX_USER`, and (when an ephemeral 0600 root key file
+ *    is supplied) upgrade the shared Peach runtime as the isolated `peachd` user (never exposing
+ *    `PEACH_API_KEY` to `$SANDBOX_USER`).
  * 4. If `peach` upgraded and no active `disposabl devices` tunnel is connected, gracefully reload
  *    `peach-bridge.service` + `peach-canvas.service`. If an active tunnel is streaming, leave the
  *    running bridge untouched so nothing is interrupted.
@@ -37,6 +39,18 @@ for arg in "$@"; do
     --no-restart) NO_RESTART=1 ;;
   esac
 done
+
+# Auto-detect sandbox user: Boat uses \`user\`, Cubicle uses \`cubicle\`.
+if [ -n "\${SANDBOX_USER:-}" ] && id "$SANDBOX_USER" >/dev/null 2>&1; then
+  SB_USER="$SANDBOX_USER"
+elif id user >/dev/null 2>&1; then
+  SB_USER="user"
+elif id cubicle >/dev/null 2>&1; then
+  SB_USER="cubicle"
+else
+  SB_USER="\${SUDO_USER:-root}"
+fi
+SB_HOME="\${SANDBOX_HOME:-$(getent passwd "$SB_USER" 2>/dev/null | cut -d: -f6 || echo "/home/$SB_USER")}"
 
 KEY_FILE="${TOOLCHAIN_SYNC_KEY_FILE}"
 PEACH_KEY=""
@@ -75,17 +89,17 @@ if ! flock -n 9; then
 fi
 
 # Always ensure /opt/disposabl/bin/one exists and symlinks are wired (fast, zero network).
-if [ ! -x /opt/disposabl/bin/one ] && [ -x /home/user/.local/bin/one ] && [ ! -L /home/user/.local/bin/one ]; then
-  cp -f /home/user/.local/bin/one /opt/disposabl/bin/.one.mig
+if [ ! -x /opt/disposabl/bin/one ] && [ -x "$SB_HOME/.local/bin/one" ] && [ ! -L "$SB_HOME/.local/bin/one" ]; then
+  cp -f "$SB_HOME/.local/bin/one" /opt/disposabl/bin/.one.mig
   chown root:root /opt/disposabl/bin/.one.mig
   chmod 0755 /opt/disposabl/bin/.one.mig
   mv -f /opt/disposabl/bin/.one.mig /opt/disposabl/bin/one
 fi
 if [ -x /opt/disposabl/bin/one ]; then
   ln -sfn /opt/disposabl/bin/one /usr/local/bin/one
-  mkdir -p /home/user/.local/bin
-  ln -sfn /opt/disposabl/bin/one /home/user/.local/bin/one
-  chown -h user:user /home/user/.local/bin/one 2>/dev/null || true
+  mkdir -p "$SB_HOME/.local/bin"
+  ln -sfn /opt/disposabl/bin/one "$SB_HOME/.local/bin/one"
+  chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one" 2>/dev/null || true
 fi
 
 SYNC_INTERVAL="\${SYNC_INTERVAL_SECONDS:-21600}"
@@ -167,30 +181,30 @@ sync_one() {
   mv -f "$tmp_bin" /opt/disposabl/bin/one
   rm -rf "$tmp_dir"
   ln -sfn /opt/disposabl/bin/one /usr/local/bin/one
-  mkdir -p /home/user/.local/bin
-  ln -sfn /opt/disposabl/bin/one /home/user/.local/bin/one
-  chown -h user:user /home/user/.local/bin/one 2>/dev/null || true
+  mkdir -p "$SB_HOME/.local/bin"
+  ln -sfn /opt/disposabl/bin/one "$SB_HOME/.local/bin/one"
+  chown -h "$SB_USER:$SB_USER" "$SB_HOME/.local/bin/one" 2>/dev/null || true
   log "one: upgraded \${current:-none} -> v$target"
   return 0
 }
 
-# 2. Peach CLI + runtime upgrade (CLI/host upgraded anonymously as user; authenticated runtime
-#    upgraded as isolated peachd user so PEACH_API_KEY never touches /home/user).
+# 2. Peach CLI + runtime upgrade (CLI/host upgraded anonymously as $SB_USER; authenticated runtime
+#    upgraded as isolated peachd user so PEACH_API_KEY never touches $SB_HOME).
 sync_peach() {
-  local peach_bin="/home/user/.local/bin/peach"
+  local peach_bin="$SB_HOME/.local/bin/peach"
   if [ ! -x "$peach_bin" ]; then
     log "peach: binary not found at $peach_bin; skipping"
     return 0
   fi
 
   local before after peach_log rt_log ok=1
-  before="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+  before="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   peach_log="$(mktemp /tmp/peach-upgrade.XXXXXX)"
 
   # Step 2a: Upgrade Peach CLI + native host anonymously (without PEACH_API_KEY).
   # Note: when no key is passed, peach upgrade exits non-zero at the final runtime step even after
   # successfully upgrading the CLI and native host, so we inspect the log instead of failing early.
-  if ! timeout 180 sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach PATH="/home/user/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
+  if ! timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
     if ! grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null; then
       log "peach: CLI upgrade failed"
       tail -n 15 "$peach_log" | while IFS= read -r line; do log "peach: $line"; done
@@ -201,43 +215,43 @@ sync_peach() {
 
   ln -sfn "$peach_bin" /usr/local/bin/peach
 
-  # Ensure peachd shares user's runtimes/compilers/kotlin/cache via symlinks and can write lazy packs.
+  # Ensure peachd shares $SB_USER's runtimes/compilers/kotlin/cache via symlinks and can write lazy packs.
   if [ -d /var/lib/peachd/.peach ]; then
     for sub in runtimes compilers kotlin cache; do
-      if [ -d "/home/user/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ]; then
+      if [ -d "$SB_HOME/.peach/$sub" ] && [ ! -L "/var/lib/peachd/.peach/$sub" ]; then
         rm -rf "/var/lib/peachd/.peach/$sub"
-        ln -sfn "/home/user/.peach/$sub" "/var/lib/peachd/.peach/$sub"
+        ln -sfn "$SB_HOME/.peach/$sub" "/var/lib/peachd/.peach/$sub"
         chown -h peachd:peachd "/var/lib/peachd/.peach/$sub" 2>/dev/null || true
       fi
     done
   fi
   if id peachd >/dev/null 2>&1; then
-    mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
-    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    chmod -R ug+rwX,o+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    find /home/user/.peach/runtimes /home/user/.peach/cache -type d -exec chmod g+s {} + 2>/dev/null || true
+    mkdir -p "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache"
+    chown -R "peachd:$SB_USER" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
+    chmod -R ug+rwX,o+rX "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
+    find "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" -type d -exec chmod g+s {} + 2>/dev/null || true
   fi
 
   # Step 2b: When PEACH_KEY is available, upgrade the shared Peach runtime as isolated user peachd.
-  # Keep group=user with g+rX during the install so user processes retain full read access with zero interruption.
+  # Keep group=$SB_USER with g+rX during the install so user processes retain full read access with zero interruption.
   if [ -n "$PEACH_KEY" ] && id peachd >/dev/null 2>&1; then
-    mkdir -p /home/user/.peach/runtimes /home/user/.peach/cache
-    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    chmod -R g+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    mkdir -p "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache"
+    chown -R "peachd:$SB_USER" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
+    chmod -R g+rX "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
     rt_log="$(mktemp /tmp/peach-runtime.XXXXXX)"
-    if ! timeout 180 sudo -u peachd -g user -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
+    if ! timeout 180 sudo -u peachd -g "$SB_USER" -H env HOME=/var/lib/peachd PEACH_HOME=/var/lib/peachd/.peach PEACH_API_KEY="$PEACH_KEY" PATH="/usr/local/bin:/usr/bin:/bin" /usr/local/bin/peach runtime install >"$rt_log" 2>&1; then
       log "peach: runtime install failed"
       tail -n 15 "$rt_log" | while IFS= read -r line; do log "peach: $line"; done
       ok=0
     fi
     rm -f "$rt_log"
-    chown -R peachd:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    chmod -R ug+rwX,o+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
-    find /home/user/.peach/runtimes /home/user/.peach/cache -type d -exec chmod g+s {} + 2>/dev/null || true
-    [ -f /home/user/.peach/runtimes/active ] && chmod 0664 /home/user/.peach/runtimes/active 2>/dev/null || true
+    chown -R "peachd:$SB_USER" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
+    chmod -R ug+rwX,o+rX "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" 2>/dev/null || true
+    find "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/cache" -type d -exec chmod g+s {} + 2>/dev/null || true
+    [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active" 2>/dev/null || true
   fi
 
-  after="$(sudo -u user -H env HOME=/home/user PEACH_HOME=/home/user/.peach "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+  after="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
   if [ "$before" = "$after" ]; then
     log "peach: up-to-date ($after)"
     [ "$ok" -eq 1 ] && return 0 || return 1

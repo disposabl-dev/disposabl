@@ -25,7 +25,14 @@ import { publishingEnv } from "./components/publishing/schema.js";
 const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv, BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
+    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv,
+    // Legacy Boat component requires a string env var until Boat is fully removed.
+    BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
+    // Provider switch: "boat" (legacy default) | "cubicle"
+    DISPOSABL_SANDBOX_PROVIDER: opt,
+    CUBICLE_API_KEY: opt, CUBICLE_API_URL: opt, CUBICLE_ORG: opt,
+    CUBICLE_SNAPSHOT_ID: opt, CUBICLE_SANDBOX_SIZE: opt, CUBICLE_BASE_IMAGE: opt,
+    CUBICLE_SSH_PRIVATE_KEY: opt,
     GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
     CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, REVYL_API_KEY: opt, PEACH_API_KEY: opt,
     PUBLISHING_WEBHOOK_ORIGIN: opt,
