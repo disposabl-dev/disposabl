@@ -56,7 +56,7 @@ jobs:
           FORCE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.force_snapshot == true }}
         run: |
           if [[ -z "$BOAT_API_KEY" ]]; then
-            echo "::error::Set the BOAT_API_KEY repository secret to refresh disposabl-lite-v4 automatically."
+            echo "::error::Set the BOAT_API_KEY repository secret to refresh disposabl-environment automatically."
             exit 1
           fi
           args=(scripts/refresh-sandbox-snapshot.ts)

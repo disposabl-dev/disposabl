@@ -3,7 +3,7 @@ import type { SkillRecord } from "libfx/skills";
 
 export const MODEL_ID = "subquadratic/subq-savant-1.5";
 export const MODEL_CONTEXT_WINDOW = 4_194_304;
-export const SANDBOX_SNAPSHOT = "disposabl-lite-v4";
+export const SANDBOX_SNAPSHOT = "disposabl-environment";
 /** SHA-256 of the default Disposabl starter `apps/app/public/app-icon.png` — generated apps must replace it. */
 export const STARTER_APP_ICON_SHA256 = "8f1e324b5a1865f0d56a120696fe2d3fae62802e4f176baa3840fb9693abdbe3";
 export type SubagentRole = "architect" | "design" | "frontend" | "ios" | "android" | "qa" | "cto" | "reviewer";
@@ -168,7 +168,7 @@ export const DEFAULT_SKILLS: readonly SkillRecord[] = [
       "",
       "## 2. Critical One `one/game` Technical Rules (Zero Camera Flips, Zero Fake 2D Fallbacks)",
       "- **CAMERA FOV IS IN RADIANS (P0 BUG TRAP!)**: `Scene.PerspectiveCamera({ fov, near, far })` takes **RADIANS** (default `0.75` rad ≈ `43°`; wide action/racing `0.95`–`1.15` rad ≈ `55°`–`66°`). **NEVER pass degrees like `68` — `tan(68/2)` is negative and FLIPS THE ENTIRE 3D WORLD UPSIDE DOWN!**",
-      "- **BAN FAKE 2D CANVAS FALLBACKS**: NEVER put a fake 2D `<canvas>` underneath `<Scene.View>` that masks broken 3D rendering! Mount `<Scene.View world={world} cameras={camera} quality={Scene.quality.forDevice()} style={{ position: 'fixed', inset: 0, width: '100%', height: '100%' }} />` directly as the single live renderer. `visual-capture` in `disposabl-lite-v4` has SwiftShader WebGPU enabled so real 3D frames render and MUST be visually inspected!",
+      "- **BAN FAKE 2D CANVAS FALLBACKS**: NEVER put a fake 2D `<canvas>` underneath `<Scene.View>` that masks broken 3D rendering! Mount `<Scene.View world={world} cameras={camera} quality={Scene.quality.forDevice()} style={{ position: 'fixed', inset: 0, width: '100%', height: '100%' }} />` directly as the single live renderer. `visual-capture` in `disposabl-environment` has SwiftShader WebGPU enabled so real 3D frames render and MUST be visually inspected!",
       "- **REAL NATIVE JOLT PHYSICS (`import { Physics } from 'one/game/physics'`)**: NEVER drive a 3D physics game with a toy 30fps `setInterval(..., 33)` JS loop! Install `world.use(Physics.plugin({ gravity: [0, -9.81, 0] }))`, attach `Physics.RigidBody`, `Physics.Collider`, `Physics.Velocity`, use `Physics.raycast` (for ground/suspension/line-of-sight) and `world.read(Physics.Collision)` (for real impact impulses, sparks, damage, haptics), and step gameplay in `World.system((world, dt) => ..., { schedule: World.Schedule.FixedUpdate, after: World.set('physics') })`!",
       "- **Clean Cursor & Camera APIs**: Mutate transforms via `t.position.set(x, y, z)` and `t.rotation.set(qx, qy, qz, qw)` (not `as unknown as Record` casts). Use `Scene.followCamera(camera, target, { offset, stiffness, bank })` or critically damped `Scene.damp` + `Scene.lookAt(eye, tgt)` (with `up = [0, 1, 0]`) inside an `Update` system so camera movement is silky-smooth with dynamic FOV boost on speed/nitro.",
       "",

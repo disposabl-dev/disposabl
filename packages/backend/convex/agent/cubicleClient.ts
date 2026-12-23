@@ -46,8 +46,8 @@ export type CubicleCommandResult = {
   exitCode: number | null;
   failure: string | null;
   outputTruncated: boolean;
-  stdout: string | null;
-  stderr: string | null;
+  stdout?: string | null;
+  stderr?: string | null;
 };
 
 export type CubicleExecResult = {
@@ -463,8 +463,8 @@ export class CubicleClient {
     }
 
     const [stdout, stderr] = await Promise.all([
-      cmd.stdout !== null ? Promise.resolve(cmd.stdout) : this.readStreamText(boxRef, cmd.id, "stdout"),
-      cmd.stderr !== null ? Promise.resolve(cmd.stderr) : this.readStreamText(boxRef, cmd.id, "stderr"),
+      typeof cmd.stdout === "string" ? Promise.resolve(cmd.stdout) : this.readStreamText(boxRef, cmd.id, "stdout"),
+      typeof cmd.stderr === "string" ? Promise.resolve(cmd.stderr) : this.readStreamText(boxRef, cmd.id, "stderr"),
     ]);
 
     return {

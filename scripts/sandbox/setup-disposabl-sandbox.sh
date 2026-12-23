@@ -89,7 +89,10 @@ if ! command -v bun >/dev/null 2>&1; then
   curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash >/dev/null
 fi
 mkdir -p "$SB_HOME/.bun/bin" "$SB_HOME/.local/bin" "$SB_HOME/workspace"
-ln -sfn "$(command -v bun)" /usr/local/bin/bun
+BUN_BIN="$(command -v bun)"
+if [ "$BUN_BIN" != "/usr/local/bin/bun" ]; then
+  ln -sfn "$BUN_BIN" /usr/local/bin/bun
+fi
 ln -sfn /usr/local/bin/bun "$SB_HOME/.bun/bin/bun"
 chown -R "$SB_USER:$SB_USER" "$SB_HOME/.bun" "$SB_HOME/.local" "$SB_HOME/workspace"
 

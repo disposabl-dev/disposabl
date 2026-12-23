@@ -38,9 +38,9 @@ describe("sandboxProvider env switch", () => {
 
 describe("cubicleBoxName & error helpers", () => {
   test("produces deterministic valid Cubicle Box names", () => {
-    const a = cubicleBoxName("jd7abc123", "jd7abc123:disposabl-lite-v4");
-    const b = cubicleBoxName("jd7abc123", "jd7abc123:disposabl-lite-v4");
-    const c = cubicleBoxName("jd7xyz999", "jd7xyz999:disposabl-lite-v4");
+    const a = cubicleBoxName("jd7abc123", "jd7abc123:disposabl-environment");
+    const b = cubicleBoxName("jd7abc123", "jd7abc123:disposabl-environment");
+    const c = cubicleBoxName("jd7xyz999", "jd7xyz999:disposabl-environment");
     expect(a).toBe(b);
     expect(a).not.toBe(c);
     expect(a).toMatch(/^[a-z0-9][a-z0-9-]{0,62}$/);
@@ -164,10 +164,10 @@ describe("CubicleClient", () => {
             exitCode: 0,
             failure: null,
             outputTruncated: false,
-            stdout: "done-long",
-            stderr: "",
           });
         }
+        if (u.endsWith("/commands/cmd-async/stdout")) return new Response("done-long", { status: 200 });
+        if (u.endsWith("/commands/cmd-async/stderr")) return new Response("", { status: 200 });
         return jsonResponse({}, 404);
       }) as typeof fetch,
     });
