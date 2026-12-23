@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v4";
+export const TOOLCHAIN_SYNC_VERSION = "v5";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -226,6 +226,7 @@ sync_peach() {
     fi
     rm -f "$rt_log"
     chown -R user:user /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
+    chmod -R a+rX /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
     chmod 0755 /home/user/.peach/runtimes /home/user/.peach/cache 2>/dev/null || true
     [ -f /home/user/.peach/runtimes/active ] && chmod 0644 /home/user/.peach/runtimes/active 2>/dev/null || true
   fi
