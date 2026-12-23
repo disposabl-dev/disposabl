@@ -25,7 +25,7 @@ type AttachmentArg = {
 
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
-    lib: {
+    messages: {
       getMessages: FunctionReference<
         "query",
         "internal",
