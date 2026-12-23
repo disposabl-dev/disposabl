@@ -153,9 +153,10 @@ export function wrapShellCommand(command: string, opts: { pty?: boolean; sourceE
     .join("\n");
   const full = `${prefix}\n${command}`;
   if (!opts.pty) return full;
-  // Allocate a pseudo-TTY inside non-TTY exec backends when a command needs interactive TTY semantics.
+  // Allocate a real pseudo-TTY across stdin/stdout/stderr inside non-TTY exec backends.
+  // Write the decoded script to a temp file so stdin (fd 0) remains the PTY instead of a pipe.
   const b64 = Buffer.from(full, "utf8").toString("base64");
-  return `if command -v script >/dev/null 2>&1; then script -qefc "printf '%s' '${b64}' | base64 -d | bash" /dev/null; else python3 -c 'import base64,pty,sys; pty.spawn(["bash","-lc",base64.b64decode(sys.argv[1]).decode("utf-8")])' '${b64}'; fi`;
+  return `T=$(mktemp /tmp/.dsp-pty.XXXXXX) && trap 'rm -f "$T"' EXIT && printf '%s' '${b64}' | base64 -d > "$T" && if command -v script >/dev/null 2>&1; then script -qefc "bash '$T'" /dev/null; else python3 -c 'import pty,sys; sys.exit(pty.spawn(["bash", sys.argv[1]]))' "$T"; fi`;
 }
 
 async function resolveSandboxEnv(ctx: ActionCtx, userId: Id<"users">): Promise<Record<string, string>> {
