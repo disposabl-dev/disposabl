@@ -249,7 +249,7 @@ fi
 
 # 10. Pre-install playwright-core + Chromium for peach-canvas.service
 PW_BASE="$SB_HOME/.peach/playwright-core"
-if ! find "$PW_BASE" -maxdepth 3 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | grep -q .; then
+if ! find "$PW_BASE" -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | grep -q .; then
   PW_VER="${PLAYWRIGHT_CORE_VERSION:-1.66.1}"
   PW_DIR="$PW_BASE/$PW_VER"
   mkdir -p "$PW_DIR"
