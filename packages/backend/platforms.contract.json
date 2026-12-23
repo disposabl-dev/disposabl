@@ -2158,6 +2158,24 @@
           "canvasUrl": {
             "type": "string"
           },
+          "browserUrl": {
+            "type": "string"
+          },
+          "previewToken": {
+            "type": "string"
+          },
+          "authMode": {
+            "enum": [
+              "boat_cookie",
+              "cubicle_token"
+            ]
+          },
+          "provider": {
+            "enum": [
+              "boat",
+              "cubicle"
+            ]
+          },
           "sandboxId": {
             "type": "string"
           },
@@ -2170,6 +2188,8 @@
         },
         "required": [
           "canvasUrl",
+          "authMode",
+          "provider",
           "sandboxId",
           "snapshot",
           "ttlSeconds"

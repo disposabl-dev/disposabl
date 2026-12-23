@@ -5,7 +5,8 @@ import modules from "../platforms.generated";
 import { components } from "./_generated/api";
 import { env, internalAction, internalMutation } from "./_generated/server";
 
-const SANDBOX_KEY_NAME = "Boat sandbox (managed)";
+const SANDBOX_KEY_NAME = "Sandbox (managed)";
+const LEGACY_SANDBOX_KEY_NAME = "Boat sandbox (managed)";
 const publicOrigin = env.PUBLISHING_WEBHOOK_ORIGIN?.trim() || env.CONVEX_SITE_URL;
 const platforms = createPlatforms(components.mcp, modules, {
   name: project.name,
@@ -23,6 +24,7 @@ export const issueSandboxApiKey = internalAction({
   args: { userId: v.id("users") }, returns: v.object({ id: v.string(), apiKey: v.string(), origin: v.string() }),
   handler: async (ctx, { userId }) => {
     await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME });
+    await platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY_NAME });
     const { id, apiKey, origin } = await platforms.createUserApiKey(ctx, { userId, name: SANDBOX_KEY_NAME });
     return { id, apiKey, origin };
   },
@@ -30,5 +32,7 @@ export const issueSandboxApiKey = internalAction({
 
 export const revokeSandboxApiKeys = internalMutation({
   args: { userId: v.id("users") }, returns: v.number(),
-  handler: (ctx, { userId }) => platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME }),
+  handler: async (ctx, { userId }) =>
+    (await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME })) +
+    (await platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY_NAME })),
 });

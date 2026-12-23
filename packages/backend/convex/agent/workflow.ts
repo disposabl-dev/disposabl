@@ -1,18 +1,16 @@
 import { abortStream, saveMessage } from "@convex-dev/agent";
-import { Boat } from "@boatdev/convex";
 import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
 import { v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { QueryCtx } from "../_generated/server";
 import { internalMutation } from "../functions";
 import { agentThread } from "../machines";
-import { SANDBOX_SNAPSHOT } from "./config";
+import { getSandboxProvider, getSandboxRow, READY_SANDBOX_STATES, sandboxRefFor, scheduleStopSandbox } from "./sandboxProvider";
 
-const { agent: agentComp, boat: boatComp, workflow } = components,
-  boat = new Boat(boatComp);
+const { agent: agentComp, workflow } = components;
 const turn = { userId: v.id("users"), promptMessageId: v.string(), order: v.number() },
   FAIL = "Generation failed",
-  READY = new Set(["ready", "idle", "running"]),
+  READY = READY_SANDBOX_STATES,
   IDLE_SANDBOX_GRACE_MS = 5 * 60_000;
 const latestMsg = async (ctx: Pick<QueryCtx, "runQuery">, threadId: string, upToAndIncludingMessageId?: string) =>
   (
@@ -102,8 +100,9 @@ export const finished = internalMutation({
         finishedAt,
       });
     } else {
-      const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
-      if (READY.has((await boat.get(ctx, ref))?.state ?? "")) await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+      const provider = getSandboxProvider();
+      const ref = sandboxRefFor(userId, provider);
+      if (READY.has((await getSandboxRow(ctx, ref, provider))?.state ?? "")) await scheduleStopSandbox(ctx, ref, provider);
       await ctx.scheduler.runAfter(0, internal.metering.flushSandboxBilling, { userId });
       await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     }
@@ -111,16 +110,17 @@ export const finished = internalMutation({
   },
 });
 
-/** Stops the warm Boat sandbox and revokes its ephemeral API key once the user has been idle for 5 minutes. */
+/** Stops or pauses the warm sandbox and revokes its ephemeral API key once the user has been idle for 5 minutes. */
 export const stopSandboxIfIdle = internalMutation({
   args: { userId: v.id("users"), finishedAt: v.number() },
   returns: v.null(),
   handler: async (ctx, { userId, finishedAt }) => {
     const row = await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
     if (row && (row.state.kind !== "idle" || row.lastTurnFinishedAt !== finishedAt)) return null;
-    const ref = { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
-    if (READY.has((await boat.get(ctx, ref))?.state ?? "")) {
-      await ctx.scheduler.runAfter(0, boatComp.lifecycle.stop, ref);
+    const provider = getSandboxProvider();
+    const ref = sandboxRefFor(userId, provider);
+    if (READY.has((await getSandboxRow(ctx, ref, provider))?.state ?? "")) {
+      await scheduleStopSandbox(ctx, ref, provider);
     }
     await ctx.scheduler.runAfter(0, internal.metering.flushSandboxBilling, { userId });
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });

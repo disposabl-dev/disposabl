@@ -1,0 +1,134 @@
+import { v } from "convex/values";
+import { internalMutation, internalQuery } from "../_generated/server";
+
+const sandboxDocValidator = v.object({
+  _id: v.id("cubicleSandboxes"),
+  _creationTime: v.number(),
+  ownerId: v.string(),
+  key: v.string(),
+  boxId: v.string(),
+  boxName: v.string(),
+  org: v.optional(v.string()),
+  status: v.string(),
+  snapshotId: v.optional(v.string()),
+  size: v.optional(v.string()),
+  memorySaved: v.optional(v.boolean()),
+  failure: v.optional(v.string()),
+  previewPort: v.optional(v.number()),
+  previewUrl: v.optional(v.string()),
+  previewToken: v.optional(v.string()),
+  previewBrowserUrl: v.optional(v.string()),
+  previewExpiresAt: v.optional(v.string()),
+  sshHost: v.optional(v.string()),
+  sshCommand: v.optional(v.string()),
+  sshHostKey: v.optional(v.string()),
+  updatedAt: v.number(),
+});
+
+export const get = internalQuery({
+  args: { ownerId: v.string(), key: v.string() },
+  returns: v.union(sandboxDocValidator, v.null()),
+  handler: async (ctx, { ownerId, key }) =>
+    ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", ownerId).eq("key", key))
+      .unique(),
+});
+
+export const upsert = internalMutation({
+  args: {
+    ownerId: v.string(),
+    key: v.string(),
+    boxId: v.string(),
+    boxName: v.string(),
+    org: v.optional(v.string()),
+    status: v.string(),
+    snapshotId: v.optional(v.string()),
+    size: v.optional(v.string()),
+    memorySaved: v.optional(v.boolean()),
+    failure: v.optional(v.string()),
+    sshHost: v.optional(v.string()),
+    sshCommand: v.optional(v.string()),
+    sshHostKey: v.optional(v.string()),
+  },
+  returns: v.id("cubicleSandboxes"),
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", args.ownerId).eq("key", args.key))
+      .unique();
+    const updatedAt = Date.now();
+    if (existing) {
+      await ctx.db.patch("cubicleSandboxes", existing._id, { ...args, updatedAt });
+      return existing._id;
+    }
+    return ctx.db.insert("cubicleSandboxes", { ...args, updatedAt });
+  },
+});
+
+export const setState = internalMutation({
+  args: {
+    ownerId: v.string(),
+    key: v.string(),
+    status: v.string(),
+    memorySaved: v.optional(v.boolean()),
+    failure: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, { ownerId, key, status, memorySaved, failure }) => {
+    const existing = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", ownerId).eq("key", key))
+      .unique();
+    if (!existing) return null;
+    await ctx.db.patch("cubicleSandboxes", existing._id, {
+      status,
+      ...(memorySaved !== undefined ? { memorySaved } : {}),
+      ...(failure !== undefined ? { failure } : {}),
+      updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
+export const setPreview = internalMutation({
+  args: {
+    ownerId: v.string(),
+    key: v.string(),
+    previewPort: v.number(),
+    previewUrl: v.string(),
+    previewToken: v.string(),
+    previewBrowserUrl: v.string(),
+    previewExpiresAt: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const existing = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", args.ownerId).eq("key", args.key))
+      .unique();
+    if (!existing) return null;
+    await ctx.db.patch("cubicleSandboxes", existing._id, {
+      previewPort: args.previewPort,
+      previewUrl: args.previewUrl,
+      previewToken: args.previewToken,
+      previewBrowserUrl: args.previewBrowserUrl,
+      previewExpiresAt: args.previewExpiresAt,
+      updatedAt: Date.now(),
+    });
+    return null;
+  },
+});
+
+export const remove = internalMutation({
+  args: { ownerId: v.string(), key: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { ownerId, key }) => {
+    const existing = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", ownerId).eq("key", key))
+      .unique();
+    if (existing) await ctx.db.delete("cubicleSandboxes", existing._id);
+    return null;
+  },
+});

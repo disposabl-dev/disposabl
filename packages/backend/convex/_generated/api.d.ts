@@ -9,6 +9,9 @@
  */
 
 import type * as agent_config from "../agent/config.js";
+import type * as agent_cubicleActions from "../agent/cubicleActions.js";
+import type * as agent_cubicleClient from "../agent/cubicleClient.js";
+import type * as agent_cubicleStore from "../agent/cubicleStore.js";
 import type * as agent_fxRunner from "../agent/fxRunner.js";
 import type * as agent_index from "../agent/index.js";
 import type * as agent_internal from "../agent/internal.js";
@@ -16,6 +19,7 @@ import type * as agent_machine from "../agent/machine.js";
 import type * as agent_persistence from "../agent/persistence.js";
 import type * as agent_revylMcp from "../agent/revylMcp.js";
 import type * as agent_sandbox from "../agent/sandbox.js";
+import type * as agent_sandboxProvider from "../agent/sandboxProvider.js";
 import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
@@ -75,6 +79,9 @@ import type {
 
 declare const fullApi: ApiFromModules<{
   "agent/config": typeof agent_config;
+  "agent/cubicleActions": typeof agent_cubicleActions;
+  "agent/cubicleClient": typeof agent_cubicleClient;
+  "agent/cubicleStore": typeof agent_cubicleStore;
   "agent/fxRunner": typeof agent_fxRunner;
   "agent/index": typeof agent_index;
   "agent/internal": typeof agent_internal;
@@ -82,6 +89,7 @@ declare const fullApi: ApiFromModules<{
   "agent/persistence": typeof agent_persistence;
   "agent/revylMcp": typeof agent_revylMcp;
   "agent/sandbox": typeof agent_sandbox;
+  "agent/sandboxProvider": typeof agent_sandboxProvider;
   "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;

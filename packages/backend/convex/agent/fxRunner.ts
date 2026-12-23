@@ -1,7 +1,6 @@
 "use node";
 
 import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev/agent";
-import { boatError } from "@boatdev/convex";
 import { isSubscription, plans, topups } from "@disposabl/kit/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
@@ -16,7 +15,7 @@ import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, 
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
 import { createRevylMcpAdapter } from "./revylMcp";
-import { buildSandboxTools, detectImageMediaType, ensureSandbox, OutOfCreditsError, SANDBOX_SNAPSHOT, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
+import { buildSandboxTools, detectImageMediaType, ensureSandbox, getActiveSnapshot, getSandboxProvider, isPermanentSandboxError, OutOfCreditsError, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
 
 const { agent: agentComp, files } = components;
 const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
@@ -217,7 +216,7 @@ const buildCtoReviewTool = (p: ChildCtx): FxHostTool<{ appDir: string; summary: 
 
 const latestAt = async (ctx: ActionCtx, threadId: string, upToAndIncludingMessageId: string) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, upToAndIncludingMessageId, order: "desc", paginationOpts: { cursor: null, numItems: 1 } })).page[0];
 const pendingUserMessages = async (ctx: ActionCtx, threadId: string, fromOrder: number, stoppedThrough?: number, numItems = 25) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, order: "desc", statuses: ["success"], paginationOpts: { cursor: null, numItems } })).page.filter((m) => m.message?.role === "user" && m.order >= fromOrder && (stoppedThrough === undefined || m.order > stoppedThrough)).sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
-const isPermanent = (e: unknown) => { const s = boatError(e)?.status ?? (e && typeof e === "object" && "status" in e ? Number((e as { status?: unknown }).status) : NaN); return e instanceof ConvexError || (s >= 400 && s < 500 && ![408, 409, 429].includes(s)); };
+const isPermanent = isPermanentSandboxError;
 const extractText = (msg?: { content?: unknown }) => !msg ? "" : typeof msg.content === "string" ? msg.content : Array.isArray(msg.content) ? msg.content.map((p) => (p && typeof p === "object" && (p as { type?: string }).type === "text" ? String((p as { text?: string }).text ?? "") : "")).filter(Boolean).join("\n") : "";
 
 async function buildPromptBlocks(ctx: ActionCtx, userId: string, msg?: { content?: unknown }): Promise<FxPromptBlock[]> {
@@ -283,7 +282,7 @@ export const runTurn = internalAction({
       const initial = await readState();
       if (!initial) return { kind: "done" };
       threadId = initial.threadId;
-      log("agent", "turn_start", undefined, { order, resume, stepIndex, snapshot: SANDBOX_SNAPSHOT, sandboxType: SANDBOX_TYPE });
+      log("agent", "turn_start", undefined, { order, resume, stepIndex, provider: getSandboxProvider(), snapshot: getActiveSnapshot(), sandboxType: SANDBOX_TYPE });
       halted = async () => {
         const st = await readState();
         return st !== null && st.state.stoppedThroughOrder >= activeOrder;

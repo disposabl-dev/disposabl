@@ -5,24 +5,20 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, internalQuery } from "./_generated/server";
 import { internalMutation } from "./functions";
 import { agentThread } from "./machines";
-import { MODEL_ID, SANDBOX_SNAPSHOT } from "./agent/config";
+import { MODEL_ID } from "./agent/config";
+import { getSandboxProvider, getSandboxRow, READY_SANDBOX_STATES, sandboxRefFor, scheduleStopSandbox } from "./agent/sandboxProvider";
 
 export const aiBudget = new AIBudget(components.aiBudget, {
   defaultModel: MODEL_ID,
 });
 
-/** 1 credit = $0.01 = 10,000,000 nanodollars (and 1 minute of Boat sandbox compute = 1 credit). */
+/** 1 credit = $0.01 = 10,000,000 nanodollars (and 1 minute of sandbox compute = 1 credit). */
 export const NANOS_PER_CREDIT = 10_000_000;
 export const MINUTE_MS = 60_000;
 /** Flush running sandbox compute at most once every 10 minutes (or on stop/depletion). */
 export const SANDBOX_FLUSH_MINUTES = 10;
 const MAX_TRACK_ATTEMPTS = 5;
-const READY_SANDBOX_STATES = new Set(["ready", "idle", "running"]);
-
-const sandboxRef = (userId: Id<"users">) => ({
-  ownerId: userId,
-  key: `${userId}:${SANDBOX_SNAPSHOT}`,
-});
+const READY_SANDBOX_STATES_LOCAL = READY_SANDBOX_STATES;
 
 export function nextSandboxCheckDelayMs(unbilledMinutes: number, effectiveBalance: number): number {
   const untilFlush = Math.max(1, SANDBOX_FLUSH_MINUTES - unbilledMinutes);
@@ -344,10 +340,11 @@ export const haltForOutOfCredits = internalMutation({
         });
       }
     }
-    const ref = sandboxRef(userId);
-    const sb = await ctx.runQuery(components.boat.sandboxes.get, ref);
-    if (READY_SANDBOX_STATES.has(sb?.state ?? "")) {
-      await ctx.scheduler.runAfter(0, components.boat.lifecycle.stop, ref);
+    const provider = getSandboxProvider();
+    const ref = sandboxRefFor(userId, provider);
+    const sb = await getSandboxRow(ctx, ref, provider);
+    if (READY_SANDBOX_STATES_LOCAL.has(sb?.state ?? "")) {
+      await scheduleStopSandbox(ctx, ref, provider);
     }
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
@@ -366,11 +363,12 @@ async function recordSandboxMinutes(
   if (minutes <= 0) return;
   const costNanos = minutes * NANOS_PER_CREDIT;
   const idempotencyKey = `sandbox:${userId}:${billedThroughAt}:${reason}`;
+  const provider = getSandboxProvider();
   await aiBudget.meter(
     ctx,
     {
       userId,
-      model: "boat/sandbox-compute",
+      model: `${provider}/sandbox-compute`,
       messages: [{ role: "system", content: `Sandbox compute (${minutes} min, ${reason})` }],
       action: "sandbox.compute",
       tags: [{ dimension: "kind", value: "sandbox" }],

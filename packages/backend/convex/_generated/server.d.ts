@@ -50,8 +50,16 @@ type Env = {
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;
+  readonly CUBICLE_API_KEY: string | undefined;
+  readonly CUBICLE_API_URL: string | undefined;
+  readonly CUBICLE_BASE_IMAGE: string | undefined;
+  readonly CUBICLE_ORG: string | undefined;
+  readonly CUBICLE_SANDBOX_SIZE: string | undefined;
+  readonly CUBICLE_SNAPSHOT_ID: string | undefined;
+  readonly CUBICLE_SSH_PRIVATE_KEY: string | undefined;
   readonly DISPOSABL_FEEDBACK_KEY: string | undefined;
   readonly DISPOSABL_FEEDBACK_URL: string | undefined;
+  readonly DISPOSABL_SANDBOX_PROVIDER: string | undefined;
   readonly FEEDBACK_GITHUB_REPO: string | undefined;
   readonly GITHUB_APP_PRIVATE_KEY: string | undefined;
   readonly GITHUB_CLIENT_ID: string | undefined;

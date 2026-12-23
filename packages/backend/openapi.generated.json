@@ -3935,8 +3935,8 @@
     "/api/devices/heartbeat": {
       "post": {
         "operationId": "devices_heartbeat",
-        "summary": "Extend the active idle TTL for your running 10-device Boat sandbox.",
-        "description": "Extend the active idle TTL for your running 10-device Boat sandbox.",
+        "summary": "Extend the active idle TTL for your running 10-device sandbox.",
+        "description": "Extend the active idle TTL for your running 10-device sandbox.",
         "tags": [
           "devices"
         ],
@@ -4049,8 +4049,8 @@
     "/api/devices/start": {
       "post": {
         "operationId": "devices_start",
-        "summary": "Start or resume your 10-device Boat Peach Canvas and return its private hosted URL.",
-        "description": "Start or resume your 10-device Boat Peach Canvas and return its private hosted URL.",
+        "summary": "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
+        "description": "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
         "tags": [
           "devices"
         ],
@@ -4090,6 +4090,24 @@
                     "canvasUrl": {
                       "type": "string"
                     },
+                    "browserUrl": {
+                      "type": "string"
+                    },
+                    "previewToken": {
+                      "type": "string"
+                    },
+                    "authMode": {
+                      "enum": [
+                        "boat_cookie",
+                        "cubicle_token"
+                      ]
+                    },
+                    "provider": {
+                      "enum": [
+                        "boat",
+                        "cubicle"
+                      ]
+                    },
                     "sandboxId": {
                       "type": "string"
                     },
@@ -4102,6 +4120,8 @@
                   },
                   "required": [
                     "canvasUrl",
+                    "authMode",
+                    "provider",
                     "sandboxId",
                     "snapshot",
                     "ttlSeconds"
@@ -4171,8 +4191,8 @@
     "/api/devices/stop": {
       "post": {
         "operationId": "devices_stop",
-        "summary": "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
-        "description": "Stop and snapshot your 10-device Boat sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+        "summary": "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+        "description": "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
         "tags": [
           "devices"
         ],

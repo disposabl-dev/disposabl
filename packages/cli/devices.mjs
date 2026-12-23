@@ -11,6 +11,37 @@ const cfgFile = (name) => join(process.env.XDG_CONFIG_HOME || join(homedir(), ".
 const sessionFilePath = () => cfgFile("devices-session.json");
 const tunnelsFilePath = () => cfgFile("devices-tunnels.json");
 
+export function providerDisplayName(provider) {
+  return provider === "cubicle" ? "Cubicle" : "Boat";
+}
+
+export function buildPreviewHeaders(session, extra = {}) {
+  const headers = { ...extra };
+  if (session?.authMode === "cubicle_token" && session?.previewToken) {
+    headers["X-Cubicle-Preview-Token"] = session.previewToken;
+  } else if (session?.cookie) {
+    headers.Cookie = session.cookie;
+  }
+  return headers;
+}
+
+export function buildTunnelWsTarget(session, remotePort) {
+  if (session?.authMode === "cubicle_token" && session?.previewToken) {
+    return {
+      url: `${session.hostOrigin.replace(/^http/, "ws")}/tunnel?port=${remotePort}`,
+      options: { headers: { "X-Cubicle-Preview-Token": session.previewToken } },
+    };
+  }
+  return {
+    url: `${session.hostOrigin.replace(/^http/, "ws")}/tunnel?port=${remotePort}${session.query ? `&${session.query.replace(/^\?/, "")}` : ""}`,
+    options: undefined,
+  };
+}
+
+export function pickCanvasOpenUrl(session) {
+  return session?.browserUrl || session?.canvasUrl;
+}
+
 function isPidAlive(pid) {
   if (!Number.isInteger(pid) || pid <= 0) return false;
   try { process.kill(pid, 0); return true; } catch (err) { return err?.code === "EPERM"; }
@@ -56,11 +87,12 @@ function matchesTargetPort(target, port) {
 }
 
 async function savedCanvasFetch(session, pathname, init = {}, timeoutMs = 15_000) {
-  if (!session?.hostOrigin || !session?.cookie) return null;
+  const hasAuth = Boolean(session?.hostOrigin && (session.cookie || session.previewToken));
+  if (!hasAuth) return null;
   try {
     const res = await fetch(`${session.hostOrigin}${pathname}`, {
       ...init, redirect: "manual",
-      headers: { Cookie: session.cookie, ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}) },
+      headers: buildPreviewHeaders(session, { ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}) }),
       signal: AbortSignal.timeout(timeoutMs),
     });
     if (!res.ok || !(res.headers.get("content-type") || "").includes("application/json")) return null;
@@ -117,7 +149,8 @@ function readSavedSession(apiOrigin) {
   if (!existsSync(file)) return null;
   try {
     const p = JSON.parse(readFileSync(file, "utf8"));
-    return p?.apiOrigin === apiOrigin && p.hostOrigin && p.cookie ? p : null;
+    const hasAuth = p?.cookie || p?.previewToken;
+    return p?.apiOrigin === apiOrigin && p.hostOrigin && hasAuth ? p : null;
   } catch { return null; }
 }
 const writeSavedSession = (s) => { mkdirSync(dirname(sessionFilePath()), { recursive: true, mode: 0o700 }); writeFileSync(sessionFilePath(), JSON.stringify(s, null, 2) + "\n", { mode: 0o600 }); };
@@ -142,7 +175,37 @@ async function exchangeBoatCookie(canvasUrl) {
 
 async function startBackendSession(callDevicesApi, apiOrigin, ttlSeconds) {
   const data = await callDevicesApi("devices/start", ttlSeconds ? { ttlSeconds } : {}, 180_000);
-  const session = { apiOrigin, sandboxId: data.sandboxId, snapshot: data.snapshot, canvasUrl: data.canvasUrl, ...(await exchangeBoatCookie(data.canvasUrl)), updatedAt: Date.now() };
+  const provider = data.provider === "cubicle" ? "cubicle" : "boat";
+  const authMode = data.authMode === "cubicle_token" || (data.previewToken && !data.cookie) ? "cubicle_token" : "boat_cookie";
+  let session;
+  if (authMode === "cubicle_token") {
+    const u = new URL(data.canvasUrl);
+    if (!data.previewToken) throw new Error("Cubicle Canvas preview token is missing from devices/start response.");
+    session = {
+      apiOrigin,
+      provider,
+      authMode,
+      sandboxId: data.sandboxId,
+      snapshot: data.snapshot,
+      canvasUrl: data.canvasUrl,
+      browserUrl: data.browserUrl || data.canvasUrl,
+      hostOrigin: u.origin,
+      previewToken: data.previewToken,
+      updatedAt: Date.now(),
+    };
+  } else {
+    session = {
+      apiOrigin,
+      provider,
+      authMode,
+      sandboxId: data.sandboxId,
+      snapshot: data.snapshot,
+      canvasUrl: data.canvasUrl,
+      browserUrl: data.canvasUrl,
+      ...(await exchangeBoatCookie(data.canvasUrl)),
+      updatedAt: Date.now(),
+    };
+  }
   writeSavedSession(session);
   return session;
 }
@@ -153,7 +216,7 @@ async function canvasRequest(callDevicesApi, apiOrigin, pathname, init = {}) {
   let session = await ensureCanvasSession(callDevicesApi, apiOrigin, false);
   const doFetch = (sess) => fetch(`${sess.hostOrigin}${pathname}`, {
     ...init, redirect: "manual",
-    headers: { Cookie: sess.cookie, ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}) },
+    headers: buildPreviewHeaders(sess, { ...(init.body ? { "Content-Type": "application/json" } : {}), ...(init.headers || {}) }),
     signal: AbortSignal.timeout(120_000),
   });
   let res;
@@ -181,14 +244,15 @@ function getFlag(args, name) {
 }
 
 function connectReverseTunnel({ session, localPort, remotePort, onStatus, onStopped }) {
+  const label = providerDisplayName(session?.provider);
   let closedByUser = false, activeWs = null, pingTimer = null, reconnectTimer = null, attempt = 0, firstReadySettled = false;
   let resolveFirstReady, rejectFirstReady;
   const ready = new Promise((res, rej) => { resolveFirstReady = res; rejectFirstReady = rej; });
-  const wsUrl = (s) => `${s.hostOrigin.replace(/^http/, "ws")}/tunnel?port=${remotePort}${s.query ? `&${s.query.replace(/^\?/, "")}` : ""}`;
 
   const openSocket = (sess) => {
     if (closedByUser) return;
-    const ws = new WebSocket(wsUrl(sess));
+    const wsTarget = buildTunnelWsTarget(sess, remotePort);
+    const ws = wsTarget.options ? new WebSocket(wsTarget.url, wsTarget.options) : new WebSocket(wsTarget.url);
     activeWs = ws;
     ws.addEventListener("open", () => {
       attempt = 0;
@@ -200,7 +264,7 @@ function connectReverseTunnel({ session, localPort, remotePort, onStatus, onStop
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.type === "ready") {
         if (!firstReadySettled) { firstReadySettled = true; resolveFirstReady(msg.port); }
-        return onStatus?.(`Tunnel live: localhost:${localPort} -> Boat :${msg.port}`);
+        return onStatus?.(`Tunnel live: localhost:${localPort} -> ${label} :${msg.port}`);
       }
       if (msg.type === "stopped") {
         closedByUser = true; clearInterval(pingTimer); clearTimeout(reconnectTimer);
@@ -255,11 +319,11 @@ function connectReverseTunnel({ session, localPort, remotePort, onStatus, onStop
 export function formatDevicesHelp(bin) {
   return [
     `Usage: ${bin} devices [command] [options]`, "",
-    "Connect your local app & coding agents to Disposabl's 10-device Peach Canvas in Boat",
+    "Connect your local app & coding agents to Disposabl's 10-device cloud Peach Canvas",
     "(4 iOS + 4 Android + 2 foldable iPhone Duos — no Xcode, Android Studio, or Peach install needed).", "",
     "Commands:",
     `  ${bin} devices [start] [--port 3100] [--app-name <name>] [--slots all|...] [--no-open] [--no-tunnel]`,
-    "      Start/resume your 10-device Boat Canvas, tunnel your local One dev server, and open the Canvas.",
+    "      Start/resume your 10-device cloud Canvas, tunnel your local One dev server, and open the Canvas.",
     `  ${bin} devices status [--json]                     Show all 10 devices, loaded apps, and active tunnels.`,
     `  ${bin} devices load <port|url> [--slots ...] [--app-name <name>]`,
     `  ${bin} devices clear [--slots ...]                 Reset simulators back to blank OS Home Screens.`,
@@ -288,15 +352,17 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
     const slots = getFlag(rest, "--slots") || "all", ttlArg = getFlag(rest, "--ttl"), ttlSeconds = ttlArg ? Number(ttlArg) : undefined;
     const noOpen = rest.includes("--no-open"), noTunnel = rest.includes("--no-tunnel");
 
-    console.error("Starting 10-device Boat Peach Canvas (4 iOS + 4 Android + 2 Foldable Duos)...");
+    console.error("Starting 10-device cloud Peach Canvas (4 iOS + 4 Android + 2 Foldable Duos)...");
     const session = await startBackendSession(callDevicesApi, apiOrigin, ttlSeconds);
+    const label = providerDisplayName(session.provider);
+    const openUrl = pickCanvasOpenUrl(session);
     let localPort = portArg ? Number(portArg) : undefined;
     if (!noTunnel && !localPort && (await isLocalPortListening(3100))) localPort = 3100;
     const remotePort = remotePortArg ? Number(remotePortArg) : localPort;
-    if (!noOpen) openBrowserUrl(session.canvasUrl);
+    if (!noOpen) openBrowserUrl(openUrl);
 
     if (noTunnel || !localPort) {
-      return console.log(`Canvas URL: ${session.canvasUrl}\nSandbox:    ${session.sandboxId} (${session.snapshot})\n\nNo local dev server detected on :3100 — simulators are ready on blank Home Screens.\nStart your local app (\`one dev --port 3100\`), then run \`${bin} devices --port 3100\` to tunnel it live.`);
+      return console.log(`Canvas URL: ${openUrl}\nProvider:   ${label}\nSandbox:    ${session.sandboxId} (${session.snapshot})\n\nNo local dev server detected on :3100 — simulators are ready on blank Home Screens.\nStart your local app (\`one dev --port 3100\`), then run \`${bin} devices --port 3100\` to tunnel it live.`);
     }
     if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error(`Invalid --port "${portArg}".`);
     if (!Number.isInteger(remotePort) || remotePort < 3000 || remotePort > 9999) throw new Error(`Invalid --remote-port "${remotePort}". Choose 3000-9999.`);
@@ -317,13 +383,13 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
     process.once("exit", () => unregisterTrackedTunnel(process.pid));
 
     if (await isLocalPortListening(localPort)) {
-      console.error(`[devices] Loading local :${localPort} onto Boat simulators (${slots})...`);
+      console.error(`[devices] Loading local :${localPort} onto ${label} simulators (${slots})...`);
       await canvasRequest(callDevicesApi, apiOrigin, "/api/load", { method: "POST", body: JSON.stringify({ target: String(remotePort), slots, appName }) });
     } else {
       console.error(`[devices] Waiting for local dev server on http://127.0.0.1:${localPort} — run \`${bin} devices load ${remotePort}\` once it is up.`);
     }
 
-    console.log(`\nDisposabl 10-Device Canvas is live!\n  Canvas UI:  ${session.canvasUrl}\n  Tunnel:     http://127.0.0.1:${localPort}  -->  Boat :${remotePort}\n  Sandbox:    ${session.sandboxId} (${session.snapshot})\n\nLocal agent verification commands (run in another terminal):\n  ${bin} devices status\n  ${bin} devices errors\n  ${bin} devices capture --dir /tmp/disposabl-shots\n  ${bin} devices describe ios-17-pro\n  ${bin} devices do ios-17-pro tap-text "Start"\n  ${bin} devices posture ios-duo-closed open\n\nPress Ctrl+C or run \`${bin} devices stop --port ${remotePort}\` to disconnect only this app's tunnel.`);
+    console.log(`\nDisposabl 10-Device Canvas is live!\n  Canvas UI:  ${openUrl}\n  Tunnel:     http://127.0.0.1:${localPort}  -->  ${label} :${remotePort}\n  Provider:   ${label}\n  Sandbox:    ${session.sandboxId} (${session.snapshot})\n\nLocal agent verification commands (run in another terminal):\n  ${bin} devices status\n  ${bin} devices errors\n  ${bin} devices capture --dir /tmp/disposabl-shots\n  ${bin} devices describe ios-17-pro\n  ${bin} devices do ios-17-pro tap-text "Start"\n  ${bin} devices posture ios-duo-closed open\n\nPress Ctrl+C or run \`${bin} devices stop --port ${remotePort}\` to disconnect only this app's tunnel.`);
     hbTimer = setInterval(() => { void callDevicesApi("devices/heartbeat", ttlSeconds ? { ttlSeconds } : {}, 30_000).catch(() => {}); }, 300_000);
     process.once("SIGINT", cleanup); process.once("SIGTERM", cleanup);
     return await tunnelDone;
@@ -331,8 +397,9 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
 
   if (sub === "url") {
     const session = await ensureCanvasSession(callDevicesApi, apiOrigin, false);
-    if (rest.includes("--open")) openBrowserUrl(session.canvasUrl);
-    return console.log(session.canvasUrl);
+    const openUrl = pickCanvasOpenUrl(session);
+    if (rest.includes("--open")) openBrowserUrl(openUrl);
+    return console.log(openUrl);
   }
 
   if (sub === "stop") {
@@ -340,6 +407,7 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
     const rawPort = getFlag(rest, "--port") ?? (rest[0] && /^\d+$/.test(rest[0]) ? rest[0] : undefined);
     if (rawPort && force) throw new Error(`Cannot combine --port with --force. Use \`${bin} devices stop --port ${rawPort}\` or \`${bin} devices stop --force\`.`);
     const session = readSavedSession(apiOrigin);
+    const label = providerDisplayName(session?.provider);
 
     if (rawPort) {
       const port = Number(rawPort);
@@ -347,7 +415,7 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
       const healthBody = session ? await savedCanvasFetch(session, "/health", {}, 5000) : null;
       const out = await disconnectTunnelPort({ session, apiOrigin, port, clearSlots: !keepSlots, healthBody });
       printJson({ ok: true, stoppedSandbox: false, ...out });
-      console.error(out.remainingTunnels.length ? `[devices] Kept shared Boat sandbox running for active tunnel(s): ${out.remainingTunnels.join(", ")}.` : out.disconnected ? `[devices] Disconnected tunnel :${out.port}. Run \`${bin} devices stop\` to snapshot and pause the Boat sandbox.` : `[devices] No active tunnel found on port ${out.port}.`);
+      console.error(out.remainingTunnels.length ? `[devices] Kept shared ${label} sandbox running for active tunnel(s): ${out.remainingTunnels.join(", ")}.` : out.disconnected ? `[devices] Disconnected tunnel :${out.port}. Run \`${bin} devices stop\` to pause the ${label} sandbox.` : `[devices] No active tunnel found on port ${out.port}.`);
       return;
     }
     if (force) {
@@ -366,26 +434,27 @@ export async function runDevicesCommand({ bin, tail, showHelp, apiOrigin, callDe
         const out = await disconnectTunnelPort({ session, apiOrigin, port: matching[0].remotePort, clearSlots: !keepSlots, healthBody });
         if (out.remainingTunnels.length) {
           printJson({ ok: true, stopped: false, stoppedSandbox: false, keptSandboxRunning: true, ...out });
-          return console.error(`[devices] Disconnected only this app's tunnel (:${out.port}). Kept shared Boat sandbox running because other tunnel(s) are still active: ${out.remainingTunnels.join(", ")}.`);
+          return console.error(`[devices] Disconnected only this app's tunnel (:${out.port}). Kept shared ${label} sandbox running because other tunnel(s) are still active: ${out.remainingTunnels.join(", ")}.`);
         }
         const result = await callDevicesApi("devices/stop", {}, 60_000);
-        if (result?.ok === false) { printJson({ ...result, disconnectedPort: out.port, clearedSlots: out.clearedSlots }); throw new Error(result.reason || `Disconnected tunnel :${out.port}, but kept shared Boat sandbox running.`); }
+        if (result?.ok === false) { printJson({ ...result, disconnectedPort: out.port, clearedSlots: out.clearedSlots }); throw new Error(result.reason || `Disconnected tunnel :${out.port}, but kept shared ${label} sandbox running.`); }
         clearSavedSession();
         return printJson({ ...result, disconnectedPort: out.port, clearedSlots: out.clearedSlots });
       }
       const details = activePorts.map((p) => { const e = tracked.find((t) => t.remotePort === p); return e ? `${p} (${e.appName || e.cwd})` : String(p); }).join(", ");
-      throw new Error(`Refusing to stop shared Boat sandbox while active tunnel(s) are connected: ${details}.\nDisconnect one app with \`${bin} devices stop --port <port>\`, or pass \`--force\` to stop the Boat sandbox for all apps.`);
+      throw new Error(`Refusing to stop shared ${label} sandbox while active tunnel(s) are connected: ${details}.\nDisconnect one app with \`${bin} devices stop --port <port>\`, or pass \`--force\` to stop the ${label} sandbox for all apps.`);
     }
     const result = await callDevicesApi("devices/stop", {}, 60_000);
-    if (result?.ok === false) { printJson(result); throw new Error(result.reason || "Refusing to stop shared Boat sandbox while another session is active."); }
+    if (result?.ok === false) { printJson(result); throw new Error(result.reason || `Refusing to stop shared ${label} sandbox while another session is active.`); }
     clearSavedSession();
     return printJson(result);
   }
 
   if (sub === "status") {
     const { session, body } = await canvasRequest(callDevicesApi, apiOrigin, "/health");
-    if (rest.includes("--json")) return printJson({ ...body, canvasUrl: session.canvasUrl, sandboxId: session.sandboxId });
-    console.log(`Disposabl Boat Canvas (${session.sandboxId}${body.tunnels?.length ? ` · tunnels: ${body.tunnels.join(",")}` : ""})\n  URL: ${session.canvasUrl}`);
+    const label = providerDisplayName(session.provider);
+    if (rest.includes("--json")) return printJson({ ...body, canvasUrl: pickCanvasOpenUrl(session), sandboxId: session.sandboxId, provider: session.provider || "boat" });
+    console.log(`Disposabl ${label} Canvas (${session.sandboxId}${body.tunnels?.length ? ` · tunnels: ${body.tunnels.join(",")}` : ""})\n  URL: ${pickCanvasOpenUrl(session)}`);
     for (const it of body.items || []) console.log(`  ${it.id.padEnd(18)} ${it.status.padEnd(8)} ${(it.appLabel || "Blank Home").padEnd(16)} ${it.simId || "-"}${it.posture ? ` [${it.posture}]` : ""}`);
     return;
   }

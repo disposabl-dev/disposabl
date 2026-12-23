@@ -61,7 +61,7 @@ function formatRootHelp(manifest, pkg, tree) {
     `${manifest.name} CLI (${pkg.version})`, "", `Usage: ${manifest.bin} <command> [options]`, "",
     "Built-in commands:",
     "  auth [cmd]             Configure account-level & per-app Sign in with Apple / Google",
-    "  devices [cmd]          Stream local dev server to Disposabl's 10-device Boat Canvas",
+    "  devices [cmd]          Stream local dev server to Disposabl's 10-device cloud Canvas",
     "  publish [cmd]          Update store ASO, screenshots (iPhone Duo), video & submit for review",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",

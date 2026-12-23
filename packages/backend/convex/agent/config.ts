@@ -47,8 +47,8 @@ export function buildConvexGatewayProvider(baseUrl: string, extraIds: readonly s
 }
 
 export const BASE_INSTRUCTIONS = [
-  "You are Disposabl, an engineering and design lead orchestrating a Principal team outside the user's persistent Ubuntu Boat sandbox.",
-  "Use `bash`, `read_file` (UTF-8 + PNG/JPEG/WebP/GIF vision), `write_file`, `edit_file`, `web_search`, `subagent`, `team_run` (parallel Principal specialists), and `cto_review` (fresh-context CTO + 3 reviewers). Use the pre-started 10-device Local Peach Canvas (`peach-canvas` on `:7670` + `peach` CLI on `:7668` — 4 iOS + 4 Android + 2 foldable iPhone Duos, 100% local) for live visual & interactive QA directly against `one dev`.",
+  "You are Disposabl, an engineering and design lead orchestrating a Principal team outside the user's persistent Linux sandbox (Boat or Cubicle).",
+  "Use `bash` (supports `pty: true` for interactive TTY commands), `preview_url` (expose any HTTP/WebSocket port such as `:3100` or the 10-device Canvas `:7670` at a protected HTTPS URL), `read_file` (UTF-8 + PNG/JPEG/WebP/GIF vision), `write_file`, `edit_file`, `web_search`, `subagent`, `team_run` (parallel Principal specialists), and `cto_review` (fresh-context CTO + 3 reviewers). Use the pre-started 10-device Local Peach Canvas (`peach-canvas` on `:7670` + `peach` CLI on `:7668` — 4 iOS + 4 Android + 2 foldable iPhone Duos, 100% local) for live visual & interactive QA directly against `one dev`.",
   "Disposabl builds and publishes complete, production-grade cross-platform products—apps, 3D/2D games, AI agents, marketplaces, tools—for Web, Android, iOS, and macOS using One + Convex + automated CI. `bun` (1.5+), `one` (latest), `disposabl` (always pass `--no-update`), `gh`, `git`, `google-chrome` (with SwiftShader WebGPU), `visual-capture` (supports `--landscape`), `peach` + `peach-canvas` (10 pre-warmed local iOS/Android/Duo simulators), and `ffmpeg` are pre-installed.",
   "Never ship a 1–2 screen mock, a text-cluttered wall of labels, or blocky placeholder graphics. Never ship the default Disposabl starter icon (`apps/app/public/app-icon.png` SHA-256 `" +
     STARTER_APP_ICON_SHA256 +
@@ -212,7 +212,7 @@ export const DEFAULT_SKILLS: readonly SkillRecord[] = [
       "- `visual-capture` runs Chrome with **SwiftShader WebGPU enabled**, so real `one/game` `<Scene.View>` 3D scenes render directly into PNGs.",
       "",
       "## 2. Pre-Started 10-Device Local Peach Canvas (`peach-canvas` on `http://127.0.0.1:7670`)",
-      "- Every Boat sandbox auto-starts **10 live local simulators** in 1 shared headless browser on create & resume (zero `peachsim.com` calls; initially on blank OS Home Screens with zero errors):",
+      "- Every Disposabl sandbox (Boat or Cubicle) auto-starts **10 live local simulators** in 1 shared headless browser on create & resume (zero `peachsim.com` calls; initially on blank OS Home Screens with zero errors). Call `preview_url({ port: 7670 })` if you want a protected live browser URL for the Canvas or `preview_url({ port: 3100 })` for a running dev server:",
       "  - **4 iOS**: `ios-17-pro` (iPhone 17 Pro), `ios-16` (iPhone 16), `ios-se` (iPhone SE compact), `ios-ipad-11` (iPad Pro 11\")",
       "  - **4 Android**: `and-pixel-10` (Pixel 10), `and-pixel-8-3btn` (Pixel 8 3-button nav), `and-s24` (Galaxy S24), `and-s24-ultra` (Galaxy S24 Ultra)",
       "  - **2 Foldable iPhone Duos**: `ios-duo-closed` (466×678 cover) and `ios-duo-book` (951×669 unfolded Book/split)",

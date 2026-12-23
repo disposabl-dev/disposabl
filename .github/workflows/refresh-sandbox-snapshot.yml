@@ -2,10 +2,18 @@ name: Refresh Sandbox Snapshot
 
 on:
   schedule:
-    # Keep disposabl-lite-v4 synced with latest One CLI + Peach CLI/runtime every 6 hours.
+    # Keep Boat & Cubicle snapshots synced with latest One CLI + Peach CLI/runtime every 6 hours.
     - cron: '0 */6 * * *'
   workflow_dispatch:
     inputs:
+      provider:
+        description: 'Which sandbox snapshot(s) to refresh'
+        type: choice
+        options:
+          - both
+          - boat
+          - cubicle
+        default: both
       force_snapshot:
         description: 'Save a new snapshot even if One & Peach versions are unchanged'
         type: boolean
@@ -19,8 +27,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  refresh:
-    if: github.repository == 'disposabl-dev/disposabl'
+  refresh-boat:
+    if: github.repository == 'disposabl-dev/disposabl' && (github.event_name != 'workflow_dispatch' || inputs.provider == 'both' || inputs.provider == 'boat')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -52,6 +60,37 @@ jobs:
             exit 1
           fi
           args=(scripts/refresh-sandbox-snapshot.ts)
+          if [[ "$FORCE_SNAPSHOT" != "true" ]]; then
+            args+=(--skip-if-unchanged)
+          fi
+          bun "${args[@]}"
+
+  refresh-cubicle:
+    if: github.repository == 'disposabl-dev/disposabl' && (github.event_name != 'workflow_dispatch' || inputs.provider == 'both' || inputs.provider == 'cubicle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: oven-sh/setup-bun@v2.2.0
+      - name: Refresh Cubicle snapshot with latest One and Peach
+        shell: bash
+        env:
+          CUBICLE_API_KEY: ${{ secrets.CUBICLE_API_KEY }}
+          CUBICLE_API_URL: ${{ vars.CUBICLE_API_URL }}
+          CUBICLE_ORG: ${{ vars.CUBICLE_ORG }}
+          CUBICLE_SANDBOX_SIZE: ${{ vars.CUBICLE_SANDBOX_SIZE }}
+          CUBICLE_BASE_IMAGE: ${{ vars.CUBICLE_BASE_IMAGE }}
+          PEACH_API_KEY: ${{ secrets.PEACH_API_KEY }}
+          FORCE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.force_snapshot == true }}
+        run: |
+          if [[ -z "$CUBICLE_API_KEY" ]]; then
+            echo "::notice::CUBICLE_API_KEY secret is not configured yet; skipping Cubicle snapshot refresh."
+            exit 0
+          fi
+          args=(scripts/refresh-cubicle-snapshot.ts)
           if [[ "$FORCE_SNAPSHOT" != "true" ]]; then
             args+=(--skip-if-unchanged)
           fi
