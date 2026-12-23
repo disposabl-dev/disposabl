@@ -8,7 +8,12 @@
  * @module
  */
 
-import type { FunctionReference } from "convex/server";
+import type { StreamArgs, SyncStreamsReturnValue, UIMessage } from "@convex-dev/agent";
+import type {
+  FunctionReference,
+  PaginationOptions,
+  PaginationResult,
+} from "convex/server";
 
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
@@ -16,8 +21,16 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       getMessages: FunctionReference<
         "query",
         "internal",
-        { userId: string },
-        Array<any>,
+        {
+          paginationOpts?: PaginationOptions;
+          streamArgs?: StreamArgs;
+          threadId?: string;
+          userId: string;
+        },
+        PaginationResult<UIMessage> & {
+          streams?: SyncStreamsReturnValue;
+          threadId: string | null;
+        },
         Name
       >;
       sendMessage: FunctionReference<
