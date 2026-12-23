@@ -115,6 +115,7 @@ try {
   const probeCmd = [
     `echo "ONE=$(command -v one >/dev/null 2>&1 && one version 2>/dev/null || echo none)"`,
     `echo "PEACH=$(command -v peach >/dev/null 2>&1 && peach --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || echo none)"`,
+    `echo "PW=$(find /home/cubicle/.peach/playwright-core -maxdepth 3 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | head -n 1 || echo none)"`,
     `echo "SYNC=$(grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null && echo ok || echo missing)"`,
   ].join("\n");
   const before = await execOrThrow(box.id, probeCmd, 60);

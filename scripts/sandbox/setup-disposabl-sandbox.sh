@@ -247,7 +247,17 @@ if [ -n "$PEACH_KEY" ]; then
   [ -f "$SB_HOME/.peach/runtimes/active" ] && chmod 0664 "$SB_HOME/.peach/runtimes/active"
 fi
 
-# 10. Install Peach Canvas script + wrapper
+# 10. Pre-install playwright-core + Chromium for peach-canvas.service
+PW_BASE="$SB_HOME/.peach/playwright-core"
+if ! find "$PW_BASE" -maxdepth 3 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | grep -q .; then
+  PW_VER="${PLAYWRIGHT_CORE_VERSION:-1.66.1}"
+  PW_DIR="$PW_BASE/$PW_VER"
+  mkdir -p "$PW_DIR"
+  chown -R "$SB_USER:$SB_USER" "$PW_BASE"
+  sudo -u "$SB_USER" -H env HOME="$SB_HOME" PATH="/usr/local/bin:/usr/bin:/bin" bash -lc "cd '$PW_DIR' && npm init -y >/dev/null 2>&1 && npm install --no-audit --no-fund playwright-core@$PW_VER >/dev/null && ./node_modules/.bin/playwright-core install chromium >/dev/null"
+fi
+
+# 11. Install Peach Canvas script + wrapper
 if [ -f "$PEACH_CANVAS_SRC" ]; then
   install -m 0644 "$PEACH_CANVAS_SRC" /usr/local/lib/peach-canvas.ts
 elif [ -n "${PEACH_CANVAS_URL:-}" ]; then
