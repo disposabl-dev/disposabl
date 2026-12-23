@@ -19,6 +19,7 @@ import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import { paymentEnv } from "@disposabl/kit/server/payments/config";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
+import agentV2 from "./components/agentV2/convex.config.js";
 import publishing from "./components/publishing/convex.config.js";
 import { publishingEnv } from "./components/publishing/schema.js";
 
@@ -30,6 +31,8 @@ const app = defineApp({
     BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
     DISPOSABL_SANDBOX_PROVIDER: opt,
+    // Optional Agent v2 model overrides
+    AGENT_V2_MODEL: opt, AGENT_V2_VERIFIER_MODEL: opt,
     CUBICLE_API_KEY: opt, CUBICLE_API_URL: opt, CUBICLE_ORG: opt,
     CUBICLE_SNAPSHOT_ID: opt, CUBICLE_SANDBOX_SIZE: opt, CUBICLE_BASE_IMAGE: opt,
     CUBICLE_SSH_PRIVATE_KEY: opt,
@@ -40,6 +43,7 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
 app.use(agent);
+app.use(agentV2);
 app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",
