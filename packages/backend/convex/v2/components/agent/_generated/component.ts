@@ -36,14 +36,14 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       sendMessage: FunctionReference<
         "mutation",
         "internal",
-        { message?: string; userId: string },
-        { steered: boolean; userMessageId: string },
+        { message: string; threadId?: string; userId: string },
+        { assistantMessageId: string; threadId: string; userMessageId: string },
         Name
       >;
       stopMessage: FunctionReference<
         "mutation",
         "internal",
-        { userId: string },
+        { threadId?: string; userId: string },
         boolean,
         Name
       >;
