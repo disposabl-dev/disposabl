@@ -233,6 +233,7 @@ describe("shell wrappers, env file & setup script", () => {
     expect(script).toContain('SB_USER="cubicle"');
     expect(script).toContain('SB_USER="user"');
     expect(script).toContain("peach serve --quiet");
+    expect(script).toContain("playwright-core");
     expect(script).toContain("peach-canvas.service");
     expect(script).toContain("visual-capture");
   });
