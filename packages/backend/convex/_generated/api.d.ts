@@ -179,6 +179,7 @@ export declare const components: {
   authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  agentV2: import("../v2/components/agent/_generated/component.js").ComponentApi<"agentV2">;
   aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
