@@ -454,7 +454,7 @@ jobs:
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
-        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
+        run: ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
 
   native:
     name: native-${{ matrix.platform }}
