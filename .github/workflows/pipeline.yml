@@ -466,7 +466,10 @@ jobs:
     runs-on: ${{ matrix.platform == 'android' && 'ubuntu-24.04' || (vars.APPLE_RUNNER || 'xcode-27') }}
     timeout-minutes: 30
     steps: &native-steps
-      - *checkout
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: '0'
       - uses: oven-sh/setup-bun@v2.2.0
       - *cache-bun
       - *resolve-one-version
@@ -582,6 +585,10 @@ jobs:
           ANDROID_KEYSTORE_BASE64: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
           ONE_ANDROID_KEY_ALIAS: ${{ matrix.platform == 'android' && secrets.ANDROID_KEY_ALIAS || '' }}
           ONE_ANDROID_KEYSTORE_PASSWORD: ${{ matrix.platform == 'android' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_ISSUER_ID || '' }}
+          APP_STORE_CONNECT_KEY_ID: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_KEY_ID || '' }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'ios' && secrets.APP_STORE_CONNECT_PRIVATE_KEY || '' }}
+          GOOGLE_PLAY_SERVICE_ACCOUNT: ${{ github.ref == 'refs/heads/main' && matrix.platform == 'android' && secrets.GOOGLE_PLAY_SERVICE_ACCOUNT || '' }}
         run: |
           export PEACH_MODULE_STORE="$HOME/.one/cache"
           if [[ "$PLATFORM" == macos ]]; then
@@ -591,8 +598,22 @@ jobs:
               echo "sparkle=true" >> "$GITHUB_OUTPUT"
             fi
           elif [[ "$PLATFORM" == android ]]; then
-            app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
-            build_number=$((30000 + GITHUB_RUN_NUMBER))
+            floor_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            base_build_number=$((30000 + GITHUB_RUN_NUMBER))
+            app_version="$floor_version"
+            build_number="$base_build_number"
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
+              resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
+                --platform android \
+                --project ../../disposabl.json \
+                --floor "$floor_version" \
+                --build-number "$base_build_number" \
+                --json)
+              app_version=$(printf '%s' "$resolved" | jq -r '.effectiveVersion')
+              build_number=$(printf '%s' "$resolved" | jq -r '.effectiveBuildNumber // empty')
+              build_number="${build_number:-$base_build_number}"
+              echo "::notice::$(printf '%s' "$resolved" | jq -r '"Android version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"')"
+            fi
             echo "version=$app_version" >> "$GITHUB_OUTPUT"
             echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             if [[ -n "$ANDROID_KEYSTORE_BASE64" || -n "$ONE_ANDROID_KEYSTORE_PASSWORD" ]]; then
@@ -621,8 +642,19 @@ jobs:
               one build --target android --version "$app_version" --build-number "$build_number"
             fi
           else
-            app_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
+            floor_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
             build_number=$((30000 + GITHUB_RUN_NUMBER))
+            app_version="$floor_version"
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_KEY_ID" && -n "$APP_STORE_CONNECT_PRIVATE_KEY" ]]; then
+              resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
+                --platform ios \
+                --project ../../disposabl.json \
+                --floor "$floor_version" \
+                --build-number "$build_number" \
+                --json)
+              app_version=$(printf '%s' "$resolved" | jq -r '.effectiveVersion')
+              echo "::notice::$(printf '%s' "$resolved" | jq -r '"iOS version \(.effectiveVersion) (\(.effectiveBuildNumber // "")) [\(.source)]: \(.reason)"')"
+            fi
             echo "version=$app_version" >> "$GITHUB_OUTPUT"
             echo "build_number=$build_number" >> "$GITHUB_OUTPUT"
             one build --target "$PLATFORM"
