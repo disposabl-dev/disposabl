@@ -23,16 +23,16 @@ function Account({ api }: { api: AuthApi }) {
   ) : null
 }
 
-type GetFile = FunctionReference<'action', 'public', { fileId: string }, string>
+type GetFile = FunctionReference<'action', 'public', { fileId: string; appId?: string }, string>
 
-function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
+function Download({ getFile, fileId, appId }: { getFile: GetFile; fileId: string; appId?: string }) {
   const resolve = useAction(getFile)
   const { isAuthenticated, isLoading } = useConvexAuth()
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   useEffect(() => {
     if (!isAuthenticated) return
     let active = true
-    resolve({ fileId }).then(
+    resolve({ fileId, ...(appId ? { appId } : {}) }).then(
       (url) => {
         if (!active) return
         setState('ready')
@@ -45,7 +45,7 @@ function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
     return () => {
       active = false
     }
-  }, [fileId, isAuthenticated, resolve])
+  }, [appId, fileId, isAuthenticated, resolve])
   if (!isLoading && !isAuthenticated) return <WebAuthOverlay appName={project.name} />
   return (
     <AccountDialog label="Download build">
@@ -53,10 +53,16 @@ function Download({ getFile, fileId }: { getFile: GetFile; fileId: string }) {
         <LogoLoading />
       ) : (
         <p role="status">
-          {state === 'failed' && 'Build unavailable. Sign in as the app owner and try again.'}
+          {state === 'failed' &&
+            'Build unavailable. Sign in as the app owner or an invited member and try again.'}
           {state === 'ready' && (
             <>
-              Download started. <a href={`/download?file=${encodeURIComponent(fileId)}`}>Try again</a>
+              Download started.{' '}
+              <a
+                href={`/download?file=${encodeURIComponent(fileId)}${appId ? `&app=${encodeURIComponent(appId)}` : ''}`}
+              >
+                Try again
+              </a>
             </>
           )}
         </p>
@@ -116,6 +122,7 @@ export function WebAccountPage({
   if (!authenticationEnabled) return null
   if (path === '/download') {
     const fileId = params?.get('file')
+    const appId = params?.get('app') ?? undefined
     return (
       <>
         <Head>
@@ -130,14 +137,16 @@ export function WebAccountPage({
             <p role="status">Download unavailable.</p>
           </AccountDialog>
         ) : (
-          <Download key={fileId} getFile={getFile} fileId={fileId} />
+          <Download key={`${fileId}:${appId ?? ''}`} getFile={getFile} fileId={fileId} appId={appId} />
         )}
       </>
     )
   }
   const redirect = params?.get('redirectTo')
   const returnTo =
-    redirect && /^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ? redirect : undefined
+    redirect && /^\/(?:connect\?request=[A-Za-z0-9_-]+|share\/[A-Za-z0-9_-]+)$/.test(redirect)
+      ? redirect
+      : undefined
   return (
     <>
       <Head>

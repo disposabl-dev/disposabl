@@ -143,7 +143,10 @@ function MobileInstallModal({
   const storeUrl = resolveStoreUrl(app, kind, downloadUrl)
   const binaryUrl = resolveBinaryArtifactUrl(app, kind, downloadUrl)
   const [choice, setChoice] = useState<InstallChoiceId>(() =>
-    IS_MACOS && onOpenNearby ? 'mac' : 'direct',
+    IS_MACOS && onOpenNearby ? 'mac' : isIos ? 'mac' : 'direct',
+  )
+  const [iosStage, setIosStage] = useState<'ask' | 'mac' | 'nomac'>(() =>
+    IS_MACOS && onOpenNearby ? 'mac' : 'ask',
   )
   const radioRefs = useRef<Partial<Record<InstallChoiceId, HTMLButtonElement | null>>>({})
   const availableChoices: readonly InstallChoiceId[] = previewMode
@@ -241,10 +244,178 @@ function MobileInstallModal({
     void openExternalUrl(DISPOSABL_MAC_DOWNLOAD_URL)
   }
 
+  if (isIos) {
+    return (
+      <ModalShell
+        open={open}
+        onOpenChange={onOpenChange}
+        ariaLabel={`Install ${app.name} on iPhone`}
+        title="Install on iPhone"
+        leading={<PlatformIcon platform="ios" size={22} />}
+      >
+        {iosStage === 'ask' ? (
+          <div className="ds-col" style={{ gap: 12 }}>
+            <p className="ds-modal-lead">Have a Mac?</p>
+            <div className="ds-col" style={{ gap: 8 }}>
+              <button
+                type="button"
+                className="ds-btn ds-install-choice is-selected"
+                style={{ padding: 14, justifyContent: 'space-between', textAlign: 'left' }}
+                onClick={() => {
+                  hapticSelection()
+                  setIosStage('mac')
+                }}
+              >
+                <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                  <span style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
+                    Yes, I have a Mac
+                  </span>
+                  <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                    Install with Disposabl Desktop over Wi-Fi or USB.
+                  </span>
+                </div>
+                <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
+              </button>
+              <button
+                type="button"
+                className="ds-btn ds-install-choice"
+                style={{ padding: 14, justifyContent: 'space-between', textAlign: 'left' }}
+                onClick={() => {
+                  hapticSelection()
+                  setIosStage('nomac')
+                }}
+              >
+                <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
+                  <span style={{ fontSize: 14.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
+                    No Mac
+                  </span>
+                  <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
+                    Download the IPA and install with AppDrop.
+                  </span>
+                </div>
+                <Glyph name="chevron-right" size={15} color="var(--ds-ink-muted)" />
+              </button>
+            </div>
+            {storeUrl ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill"
+                style={{ width: '100%', minHeight: 42 }}
+                onClick={() => void openExternalUrl(storeUrl)}
+              >
+                <span>Open TestFlight</span>
+                <Glyph name="external" size={14} />
+              </button>
+            ) : !previewMode && onOpenPublish ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill"
+                style={{ width: '100%', minHeight: 40 }}
+                onClick={handleStoreSetup}
+              >
+                <span>Set up TestFlight & App Store</span>
+                <Glyph name="chevron-right" size={14} />
+              </button>
+            ) : null}
+          </div>
+        ) : iosStage === 'mac' ? (
+          <div className="ds-col" style={{ gap: 12 }}>
+            <div className="ds-row-between">
+              <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ds-ink)' }}>
+                {IS_MACOS && onOpenNearby ? 'Install from this Mac' : 'Disposabl for Mac'}
+              </span>
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                onClick={() => setIosStage('ask')}
+              >
+                Back
+              </button>
+            </div>
+            <p className="ds-modal-lead">
+              Sign locally with a free Apple ID and install over Wi-Fi or USB.
+            </p>
+            <button
+              type="button"
+              className="ds-btn ds-coral-pill"
+              style={{ width: '100%', minHeight: 44 }}
+              onClick={handleMacOption}
+            >
+              <span>
+                {IS_MACOS && onOpenNearby ? 'Install to nearby device' : 'Get Disposabl for Mac'}
+              </span>
+              <Glyph name={IS_MACOS && onOpenNearby ? 'chevron-right' : 'external'} size={14} />
+            </button>
+          </div>
+        ) : (
+          <div className="ds-col" style={{ gap: 12 }}>
+            <div className="ds-row-between">
+              <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--ds-ink)' }}>
+                Install with AppDrop
+              </span>
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                onClick={() => setIosStage('ask')}
+              >
+                Back
+              </button>
+            </div>
+            <div
+              className="ds-modal-hero"
+              style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}
+            >
+              <QrVectorView value={binaryUrl} size={108} />
+              <div className="ds-col" style={{ flex: 1, minWidth: 150, gap: 8 }}>
+                <span
+                  style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}
+                >
+                  Download the build file, then upload it on AppDrop to install on your iPhone.
+                </span>
+                <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                    onClick={() => void openExternalUrl(binaryUrl)}
+                  >
+                    <Glyph name="download" size={13} />
+                    <span>Download IPA</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                    aria-label="Copy install link"
+                    onClick={() => {
+                      void copyText(binaryUrl)
+                      hapticSelection()
+                      showToast('Install link copied', 'success')
+                    }}
+                  >
+                    <Glyph name="copy" size={13} />
+                    <span>Copy link</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="ds-btn ds-coral-pill"
+              style={{ width: '100%', minHeight: 44 }}
+              onClick={() => void openExternalUrl(APPDROP_URL)}
+            >
+              <span>Open AppDrop</span>
+              <Glyph name="external" size={14} />
+            </button>
+          </div>
+        )}
+      </ModalShell>
+    )
+  }
+
   const handlePrimaryAction = () => {
     hapticSelection()
     if (effectiveChoice === 'direct') {
-      void openExternalUrl(isIos ? APPDROP_URL : binaryUrl)
+      void openExternalUrl(binaryUrl)
       return
     }
     if (effectiveChoice === 'mac') {
@@ -257,141 +428,123 @@ function MobileInstallModal({
 
   const primaryLabel =
     effectiveChoice === 'direct'
-      ? isIos
-        ? 'Open AppDrop'
-        : 'Download for Android'
+      ? 'Download for Android'
       : effectiveChoice === 'mac'
         ? IS_MACOS && onOpenNearby
           ? 'Install to nearby device'
           : 'Get Disposabl for Mac'
         : storeUrl
-          ? isIos
-            ? 'Open TestFlight'
-            : 'Open Google Play'
-          : isIos
-            ? 'Set up App Store'
-            : 'Set up Google Play'
+          ? 'Open Google Play'
+          : 'Set up Google Play'
 
   return (
     <ModalShell
       open={open}
       onOpenChange={onOpenChange}
-      ariaLabel={`Install ${app.name} on ${isIos ? 'iPhone' : 'Android'}`}
-      title={`Install on ${isIos ? 'iPhone' : 'Android'}`}
-      leading={<PlatformIcon platform={kind} size={22} />}
+      ariaLabel={`Install ${app.name} on Android`}
+      title="Install on Android"
+      leading={<PlatformIcon platform="android" size={22} />}
     >
-      <p className="ds-modal-lead">
-        {isIos
-          ? 'Pick how you want to put this app on your iPhone.'
-          : 'Pick how you want to put this app on your Android phone.'}
-      </p>
+      <p className="ds-modal-lead">Download directly or scan the QR code on your Android phone.</p>
 
-      <div role="radiogroup" aria-label="Install method" className="ds-col" style={{ gap: 8 }}>
-        <InstallChoiceCard
-          selected={effectiveChoice === 'direct'}
-          onSelect={() => setChoice('direct')}
-          onKeyDown={handleRadioKeyDown}
-          radioRef={(el) => {
-            radioRefs.current.direct = el
-          }}
-          title={isIos ? (IS_MACOS ? 'Direct via AppDrop' : 'No Mac needed') : 'Direct install'}
-          badge="Free"
-          subtitle={
-            isIos
-              ? 'Download the build and install straight from your browser with AppDrop.'
-              : 'Scan with your phone camera or download directly — no store account required.'
-          }
-        />
-
-        <InstallChoiceCard
-          selected={effectiveChoice === 'mac'}
-          onSelect={() => setChoice('mac')}
-          onKeyDown={handleRadioKeyDown}
-          radioRef={(el) => {
-            radioRefs.current.mac = el
-          }}
-          title={IS_MACOS ? 'Install from this Mac' : 'With your Mac'}
-          badge="Free"
-          subtitle={
-            isIos
-              ? IS_MACOS
-                ? 'Sign and install over Wi-Fi or USB to nearby devices directly from this Mac.'
-                : 'Sign and install over Wi-Fi or USB with a free Apple ID using Disposabl for Mac.'
-              : IS_MACOS
-                ? 'One-click Wi-Fi or USB install to nearby Android phones from this Mac.'
-                : 'One-click Wi-Fi or USB install to nearby Android phones from Disposabl for Mac.'
-          }
-        />
-
-        {!previewMode ? (
-          <InstallChoiceCard
-            selected={effectiveChoice === 'store'}
-            onSelect={() => setChoice('store')}
-            onKeyDown={handleRadioKeyDown}
-            radioRef={(el) => {
-              radioRefs.current.store = el
-            }}
-            title={isIos ? 'App Store & TestFlight' : 'Google Play'}
-            badge={isIos ? '$99/yr' : '$25 once'}
-            subtitle={
-              isIos
-                ? 'Official beta testing, automatic background updates, and public App Store releases.'
-                : 'Closed testing tracks, automatic updates, and public Google Play releases.'
-            }
-          />
-        ) : null}
-      </div>
-
-      {effectiveChoice === 'direct' ? (
-        <div
-          className="ds-modal-hero"
-          style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}
-        >
-          <QrVectorView value={binaryUrl} size={108} />
-          <div className="ds-col" style={{ flex: 1, minWidth: 150, gap: 8 }}>
-            <span style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}>
-              {isIos
-                ? 'Download the build file or copy its link to upload in AppDrop.'
-                : 'Scan this QR code on your Android phone to install right away.'}
-            </span>
-            <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              {isIos ? (
-                <button
-                  type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm"
-                  onClick={() => void openExternalUrl(binaryUrl)}
-                >
-                  <Glyph name="download" size={13} />
-                  <span>Download build</span>
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="ds-btn ds-secondary-pill ds-pill-sm"
-                aria-label="Copy install link"
-                onClick={() => {
-                  void copyText(binaryUrl)
-                  hapticSelection()
-                  showToast('Install link copied', 'success')
-                }}
-              >
-                <Glyph name="copy" size={13} />
-                <span>Copy link</span>
-              </button>
-            </div>
+      <div
+        className="ds-modal-hero"
+        style={{ flexDirection: 'row', gap: 14, flexWrap: 'wrap', alignItems: 'center' }}
+      >
+        <QrVectorView value={binaryUrl} size={108} />
+        <div className="ds-col" style={{ flex: 1, minWidth: 150, gap: 8 }}>
+          <span style={{ fontSize: 12.5, lineHeight: 1.45, color: 'var(--ds-ink-secondary)' }}>
+            Sign in with your Disposabl account to download the APK right away.
+          </span>
+          <div className="ds-row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill ds-pill-sm"
+              aria-label="Copy install link"
+              onClick={() => {
+                void copyText(binaryUrl)
+                hapticSelection()
+                showToast('Install link copied', 'success')
+              }}
+            >
+              <Glyph name="copy" size={13} />
+              <span>Copy link</span>
+            </button>
           </div>
         </div>
-      ) : null}
+      </div>
 
       <button
         type="button"
         className="ds-btn ds-coral-pill"
-        style={{ width: '100%', minHeight: 44, marginTop: 4 }}
-        onClick={handlePrimaryAction}
+        style={{ width: '100%', minHeight: 44 }}
+        onClick={() => {
+          hapticSelection()
+          void openExternalUrl(binaryUrl)
+        }}
       >
-        <span>{primaryLabel}</span>
-        <Glyph name="chevron-right" size={14} />
+        <Glyph name="download" size={15} />
+        <span>Download APK</span>
       </button>
+
+      {!previewMode ? (
+        <div
+          role="radiogroup"
+          aria-label="Other install methods"
+          className="ds-col"
+          style={{ gap: 8 }}
+        >
+          <InstallChoiceCard
+            selected={effectiveChoice === 'direct'}
+            onSelect={() => setChoice('direct')}
+            onKeyDown={handleRadioKeyDown}
+            radioRef={(el) => {
+              radioRefs.current.direct = el
+            }}
+            title="Direct APK"
+            badge="Free"
+            subtitle="Fastest install — no store account required."
+          />
+          {IS_MACOS && onOpenNearby ? (
+            <InstallChoiceCard
+              selected={effectiveChoice === 'mac'}
+              onSelect={() => setChoice('mac')}
+              onKeyDown={handleRadioKeyDown}
+              radioRef={(el) => {
+                radioRefs.current.mac = el
+              }}
+              title="Install from this Mac"
+              badge="Free"
+              subtitle="One-click Wi-Fi or USB install to nearby Android phones."
+            />
+          ) : null}
+          {storeUrl || onOpenPublish ? (
+            <InstallChoiceCard
+              selected={effectiveChoice === 'store'}
+              onSelect={() => setChoice('store')}
+              onKeyDown={handleRadioKeyDown}
+              radioRef={(el) => {
+                radioRefs.current.store = el
+              }}
+              title="Google Play"
+              badge="$25 once"
+              subtitle="Closed testing tracks and public Google Play releases."
+            />
+          ) : null}
+        </div>
+      ) : null}
+
+      {effectiveChoice !== 'direct' ? (
+        <button
+          type="button"
+          className="ds-btn ds-secondary-pill"
+          style={{ width: '100%', minHeight: 42 }}
+          onClick={handlePrimaryAction}
+        >
+          <span>{primaryLabel}</span>
+          <Glyph name="chevron-right" size={14} />
+        </button>
+      ) : null}
     </ModalShell>
   )
 }

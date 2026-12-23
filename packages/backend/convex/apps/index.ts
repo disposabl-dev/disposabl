@@ -6,10 +6,10 @@ import { action, query, type QueryCtx } from "../_generated/server";
 import { latestDeployments } from "../deployments/internal";
 import { presentedDeployment } from "../states";
 import { createApp, createFields, deleteApp, deleteFields, deleteResult } from "./actions";
-import { getAppResult, getAppWithDeployments, presentAppDeployments, presentedApp } from "./internal";
+import { getAppReadAccess, getAppResult, getAppWithDeployments, presentAppDeployments, presentedApp } from "./internal";
 
 const appSummary = v.object({ app: presentedApp, deployments: v.array(presentedDeployment), activePreviewCount: v.number(), lastActivityAt: v.number() });
-async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
+async function presentSummary(ctx: QueryCtx, app: Doc<"apps">, access: "owner" | "member") {
   const [deployments, activePreviewCount] = await Promise.all([
     app.latestDeployments !== undefined
       ? Promise.resolve(app.latestDeployments)
@@ -28,7 +28,7 @@ async function presentSummary(ctx: QueryCtx, app: Doc<"apps">) {
         ]).then(([pending, published]) => pending.length + published.length),
   ]);
   return {
-    ...(await presentAppDeployments(ctx, app, deployments)),
+    ...(await presentAppDeployments(ctx, app, deployments, access)),
     activePreviewCount,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
@@ -43,15 +43,35 @@ export const list = query({
   handler: async (ctx) => {
     const userId = await getAuthUserId(ctx);
     if (!userId) return [];
-    const apps = await ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect();
-    return (await Promise.all(apps.map((app) => presentSummary(ctx, app)))).sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+    const [ownedApps, memberships] = await Promise.all([
+      ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      ctx.db.query("appMembers").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+    ]);
+    const seen = new Set(ownedApps.map((a) => a._id));
+    const sharedApps = (
+      await Promise.all(
+        memberships
+          .filter((m) => !seen.has(m.appId))
+          .map((m) => ctx.db.get("apps", m.appId)),
+      )
+    ).filter((app): app is Doc<"apps"> => app !== null && app.userId !== userId);
+    const entries: Array<{ app: Doc<"apps">; access: "owner" | "member" }> = [
+      ...ownedApps.map((app) => ({ app, access: "owner" as const })),
+      ...sharedApps.map((app) => ({ app, access: "member" as const })),
+    ];
+    return (await Promise.all(entries.map(({ app, access }) => presentSummary(ctx, app, access)))).sort(
+      (a, b) => b.lastActivityAt - a.lastActivityAt,
+    );
   },
 });
 export const getBySlug = query({
   args: { slug: v.string() }, returns: v.union(appSummary, v.null()),
   handler: async (ctx, { slug }) => {
     const userId = await getAuthUserId(ctx);
-    const app = userId ? await ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first() : null;
-    return app?.userId === userId ? presentSummary(ctx, app) : null;
+    if (!userId) return null;
+    const app = await ctx.db.query("apps").withIndex("by_slug", (q) => q.eq("slug", slug)).first();
+    if (!app) return null;
+    const entry = await getAppReadAccess(ctx, userId, app._id);
+    return entry ? presentSummary(ctx, entry.app, entry.access) : null;
   },
 });

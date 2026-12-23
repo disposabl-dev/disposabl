@@ -63,6 +63,7 @@ export const generateUploadUrls = mutation({
         contentType: contentTypes[item.extension] ?? "application/octet-stream",
       });
       ensure(method === "PUT" && /^https:\/\/s3\.[a-z0-9-]+\.backblazeb2\.com\//.test(url), "Configure Backblaze B2 for native builds.");
+      await ctx.db.insert("appArtifactFiles", { fileId, appId: app._id });
       artifacts.push({ fileId, name: item.name, url: `${env.CONVEX_SITE_URL}/download?file=${fileId}` });
       results.push({ extension: item.extension, contentType, disposition, url });
     }

@@ -1,4 +1,5 @@
 import type { TabId } from './types'
+import { SHARE_PENDING_TOKEN_KEY, SHARE_TOKEN_RE } from './appDistribution'
 import type { AppSection, InstallQueryTarget } from './urlSync'
 
 const VALID_TABS = new Set<TabId>(['chat', 'apps', 'guides'])
@@ -191,5 +192,25 @@ export function saveDraftPrompt(text: string) {
     else window.sessionStorage.removeItem(DRAFT_KEY)
   } catch {
     // Ignore private browsing quota errors.
+  }
+}
+
+export function getShareOrigin(): string {
+  if (typeof window !== 'undefined' && window.location?.origin) return window.location.origin
+  return 'https://www.disposabl.dev'
+}
+
+export function resumePendingShareToken(): void {
+  if (typeof window === 'undefined') return
+  if (window.location.pathname.startsWith('/share/')) return
+  try {
+    const pending = window.localStorage.getItem(SHARE_PENDING_TOKEN_KEY)
+    if (!pending) return
+    window.localStorage.removeItem(SHARE_PENDING_TOKEN_KEY)
+    if (SHARE_TOKEN_RE.test(pending)) {
+      window.location.replace(`/share/${encodeURIComponent(pending)}`)
+    }
+  } catch {
+    // Ignore storage access errors.
   }
 }

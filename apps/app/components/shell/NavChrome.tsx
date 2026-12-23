@@ -164,11 +164,14 @@ export function DesktopRail({
     id: AppSection
     label: string
     icon: GlyphName
-  }> = [
-    { id: 'details', label: 'Details', icon: 'apps' },
-    { id: 'settings', label: 'Secrets & Settings', icon: 'lock' },
-    { id: 'publish', label: 'Publishing', icon: 'share' },
-  ]
+  }> =
+    activeApp?.access === 'member'
+      ? [{ id: 'details', label: 'Details', icon: 'apps' }]
+      : [
+          { id: 'details', label: 'Details', icon: 'apps' },
+          { id: 'settings', label: 'Secrets & Settings', icon: 'lock' },
+          { id: 'publish', label: 'Publishing', icon: 'share' },
+        ]
 
   return (
     <Tooltip.Provider delay={400}>
@@ -629,6 +632,7 @@ export function AppSectionBar({
   value: AppSection
   onChange: (next: AppSection) => void
 }) {
+  if (app.access === 'member') return null
   return (
     <div className="ds-app-section-bar">
       <Segmented

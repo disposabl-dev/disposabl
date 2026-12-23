@@ -48,3 +48,11 @@ export function loadDraftPrompt(): string {
 export function saveDraftPrompt(_text: string) {
   // Handled in memory on native.
 }
+
+export function getShareOrigin(): string {
+  return 'https://www.disposabl.dev'
+}
+
+export function resumePendingShareToken(): void {
+  // No-op on native platforms.
+}

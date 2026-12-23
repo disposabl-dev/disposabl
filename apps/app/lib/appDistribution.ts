@@ -85,21 +85,55 @@ export function resolveStoreUrl(
   return null
 }
 
+export const SHARE_PENDING_TOKEN_KEY = 'disposabl.pending_share_token.v1'
+export const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{20,64}$/
+
+export function parseShareTokenFromLocation(pathname: string, search = ''): string {
+  const match = /^\/share\/([A-Za-z0-9_-]+)\/?$/i.exec(pathname.trim())
+  if (match?.[1]) return match[1]
+  try {
+    const params = new URLSearchParams(search)
+    return params.get('token')?.trim() ?? ''
+  } catch {
+    return ''
+  }
+}
+
+export function buildShareUrl(token: string, origin = 'https://www.disposabl.dev'): string {
+  return `${origin.replace(/\/+$/, '')}/share/${encodeURIComponent(token)}`
+}
+
+export function appendAppIdToDownloadUrl(url: string, appId?: string): string {
+  if (!appId || !url.includes('/download?file=')) return url
+  try {
+    const parsed = new URL(url)
+    if (parsed.pathname !== '/download' || !parsed.searchParams.get('file')) return url
+    if (!parsed.searchParams.has('app')) parsed.searchParams.set('app', appId)
+    return parsed.href
+  } catch {
+    return url
+  }
+}
+
 /**
  * Resolve a direct downloadable `.ipa` (iOS) or `.apk` (Android) artifact link
  * for users distributing or installing without a paid store account.
  */
 export function resolveBinaryArtifactUrl(
-  app: Pick<AppItem, 'slug' | 'deployments'>,
+  app: Pick<AppItem, 'slug' | 'deployments'> & { _id?: string },
   kind: 'ios' | 'android',
   overrideUrl?: string,
 ): string {
   const ext = kind === 'ios' ? '.ipa' : '.apk'
   const dep = app.deployments.find((d) => d.platform === kind)
   const artifact = dep?.artifacts?.find((a) => a.url && a.name.toLowerCase().endsWith(ext))
-  if (artifact?.url) return artifact.url
-  if (overrideUrl && !isOfficialStoreUrl(kind, overrideUrl)) return overrideUrl
-  if (dep?.url && !isOfficialStoreUrl(kind, dep.url)) return dep.url
+  if (artifact?.url) return appendAppIdToDownloadUrl(artifact.url, app._id)
+  if (overrideUrl && !isOfficialStoreUrl(kind, overrideUrl)) {
+    return appendAppIdToDownloadUrl(overrideUrl, app._id)
+  }
+  if (dep?.url && !isOfficialStoreUrl(kind, dep.url)) {
+    return appendAppIdToDownloadUrl(dep.url, app._id)
+  }
   return `https://${app.slug}.disposabl.dev/download?platform=${kind}`
 }
 

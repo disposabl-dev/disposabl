@@ -1,7 +1,7 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { v } from "convex/values";
 import { query } from "../_generated/server";
-import { getOwnedApp } from "../apps/internal";
+import { getAppReadAccess } from "../apps/internal";
 import { presentedDeployment, presentedPreview } from "../states";
 import { getArgs, getPreview, getResult, proofUrlItem, resolvePreview, resolveProofUrls } from "./internal";
 
@@ -19,8 +19,9 @@ export const list = query({
   returns: v.array(v.object({ preview: presentedPreview, deployments: v.array(presentedDeployment), proofUrls: v.array(proofUrlItem) })),
   handler: async (ctx, { appId }) => {
     const userId = await getAuthUserId(ctx);
-    const app = userId ? await getOwnedApp(ctx, userId, appId) : null;
-    if (!app) return [];
+    const access = userId ? await getAppReadAccess(ctx, userId, appId) : null;
+    if (!access) return [];
+    const app = access.app;
     const [pending, published, archived] = await Promise.all([
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).order("desc").take(25),
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).order("desc").take(25),

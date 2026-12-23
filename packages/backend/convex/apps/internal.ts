@@ -21,15 +21,79 @@ import schema, { github } from "../schema";
 import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
 
+export const appAccess = v.union(v.literal("owner"), v.literal("member"));
 export const presentedApp = schema
   .doc("apps")
-  .omit("activePreviewCount", "latestDeployments", "iconStorageId")
-  .extend({ url: v.optional(v.string()), iconUrl: v.optional(v.string()) });
+  .omit("activePreviewCount", "latestDeployments", "iconStorageId", "shareToken")
+  .extend({
+    url: v.optional(v.string()),
+    iconUrl: v.optional(v.string()),
+    access: v.optional(appAccess),
+  });
 export const getAppResult = v.union(v.object({ app: presentedApp, deployments: v.array(presentedDeployment) }), v.null());
 export const getOwnedApp = async (ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) => {
   const app = await ctx.db.get("apps", appId);
   return app?.userId === userId ? app : null;
 };
+
+export async function getAppReadAccess(
+  ctx: QueryCtx,
+  userId: Id<"users">,
+  appId: Id<"apps">,
+): Promise<{ app: Doc<"apps">; access: "owner" | "member" } | null> {
+  const app = await ctx.db.get("apps", appId);
+  if (!app) return null;
+  if (app.userId === userId) return { app, access: "owner" };
+  const member = await ctx.db
+    .query("appMembers")
+    .withIndex("by_appId_and_userId", (q) => q.eq("appId", appId).eq("userId", userId))
+    .unique();
+  return member ? { app, access: "member" } : null;
+}
+
+export async function hasAppArtifact(ctx: QueryCtx, appId: Id<"apps">, fileId: string): Promise<boolean> {
+  const indexed = await ctx.db
+    .query("appArtifactFiles")
+    .withIndex("by_fileId", (q) => q.eq("fileId", fileId))
+    .first();
+  if (indexed) return indexed.appId === appId;
+  // Fallback for historical deployments recorded before appArtifactFiles existed.
+  const deployments = await ctx.db
+    .query("deployments")
+    .withIndex("by_commit", (q) => q.eq("appId", appId))
+    .take(200);
+  return deployments.some(
+    (d) =>
+      (d.state.kind === "building" || d.state.kind === "success") &&
+      d.state.artifacts.some((a) => a.fileId === fileId),
+  );
+}
+
+function withAppIdParam(url: string | undefined, appId: Id<"apps">): string | undefined {
+  if (!url || !url.includes("/download?file=")) return url;
+  try {
+    const parsed = new URL(url);
+    if (parsed.pathname !== "/download" || !parsed.searchParams.get("file")) return url;
+    if (!parsed.searchParams.has("app")) parsed.searchParams.set("app", String(appId));
+    return parsed.href;
+  } catch {
+    return url;
+  }
+}
+
+function tagDeploymentArtifacts(d: PresentedDeployment, appId: Id<"apps">): PresentedDeployment {
+  const url = withAppIdParam(d.url, appId);
+  const artifacts = d.artifacts?.map((a) => {
+    const nextUrl = withAppIdParam(a.url, appId);
+    return nextUrl && nextUrl !== a.url ? { ...a, url: nextUrl } : a;
+  });
+  if (url === d.url && (!artifacts || artifacts.every((a, i) => a === d.artifacts![i]))) return d;
+  return {
+    ...d,
+    ...(url !== undefined ? { url } : {}),
+    ...(artifacts ? { artifacts } : {}),
+  };
+}
 
 export async function validateIconStorage(ctx: QueryCtx, iconStorageId: Id<"_storage">) {
   const meta = await ctx.db.system.get("_storage", iconStorageId);
@@ -47,13 +111,21 @@ export async function presentApp(
   ctx: Pick<QueryCtx, "storage">,
   app: Doc<"apps">,
   fallbackSite?: string,
-): Promise<Omit<Doc<"apps">, "activePreviewCount" | "latestDeployments" | "iconStorageId"> & { url?: string; iconUrl?: string }> {
-  const { activePreviewCount: _c, latestDeployments: _d, iconStorageId, ...rest } = app;
+  access: "owner" | "member" = "owner",
+): Promise<
+  Omit<Doc<"apps">, "activePreviewCount" | "latestDeployments" | "iconStorageId" | "shareToken"> & {
+    url?: string;
+    iconUrl?: string;
+    access: "owner" | "member";
+  }
+> {
+  const { activePreviewCount: _c, latestDeployments: _d, iconStorageId, shareToken: _s, ...rest } = app;
   const iconUrl = iconStorageId ? (await ctx.storage.getUrl(iconStorageId)) ?? undefined : undefined;
   const packageName = app.packageName ?? defaultPackageName(app.githubOwner, app.slug);
   return {
     ...rest,
     packageName,
+    access,
     ...(iconUrl ? { iconUrl } : {}),
     ...(convexSiteOrigin(app.convexSiteUrl ?? fallbackSite) ? { url: appOrigin(app.slug) } : {}),
   };
@@ -63,19 +135,24 @@ export async function presentAppDeployments(
   ctx: Pick<QueryCtx, "storage">,
   app: Doc<"apps">,
   deployments: PresentedDeployment[],
+  access: "owner" | "member" = "owner",
 ) {
   const presented = await presentApp(
     ctx,
     app,
     deployments.find((d) => d.platform === "web" && d.status === "success")?.url,
+    access,
   );
-  return { app: presented, deployments: deployments.map((d) => brandDeployment(d, presented.url)) };
+  return {
+    app: presented,
+    deployments: deployments.map((d) => tagDeploymentArtifacts(brandDeployment(d, presented.url), app._id)),
+  };
 }
 export async function getAppWithDeployments(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">) {
-  const app = await getOwnedApp(ctx, userId, appId);
-  if (!app) return null;
-  const deployments = app.latestDeployments ?? (await latestDeployments(ctx, appId, undefined, app.platforms));
-  return presentAppDeployments(ctx, app, deployments);
+  const entry = await getAppReadAccess(ctx, userId, appId);
+  if (!entry) return null;
+  const deployments = entry.app.latestDeployments ?? (await latestDeployments(ctx, appId, undefined, entry.app.platforms));
+  return presentAppDeployments(ctx, entry.app, deployments, entry.access);
 }
 
 export const get = platform.internalQuery({
@@ -243,6 +320,16 @@ export const purgeRecords = internalMutation({
       await appDomainMachine.purge(ctx, dom._id, { force: true });
     }
     if (domains.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    const members = await ctx.db.query("appMembers").withIndex("by_appId_and_userId", (q) => q.eq("appId", appId)).take(50);
+    for (const m of members) {
+      await ctx.db.delete("appMembers", m._id);
+    }
+    if (members.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+    const artifactFiles = await ctx.db.query("appArtifactFiles").withIndex("by_appId", (q) => q.eq("appId", appId)).take(50);
+    for (const f of artifactFiles) {
+      await ctx.db.delete("appArtifactFiles", f._id);
+    }
+    if (artifactFiles.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
     if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
       await ctx.storage.delete(app.iconStorageId);
       deletedFiles++;

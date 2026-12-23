@@ -2,6 +2,15 @@
 
 ## 2026-12-23
 
+### Read-only app sharing with group invite links
+Platforms: Web, iOS, Android, Mac
+
+Share any app with a single group link so people can sign in, get read-only access, and download builds without needing editor permissions.
+
+- Create, copy, and revoke non-expiring share links from app details, and remove individual members anytime.
+- Invited members see shared apps in their Apps list as read-only and can download Android APKs directly or follow the two-step iPhone install flow (Disposabl for Mac or AppDrop).
+- All build downloads remain gated behind login for the app owner and invited members only.
+
 ### Real-time credit balance checks and accurate AI & sandbox metering
 Platforms: Web, iOS, Android, Mac
 
