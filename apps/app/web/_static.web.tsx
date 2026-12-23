@@ -1,1 +1,1 @@
-export { StaticWebLayout as default } from '@disposabl/kit/client/web-static'
+export { StaticWebLayout as default } from '@disposabl/legacy-ui/client/web-static'

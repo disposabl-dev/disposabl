@@ -10,7 +10,7 @@ import {
   Skeleton,
   SwitchRow,
   TextArea,
-} from '@disposabl/kit/client/ui'
+} from '@disposabl/legacy-ui/client/ui'
 import { useEffect, useMemo, useState } from 'react'
 import {
   type AppleListingSnapshot,

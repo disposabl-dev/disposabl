@@ -1,4 +1,4 @@
-import { WebLayout } from '@disposabl/kit/client/web'
+import { WebLayout } from '@disposabl/legacy-ui/client/web'
 import { api } from '../../../packages/backend/convex/_generated/api'
 
 export default function Layout() {

@@ -1,4 +1,4 @@
-import { plans, topups } from '@disposabl/kit/payments'
+import { plans, topups } from '@disposabl/legacy-ui/payments'
 import { Head } from 'one'
 import { DisposablMark } from '../components/design/Brand'
 import { PublicPageShell } from '../components/home/PublicPageShell'

@@ -1,7 +1,7 @@
 "use node";
 
 import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev/agent";
-import { isSubscription, plans, topups } from "@disposabl/kit/payments";
+import { isSubscription, plans, topups } from "@disposabl/legacy-ui/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";

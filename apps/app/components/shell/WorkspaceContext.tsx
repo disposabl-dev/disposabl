@@ -25,7 +25,7 @@ import {
 } from '../../lib/native'
 import type { StoreKind } from '../../lib/publishingData'
 import type { SettingsFocusSection } from '../settings/SettingsView'
-import { registerMobileSettingsItem } from '@disposabl/kit/client/mobile-settings'
+import { registerMobileSettingsItem } from '@disposabl/legacy-ui/client/mobile-settings'
 import type {
   AppDeployment,
   AppItem,

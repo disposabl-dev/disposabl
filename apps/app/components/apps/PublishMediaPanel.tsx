@@ -8,7 +8,7 @@ import {
   Select,
   Skeleton,
   SwitchRow,
-} from '@disposabl/kit/client/ui'
+} from '@disposabl/legacy-ui/client/ui'
 import { AlertDialog } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { pickDocuments } from '../../lib/native'

@@ -1,7 +1,8 @@
-import { isSubscription, productFor, type Store } from "@disposabl/kit/payments";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
 import { billing } from "@disposabl/kit/server/payments/autumn";
 import { autumnKey, mobileStore, testStoreEnabled } from "@disposabl/kit/server/payments/config";
+import { paymentsEnabled } from "@disposabl/legacy-ui/features";
+import { billingConfig, isSubscription, productFor, type Store } from "@disposabl/legacy-ui/payments";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, internalQuery, mutation } from "./_generated/server";
@@ -10,7 +11,7 @@ const order = { id: v.id("testOrders") };
 const lifetime = 15 * 60_000;
 
 function testKey(store: Store) {
-  const key = autumnKey(env);
+  const key = autumnKey(env, paymentsEnabled);
   if (!testStoreEnabled(env, store)) throw new ConvexError("Test purchases are unavailable.");
   return key;
 }
@@ -62,7 +63,7 @@ export const confirm = action({
     if (created + lifetime <= Date.now()) throw new ConvexError("Test order expired.");
     const product = productFor(productId);
     if (!product) throw new ConvexError("Unknown product.");
-    const customer = billing(key, userId);
+    const customer = billing(key, userId, billingConfig);
     await customer.sync({
       store: "test",
       order: id,
@@ -79,7 +80,7 @@ export const endSubscription = action({
   returns: v.null(),
   handler: async (ctx) => {
     const userId = await requireUserId(ctx);
-    const customer = billing(autumnKey(env), userId);
+    const customer = billing(autumnKey(env, paymentsEnabled), userId, billingConfig);
     await customer.endTestSubscription();
     return null;
   },

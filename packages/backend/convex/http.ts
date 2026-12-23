@@ -1,6 +1,9 @@
-import { paymentsEnabled } from "@disposabl/kit/features";
+import { emailFlowPaths } from "@disposabl/kit/routes";
 import { createHttpRouter } from "@disposabl/kit/server/lib/http";
 import { notification } from "@disposabl/kit/server/payments/stores";
+import { features, paymentsEnabled } from "@disposabl/legacy-ui/features";
+import { storeConfig } from "@disposabl/legacy-ui/payments";
+import { cliConfig } from "../cli.generated";
 import { components, internal } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
 import { callback } from "./connections/flows";
@@ -19,7 +22,8 @@ const http = createHttpRouter(
       http.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
     }
   },
-  ["/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
+  [...emailFlowPaths, "/download", "/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
+  { features, cliConfig },
 );
 
 // Serve the SPA shell for deep-linked /apps/:slugOrId/publish routes on web refresh.
@@ -58,7 +62,7 @@ if (paymentsEnabled) {
       if (!secret || provided !== secret) {
         return new Response(null, { status: 401 });
       }
-      const receipt = notification(await request.json());
+      const receipt = notification(await request.json(), storeConfig);
       if (receipt) await ctx.runAction(internal.stores.reconcile, { receipt });
       return new Response(null, { status: 204 });
     }),

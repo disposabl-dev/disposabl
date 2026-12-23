@@ -1,10 +1,10 @@
-import { internalAction } from "@disposabl/kit/server/lib/functions";
+import { platform } from "../functions";
 import { v } from "convex/values";
 import { internal } from "../_generated/api";
 
 const userArgs = { userId: v.id("users") };
 
-export const start = internalAction({
+export const start = platform.internalAction({
   platforms: true,
   description: "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
@@ -33,7 +33,7 @@ export const start = internalAction({
   }> => ctx.runAction(internal.devices.node.startSession, args),
 });
 
-export const heartbeat = internalAction({
+export const heartbeat = platform.internalAction({
   platforms: true,
   description: "Extend the active idle TTL for your running 10-device sandbox.",
   args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
@@ -42,7 +42,7 @@ export const heartbeat = internalAction({
     ctx.runAction(internal.devices.node.heartbeatSession, args),
 });
 
-export const stop = internalAction({
+export const stop = platform.internalAction({
   platforms: true,
   description:
     "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",

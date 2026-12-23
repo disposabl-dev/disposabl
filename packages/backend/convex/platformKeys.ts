@@ -2,7 +2,7 @@ import { createPlatforms, DEFAULT_CLIENT_METADATA_DOCUMENT_HOSTS } from "@dispos
 import { v } from "convex/values";
 import project from "../../../disposabl.json";
 import modules from "../platforms.generated";
-import { components } from "./_generated/api";
+import { components, internal } from "./_generated/api";
 import { env, internalAction, internalMutation } from "./_generated/server";
 
 const SANDBOX_KEY_NAME = "Sandbox (managed)";
@@ -19,19 +19,28 @@ const platforms = createPlatforms(components.mcp, modules, {
 
 export const { registerRoutes } = platforms;
 export const { createApiKey, listConnections, revokeConnection, getAuthRequest, authorize } = platforms.api;
+export const { createApiKeyForUser } = platforms.internalApi;
 
 export const issueSandboxApiKey = internalAction({
-  args: { userId: v.id("users") }, returns: v.object({ id: v.string(), apiKey: v.string(), origin: v.string() }),
-  handler: async (ctx, { userId }) => {
+  args: { userId: v.id("users") },
+  returns: v.object({ id: v.string(), apiKey: v.string(), origin: v.string() }),
+  handler: async (ctx, { userId }): Promise<{ id: string; apiKey: string; origin: string }> => {
     await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME });
     await platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY_NAME });
-    const { id, apiKey, origin } = await platforms.createUserApiKey(ctx, { userId, name: SANDBOX_KEY_NAME });
-    return { id, apiKey, origin };
+    const { id, apiKey }: { id: string; apiKey: string } = await ctx.runAction(
+      internal.platformKeys.createApiKeyForUser,
+      {
+        userId,
+        name: SANDBOX_KEY_NAME,
+      },
+    );
+    return { id, apiKey, origin: new URL(publicOrigin).origin };
   },
 });
 
 export const revokeSandboxApiKeys = internalMutation({
-  args: { userId: v.id("users") }, returns: v.number(),
+  args: { userId: v.id("users") },
+  returns: v.number(),
   handler: async (ctx, { userId }) =>
     (await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME })) +
     (await platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY_NAME })),

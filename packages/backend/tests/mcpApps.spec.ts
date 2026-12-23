@@ -17,7 +17,7 @@ import { v } from "convex/values";
 import { Linter } from "eslint";
 import tsParser from "@typescript-eslint/parser";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { disposablMcpUiPlugin, validateMcpUiTarget } from "../../disposabl-kit/eslint-mcp-ui.mjs";
+import { disposablMcpUiPlugin, validateMcpUiTarget } from "@disposabl/kit/eslint-mcp-ui";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");

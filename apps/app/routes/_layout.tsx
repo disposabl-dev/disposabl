@@ -1,4 +1,4 @@
-import { NativeLayout } from '@disposabl/kit/client/auth/native'
+import { NativeLayout } from '@disposabl/legacy-ui/client/auth/native'
 import { api } from '../../../packages/backend/convex/_generated/api'
 
 export default function Layout() {
