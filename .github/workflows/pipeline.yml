@@ -602,7 +602,7 @@ jobs:
             base_build_number=$((30000 + GITHUB_RUN_NUMBER))
             app_version="$floor_version"
             build_number="$base_build_number"
-            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
               resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
                 --platform android \
                 --project ../../disposabl.json \
@@ -645,7 +645,7 @@ jobs:
             floor_version=$(jq -r '.version // "1.2.0"' ../../disposabl.json)
             build_number=$((30000 + GITHUB_RUN_NUMBER))
             app_version="$floor_version"
-            if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            if [[ "$GITHUB_REF" == refs/heads/main && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_KEY_ID" && -n "$APP_STORE_CONNECT_PRIVATE_KEY" ]]; then
               resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
                 --platform ios \
                 --project ../../disposabl.json \

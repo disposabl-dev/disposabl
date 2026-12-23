@@ -595,6 +595,35 @@ export async function resolveStoreVersion(opts: {
   const cwd = opts.cwd ?? process.cwd();
   const warn = opts.onWarning ?? ((msg: string) => console.error(`::warning::${msg}`));
 
+  const hasStoreIntegration =
+    opts.platform === "ios"
+      ? Boolean(opts.appleCreds || opts.highestLiveVersion)
+      : Boolean(opts.playServiceAccountJson || opts.playVersionInfo || opts.highestLiveVersion);
+
+  if (!hasStoreIntegration) {
+    const floorVersion = normalizeSemver(opts.floorVersion) ?? "1.0.0";
+    const effectiveBuildNumber =
+      typeof opts.requestedBuildNumber === "number" &&
+      Number.isInteger(opts.requestedBuildNumber) &&
+      opts.requestedBuildNumber >= 0
+        ? opts.requestedBuildNumber
+        : null;
+    return {
+      platform: opts.platform,
+      floorVersion,
+      highestLiveVersion: null,
+      highestVersionCode: null,
+      tag: null,
+      commitBump: null,
+      semverFromCommits: null,
+      effectiveVersion: floorVersion,
+      effectiveBuildNumber,
+      staleTag: false,
+      source: "floor",
+      reason: "store credentials not set; skipping automatic versioning",
+    };
+  }
+
   let highestLiveVersion: string | null = opts.highestLiveVersion ?? null;
   let highestVersionCode: number | null = opts.playVersionInfo?.highestVersionCode ?? null;
   if (opts.playVersionInfo && highestLiveVersion === null) {

@@ -366,6 +366,44 @@ describe("store API helpers", () => {
     });
   });
 
+  test("resolveStoreVersion skips automatic versioning when store credentials are not set", async () => {
+    const dir = makeTempRepo();
+    try {
+      git(dir, "tag", "ios-v1.2.0");
+      commit(dir, "feat!: breaking change", "break");
+      const ios = await resolveStoreVersion({
+        platform: "ios",
+        floorVersion: "1.2.0",
+        bundleId: "dev.disposabl.mobile",
+        requestedBuildNumber: 30010,
+        cwd: dir,
+      });
+      expect(ios).toMatchObject({
+        effectiveVersion: "1.2.0",
+        effectiveBuildNumber: 30010,
+        tag: null,
+        commitBump: null,
+        source: "floor",
+      });
+      expect(ios.reason).toContain("store credentials not set");
+
+      const android = await resolveStoreVersion({
+        platform: "android",
+        floorVersion: "1.2.0",
+        bundleId: "com.yastai.disposabl",
+        requestedBuildNumber: 30010,
+        cwd: dir,
+      });
+      expect(android).toMatchObject({
+        effectiveVersion: "1.2.0",
+        effectiveBuildNumber: 30010,
+        source: "floor",
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("resolveStoreVersion falls back cleanly on store lookup errors when not strict", async () => {
     const dir = makeTempRepo();
     try {
