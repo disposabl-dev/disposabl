@@ -14,12 +14,18 @@
  *                                     if omitted, automatically fetched from App Store Connect)
  */
 import { spawnSync } from "node:child_process";
-import { createHash, randomBytes, sign } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-
-const appleOrigin = "https://api.appstoreconnect.apple.com";
+import {
+  APPLE_ORIGIN as appleOrigin,
+  bumpSemver,
+  createAscToken,
+  maxSemver,
+  parseAppleRejectedVersion,
+  resolveStoreVersion,
+} from "../../packages/disposabl-kit/scripts/store-version.ts";
 
 function summary(line) {
   console.log(line);
@@ -43,23 +49,6 @@ function runCapture(cmd, args, opts = {}) {
     throw new Error(`${cmd} ${args[0] ?? ""} failed (${res.status}): ${res.stderr || res.stdout || ""}`);
   }
   return res.stdout;
-}
-
-function createAscToken({ keyId, issuerId, privateKey }) {
-  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
-  const iat = Math.floor(Date.now() / 1000);
-  const input = `${b64({ alg: "ES256", kid: keyId, typ: "JWT" })}.${b64({
-    iss: issuerId,
-    iat,
-    exp: iat + 600,
-    aud: "appstoreconnect-v1",
-  })}`;
-  const pem = privateKey.includes("\\n") ? privateKey.replaceAll("\\n", "\n") : privateKey;
-  const sig = sign("sha256", Buffer.from(input), {
-    key: pem,
-    dsaEncoding: "ieee-p1363",
-  }).toString("base64url");
-  return `${input}.${sig}`;
 }
 
 async function ascFetch(creds, path, body) {
@@ -181,13 +170,25 @@ async function main() {
 
   const project = JSON.parse(readFileSync(resolve("disposabl.json"), "utf8"));
   const bundleId = project.id;
-  const version = process.env.APP_VERSION || project.version || "1.2.0";
+  const floorVersion = maxSemver(project.version || "1.0.0", process.env.APP_VERSION);
   const buildNumber = process.env.APP_BUILD_NUMBER || String(30000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
 
   const scratch = mkdtempSync(join(tmpdir(), "disposabl-testflight-"));
   const keychain = join(scratch, "signing.keychain-db");
   const keychainPassword = randomBytes(24).toString("hex");
   const creds = { issuerId, keyId, privateKey };
+
+  const resolved = await resolveStoreVersion({
+    platform: "ios",
+    floorVersion,
+    bundleId,
+    requestedBuildNumber: Number(buildNumber),
+    cwd: process.cwd(),
+    appleCreds: creds,
+  });
+  let version = resolved.effectiveVersion;
+  let versionNote = `[${resolved.source}] ${resolved.reason}`;
+  console.log(`Resolved TestFlight version ${version} (${buildNumber}) ${versionNote}`);
 
   try {
     const p12Path = join(scratch, "distribution.p12");
@@ -232,11 +233,12 @@ async function main() {
     });
     writeFileSync(origEntitlementsPath, origEnt.status === 0 ? origEnt.stdout : "", { mode: 0o600 });
 
-    // Validate Info.plist, set version/build/export compliance/DT* Xcode toolchain keys, and build signed entitlements.
+    // Stamp Info.plist, sign, and upload — retrying once/twice with a patch bump if Apple rejects with 90062/90186.
     const entitlementsPath = join(scratch, "entitlements.plist");
-    run("python3", [
-      "-c",
-      `
+    const stampAndSign = (targetVersion) => {
+      run("python3", [
+        "-c",
+        `
 import datetime, os, plistlib, subprocess, sys
 from pathlib import Path
 app, scratch, bundle, version, build = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5]
@@ -300,55 +302,58 @@ for k, v in orig.items():
         ent[k] = v
 (scratch / "entitlements.plist").write_bytes(plistlib.dumps(ent))
 `,
-      appDir,
-      scratch,
-      bundleId,
-      version,
-      buildNumber,
-    ]);
+        appDir,
+        scratch,
+        bundleId,
+        targetVersion,
+        buildNumber,
+      ]);
 
-    writeFileSync(join(appDir, "embedded.mobileprovision"), profileBytes);
+      writeFileSync(join(appDir, "embedded.mobileprovision"), profileBytes);
 
-    // Re-sign embedded frameworks/dylibs depth-first before signing the main .app bundle.
-    const frameworksDir = join(appDir, "Frameworks");
-    if (existsSync(frameworksDir)) {
-      const items = runCapture("find", [
-        frameworksDir,
-        "-depth",
-        "(",
-        "-type",
-        "f",
-        "-name",
-        "*.dylib",
-        "-o",
-        "-type",
-        "d",
-        "-name",
-        "*.framework",
-        ")",
-      ])
-        .trim()
-        .split("\n")
-        .filter(Boolean);
-      for (const item of items) {
-        run("codesign", ["--force", "--sign", identitySha1, "--keychain", keychain, item]);
+      // Re-sign embedded frameworks/dylibs depth-first before signing the main .app bundle.
+      const frameworksDir = join(appDir, "Frameworks");
+      if (existsSync(frameworksDir)) {
+        const items = runCapture("find", [
+          frameworksDir,
+          "-depth",
+          "(",
+          "-type",
+          "f",
+          "-name",
+          "*.dylib",
+          "-o",
+          "-type",
+          "d",
+          "-name",
+          "*.framework",
+          ")",
+        ])
+          .trim()
+          .split("\n")
+          .filter(Boolean);
+        for (const item of items) {
+          run("codesign", ["--force", "--sign", identitySha1, "--keychain", keychain, item]);
+        }
       }
-    }
 
-    run("codesign", [
-      "--force",
-      "--sign",
-      identitySha1,
-      "--keychain",
-      keychain,
-      "--entitlements",
-      entitlementsPath,
-      appDir,
-    ]);
-    run("codesign", ["--verify", "--deep", "--strict", appDir]);
+      run("codesign", [
+        "--force",
+        "--sign",
+        identitySha1,
+        "--keychain",
+        keychain,
+        "--entitlements",
+        entitlementsPath,
+        appDir,
+      ]);
+      run("codesign", ["--verify", "--deep", "--strict", appDir]);
 
-    const signedIpa = join(scratch, "Disposabl-TestFlight.ipa");
-    run("ditto", ["-c", "-k", "--norsrc", "--keepParent", payloadDir, signedIpa]);
+      const signedIpa = join(scratch, "Disposabl-TestFlight.ipa");
+      rmSync(signedIpa, { force: true });
+      run("ditto", ["-c", "-k", "--norsrc", "--keepParent", payloadDir, signedIpa]);
+      return signedIpa;
+    };
 
     // Write App Store Connect API key in the path xcrun altool expects.
     const keysDir = join(scratch, "private_keys");
@@ -357,25 +362,50 @@ for k, v in orig.items():
     const pem = privateKey.includes("\\n") ? privateKey.replaceAll("\\n", "\n") : privateKey;
     writeFileSync(p8Path, pem, { mode: 0o600 });
 
-    run(
-      "xcrun",
-      [
-        "altool",
-        "--upload-app",
-        "--type",
-        "ios",
-        "--file",
-        signedIpa,
-        "--apiKey",
-        keyId,
-        "--apiIssuer",
-        issuerId,
-      ],
-      { env: { ...process.env, API_PRIVATE_KEYS_DIR: keysDir } },
-    );
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const signedIpa = stampAndSign(version);
+      const res = spawnSync(
+        "xcrun",
+        [
+          "altool",
+          "--upload-app",
+          "--type",
+          "ios",
+          "--file",
+          signedIpa,
+          "--apiKey",
+          keyId,
+          "--apiIssuer",
+          issuerId,
+        ],
+        {
+          encoding: "utf8",
+          env: { ...process.env, API_PRIVATE_KEYS_DIR: keysDir },
+        },
+      );
+      if (res.stdout) process.stdout.write(res.stdout);
+      if (res.stderr) process.stderr.write(res.stderr);
+      if (res.error) throw res.error;
+      if (res.status === 0) break;
+
+      const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`;
+      const isVersionTooLow = /90062|90186|must be higher than previously approved/i.test(combined);
+      if (isVersionTooLow && attempt < maxAttempts) {
+        const rejectedFloor = parseAppleRejectedVersion(combined);
+        const nextVersion = bumpSemver(maxSemver(version, rejectedFloor), "patch");
+        console.log(
+          `::notice::Apple rejected ${version} as already approved (${rejectedFloor ?? "unknown"}); retrying TestFlight upload as ${nextVersion}.`,
+        );
+        versionNote = `[retry-90062] bumped ${version} -> ${nextVersion} after Apple rejected ${rejectedFloor ?? version}`;
+        version = nextVersion;
+        continue;
+      }
+      throw new Error(`xcrun --upload-app exited with status ${res.status}`);
+    }
 
     summary(
-      `- **TestFlight (iOS)**: Uploaded \`${bundleId}\` v${version} (${buildNumber}) to TestFlight internal testing (not submitted for App Store review).`,
+      `- **TestFlight (iOS)**: Uploaded \`${bundleId}\` v${version} (${buildNumber}) to TestFlight internal testing — ${versionNote} (not submitted for App Store review).`,
     );
   } finally {
     spawnSync("security", ["delete-keychain", keychain], { stdio: "ignore" });

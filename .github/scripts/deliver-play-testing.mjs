@@ -8,53 +8,21 @@
  *   - GOOGLE_PLAY_SERVICE_ACCOUNT (JSON key for a Google Play service account
  *     with Release Manager / Testing track permissions on `com.yastai.disposabl`)
  */
-import { sign } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
-
-const PLAY_SCOPE = "https://www.googleapis.com/auth/androidpublisher";
-const TOKEN_ENDPOINT = "https://oauth2.googleapis.com/token";
-const API_BASE = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications";
+import {
+  PLAY_API_BASE as API_BASE,
+  maxSemver,
+  mintPlayAccessToken as mintAccessToken,
+  readPlayStoreVersionInfoFromEdit,
+  resolveStoreVersion,
+} from "../../packages/disposabl-kit/scripts/store-version.ts";
 
 function summary(line) {
   console.log(line);
   if (process.env.GITHUB_STEP_SUMMARY) {
     appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${line}\n`);
   }
-}
-
-async function mintAccessToken(serviceAccountJson) {
-  const { client_email, private_key } = JSON.parse(serviceAccountJson);
-  if (!client_email || !private_key) {
-    throw new Error("GOOGLE_PLAY_SERVICE_ACCOUNT is missing client_email or private_key.");
-  }
-  const b64 = (obj) => Buffer.from(JSON.stringify(obj)).toString("base64url");
-  const now = Math.floor(Date.now() / 1000);
-  const input = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({
-    iss: client_email,
-    scope: PLAY_SCOPE,
-    aud: TOKEN_ENDPOINT,
-    iat: now,
-    exp: now + 300,
-  })}`;
-  const pem = private_key.includes("\\n") ? private_key.replaceAll("\\n", "\n") : private_key;
-  const assertion = `${input}.${sign("sha256", Buffer.from(input), pem).toString("base64url")}`;
-  const res = await fetch(TOKEN_ENDPOINT, {
-    method: "POST",
-    body: new URLSearchParams({
-      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-      assertion,
-    }),
-    redirect: "error",
-  });
-  if (!res.ok) {
-    throw new Error(`Google OAuth token request failed (HTTP ${res.status}).`);
-  }
-  const data = await res.json();
-  if (typeof data.access_token !== "string" || !data.access_token) {
-    throw new Error("Google OAuth did not return an access_token.");
-  }
-  return data.access_token;
 }
 
 function createPlayClient(packageName, accessToken) {
@@ -106,7 +74,8 @@ async function main() {
 
   const project = JSON.parse(readFileSync(resolve("disposabl.json"), "utf8"));
   const packageName = project.androidId || project.id;
-  const version = process.env.APP_VERSION || project.version || "1.2.0";
+  const floorVersion = maxSemver(project.version || "1.0.0", process.env.APP_VERSION);
+  let version = floorVersion;
   const versionCode = Number(process.env.APP_BUILD_NUMBER || 30000 + Number(process.env.GITHUB_RUN_NUMBER || 1));
   const track = process.env.PLAY_TRACK || "internal";
   if (track === "production") {
@@ -123,6 +92,19 @@ async function main() {
   let committed = false;
 
   try {
+    const playVersionInfo = await readPlayStoreVersionInfoFromEdit(api, editPath).catch(() => null);
+    const resolved = await resolveStoreVersion({
+      platform: "android",
+      floorVersion,
+      bundleId: packageName,
+      requestedBuildNumber: versionCode,
+      cwd: process.cwd(),
+      playVersionInfo,
+    });
+    version = resolved.effectiveVersion;
+    const versionNote = `[${resolved.source}] ${resolved.reason}`;
+    console.log(`Resolved Play Testing release label ${version} (${versionCode}) ${versionNote}`);
+
     try {
       const uploaded = await api("POST", `${editPath}/bundles?uploadType=media`, {
         body: readFileSync(aabPath),
@@ -185,7 +167,7 @@ async function main() {
 
     const testingUrl = `https://play.google.com/apps/testing/${packageName}`;
     summary(
-      `- **Google Play Testing (${track}, ${releaseStatus})**: Uploaded \`${packageName}\` v${version} (${versionCode}) — [Install via Play Testing](${testingUrl})`,
+      `- **Google Play Testing (${track}, ${releaseStatus})**: Uploaded \`${packageName}\` v${version} (${versionCode}) — ${versionNote} — [Install via Play Testing](${testingUrl})`,
     );
   } finally {
     if (!committed) {

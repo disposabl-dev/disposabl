@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, extname, resolve } from "node:path";
 
@@ -243,6 +244,57 @@ const STORE_COMPLIANCE_SCHEMA = [
   { id: "support", canonical: "/legal/support", aliases: ["/support", "/help", "/contact"] },
 ];
 
+function maybeTagSubmittedRelease({ store, versionName, identifier, noTag }) {
+  if (noTag) return null;
+  const projectPath = resolve("disposabl.json");
+  if (!existsSync(projectPath)) return null;
+  let project;
+  try {
+    project = JSON.parse(readFileSync(projectPath, "utf8"));
+  } catch {
+    return null;
+  }
+  const expectedId = store === "apple" ? project.id : project.androidId || project.id;
+  if (!identifier || !expectedId || identifier !== expectedId) return null;
+
+  const match = /^v?(\d+\.\d+(?:\.\d+)?)$/.exec(String(versionName ?? "").trim());
+  if (!match) return null;
+  const parts = match[1].split(".");
+  const normalized = parts.length === 2 ? `${parts[0]}.${parts[1]}.0` : match[1];
+  const tagName = `${store === "apple" ? "ios" : "android"}-v${normalized}`;
+
+  const gitCheck = spawnSync("git", ["rev-parse", "--is-inside-work-tree"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  if (gitCheck.status !== 0) return null;
+
+  const exists = spawnSync("git", ["rev-parse", "--verify", `refs/tags/${tagName}`], {
+    stdio: "ignore",
+  });
+  if (exists.status === 0) return null;
+
+  const created = spawnSync("git", ["tag", "-a", tagName, "-m", `Release ${store} ${normalized}`], {
+    encoding: "utf8",
+  });
+  if (created.status !== 0) {
+    console.error(`Note: could not create release tag ${tagName}: ${(created.stderr || "").trim()}`);
+    return null;
+  }
+
+  const pushed = spawnSync("git", ["push", "origin", `refs/tags/${tagName}`], {
+    encoding: "utf8",
+  });
+  if (pushed.status !== 0) {
+    console.error(
+      `Created release tag ${tagName} locally (push skipped or failed — run \`git push origin ${tagName}\` so CI uses it for SemVer).`,
+    );
+    return { tag: tagName, pushed: false };
+  }
+  console.error(`Tagged and pushed release ${tagName} for automatic Conventional Commits SemVer.`);
+  return { tag: tagName, pushed: true };
+}
+
 function formatHelp(bin) {
   return [
     `Usage: ${bin} publish <subcommand> [options]`,
@@ -277,7 +329,7 @@ function formatHelp(bin) {
     "  submit          --app <slug|id> --store <apple|play> --version <x.y.z> --build <num>",
     "                  [--build-id <id>] [--locale en-US] [--whats-new <text> | --whats-new-file <path>]",
     "                  [--review-notes <text> | --review-notes-file <path>]",
-    "                  [--rollout full|phased|staged_10] [--manual | --auto-publish] [--replace-in-review]",
+    "                  [--rollout full|phased|staged_10] [--manual | --auto-publish] [--replace-in-review] [--no-tag]",
     "  sync            --app <slug|id> [--release <id>]",
     "  go-live         --app <slug|id> --release <id>",
     "  cancel          --app <slug|id> --release <id>",
@@ -637,6 +689,7 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
       "--auto-publish": "boolean",
       "--manual": "boolean",
       "--replace-in-review": "boolean",
+      "--no-tag": "boolean",
     });
     const appId = await resolveAppId(opts["--app"], callApi);
     const store = normalizeStore(opts["--store"]);
@@ -646,26 +699,31 @@ export async function runPublishCommand({ bin, tail, showHelp, callApi, output }
     const reviewNotes = readOptionalText(opts["--review-notes"], opts["--review-notes-file"], "Review notes");
     const autoPublish = opts["--manual"] ? false : opts["--auto-publish"] !== undefined ? opts["--auto-publish"] : undefined;
 
-    return output(
-      await callApi(
-        "publishing/index/publishForUser",
-        "POST",
-        {
-          appId,
-          store,
-          versionName: opts["--version"],
-          buildNumber: opts["--build"],
-          ...(opts["--build-id"] ? { buildId: opts["--build-id"] } : {}),
-          ...(opts["--locale"] ? { locale: opts["--locale"] } : {}),
-          ...(whatsNew !== undefined ? { whatsNew } : {}),
-          ...(reviewNotes !== undefined ? { reviewNotes } : {}),
-          ...(autoPublish !== undefined ? { autoPublish } : {}),
-          ...(opts["--rollout"] ? { rolloutMode: opts["--rollout"] } : {}),
-          ...(opts["--replace-in-review"] ? { replaceInReview: true } : {}),
-        },
-        120_000,
-      ),
+    const submitted = await callApi(
+      "publishing/index/publishForUser",
+      "POST",
+      {
+        appId,
+        store,
+        versionName: opts["--version"],
+        buildNumber: opts["--build"],
+        ...(opts["--build-id"] ? { buildId: opts["--build-id"] } : {}),
+        ...(opts["--locale"] ? { locale: opts["--locale"] } : {}),
+        ...(whatsNew !== undefined ? { whatsNew } : {}),
+        ...(reviewNotes !== undefined ? { reviewNotes } : {}),
+        ...(autoPublish !== undefined ? { autoPublish } : {}),
+        ...(opts["--rollout"] ? { rolloutMode: opts["--rollout"] } : {}),
+        ...(opts["--replace-in-review"] ? { replaceInReview: true } : {}),
+      },
+      120_000,
     );
+    const releaseTag = maybeTagSubmittedRelease({
+      store,
+      versionName: submitted?.versionName || opts["--version"],
+      identifier: submitted?.identifier,
+      noTag: Boolean(opts["--no-tag"]),
+    });
+    return output(releaseTag ? { ...submitted, releaseTag } : submitted);
   }
 
   if (sub === "delete-media") {
