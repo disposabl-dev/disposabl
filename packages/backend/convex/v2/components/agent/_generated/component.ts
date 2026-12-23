@@ -15,6 +15,14 @@ import type {
   PaginationResult,
 } from "convex/server";
 
+type AttachmentArg = {
+  fileId?: string;
+  filename?: string;
+  mediaType: string;
+  size?: number;
+  url?: string;
+};
+
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     lib: {
@@ -36,7 +44,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       sendMessage: FunctionReference<
         "mutation",
         "internal",
-        { message: string; threadId?: string; userId: string },
+        {
+          attachments?: Array<AttachmentArg>;
+          message?: string;
+          threadId?: string;
+          userId: string;
+        },
         { assistantMessageId: string; threadId: string; userMessageId: string },
         Name
       >;
