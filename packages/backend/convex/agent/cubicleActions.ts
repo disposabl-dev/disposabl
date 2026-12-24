@@ -23,7 +23,7 @@ export const stopBox = internalAction({
     // Remove ephemeral per-user secrets from tmpfs before pausing RAM state.
     await client
       .execCommand(row.boxId, {
-        argv: ["sh", "-c", "rm -f /dev/shm/disposabl-env.sh"],
+        argv: ["sh", "-c", "rm -f /dev/shm/disposabl-env.sh /dev/shm/.peach-init.key"],
         timeoutSeconds: 15,
       })
       .catch(() => {});

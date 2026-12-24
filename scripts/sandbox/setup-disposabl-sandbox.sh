@@ -211,12 +211,25 @@ chown -R peachd:peachd /var/lib/peachd
 chmod 0700 /var/lib/peachd
 chown -R "$SB_USER:$SB_USER" "$SB_HOME/.peach"
 
-# Install Peach CLI anonymously as $SB_USER (never passes PEACH_API_KEY into $SB_HOME).
+# Install or upgrade Peach CLI anonymously as $SB_USER (never passes PEACH_API_KEY into $SB_HOME).
+# Upgrading an existing CLI before `peach runtime install` prevents runtime/CLI pin mismatches.
 if [ ! -x "$SB_HOME/.local/bin/peach" ]; then
   curl -fsSL https://peachsim.com/install.sh -o /tmp/peach-install.sh
   sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 \
     sh /tmp/peach-install.sh >/dev/null
   rm -f /tmp/peach-install.sh
+else
+  PEACH_UPGRADE_LOG="$(mktemp /tmp/peach-upgrade.XXXXXX)"
+  if ! timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" \
+    PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" \
+    "$SB_HOME/.local/bin/peach" upgrade >"$PEACH_UPGRADE_LOG" 2>&1; then
+    if ! grep -Fq "Sign-in needed" "$PEACH_UPGRADE_LOG" 2>/dev/null; then
+      tail -n 30 "$PEACH_UPGRADE_LOG" >&2 || true
+      rm -f "$PEACH_UPGRADE_LOG"
+      exit 1
+    fi
+  fi
+  rm -f "$PEACH_UPGRADE_LOG"
 fi
 ln -sfn "$SB_HOME/.local/bin/peach" /usr/local/bin/peach
 

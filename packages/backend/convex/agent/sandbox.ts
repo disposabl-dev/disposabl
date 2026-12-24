@@ -17,8 +17,10 @@ import { MODELS, SANDBOX_SNAPSHOT } from "./config";
 import {
   CUBICLE_DEFAULT_API_URL,
   cubicleBoxName,
+  cubicleBoxRef,
   CubicleClient,
   cubicleError,
+  cubicleTemplateBoxName,
   isIncompatibleMemoryError,
   type CubicleBaseImage,
   type CubicleBox,
@@ -53,7 +55,22 @@ export {
 const OPTS = { type: SANDBOX_TYPE, noEnv: true, ttlSeconds: 3600 } as const;
 const CUBICLE_DEFAULT_IDLE_SECONDS = 3600;
 const CUBICLE_ENV_FILE = "/dev/shm/disposabl-env.sh";
+const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
+const CUBICLE_SETUP_SCRIPT_URL =
+  "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
+const CUBICLE_PEACH_CANVAS_URL =
+  "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/peach-canvas.ts";
 const CUBICLE_RUNNING_STATES = new Set<CubicleBoxState>(["running"]);
+const CUBICLE_TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
+  role: null,
+  template: null,
+  snapshot: null,
+  one_version: null,
+  peach_cli: null,
+  peach_runtime: null,
+  sync_version: null,
+  setup_sha: null,
+};
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const lastWarmSyncAt = new Map<string, number>();
 const GH_CRED_HELPER = '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
@@ -218,6 +235,157 @@ async function writeCubicleEnvFile(client: CubicleClient, boxId: string, vars: R
   await client.execCommand(boxId, {
     argv: ["chmod", "0600", CUBICLE_ENV_FILE],
     timeoutSeconds: 15,
+  });
+}
+
+function shouldFallbackFromForkError(err: unknown): boolean {
+  const c = cubicleError(err);
+  if (!c) return false;
+  if (c.status === 404 || c.status === 503) return true;
+  if (c.status === 409 && c.reason === "box_busy") return true;
+  if (c.status === 403 && c.code === "plan_required") return true;
+  return false;
+}
+
+/**
+ * Provisions a new user Cubicle Box by forking the shared memory-paused template Box by name
+ * (zero snapshot UUIDs to manage). Retries brief `box_busy` races (e.g. mid-refresh pause),
+ * falls back cleanly to a disk-only fork if saved RAM is incompatible, adopts an existing Box
+ * on `name_taken` races, or boots from `baseImage` if the template Box is unavailable.
+ */
+export async function provisionCubicleBox(
+  client: Pick<CubicleClient, "forkBox" | "createBox" | "getBox">,
+  params: {
+    boxName: string;
+    ownerId: string;
+    templateBoxRef: string;
+    size: CubicleBoxSize;
+    baseImage: CubicleBaseImage;
+    pauseOnIdleSeconds: number;
+    busyRetryDelayMs?: number;
+  },
+): Promise<{ box: CubicleBox; source: "template_fork" | "template_disk_fork" | "base_image" | "adopted" }> {
+  const ownerLabel = params.ownerId.slice(0, 64);
+  const forkLabels: Record<string, string | null> = {
+    ...CUBICLE_TEMPLATE_CLEANUP_LABELS,
+    app: "disposabl",
+    owner: ownerLabel,
+  };
+  const busyDelayMs = params.busyRetryDelayMs ?? 1_500;
+
+  for (let busyAttempt = 0; ; busyAttempt++) {
+    try {
+      const forked = await client.forkBox(params.templateBoxRef, {
+        name: params.boxName,
+        pauseOnIdleSeconds: params.pauseOnIdleSeconds,
+        labels: forkLabels,
+        wait: true,
+      });
+      return { box: forked, source: "template_fork" };
+    } catch (err) {
+      const c = cubicleError(err);
+      if (c?.status === 409 && c.reason === "name_taken") {
+        const existing = await client.getBox(params.boxName);
+        if (existing) return { box: existing, source: "adopted" };
+      }
+      if (c?.status === 409 && c.reason === "box_busy" && busyAttempt < 2) {
+        await new Promise((r) => setTimeout(r, busyDelayMs * (busyAttempt + 1)));
+        continue;
+      }
+      if (isIncompatibleMemoryError(err)) {
+        try {
+          const diskForked = await client.forkBox(params.templateBoxRef, {
+            name: params.boxName,
+            pauseOnIdleSeconds: params.pauseOnIdleSeconds,
+            labels: forkLabels,
+            includeMemory: false,
+            wait: true,
+          });
+          return { box: diskForked, source: "template_disk_fork" };
+        } catch (diskErr) {
+          const dc = cubicleError(diskErr);
+          if (dc?.status === 409 && dc.reason === "name_taken") {
+            const existing = await client.getBox(params.boxName);
+            if (existing) return { box: existing, source: "adopted" };
+          }
+          if (!shouldFallbackFromForkError(diskErr)) throw diskErr;
+        }
+      } else if (!shouldFallbackFromForkError(err)) {
+        throw err;
+      }
+      break;
+    }
+  }
+
+  try {
+    const fresh = await client.createBox({
+      name: params.boxName,
+      size: params.size,
+      baseImage: params.baseImage,
+      pauseOnIdleSeconds: params.pauseOnIdleSeconds,
+      labels: { app: "disposabl", owner: ownerLabel },
+      wait: true,
+    });
+    return { box: fresh, source: "base_image" };
+  } catch (err) {
+    const c = cubicleError(err);
+    if (c?.status === 409 && c.reason === "name_taken") {
+      const existing = await client.getBox(params.boxName);
+      if (existing) return { box: existing, source: "adopted" };
+    }
+    throw err;
+  }
+}
+
+/**
+ * Installs the full Disposabl stack (Bun, Node, One, Peach, peach-canvas, peach-bridge-bootstrap,
+ * Playwright/Chromium, Chrome) onto a fresh base-image fallback Box so `disposabl devices` and
+ * visual QA work identically to a forked template Box.
+ */
+export async function bootstrapFreshCubicleBaseBox(
+  client: Pick<CubicleClient, "execCommand">,
+  boxId: string,
+): Promise<void> {
+  const cmd = [
+    "set -euo pipefail",
+    `TMP_SETUP="$(mktemp /tmp/setup-disposabl.XXXXXX)"`,
+    `trap 'rm -f "$TMP_SETUP"' EXIT`,
+    `curl -fsSL --retry 2 --connect-timeout 15 '${CUBICLE_SETUP_SCRIPT_URL}' -o "$TMP_SETUP"`,
+    `chmod 0755 "$TMP_SETUP"`,
+    `sudo env SANDBOX_USER=cubicle PEACH_CANVAS_URL='${CUBICLE_PEACH_CANVAS_URL}' bash "$TMP_SETUP"`,
+  ].join("\n");
+  const res = await client.execCommand(boxId, {
+    argv: ["bash", "-lc", cmd],
+    timeoutSeconds: 480,
+  });
+  if (res.exitCode !== 0 || res.timedOut) {
+    throw new Error(
+      `Cubicle base-image bootstrap failed (exit=${res.exitCode}, timedOut=${res.timedOut}): ${(res.stderr || res.stdout).slice(-600)}`,
+    );
+  }
+}
+
+export async function runCubicleBootstrapAndToolchainSync(
+  client: Pick<CubicleClient, "writeFile" | "execCommand">,
+  boxId: string,
+  opts: { peachKey?: string; bootstrapBridge: boolean },
+): Promise<void> {
+  const key = opts.peachKey?.trim() || "";
+  if (key) {
+    // Pass PEACH_API_KEY via tmpfs `/files` (never command `argv`/`env`), because Cubicle retains
+    // org-wide command history for 7 days.
+    await client.writeFile(boxId, CUBICLE_PEACH_KEY_FILE, key, "utf8");
+  }
+  const cmds = [
+    ...(key ? [`trap 'rm -f ${CUBICLE_PEACH_KEY_FILE}' EXIT`, `chmod 0600 ${CUBICLE_PEACH_KEY_FILE}`] : []),
+    ...(key && opts.bootstrapBridge
+      ? [`if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < ${CUBICLE_PEACH_KEY_FILE}; fi`]
+      : []),
+    buildBackgroundToolchainSyncCommand(undefined, key ? { keySourceFile: CUBICLE_PEACH_KEY_FILE } : undefined),
+  ];
+  await client.execCommand(boxId, {
+    argv: ["bash", "-lc", cmds.join("\n")],
+    timeoutSeconds: opts.bootstrapBridge ? 25 : 15,
   });
 }
 
@@ -456,12 +624,24 @@ async function ensureCubicleSandbox(
 ): Promise<{ ready: boolean; peachReady?: Promise<void> }> {
   const t0 = Date.now();
   const client = getCubicleClient();
-  const snapshotId = env.CUBICLE_SNAPSHOT_ID?.trim() || undefined;
+  const templateBoxName = cubicleTemplateBoxName(SANDBOX_SNAPSHOT);
+  const templateBoxRef = cubicleBoxRef(templateBoxName, env.CUBICLE_ORG);
   const size = getCubicleSize();
   const baseImage = getCubicleBaseImage();
   const boxName = cubicleBoxName(ref.ownerId, ref.key);
-  const row = await ctx.runQuery(internal.agent.cubicleStore.get, ref);
+  let row = await ctx.runQuery(internal.agent.cubicleStore.get, ref);
+  if (!row) {
+    // Seamlessly migrate any pre-existing Cubicle row keyed under an older CUBICLE_SNAPSHOT_ID.
+    const legacyRow = await ctx.runQuery(internal.agent.cubicleStore.getLatestForOwner, {
+      ownerId: ref.ownerId,
+    });
+    if (legacyRow && legacyRow.key !== ref.key) {
+      await ctx.runMutation(internal.agent.cubicleStore.migrateKey, { id: legacyRow._id, key: ref.key });
+      row = { ...legacyRow, key: ref.key };
+    }
+  }
   let actionKind: "warm" | "create" | "recreate" | "resume" = "warm";
+  let needsBaseImageBootstrap = false;
 
   const createFresh = async (kind: "create" | "recreate"): Promise<CubicleBox> => {
     const ts = Date.now();
@@ -471,19 +651,21 @@ async function ensureCubicleSandbox(
       await client.deleteBox(boxName, { wait: true }).catch(() => {});
       await ctx.runMutation(internal.agent.cubicleStore.remove, ref);
     }
-    const created = await client.createBox({
-      name: boxName,
+    const { box: created, source } = await provisionCubicleBox(client, {
+      boxName,
+      ownerId: ref.ownerId,
+      templateBoxRef,
       size,
-      snapshotId,
-      ...(!snapshotId ? { baseImage } : {}),
+      baseImage,
       pauseOnIdleSeconds: CUBICLE_DEFAULT_IDLE_SECONDS,
-      labels: { app: "disposabl", owner: ref.ownerId.slice(0, 64) },
-      wait: true,
     });
     actionKind = kind;
+    needsBaseImageBootstrap = source === "base_image";
     log(`sandbox_${kind}`, Date.now() - ts, {
       provider: "cubicle",
-      snapshot: snapshotId ?? baseImage,
+      snapshot: SANDBOX_SNAPSHOT,
+      templateBox: templateBoxName,
+      source,
       size,
       state: created.state,
     });
@@ -525,7 +707,8 @@ async function ensureCubicleSandbox(
     actionKind = "resume";
     log("sandbox_resume", Date.now() - ts, {
       provider: "cubicle",
-      snapshot: snapshotId ?? baseImage,
+      snapshot: SANDBOX_SNAPSHOT,
+      templateBox: templateBoxName,
       size,
       state: box.state,
       memorySaved: box.memorySaved,
@@ -549,6 +732,18 @@ async function ensureCubicleSandbox(
   const boxId = box?.id ?? finalRow?.boxId;
   if (!boxId) throw new ConvexError("Cubicle Box ID missing after boot.");
 
+  // If we had to fall back to a plain base image (template Box absent/unavailable), install the full
+  // Disposabl stack (including peach-canvas & peach-bridge-bootstrap) before marking the Box ready.
+  if (needsBaseImageBootstrap) {
+    const ts = Date.now();
+    await bootstrapFreshCubicleBaseBox(client, boxId);
+    log("sandbox_base_bootstrap", Date.now() - ts, {
+      provider: "cubicle",
+      snapshot: SANDBOX_SNAPSHOT,
+      baseImage,
+    });
+  }
+
   // Keep per-user session credentials in tmpfs (never command env/argv).
   if (actionKind !== "warm") {
     const sessionEnv = await resolveSandboxEnv(ctx, userId);
@@ -557,31 +752,27 @@ async function ensureCubicleSandbox(
 
   let peachReady: Promise<void> | undefined;
   const peachKey = env.PEACH_API_KEY?.trim();
-  const keyB64 = peachKey ? Buffer.from(peachKey, "utf8").toString("base64") : undefined;
   const now = Date.now();
   if (actionKind !== "warm") {
     lastWarmSyncAt.set(ref.key, now);
-    const cmds = [
-      ...(keyB64
-        ? [`if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`]
-        : []),
-      buildBackgroundToolchainSyncCommand(keyB64),
-    ];
-    peachReady = client
-      .execCommand(boxId, { argv: ["bash", "-lc", cmds.join("\n")], timeoutSeconds: 25 })
-      .then(() => undefined, () => undefined);
+    peachReady = runCubicleBootstrapAndToolchainSync(client, boxId, {
+      peachKey,
+      bootstrapBridge: true,
+    }).catch(() => undefined);
   } else if (now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS) {
     lastWarmSyncAt.set(ref.key, now);
-    peachReady = client
-      .execCommand(boxId, { argv: ["bash", "-lc", buildBackgroundToolchainSyncCommand(keyB64)], timeoutSeconds: 15 })
-      .then(() => undefined, () => undefined);
+    peachReady = runCubicleBootstrapAndToolchainSync(client, boxId, {
+      peachKey,
+      bootstrapBridge: false,
+    }).catch(() => undefined);
   }
 
   await ctx.runMutation(internal.metering.startSandboxBilling, { userId });
   log("sandbox_ready", Date.now() - t0, {
     provider: "cubicle",
     actionKind,
-    snapshot: snapshotId ?? baseImage,
+    snapshot: SANDBOX_SNAPSHOT,
+    templateBox: templateBoxName,
     type: size,
     threadId,
   });
