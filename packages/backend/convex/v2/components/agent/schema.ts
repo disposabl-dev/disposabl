@@ -9,26 +9,17 @@ export const vContinuation = v.object({
   resume: v.boolean(),
 });
 
+const activeTurnFields = {
+  workflowId: v.string(),
+  activeOrder: v.number(),
+  assistantMessageId: v.string(),
+  stoppedThroughOrder: v.number(),
+};
+
 export const agentThreadState = v.union(
-  v.object({
-    kind: v.literal("idle"),
-    stoppedThroughOrder: v.number(),
-  }),
-  v.object({
-    kind: v.literal("running"),
-    continuation: v.optional(vContinuation),
-    workflowId: v.string(),
-    activeOrder: v.number(),
-    assistantMessageId: v.string(),
-    stoppedThroughOrder: v.number(),
-  }),
-  v.object({
-    kind: v.literal("stopping"),
-    workflowId: v.string(),
-    activeOrder: v.number(),
-    assistantMessageId: v.string(),
-    stoppedThroughOrder: v.number(),
-  }),
+  v.object({ kind: v.literal("idle"), stoppedThroughOrder: v.number() }),
+  v.object({ kind: v.literal("running"), continuation: v.optional(vContinuation), ...activeTurnFields }),
+  v.object({ kind: v.literal("stopping"), ...activeTurnFields }),
 );
 
 export default defineSchema({
@@ -43,7 +34,7 @@ export default defineSchema({
   fxCheckpoints: defineTable({
     threadId: v.string(),
     through: v.number(),
-    fileId: v.string(),
+    storageId: v.id("_storage"),
   }).index("by_threadId", ["threadId"]),
 
   fxJournal: defineTable({
@@ -51,7 +42,7 @@ export default defineSchema({
     seq: v.number(),
     idempotencyKey: v.string(),
     data: v.optional(v.bytes()),
-    fileId: v.optional(v.string()),
+    storageId: v.optional(v.id("_storage")),
   })
     .index("by_threadId_and_seq", ["threadId", "seq"])
     .index("by_threadId_and_key", ["threadId", "idempotencyKey"]),

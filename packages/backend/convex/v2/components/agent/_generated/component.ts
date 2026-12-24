@@ -148,12 +148,25 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           data?: ArrayBuffer;
           expected: string | null;
-          fileId?: string;
           idempotencyKey: string;
+          storageId?: string;
           threadId: string;
         },
-        | { cursor: string; ok: true; staleFileIds: Array<string> }
-        | { fenced: true; ok: false; staleFileIds: Array<string> },
+        { cursor: string; ok: true } | { fenced: true; ok: false },
+        Name
+      >;
+      deleteUpload: FunctionReference<
+        "mutation",
+        "internal",
+        { storageId: string },
+        null,
+        Name
+      >;
+      generateUploadUrl: FunctionReference<
+        "mutation",
+        "internal",
+        Record<string, never>,
+        string,
         Name
       >;
       load: FunctionReference<
@@ -161,12 +174,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "internal",
         { threadId: string },
         {
-          checkpointFileId: string | null;
           checkpointThrough: string | null;
+          checkpointUrl: string | null;
           records: Array<{
             cursor: string;
             data: ArrayBuffer | null;
-            fileId: string | null;
+            url: string | null;
           }>;
         },
         Name
@@ -174,8 +187,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       saveCheckpoint: FunctionReference<
         "mutation",
         "internal",
-        { fileId: string; threadId: string; through: string },
-        { staleFileIds: Array<string> },
+        { storageId: string; threadId: string; through: string },
+        null,
         Name
       >;
     };

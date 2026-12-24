@@ -1,193 +1,116 @@
 import { AIBudget } from "@convex-dev/ai-budget";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
-import type { Doc, Id } from "../_generated/dataModel";
-import {
-  internalAction,
-  internalMutation,
-  internalQuery,
-  type MutationCtx,
-  type QueryCtx,
-} from "../_generated/server";
+import type { Id } from "../_generated/dataModel";
+import { internalAction, internalMutation, type ActionCtx } from "../_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
-const MINUTE = 60_000;
-export const CHECK_INTERVAL = 10 * MINUTE;
-const IDLE = 60 * MINUTE;
-const account = { userId: v.id("users") };
-type Account = Doc<"agentUsageV2">;
+const BILLING_DIM = "v2_billing";
 const budget = new AIBudget(components.aiBudget);
-const usage = (ctx: QueryCtx, userId: Id<"users">) =>
-  ctx.db
-    .query("agentUsageV2")
-    .withIndex("by_userId", (q) => q.eq("userId", userId))
-    .unique();
+const billingTag = budget.tag(BILLING_DIM);
 
-async function ensureAccount(ctx: MutationCtx, userId: Id<"users">) {
-  const row = await usage(ctx, userId);
-  if (row) return row;
-  const id = await ctx.db.insert("agentUsageV2", { userId, remainder: 0, pending: {} });
-  return (await ctx.db.get("agentUsageV2", id))!;
-}
-
-export function minutesSince(through: number, now: number) {
-  return Math.floor(Math.max(0, now - through) / MINUTE);
-}
-
-export const outstanding = internalQuery({
-  args: { ...account, now: v.number() },
-  handler: async (ctx, { userId, now }) => {
-    const row = await usage(ctx, userId);
-    if (!row) return 0;
-    const minutes = row.sandbox ? minutesSince(row.sandbox.through, now) : 0;
-    return minutes + Object.values(row.pending).reduce((a, b) => a + b, 0);
+// Batch-sweep accumulated v2 AI + sandbox spend from ai-budget's gross-plus-credits
+// ledger into Autumn whole-credit deductions (no custom table, no per-turn deduction).
+export const sweep = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  handler: async (ctx, { cursor = null }) => {
+    const page = await billingTag.paginate(ctx, { cursor, limit: 50 });
+    for (const b of page.page) {
+      const credited = b.creditsNanos ?? 0;
+      const credits = Math.floor((b.totalSpendNanos - credited) / CREDIT);
+      if (credits <= 0) continue;
+      const watermark = Math.floor(credited / CREDIT);
+      await billingTag.adjust(ctx, {
+        value: b.value,
+        deltaNanos: -(credits * CREDIT),
+        reason: "autumn_batch",
+      });
+      await ctx.scheduler.runAfter(0, internal.v2.billing.deliver, {
+        userId: b.value as Id<"users">,
+        credits,
+        idempotencyKey: `v2:${b.value}:${watermark}:${credits}`,
+      });
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.v2.billing.sweep, { cursor: page.continueCursor });
+    }
   },
 });
 
-// Queue the debit in the same transaction as the usage record. Count it against
-// availability until Autumn acknowledges it, even if the worker goes away.
-async function charge(ctx: MutationCtx, row: Account, key: string, nanos: number) {
-  const total = row.remainder + Math.max(0, Math.round(nanos));
-  const credits = Math.floor(total / CREDIT);
-  if (credits) {
-    row.pending[key] = credits;
-    await ctx.scheduler.runAfter(0, internal.v2.billing.deliver, { userId: row.userId, key });
-  }
-  await ctx.db.patch("agentUsageV2", row._id, { remainder: total % CREDIT, pending: row.pending });
-}
-
-const delivery = { ...account, key: v.string() };
-export const pending = internalQuery({
-  args: delivery,
-  handler: async (ctx, { userId, key }) => (await usage(ctx, userId))?.pending[key] ?? 0,
-});
-export const acknowledge = internalMutation({
-  args: delivery,
-  handler: async (ctx, { userId, key }) => {
-    const row = await usage(ctx, userId);
-    if (!row?.pending[key]) return;
-    delete row.pending[key];
-    await ctx.db.patch("agentUsageV2", row._id, { pending: row.pending });
-  },
-});
 export const deliver = internalAction({
-  args: { ...delivery, attempt: v.optional(v.number()) },
-  handler: async (ctx, { userId, key, attempt = 0 }): Promise<void> => {
-    const credits = await ctx.runQuery(internal.v2.billing.pending, { userId, key });
-    if (!credits) return;
+  args: {
+    userId: v.id("users"),
+    credits: v.number(),
+    idempotencyKey: v.string(),
+    attempt: v.optional(v.number()),
+  },
+  handler: async (ctx, { userId, credits, idempotencyKey, attempt = 0 }): Promise<void> => {
     try {
       await ctx.runAction(internal.stores.deductCredits, {
         userId,
         credits,
-        idempotencyKey: `v2:${userId}:${key}`,
-        properties: { kind: key.startsWith("sandbox-") ? "sandbox" : "ai" },
+        idempotencyKey,
+        properties: { kind: "v2_batch" },
       });
-      await ctx.runMutation(internal.v2.billing.acknowledge, { userId, key });
     } catch {
-      await ctx.scheduler.runAfter(Math.min(3600000, 2000 * 2 ** attempt), internal.v2.billing.deliver, {
+      await ctx.scheduler.runAfter(Math.min(3_600_000, 2_000 * 2 ** attempt), internal.v2.billing.deliver, {
         userId,
-        key,
+        credits,
+        idempotencyKey,
         attempt: attempt + 1,
       });
     }
   },
 });
 
-export const settle = internalMutation({
-  args: {
-    ...account,
-    requestId: v.string(),
-    latencyMs: v.number(),
-    costNanos: v.optional(v.number()),
-    promptTokens: v.optional(v.number()),
-    completionTokens: v.optional(v.number()),
-    cachedTokens: v.optional(v.number()),
-    cachedWriteTokens: v.optional(v.number()),
-    responseText: v.optional(v.string()),
-    error: v.optional(v.string()),
-  },
-  handler: async (ctx, { userId, ...args }) => {
-    const request = await ctx.runQuery(components.aiBudget.lib.getRequest, {
-      requestId: args.requestId,
+type Admission = Parameters<typeof budget.begin>[1];
+type SettleUsage = Pick<
+  Parameters<typeof budget.settle>[1],
+  "costNanos" | "promptTokens" | "completionTokens" | "cachedTokens" | "cachedWriteTokens" | "responseText" | "error"
+>;
+
+export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
+  const [bucket, balance] = await Promise.all([
+    billingTag.get(ctx, { value: userId }),
+    ctx.runAction(internal.stores.checkCredits, { userId }),
+  ]);
+  const unbilledNanos = bucket
+    ? Math.max(0, bucket.totalSpendNanos + (bucket.reservedTotalNanos ?? 0) - (bucket.creditsNanos ?? 0))
+    : 0;
+  if (balance.enabled && (!balance.allowed || balance.balance <= Math.floor(unbilledNanos / CREDIT)))
+    throw new ConvexError("Out of credits. Add credits to continue.");
+}
+
+export async function reserve(ctx: ActionCtx, args: Admission & { userId: string }) {
+  const userId = args.userId as Id<"users">;
+  await checkCredits(ctx, userId);
+  const start = Date.now();
+  const idempotencyKey =
+    args.idempotencyKey && args.idempotencyKey.length > 128
+      ? Array.from(
+          new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(args.idempotencyKey))),
+          (b) => b.toString(16).padStart(2, "0"),
+        ).join("")
+      : args.idempotencyKey;
+  const admission = await budget.begin(ctx, {
+    ...args,
+    idempotencyKey,
+    tags: [...(args.tags ?? []), { dimension: BILLING_DIM, value: userId }],
+  });
+  if (!admission.allowed) throw new ConvexError(admission.reason || "AI budget limit reached.");
+  if (admission.reused) throw new ConvexError("This provider request has already started.");
+  let result: Promise<unknown> | undefined;
+  return async (settled: SettleUsage) => {
+    result ??= budget.settle(ctx, {
+      requestId: admission.requestId,
+      latencyMs: Date.now() - start,
+      ...settled,
+      error: settled.error?.slice(0, 400),
     });
-    if (!request || request.userId !== userId) throw new ConvexError("Unknown usage request.");
-    if (request.status !== "pending" && !request.reservationExpired) return;
-    const { costNanos } = await budget.settle(ctx, args);
-    if (costNanos > 0) await charge(ctx, await ensureAccount(ctx, userId), args.requestId, costNanos);
-  },
-});
-
-export const touch = internalMutation({
-  args: { ...account, provider: v.union(v.literal("boat"), v.literal("cubicle")) },
-  handler: async (ctx, { userId, provider }) => {
-    const row = await ensureAccount(ctx, userId);
-    const now = Date.now();
-    if (row.sandbox && (row.sandbox.stopping || row.sandbox.provider !== provider))
-      throw new ConvexError("Sandbox is changing. Please retry shortly.");
-    const sandbox = { provider, through: row.sandbox?.through ?? now, touched: now };
-    await ctx.db.patch("agentUsageV2", row._id, { sandbox });
-    if (!row.sandbox)
-      await ctx.scheduler.runAfter(CHECK_INTERVAL, internal.v2.lib.sandbox.tick, {
-        userId,
-        through: now,
-      });
-  },
-});
-
-const tickArgs = { ...account, through: v.number() };
-export const lease = internalQuery({
-  args: account,
-  handler: async (ctx, { userId }) => (await usage(ctx, userId))?.sandbox ?? null,
-});
-
-export const checkpoint = internalMutation({
-  args: { ...tickArgs, running: v.boolean(), balance: v.optional(v.number()) },
-  handler: async (ctx, { userId, through, running, balance }) => {
-    const row = await usage(ctx, userId);
-    const box = row?.sandbox;
-    if (!row || !box || box.through !== through || box.stopping) return;
-    const now = Date.now();
-    const minutes = running ? minutesSince(through, now) : 0;
-    const unpaid = Object.values(row.pending).reduce((a, b) => a + b, 0);
-    let stopping =
-      !running || now - box.touched >= IDLE || (balance !== undefined && balance <= minutes + unpaid);
-    const next = through + minutes * MINUTE;
-    if (minutes) {
-      const key = `sandbox-${through}`;
-      const costNanos = minutes * CREDIT;
-      const admission = await budget.begin(ctx, {
-        userId,
-        model: box.provider + "/sandbox-compute",
-        action: "agent.v2.sandbox",
-        estimatedCostNanos: costNanos,
-        idempotencyKey: key,
-      });
-      if (admission.allowed) await budget.settle(ctx, { requestId: admission.requestId, costNanos });
-      else stopping = true;
-      await charge(ctx, row, key, costNanos);
+    try {
+      await result;
+    } catch {
+      throw new ConvexError("Could not settle usage. Generation stopped.");
     }
-    await ctx.db.patch("agentUsageV2", row._id, { sandbox: { ...box, through: next, stopping } });
-    if (stopping) {
-      await ctx.scheduler.runAfter(0, internal.v2.lib.sandbox.stop, {
-        userId,
-        provider: box.provider,
-        through: next,
-      });
-    } else {
-      await ctx.scheduler.runAfter(CHECK_INTERVAL, internal.v2.lib.sandbox.tick, {
-        userId,
-        through: next,
-      });
-    }
-  },
-});
-
-export const stopped = internalMutation({
-  args: tickArgs,
-  handler: async (ctx, { userId, through }) => {
-    const row = await usage(ctx, userId);
-    if (!row?.sandbox?.stopping || row.sandbox.through !== through) return;
-    await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
-    await ctx.db.patch("agentUsageV2", row._id, { sandbox: undefined });
-  },
-});
+  };
+}

@@ -1,0 +1,392 @@
+"use node";
+import { Boat, boatError, type SandboxRef } from "@boatdev/convex";
+import { ConvexError } from "convex/values";
+import type { FxHostTool } from "libfx";
+import { spawn } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { components, internal } from "../../_generated/api";
+import type { Id } from "../../_generated/dataModel";
+import { env, type ActionCtx } from "../../_generated/server";
+import {
+  CUBICLE_DEFAULT_API_URL,
+  CubicleClient,
+  cubicleBoxName,
+  cubicleBoxRef,
+  cubicleError,
+  cubicleTemplateBoxName,
+  isIncompatibleMemoryError,
+  type CubicleBaseImage,
+  type CubicleBox,
+  type CubicleBoxSize,
+  type CubicleBoxState,
+} from "../../agent/cubicleClient";
+import {
+  BROKEN_SANDBOX_STATES,
+  getSandboxProvider,
+  READY_SANDBOX_STATES,
+  type SandboxProvider,
+} from "../../agent/sandboxProvider";
+import { buildBackgroundToolchainSyncCommand } from "../../agent/toolchainSync";
+import { resolveConvexToken } from "../../lib/convex";
+import { resolveGithubToken } from "../../lib/github";
+import { checkCredits, CREDIT, reserve } from "../billing";
+
+export { getSandboxProvider, type SandboxProvider };
+export type SandboxExecResult = { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
+export type BashToolInput = { command: string; cwd?: string; timeoutSeconds?: number; pty?: boolean; transport?: "exec" | "ssh" };
+export type ShellOptions = { ctx: ActionCtx; userId: Id<"users">; login: () => Promise<Record<string, string>>; isHalted: () => Promise<boolean> };
+
+const SANDBOX_SNAPSHOT = "disposabl-environment";
+const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: 3600 } as const;
+const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const READY_STATES = READY_SANDBOX_STATES;
+const BROKEN_STATES = BROKEN_SANDBOX_STATES;
+const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
+const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
+const CUBICLE_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
+const CUBICLE_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/peach-canvas.ts";
+const TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
+  role: null, template: null, snapshot: null, one_version: null, peach_cli: null, peach_runtime: null, sync_version: null, setup_sha: null,
+};
+const GH_CRED_HELPER = '!f() { if [ "$1" = get ]; then printf "username=x-access-token\\npassword=%s\\n" "$GH_TOKEN"; fi; }; f';
+
+const boat = new Boat(components.boat);
+const lastWarmSyncAt = new Map<string, number>();
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const quote = (val: string) => `'${val.replace(/'/g, "'\\''")}'`;
+const clampTimeout = (s?: number) => Math.max(5, Math.min(600, Math.floor(s ?? 300)));
+const sandboxRefFor = (userId: string): SandboxRef => ({ ownerId: userId, key: `v2:${userId}:${SANDBOX_SNAPSHOT}` });
+
+const trimOutput = (s: string) => (s.length <= 12_000 ? s : `${s.slice(0, 8_000)}\n…[truncated]…\n${s.slice(-4_000)}`);
+
+function wrapShellCommand(command: string, opts: { cwd?: string; pty?: boolean }): string {
+  const full = [
+    `[ -x /opt/disposabl/bin/one ] && export ONE_CLI_PREFIX=/opt/disposabl`,
+    `export PATH="/opt/disposabl/bin:$HOME/.revyl/bin:$HOME/.bun/bin:$HOME/.local/bin:$PATH"`,
+    opts.cwd?.trim() ? `cd -- ${quote(opts.cwd.trim())} || exit $?` : "",
+    command,
+  ].filter(Boolean).join("\n");
+  if (!opts.pty) return full;
+  const b64 = Buffer.from(full, "utf8").toString("base64");
+  return `T=$(mktemp /tmp/.dsp-pty.XXXXXX) && trap 'rm -f "$T"' EXIT && printf '%s' '${b64}' | base64 -d > "$T" && if command -v script >/dev/null 2>&1; then script -qefc "bash '$T'" /dev/null; else python3 -c 'import pty,sys; sys.exit(pty.spawn(["bash", sys.argv[1]]))' "$T"; fi`;
+}
+
+function redactSecrets(output: string, session: Record<string, string>): string {
+  let clean = output;
+  for (const raw of [
+    ...Object.entries(session).filter(([k]) => /(API_KEY|TOKEN)$/.test(k)).map(([, val]) => val),
+    env.PARALLEL_API_KEY, env.OPENROUTER_API_KEY, env.PEACH_API_KEY, env.BOAT_API_KEY, env.CUBICLE_API_KEY, env.CUBICLE_SSH_PRIVATE_KEY,
+  ]) {
+    const secret = raw?.trim();
+    if (!secret) continue;
+    if (clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
+    const b64 = Buffer.from(secret, "utf8").toString("base64");
+    if (clean.includes(b64)) clean = clean.split(b64).join("[REDACTED]");
+  }
+  return clean;
+}
+
+export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
+  await checkCredits(ctx, userId);
+  const saved = await ctx.runQuery(internal.connections.internal.get, { userId });
+  const github = saved?.github;
+  if (!github) throw new ConvexError("Connect GitHub to continue.");
+  const gh = await resolveGithubToken(userId, github, async (tokens) => {
+    await ctx.runMutation(internal.connections.internal.updateGithubTokens, { userId, installationId: github.installationId, ...tokens });
+  }).catch(() => null);
+  if (!gh) throw new ConvexError("Reconnect GitHub to continue.");
+  if (!saved.convex) throw new ConvexError("Connect Convex to continue.");
+  const cx = await resolveConvexToken(userId, saved.convex).catch(() => null);
+  if (!cx) throw new ConvexError("Reconnect Convex to continue.");
+
+  return async (): Promise<Record<string, string>> => {
+    const key = await ctx.runAction(internal.platformKeys.issueV2, { userId });
+    await ctx.scheduler.runAfter(3_600_000, internal.platformKeys.revokeV2, { userId });
+    return {
+      DISPOSABL_API_KEY: key.apiKey,
+      DISPOSABL_API_ORIGIN: key.origin,
+      GH_TOKEN: gh,
+      GITHUB_TOKEN: gh,
+      CONVEX_OVERRIDE_ACCESS_TOKEN: cx,
+      CONVEX_ACCESS_TOKEN: cx,
+      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_KEY_0: "credential.https://github.com.helper",
+      GIT_CONFIG_VALUE_0: "",
+      GIT_CONFIG_KEY_1: "credential.https://github.com.helper",
+      GIT_CONFIG_VALUE_1: GH_CRED_HELPER,
+      PEACH_AGENT: "1",
+    };
+  };
+}
+
+const isBoatMissing = (err: unknown) => {
+  const b = boatError(err);
+  return b !== null && ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) || b.status === 410);
+};
+
+async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => Promise<boolean>) {
+  let row = await ctx.runQuery(components.boat.sandboxes.get, ref);
+  let kind: "warm" | "create" | "recreate" | "resume" = "warm";
+  const boot = async (k: "create" | "recreate" | "resume") => {
+    if (k === "recreate") await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+    kind = k;
+    return k === "resume"
+      ? boat.resume(ctx, { ...ref, options: { ...BOAT_OPTS } })
+      : boat.create(ctx, { ...ref, options: { ...BOAT_OPTS, from: SANDBOX_SNAPSHOT } });
+  };
+  if (!row?.sandboxId) row = await boot("create");
+  else if (READY_STATES.has(row.state)) {
+    try { row = await boat.refresh(ctx, ref); } catch (e) { if (!isBoatMissing(e)) throw e; row = await boot("recreate"); }
+  }
+  if (BROKEN_STATES.has(row.state)) row = await boot("recreate");
+
+  for (let delay = 250, deadline = Date.now() + 180_000; !READY_STATES.has(row.state); ) {
+    if (await halted()) return { ready: false as const };
+    if (BROKEN_STATES.has(row.state)) throw new Error(`Boat sandbox ${ref.key} is ${row.state}: ${row.lastError ?? ""}`);
+    if (Date.now() > deadline) throw new Error("Timed out waiting for Boat");
+    if (row.state === "archived") {
+      try { row = await boot("resume"); } catch (e) { if (!isBoatMissing(e)) throw e; row = await boot("recreate"); }
+    } else {
+      await sleep(delay);
+      delay = Math.min(2_000, delay * 2);
+      row = (await ctx.runQuery(components.boat.sandboxes.get, ref))!;
+    }
+  }
+
+  const peachKey = env.PEACH_API_KEY?.trim();
+  const keyB64 = peachKey ? Buffer.from(peachKey, "utf8").toString("base64") : undefined;
+  const now = Date.now();
+  let peachReady: Promise<void> | undefined;
+  if (kind !== "warm") {
+    lastWarmSyncAt.set(ref.key, now);
+    const cmds = [
+      ...(keyB64 ? [`if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi`] : []),
+      buildBackgroundToolchainSyncCommand(keyB64),
+    ];
+    peachReady = boat.exec(ctx, { ...ref, command: cmds.join("\n"), timeoutSeconds: 25 }).then(() => undefined, () => undefined);
+  } else if (now - (lastWarmSyncAt.get(ref.key) ?? 0) >= WARM_SYNC_INTERVAL_MS) {
+    lastWarmSyncAt.set(ref.key, now);
+    peachReady = boat.exec(ctx, { ...ref, command: buildBackgroundToolchainSyncCommand(keyB64), timeoutSeconds: 10 }).then(() => undefined, () => undefined);
+  }
+  return { ready: true as const, peachReady };
+}
+
+function getCubicleClient() {
+  const apiKey = env.CUBICLE_API_KEY?.trim() ?? "";
+  if (!apiKey) throw new ConvexError("CUBICLE_API_KEY is required when DISPOSABL_SANDBOX_PROVIDER=cubicle.");
+  return new CubicleClient({ apiKey, apiUrl: env.CUBICLE_API_URL?.trim() || CUBICLE_DEFAULT_API_URL, org: env.CUBICLE_ORG?.trim() || undefined });
+}
+
+function getCubicleConfig(): { size: CubicleBoxSize; baseImage: CubicleBaseImage } {
+  const size = (env.CUBICLE_SANDBOX_SIZE?.trim().toLowerCase() || "default") as CubicleBoxSize;
+  if (!["small", "default", "large", "xlarge"].includes(size)) throw new ConvexError(`Invalid CUBICLE_SANDBOX_SIZE "${size}".`);
+  const baseImage = (env.CUBICLE_BASE_IMAGE?.trim().toLowerCase() || "ubuntu-ci") as CubicleBaseImage;
+  if (!["debian-desktop", "debian-cloud", "omarchy-desktop", "ubuntu-ci"].includes(baseImage)) throw new ConvexError(`Invalid CUBICLE_BASE_IMAGE "${baseImage}".`);
+  return { size, baseImage };
+}
+
+async function getCubicle(ref: SandboxRef) {
+  const box = await getCubicleClient().getBox(cubicleBoxRef(cubicleBoxName(ref.ownerId, ref.key), env.CUBICLE_ORG));
+  if (box && box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+  return box;
+}
+
+async function createCubicle(ref: SandboxRef): Promise<CubicleBox> {
+  const client = getCubicleClient();
+  const params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: 3600, wait: true };
+  const labels = { app: "disposabl", owner: ref.ownerId };
+  const template = cubicleBoxRef(cubicleTemplateBoxName(SANDBOX_SNAPSHOT), env.CUBICLE_ORG);
+  let includeMemory = true;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await client.forkBox(template, { ...params, labels: { ...TEMPLATE_CLEANUP_LABELS, ...labels }, includeMemory });
+    } catch (error) {
+      const c = cubicleError(error);
+      if (c?.reason === "name_taken") {
+        const existing = await getCubicle(ref);
+        if (existing) return existing;
+      }
+      if (includeMemory && isIncompatibleMemoryError(error)) { includeMemory = false; continue; }
+      if (c?.reason === "box_busy" && attempt < 2) { await sleep(1500); continue; }
+      const canFallback = c !== null && (c.status === 404 || c.status === 503 || (c.status === 409 && c.reason === "box_busy") || (c.status === 403 && c.code === "plan_required"));
+      if (!canFallback) throw error;
+      break;
+    }
+  }
+  const box = await client.createBox({ ...params, labels, ...getCubicleConfig() });
+  try {
+    const cmd = [
+      "set -euo pipefail",
+      `TMP_SETUP="$(mktemp /tmp/setup-disposabl.XXXXXX)"`,
+      `trap 'rm -f "$TMP_SETUP"' EXIT`,
+      `curl -fsSL --retry 2 --connect-timeout 15 '${CUBICLE_SETUP_URL}' -o "$TMP_SETUP"`,
+      `chmod 0755 "$TMP_SETUP"`,
+      `sudo env SANDBOX_USER=cubicle PEACH_CANVAS_URL='${CUBICLE_CANVAS_URL}' bash "$TMP_SETUP"`,
+    ].join("\n");
+    const res = await client.execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 480 });
+    if (res.exitCode !== 0 || res.timedOut) throw new Error(`Cubicle bootstrap failed (exit=${res.exitCode}): ${(res.stderr || res.stdout).slice(-600)}`);
+  } catch (err) {
+    await client.deleteBox(box.id).catch(() => {});
+    throw err;
+  }
+  return box;
+}
+
+async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
+  const client = getCubicleClient();
+  const existing = await getCubicle(ref);
+  let box = existing ?? (await createCubicle(ref));
+  if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
+  if (box.state === "paused") {
+    try { box = await client.startBox(box.id, { wait: true }); } catch (error) {
+      if (!isIncompatibleMemoryError(error)) throw error;
+      await client.pauseBox(box.id, { includeMemory: false, wait: true });
+      box = await client.startBox(box.id, { wait: true });
+    }
+  }
+  if (box.state !== "running") {
+    const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
+    if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
+    box = ready;
+  }
+  if (existing?.state !== "running") {
+    const key = env.PEACH_API_KEY?.trim() || "";
+    if (key) await client.writeFile(box.id, CUBICLE_PEACH_KEY_FILE, key, "utf8");
+    const cmds = [
+      ...(key
+        ? [
+            `trap 'rm -f ${CUBICLE_PEACH_KEY_FILE}' EXIT`,
+            `chmod 0600 ${CUBICLE_PEACH_KEY_FILE}`,
+            `if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then sudo /usr/local/sbin/peach-bridge-bootstrap < ${CUBICLE_PEACH_KEY_FILE}; fi`,
+          ]
+        : []),
+      buildBackgroundToolchainSyncCommand(undefined, key ? { keySourceFile: CUBICLE_PEACH_KEY_FILE } : undefined),
+    ];
+    await client.execCommand(box.id, { argv: ["bash", "-lc", cmds.join("\n")], timeoutSeconds: 25 });
+  }
+  return box;
+}
+
+async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: string; command: string; timeoutSeconds: number; signal: AbortSignal }): Promise<SandboxExecResult> {
+  const rawKey = env.CUBICLE_SSH_PRIVATE_KEY?.trim();
+  if (!rawKey) throw new ConvexError("CUBICLE_SSH_PRIVATE_KEY is not configured.");
+  if (!opts.sshHostKey?.trim()) throw new ConvexError("Missing Cubicle SSH host key.");
+  const dir = mkdtempSync(join(tmpdir(), "dsp-ssh-"));
+  const keyPath = join(dir, "id_ed25519");
+  const knownHostsPath = join(dir, "known_hosts");
+  try {
+    writeFileSync(keyPath, `${rawKey.replace(/\r\n/g, "\n")}\n`, { mode: 0o600 });
+    chmodSync(keyPath, 0o600);
+    writeFileSync(knownHostsPath, `${opts.sshHost} ${opts.sshHostKey.trim()}\n`, { mode: 0o600 });
+    const args = ["-T", "-i", keyPath, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile=${knownHostsPath}`, `${opts.sshUser}@${opts.sshHost}`, "bash", "-s"];
+    return await new Promise<SandboxExecResult>((resolve) => {
+      let stdout = "", stderr = "", timedOut = false;
+      const child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] });
+      child.stdin.on("error", () => child.kill());
+      child.stdin.end(`${opts.command}\n`);
+      const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, opts.timeoutSeconds * 1000);
+      const onAbort = () => child.kill("SIGTERM");
+      opts.signal.addEventListener("abort", onAbort, { once: true });
+      child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
+      child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+      const done = (exitCode: number, err?: string) => {
+        clearTimeout(timer);
+        opts.signal.removeEventListener("abort", onAbort);
+        resolve({ exitCode, timedOut, stdout, stderr: err ?? stderr });
+      };
+      child.on("close", (code) => done(code ?? (timedOut ? 124 : 1)));
+      child.on("error", (err) => done(1, err.message));
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
+  const ref = sandboxRefFor(userId);
+  const provider = getSandboxProvider();
+  async function prepare() {
+    const box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
+    if (!box) {
+      const b = await ensureBoat(ctx, ref, isHalted);
+      if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
+      await b.peachReady;
+    }
+    if (await isHalted()) throw new ConvexError("Sandbox startup cancelled.");
+    return { box, env: await login() };
+  }
+  let session: ReturnType<typeof prepare> | undefined;
+  return async (input: BashToolInput, signal: AbortSignal, executionId: string) => {
+    const guard = async () => {
+      signal.throwIfAborted();
+      if (await isHalted()) throw new ConvexError("Stopped before command started.");
+      await checkCredits(ctx, userId);
+    };
+    await guard();
+    const { box, env: sessionEnv } = await (session ??= prepare());
+    await guard();
+    const settleOnce = await reserve(ctx, {
+      userId,
+      model: `${provider}/sandbox-compute`,
+      action: "agent.v2.sandbox",
+      messages: [],
+      estimatedCostNanos: CREDIT,
+      idempotencyKey: `v2:bash:${userId}:${executionId}`,
+    });
+    const t0 = Date.now();
+    const timeoutSeconds = clampTimeout(input.timeoutSeconds);
+    const wrapped = wrapShellCommand(input.command, input);
+    try {
+      let result: SandboxExecResult;
+      if (box) {
+        if (input.transport === "ssh") {
+          if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
+          const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
+          result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, command: `${exports}\n${wrapped}` });
+        } else {
+          result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds });
+        }
+      } else {
+        const r = await boat.exec(ctx, { ...ref, env: sessionEnv, command: wrapped, timeoutSeconds });
+        result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
+      }
+      await settleOnce({ costNanos: Math.max(1, Math.round(((Date.now() - t0) / 60_000) * CREDIT)) });
+      const clean = (text: string) => trimOutput(redactSecrets(text, sessionEnv));
+      return { provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
+    } catch (err) {
+      await settleOnce({
+        costNanos: Math.max(1, Math.round(((Date.now() - t0) / 60_000) * CREDIT)),
+        error: err instanceof Error ? err.message : String(err),
+      }).catch(() => {});
+      throw err;
+    }
+  };
+}
+
+export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput> {
+  const provider = getSandboxProvider();
+  const run = createShell(options);
+  return {
+    name: "bash",
+    description:
+      provider === "cubicle"
+        ? 'Run a shell command in the user\'s persistent Linux Cubicle sandbox. Pass `cwd` to set the working directory, `pty: true` for interactive TTY commands, or `transport: "ssh"` when Cubicle SSH Gateway is enabled.'
+        : "Run a shell command in the user's persistent Ubuntu Boat sandbox. Pass `cwd` to set the working directory or `pty: true` for commands that require a pseudo-TTY.",
+    idempotent: false,
+    writes: true,
+    inputSchema: {
+      type: "object",
+      properties: {
+        command: { type: "string", description: "Shell command to execute via bash." },
+        cwd: { type: "string", description: "Optional working directory to cd into before running." },
+        timeoutSeconds: { type: "integer", description: "Command timeout in seconds (clamped to 5–600, default 300)." },
+        pty: { type: "boolean", description: "Allocate a pseudo-TTY when required by the command." },
+        transport: { type: "string", enum: ["exec", "ssh"], description: 'Execution transport on Cubicle ("exec" default, or "ssh").' },
+      },
+      required: ["command"],
+    },
+    execute: (input, { signal, executionId }) => run(input, signal, executionId),
+  };
+}

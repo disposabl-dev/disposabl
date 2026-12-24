@@ -8,6 +8,7 @@
  * @module
  */
 
+import type * as constants from "../constants.js";
 import type * as machines from "../machines.js";
 import type * as messages from "../messages.js";
 import type * as persistence from "../persistence.js";
@@ -21,6 +22,7 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
+  constants: typeof constants;
   machines: typeof machines;
   messages: typeof messages;
   persistence: typeof persistence;

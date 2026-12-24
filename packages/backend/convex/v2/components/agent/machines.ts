@@ -8,6 +8,9 @@ import {
 } from "./_generated/server.js";
 import schema, { vContinuation } from "./schema.js";
 
+const workflowIdArg = { workflowId: v.string() };
+const targetArgs = { activeOrder: v.number(), assistantMessageId: v.string() };
+
 export const agentThread = defineMachine(
   schema,
   {
@@ -15,39 +18,18 @@ export const agentThread = defineMachine(
     table: "agentThreads",
     description:
       "Tracks the active turn lifecycle for each v2 agent thread, serializing workflow runs, steering, and user stop boundaries.",
-    callers: {
-      host: "The host backend invoking the v2 agent component.",
-    },
+    callers: { host: "The host backend invoking the v2 agent component." },
     events: {
       host: {
         CREATE: {},
-        START_TURN: {
-          workflowId: v.string(),
-          activeOrder: v.number(),
-          assistantMessageId: v.string(),
-        },
-        ADVANCE_STEP: {
-          continuation: v.optional(vContinuation),
-          activeOrder: v.number(),
-          assistantMessageId: v.string(),
-        },
-        REQUEST_STOP: {
-          stoppedThroughOrder: v.number(),
-        },
+        START_TURN: { ...workflowIdArg, ...targetArgs },
+        ADVANCE_STEP: { continuation: v.optional(vContinuation), ...targetArgs },
+        REQUEST_STOP: { stoppedThroughOrder: v.number() },
       },
       server: {
-        HANDOFF_QUEUED: {
-          workflowId: v.string(),
-          nextWorkflowId: v.string(),
-          activeOrder: v.number(),
-          assistantMessageId: v.string(),
-        },
-        COMPLETE_TURN: {
-          workflowId: v.string(),
-        },
-        FAIL_TURN: {
-          workflowId: v.string(),
-        },
+        HANDOFF_QUEUED: { ...workflowIdArg, nextWorkflowId: v.string(), ...targetArgs },
+        COMPLETE_TURN: workflowIdArg,
+        FAIL_TURN: workflowIdArg,
       },
     },
     guards: {
@@ -57,103 +39,45 @@ export const agentThread = defineMachine(
     states: {
       start: {
         on: {
-          CREATE: {
-            to: "idle",
-            effect: "create",
-            description: "Initializes a v2 agent thread row in the idle state.",
-          },
+          CREATE: { to: "idle", effect: "create", description: "Initializes a v2 agent thread row in the idle state." },
         },
       },
       idle: {
         description: "No agent workflow is currently running on this thread.",
         on: {
-          START_TURN: {
-            to: "running",
-            effect: "startTurn",
-            description: "Starts a durable workflow turn for a newly submitted user message.",
-          },
-          REQUEST_STOP: {
-            effect: "recordStopIdle",
-            description: "Advances the stop boundary while idle.",
-          },
+          START_TURN: { to: "running", effect: "startTurn", description: "Starts a durable workflow turn for a newly submitted user message." },
+          REQUEST_STOP: { effect: "recordStop", description: "Advances the stop boundary while idle." },
         },
       },
       running: {
         description: "An agent workflow is actively executing and streaming replies for this thread.",
         on: {
-          ADVANCE_STEP: {
-            guard: "orderNonDecreasing",
-            effect: "advanceStep",
-            description:
-              "Updates the active order and pending assistant message when yielding or steering.",
-          },
-          REQUEST_STOP: {
-            to: "stopping",
-            effect: "requestStop",
-            description: "Marks the active turn as stopping so the worker aborts cleanly.",
-          },
-          HANDOFF_QUEUED: {
-            guard: "matchesWorkflow",
-            effect: "handoffQueued",
-            description: "Hands off directly to a follow-up workflow run for a queued user message.",
-          },
-          COMPLETE_TURN: {
-            to: "idle",
-            guard: "matchesWorkflow",
-            effect: "finishToIdle",
-            description: "Returns the thread to idle once the active workflow finishes.",
-          },
-          FAIL_TURN: {
-            to: "idle",
-            guard: "matchesWorkflow",
-            effect: "finishToIdle",
-            description: "Returns the thread to idle after an active workflow fails.",
-          },
+          ADVANCE_STEP: { guard: "orderNonDecreasing", effect: "advanceStep", description: "Updates the active order and pending assistant message when yielding or steering." },
+          REQUEST_STOP: { to: "stopping", effect: "requestStop", description: "Marks the active turn as stopping so the worker aborts cleanly." },
+          HANDOFF_QUEUED: { guard: "matchesWorkflow", effect: "handoffQueued", description: "Hands off directly to a follow-up workflow run for a queued user message." },
+          COMPLETE_TURN: { to: "idle", guard: "matchesWorkflow", effect: "finishToIdle", description: "Returns the thread to idle once the active workflow finishes." },
+          FAIL_TURN: { to: "idle", guard: "matchesWorkflow", effect: "finishToIdle", description: "Returns the thread to idle after an active workflow fails." },
         },
       },
       stopping: {
         description: "The user requested a stop; waiting for the active workflow to finish unwinding.",
         on: {
-          REQUEST_STOP: {
-            effect: "extendStop",
-            description: "Extends the stop boundary if additional messages were queued before teardown.",
-          },
-          HANDOFF_QUEUED: {
-            to: "running",
-            guard: "matchesWorkflow",
-            effect: "handoffQueued",
-            description:
-              "Starts a follow-up workflow for a new user message submitted after the stop request.",
-          },
-          COMPLETE_TURN: {
-            to: "idle",
-            guard: "matchesWorkflow",
-            effect: "finishToIdle",
-            description: "Returns the thread to idle once the stopped workflow completes teardown.",
-          },
-          FAIL_TURN: {
-            to: "idle",
-            guard: "matchesWorkflow",
-            effect: "finishToIdle",
-            description: "Returns the thread to idle once the stopped workflow terminates with failure.",
-          },
+          REQUEST_STOP: { effect: "recordStop", description: "Extends the stop boundary if additional messages were queued before teardown." },
+          HANDOFF_QUEUED: { to: "running", guard: "matchesWorkflow", effect: "handoffQueued", description: "Starts a follow-up workflow for a new user message submitted after the stop request." },
+          COMPLETE_TURN: { to: "idle", guard: "matchesWorkflow", effect: "finishToIdle", description: "Returns the thread to idle once the stopped workflow completes teardown." },
+          FAIL_TURN: { to: "idle", guard: "matchesWorkflow", effect: "finishToIdle", description: "Returns the thread to idle once the stopped workflow terminates with failure." },
         },
       },
     },
   },
   {
-    callers: {
-      host: () => true,
-    },
+    callers: { host: () => true },
     guards: {
       matchesWorkflow: (_ctx, { state, event }) => state.workflowId === event.workflowId,
       orderNonDecreasing: (_ctx, { state, event }) => event.activeOrder >= state.activeOrder,
     },
     effects: {
-      create: async () => ({
-        kind: "idle",
-        stoppedThroughOrder: -1,
-      }),
+      create: async () => ({ kind: "idle", stoppedThroughOrder: -1 }),
       startTurn: async (_ctx, { state, event }) => ({
         kind: "running",
         workflowId: event.workflowId,
@@ -167,7 +91,7 @@ export const agentThread = defineMachine(
         activeOrder: event.activeOrder,
         assistantMessageId: event.assistantMessageId,
       }),
-      recordStopIdle: async (_ctx, { state, event }) => ({
+      recordStop: async (_ctx, { state, event }) => ({
         ...state,
         stoppedThroughOrder: Math.max(state.stoppedThroughOrder, event.stoppedThroughOrder),
       }),
@@ -176,15 +100,7 @@ export const agentThread = defineMachine(
         workflowId: state.workflowId,
         activeOrder: state.activeOrder,
         assistantMessageId: state.assistantMessageId,
-        stoppedThroughOrder: Math.max(
-          state.stoppedThroughOrder,
-          event.stoppedThroughOrder,
-          state.activeOrder,
-        ),
-      }),
-      extendStop: async (_ctx, { state, event }) => ({
-        ...state,
-        stoppedThroughOrder: Math.max(state.stoppedThroughOrder, event.stoppedThroughOrder),
+        stoppedThroughOrder: Math.max(state.stoppedThroughOrder, event.stoppedThroughOrder, state.activeOrder),
       }),
       handoffQueued: async (_ctx, { state, event }) => ({
         kind: "running",
