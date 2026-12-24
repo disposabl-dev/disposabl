@@ -980,6 +980,7 @@ export const runStep = internalAction({
           finishReason: shouldYield ? "tool-calls" : "length",
           ...(usagePayload ? { usage: usagePayload } : {}),
           ...(toolResults.length > 0 ? { toolResults } : {}),
+          ...(activeOrder > order ? { activeOrder } : {}),
           createNextPending: true,
         });
         if (!committed.committed || !committed.nextAssistantMessageId) return { kind: "done" as const };
@@ -987,7 +988,7 @@ export const runStep = internalAction({
           kind: "continue" as const,
           userMessageId,
           assistantMessageId: committed.nextAssistantMessageId,
-          order,
+          order: activeOrder,
           nextStepIndex: stepIndex + 1,
           resume: shouldYield,
           outputContinuations: shouldContinueOutput ? outputContinuations + 1 : outputContinuations,
@@ -1015,6 +1016,7 @@ export const runStep = internalAction({
         finishReason: mapFinishReason(res.stopReason),
         ...(usagePayload ? { usage: usagePayload } : {}),
         ...(toolResults.length > 0 ? { toolResults } : {}),
+        ...(activeOrder > order ? { activeOrder } : {}),
         ...(nextQueued ? { createNextPending: true, nextOrder: nextQueued.order } : {}),
       });
       if (nextQueued && committed.committed && committed.nextAssistantMessageId) {

@@ -50,6 +50,19 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         },
         Name
       >;
+      getStatus: FunctionReference<
+        "query",
+        "internal",
+        { threadId?: string; userId: string },
+        {
+          activeOrder: number | null;
+          isActive: boolean;
+          metadata?: Metadata;
+          status: "idle" | "running" | "stopping";
+          threadId: string | null;
+        },
+        Name
+      >;
       sendMessage: FunctionReference<
         "mutation",
         "internal",
@@ -61,7 +74,12 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           threadId?: string;
           userId: string;
         },
-        { assistantMessageId: string; threadId: string; userMessageId: string },
+        {
+          assistantMessageId: string;
+          steered: boolean;
+          threadId: string;
+          userMessageId: string;
+        },
         Name
       >;
       stopMessage: FunctionReference<
@@ -184,6 +202,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         "mutation",
         "internal",
         {
+          activeOrder?: number;
           assistantMessageId: string;
           content: string | Array<any>;
           createNextPending?: boolean;

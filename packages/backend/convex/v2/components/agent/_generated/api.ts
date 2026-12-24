@@ -8,6 +8,8 @@
  * @module
  */
 
+import type * as machine from "../machine.js";
+import type * as machines from "../machines.js";
 import type * as messages from "../messages.js";
 import type * as persistence from "../persistence.js";
 import type * as streams from "../streams.js";
@@ -21,6 +23,8 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
+  machine: typeof machine;
+  machines: typeof machines;
   messages: typeof messages;
   persistence: typeof persistence;
   streams: typeof streams;
@@ -39,5 +43,6 @@ export const internal: FilterApi<
 
 export const components = componentsGeneric() as unknown as {
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  stateMachines: import("@convex-dev/state-machines/_generated/component.js").ComponentApi<"stateMachines">;
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
 };

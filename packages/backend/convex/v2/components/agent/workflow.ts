@@ -1,9 +1,10 @@
 import { abortStream, saveMessage, vUsage } from "@convex-dev/agent";
-import { defineWorkflow, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
+import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
 import type { FunctionHandle } from "convex/server";
 import { v } from "convex/values";
-import { components } from "./_generated/api.js";
-import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server.js";
+import { components, internal } from "./_generated/api.js";
+import { query } from "./_generated/server.js";
+import { agentThread, internalMutation, mutation } from "./machines.js";
 import { vMetadata } from "./schema.js";
 
 const FAIL_TEXT = "Generation failed";
@@ -60,101 +61,6 @@ const vToolResultInput = v.object({
   isError: v.optional(v.boolean()),
 });
 
-async function commitStepHandler(
-  ctx: Pick<MutationCtx, "runQuery" | "runMutation">,
-  args: {
-    userId: string;
-    threadId: string;
-    assistantMessageId: string;
-    order: number;
-    status: "success" | "failed";
-    content: string | Array<any>;
-    error?: string;
-    model?: string;
-    provider?: string;
-    finishReason?:
-      | "stop"
-      | "length"
-      | "content-filter"
-      | "tool-calls"
-      | "error"
-      | "other"
-      | "unknown"
-      | "interrupted";
-    usage?: {
-      promptTokens?: number;
-      completionTokens?: number;
-      totalTokens?: number;
-      reasoningTokens?: number;
-      cachedInputTokens?: number;
-    };
-    toolResults?: Array<{
-      toolCallId: string;
-      toolName: string;
-      output: unknown;
-      isError?: boolean;
-    }>;
-    createNextPending?: boolean;
-    nextOrder?: number;
-  },
-): Promise<{ committed: boolean; nextAssistantMessageId?: string }> {
-  const [msg] = await ctx.runQuery(components.agent.messages.getMessagesByIds, {
-    messageIds: [args.assistantMessageId],
-    threadId: args.threadId,
-  });
-  if (!msg || msg.status !== "pending") return { committed: false };
-
-  await ctx.runMutation(components.agent.messages.updateMessage, {
-    messageId: args.assistantMessageId,
-    patch: {
-      status: args.status,
-      ...(args.error !== undefined ? { error: args.error } : {}),
-      ...(args.model !== undefined ? { model: args.model } : {}),
-      ...(args.provider !== undefined ? { provider: args.provider } : {}),
-      ...(args.finishReason !== undefined ? { finishReason: args.finishReason } : {}),
-      ...(args.usage !== undefined ? { usage: args.usage } : {}),
-      message: { role: "assistant", content: args.content },
-    },
-  });
-
-  if (args.toolResults && args.toolResults.length > 0) {
-    await saveMessage(ctx, components.agent, {
-      threadId: args.threadId,
-      userId: args.userId,
-      order: args.order,
-      metadata: { status: "success" },
-      message: {
-        role: "tool",
-        content: args.toolResults.map((r) => ({
-          type: "tool-result" as const,
-          toolCallId: r.toolCallId,
-          toolName: r.toolName,
-          output: r.isError
-            ? typeof r.output === "string"
-              ? { type: "error-text" as const, value: r.output }
-              : { type: "error-json" as const, value: r.output as never }
-            : typeof r.output === "string"
-              ? { type: "text" as const, value: r.output }
-              : { type: "json" as const, value: r.output as never },
-        })),
-      },
-    });
-  }
-
-  if (args.createNextPending) {
-    const next = await saveMessage(ctx, components.agent, {
-      threadId: args.threadId,
-      userId: args.userId,
-      order: args.nextOrder ?? args.order,
-      message: { role: "assistant", content: "" },
-      metadata: { status: "pending" },
-    });
-    return { committed: true, nextAssistantMessageId: next.messageId };
-  }
-
-  return { committed: true };
-}
-
 export const commitStep = mutation({
   args: {
     userId: v.string(),
@@ -171,12 +77,97 @@ export const commitStep = mutation({
     toolResults: v.optional(v.array(vToolResultInput)),
     createNextPending: v.optional(v.boolean()),
     nextOrder: v.optional(v.number()),
+    activeOrder: v.optional(v.number()),
   },
   returns: v.object({
     committed: v.boolean(),
     nextAssistantMessageId: v.optional(v.string()),
   }),
-  handler: commitStepHandler,
+  handler: async (ctx, args) => {
+    const [[msg], threadRow] = await Promise.all([
+      ctx.runQuery(components.agent.messages.getMessagesByIds, {
+        messageIds: [args.assistantMessageId],
+        threadId: args.threadId,
+      }),
+      ctx.db
+        .query("agentThreads")
+        .withIndex("by_threadId", (q) => q.eq("threadId", args.threadId))
+        .unique(),
+    ]);
+    if (!msg || msg.status !== "pending") return { committed: false };
+    if (
+      threadRow &&
+      (threadRow.state.kind === "stopping" || threadRow.state.stoppedThroughOrder >= args.order)
+    ) {
+      return { committed: false };
+    }
+
+    await ctx.runMutation(components.agent.messages.updateMessage, {
+      messageId: args.assistantMessageId,
+      patch: {
+        status: args.status,
+        ...(args.error !== undefined ? { error: args.error } : {}),
+        ...(args.model !== undefined ? { model: args.model } : {}),
+        ...(args.provider !== undefined ? { provider: args.provider } : {}),
+        ...(args.finishReason !== undefined ? { finishReason: args.finishReason } : {}),
+        ...(args.usage !== undefined ? { usage: args.usage } : {}),
+        message: { role: "assistant", content: args.content },
+      },
+    });
+
+    if (args.toolResults && args.toolResults.length > 0) {
+      await saveMessage(ctx, components.agent, {
+        threadId: args.threadId,
+        userId: args.userId,
+        order: args.order,
+        metadata: { status: "success" },
+        message: {
+          role: "tool",
+          content: args.toolResults.map((r) => ({
+            type: "tool-result" as const,
+            toolCallId: r.toolCallId,
+            toolName: r.toolName,
+            output: r.isError
+              ? typeof r.output === "string"
+                ? { type: "error-text" as const, value: r.output }
+                : { type: "error-json" as const, value: r.output as never }
+              : typeof r.output === "string"
+                ? { type: "text" as const, value: r.output }
+                : { type: "json" as const, value: r.output as never },
+          })),
+        },
+      });
+    }
+
+    if (args.createNextPending) {
+      const nextOrder = args.nextOrder ?? args.order;
+      const next = await saveMessage(ctx, components.agent, {
+        threadId: args.threadId,
+        userId: args.userId,
+        order: nextOrder,
+        message: { role: "assistant", content: "" },
+        metadata: { status: "pending" },
+      });
+      if (threadRow) {
+        await agentThread.trySend(ctx, threadRow._id, {
+          type: "ADVANCE_STEP",
+          activeOrder: Math.max(nextOrder, args.activeOrder ?? nextOrder),
+          assistantMessageId: next.messageId,
+        });
+      }
+      return { committed: true, nextAssistantMessageId: next.messageId };
+    }
+
+    if (threadRow && args.activeOrder !== undefined && args.activeOrder > args.order) {
+      await agentThread.trySend(ctx, threadRow._id, {
+        type: "ADVANCE_STEP",
+        activeOrder: args.activeOrder,
+        assistantMessageId: args.assistantMessageId,
+      });
+    }
+
+    return { committed: true };
+  },
 });
 
 export const getTurnContext = query({
@@ -200,11 +191,15 @@ export const getTurnContext = query({
   }),
   handler: async (ctx, { threadId, assistantMessageId, userMessageId, afterOrder }) => {
     const ids = userMessageId ? [assistantMessageId, userMessageId] : [assistantMessageId];
-    const [msgs, session, recent] = await Promise.all([
+    const [msgs, threadRow, session, recent] = await Promise.all([
       ctx.runQuery(components.agent.messages.getMessagesByIds, {
         messageIds: ids,
         threadId,
       }),
+      ctx.db
+        .query("agentThreads")
+        .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+        .unique(),
       ctx.db
         .query("fxSessions")
         .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
@@ -220,14 +215,23 @@ export const getTurnContext = query({
     ]);
     const assistantMsg = msgs[0];
     const promptMsg = userMessageId ? msgs[1] : null;
+    const stoppedThrough = threadRow?.state.stoppedThroughOrder ?? -1;
+    const stopped =
+      !assistantMsg ||
+      assistantMsg.status !== "pending" ||
+      threadRow?.state.kind === "stopping" ||
+      stoppedThrough >= assistantMsg.order;
     const queuedUserMessages = recent
       ? recent.page
-          .filter((m) => m.message?.role === "user" && m.order > afterOrder!)
+          .filter(
+            (m) =>
+              m.message?.role === "user" && m.order > afterOrder! && m.order > stoppedThrough,
+          )
           .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)
           .map((m) => ({ id: m._id, order: m.order, content: m.message!.content }))
       : [];
     return {
-      stopped: !assistantMsg || assistantMsg.status !== "pending",
+      stopped,
       ...(promptMsg?.message?.content !== undefined
         ? { promptContent: promptMsg.message.content }
         : {}),
@@ -274,37 +278,98 @@ export const finished = internalMutation({
   returns: v.null(),
   handler: async (ctx, { workflowId, result, context }) => {
     await ctx.scheduler.runAfter(86_400_000, components.workflow.workflow.cleanup, { workflowId });
-    if (result.kind === "success") return null;
 
-    await abortStream(ctx, components.agent, {
-      threadId: context.threadId,
-      order: context.order,
-      reason: FAIL_TEXT,
-    }).catch(() => {});
+    const threadRow = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", context.threadId))
+      .unique();
 
-    const recent = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-      threadId: context.threadId,
-      order: "desc",
-      statuses: ["pending"],
-      paginationOpts: { cursor: null, numItems: 5 },
-    });
-    for (const pending of recent.page) {
+    if (result.kind !== "success") {
       await abortStream(ctx, components.agent, {
         threadId: context.threadId,
-        order: pending.order,
+        order: context.order,
         reason: FAIL_TEXT,
       }).catch(() => {});
-      await commitStepHandler(ctx, {
-        userId: context.userId,
+
+      const pendingPage = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
         threadId: context.threadId,
-        assistantMessageId: pending._id,
-        order: pending.order,
-        status: "failed",
-        content: FAIL_TEXT,
-        error: FAIL_TEXT,
-        finishReason: "error",
+        order: "desc",
+        statuses: ["pending"],
+        paginationOpts: { cursor: null, numItems: 5 },
       });
+      for (const pending of pendingPage.page) {
+        await abortStream(ctx, components.agent, {
+          threadId: context.threadId,
+          order: pending.order,
+          reason: FAIL_TEXT,
+        }).catch(() => {});
+        await ctx.runMutation(components.agent.messages.updateMessage, {
+          messageId: pending._id,
+          patch: {
+            status: "failed",
+            error: FAIL_TEXT,
+            finishReason: "error",
+            message: { role: "assistant", content: FAIL_TEXT },
+          },
+        });
+      }
+      if (threadRow) {
+        await agentThread.trySend(ctx, threadRow._id, { type: "FAIL_TURN", workflowId });
+      }
+      return null;
     }
+
+    if (threadRow && threadRow.state.kind !== "idle" && threadRow.state.workflowId === workflowId) {
+      const activeState = threadRow.state;
+      const recent = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
+        threadId: context.threadId,
+        order: "desc",
+        statuses: ["success"],
+        paginationOpts: { cursor: null, numItems: 10 },
+      });
+      const queued = recent.page
+        .filter(
+          (m) =>
+            m.message?.role === "user" &&
+            m.order > activeState.activeOrder &&
+            m.order > activeState.stoppedThroughOrder,
+        )
+        .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)[0];
+
+      if (queued) {
+        const nextAssistant = await saveMessage(ctx, components.agent, {
+          threadId: context.threadId,
+          userId: context.userId,
+          order: queued.order,
+          message: { role: "assistant", content: "" },
+          metadata: { status: "pending" },
+        });
+        const nextTurn = {
+          userId: context.userId,
+          threadId: context.threadId,
+          userMessageId: queued._id,
+          assistantMessageId: nextAssistant.messageId,
+          order: queued.order,
+          runStepHandle: context.runStepHandle,
+        };
+        const nextWorkflowId = await start(ctx, internal.workflow.run, nextTurn, {
+          startAsync: true,
+          onComplete: internal.workflow.finished,
+          context: nextTurn,
+        });
+        await agentThread.send(ctx, threadRow._id, {
+          type: "HANDOFF_QUEUED",
+          workflowId,
+          nextWorkflowId,
+          activeOrder: queued.order,
+          assistantMessageId: nextAssistant.messageId,
+        });
+        return null;
+      }
+
+      await agentThread.trySend(ctx, threadRow._id, { type: "COMPLETE_TURN", workflowId });
+    }
+
     return null;
   },
 });
