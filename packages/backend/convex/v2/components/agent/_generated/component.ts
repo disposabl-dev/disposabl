@@ -151,7 +151,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           fileId?: string;
           idempotencyKey: string;
           threadId: string;
-          userId: string;
         },
         | { cursor: string; ok: true; staleFileIds: Array<string> }
         | { fenced: true; ok: false; staleFileIds: Array<string> },
@@ -164,7 +163,6 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           checkpointFileId: string | null;
           checkpointThrough: string | null;
-          headCursor: string | null;
           records: Array<{
             cursor: string;
             data: ArrayBuffer | null;
@@ -176,90 +174,8 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       saveCheckpoint: FunctionReference<
         "mutation",
         "internal",
-        { fileId: string; threadId: string; through: string; userId: string },
+        { fileId: string; threadId: string; through: string },
         { staleFileIds: Array<string> },
-        Name
-      >;
-    };
-    streams: {
-      addDelta: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          end: number;
-          fileRefs?: Array<{ fileId: string; url: string }>;
-          parts: Array<any>;
-          start: number;
-          streamId: string;
-        },
-        boolean,
-        Name
-      >;
-      create: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          agentName?: string;
-          format?: "UIMessageChunk" | "TextStreamPart";
-          model?: string;
-          order: number;
-          provider?: string;
-          providerOptions?: Record<string, Record<string, any>>;
-          stepOrder: number;
-          threadId: string;
-          toolResultRows?: "perResult";
-          userId?: string;
-        },
-        string,
-        Name
-      >;
-      fail: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          finalDelta?: {
-            end: number;
-            parts: Array<any>;
-            start: number;
-            streamId: string;
-          };
-          reason: string;
-          streamId: string;
-        },
-        boolean,
-        Name
-      >;
-      finish: FunctionReference<
-        "mutation",
-        "internal",
-        {
-          finalDelta?: {
-            end: number;
-            parts: Array<any>;
-            start: number;
-            streamId: string;
-          };
-          streamId: string;
-        },
-        null,
-        Name
-      >;
-      heartbeat: FunctionReference<
-        "mutation",
-        "internal",
-        { streamId: string },
-        null,
-        Name
-      >;
-      list: FunctionReference<
-        "query",
-        "internal",
-        {
-          startOrder?: number;
-          statuses?: Array<"streaming" | "finished" | "aborted">;
-          threadId: string;
-        },
-        Array<any>,
         Name
       >;
     };
@@ -315,6 +231,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           afterOrder?: number;
           assistantMessageId: string;
+          includeStreams?: boolean;
           threadId: string;
           userMessageId?: string;
         },
@@ -332,6 +249,14 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
             resume: boolean;
           };
           stopped: boolean;
+          streams?: {
+            addDelta: string;
+            create: string;
+            fail: string;
+            finish: string;
+            heartbeat: string;
+            list: string;
+          };
         },
         Name
       >;

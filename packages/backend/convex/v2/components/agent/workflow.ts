@@ -1,6 +1,6 @@
 import { abortStream, saveMessage, vUsage } from "@convex-dev/agent";
 import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
-import type { FunctionHandle, FunctionReturnType } from "convex/server";
+import { createFunctionHandle, type FunctionHandle, type FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
 import { query, type QueryCtx } from "./_generated/server.js";
@@ -198,12 +198,22 @@ async function queuedMessages(ctx: QueryCtx, threadId: string, afterOrder: numbe
   }
 }
 
+const vStreamHandles = v.object({
+  create: v.string(),
+  heartbeat: v.string(),
+  addDelta: v.string(),
+  list: v.string(),
+  finish: v.string(),
+  fail: v.string(),
+});
+
 export const getTurnContext = query({
   args: {
     threadId: v.string(),
     assistantMessageId: v.string(),
     userMessageId: v.optional(v.string()),
     afterOrder: v.optional(v.number()),
+    includeStreams: v.optional(v.boolean()),
   },
   returns: v.object({
     stopped: v.boolean(),
@@ -212,6 +222,7 @@ export const getTurnContext = query({
     ),
     promptContent: v.optional(v.any()),
     metadata: v.optional(vMetadata),
+    streams: v.optional(vStreamHandles),
     queuedUserMessages: v.array(
       v.object({
         id: v.string(),
@@ -220,7 +231,10 @@ export const getTurnContext = query({
       }),
     ),
   }),
-  handler: async (ctx, { threadId, assistantMessageId, userMessageId, afterOrder }) => {
+  handler: async (
+    ctx,
+    { threadId, assistantMessageId, userMessageId, afterOrder, includeStreams },
+  ) => {
     const ids = userMessageId ? [assistantMessageId, userMessageId] : [assistantMessageId];
     const [msgs, threadRow] = await Promise.all([
       ctx.runQuery(components.agent.messages.getMessagesByIds, {
@@ -261,11 +275,33 @@ export const getTurnContext = query({
         if (queuedUserMessages.length === 10) break;
       }
     }
+    let streams:
+      | {
+          create: string;
+          heartbeat: string;
+          addDelta: string;
+          list: string;
+          finish: string;
+          fail: string;
+        }
+      | undefined;
+    if (includeStreams && !stopped && !replay) {
+      const [create, heartbeat, addDelta, list, finish, fail] = await Promise.all([
+        createFunctionHandle(components.agent.streams.create),
+        createFunctionHandle(components.agent.streams.heartbeat),
+        createFunctionHandle(components.agent.streams.addDelta),
+        createFunctionHandle(components.agent.streams.list),
+        createFunctionHandle(components.agent.streams.finish),
+        createFunctionHandle(components.agent.streams.fail),
+      ]);
+      streams = { create, heartbeat, addDelta, list, finish, fail };
+    }
     return {
       stopped,
       replay,
       ...(promptMsg?.message?.content !== undefined ? { promptContent: promptMsg.message.content } : {}),
-      ...(threadRow?.session.metadata !== undefined ? { metadata: threadRow.session.metadata } : {}),
+      ...(threadRow?.metadata !== undefined ? { metadata: threadRow.metadata } : {}),
+      ...(streams !== undefined ? { streams } : {}),
       queuedUserMessages,
     };
   },

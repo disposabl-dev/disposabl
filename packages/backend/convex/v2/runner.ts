@@ -73,10 +73,11 @@ export const runStep = internalAction({
     const initialCtx = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
       threadId,
       assistantMessageId,
+      includeStreams: true,
       ...(!resume && outputContinuations === 0 ? { userMessageId } : {}),
     });
     if (initialCtx.replay) return nextStep(initialCtx.replay);
-    if (initialCtx.stopped) return { kind: "done" as const };
+    if (initialCtx.stopped || !initialCtx.streams) return { kind: "done" as const };
 
     const turn = { userId, threadId, assistantMessageId, order };
     const fail = async (error: string) => {
@@ -164,7 +165,7 @@ export const runStep = internalAction({
     });
 
     let fxTurn: FxEngineTurn | null = null;
-    const streamComponent = { streams: components.agentV2.streams } as unknown as AgentComponent;
+    const streamComponent = { streams: initialCtx.streams } as unknown as AgentComponent;
     const streamer = new DeltaStreamer(
       streamComponent,
       ctx,

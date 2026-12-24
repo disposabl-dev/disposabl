@@ -82,7 +82,7 @@ export const getStatus = query({
       status,
       isActive,
       activeOrder,
-      ...(row?.session.metadata !== undefined ? { metadata: row.session.metadata } : {}),
+      ...(row?.metadata !== undefined ? { metadata: row.metadata } : {}),
     };
   },
 });
@@ -135,7 +135,7 @@ export const getMessages = query({
 
     return {
       threadId: thread._id,
-      ...(row?.session.metadata !== undefined ? { metadata: row.session.metadata } : {}),
+      ...(row?.metadata !== undefined ? { metadata: row.metadata } : {}),
       ...messages,
       streams,
     };
@@ -204,14 +204,14 @@ export const sendMessage = mutation({
         {
           userId,
           threadId: resolvedThreadId,
-          session: { metadata: metadata ?? {}, head: 0, checkpoint: null },
+          metadata: metadata ?? {},
         },
         { type: "CREATE" },
       );
       threadRow = (await ctx.db.get("agentThreads", id))!;
     } else if (metadata !== undefined)
       await ctx.db.patch("agentThreads", threadRow._id, {
-        session: { ...threadRow.session, metadata: { ...threadRow.session.metadata, ...metadata } },
+        metadata: { ...threadRow.metadata, ...metadata },
       });
 
     const content = text

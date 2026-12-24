@@ -36,14 +36,14 @@ export default defineSchema({
     userId: v.string(),
     threadId: v.string(),
     state: agentThreadState,
-    // The durable libfx journal belongs to the conversation, across all turn states.
-    session: v.object({
-      // eslint-disable-next-line machines/no-optional-on-machine-tables -- App metadata survives every turn.
-      metadata: vMetadata,
-      head: v.number(),
-      // eslint-disable-next-line machines/no-optional-on-machine-tables -- Only compaction creates a checkpoint.
-      checkpoint: v.union(v.null(), v.object({ through: v.string(), fileId: v.string() })),
-    }),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- App metadata survives every turn.
+    metadata: vMetadata,
+  }).index("by_threadId", ["threadId"]),
+
+  fxCheckpoints: defineTable({
+    threadId: v.string(),
+    through: v.number(),
+    fileId: v.string(),
   }).index("by_threadId", ["threadId"]),
 
   fxJournal: defineTable({

@@ -141,7 +141,6 @@ export const createPersistence = (ctx: ActionCtx, userId: string, threadId: stri
       ...(cpData &&
         state.checkpointThrough && { checkpoint: { through: state.checkpointThrough, data: cpData } }),
       ...(valid.length && { journal: valid }),
-      head: state.headCursor,
     };
   },
   async append({ expected, idempotencyKey, data }) {
@@ -151,7 +150,6 @@ export const createPersistence = (ctx: ActionCtx, userId: string, threadId: stri
     let res;
     try {
       res = await ctx.runMutation(components.agentV2.persistence.append, {
-        userId,
         threadId,
         expected,
         idempotencyKey,
@@ -170,7 +168,6 @@ export const createPersistence = (ctx: ActionCtx, userId: string, threadId: stri
     let staleFileIds: string[];
     try {
       ({ staleFileIds } = await ctx.runMutation(components.agentV2.persistence.saveCheckpoint, {
-        userId,
         threadId,
         through,
         fileId,

@@ -1,11 +1,24 @@
 import { v } from "convex/values";
-import { query } from "./_generated/server.js";
-import { mutation } from "./machines.js";
+import { mutation, query, type QueryCtx } from "./_generated/server.js";
+
+async function currentHead(ctx: Pick<QueryCtx, "db">, threadId: string) {
+  const [latest, checkpoint] = await Promise.all([
+    ctx.db
+      .query("fxJournal")
+      .withIndex("by_threadId_and_seq", (q) => q.eq("threadId", threadId))
+      .order("desc")
+      .first(),
+    ctx.db
+      .query("fxCheckpoints")
+      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+      .unique(),
+  ]);
+  return { head: Math.max(latest?.seq ?? 0, checkpoint?.through ?? 0), checkpoint };
+}
 
 export const load = query({
   args: { threadId: v.string() },
   returns: v.object({
-    headCursor: v.union(v.string(), v.null()),
     checkpointThrough: v.union(v.string(), v.null()),
     checkpointFileId: v.union(v.string(), v.null()),
     records: v.array(
@@ -17,23 +30,19 @@ export const load = query({
     ),
   }),
   handler: async (ctx, { threadId }) => {
-    const row = await ctx.db
-      .query("agentThreads")
+    const checkpoint = await ctx.db
+      .query("fxCheckpoints")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
-    if (!row) {
-      return { headCursor: null, checkpointThrough: null, checkpointFileId: null, records: [] };
-    }
-    const afterSeq = Number(row.session.checkpoint?.through ?? 0);
+    const afterSeq = checkpoint?.through ?? 0;
     const rows = await ctx.db
       .query("fxJournal")
       .withIndex("by_threadId_and_seq", (q) => q.eq("threadId", threadId).gt("seq", afterSeq))
       .order("asc")
       .collect();
     return {
-      headCursor: row.session.head ? String(row.session.head) : null,
-      checkpointThrough: row.session.checkpoint?.through ?? null,
-      checkpointFileId: row.session.checkpoint?.fileId ?? null,
+      checkpointThrough: checkpoint ? String(checkpoint.through) : null,
+      checkpointFileId: checkpoint?.fileId ?? null,
       records: rows.map((r) => ({
         cursor: String(r.seq),
         data: r.data ?? null,
@@ -45,7 +54,6 @@ export const load = query({
 
 export const append = mutation({
   args: {
-    userId: v.string(),
     threadId: v.string(),
     expected: v.union(v.string(), v.null()),
     idempotencyKey: v.string(),
@@ -56,7 +64,7 @@ export const append = mutation({
     v.object({ ok: v.literal(true), cursor: v.string(), staleFileIds: v.array(v.string()) }),
     v.object({ ok: v.literal(false), fenced: v.literal(true), staleFileIds: v.array(v.string()) }),
   ),
-  handler: async (ctx, { userId, threadId, expected, idempotencyKey, data, fileId }) => {
+  handler: async (ctx, { threadId, expected, idempotencyKey, data, fileId }) => {
     if ((data === undefined) === (fileId === undefined))
       throw new Error("Expected one journal payload.");
     const dup = await ctx.db
@@ -70,16 +78,13 @@ export const append = mutation({
       return { ok: true as const, cursor: String(dup.seq), staleFileIds };
     }
 
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
-    if (!row || row.userId !== userId || row.session.head !== Number(expected)) {
+    const { head } = await currentHead(ctx, threadId);
+    const expectedHead = head === 0 ? null : String(head);
+    if (expected !== expectedHead) {
       return { ok: false as const, fenced: true as const, staleFileIds: fileId ? [fileId] : [] };
     }
 
-    const seq = row.session.head + 1;
-    const cursor = String(seq);
+    const seq = head + 1;
     await ctx.db.insert("fxJournal", {
       threadId,
       seq,
@@ -87,40 +92,38 @@ export const append = mutation({
       ...(data !== undefined && { data }),
       ...(fileId !== undefined && { fileId }),
     });
-    await ctx.db.patch("agentThreads", row._id, { session: { ...row.session, head: seq } });
-    return { ok: true as const, cursor, staleFileIds: [] };
+    return { ok: true as const, cursor: String(seq), staleFileIds: [] };
   },
 });
 
 export const saveCheckpoint = mutation({
   args: {
-    userId: v.string(),
     threadId: v.string(),
     through: v.string(),
     fileId: v.string(),
   },
   returns: v.object({ staleFileIds: v.array(v.string()) }),
-  handler: async (ctx, { userId, threadId, through, fileId }) => {
-    const staleFileIds: string[] = [];
-    const row = await ctx.db
-      .query("agentThreads")
-      .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
-      .unique();
-    if (
-      !row ||
-      row.userId !== userId ||
-      !Number.isSafeInteger(Number(through)) ||
-      Number(through) > row.session.head ||
-      Number(through) <= Number(row.session.checkpoint?.through ?? 0)
-    ) {
-      return { staleFileIds: row?.session.checkpoint?.fileId === fileId ? [] : [fileId] };
-    }
-    if (row.session.checkpoint && row.session.checkpoint.fileId !== fileId)
-      staleFileIds.push(row.session.checkpoint.fileId);
-    await ctx.db.patch("agentThreads", row._id, {
-      session: { ...row.session, checkpoint: { through, fileId } },
-    });
+  handler: async (ctx, { threadId, through, fileId }) => {
     const seq = Number(through);
+    const { head, checkpoint } = await currentHead(ctx, threadId);
+    if (
+      !Number.isSafeInteger(seq) ||
+      seq <= 0 ||
+      String(seq) !== through ||
+      seq > head ||
+      seq <= (checkpoint?.through ?? 0)
+    ) {
+      return { staleFileIds: checkpoint?.fileId === fileId ? [] : [fileId] };
+    }
+
+    const staleFileIds: string[] = [];
+    if (checkpoint) {
+      if (checkpoint.fileId !== fileId) staleFileIds.push(checkpoint.fileId);
+      await ctx.db.patch("fxCheckpoints", checkpoint._id, { through: seq, fileId });
+    } else {
+      await ctx.db.insert("fxCheckpoints", { threadId, through: seq, fileId });
+    }
+
     const stale = await ctx.db
       .query("fxJournal")
       .withIndex("by_threadId_and_seq", (q) => q.eq("threadId", threadId).lte("seq", seq))
