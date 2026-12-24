@@ -9,10 +9,13 @@ import {
   vStreamArgs,
   vStreamUIMessagesReturnValue,
 } from "@convex-dev/agent";
+import { start } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { components } from "./_generated/api.js";
-import { mutation, query, type QueryCtx } from "./_generated/server.js";
+import { components, internal } from "./_generated/api.js";
+import { query, type QueryCtx } from "./_generated/server.js";
+import { agentThread, mutation } from "./machines.js";
+import { vMetadata } from "./schema.js";
 
 const DEFAULT_PAGINATION = { cursor: null, numItems: 5 };
 const PENDING_TEXT = "";
@@ -34,13 +37,10 @@ const attachmentArg = v.object({
 const getMessagesReturnValue = v.object({
   ...vStreamUIMessagesReturnValue.fields,
   threadId: v.union(v.string(), v.null()),
+  metadata: v.optional(vMetadata),
 });
 
-async function resolveThread(
-  ctx: Pick<QueryCtx, "runQuery">,
-  userId: string,
-  threadId?: string,
-) {
+async function resolveThread(ctx: Pick<QueryCtx, "runQuery">, userId: string, threadId?: string) {
   if (threadId !== undefined) {
     const thread = await ctx.runQuery(components.agent.threads.getThread, { threadId });
     return thread && thread.userId === userId ? thread : null;
@@ -52,6 +52,40 @@ async function resolveThread(
   });
   return latest.page[0] ?? null;
 }
+
+export const getStatus = query({
+  args: {
+    userId: v.string(),
+    threadId: v.optional(v.string()),
+  },
+  returns: v.object({
+    threadId: v.union(v.string(), v.null()),
+    status: v.union(v.literal("idle"), v.literal("running"), v.literal("stopping")),
+    isActive: v.boolean(),
+    activeOrder: v.union(v.number(), v.null()),
+    metadata: v.optional(vMetadata),
+  }),
+  handler: async (ctx, { userId, threadId }) => {
+    const thread = await resolveThread(ctx, userId, threadId);
+    if (!thread) {
+      return { threadId: null, status: "idle" as const, isActive: false, activeOrder: null };
+    }
+    const row = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", thread._id))
+      .unique();
+    const status = row?.state.kind ?? "idle";
+    const isActive = status !== "idle";
+    const activeOrder = row && row.state.kind !== "idle" ? row.state.activeOrder : null;
+    return {
+      threadId: thread._id,
+      status,
+      isActive,
+      activeOrder,
+      ...(row?.session.metadata !== undefined ? { metadata: row.session.metadata } : {}),
+    };
+  },
+});
 
 export const getMessages = query({
   args: {
@@ -74,7 +108,7 @@ export const getMessages = query({
       };
     }
 
-    const [messages, streams] = await Promise.all([
+    const [messages, streams, row] = await Promise.all([
       listUIMessages(ctx, components.agent, {
         threadId: thread._id,
         paginationOpts: paginationOpts ?? DEFAULT_PAGINATION,
@@ -93,10 +127,15 @@ export const getMessages = query({
                 })
               : [],
           })),
+      ctx.db
+        .query("agentThreads")
+        .withIndex("by_threadId", (q) => q.eq("threadId", thread._id))
+        .unique(),
     ]);
 
     return {
       threadId: thread._id,
+      ...(row?.session.metadata !== undefined ? { metadata: row.session.metadata } : {}),
       ...messages,
       streams,
     };
@@ -109,13 +148,16 @@ export const sendMessage = mutation({
     threadId: v.optional(v.string()),
     message: v.optional(v.string()),
     attachments: v.optional(v.array(attachmentArg)),
+    metadata: v.optional(vMetadata),
+    runStepHandle: v.string(),
   },
   returns: v.object({
     threadId: v.string(),
     userMessageId: v.string(),
     assistantMessageId: v.string(),
+    steered: v.boolean(),
   }),
-  handler: async (ctx, { userId, threadId, message, attachments = [] }) => {
+  handler: async (ctx, { userId, threadId, message, attachments = [], metadata, runStepHandle }) => {
     const text = message?.trim() ?? "";
     if (!text && attachments.length === 0) {
       throw new ConvexError("Message cannot be empty.");
@@ -150,8 +192,27 @@ export const sendMessage = mutation({
     const existing = await resolveThread(ctx, userId, threadId);
     if (threadId !== undefined && !existing) throw new ConvexError("Thread not found.");
 
-    const resolvedThreadId =
-      existing?._id ?? (await createThread(ctx, components.agent, { userId }));
+    const resolvedThreadId = existing?._id ?? (await createThread(ctx, components.agent, { userId }));
+
+    let threadRow = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_threadId", (q) => q.eq("threadId", resolvedThreadId))
+      .unique();
+    if (!threadRow) {
+      const { id } = await agentThread.create(
+        ctx,
+        {
+          userId,
+          threadId: resolvedThreadId,
+          session: { metadata: metadata ?? {}, head: 0, checkpoint: null },
+        },
+        { type: "CREATE" },
+      );
+      threadRow = (await ctx.db.get("agentThreads", id))!;
+    } else if (metadata !== undefined)
+      await ctx.db.patch("agentThreads", threadRow._id, {
+        session: { ...threadRow.session, metadata: { ...threadRow.session.metadata, ...metadata } },
+      });
 
     const content = text
       ? fileParts.length
@@ -165,6 +226,17 @@ export const sendMessage = mutation({
       message: { role: "user", content },
     });
 
+    // If a turn is already running or stopping, keep one active workflow per thread;
+    // the worker will steer mid-turn or hand off on completion via HANDOFF_QUEUED.
+    if (threadRow.state.kind !== "idle") {
+      return {
+        threadId: resolvedThreadId,
+        userMessageId: savedUser.messageId,
+        assistantMessageId: threadRow.state.assistantMessageId,
+        steered: true,
+      };
+    }
+
     const savedAssistant = await saveMessage(ctx, components.agent, {
       threadId: resolvedThreadId,
       userId,
@@ -173,10 +245,32 @@ export const sendMessage = mutation({
       metadata: { status: "pending" },
     });
 
+    const turn = {
+      userId,
+      threadId: resolvedThreadId,
+      userMessageId: savedUser.messageId,
+      assistantMessageId: savedAssistant.messageId,
+      order: savedUser.message.order,
+      runStepHandle,
+    };
+    const workflowId = await start(ctx, internal.workflow.run, turn, {
+      startAsync: true,
+      onComplete: internal.workflow.finished,
+      context: turn,
+    });
+
+    await agentThread.send(ctx, threadRow._id, {
+      type: "START_TURN",
+      workflowId,
+      activeOrder: savedUser.message.order,
+      assistantMessageId: savedAssistant.messageId,
+    });
+
     return {
       threadId: resolvedThreadId,
       userMessageId: savedUser.messageId,
       assistantMessageId: savedAssistant.messageId,
+      steered: false,
     };
   },
 });
@@ -191,34 +285,47 @@ export const stopMessage = mutation({
     const thread = await resolveThread(ctx, userId, threadId);
     if (!thread) return false;
 
-    const [[latest], activeStreams] = await Promise.all([
+    const [recent, activeStreams, threadRow] = await Promise.all([
       listMessages(ctx, components.agent, {
         threadId: thread._id,
-        paginationOpts: { cursor: null, numItems: 1 },
+        paginationOpts: { cursor: null, numItems: 5 },
       }).then((res) => res.page),
       listStreams(ctx, components.agent, {
         threadId: thread._id,
         includeStatuses: ["streaming"],
       }),
+      ctx.db
+        .query("agentThreads")
+        .withIndex("by_threadId", (q) => q.eq("threadId", thread._id))
+        .unique(),
     ]);
 
     let stopped = false;
     for (const stream of activeStreams) {
-      if (await abortStream(ctx, components.agent, { streamId: stream.streamId, reason: STOPPED_TEXT })) {
+      if (
+        await abortStream(ctx, components.agent, {
+          streamId: stream.streamId,
+          reason: STOPPED_TEXT,
+        })
+      ) {
         stopped = true;
       }
     }
 
-    if (latest?.status === "pending") {
-      await ctx.runMutation(components.agent.messages.updateMessage, {
-        messageId: latest._id,
-        patch: {
-          status: "failed",
-          error: STOPPED_TEXT,
-          message: { role: "assistant", content: STOPPED_TEXT },
-        },
+    if (threadRow?.state.kind === "running") {
+      await ctx.runMutation(components.agent.messages.finalizeMessage, {
+        messageId: threadRow.state.assistantMessageId,
+        result: { status: "failed", error: STOPPED_TEXT },
       });
       stopped = true;
+    }
+
+    if (threadRow) {
+      const latestOrder = recent[0]?.order ?? -1;
+      await agentThread.trySend(ctx, threadRow._id, {
+        type: "REQUEST_STOP",
+        stoppedThroughOrder: latestOrder,
+      });
     }
 
     return stopped;
