@@ -31,7 +31,7 @@ import {
 import { buildBackgroundToolchainSyncCommand } from "../../agent/toolchainSync";
 import { resolveConvexToken } from "../../lib/convex";
 import { resolveGithubToken } from "../../lib/github";
-import { budget, checkCredits, CREDIT, deductCredits } from "../billing";
+import { checkCredits } from "../billing";
 
 export { getSandboxProvider, type SandboxProvider };
 export type SandboxExecResult = { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
@@ -41,12 +41,10 @@ export type ShellOptions = {
   userId: Id<"users">;
   login: () => Promise<Record<string, string>>;
   isHalted: () => Promise<boolean>;
-  getUnbilledNanos?: () => number;
 };
 
 const SANDBOX_SNAPSHOT = "disposabl-environment";
 const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: 3600 } as const;
-const SLOT_MS = 10 * 60_000;
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
@@ -177,7 +175,7 @@ async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => Promise
     lastWarmSyncAt.set(ref.key, now);
     peachReady = boat.exec(ctx, { ...ref, command: buildBackgroundToolchainSyncCommand(keyB64), timeoutSeconds: 10 }).then(() => undefined, () => undefined);
   }
-  return { ready: true as const, started: kind !== "warm", peachReady };
+  return { ready: true as const, peachReady };
 }
 
 function getCubicleClient() {
@@ -273,7 +271,7 @@ async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
     ];
     await client.execCommand(box.id, { argv: ["bash", "-lc", cmds.join("\n")], timeoutSeconds: 25 });
   }
-  return { box, started: existing?.state !== "running" };
+  return box;
 }
 
 async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: string; command: string; timeoutSeconds: number; signal: AbortSignal }): Promise<SandboxExecResult> {
@@ -311,31 +309,21 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
   }
 }
 
-export function createShell({ ctx, userId, login, isHalted, getUnbilledNanos }: ShellOptions) {
+export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
   const ref = sandboxRefFor(userId);
   const provider = getSandboxProvider();
-  const scheduleUptimeTick = async () => {
-    const now = Date.now();
-    const slot = Math.floor(now / SLOT_MS);
-    await ctx.scheduler.runAfter(Math.max(1_000, (slot + 1) * SLOT_MS - now), internal.v2.agent.sandbox.tick, {
-      userId,
-      provider,
-      slot,
-      startedAt: now,
-    });
-  };
+  const touch = () => ctx.runMutation(internal.v2.billing.touch, { userId, provider });
   async function prepare() {
-    let box: CubicleBox | null = null;
-    let started: boolean;
-    if (provider === "cubicle") {
-      ({ box, started } = await ensureCubicle(ref, isHalted));
-    } else {
+    const lease = await ctx.runQuery(internal.v2.billing.lease, { userId });
+    if (lease && (lease.stopping || lease.provider !== provider))
+      throw new ConvexError("Sandbox is changing. Please retry shortly.");
+    const box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
+    if (!box) {
       const b = await ensureBoat(ctx, ref, isHalted);
       if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
-      started = b.started;
       await b.peachReady;
     }
-    if (started) await scheduleUptimeTick();
+    await touch();
     if (await isHalted()) throw new ConvexError("Sandbox startup cancelled.");
     return { box, env: await login() };
   }
@@ -344,11 +332,13 @@ export function createShell({ ctx, userId, login, isHalted, getUnbilledNanos }: 
     const guard = async () => {
       signal.throwIfAborted();
       if (await isHalted()) throw new ConvexError("Stopped before command started.");
-      await checkCredits(ctx, userId, getUnbilledNanos?.() ?? 0);
+      await checkCredits(ctx, userId);
     };
     await guard();
     const { box, env: sessionEnv } = await (session ??= prepare());
     await guard();
+    await touch();
+    signal.throwIfAborted();
     const timeoutSeconds = clampTimeout(input.timeoutSeconds);
     const wrapped = wrapShellCommand(input.command, input);
     let result: SandboxExecResult;
@@ -385,104 +375,35 @@ async function isRunning(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvi
 }
 
 export const tick = internalAction({
-  args: {
-    userId: v.id("users"),
-    provider: v.union(v.literal("boat"), v.literal("cubicle")),
-    slot: v.number(),
-    startedAt: v.optional(v.number()),
-  },
+  args: { userId: v.id("users"), through: v.number() },
   handler: async (ctx, args): Promise<void> => {
-    const { userId, provider, slot, startedAt } = args;
-    const ref = sandboxRefFor(userId);
-    const running = await isRunning(ctx, ref, provider).catch(() => null);
-    if (running === false) return;
-    if (running === null) {
+    const { userId, through } = args;
+    const lease = await ctx.runQuery(internal.v2.billing.lease, { userId });
+    if (!lease || lease.through !== through || lease.stopping) return;
+    const running = await isRunning(ctx, sandboxRefFor(userId), lease.provider).catch(() => null);
+    const balance = running ? await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null) : null;
+    if (running === null || (running && !balance)) {
       await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.tick, args);
       return;
     }
-
-    const from = startedAt ?? slot * SLOT_MS;
-    const to = (slot + 1) * SLOT_MS;
-    const minutes = Math.floor(Math.max(0, to - from) / 60_000);
-    if (minutes === 0) {
-      await ctx.scheduler.runAfter(Math.max(60_000, (slot + 2) * SLOT_MS - Date.now()), internal.v2.agent.sandbox.tick, {
-        userId,
-        provider,
-        slot: slot + 1,
-        startedAt: from,
+    try {
+      await ctx.runMutation(internal.v2.billing.checkpoint, {
+        ...args,
+        running,
+        balance: !balance ? 0 : balance.enabled ? (balance.allowed ? balance.balance : 0) : undefined,
       });
-      return;
+    } catch {
+      await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.tick, args);
     }
-
-    const idempotencyKey = `v2:compute:${userId}:${provider}:${slot}`;
-    const costNanos = minutes * CREDIT;
-    const admission = await budget.begin(ctx, {
-      userId,
-      model: `${provider}/sandbox-compute`,
-      action: "agent.v2.sandbox",
-      messages: [],
-      tags: [{ dimension: "kind", value: "compute" }],
-      estimatedCostNanos: costNanos,
-      idempotencyKey,
-    });
-    if (admission.allowed) {
-      if (admission.reused) return;
-      await budget.settle(ctx, { requestId: admission.requestId, latencyMs: 0, costNanos });
-    }
-
-    const deducted = await deductCredits(ctx, {
-      userId,
-      credits: minutes,
-      idempotencyKey,
-      properties: { kind: "compute", provider, minutes },
-    });
-    let depleted = !admission.allowed;
-    if (!depleted && deducted.ok && deducted.enabled) {
-      if (deducted.balance !== null) {
-        depleted = deducted.balance <= 0;
-      } else {
-        const check = await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null);
-        if (check?.enabled) depleted = !check.allowed || check.balance <= 0;
-      }
-    }
-
-    if (depleted) {
-      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.stop, {
-        userId,
-        provider,
-        checkBalance: admission.allowed,
-      });
-      return;
-    }
-    await ctx.scheduler.runAfter(Math.max(60_000, (slot + 2) * SLOT_MS - Date.now()), internal.v2.agent.sandbox.tick, {
-      userId,
-      provider,
-      slot: slot + 1,
-    });
   },
 });
 
 export const stop = internalAction({
-  args: {
-    userId: v.id("users"),
-    provider: v.union(v.literal("boat"), v.literal("cubicle")),
-    checkBalance: v.optional(v.boolean()),
-  },
+  args: { userId: v.id("users"), provider: v.union(v.literal("boat"), v.literal("cubicle")), through: v.number() },
   handler: async (ctx, args): Promise<void> => {
-    const { userId, provider, checkBalance } = args;
-    if (checkBalance) {
-      const check = await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null);
-      if (check?.enabled && check.allowed && check.balance > 0) {
-        const now = Date.now();
-        const slot = Math.floor(now / SLOT_MS);
-        await ctx.scheduler.runAfter(Math.max(60_000, (slot + 1) * SLOT_MS - now), internal.v2.agent.sandbox.tick, {
-          userId,
-          provider,
-          slot,
-        });
-        return;
-      }
-    }
+    const { userId, through, provider } = args;
+    const lease = await ctx.runQuery(internal.v2.billing.lease, { userId });
+    if (!lease?.stopping || lease.through !== through || lease.provider !== provider) return;
     const ref = sandboxRefFor(userId);
     try {
       if (provider === "cubicle") {
@@ -493,7 +414,7 @@ export const stop = internalAction({
           if (!isBoatMissing(e)) throw e;
         });
       }
-      await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+      await ctx.runMutation(internal.v2.billing.stopped, { userId, through });
     } catch {
       await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.stop, args);
     }

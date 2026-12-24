@@ -2,6 +2,7 @@ import { authTables } from "@disposabl/kit/server/auth/schema";
 import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { v2Tables } from "./v2/schema";
 import {
   agentThreadState,
   appDomainState,
@@ -280,4 +281,6 @@ export default defineSchema({
   })
     .index("by_ownerId_key", ["ownerId", "key"])
     .index("by_boxId", ["boxId"]),
+
+  ...v2Tables,
 });

@@ -26,7 +26,6 @@ export type StepUsage = {
   completionTokens: number;
   cachedInputTokens: number;
   reasoningTokens: number;
-  costNanos: number;
   hasAny: boolean;
 };
 
@@ -119,24 +118,20 @@ export function createOpenRouterRuntime(p: {
       }
     }
 
-    const settleOnce = await reserve(
-      p.ctx,
-      {
-        userId: p.userId,
-        model,
-        action: `agent.v2.${purpose}`,
-        messages: budgetMessages,
-        tags: [
-          { dimension: "kind", value: "ai" },
-          { dimension: "provider", value: "openrouter" },
-          { dimension: "purpose", value: purpose },
-          { dimension: "thread", value: p.threadId },
-          ...(p.appId ? [{ dimension: "app", value: p.appId }] : []),
-        ],
-        idempotencyKey: `v2:${p.threadId}:o${p.order}:s${p.stepIndex}:${p.runId}:c${seq}`,
-      },
-      p.usage.costNanos,
-    );
+    const settleOnce = await reserve(p.ctx, {
+      userId: p.userId,
+      model,
+      action: `agent.v2.${purpose}`,
+      messages: budgetMessages,
+      tags: [
+        { dimension: "kind", value: "ai" },
+        { dimension: "provider", value: "openrouter" },
+        { dimension: "purpose", value: purpose },
+        { dimension: "thread", value: p.threadId },
+        ...(p.appId ? [{ dimension: "app", value: p.appId }] : []),
+      ],
+      idempotencyKey: `v2:${p.threadId}:o${p.order}:s${p.stepIndex}:${p.runId}:c${seq}`,
+    });
 
     let res: Response;
     try {
@@ -237,7 +232,7 @@ async function readUsage(res: Response, usage: StepUsage, settle: Awaited<Return
   usage.cachedInputTokens += cachedTokens ?? 0;
   usage.reasoningTokens += latest.completion_tokens_details?.reasoning_tokens ?? 0;
   usage.hasAny ||= promptTokens !== undefined || completionTokens !== undefined;
-  const settled = await settle({
+  await settle({
     promptTokens,
     completionTokens,
     cachedTokens,
@@ -246,5 +241,4 @@ async function readUsage(res: Response, usage: StepUsage, settle: Awaited<Return
     responseText: text,
     error,
   });
-  usage.costNanos += Math.max(0, settled.costNanos);
 }
