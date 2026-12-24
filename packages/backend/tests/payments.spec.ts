@@ -264,6 +264,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     APP_STORE_PRIVATE_KEY: process.env.APP_STORE_PRIVATE_KEY,
     GOOGLE_PLAY_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT,
     PUBLISHING_WEBHOOK_ORIGIN: process.env.PUBLISHING_WEBHOOK_ORIGIN,
+    CONVEX_SITE_URL: process.env.CONVEX_SITE_URL,
   };
 
   afterEach(() => {
@@ -541,6 +542,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
   });
 
   it("guards /payments/store webhook endpoint with STORE_WEBHOOK_SECRET", async () => {
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
     process.env.STORE_WEBHOOK_SECRET = "webhook_secret_42";
     const t = setupConvexPaymentsTest();
 
