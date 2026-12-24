@@ -50,7 +50,8 @@ export function AppsListScreen() {
   }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
 
   if (!isSplit && selectedApp) {
-    if (appSection === 'publish') {
+    const isOwner = selectedApp.access !== 'member'
+    if (isOwner && appSection === 'publish') {
       return (
         <PublishingWorkspace
           app={selectedApp}
@@ -60,7 +61,7 @@ export function AppsListScreen() {
         />
       )
     }
-    if (appSection === 'settings') {
+    if (isOwner && appSection === 'settings') {
       return <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
     }
     return <AppDetailView app={selectedApp} />
@@ -107,7 +108,9 @@ export function AppsListScreen() {
       renderRowWrapper={
         enableContextMenu
           ? (app, row) => {
-              const hasStores = app.platforms.includes('ios') || app.platforms.includes('android')
+              const isOwner = app.access !== 'member'
+              const hasStores =
+                isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
               const iosDep = app.deployments?.find((d) => d.platform === 'ios')
               const androidDep = app.deployments?.find((d) => d.platform === 'android')
               return (
@@ -126,18 +129,20 @@ export function AppsListScreen() {
                       </ContextMenu.ItemIcon>
                       Open details
                     </ContextMenu.Item>
-                    <ContextMenu.Item
-                      className="ds-menu-item"
-                      onClick={() => {
-                        hapticSelection()
-                        launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
-                      }}
-                    >
-                      <ContextMenu.ItemIcon ios={{ name: 'bubble.left' }}>
-                        <Glyph name="chat" size={14} />
-                      </ContextMenu.ItemIcon>
-                      Edit in Chat
-                    </ContextMenu.Item>
+                    {isOwner ? (
+                      <ContextMenu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
+                        }}
+                      >
+                        <ContextMenu.ItemIcon ios={{ name: 'bubble.left' }}>
+                          <Glyph name="chat" size={14} />
+                        </ContextMenu.ItemIcon>
+                        Edit in Chat
+                      </ContextMenu.Item>
+                    ) : null}
                     {platform === 'macos' && hasStores ? (
                       <ContextMenu.Item
                         className="ds-menu-item"

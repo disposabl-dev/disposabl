@@ -1,7 +1,7 @@
 import { v, type ObjectType } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { getOwnedApp } from "../apps/internal";
+import { getAppReadAccess, getOwnedApp } from "../apps/internal";
 import { latestDeployments } from "../deployments/internal";
 import { internalMutation, platform } from "../functions";
 import { brandDeployment, ensure, previewHostname, previewOriginFor } from "../lib/core";
@@ -91,8 +91,8 @@ export async function resolvePreview(ctx: QueryCtx, preview: Doc<"previews">, ap
 }
 export async function getPreview(ctx: QueryCtx, { userId, previewId }: ObjectType<typeof args>) {
   const preview = await ctx.db.get("previews", previewId),
-    app = preview ? await getOwnedApp(ctx, userId, preview.appId) : null;
-  return preview && app ? resolvePreview(ctx, preview, app) : null;
+    entry = preview ? await getAppReadAccess(ctx, userId, preview.appId) : null;
+  return preview && entry ? resolvePreview(ctx, preview, entry.app) : null;
 }
 
 export const get = platform.internalQuery({ platforms: true, description: "View app previews.", args, returns: getResult, handler: getPreview });
@@ -102,8 +102,9 @@ export const list = platform.internalQuery({
   args: { userId: v.id("users"), appId: v.id("apps") },
   returns: v.array(previewEntry),
   handler: async (ctx, { userId, appId }) => {
-    const app = await getOwnedApp(ctx, userId, appId);
-    if (!app) return [];
+    const entry = await getAppReadAccess(ctx, userId, appId);
+    if (!entry) return [];
+    const app = entry.app;
     const [pending, published, archived] = await Promise.all([
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).order("desc").take(25),
       ctx.db.query("previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).order("desc").take(25),

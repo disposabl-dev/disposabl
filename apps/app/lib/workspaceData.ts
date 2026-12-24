@@ -389,6 +389,7 @@ export type WorkspaceBackendData = {
     method: 'PUT' | 'POST'
     contentType: string
   } | null>
+  resolveDownloadUrl: (appId: string, url: string) => Promise<string>
   chat: WorkspaceChatData
 }
 
@@ -622,6 +623,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
   const reportContent = useCallback(async () => {}, [])
 
   const generateUploadUrl = useCallback(async () => null, [])
+  const resolveDownloadUrl = useCallback(async (_appId: string, url: string) => url, [])
 
   const chat = useMemo<WorkspaceChatData>(
     () => ({
@@ -657,6 +659,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       stopChatMessage,
       reportContent,
       generateUploadUrl,
+      resolveDownloadUrl,
       chat,
     }),
     [
@@ -672,6 +675,7 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       openCheckout,
       refreshBalance,
       reportContent,
+      resolveDownloadUrl,
       sendChatMessage,
       stopChatMessage,
     ],
@@ -827,6 +831,7 @@ export function useLiveWorkspaceData(
   const sendMutation = useMutation(api.agent.index.sendMessage)
   const stopMutation = useMutation(api.agent.index.stopMessage)
   const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
+  const getFileAction = useAction(api.files.getFile)
 
   const apps: AppItem[] = useMemo(() => {
     if (!liveApps) return []
@@ -995,6 +1000,21 @@ export function useLiveWorkspaceData(
     [uploadUrlMutation],
   )
 
+  const resolveDownloadUrl = useCallback(
+    async (appId: string, url: string) => {
+      if (!url.includes('/download?file=')) return url
+      try {
+        const parsed = new URL(url)
+        const fileId = parsed.searchParams.get('file')
+        if (!fileId) return url
+        return await getFileAction({ fileId, appId: parsed.searchParams.get('app') ?? appId })
+      } catch {
+        return url
+      }
+    },
+    [getFileAction],
+  )
+
   const chat = useMemo<WorkspaceChatData>(
     () => ({
       messages: liveMessages,
@@ -1033,6 +1053,7 @@ export function useLiveWorkspaceData(
       stopChatMessage,
       reportContent,
       generateUploadUrl,
+      resolveDownloadUrl,
       chat,
     }),
     [
@@ -1053,6 +1074,7 @@ export function useLiveWorkspaceData(
       openCheckout,
       refreshBalance,
       reportContent,
+      resolveDownloadUrl,
       sendChatMessage,
       stopChatMessage,
     ],

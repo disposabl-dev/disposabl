@@ -26,6 +26,7 @@ import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
 import type * as apps_secrets from "../apps/secrets.js";
 import type * as apps_settings from "../apps/settings.js";
+import type * as apps_sharing from "../apps/sharing.js";
 import type * as auth from "../auth.js";
 import type * as connections_auth from "../connections/auth.js";
 import type * as connections_flows from "../connections/flows.js";
@@ -97,6 +98,7 @@ declare const fullApi: ApiFromModules<{
   "apps/internal": typeof apps_internal;
   "apps/secrets": typeof apps_secrets;
   "apps/settings": typeof apps_settings;
+  "apps/sharing": typeof apps_sharing;
   auth: typeof auth;
   "connections/auth": typeof connections_auth;
   "connections/flows": typeof connections_flows;

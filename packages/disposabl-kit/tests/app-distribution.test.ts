@@ -1,10 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import {
+  appendAppIdToDownloadUrl,
   browserInstallUrl,
+  buildShareUrl,
   devSurfaceCommand,
   isDirectMobileDownloadUrl,
   isOfficialStoreUrl,
   orderedAppPlatforms,
+  parseShareTokenFromLocation,
   resolveBinaryArtifactUrl,
   resolveStoreUrl,
   sanitizeMobileMarkdownLinks,
@@ -112,5 +115,26 @@ describe('appDistribution helpers', () => {
   test('devSurfaceCommand formats ready-to-copy endpoints and CLI commands', () => {
     expect(devSurfaceCommand('snowglobe-3d', 'mcp')).toBe('https://snowglobe-3d.disposabl.dev/mcp')
     expect(devSurfaceCommand('snowglobe-3d', 'cli')).toBe('npx disposabl-cli snowglobe-3d')
+  })
+
+  test('share helpers parse tokens, build URLs, and tag /download links with appId', () => {
+    expect(parseShareTokenFromLocation('/share/abc123_XYZ-4567890123')).toBe(
+      'abc123_XYZ-4567890123',
+    )
+    expect(parseShareTokenFromLocation('/share', '?token=tok12345678901234567890')).toBe(
+      'tok12345678901234567890',
+    )
+    expect(buildShareUrl('tok123', 'https://www.disposabl.dev/')).toBe(
+      'https://www.disposabl.dev/share/tok123',
+    )
+    expect(
+      appendAppIdToDownloadUrl('https://www.disposabl.dev/download?file=f123', 'app_abc'),
+    ).toBe('https://www.disposabl.dev/download?file=f123&app=app_abc')
+    expect(
+      appendAppIdToDownloadUrl('https://www.disposabl.dev/download?file=f123&app=existing', 'app_abc'),
+    ).toBe('https://www.disposabl.dev/download?file=f123&app=existing')
+    expect(appendAppIdToDownloadUrl('https://cdn.example.com/app.apk', 'app_abc')).toBe(
+      'https://cdn.example.com/app.apk',
+    )
   })
 })

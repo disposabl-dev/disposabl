@@ -41,7 +41,7 @@ export function NearbyInstallModal({
   androidUrl?: string
   initialPlatform?: 'ios' | 'android'
 }) {
-  const { showToast } = useWorkspace()
+  const { showToast, resolveDownloadUrl } = useWorkspace()
   const [platform, setPlatform] = useState<'ios' | 'android'>(
     initialPlatform ?? (iosUrl || app.platforms.includes('ios') ? 'ios' : 'android'),
   )
@@ -119,10 +119,11 @@ export function NearbyInstallModal({
         : 'Downloading and installing over Wi-Fi / USB…',
     )
     try {
+      const signedUrl = await resolveDownloadUrl(app._id, artifactUrl)
       const res = await installToNearbyDevice(
         platform,
         selectedDeviceId,
-        artifactUrl,
+        signedUrl,
         platform === 'ios' ? selectedIdentityId : '',
       )
       setPhase(res.ok ? 'done' : 'error')

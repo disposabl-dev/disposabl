@@ -42,6 +42,7 @@ export type AppItem = {
   deployments: AppDeployment[]
   activePreviewCount: number
   lastActivityAt: number
+  access?: 'owner' | 'member'
 }
 
 export type AppPreviewProof = {

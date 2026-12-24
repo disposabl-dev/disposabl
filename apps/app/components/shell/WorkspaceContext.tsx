@@ -37,6 +37,7 @@ import type {
 import {
   loadDraftPrompt,
   readInitialRoute,
+  resumePendingShareToken,
   saveDraftPrompt,
   subscribeRoutePop,
   syncRouteUrl,
@@ -139,6 +140,7 @@ export type WorkspaceContextValue = {
     method: 'PUT' | 'POST'
     contentType: string
   } | null>
+  resolveDownloadUrl: (appId: string, url: string) => Promise<string>
   setChatDraft: (next: string | ((prev: string) => string)) => void
   launchPromptInChat: (prompt: string, options?: { autoSend?: boolean }) => void
   watchedGuides: string[]
@@ -405,8 +407,15 @@ function WorkspaceProviderInner({
     stopChatMessage,
     reportContent,
     generateUploadUrl,
+    resolveDownloadUrl,
     chat,
   } = backend
+
+  // Resume a group share invite after OAuth/email sign-up returns to the app shell.
+  useEffect(() => {
+    if (!isAuthenticated) return
+    resumePendingShareToken()
+  }, [isAuthenticated])
 
   const userLabel = userLabelProp ?? backendUserLabel ?? null
 
@@ -586,8 +595,14 @@ function WorkspaceProviderInner({
           const officialUrl = resolveStoreUrl(app, target, dep?.url)
           if (officialUrl) {
             void openExternalUrl(officialUrl)
-          } else {
+          } else if (app.access !== 'member') {
             setPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+          } else {
+            showToast(
+              target === 'ios'
+                ? 'Not published to TestFlight or App Store yet'
+                : 'Not published to Google Play yet',
+            )
           }
           return
         }
@@ -680,6 +695,7 @@ function WorkspaceProviderInner({
       stopChatMessage,
       reportContent,
       generateUploadUrl,
+      resolveDownloadUrl,
       setChatDraft,
       launchPromptInChat,
       watchedGuides,
@@ -756,6 +772,7 @@ function WorkspaceProviderInner({
       effectiveTab,
       focusAppsSearch,
       generateUploadUrl,
+      resolveDownloadUrl,
       installSheet,
       isAuthenticated,
       isDemo,

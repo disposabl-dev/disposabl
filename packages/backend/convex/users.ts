@@ -45,8 +45,24 @@ export const purgeAccount = internalMutation({
       for (const prev of previews) {
         await preview.purge(ctx, prev._id, { force: true });
       }
+      const appMemberships = await ctx.db
+        .query("appMembers")
+        .withIndex("by_appId_and_userId", (q) => q.eq("appId", app._id))
+        .collect();
+      for (const m of appMemberships) await ctx.db.delete("appMembers", m._id);
+      const artifactFiles = await ctx.db
+        .query("appArtifactFiles")
+        .withIndex("by_appId", (q) => q.eq("appId", app._id))
+        .collect();
+      for (const f of artifactFiles) await ctx.db.delete("appArtifactFiles", f._id);
       await ctx.db.delete("apps", app._id);
     }
+
+    const sharedMemberships = await ctx.db
+      .query("appMembers")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .collect();
+    for (const m of sharedMemberships) await ctx.db.delete("appMembers", m._id);
 
     const thread = await ctx.db
       .query("agentThreads")

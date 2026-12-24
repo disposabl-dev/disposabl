@@ -20,6 +20,7 @@ export default [
         path: path.slice(1),
         file: './web/account.web.tsx',
       })),
+      { kind: 'route' as const, path: 'share', file: './web/share.web.tsx' },
     ],
   },
   {

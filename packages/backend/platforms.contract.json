@@ -823,6 +823,12 @@
                   },
                   "iconUrl": {
                     "type": "string"
+                  },
+                  "access": {
+                    "enum": [
+                      "owner",
+                      "member"
+                    ]
                   }
                 },
                 "required": [
@@ -1073,6 +1079,12 @@
             },
             "iconUrl": {
               "type": "string"
+            },
+            "access": {
+              "enum": [
+                "owner",
+                "member"
+              ]
             }
           },
           "required": [

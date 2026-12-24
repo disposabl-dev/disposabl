@@ -38,6 +38,7 @@ export type AppsListViewItem = {
   githubRepoName?: string
   _creationTime: number
   lastActivityAt?: number
+  access?: 'owner' | 'member'
   deployments?: AppsListDeploymentSummary[]
 }
 
@@ -435,16 +436,21 @@ export function AppsListView<T extends AppsListViewItem>({
                     <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
                   )}
                   <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
-                    <span
-                      className="ds-truncate"
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 500,
-                        color: 'var(--ds-ink)',
-                      }}
-                    >
-                      {app.name}
-                    </span>
+                    <div className="ds-row" style={{ gap: 6, minWidth: 0 }}>
+                      <span
+                        className="ds-truncate"
+                        style={{
+                          fontSize: 15,
+                          fontWeight: 500,
+                          color: 'var(--ds-ink)',
+                        }}
+                      >
+                        {app.name}
+                      </span>
+                      {app.access === 'member' ? (
+                        <span className="ds-check-pill">Shared</span>
+                      ) : null}
+                    </div>
                     <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>

@@ -147,11 +147,28 @@ export default defineSchema({
     feedbackKeyHash: v.optional(v.string()),
     activePreviewCount: v.optional(v.number()),
     latestDeployments: v.optional(v.array(presentedDeployment)),
+    shareToken: v.optional(v.string()),
   })
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
+    .index("by_shareToken", ["shareToken"])
     .index("by_githubRepositoryId", ["githubRepositoryId"])
     .index("by_feedbackKeyHash", ["feedbackKeyHash"]),
+
+  appMembers: defineTable({
+    appId: v.id("apps"),
+    userId: v.id("users"),
+    joinedAt: v.number(),
+  })
+    .index("by_appId_and_userId", ["appId", "userId"])
+    .index("by_userId", ["userId"]),
+
+  appArtifactFiles: defineTable({
+    fileId: v.string(),
+    appId: v.id("apps"),
+  })
+    .index("by_fileId", ["fileId"])
+    .index("by_appId", ["appId"]),
 
   appSecrets: defineTable({
     userId: v.id("users"),
