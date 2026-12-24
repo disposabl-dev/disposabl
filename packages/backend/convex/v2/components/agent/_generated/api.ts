@@ -8,7 +8,7 @@
  * @module
  */
 
-import type * as lib from "../lib.js";
+import type * as messages from "../messages.js";
 
 import type {
   ApiFromModules,
@@ -18,7 +18,7 @@ import type {
 import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
-  lib: typeof lib;
+  messages: typeof messages;
 }> = anyApi as any;
 
 export const api: FilterApi<
@@ -31,4 +31,6 @@ export const internal: FilterApi<
   FunctionReference<any, "internal">
 > = anyApi as any;
 
-export const components = componentsGeneric() as unknown as {};
+export const components = componentsGeneric() as unknown as {
+  agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+};

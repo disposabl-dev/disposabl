@@ -1,3 +1,7 @@
+import agent from "@convex-dev/agent/convex.config.js";
 import { defineComponent } from "convex/server";
 
-export default defineComponent("agent");
+const component = defineComponent("agent");
+component.use(agent);
+
+export default component;

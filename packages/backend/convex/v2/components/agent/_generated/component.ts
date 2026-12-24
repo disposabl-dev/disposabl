@@ -8,29 +8,54 @@
  * @module
  */
 
-import type { FunctionReference } from "convex/server";
+import type { StreamArgs, SyncStreamsReturnValue, UIMessage } from "@convex-dev/agent";
+import type {
+  FunctionReference,
+  PaginationOptions,
+  PaginationResult,
+} from "convex/server";
+
+type AttachmentArg = {
+  fileId: string;
+  filename?: string;
+  mediaType: string;
+  size?: number;
+};
 
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
-    lib: {
+    messages: {
       getMessages: FunctionReference<
         "query",
         "internal",
-        { userId: string },
-        Array<any>,
+        {
+          paginationOpts?: PaginationOptions;
+          streamArgs?: StreamArgs;
+          threadId?: string;
+          userId: string;
+        },
+        PaginationResult<UIMessage> & {
+          streams?: SyncStreamsReturnValue;
+          threadId: string | null;
+        },
         Name
       >;
       sendMessage: FunctionReference<
         "mutation",
         "internal",
-        { message?: string; userId: string },
-        { steered: boolean; userMessageId: string },
+        {
+          attachments?: Array<AttachmentArg>;
+          message?: string;
+          threadId?: string;
+          userId: string;
+        },
+        { assistantMessageId: string; threadId: string; userMessageId: string },
         Name
       >;
       stopMessage: FunctionReference<
         "mutation",
         "internal",
-        { userId: string },
+        { threadId?: string; userId: string },
         boolean,
         Name
       >;
