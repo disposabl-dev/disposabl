@@ -307,4 +307,28 @@ export default defineSchema({
   // ////////////////////////////////////////////////////////////////////////////
   // ============================================================================
   // ############################################################################
+
+  cubicleSandboxesV2: defineTable({
+    ownerId: v.string(),
+    key: v.string(),
+    boxId: v.string(),
+    boxName: v.string(),
+    org: v.optional(v.string()),
+    status: v.string(),
+    snapshotId: v.optional(v.string()),
+    size: v.optional(v.string()),
+    memorySaved: v.optional(v.boolean()),
+    failure: v.optional(v.string()),
+    previewPort: v.optional(v.number()),
+    previewUrl: v.optional(v.string()),
+    previewToken: v.optional(v.string()),
+    previewBrowserUrl: v.optional(v.string()),
+    previewExpiresAt: v.optional(v.string()),
+    sshHost: v.optional(v.string()),
+    sshCommand: v.optional(v.string()),
+    sshHostKey: v.optional(v.string()),
+    updatedAt: v.number(),
+  })
+    .index("by_ownerId_key", ["ownerId", "key"])
+    .index("by_boxId", ["boxId"]),
 });

@@ -71,6 +71,10 @@ import type * as testStore from "../testStore.js";
 import type * as users from "../users.js";
 import type * as v2_agent from "../v2/agent.js";
 import type * as v2_health from "../v2/health.js";
+import type * as v2_lib_boat from "../v2/lib/boat.js";
+import type * as v2_lib_cubicle from "../v2/lib/cubicle.js";
+import type * as v2_lib_cubicleStore from "../v2/lib/cubicleStore.js";
+import type * as v2_lib_sandboxCommon from "../v2/lib/sandboxCommon.js";
 import type * as v2_runner from "../v2/runner.js";
 import type * as viewer from "../viewer.js";
 
@@ -144,6 +148,10 @@ declare const fullApi: ApiFromModules<{
   users: typeof users;
   "v2/agent": typeof v2_agent;
   "v2/health": typeof v2_health;
+  "v2/lib/boat": typeof v2_lib_boat;
+  "v2/lib/cubicle": typeof v2_lib_cubicle;
+  "v2/lib/cubicleStore": typeof v2_lib_cubicleStore;
+  "v2/lib/sandboxCommon": typeof v2_lib_sandboxCommon;
   "v2/runner": typeof v2_runner;
   viewer: typeof viewer;
 }>;
