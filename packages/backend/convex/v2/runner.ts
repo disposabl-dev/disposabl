@@ -19,6 +19,7 @@ import {
 import { components } from "../_generated/api";
 import { env, internalAction, type ActionCtx } from "../_generated/server";
 import { createBashTool } from "./tools/bash";
+import { createWebSearchTool } from "./tools/webSearch";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const MODEL_ID = "subquadratic/subq-savant-1.5";
@@ -33,7 +34,7 @@ const FAIL_TEXT = "Generation failed";
 const REFUSED_TEXT = "Request was refused by the model.";
 const EMPTY_PROMPT_ERR = "No prompt text to answer";
 const BASE_INSTRUCTIONS =
-  "You are Disposabl, a helpful software engineering assistant with access to a persistent Linux sandbox via the `bash` tool.";
+  "You are Disposabl, a helpful software engineering assistant with access to a persistent Linux sandbox via `bash` and live web search via `web_search`.";
 
 const aiBudget = new AIBudget(components.aiBudget, { defaultModel: MODEL_ID });
 
@@ -638,6 +639,14 @@ function buildTools(p: {
       ctx: p.ctx,
       userId: p.userId,
       threadId: p.threadId,
+      isHalted: p.isHalted,
+    }),
+    createWebSearchTool({
+      ctx: p.ctx,
+      userId: p.userId,
+      threadId: p.threadId,
+      modelId: MODEL_ID,
+      metadata: p.metadata,
       isHalted: p.isHalted,
     }),
   ];

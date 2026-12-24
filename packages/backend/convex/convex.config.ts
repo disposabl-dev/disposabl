@@ -28,6 +28,7 @@ const app = defineApp({
   env: {
     ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv,
     OPENROUTER_API_KEY: v.string(),
+    PARALLEL_API_KEY: opt,
     // Legacy Boat component requires a string env var until Boat is fully removed.
     BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
