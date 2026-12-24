@@ -68,22 +68,58 @@ const sandboxRefFor = (userId: string): SandboxRef => ({ ownerId: userId, key: `
 
 const trimOutput = (s: string) => (s.length <= 12_000 ? s : `${s.slice(0, 8_000)}\n…[truncated]…\n${s.slice(-4_000)}`);
 
-function createBoundedOutput(headLimit = 32_768, tailLimit = 16_384) {
-  let head = "", tail = "", truncated = false;
+function collectSecrets(session: Record<string, string>): string[] {
+  const seen = new Set<string>();
+  for (const raw of [
+    ...Object.entries(session).filter(([k]) => /(API_KEY|TOKEN)$/.test(k)).map(([, val]) => val),
+    env.PARALLEL_API_KEY, env.OPENROUTER_API_KEY, env.PEACH_API_KEY, env.BOAT_API_KEY, env.CUBICLE_API_KEY, env.CUBICLE_SSH_PRIVATE_KEY,
+  ]) {
+    const secret = raw?.trim();
+    if (!secret) continue;
+    seen.add(secret);
+    seen.add(Buffer.from(secret, "utf8").toString("base64"));
+  }
+  return Array.from(seen).sort((a, b) => b.length - a.length);
+}
+
+function redactText(output: string, secrets: string[]): string {
+  let clean = output;
+  for (const secret of secrets) {
+    if (clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
+  }
+  return clean;
+}
+
+function createBoundedOutput(secrets: string[], headLimit = 32_768, tailLimit = 16_384) {
+  const overlap = Math.max(0, ...secrets.map((s) => s.length - 1));
+  let head = "", tail = "", pending = "", truncated = false;
+  const emit = (text: string) => {
+    if (!text) return;
+    if (!truncated) {
+      head += text;
+      if (head.length <= headLimit) return;
+      truncated = true;
+      tail = head.slice(headLimit);
+      head = head.slice(0, headLimit);
+      if (tail.length > tailLimit) tail = tail.slice(-tailLimit);
+    } else {
+      tail = (tail + text).slice(-tailLimit);
+    }
+  };
   return {
     push(chunk: string) {
-      if (!truncated) {
-        head += chunk;
-        if (head.length <= headLimit) return;
-        truncated = true;
-        tail = head.slice(headLimit);
-        head = head.slice(0, headLimit);
-        if (tail.length > tailLimit) tail = tail.slice(-tailLimit);
-      } else {
-        tail = (tail + chunk).slice(-tailLimit);
-      }
+      pending += chunk;
+      if (pending.length <= overlap) return;
+      pending = redactText(pending, secrets);
+      const cut = Math.max(0, pending.length - overlap);
+      emit(pending.slice(0, cut));
+      pending = pending.slice(cut);
     },
-    read: () => (truncated ? `${head}\n…[truncated]…\n${tail}` : head),
+    read() {
+      emit(redactText(pending, secrets));
+      pending = "";
+      return truncated ? `${head}\n…[truncated]…\n${tail}` : head;
+    },
   };
 }
 
@@ -97,21 +133,6 @@ function wrapShellCommand(command: string, opts: { cwd?: string; pty?: boolean }
   if (!opts.pty) return full;
   const b64 = Buffer.from(full, "utf8").toString("base64");
   return `T=$(mktemp /tmp/.dsp-pty.XXXXXX) && trap 'rm -f "$T"' EXIT && printf '%s' '${b64}' | base64 -d > "$T" && if command -v script >/dev/null 2>&1; then script -qefc "bash '$T'" /dev/null; else python3 -c 'import pty,sys; sys.exit(pty.spawn(["bash", sys.argv[1]]))' "$T"; fi`;
-}
-
-function redactSecrets(output: string, session: Record<string, string>): string {
-  let clean = output;
-  for (const raw of [
-    ...Object.entries(session).filter(([k]) => /(API_KEY|TOKEN)$/.test(k)).map(([, val]) => val),
-    env.PARALLEL_API_KEY, env.OPENROUTER_API_KEY, env.PEACH_API_KEY, env.BOAT_API_KEY, env.CUBICLE_API_KEY, env.CUBICLE_SSH_PRIVATE_KEY,
-  ]) {
-    const secret = raw?.trim();
-    if (!secret) continue;
-    if (clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
-    const b64 = Buffer.from(secret, "utf8").toString("base64");
-    if (clean.includes(b64)) clean = clean.split(b64).join("[REDACTED]");
-  }
-  return clean;
 }
 
 export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
@@ -295,7 +316,7 @@ async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
   return box;
 }
 
-async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: string; command: string; timeoutSeconds: number; signal: AbortSignal }): Promise<SandboxExecResult> {
+async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: string; command: string; timeoutSeconds: number; signal: AbortSignal; secrets: string[] }): Promise<SandboxExecResult> {
   const rawKey = env.CUBICLE_SSH_PRIVATE_KEY?.trim();
   if (!rawKey) throw new ConvexError("CUBICLE_SSH_PRIVATE_KEY is not configured.");
   if (!opts.sshHostKey?.trim()) throw new ConvexError("Missing Cubicle SSH host key.");
@@ -308,7 +329,7 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
     writeFileSync(knownHostsPath, `${opts.sshHost} ${opts.sshHostKey.trim()}\n`, { mode: 0o600 });
     const args = ["-T", "-i", keyPath, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile=${knownHostsPath}`, `${opts.sshUser}@${opts.sshHost}`, "bash", "-s"];
     return await new Promise<SandboxExecResult>((resolve) => {
-      const stdout = createBoundedOutput(), stderr = createBoundedOutput();
+      const stdout = createBoundedOutput(opts.secrets), stderr = createBoundedOutput(opts.secrets);
       let timedOut = false;
       let killTimer: ReturnType<typeof setTimeout> | undefined;
       const child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] });
@@ -388,12 +409,13 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
     signal.throwIfAborted();
     const timeoutSeconds = clampTimeout(input.timeoutSeconds);
     const wrapped = wrapShellCommand(input.command, input);
+    const secrets = collectSecrets(sessionEnv);
     let result: SandboxExecResult;
     if (box) {
       if (input.transport === "ssh") {
         if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
         const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
-        result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, command: `${exports}\n${wrapped}` });
+        result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, secrets, command: `${exports}\n${wrapped}` });
       } else {
         result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds, signal });
       }
@@ -402,7 +424,7 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
       const r = await boat.exec(ctx, { ...ref, env: sessionEnv, command: wrapped, timeoutSeconds });
       result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
     }
-    const clean = (text: string) => trimOutput(redactSecrets(text, sessionEnv));
+    const clean = (text: string) => trimOutput(redactText(text, secrets));
     return { provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
   };
 }
