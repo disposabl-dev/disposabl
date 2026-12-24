@@ -346,6 +346,15 @@ export const haltForOutOfCredits = internalMutation({
     if (READY_SANDBOX_STATES_LOCAL.has(sb?.state ?? "")) {
       await scheduleStopSandbox(ctx, ref, provider);
     }
+    if (provider === "cubicle") {
+      const v2Box = await ctx.db
+        .query("cubicleSandboxesV2")
+        .withIndex("by_ownerId_key", (q) => q.eq("ownerId", ref.ownerId).eq("key", ref.key))
+        .unique();
+      if (v2Box && READY_SANDBOX_STATES_LOCAL.has(v2Box.status)) {
+        await ctx.scheduler.runAfter(0, internal.v2.lib.cubicle.stopBox, ref);
+      }
+    }
     await ctx.runMutation(internal.platformKeys.revokeSandboxApiKeys, { userId });
     return null;
   },
