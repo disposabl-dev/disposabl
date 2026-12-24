@@ -2,15 +2,16 @@
 
 import type { FxHostTool } from "libfx";
 import type { Id } from "../../_generated/dataModel";
-import { env, type ActionCtx } from "../../_generated/server";
+import type { ActionCtx } from "../../_generated/server";
+import { boatRef, ensureBoat, execBoat } from "../lib/boat";
+import { cubicleRef, ensureCubicle, execCubicle } from "../lib/cubicle";
 import {
-  ensureSandbox,
-  execSandbox,
   getSandboxProvider,
-  trim,
-  userRef,
+  redactSecrets,
+  trimOutput,
+  type EnsureSandboxResult,
   type SandboxProvider,
-} from "../../agent/sandbox";
+} from "../lib/sandboxCommon";
 
 export type BashToolInput = {
   command: string;
@@ -35,46 +36,26 @@ export type CreateBashToolOptions = {
   isHalted?: () => Promise<boolean> | boolean;
 };
 
-const shellSingleQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
-
-function redactSecrets(output: string): string {
-  let clean = output;
-  for (const raw of [
-    env.OPENROUTER_API_KEY,
-    env.PEACH_API_KEY,
-    env.BOAT_API_KEY,
-    env.CUBICLE_API_KEY,
-    env.CUBICLE_SSH_PRIVATE_KEY,
-  ]) {
-    const secret = raw?.trim();
-    if (!secret) continue;
-    if (clean.includes(secret)) clean = clean.split(secret).join("[REDACTED]");
-    const b64 = Buffer.from(secret, "utf8").toString("base64");
-    if (clean.includes(b64)) clean = clean.split(b64).join("[REDACTED]");
-  }
-  return clean;
-}
-
 export function createBashTool({
   ctx,
   userId,
-  threadId,
   isHalted,
 }: CreateBashToolOptions): FxHostTool<BashToolInput> {
   const provider = getSandboxProvider();
-  const ref = userRef(userId);
-  let readyPromise: Promise<{ ready: boolean; peachReady?: Promise<void> }> | null = null;
+  const ref = provider === "cubicle" ? cubicleRef(userId) : boatRef(userId);
+  const typedUserId = userId as Id<"users">;
+  let readyPromise: Promise<EnsureSandboxResult> | null = null;
 
   const ensureReady = () => {
     if (!readyPromise) {
-      readyPromise = ensureSandbox(
-        ctx,
-        userId as Id<"users">,
-        threadId,
+      const opts = {
+        userId: typedUserId,
         ref,
-        true,
-        async () => Boolean(await isHalted?.()),
-        () => {},
+        check: true,
+        isHalted: async () => Boolean(await isHalted?.()),
+      };
+      readyPromise = (
+        provider === "cubicle" ? ensureCubicle(ctx, opts) : ensureBoat(ctx, opts)
       ).catch((err) => {
         readyPromise = null;
         throw err;
@@ -134,24 +115,29 @@ export function createBashTool({
         if (await checkHalted()) return stoppedResult();
       }
 
-      const fullCommand = cwd?.trim()
-        ? `cd -- ${shellSingleQuote(cwd.trim())} || exit $?\n${command}`
-        : command;
-
-      const res = await execSandbox(ctx, ref, {
-        command: fullCommand,
-        timeoutSeconds,
-        pty: Boolean(pty),
-        transport: provider === "cubicle" && transport === "ssh" ? "ssh" : "exec",
-        signal,
-      });
+      const res =
+        provider === "cubicle"
+          ? await execCubicle(ctx, ref, {
+              command,
+              cwd,
+              timeoutSeconds,
+              pty: Boolean(pty),
+              transport: transport === "ssh" ? "ssh" : "exec",
+              signal,
+            })
+          : await execBoat(ctx, ref, {
+              command,
+              cwd,
+              timeoutSeconds,
+              pty: Boolean(pty),
+            });
 
       return {
         provider,
         exitCode: res.exitCode,
         timedOut: res.timedOut,
-        stdout: trim(redactSecrets(res.stdout)),
-        stderr: trim(redactSecrets(res.stderr)),
+        stdout: trimOutput(redactSecrets(res.stdout)),
+        stderr: trimOutput(redactSecrets(res.stderr)),
       };
     },
   };
