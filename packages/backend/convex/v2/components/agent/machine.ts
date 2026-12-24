@@ -1,6 +1,6 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v } from "convex/values";
-import schema from "./schema.js";
+import schema, { vContinuation } from "./schema.js";
 
 export const agentThread = defineMachine(
   schema,
@@ -21,6 +21,7 @@ export const agentThread = defineMachine(
           assistantMessageId: v.string(),
         },
         ADVANCE_STEP: {
+          continuation: v.optional(vContinuation),
           activeOrder: v.number(),
           assistantMessageId: v.string(),
         },
@@ -156,6 +157,7 @@ export const agentThread = defineMachine(
       }),
       advanceStep: async (_ctx, { state, event }) => ({
         ...state,
+        continuation: event.continuation,
         activeOrder: event.activeOrder,
         assistantMessageId: event.assistantMessageId,
       }),

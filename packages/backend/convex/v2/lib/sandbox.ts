@@ -6,6 +6,7 @@ import { internalAction, type ActionCtx } from "../../_generated/server";
 import { boat, ensureBoat, execBoat, stopBoat, isBoatMissingError } from "./boat";
 import { getCubicle, ensureCubicle, execCubicle, stopCubicle } from "./cubicle";
 import {
+  BROKEN_SANDBOX_STATES,
   READY_SANDBOX_STATES,
   getSandboxProvider,
   sandboxRefFor,
@@ -66,6 +67,28 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
   };
 }
 
+// A failed read or transitional state says nothing about elapsed compute.
+async function isRunning(
+  ctx: ActionCtx,
+  ref: ReturnType<typeof sandboxRefFor>,
+  provider: "boat" | "cubicle",
+) {
+  if (provider === "cubicle") {
+    const box = await getCubicle(ref);
+    if (!box || box.state === "paused" || box.state === "failed") return false;
+    return box.state === "running" ? true : null;
+  }
+  try {
+    const { state } = await boat.refresh(ctx, ref);
+    if (READY_SANDBOX_STATES.has(state)) return true;
+    if (state === "archived" || BROKEN_SANDBOX_STATES.has(state)) return false;
+    return null;
+  } catch (error) {
+    if (isBoatMissingError(error)) return false;
+    throw error;
+  }
+}
+
 export const tick = internalAction({
   args: { userId: v.id("users"), through: v.number() },
   handler: async (ctx, args): Promise<void> => {
@@ -73,14 +96,14 @@ export const tick = internalAction({
     const lease = await ctx.runQuery(internal.v2.billing.lease, { userId });
     if (!lease || lease.through !== through || lease.stopping) return;
     const ref = sandboxRefFor(userId);
-    // Skip the final interval if the provider has already paused the sandbox.
-    const [running, balance] = await Promise.all([
-      (lease.provider === "cubicle"
-        ? getCubicle(ref).then((box) => box?.state === "running")
-        : boat.refresh(ctx, ref).then((box) => READY_SANDBOX_STATES.has(box.state))
-      ).catch(() => false),
-      ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null),
-    ]);
+    const running = await isRunning(ctx, ref, lease.provider).catch(() => null);
+    const balance = running
+      ? await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null)
+      : null;
+    if (running === null || (running && !balance)) {
+      await ctx.scheduler.runAfter(60_000, internal.v2.lib.sandbox.tick, args);
+      return;
+    }
     await ctx.runMutation(internal.v2.billing.checkpoint, {
       ...args,
       running,

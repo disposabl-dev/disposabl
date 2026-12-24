@@ -27,19 +27,6 @@ const detectImageMime = (b: Uint8Array): string | null => {
   return null;
 };
 
-export const extractText = (content: unknown): string => {
-  if (typeof content === "string") return content;
-  if (!Array.isArray(content)) return "";
-  return content
-    .map((p) =>
-      p && typeof p === "object" && (p as { type?: string }).type === "text"
-        ? String((p as { text?: string }).text ?? "")
-        : "",
-    )
-    .filter(Boolean)
-    .join("\n");
-};
-
 export async function buildPromptBlocks(
   ctx: ActionCtx,
   userId: string,

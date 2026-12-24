@@ -3,6 +3,12 @@ import { v } from "convex/values";
 
 export const vMetadata = v.record(v.string(), v.any());
 
+// Only the immediately preceding action can be retried by the serial workflow.
+export const vContinuation = v.object({
+  previousAssistantMessageId: v.string(),
+  resume: v.boolean(),
+});
+
 export const agentThreadState = v.union(
   v.object({
     kind: v.literal("idle"),
@@ -10,6 +16,7 @@ export const agentThreadState = v.union(
   }),
   v.object({
     kind: v.literal("running"),
+    continuation: v.optional(vContinuation),
     workflowId: v.string(),
     activeOrder: v.number(),
     assistantMessageId: v.string(),

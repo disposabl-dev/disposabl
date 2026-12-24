@@ -7,7 +7,7 @@ import { internalAction } from "../_generated/server";
 
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./lib/openRouter";
 import { prepareTurn } from "./lib/disposabl";
-import { createPersistence, buildPromptBlocks, extractText } from "./lib/files";
+import { createPersistence, buildPromptBlocks } from "./lib/files";
 import { createBashTool } from "./tools/bash";
 import { createWebSearchTool } from "./tools/webSearch";
 
@@ -61,11 +61,21 @@ export const runStep = internalAction({
       outputContinuations,
     },
   ) => {
+    // Retry arguments are immutable. The committed successor and whether it
+    // resumes libfx determine the same next step on both paths.
+    const nextStep = (next: { assistantMessageId: string; order: number; resume: boolean }) => ({
+      kind: "continue" as const,
+      userMessageId,
+      ...next,
+      nextStepIndex: stepIndex + 1,
+      outputContinuations: outputContinuations + (next.resume ? 0 : 1),
+    });
     const initialCtx = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
       threadId,
       assistantMessageId,
       ...(!resume && outputContinuations === 0 ? { userMessageId } : {}),
     });
+    if (initialCtx.replay) return nextStep(initialCtx.replay);
     if (initialCtx.stopped) return { kind: "done" as const };
 
     const turn = { userId, threadId, assistantMessageId, order };
@@ -181,7 +191,6 @@ export const runStep = internalAction({
 
     const output = collectOutput(streamer, stepIndex);
     const { parts, toolResults } = output;
-    const steeredIds = new Set<string>();
     let activeOrder = order;
     let handedOff = false;
     let lastPoll = Date.now();
@@ -193,15 +202,13 @@ export const runStep = internalAction({
       });
       if (state.stopped) return true;
       for (const queued of state.queuedUserMessages) {
-        if (steeredIds.has(queued.id)) continue;
-        const steerText = extractText(queued.content).trim();
-        if (!steerText || !fxTurn) continue;
+        if (!fxTurn || !queued.content.trim()) break;
         try {
-          await fxTurn.steer(steerText, queued.id);
-          steeredIds.add(queued.id);
-          activeOrder = Math.max(activeOrder, queued.order);
+          await fxTurn.steer(queued.content, queued.id);
+          activeOrder = queued.order;
         } catch {
-          // Turn is already concluding; drain after turn finishes.
+          // Never advance past an input the engine did not accept.
+          break;
         }
       }
       return false;
@@ -308,18 +315,14 @@ export const runStep = internalAction({
           ...reply,
           status: "success",
           finishReason: shouldYield ? "tool-calls" : "length",
-          createNextPending: true,
+          continuation: { resume: shouldYield },
         });
         if (!committed.committed || !committed.nextAssistantMessageId) return { kind: "done" as const };
-        return {
-          kind: "continue" as const,
-          userMessageId,
+        return nextStep({
           assistantMessageId: committed.nextAssistantMessageId,
           order: activeOrder,
-          nextStepIndex: stepIndex + 1,
           resume: shouldYield,
-          outputContinuations: shouldContinueOutput ? outputContinuations + 1 : outputContinuations,
-        };
+        });
       }
 
       // The workflow completion mutation atomically starts the next queued turn.

@@ -1,9 +1,9 @@
 import { abortStream, saveMessage, vUsage } from "@convex-dev/agent";
 import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
-import type { FunctionHandle } from "convex/server";
+import type { FunctionHandle, FunctionReturnType } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
-import { query } from "./_generated/server.js";
+import { query, type QueryCtx } from "./_generated/server.js";
 import { agentThread, internalMutation, mutation } from "./machines.js";
 import { vMetadata } from "./schema.js";
 
@@ -75,7 +75,7 @@ export const commitStep = mutation({
     finishReason: v.optional(vFinishReason),
     usage: v.optional(vUsage),
     toolResults: v.optional(v.array(vToolResultInput)),
-    createNextPending: v.optional(v.boolean()),
+    continuation: v.optional(v.object({ resume: v.boolean() })),
     activeOrder: v.optional(v.number()),
   },
   returns: v.object({
@@ -142,7 +142,7 @@ export const commitStep = mutation({
       });
     }
 
-    if (args.createNextPending) {
+    if (args.continuation) {
       const next = await saveMessage(ctx, components.agent, {
         threadId: args.threadId,
         userId: args.userId,
@@ -154,6 +154,10 @@ export const commitStep = mutation({
         type: "ADVANCE_STEP",
         activeOrder: args.activeOrder ?? args.order,
         assistantMessageId: next.messageId,
+        continuation: {
+          previousAssistantMessageId: args.assistantMessageId,
+          resume: args.continuation.resume,
+        },
       });
       return { committed: true, nextAssistantMessageId: next.messageId };
     }
@@ -170,6 +174,30 @@ export const commitStep = mutation({
   },
 });
 
+// The store exposes a descending cursor but no lower order bound. Walk to the
+// consumed boundary before choosing the oldest messages for steering or handoff.
+async function queuedMessages(ctx: QueryCtx, threadId: string, afterOrder: number) {
+  const queued: { id: string; order: number; content: unknown }[] = [];
+  let cursor: string | null = null;
+  for (;;) {
+    const page: FunctionReturnType<typeof components.agent.messages.listMessagesByThreadId> =
+      await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
+        threadId,
+        order: "desc",
+        statuses: ["success"],
+        excludeToolMessages: true,
+        paginationOpts: { cursor, numItems: 16 },
+      });
+    for (const m of page.page) {
+      if (m.order <= afterOrder) return queued.reverse();
+      if (m.message?.role === "user")
+        queued.push({ id: m._id, order: m.order, content: m.message.content });
+    }
+    if (page.isDone) return queued.reverse();
+    cursor = page.continueCursor;
+  }
+}
+
 export const getTurnContext = query({
   args: {
     threadId: v.string(),
@@ -179,19 +207,22 @@ export const getTurnContext = query({
   },
   returns: v.object({
     stopped: v.boolean(),
+    replay: v.optional(
+      v.object({ assistantMessageId: v.string(), order: v.number(), resume: v.boolean() }),
+    ),
     promptContent: v.optional(v.any()),
     metadata: v.optional(vMetadata),
     queuedUserMessages: v.array(
       v.object({
         id: v.string(),
         order: v.number(),
-        content: v.any(),
+        content: v.string(),
       }),
     ),
   }),
   handler: async (ctx, { threadId, assistantMessageId, userMessageId, afterOrder }) => {
     const ids = userMessageId ? [assistantMessageId, userMessageId] : [assistantMessageId];
-    const [msgs, threadRow, recent] = await Promise.all([
+    const [msgs, threadRow] = await Promise.all([
       ctx.runQuery(components.agent.messages.getMessagesByIds, {
         messageIds: ids,
         threadId,
@@ -200,14 +231,6 @@ export const getTurnContext = query({
         .query("agentThreads")
         .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
         .unique(),
-      afterOrder !== undefined
-        ? ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-            threadId,
-            order: "desc",
-            statuses: ["success"],
-            paginationOpts: { cursor: null, numItems: 10 },
-          })
-        : Promise.resolve(null),
     ]);
     const assistantMsg = msgs[0];
     const promptMsg = userMessageId ? msgs[1] : null;
@@ -218,14 +241,29 @@ export const getTurnContext = query({
       threadRow?.state.kind !== "running" ||
       threadRow.state.assistantMessageId !== assistantMessageId ||
       stoppedThrough >= assistantMsg.order;
-    const queuedUserMessages = recent
-      ? recent.page
-          .filter((m) => m.message?.role === "user" && m.order > afterOrder! && m.order > stoppedThrough)
-          .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)
-          .map((m) => ({ id: m._id, order: m.order, content: m.message!.content }))
-      : [];
+    const state = threadRow?.state;
+    // A committed handoff can outlive the action that reported it to workflow.
+    const replay =
+      state?.kind === "running" && state.continuation?.previousAssistantMessageId === assistantMessageId
+        ? {
+            assistantMessageId: state.assistantMessageId,
+            order: state.activeOrder,
+            resume: state.continuation.resume,
+          }
+        : undefined;
+    const queuedUserMessages = [];
+    if (!stopped && afterOrder !== undefined) {
+      for (const message of await queuedMessages(ctx, threadId, Math.max(afterOrder, stoppedThrough))) {
+        // Steering is text-only. The first file and everything behind it need
+        // to stay in order for the full prompt builder at workflow handoff.
+        if (typeof message.content !== "string") break;
+        queuedUserMessages.push({ ...message, content: message.content });
+        if (queuedUserMessages.length === 10) break;
+      }
+    }
     return {
       stopped,
+      replay,
       ...(promptMsg?.message?.content !== undefined ? { promptContent: promptMsg.message.content } : {}),
       ...(threadRow?.session.metadata !== undefined ? { metadata: threadRow.session.metadata } : {}),
       queuedUserMessages,
@@ -306,21 +344,11 @@ export const finished = internalMutation({
 
     {
       const activeState = threadRow.state;
-      const recent = await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
-        threadId: context.threadId,
-        order: "desc",
-        statuses: ["success"],
-        paginationOpts: { cursor: null, numItems: 10 },
-      });
-      const queued = recent.page
-        .filter(
-          (m) =>
-            m.message?.role === "user" &&
-            m.order > activeState.activeOrder &&
-            m.order > activeState.stoppedThroughOrder,
-        )
-        .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)[0];
-
+      const [queued] = await queuedMessages(
+        ctx,
+        context.threadId,
+        Math.max(activeState.activeOrder, activeState.stoppedThroughOrder),
+      );
       if (queued) {
         const nextAssistant = await saveMessage(ctx, components.agent, {
           threadId: context.threadId,
@@ -332,7 +360,7 @@ export const finished = internalMutation({
         const nextTurn = {
           userId: context.userId,
           threadId: context.threadId,
-          userMessageId: queued._id,
+          userMessageId: queued.id,
           assistantMessageId: nextAssistant.messageId,
           order: queued.order,
           runStepHandle: context.runStepHandle,

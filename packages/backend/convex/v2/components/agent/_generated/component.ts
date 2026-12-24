@@ -271,7 +271,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           activeOrder?: number;
           assistantMessageId: string;
           content: string | Array<any>;
-          createNextPending?: boolean;
+          continuation?: { resume: boolean };
           error?: string;
           finishReason?:
             | "stop"
@@ -322,10 +322,15 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           metadata?: Record<string, any>;
           promptContent?: any;
           queuedUserMessages: Array<{
-            content: any;
+            content: string;
             id: string;
             order: number;
           }>;
+          replay?: {
+            assistantMessageId: string;
+            order: number;
+            resume: boolean;
+          };
           stopped: boolean;
         },
         Name

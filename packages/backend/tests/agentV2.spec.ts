@@ -1,51 +1,16 @@
+import { setup } from "./setupAgentV2";
 import { vi, afterEach, beforeEach } from "vitest";
 import * as disposabl from "../convex/v2/lib/disposabl";
 import { spyOn, describe, expect, test, beforeAll, afterAll } from "bun:test";
-import { convexTest } from "convex-test";
-import { defineSchema, queryGeneric } from "convex/server";
-import { v } from "convex/values";
 import { AIBudget } from "@convex-dev/ai-budget";
-import budget from "@convex-dev/ai-budget/test";
-import agent from "@convex-dev/agent/test";
-import workflow from "@convex-dev/workflow/test";
-import { register } from "@convex-dev/state-machines/test";
 import { api, internal, components } from "../convex/_generated/api";
 import type { ActionCtx } from "../convex/_generated/server";
 import type { Id } from "../convex/_generated/dataModel";
-import schema from "../convex/schema";
-import agentSchema from "../convex/v2/components/agent/schema";
 import { CHECK_INTERVAL, CREDIT } from "../convex/v2/billing";
 import { prepareTurn } from "../convex/v2/lib/disposabl";
 import { createOpenRouterRuntime, MODEL_ID, readUsage } from "../convex/v2/lib/openRouter";
 import { createShell } from "../convex/v2/lib/sandbox";
 import { webSearch } from "../convex/v2/tools/webSearch";
-
-const root = import.meta.glob([
-  "../convex/**/*.{js,ts}",
-  "!../convex/v2/components/**",
-  "!../convex/components/**",
-]);
-const local = import.meta.glob("../convex/v2/components/agent/**/*.ts");
-async function setup() {
-  const t = convexTest(schema, root);
-  register(t);
-  t.registerComponent("agentV2", agentSchema, local);
-  register(t, "agentV2/stateMachines");
-  agent.register(t, "agentV2/agent");
-  workflow.register(t, "agentV2/workflow");
-  budget.register(t, "aiBudget");
-  t.registerComponent("auth", defineSchema({}), {
-    "./_generated/api.js": async () => ({}),
-    "./public.ts": async () => ({
-      getSession: queryGeneric({
-        args: { sessionId: v.string() },
-        handler: (_, args) => ({ userId: args.sessionId }),
-      }),
-    }),
-  });
-  const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-  return { t, userId, client: t.withIdentity({ subject: userId }) };
-}
 
 describe("v2 agent", () => {
   beforeEach(() => {
