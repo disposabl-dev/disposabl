@@ -2,6 +2,7 @@ import { authTables } from "@disposabl/kit/server/auth/schema";
 import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
+import { v2Tables } from "./v2/schema";
 import {
   agentThreadState,
   appDomainState,
@@ -281,16 +282,5 @@ export default defineSchema({
     .index("by_ownerId_key", ["ownerId", "key"])
     .index("by_boxId", ["boxId"]),
 
-  // One account across every v2 conversation, even before the first bash call.
-  agentUsageV2: defineTable({
-    userId: v.id("users"),
-    remainder: v.number(),
-    pending: v.record(v.string(), v.number()),
-    sandbox: v.optional(v.object({
-      provider: v.union(v.literal("boat"), v.literal("cubicle")),
-      through: v.number(),
-      touched: v.number(),
-      stopping: v.optional(v.boolean()),
-    })),
-  }).index("by_userId", ["userId"]),
+  ...v2Tables,
 });
