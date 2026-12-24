@@ -177,6 +177,7 @@ export const sendMessage = mutation({
     const turn = {
       userId,
       threadId: resolvedThreadId,
+      userMessageId: savedUser.messageId,
       assistantMessageId: savedAssistant.messageId,
       order: savedUser.message.order,
     };
