@@ -11,6 +11,17 @@
      },
  });
  export default component;
+--- a/dist/components/google/convex.config.d.ts
++++ b/dist/components/google/convex.config.d.ts
+@@ -14,6 +14,6 @@
+  */
+ declare const component: import("convex/server").ComponentDefinition<any, {
+-    readonly CLIENT_ID: import("convex/values").VString<string, "required">;
+-    readonly CLIENT_SECRET: import("convex/values").VString<string, "required">;
++    readonly CLIENT_ID: import("convex/values").VString<string | undefined, "optional">;
++    readonly CLIENT_SECRET: import("convex/values").VString<string | undefined, "optional">;
+ }>;
+ export default component;
 --- a/dist/components/apple/convex.config.js
 +++ b/dist/components/apple/convex.config.js
 @@ -28,10 +28,10 @@
@@ -27,6 +38,21 @@
 +        PRIVATE_KEY: v.optional(v.string()),
      },
  });
+ export default component;
+--- a/dist/components/apple/convex.config.d.ts
++++ b/dist/components/apple/convex.config.d.ts
+@@ -26,8 +26,8 @@
+  */
+ declare const component: import("convex/server").ComponentDefinition<any, {
+-    readonly CLIENT_ID: import("convex/values").VString<string, "required">;
+-    readonly TEAM_ID: import("convex/values").VString<string, "required">;
+-    readonly KEY_ID: import("convex/values").VString<string, "required">;
+-    readonly PRIVATE_KEY: import("convex/values").VString<string, "required">;
++    readonly CLIENT_ID: import("convex/values").VString<string | undefined, "optional">;
++    readonly TEAM_ID: import("convex/values").VString<string | undefined, "optional">;
++    readonly KEY_ID: import("convex/values").VString<string | undefined, "optional">;
++    readonly PRIVATE_KEY: import("convex/values").VString<string | undefined, "optional">;
+ }>;
  export default component;
 --- a/dist/lib/password.js
 +++ b/dist/lib/password.js

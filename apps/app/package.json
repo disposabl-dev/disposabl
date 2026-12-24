@@ -6,8 +6,8 @@
     "lint": "one check --no-types",
     "format": "bun fmt",
     "dev": "bun --watch ../../scripts/dev.ts",
-    "build": "one export && bun ../../packages/disposabl-kit/scripts/changelog.ts && bun ../../packages/disposabl-kit/scripts/static-docs.ts && bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts",
-    "build:mcp-apps": "bun ../../packages/disposabl-kit/scripts/build-mcp-apps.ts"
+    "build": "one export && disposabl-kit changelog && disposabl-kit static-docs && disposabl-kit build-mcp-apps",
+    "build:mcp-apps": "disposabl-kit build-mcp-apps"
   },
   "prettier": {
     "printWidth": 100,
@@ -16,8 +16,9 @@
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
-    "@disposabl/kit": "workspace:*",
-    "convex": "^1.51.2",
+    "@disposabl/kit": "^1.8.2",
+    "@disposabl/legacy-ui": "workspace:*",
+    "convex": "^1.52.0",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   }

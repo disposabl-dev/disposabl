@@ -1,6 +1,4 @@
-import { paymentsEnabled } from "@disposabl/kit/features";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { internalAction } from "@disposabl/kit/server/lib/functions";
 import { billing } from "@disposabl/kit/server/payments/autumn";
 import {
   autumnKey,
@@ -10,18 +8,21 @@ import {
   storeReady,
   type Status,
 } from "@disposabl/kit/server/payments/config";
+import { paymentsEnabled } from "@disposabl/legacy-ui/features";
+import { billingConfig } from "@disposabl/legacy-ui/payments";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { action, env, internalMutation, internalQuery } from "./_generated/server";
+import { platform } from "./functions";
 
 const identity = { userId: v.id("users") };
 const product = { productId: v.string() };
 const link = v.object({ url: v.string() });
 
-const account = (userId: string) => billing(autumnKey(env), userId);
+const account = (userId: string) => billing(autumnKey(env, paymentsEnabled), userId, billingConfig);
 const webOrigin = () => env.PUBLISHING_WEBHOOK_ORIGIN?.trim() || env.CONVEX_SITE_URL;
 
-export const checkout = internalAction({
+export const checkout = platform.internalAction({
   platforms: paymentsEnabled,
   description: "Create a hosted browser checkout link for a subscription or credit top-up.",
   args: { ...identity, ...product },
@@ -31,7 +32,7 @@ export const checkout = internalAction({
   }),
 });
 
-export const balance = internalAction({
+export const balance = platform.internalAction({
   platforms: paymentsEnabled,
   description: "Read your current subscription and remaining credits directly from Autumn.",
   args: identity,

@@ -14,7 +14,8 @@
     "verify:proof": "bun scripts/verify-proof.ts"
   },
   "devDependencies": {
-    "convex": "^1.51.2",
+    "@disposabl/kit": "^1.8.2",
+    "convex": "^1.52.0",
     "turbo": "2.11.14"
   },
   "patchedDependencies": {

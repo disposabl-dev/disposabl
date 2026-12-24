@@ -3,7 +3,7 @@ import {
   Button,
   ModalClose,
   Segmented,
-} from '@disposabl/kit/client/ui'
+} from '@disposabl/legacy-ui/client/ui'
 import { useAction, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { Dialog, SafeArea, Scroll, Switch } from 'one/ui'

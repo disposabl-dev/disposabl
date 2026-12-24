@@ -1,12 +1,13 @@
 import { desktopAuth } from "@disposabl/kit/server/auth/desktop";
-import { checkProvider, setupAuth } from "@disposabl/kit/server/auth/setup";
+import { checkProvider, setupEmailPasswordAuth } from "@disposabl/kit/server/auth/setup";
+import { authenticationEnabled, project } from "@disposabl/legacy-ui/features";
 import { components, internal } from "./_generated/api";
 import { env } from "./_generated/server";
 import { mutation, query } from "./functions";
 import { desktopRequest } from "./machines";
 
 export { createUser } from "@disposabl/kit/server/auth/setup";
-export const onSignIn = checkProvider(env);
+export const onSignIn = checkProvider(env, { enabled: authenticationEnabled });
 export const {
   providers,
   account,
@@ -26,7 +27,11 @@ export const {
   completeSignInWithGoogle,
   startSignInWithApple,
   completeSignInWithApple,
-} = setupAuth(components, internal.auth, env);
+} = setupEmailPasswordAuth(components, internal.auth, env, {
+  enabled: authenticationEnabled,
+  appName: project.name,
+  fallbackDomain: "disposabl.dev",
+});
 export const { startDesktop, desktopStatus, approveDesktop, takeDesktop } = desktopAuth(
   desktopRequest,
   { mutation, query },

@@ -1,4 +1,4 @@
-import { ModalClose, Segmented } from '@disposabl/kit/client/ui'
+import { ModalClose, Segmented } from '@disposabl/legacy-ui/client/ui'
 import { One, platform } from 'one'
 import { Dialog } from 'one/ui'
 import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'

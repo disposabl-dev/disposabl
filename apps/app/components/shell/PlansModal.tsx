@@ -1,5 +1,5 @@
-import { ModalClose } from '@disposabl/kit/client/ui'
-import { plans, topups } from '@disposabl/kit/payments'
+import { ModalClose } from '@disposabl/legacy-ui/client/ui'
+import { plans, topups } from '@disposabl/legacy-ui/payments'
 import { platform } from 'one'
 import { Dialog } from 'one/ui'
 import { lazy, Suspense } from 'react'
@@ -9,7 +9,7 @@ import { Glyph } from '../design/Icons'
 import { useWorkspace } from './WorkspaceContext'
 
 const LazyPayments = lazy(() =>
-  import('@disposabl/kit/client/payments').then((m) => ({ default: m.Payments })),
+  import('@disposabl/legacy-ui/client/payments').then((m) => ({ default: m.Payments })),
 )
 
 export function PlansModal() {

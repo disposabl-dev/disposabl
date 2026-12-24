@@ -1,6 +1,6 @@
 import { platform as currentPlatform } from 'one'
 import { Dialog, Input } from 'one/ui'
-import { ModalClose, Segmented } from '@disposabl/kit/client/ui'
+import { ModalClose, Segmented } from '@disposabl/legacy-ui/client/ui'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   copyText,

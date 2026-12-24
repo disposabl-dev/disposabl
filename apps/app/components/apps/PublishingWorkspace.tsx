@@ -9,7 +9,7 @@ import {
   Skeleton,
   SwitchRow,
   TextArea,
-} from '@disposabl/kit/client/ui'
+} from '@disposabl/legacy-ui/client/ui'
 import { storeCompliancePages } from '@disposabl/kit/routes'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { AlertDialog, SafeArea, Scroll } from 'one/ui'

@@ -1,4 +1,4 @@
-import { ModalClose } from '@disposabl/kit/client/ui'
+import { ModalClose } from '@disposabl/legacy-ui/client/ui'
 import { platform } from 'one'
 import { Dialog, SafeArea, Scroll, TextArea } from 'one/ui'
 import { useCallback, useEffect, useRef, useState } from 'react'

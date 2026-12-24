@@ -1,4 +1,4 @@
-import { internalAction } from "@disposabl/kit/server/lib/functions";
+import { platform } from "../functions";
 import { ConvexError, v, type ObjectType } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
@@ -45,8 +45,8 @@ export const deleteResult = v.object({ appId: v.id("apps"), deletedGithubRepo: v
 const args = { userId: v.id("users"), ...createFields };
 const setBrandingArgs = { userId: v.id("users"), ...setBrandingFields };
 
-export const create = internalAction({ platforms: true, description: "Create new apps with optional package name and logo.", args, returns: v.id("apps"), handler: createApp });
-export const setBranding = internalAction({
+export const create = platform.internalAction({ platforms: true, description: "Create new apps with optional package name and logo.", args, returns: v.id("apps"), handler: createApp });
+export const setBranding = platform.internalAction({
   platforms: true,
   description: "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
   args: setBrandingArgs,

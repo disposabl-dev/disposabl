@@ -1,11 +1,11 @@
 import '../components/design/tokens.css'
-import { BlogIndexPage, BlogPostPage } from '@disposabl/kit/client/blog'
-import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
-import { apiEnabled, project } from '@disposabl/kit/features'
+import { BlogIndexPage, BlogPostPage } from '@disposabl/legacy-ui/client/blog'
+import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
+import { apiEnabled, project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
-import { collectBlog, resolveBlogByPath } from '../../../packages/disposabl-kit/scripts/blog-build'
-import { collectDocs } from '../../../packages/disposabl-kit/scripts/docs-build'
+import { collectBlog, resolveBlogByPath } from '@disposabl/kit/scripts/blog-build'
+import { collectDocs } from '@disposabl/kit/scripts/docs-build'
 
 export const hydrate = 'intent' as const
 

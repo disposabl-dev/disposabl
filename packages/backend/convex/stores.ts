@@ -4,6 +4,8 @@ import { billing } from "@disposabl/kit/server/payments/autumn";
 import { autumnConfigured, autumnKey, receipt } from "@disposabl/kit/server/payments/config";
 import { verifyLegacyRestore } from "@disposabl/kit/server/payments/legacy";
 import { verify } from "@disposabl/kit/server/payments/stores";
+import { paymentsEnabled } from "@disposabl/legacy-ui/features";
+import { billingConfig, legacyRestoreConfig, storeConfig } from "@disposabl/legacy-ui/payments";
 import { ConvexError, v } from "convex/values";
 import { internal } from "./_generated/api";
 import { env, internalAction } from "./_generated/server";
@@ -12,9 +14,9 @@ export const reconcile = internalAction({
   args: { receipt, userId: v.optional(v.id("users")) },
   returns: v.null(),
   handler: async (ctx, { receipt, userId }): Promise<null> => {
-    const key = autumnKey(env);
+    const key = autumnKey(env, paymentsEnabled);
     const sandbox = key.startsWith("am_sk_test_");
-    const { purchase, finish } = await verify(env, receipt, sandbox);
+    const { purchase, finish } = await verify(env, receipt, sandbox, storeConfig);
     const txSandbox = purchase.sandbox ?? sandbox;
     let owner;
     if (purchase.legacyOwnership) {
@@ -22,7 +24,7 @@ export const reconcile = internalAction({
       owner = await ctx.runMutation(internal.payments.legacyOwner, { reference });
       if (!owner) {
         if (!userId) return null;
-        await verifyLegacyRestore(receipt, purchase, txSandbox);
+        await verifyLegacyRestore(receipt, purchase, txSandbox, legacyRestoreConfig);
         owner = await ctx.runMutation(internal.payments.legacyOwner, { reference, userId });
       }
     } else {
@@ -31,7 +33,7 @@ export const reconcile = internalAction({
     if (!owner || (userId && owner !== userId)) {
       throw new ConvexError("Purchase belongs to another account.");
     }
-    const customer = billing(key, owner);
+    const customer = billing(key, owner, billingConfig);
     await customer.sync(purchase);
     await finish?.();
     return null;
@@ -47,9 +49,9 @@ export const checkCredits = internalAction({
     plan: v.union(v.string(), v.null()),
   }),
   handler: async (_ctx, { userId, required = 1 }) => {
-    const key = autumnConfigured(env);
+    const key = autumnConfigured(env, paymentsEnabled);
     if (!key) return { enabled: false, allowed: true, balance: 0, plan: null };
-    const customer = billing(key, userId);
+    const customer = billing(key, userId, billingConfig);
     const res = await customer.checkCredits(required);
     if (res.allowed) {
       return { enabled: true, allowed: true, balance: res.balance, plan: null };
@@ -78,9 +80,9 @@ export const deductCredits = internalAction({
     duplicate: v.boolean(),
   }),
   handler: async (_ctx, { userId, credits, idempotencyKey, properties }) => {
-    const key = autumnConfigured(env);
+    const key = autumnConfigured(env, paymentsEnabled);
     if (!key || credits <= 0) return { enabled: Boolean(key), balance: null, duplicate: false };
-    const res = await billing(key, userId).trackCredits(credits, {
+    const res = await billing(key, userId, billingConfig).trackCredits(credits, {
       idempotencyKey,
       ...(properties ? { properties } : {}),
       async: false,

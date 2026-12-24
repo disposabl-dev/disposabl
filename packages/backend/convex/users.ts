@@ -1,12 +1,11 @@
 import { providerLabel } from "@disposabl/kit/server/auth/providers";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { internalQuery } from "@disposabl/kit/server/lib/functions";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api";
-import { internalMutation, mutation } from "./functions";
+import { internalMutation, mutation, platform } from "./functions";
 import { agentThread, connectionFlow, deployment, preview } from "./machines";
 
-export const me = internalQuery({
+export const me = platform.internalQuery({
   platforms: true,
   description: "View your profile.",
   args: { userId: v.id("users") },

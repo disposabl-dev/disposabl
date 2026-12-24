@@ -1,5 +1,5 @@
 import '../../components/studio.web.css'
-import { WebHomePage } from '@disposabl/kit/client/web'
+import { WebHomePage } from '@disposabl/legacy-ui/client/web'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { DesktopSidebarLayoutShell } from '../../components/shell/WorkspaceShell'
 

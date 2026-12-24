@@ -3,8 +3,8 @@ import {
   PrivacyPolicy,
   SupportPage,
   TermsOfUse,
-} from '@disposabl/kit/client/legal'
-import { project } from '@disposabl/kit/features'
+} from '@disposabl/legacy-ui/client/legal'
+import { project } from '@disposabl/legacy-ui/features'
 import { resolveLegalPage } from '@disposabl/kit/routes'
 import { Head, usePathname } from 'one'
 import { PublicPageShell } from '../components/home/PublicPageShell'

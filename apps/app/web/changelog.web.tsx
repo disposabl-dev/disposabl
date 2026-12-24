@@ -1,12 +1,12 @@
-import { ChangelogPage } from '@disposabl/kit/client/changelog'
+import { ChangelogPage } from '@disposabl/legacy-ui/client/changelog'
 import { PublicPageShell } from '../components/home/PublicPageShell'
 import {
   entryBodyMarkdown,
   formatFullChangelogMd,
-} from '../../../packages/disposabl-kit/client/changelog/helpers'
-import type { ChangelogEntry } from '../../../packages/disposabl-kit/client/changelog/types'
-import { collectChangelogs } from '../../../packages/disposabl-kit/scripts/changelog-build'
-import { project } from '@disposabl/kit/features'
+} from '@disposabl/legacy-ui/client/changelog/helpers'
+import type { ChangelogEntry } from '@disposabl/legacy-ui/client/changelog/types'
+import { collectChangelogs } from '@disposabl/kit/scripts/changelog-build'
+import { project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
 

@@ -1,10 +1,10 @@
 import '../components/design/tokens.css'
-import { DocsPage } from '@disposabl/kit/client/docs'
-import { docsMarkdownComponents } from '@disposabl/kit/client/docs/components'
-import { apiEnabled, project } from '@disposabl/kit/features'
+import { DocsPage } from '@disposabl/legacy-ui/client/docs'
+import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
+import { apiEnabled, project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
-import { collectDocs, resolveDocByPath } from '../../../packages/disposabl-kit/scripts/docs-build'
+import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
 
 export const hydrate = 'intent' as const
 

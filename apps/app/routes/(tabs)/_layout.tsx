@@ -1,4 +1,4 @@
-import { NativeHome } from '@disposabl/kit/client/auth/native'
+import { NativeHome } from '@disposabl/legacy-ui/client/auth/native'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { NativeTabsLayoutShell } from '../../components/shell/WorkspaceShell'
 

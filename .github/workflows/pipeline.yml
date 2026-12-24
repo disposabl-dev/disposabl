@@ -48,6 +48,15 @@ jobs:
           git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic ${AUTH_HEADER}" \
             fetch --no-tags origin 'refs/notes/disposabl-native-baseline-*:refs/notes/disposabl-native-baseline-*' 2>/dev/null || true
       - uses: oven-sh/setup-bun@v2.2.0
+      - name: Cache Bun packages
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+      - name: Install workspace dependencies
+        run: bun install --frozen-lockfile --ignore-scripts
       - name: Resolve deployment target and platforms
         id: resolve
         shell: bash
@@ -77,7 +86,7 @@ jobs:
           fi
           bun -e '
             import project from "./disposabl.json";
-            import { resolveApp } from "./packages/disposabl-kit/one";
+            import { resolveApp } from "@disposabl/kit/one";
             const { targets } = resolveApp(project);
             console.log("native=" + JSON.stringify(targets.filter(p => p !== "web")));
             const mobile = targets.filter(p => p === "ios" || (p === "android" && process.env.SIGN_ANDROID === "true"));
@@ -103,7 +112,7 @@ jobs:
           ONE_UPDATES_PUBLIC_KEY: ${{ steps.resolve.outputs.public_key }}
           SIGN_ANDROID: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
           FORCE_NATIVE: ${{ github.event_name == 'workflow_dispatch' && inputs.force_native != false }}
-        run: bun packages/disposabl-kit/scripts/plan-release.ts
+        run: ./node_modules/.bin/disposabl-kit plan-release
 
   web:
     name: ${{ github.event_name == 'pull_request' && format('web (PR {0})', github.event.number) || 'web' }}
@@ -171,7 +180,7 @@ jobs:
         id: tests
         shell: bash
         run: |
-          out=$(bun test packages/disposabl-kit/tests 2>&1)
+          out=$(bun test packages/legacy-ui/tests 2>&1)
           printf '%s\n' "$out"
           passed=$(printf '%s\n' "$out" | grep -Eo '[0-9]+ pass' | awk '{s+=$1} END {print s+0}')
           echo "passed=${passed}" >> "$GITHUB_OUTPUT"
@@ -183,7 +192,7 @@ jobs:
           GITHUB_BASE_REF: ${{ github.base_ref }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: bun packages/disposabl-kit/scripts/check-changelog.ts
+        run: ./node_modules/.bin/disposabl-kit check-changelog
 
       - name: Deploy web preview
         id: preview
@@ -445,7 +454,7 @@ jobs:
           CONVEX_SITE_URL: ${{ needs.plan.outputs.site_url }}
           CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_DEPLOY_KEY }}
           ONE_UPDATES_PUBLIC_KEY: ${{ needs.plan.outputs.public_key }}
-        run: bun ../disposabl-kit/scripts/publish-ota.ts "$RUNNER_TEMP/ota"
+        run: ../../node_modules/.bin/disposabl-kit publish-ota "$RUNNER_TEMP/ota"
 
   native:
     name: native-${{ matrix.platform }}
@@ -592,7 +601,7 @@ jobs:
         run: |
           export PEACH_MODULE_STORE="$HOME/.one/cache"
           if [[ "$PLATFORM" == macos ]]; then
-            node ../../packages/disposabl-kit/macos/build.mjs
+            ../../node_modules/.bin/disposabl-kit macos-build
             unset OTA_SIGNING_KEY_PEM
             if [[ -f .one/native/macos/updates/appcast.xml ]]; then
               echo "sparkle=true" >> "$GITHUB_OUTPUT"
@@ -603,7 +612,7 @@ jobs:
             app_version="$floor_version"
             build_number="$base_build_number"
             if [[ "$GITHUB_REF" == refs/heads/main && -n "$GOOGLE_PLAY_SERVICE_ACCOUNT" ]]; then
-              resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
+              resolved=$(../../node_modules/.bin/disposabl-kit store-version \
                 --platform android \
                 --project ../../disposabl.json \
                 --floor "$floor_version" \
@@ -646,7 +655,7 @@ jobs:
             build_number=$((30000 + GITHUB_RUN_NUMBER))
             app_version="$floor_version"
             if [[ "$GITHUB_REF" == refs/heads/main && -n "$APP_STORE_CONNECT_ISSUER_ID" && -n "$APP_STORE_CONNECT_KEY_ID" && -n "$APP_STORE_CONNECT_PRIVATE_KEY" ]]; then
-              resolved=$(bun ../../packages/disposabl-kit/scripts/store-version.ts \
+              resolved=$(../../node_modules/.bin/disposabl-kit store-version \
                 --platform ios \
                 --project ../../disposabl.json \
                 --floor "$floor_version" \

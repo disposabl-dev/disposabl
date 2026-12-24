@@ -16,7 +16,7 @@ import {
   mintPlayAccessToken as mintAccessToken,
   readPlayStoreVersionInfoFromEdit,
   resolveStoreVersion,
-} from "../../packages/disposabl-kit/scripts/store-version.ts";
+} from "@disposabl/kit/scripts/store-version";
 
 function summary(line) {
   console.log(line);
