@@ -76,6 +76,7 @@ import type * as v2_lib_cubicle from "../v2/lib/cubicle.js";
 import type * as v2_lib_cubicleStore from "../v2/lib/cubicleStore.js";
 import type * as v2_lib_sandboxCommon from "../v2/lib/sandboxCommon.js";
 import type * as v2_runner from "../v2/runner.js";
+import type * as v2_tools_bash from "../v2/tools/bash.js";
 import type * as viewer from "../viewer.js";
 
 import type {
@@ -153,6 +154,7 @@ declare const fullApi: ApiFromModules<{
   "v2/lib/cubicleStore": typeof v2_lib_cubicleStore;
   "v2/lib/sandboxCommon": typeof v2_lib_sandboxCommon;
   "v2/runner": typeof v2_runner;
+  "v2/tools/bash": typeof v2_tools_bash;
   viewer: typeof viewer;
 }>;
 

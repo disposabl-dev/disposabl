@@ -18,6 +18,7 @@ import {
 } from "libfx";
 import { components } from "../_generated/api";
 import { env, internalAction, type ActionCtx } from "../_generated/server";
+import { createBashTool } from "./tools/bash";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const MODEL_ID = "subquadratic/subq-savant-1.5";
@@ -31,7 +32,8 @@ const STOPPED_TEXT = "Stopped by user";
 const FAIL_TEXT = "Generation failed";
 const REFUSED_TEXT = "Request was refused by the model.";
 const EMPTY_PROMPT_ERR = "No prompt text to answer";
-const BASE_INSTRUCTIONS = "You are Disposabl, a helpful software engineering assistant.";
+const BASE_INSTRUCTIONS =
+  "You are Disposabl, a helpful software engineering assistant with access to a persistent Linux sandbox via the `bash` tool.";
 
 const aiBudget = new AIBudget(components.aiBudget, { defaultModel: MODEL_ID });
 
@@ -624,13 +626,21 @@ function createOpenRouterRuntime(p: {
   };
 }
 
-function buildTools(_p: {
+function buildTools(p: {
   ctx: ActionCtx;
   userId: string;
   threadId: string;
   metadata?: Record<string, unknown>;
+  isHalted: () => Promise<boolean> | boolean;
 }): FxTool[] {
-  return [];
+  return [
+    createBashTool({
+      ctx: p.ctx,
+      userId: p.userId,
+      threadId: p.threadId,
+      isHalted: p.isHalted,
+    }),
+  ];
 }
 
 function formatAssistantContent(parts: AssistantPart[]): string | AssistantPart[] {
@@ -724,7 +734,22 @@ export const runStep = internalAction({
       usage: stepUsage,
       pendingSettles,
     });
-    const tools = buildTools({ ctx, userId, threadId, metadata: initialCtx.metadata });
+    const yieldAt = Date.now() + YIELD_BUDGET_MS;
+    const ctrl = new AbortController();
+    const tools = buildTools({
+      ctx,
+      userId,
+      threadId,
+      metadata: initialCtx.metadata,
+      isHalted: async () =>
+        ctrl.signal.aborted ||
+        (
+          await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
+            threadId,
+            assistantMessageId,
+          })
+        ).stopped,
+    });
 
     const engine = await createFxEngine({
       provider: openRouter.definition,
@@ -738,8 +763,6 @@ export const runStep = internalAction({
       persistence: createPersistence(ctx, userId, threadId),
     });
 
-    const yieldAt = Date.now() + YIELD_BUDGET_MS;
-    const ctrl = new AbortController();
     let fxTurn: FxEngineTurn | null = null;
     const streamComponent = { streams: components.agentV2.streams } as unknown as AgentComponent;
     const streamer = new DeltaStreamer(
