@@ -9,6 +9,7 @@
  */
 
 import type * as messages from "../messages.js";
+import type * as workflow from "../workflow.js";
 
 import type {
   ApiFromModules,
@@ -19,6 +20,7 @@ import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
   messages: typeof messages;
+  workflow: typeof workflow;
 }> = anyApi as any;
 
 export const api: FilterApi<
@@ -33,4 +35,5 @@ export const internal: FilterApi<
 
 export const components = componentsGeneric() as unknown as {
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
 };

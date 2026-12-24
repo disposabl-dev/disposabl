@@ -9,9 +9,10 @@ import {
   vStreamArgs,
   vStreamUIMessagesReturnValue,
 } from "@convex-dev/agent";
+import { start } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { components } from "./_generated/api.js";
+import { components, internal } from "./_generated/api.js";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
 
 const DEFAULT_PAGINATION = { cursor: null, numItems: 5 };
@@ -171,6 +172,18 @@ export const sendMessage = mutation({
       order: savedUser.message.order,
       message: { role: "assistant", content: PENDING_TEXT },
       metadata: { status: "pending" },
+    });
+
+    const turn = {
+      userId,
+      threadId: resolvedThreadId,
+      assistantMessageId: savedAssistant.messageId,
+      order: savedUser.message.order,
+    };
+    await start(ctx, internal.workflow.run, turn, {
+      startAsync: true,
+      onComplete: internal.workflow.finished,
+      context: turn,
     });
 
     return {
