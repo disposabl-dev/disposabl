@@ -4,6 +4,7 @@ import type { FunctionHandle } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server.js";
+import { vMetadata } from "./schema.js";
 
 const FAIL_TEXT = "Generation failed";
 const STEPS_PER_WORKFLOW = 20;
@@ -109,13 +110,20 @@ export const getTurnContext = query({
   returns: v.object({
     stopped: v.boolean(),
     promptContent: v.optional(v.any()),
+    metadata: v.optional(vMetadata),
   }),
   handler: async (ctx, { threadId, assistantMessageId, userMessageId }) => {
     const ids = userMessageId ? [assistantMessageId, userMessageId] : [assistantMessageId];
-    const msgs = await ctx.runQuery(components.agent.messages.getMessagesByIds, {
-      messageIds: ids,
-      threadId,
-    });
+    const [msgs, session] = await Promise.all([
+      ctx.runQuery(components.agent.messages.getMessagesByIds, {
+        messageIds: ids,
+        threadId,
+      }),
+      ctx.db
+        .query("fxSessions")
+        .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
+        .unique(),
+    ]);
     const assistantMsg = msgs[0];
     const promptMsg = userMessageId ? msgs[1] : null;
     return {
@@ -123,6 +131,7 @@ export const getTurnContext = query({
       ...(promptMsg?.message?.content !== undefined
         ? { promptContent: promptMsg.message.content }
         : {}),
+      ...(session?.metadata !== undefined ? { metadata: session.metadata } : {}),
     };
   },
 });

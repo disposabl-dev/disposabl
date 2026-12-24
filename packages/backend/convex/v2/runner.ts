@@ -17,6 +17,7 @@ import { env, internalAction, type ActionCtx } from "../_generated/server";
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const MODEL_ID = "subquadratic/subq-savant-1.5";
 const MODEL_CONTEXT_WINDOW = 4_194_304;
+const INLINE_MAX = 32 * 1024;
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
 const MAX_OUTPUT_CONTINUATIONS = 16;
@@ -125,39 +126,106 @@ function createOpenRouterProvider(threadId: string, userId: string): {
   };
 }
 
-const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => ({
+async function uploadFile(ctx: ActionCtx, userId: string, buf: ArrayBuffer): Promise<string> {
+  const { fileId, url, method, contentType } = await ctx.runMutation(
+    components.files.lib.generateUploadUrl,
+    { userId, contentType: "application/octet-stream" },
+  );
+  const res = await fetch(url, {
+    method,
+    headers: { "Content-Type": contentType },
+    body: buf,
+  });
+  if (!res.ok) {
+    await ctx.runMutation(components.files.lib.deleteFiles, { userId, fileIds: [fileId] }).catch(() => {});
+    throw new Error(`File upload failed (${res.status})`);
+  }
+  if (method === "POST") {
+    const { storageId } = (await res.json()) as { storageId?: string };
+    if (!storageId) {
+      await ctx.runMutation(components.files.lib.deleteFiles, { userId, fileIds: [fileId] }).catch(() => {});
+      throw new Error("File upload response missing storageId");
+    }
+    await ctx.runMutation(components.files.lib.getFile, { userId, fileId, storageId });
+  }
+  return fileId;
+}
+
+async function downloadFile(ctx: ActionCtx, userId: string, fileId: string): Promise<Uint8Array<ArrayBuffer>> {
+  const { url } = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`File download failed (${res.status})`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+async function cleanupFiles(ctx: ActionCtx, userId: string, fileIds: string[]) {
+  if (fileIds.length === 0) return;
+  await ctx.runMutation(components.files.lib.deleteFiles, { userId, fileIds }).catch(() => {});
+}
+
+const createPersistence = (ctx: ActionCtx, userId: string, threadId: string): Persistence => ({
   async load() {
-    const state = await ctx.runAction(components.agentV2.persistence.loadState, { threadId });
-    return {
-      ...(state.checkpointData &&
-        state.checkpointThrough && {
-          checkpoint: {
-            through: state.checkpointThrough,
-            data: new Uint8Array(state.checkpointData),
-          },
+    const state = await ctx.runQuery(components.agentV2.persistence.load, { threadId });
+    const [cpData, journal] = await Promise.all([
+      state.checkpointFileId && state.checkpointThrough
+        ? downloadFile(ctx, userId, state.checkpointFileId)
+        : Promise.resolve(undefined),
+      Promise.all(
+        state.records.map(async (r) => {
+          const bytes = r.data
+            ? new Uint8Array(r.data)
+            : r.fileId
+              ? await downloadFile(ctx, userId, r.fileId)
+              : undefined;
+          return bytes ? { cursor: r.cursor, data: bytes } : null;
         }),
-      ...(state.records.length && {
-        journal: state.records.map((r) => ({ cursor: r.cursor, data: new Uint8Array(r.data) })),
-      }),
+      ),
+    ]);
+    const valid = journal.filter(
+      (x): x is { cursor: string; data: Uint8Array<ArrayBuffer> } => x !== null,
+    );
+    return {
+      ...(cpData && state.checkpointThrough && { checkpoint: { through: state.checkpointThrough, data: cpData } }),
+      ...(valid.length && { journal: valid }),
       head: state.headCursor,
     };
   },
   async append({ expected, idempotencyKey, data }) {
-    const res = await ctx.runAction(components.agentV2.persistence.appendRecord, {
-      threadId,
-      expected,
-      idempotencyKey,
-      data: toBuf(data),
-    });
+    const buf = toBuf(data);
+    const big = buf.byteLength > INLINE_MAX;
+    const fileId = big ? await uploadFile(ctx, userId, buf) : undefined;
+    let res;
+    try {
+      res = await ctx.runMutation(components.agentV2.persistence.append, {
+        userId,
+        threadId,
+        expected,
+        idempotencyKey,
+        ...(big ? { fileId } : { data: buf }),
+      });
+    } catch (err) {
+      if (fileId) await cleanupFiles(ctx, userId, [fileId]);
+      throw err;
+    }
+    await cleanupFiles(ctx, userId, res.staleFileIds);
     if (!res.ok) throw new FxFencedError(`Session ${threadId} was taken over by another worker`);
     return { cursor: res.cursor };
   },
   async saveCheckpoint({ through, data }) {
-    await ctx.runAction(components.agentV2.persistence.saveCheckpointData, {
-      threadId,
-      through,
-      data: toBuf(data),
-    });
+    const fileId = await uploadFile(ctx, userId, toBuf(data));
+    let staleFileIds: string[];
+    try {
+      ({ staleFileIds } = await ctx.runMutation(components.agentV2.persistence.saveCheckpoint, {
+        userId,
+        threadId,
+        through,
+        fileId,
+      }));
+    } catch (err) {
+      await cleanupFiles(ctx, userId, [fileId]);
+      throw err;
+    }
+    await cleanupFiles(ctx, userId, staleFileIds);
   },
 });
 
@@ -233,7 +301,7 @@ export const runStep = internalAction({
       tools: [],
       credentials: async () => ({ apiKey: openRouter.apiKey }),
       fetch: openRouter.fetch,
-      persistence: createPersistence(ctx, threadId),
+      persistence: createPersistence(ctx, userId, threadId),
     });
 
     const yieldAt = Date.now() + YIELD_BUDGET_MS;

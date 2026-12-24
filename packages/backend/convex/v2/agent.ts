@@ -11,6 +11,8 @@ const attachmentArg = v.object({
   size: v.optional(v.number()),
 });
 
+const metadataArg = v.record(v.string(), v.any());
+
 export const getMessages = internalQuery({
   args: {
     userId: v.string(),
@@ -21,6 +23,7 @@ export const getMessages = internalQuery({
   returns: v.object({
     ...vStreamUIMessagesReturnValue.fields,
     threadId: v.union(v.string(), v.null()),
+    metadata: v.optional(metadataArg),
   }),
   handler: (ctx, args) => ctx.runQuery(components.agentV2.messages.getMessages, args),
 });
@@ -31,6 +34,7 @@ export const sendMessage = internalMutation({
     threadId: v.optional(v.string()),
     message: v.optional(v.string()),
     attachments: v.optional(v.array(attachmentArg)),
+    metadata: v.optional(metadataArg),
   },
   returns: v.object({
     threadId: v.string(),

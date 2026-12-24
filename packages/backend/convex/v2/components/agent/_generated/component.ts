@@ -29,6 +29,8 @@ type DeltaArg = {
   streamId: string;
 };
 
+type Metadata = Record<string, any>;
+
 export type ComponentApi<Name extends string | undefined = string | undefined> =
   {
     messages: {
@@ -42,6 +44,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           userId: string;
         },
         PaginationResult<UIMessage> & {
+          metadata?: Metadata;
           streams?: SyncStreamsReturnValue;
           threadId: string | null;
         },
@@ -53,6 +56,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         {
           attachments?: Array<AttachmentArg>;
           message?: string;
+          metadata?: Metadata;
           runStepHandle: string;
           threadId?: string;
           userId: string;
@@ -69,35 +73,50 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       >;
     };
     persistence: {
-      appendRecord: FunctionReference<
-        "action",
+      append: FunctionReference<
+        "mutation",
         "internal",
         {
-          data: ArrayBuffer;
+          data?: ArrayBuffer;
           expected: string | null;
+          fileId?: string;
           idempotencyKey: string;
+          metadata?: Metadata;
           threadId: string;
+          userId: string;
         },
-        { cursor: string; ok: true } | { fenced: true; ok: false },
+        | { cursor: string; ok: true; staleFileIds: Array<string> }
+        | { fenced: true; ok: false; staleFileIds: Array<string> },
         Name
       >;
-      loadState: FunctionReference<
-        "action",
+      load: FunctionReference<
+        "query",
         "internal",
         { threadId: string },
         {
-          checkpointData: ArrayBuffer | null;
+          checkpointFileId: string | null;
           checkpointThrough: string | null;
           headCursor: string | null;
-          records: Array<{ cursor: string; data: ArrayBuffer }>;
+          metadata?: Metadata;
+          records: Array<{
+            cursor: string;
+            data: ArrayBuffer | null;
+            fileId: string | null;
+          }>;
         },
         Name
       >;
-      saveCheckpointData: FunctionReference<
-        "action",
+      saveCheckpoint: FunctionReference<
+        "mutation",
         "internal",
-        { data: ArrayBuffer; threadId: string; through: string },
-        null,
+        {
+          fileId: string;
+          metadata?: Metadata;
+          threadId: string;
+          through: string;
+          userId: string;
+        },
+        { staleFileIds: Array<string> },
         Name
       >;
     };
@@ -182,7 +201,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           threadId: string;
           userMessageId?: string;
         },
-        { promptContent?: any; stopped: boolean },
+        { metadata?: Metadata; promptContent?: any; stopped: boolean },
         Name
       >;
     };

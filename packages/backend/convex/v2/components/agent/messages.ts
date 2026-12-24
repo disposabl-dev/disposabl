@@ -14,6 +14,7 @@ import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
+import { vMetadata } from "./schema.js";
 
 const DEFAULT_PAGINATION = { cursor: null, numItems: 5 };
 const PENDING_TEXT = "";
@@ -35,6 +36,7 @@ const attachmentArg = v.object({
 const getMessagesReturnValue = v.object({
   ...vStreamUIMessagesReturnValue.fields,
   threadId: v.union(v.string(), v.null()),
+  metadata: v.optional(vMetadata),
 });
 
 async function resolveThread(
@@ -75,7 +77,7 @@ export const getMessages = query({
       };
     }
 
-    const [messages, streams] = await Promise.all([
+    const [messages, streams, session] = await Promise.all([
       listUIMessages(ctx, components.agent, {
         threadId: thread._id,
         paginationOpts: paginationOpts ?? DEFAULT_PAGINATION,
@@ -94,10 +96,15 @@ export const getMessages = query({
                 })
               : [],
           })),
+      ctx.db
+        .query("fxSessions")
+        .withIndex("by_threadId", (q) => q.eq("threadId", thread._id))
+        .unique(),
     ]);
 
     return {
       threadId: thread._id,
+      ...(session?.metadata !== undefined ? { metadata: session.metadata } : {}),
       ...messages,
       streams,
     };
@@ -110,6 +117,7 @@ export const sendMessage = mutation({
     threadId: v.optional(v.string()),
     message: v.optional(v.string()),
     attachments: v.optional(v.array(attachmentArg)),
+    metadata: v.optional(vMetadata),
     runStepHandle: v.string(),
   },
   returns: v.object({
@@ -117,7 +125,10 @@ export const sendMessage = mutation({
     userMessageId: v.string(),
     assistantMessageId: v.string(),
   }),
-  handler: async (ctx, { userId, threadId, message, attachments = [], runStepHandle }) => {
+  handler: async (
+    ctx,
+    { userId, threadId, message, attachments = [], metadata, runStepHandle },
+  ) => {
     const text = message?.trim() ?? "";
     if (!text && attachments.length === 0) {
       throw new ConvexError("Message cannot be empty.");
@@ -154,6 +165,23 @@ export const sendMessage = mutation({
 
     const resolvedThreadId =
       existing?._id ?? (await createThread(ctx, components.agent, { userId }));
+
+    const session = await ctx.db
+      .query("fxSessions")
+      .withIndex("by_threadId", (q) => q.eq("threadId", resolvedThreadId))
+      .unique();
+    if (!session) {
+      await ctx.db.insert("fxSessions", {
+        userId,
+        threadId: resolvedThreadId,
+        headCursor: null,
+        ...(metadata !== undefined ? { metadata } : {}),
+      });
+    } else if (metadata !== undefined) {
+      await ctx.db.patch("fxSessions", session._id, {
+        metadata: { ...(session.metadata ?? {}), ...metadata },
+      });
+    }
 
     const content = text
       ? fileParts.length

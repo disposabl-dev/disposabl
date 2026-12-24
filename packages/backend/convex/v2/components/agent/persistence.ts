@@ -1,21 +1,19 @@
 import { v } from "convex/values";
-import { internal } from "./_generated/api.js";
-import type { Id } from "./_generated/dataModel.js";
-import { action, internalMutation, internalQuery } from "./_generated/server.js";
+import { mutation, query } from "./_generated/server.js";
+import { vMetadata } from "./schema.js";
 
-const INLINE_MAX = 32 * 1024;
-
-export const load = internalQuery({
+export const load = query({
   args: { threadId: v.string() },
   returns: v.object({
+    metadata: v.optional(vMetadata),
     headCursor: v.union(v.string(), v.null()),
     checkpointThrough: v.union(v.string(), v.null()),
-    checkpointStorageId: v.union(v.id("_storage"), v.null()),
+    checkpointFileId: v.union(v.string(), v.null()),
     records: v.array(
       v.object({
         cursor: v.string(),
         data: v.union(v.bytes(), v.null()),
-        storageId: v.union(v.id("_storage"), v.null()),
+        fileId: v.union(v.string(), v.null()),
       }),
     ),
   }),
@@ -25,7 +23,7 @@ export const load = internalQuery({
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
     if (!session) {
-      return { headCursor: null, checkpointThrough: null, checkpointStorageId: null, records: [] };
+      return { headCursor: null, checkpointThrough: null, checkpointFileId: null, records: [] };
     }
     const afterSeq = session.checkpointThrough ? Number(session.checkpointThrough) : 0;
     const rows = await ctx.db
@@ -34,31 +32,34 @@ export const load = internalQuery({
       .order("asc")
       .collect();
     return {
+      ...(session.metadata !== undefined ? { metadata: session.metadata } : {}),
       headCursor: session.headCursor,
       checkpointThrough: session.checkpointThrough ?? null,
-      checkpointStorageId: session.checkpointStorageId ?? null,
+      checkpointFileId: session.checkpointFileId ?? null,
       records: rows.map((r) => ({
         cursor: String(r.seq),
         data: r.data ?? null,
-        storageId: r.storageId ?? null,
+        fileId: r.fileId ?? null,
       })),
     };
   },
 });
 
-export const append = internalMutation({
+export const append = mutation({
   args: {
+    userId: v.string(),
     threadId: v.string(),
+    metadata: v.optional(vMetadata),
     expected: v.union(v.string(), v.null()),
     idempotencyKey: v.string(),
     data: v.optional(v.bytes()),
-    storageId: v.optional(v.id("_storage")),
+    fileId: v.optional(v.string()),
   },
   returns: v.union(
-    v.object({ ok: v.literal(true), cursor: v.string() }),
-    v.object({ ok: v.literal(false), fenced: v.literal(true) }),
+    v.object({ ok: v.literal(true), cursor: v.string(), staleFileIds: v.array(v.string()) }),
+    v.object({ ok: v.literal(false), fenced: v.literal(true), staleFileIds: v.array(v.string()) }),
   ),
-  handler: async (ctx, { threadId, expected, idempotencyKey, data, storageId }) => {
+  handler: async (ctx, { userId, threadId, metadata, expected, idempotencyKey, data, fileId }) => {
     const dup = await ctx.db
       .query("fxJournal")
       .withIndex("by_threadId_and_key", (q) =>
@@ -66,8 +67,8 @@ export const append = internalMutation({
       )
       .unique();
     if (dup) {
-      if (storageId && dup.storageId !== storageId) await ctx.storage.delete(storageId).catch(() => {});
-      return { ok: true as const, cursor: String(dup.seq) };
+      const staleFileIds = fileId && dup.fileId !== fileId ? [fileId] : [];
+      return { ok: true as const, cursor: String(dup.seq), staleFileIds };
     }
 
     const session = await ctx.db
@@ -75,8 +76,7 @@ export const append = internalMutation({
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
     if ((session?.headCursor ?? null) !== expected) {
-      if (storageId) await ctx.storage.delete(storageId).catch(() => {});
-      return { ok: false as const, fenced: true as const };
+      return { ok: false as const, fenced: true as const, staleFileIds: fileId ? [fileId] : [] };
     }
 
     const seq = session?.headCursor ? Number(session.headCursor) + 1 : 1;
@@ -86,41 +86,58 @@ export const append = internalMutation({
       seq,
       idempotencyKey,
       ...(data !== undefined && { data }),
-      ...(storageId !== undefined && { storageId }),
+      ...(fileId !== undefined && { fileId }),
     });
-    if (session) await ctx.db.patch("fxSessions", session._id, { headCursor: cursor });
-    else await ctx.db.insert("fxSessions", { threadId, headCursor: cursor });
-    return { ok: true as const, cursor };
+    if (session) {
+      await ctx.db.patch("fxSessions", session._id, {
+        headCursor: cursor,
+        ...(metadata !== undefined ? { metadata: { ...(session.metadata ?? {}), ...metadata } } : {}),
+      });
+    } else {
+      await ctx.db.insert("fxSessions", {
+        userId,
+        threadId,
+        headCursor: cursor,
+        ...(metadata !== undefined ? { metadata } : {}),
+      });
+    }
+    return { ok: true as const, cursor, staleFileIds: [] };
   },
 });
 
-export const saveCheckpoint = internalMutation({
+export const saveCheckpoint = mutation({
   args: {
+    userId: v.string(),
     threadId: v.string(),
+    metadata: v.optional(vMetadata),
     through: v.string(),
-    storageId: v.id("_storage"),
+    fileId: v.string(),
   },
-  returns: v.null(),
-  handler: async (ctx, { threadId, through, storageId }) => {
+  returns: v.object({ staleFileIds: v.array(v.string()) }),
+  handler: async (ctx, { userId, threadId, metadata, through, fileId }) => {
+    const staleFileIds: string[] = [];
     const session = await ctx.db
       .query("fxSessions")
       .withIndex("by_threadId", (q) => q.eq("threadId", threadId))
       .unique();
     if (session) {
-      if (session.checkpointStorageId && session.checkpointStorageId !== storageId) {
-        await ctx.storage.delete(session.checkpointStorageId).catch(() => {});
+      if (session.checkpointFileId && session.checkpointFileId !== fileId) {
+        staleFileIds.push(session.checkpointFileId);
       }
       await ctx.db.patch("fxSessions", session._id, {
         checkpointThrough: through,
-        checkpointStorageId: storageId,
+        checkpointFileId: fileId,
         ...(session.headCursor === null && { headCursor: through }),
+        ...(metadata !== undefined ? { metadata: { ...(session.metadata ?? {}), ...metadata } } : {}),
       });
     } else {
       await ctx.db.insert("fxSessions", {
+        userId,
         threadId,
         headCursor: through,
         checkpointThrough: through,
-        checkpointStorageId: storageId,
+        checkpointFileId: fileId,
+        ...(metadata !== undefined ? { metadata } : {}),
       });
     }
 
@@ -132,96 +149,11 @@ export const saveCheckpoint = internalMutation({
         .collect();
       await Promise.all(
         stale.map(async (row) => {
-          if (row.storageId) await ctx.storage.delete(row.storageId).catch(() => {});
+          if (row.fileId) staleFileIds.push(row.fileId);
           await ctx.db.delete("fxJournal", row._id);
         }),
       );
     }
-    return null;
-  },
-});
-
-type LoadedState = {
-  headCursor: string | null;
-  checkpointThrough: string | null;
-  checkpointStorageId: Id<"_storage"> | null;
-  records: Array<{ cursor: string; data: ArrayBuffer | null; storageId: Id<"_storage"> | null }>;
-};
-
-type AppendResult = { ok: true; cursor: string } | { ok: false; fenced: true };
-
-export const loadState = action({
-  args: { threadId: v.string() },
-  returns: v.object({
-    headCursor: v.union(v.string(), v.null()),
-    checkpointThrough: v.union(v.string(), v.null()),
-    checkpointData: v.union(v.bytes(), v.null()),
-    records: v.array(v.object({ cursor: v.string(), data: v.bytes() })),
-  }),
-  handler: async (
-    ctx,
-    { threadId },
-  ): Promise<{
-    headCursor: string | null;
-    checkpointThrough: string | null;
-    checkpointData: ArrayBuffer | null;
-    records: Array<{ cursor: string; data: ArrayBuffer }>;
-  }> => {
-    const state: LoadedState = await ctx.runQuery(internal.persistence.load, { threadId });
-    const readBlob = async (id: Id<"_storage">) => (await ctx.storage.get(id))?.arrayBuffer() ?? null;
-    const [checkpointData, records] = await Promise.all([
-      state.checkpointStorageId && state.checkpointThrough
-        ? readBlob(state.checkpointStorageId)
-        : Promise.resolve(null),
-      Promise.all(
-        state.records.map(async (r) => {
-          const data = r.data ?? (r.storageId ? await readBlob(r.storageId) : null);
-          return data ? { cursor: r.cursor, data } : null;
-        }),
-      ),
-    ]);
-    return {
-      headCursor: state.headCursor,
-      checkpointThrough: state.checkpointThrough,
-      checkpointData,
-      records: records.filter((r): r is { cursor: string; data: ArrayBuffer } => r !== null),
-    };
-  },
-});
-
-export const appendRecord = action({
-  args: {
-    threadId: v.string(),
-    expected: v.union(v.string(), v.null()),
-    idempotencyKey: v.string(),
-    data: v.bytes(),
-  },
-  returns: v.union(
-    v.object({ ok: v.literal(true), cursor: v.string() }),
-    v.object({ ok: v.literal(false), fenced: v.literal(true) }),
-  ),
-  handler: async (ctx, { threadId, expected, idempotencyKey, data }): Promise<AppendResult> => {
-    const big = data.byteLength > INLINE_MAX;
-    const storageId = big
-      ? await ctx.storage.store(new Blob([data], { type: "application/octet-stream" }))
-      : undefined;
-    return await ctx.runMutation(internal.persistence.append, {
-      threadId,
-      expected,
-      idempotencyKey,
-      ...(big ? { storageId } : { data }),
-    });
-  },
-});
-
-export const saveCheckpointData = action({
-  args: { threadId: v.string(), through: v.string(), data: v.bytes() },
-  returns: v.null(),
-  handler: async (ctx, { threadId, through, data }): Promise<null> => {
-    const storageId = await ctx.storage.store(
-      new Blob([data], { type: "application/octet-stream" }),
-    );
-    await ctx.runMutation(internal.persistence.saveCheckpoint, { threadId, through, storageId });
-    return null;
+    return { staleFileIds };
   },
 });
