@@ -14,7 +14,7 @@ import { ConvexError, v } from "convex/values";
 import { components } from "./_generated/api.js";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
 
-const DEFAULT_PAGINATION = { cursor: null, numItems: 50 };
+const DEFAULT_PAGINATION = { cursor: null, numItems: 5 };
 const PENDING_TEXT = "Pending...";
 const STOPPED_TEXT = "Stopped by user";
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
@@ -58,7 +58,7 @@ export const getMessages = query({
     userId: v.string(),
     threadId: v.optional(v.string()),
     paginationOpts: v.optional(paginationOptsValidator),
-    streamArgs: vStreamArgs,
+    streamArgs: vStreamArgs, // already v.optional(...) in @convex-dev/agent
   },
   returns: getMessagesReturnValue,
   handler: async (ctx, { userId, threadId, paginationOpts, streamArgs }) => {
