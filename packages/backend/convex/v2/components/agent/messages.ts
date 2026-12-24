@@ -15,7 +15,7 @@ import { components } from "./_generated/api.js";
 import { mutation, query, type QueryCtx } from "./_generated/server.js";
 
 const DEFAULT_PAGINATION = { cursor: null, numItems: 5 };
-const PENDING_TEXT = "Pending...";
+const PENDING_TEXT = "";
 const STOPPED_TEXT = "Stopped by user";
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
