@@ -12,6 +12,7 @@ import {
 } from "libfx";
 import { components } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
+import { CREDIT, deductCredits } from "../billing";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
 import { createBashTool, prepareTurn } from "./sandbox";
 
@@ -274,14 +275,16 @@ export const runStep = internalAction({
     }
 
     const appId = typeof initialCtx.metadata?.appId === "string" && initialCtx.metadata.appId.trim() ? initialCtx.metadata.appId.trim() : undefined;
-    const stepUsage: StepUsage = { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, reasoningTokens: 0, hasAny: false };
+    const stepUsage: StepUsage = { promptTokens: 0, completionTokens: 0, cachedInputTokens: 0, reasoningTokens: 0, costNanos: 0, hasAny: false };
     const ctrl = new AbortController();
     const stopped = async () =>
       ctrl.signal.aborted || (await ctx.runQuery(components.agentV2.workflow.getTurnContext, { threadId, assistantMessageId })).stopped;
+    const runId = crypto.randomUUID().slice(0, 12);
     const openRouter = createOpenRouterRuntime({
       ctx,
       userId,
       threadId,
+      runId,
       order,
       stepIndex,
       appId,
@@ -295,7 +298,7 @@ export const runStep = internalAction({
       model: { id: MODEL_ID, effort: "max" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
-      tools: [createBashTool({ ctx, userId, login, isHalted })],
+      tools: [createBashTool({ ctx, userId, login, isHalted, getUnbilledNanos: () => stepUsage.costNanos })],
       credentials: async () => ({ apiKey: openRouter.apiKey }),
       fetch: openRouter.fetch,
       observe: openRouter.observe,
@@ -419,6 +422,14 @@ export const runStep = internalAction({
       throw cause;
     } finally {
       await openRouter.drain().catch(() => {});
+      if (stepUsage.costNanos > 0) {
+        await deductCredits(ctx, {
+          userId,
+          credits: Math.ceil(stepUsage.costNanos / CREDIT),
+          idempotencyKey: `v2:ai:${threadId}:o${order}:s${stepIndex}:${runId}`,
+          properties: { kind: "ai", model: MODEL_ID, cost_usd: Number((stepUsage.costNanos / 1e9).toFixed(6)) },
+        }).catch(() => {});
+      }
       await engine.close().catch(() => {});
     }
   },

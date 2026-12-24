@@ -1,6 +1,6 @@
 "use node";
 import { Boat, boatError, type SandboxRef } from "@boatdev/convex";
-import { ConvexError } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import type { FxHostTool } from "libfx";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { components, internal } from "../../_generated/api";
 import type { Id } from "../../_generated/dataModel";
-import { env, type ActionCtx } from "../../_generated/server";
+import { env, internalAction, type ActionCtx } from "../../_generated/server";
 import {
   CUBICLE_DEFAULT_API_URL,
   CubicleClient,
@@ -31,15 +31,22 @@ import {
 import { buildBackgroundToolchainSyncCommand } from "../../agent/toolchainSync";
 import { resolveConvexToken } from "../../lib/convex";
 import { resolveGithubToken } from "../../lib/github";
-import { checkCredits, CREDIT, reserve } from "../billing";
+import { budget, checkCredits, CREDIT, deductCredits } from "../billing";
 
 export { getSandboxProvider, type SandboxProvider };
 export type SandboxExecResult = { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
 export type BashToolInput = { command: string; cwd?: string; timeoutSeconds?: number; pty?: boolean; transport?: "exec" | "ssh" };
-export type ShellOptions = { ctx: ActionCtx; userId: Id<"users">; login: () => Promise<Record<string, string>>; isHalted: () => Promise<boolean> };
+export type ShellOptions = {
+  ctx: ActionCtx;
+  userId: Id<"users">;
+  login: () => Promise<Record<string, string>>;
+  isHalted: () => Promise<boolean>;
+  getUnbilledNanos?: () => number;
+};
 
 const SANDBOX_SNAPSHOT = "disposabl-environment";
 const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: 3600 } as const;
+const SLOT_MS = 10 * 60_000;
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
@@ -103,7 +110,7 @@ export async function prepareTurn(ctx: ActionCtx, userId: Id<"users">) {
 
   return async (): Promise<Record<string, string>> => {
     const key = await ctx.runAction(internal.platformKeys.issueV2, { userId });
-    await ctx.scheduler.runAfter(3_600_000, internal.platformKeys.revokeV2, { userId });
+    await ctx.scheduler.runAfter(3_600_000, internal.platformKeys.revokeV2, { userId, grantId: key.id });
     return {
       DISPOSABL_API_KEY: key.apiKey,
       DISPOSABL_API_ORIGIN: key.origin,
@@ -170,7 +177,7 @@ async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => Promise
     lastWarmSyncAt.set(ref.key, now);
     peachReady = boat.exec(ctx, { ...ref, command: buildBackgroundToolchainSyncCommand(keyB64), timeoutSeconds: 10 }).then(() => undefined, () => undefined);
   }
-  return { ready: true as const, peachReady };
+  return { ready: true as const, started: kind !== "warm", peachReady };
 }
 
 function getCubicleClient() {
@@ -266,7 +273,7 @@ async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
     ];
     await client.execCommand(box.id, { argv: ["bash", "-lc", cmds.join("\n")], timeoutSeconds: 25 });
   }
-  return box;
+  return { box, started: existing?.state !== "running" };
 }
 
 async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: string; command: string; timeoutSeconds: number; signal: AbortSignal }): Promise<SandboxExecResult> {
@@ -304,66 +311,194 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
   }
 }
 
-export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
+export function createShell({ ctx, userId, login, isHalted, getUnbilledNanos }: ShellOptions) {
   const ref = sandboxRefFor(userId);
   const provider = getSandboxProvider();
+  const scheduleUptimeTick = async () => {
+    const now = Date.now();
+    const slot = Math.floor(now / SLOT_MS);
+    await ctx.scheduler.runAfter(Math.max(1_000, (slot + 1) * SLOT_MS - now), internal.v2.agent.sandbox.tick, {
+      userId,
+      provider,
+      slot,
+      startedAt: now,
+    });
+  };
   async function prepare() {
-    const box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
-    if (!box) {
+    let box: CubicleBox | null = null;
+    let started: boolean;
+    if (provider === "cubicle") {
+      ({ box, started } = await ensureCubicle(ref, isHalted));
+    } else {
       const b = await ensureBoat(ctx, ref, isHalted);
       if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
+      started = b.started;
       await b.peachReady;
     }
+    if (started) await scheduleUptimeTick();
     if (await isHalted()) throw new ConvexError("Sandbox startup cancelled.");
     return { box, env: await login() };
   }
   let session: ReturnType<typeof prepare> | undefined;
-  return async (input: BashToolInput, signal: AbortSignal, executionId: string) => {
+  return async (input: BashToolInput, signal: AbortSignal) => {
     const guard = async () => {
       signal.throwIfAborted();
       if (await isHalted()) throw new ConvexError("Stopped before command started.");
-      await checkCredits(ctx, userId);
+      await checkCredits(ctx, userId, getUnbilledNanos?.() ?? 0);
     };
     await guard();
     const { box, env: sessionEnv } = await (session ??= prepare());
     await guard();
-    const settleOnce = await reserve(ctx, {
+    const timeoutSeconds = clampTimeout(input.timeoutSeconds);
+    const wrapped = wrapShellCommand(input.command, input);
+    let result: SandboxExecResult;
+    if (box) {
+      if (input.transport === "ssh") {
+        if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
+        const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
+        result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, command: `${exports}\n${wrapped}` });
+      } else {
+        result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds });
+      }
+    } else {
+      await boat.update(ctx, { ...ref, ttlSeconds: BOAT_OPTS.ttlSeconds }).catch(() => {});
+      const r = await boat.exec(ctx, { ...ref, env: sessionEnv, command: wrapped, timeoutSeconds });
+      result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
+    }
+    const clean = (text: string) => trimOutput(redactSecrets(text, sessionEnv));
+    return { provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
+  };
+}
+
+async function isRunning(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider) {
+  if (provider === "cubicle") {
+    const box = await getCubicle(ref);
+    return !box || box.state === "paused" || box.state === "failed" ? false : box.state === "running" ? true : null;
+  }
+  try {
+    const { state } = await boat.refresh(ctx, ref);
+    return READY_STATES.has(state) ? true : state === "archived" || BROKEN_STATES.has(state) ? false : null;
+  } catch (error) {
+    if (isBoatMissing(error)) return false;
+    throw error;
+  }
+}
+
+export const tick = internalAction({
+  args: {
+    userId: v.id("users"),
+    provider: v.union(v.literal("boat"), v.literal("cubicle")),
+    slot: v.number(),
+    startedAt: v.optional(v.number()),
+  },
+  handler: async (ctx, args): Promise<void> => {
+    const { userId, provider, slot, startedAt } = args;
+    const ref = sandboxRefFor(userId);
+    const running = await isRunning(ctx, ref, provider).catch(() => null);
+    if (running === false) return;
+    if (running === null) {
+      await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.tick, args);
+      return;
+    }
+
+    const from = startedAt ?? slot * SLOT_MS;
+    const to = (slot + 1) * SLOT_MS;
+    const minutes = Math.floor(Math.max(0, to - from) / 60_000);
+    if (minutes === 0) {
+      await ctx.scheduler.runAfter(Math.max(60_000, (slot + 2) * SLOT_MS - Date.now()), internal.v2.agent.sandbox.tick, {
+        userId,
+        provider,
+        slot: slot + 1,
+        startedAt: from,
+      });
+      return;
+    }
+
+    const idempotencyKey = `v2:compute:${userId}:${provider}:${slot}`;
+    const costNanos = minutes * CREDIT;
+    const admission = await budget.begin(ctx, {
       userId,
       model: `${provider}/sandbox-compute`,
       action: "agent.v2.sandbox",
       messages: [],
-      estimatedCostNanos: CREDIT,
-      idempotencyKey: `v2:bash:${userId}:${executionId}`,
+      tags: [{ dimension: "kind", value: "compute" }],
+      estimatedCostNanos: costNanos,
+      idempotencyKey,
     });
-    const t0 = Date.now();
-    const timeoutSeconds = clampTimeout(input.timeoutSeconds);
-    const wrapped = wrapShellCommand(input.command, input);
-    try {
-      let result: SandboxExecResult;
-      if (box) {
-        if (input.transport === "ssh") {
-          if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
-          const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
-          result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, command: `${exports}\n${wrapped}` });
-        } else {
-          result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds });
-        }
-      } else {
-        const r = await boat.exec(ctx, { ...ref, env: sessionEnv, command: wrapped, timeoutSeconds });
-        result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
-      }
-      await settleOnce({ costNanos: Math.max(1, Math.round(((Date.now() - t0) / 60_000) * CREDIT)) });
-      const clean = (text: string) => trimOutput(redactSecrets(text, sessionEnv));
-      return { provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
-    } catch (err) {
-      await settleOnce({
-        costNanos: Math.max(1, Math.round(((Date.now() - t0) / 60_000) * CREDIT)),
-        error: err instanceof Error ? err.message : String(err),
-      }).catch(() => {});
-      throw err;
+    if (admission.allowed) {
+      if (admission.reused) return;
+      await budget.settle(ctx, { requestId: admission.requestId, latencyMs: 0, costNanos });
     }
-  };
-}
+
+    const deducted = await deductCredits(ctx, {
+      userId,
+      credits: minutes,
+      idempotencyKey,
+      properties: { kind: "compute", provider, minutes },
+    });
+    let depleted = !admission.allowed;
+    if (!depleted && deducted.ok && deducted.enabled) {
+      if (deducted.balance !== null) {
+        depleted = deducted.balance <= 0;
+      } else {
+        const check = await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null);
+        if (check?.enabled) depleted = !check.allowed || check.balance <= 0;
+      }
+    }
+
+    if (depleted) {
+      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.stop, {
+        userId,
+        provider,
+        checkBalance: admission.allowed,
+      });
+      return;
+    }
+    await ctx.scheduler.runAfter(Math.max(60_000, (slot + 2) * SLOT_MS - Date.now()), internal.v2.agent.sandbox.tick, {
+      userId,
+      provider,
+      slot: slot + 1,
+    });
+  },
+});
+
+export const stop = internalAction({
+  args: {
+    userId: v.id("users"),
+    provider: v.union(v.literal("boat"), v.literal("cubicle")),
+    checkBalance: v.optional(v.boolean()),
+  },
+  handler: async (ctx, args): Promise<void> => {
+    const { userId, provider, checkBalance } = args;
+    if (checkBalance) {
+      const check = await ctx.runAction(internal.stores.checkCredits, { userId }).catch(() => null);
+      if (check?.enabled && check.allowed && check.balance > 0) {
+        const now = Date.now();
+        const slot = Math.floor(now / SLOT_MS);
+        await ctx.scheduler.runAfter(Math.max(60_000, (slot + 1) * SLOT_MS - now), internal.v2.agent.sandbox.tick, {
+          userId,
+          provider,
+          slot,
+        });
+        return;
+      }
+    }
+    const ref = sandboxRefFor(userId);
+    try {
+      if (provider === "cubicle") {
+        const box = await getCubicle(ref);
+        if (box && box.state !== "paused") await getCubicleClient().pauseBox(box.id, { includeMemory: true, wait: true });
+      } else {
+        await boat.stop(ctx, ref).catch((e) => {
+          if (!isBoatMissing(e)) throw e;
+        });
+      }
+      await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+    } catch {
+      await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.stop, args);
+    }
+  },
+});
 
 export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput> {
   const provider = getSandboxProvider();
@@ -387,6 +522,6 @@ export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput>
       },
       required: ["command"],
     },
-    execute: (input, { signal, executionId }) => run(input, signal, executionId),
+    execute: (input, { signal }) => run(input, signal),
   };
 }
