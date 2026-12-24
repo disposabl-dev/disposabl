@@ -16,11 +16,10 @@ import type {
 } from "convex/server";
 
 type AttachmentArg = {
-  fileId?: string;
+  fileId: string;
   filename?: string;
   mediaType: string;
   size?: number;
-  url?: string;
 };
 
 export type ComponentApi<Name extends string | undefined = string | undefined> =

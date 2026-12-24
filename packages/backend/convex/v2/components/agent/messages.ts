@@ -19,16 +19,13 @@ const PENDING_TEXT = "Pending...";
 const STOPPED_TEXT = "Stopped by user";
 const MAX_FILE_BYTES = 100 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 500 * 1024 * 1024;
-const SUPPORTED_TYPE =
-  /^(image\/(png|jpeg|webp|gif)|application\/pdf|audio\/(mpeg|mp3|wav)|text\/.+)$/;
 const EMPTY_STREAMS = {
   list: { kind: "list" as const, messages: [] },
   deltas: { kind: "deltas" as const, deltas: [] },
 };
 
 const attachmentArg = v.object({
-  fileId: v.optional(v.string()),
-  url: v.optional(v.string()),
+  fileId: v.string(),
   mediaType: v.string(),
   filename: v.optional(v.string()),
   size: v.optional(v.number()),
@@ -125,11 +122,13 @@ export const sendMessage = mutation({
     }
 
     let totalBytes = 0;
-    const fileParts = attachments.map(({ fileId, url, mediaType, filename, size }) => {
-      const normalizedType = mediaType.split(";", 1)[0].trim().toLowerCase();
-      if (!SUPPORTED_TYPE.test(normalizedType)) {
-        throw new ConvexError(`Unsupported attachment type: ${mediaType}.`);
+    const fileParts = attachments.map(({ fileId, mediaType, filename, size }) => {
+      const trimmedFileId = fileId.trim();
+      if (!trimmedFileId) {
+        throw new ConvexError("Attachment requires a fileId.");
       }
+      const normalizedType =
+        mediaType.split(";", 1)[0].trim().toLowerCase() || "application/octet-stream";
       if (size !== undefined) {
         if (!Number.isFinite(size) || size < 0 || size > MAX_FILE_BYTES) {
           throw new ConvexError("Each attachment must be 100 MB or smaller.");
@@ -139,26 +138,13 @@ export const sendMessage = mutation({
           throw new ConvexError("Attachments exceed the 500 MB limit.");
         }
       }
-      if (fileId) {
-        return {
-          type: "file" as const,
-          mediaType: normalizedType,
-          filename,
-          data: { type: "reference" as const, reference: { disposabl: fileId } },
-        };
-      }
-      if (url) {
-        if (!URL.canParse(url) || !/^https?:$/.test(new URL(url).protocol)) {
-          throw new ConvexError("Attachment URL must use http or https.");
-        }
-        return {
-          type: "file" as const,
-          mediaType: normalizedType,
-          filename,
-          data: { type: "url" as const, url: new URL(url) },
-        };
-      }
-      throw new ConvexError("Attachment requires a fileId or url.");
+      const cleanFilename = filename?.trim() || undefined;
+      return {
+        type: "file" as const,
+        mediaType: normalizedType,
+        ...(cleanFilename ? { filename: cleanFilename } : {}),
+        data: { type: "reference" as const, reference: { disposabl: trimmedFileId } },
+      };
     });
 
     const existing = await resolveThread(ctx, userId, threadId);
