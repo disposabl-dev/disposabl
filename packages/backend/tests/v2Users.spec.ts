@@ -10,11 +10,13 @@ import { registerGoogleOauth } from "@convex-dev/auth/components/google/test";
 import { registerUsername } from "@convex-dev/auth/components/username/test";
 import { registerCore, sessionIdentity } from "@convex-dev/auth/test";
 import { register as registerMcp } from "@convex-dev/mcp/test";
+import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import filesSchema from "@disposabl/kit/server/files/schema.js";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import publishingSchema from "../convex/components/publishing/schema";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob([
@@ -28,6 +30,8 @@ const filesModules = import.meta.glob([
   "../node_modules/@disposabl/kit/server/files/_generated/*.ts",
 ]);
 
+const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
+
 function setupTest() {
   const t = convexTest(schema, modules);
   registerCore(t);
@@ -38,7 +42,9 @@ function setupTest() {
   registerUsername(t);
   registerMcp(t);
   registerAgent(t);
+  registerStateMachines(t);
   t.registerComponent("files", filesSchema, filesModules);
+  t.registerComponent("publishing", publishingSchema, publishingModules);
   return t;
 }
 
@@ -210,15 +216,35 @@ describe("v2/users", () => {
       providerAccountId: "apple-sub-456",
     });
 
-    // User files in components.files (for userId and otherUserId)
+    // User files in components.files with real attached blobs (for userId and otherUserId)
     const userUpload = await t.mutation(components.files.lib.generateUploadUrl, {
       userId,
       contentType: "text/plain",
+    });
+    const userFileStorageId = await t.runInComponent("files", (ctx) =>
+      ctx.storage.store(new Blob(["private user file"], { type: userUpload.contentType })),
+    );
+    await t.mutation(components.files.lib.getFile, {
+      userId,
+      fileId: userUpload.fileId,
+      storageId: userFileStorageId,
     });
     const otherUpload = await t.mutation(components.files.lib.generateUploadUrl, {
       userId: otherUserId,
       contentType: "text/plain",
     });
+    const otherFileStorageId = await t.runInComponent("files", (ctx) =>
+      ctx.storage.store(new Blob(["other user file"], { type: otherUpload.contentType })),
+    );
+    await t.mutation(components.files.lib.getFile, {
+      userId: otherUserId,
+      fileId: otherUpload.fileId,
+      storageId: otherFileStorageId,
+    });
+    // Confirm the blob-backed file is readable BEFORE deletion
+    expect(
+      (await t.query(components.files.lib.fileInfo, { userId, fileId: userUpload.fileId })).contentType,
+    ).toBe("text/plain");
 
     // MCP grants in components.mcp (2 for userId, 1 for otherUserId)
     await t.mutation(components.mcp.grants.createApiKey, {
@@ -253,8 +279,128 @@ describe("v2/users", () => {
       title: "Other chat",
     });
 
-    // App tables owned by userId and otherUserId
-    await t.run(async (ctx) => {
+    // App tables, owned apps (with secrets/previews/deployments/domains/blobs), agentThreads, fxSessions/fxJournal, desktopRequests, sandboxes, and connectionFlows
+    const seededBlobs = await t.run(async (ctx) => {
+      const iconStorageId = await ctx.storage.store(new Blob(["icon"], { type: "image/png" }));
+      const proofStorageId = await ctx.storage.store(new Blob(["proof"], { type: "image/png" }));
+      const checkpointStorageId = await ctx.storage.store(new Blob(["ckpt"], { type: "application/octet-stream" }));
+      const journalStorageId = await ctx.storage.store(new Blob(["journal"], { type: "application/octet-stream" }));
+
+      const appId = await ctx.db.insert("apps", {
+        userId,
+        name: "My Private App",
+        slug: "my-private-app",
+        iconStorageId,
+        platforms: ["web"],
+        githubOwner: "alice",
+        githubRepoName: "my-private-app",
+        githubRepositoryId: 1001,
+        convexProjectId: 2001,
+      });
+      await ctx.db.insert("appSecrets", {
+        userId,
+        appId,
+        name: "SECRET_KEY",
+        sealedValue: "sealed_123",
+        target: "both",
+        fingerprint: "fp_123",
+        updatedAt: Date.now(),
+      });
+      const previewId = await ctx.db.insert("previews", {
+        appId,
+        previewSlug: "pr-1",
+        hostname: "pr-1.example.dev",
+        state: { kind: "published", publishedAt: Date.now() },
+        proofs: [
+          {
+            storageId: proofStorageId,
+            contentType: "image/png",
+            label: "Home",
+          },
+        ],
+      });
+      await ctx.db.insert("deployments", {
+        appId,
+        previewId,
+        environment: "preview",
+        platform: "web",
+        commitSha: "abc123",
+        type: "ota",
+        state: {
+          kind: "success",
+          runId: 1,
+          runCreatedAt: Date.now(),
+          url: "https://pr-1.example.dev",
+          artifacts: [],
+          updatedAt: Date.now(),
+        },
+      });
+      await ctx.db.insert("appDomains", {
+        userId,
+        appId,
+        hostname: "my-private-app.com",
+        apexDomain: "my-private-app.com",
+        isApex: true,
+        routingMode: "gateway",
+        source: "external",
+        isPrimary: true,
+        verificationToken: "tok_dom",
+        state: {
+          kind: "active",
+          dnsRecords: [],
+          convexSyncStatus: "synced",
+          statusSummary: "Active",
+          verifiedAt: Date.now(),
+          lastCheckedAt: Date.now(),
+        },
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      });
+
+      await ctx.db.insert("agentThreads", {
+        userId,
+        threadId: "fx-thread-1",
+        state: { kind: "idle", stoppedThroughOrder: 0 },
+        lastInputTokens: 0,
+        lastCachedInputTokens: 0,
+        lastOutputTokens: 0,
+        lastCostUsd: 0,
+        totalInputTokens: 0,
+        totalCachedInputTokens: 0,
+        totalOutputTokens: 0,
+        totalCostUsd: 0,
+      });
+      await ctx.db.insert("fxSessions", {
+        userId,
+        threadId: "fx-thread-1",
+        headCursor: null,
+        checkpointStorageId,
+      });
+      await ctx.db.insert("fxJournal", {
+        threadId: "fx-thread-1",
+        seq: 1,
+        idempotencyKey: "k1",
+        storageId: journalStorageId,
+      });
+      await ctx.db.insert("desktopRequests", {
+        publicKey: new Uint8Array([1, 2, 3]).buffer,
+        proofHash: "proof_hash",
+        codeHash: "code_hash",
+        state: {
+          kind: "approved",
+          userId,
+          sealed: new Uint8Array([4, 5, 6]).buffer,
+          expiresAt: Date.now() + 60_000,
+        },
+      });
+      await ctx.db.insert("cubicleSandboxes", {
+        ownerId: userId,
+        key: "default",
+        boxId: "box_1",
+        boxName: "box-name",
+        status: "running",
+        updatedAt: Date.now(),
+      });
       await ctx.db.insert("connections", { userId });
       await ctx.db.insert("storeAccounts", { userId, token: "store-tok-1" });
       await ctx.db.insert("domainSearchRateLimits", {
@@ -265,8 +411,28 @@ describe("v2/users", () => {
         updatedAt: Date.now(),
       });
 
+      // Other user's app and tables must remain untouched
+      await ctx.db.insert("apps", {
+        userId: otherUserId,
+        name: "Other User App",
+        slug: "other-user-app",
+        platforms: ["web"],
+        githubOwner: "bob",
+        githubRepoName: "other-user-app",
+        githubRepositoryId: 1002,
+        convexProjectId: 2002,
+      });
       await ctx.db.insert("connections", { userId: otherUserId });
       await ctx.db.insert("storeAccounts", { userId: otherUserId, token: "store-tok-other" });
+
+      return { iconStorageId, proofStorageId, checkpointStorageId, journalStorageId };
+    });
+
+    // Pending OAuth connection flow for userId
+    await t.mutation(internal.connections.flows.start, {
+      userId,
+      provider: "github",
+      stateHash: "pending-state-hash-1",
     });
 
     // Sanity check before deletion
@@ -318,10 +484,13 @@ describe("v2/users", () => {
       }),
     ).toBeNull();
 
-    // 3. Files deleted
+    // 3. Files metadata & underlying blob deleted
     await expect(
       t.query(components.files.lib.fileInfo, { userId, fileId: userUpload.fileId }),
     ).rejects.toThrow("File not found");
+    expect(
+      await t.runInComponent("files", (ctx) => ctx.db.system.get("_storage", userFileStorageId)),
+    ).toBeNull();
 
     // 4. MCP grants revoked
     expect(await t.query(components.mcp.grants.list, { userId })).toEqual([]);
@@ -331,9 +500,20 @@ describe("v2/users", () => {
       await t.query(components.agent.threads.getThread, { threadId: userThread._id }),
     ).toBeNull();
 
-    // 6. User-owned app tables & users doc deleted
+    // 6. All user-owned app tables, owned apps/children, agent/fx tables, connectionFlows, desktopRequests, blobs & users doc deleted
     const remaining = await t.run(async (ctx) => ({
       user: await ctx.db.get("users", userId),
+      apps: await ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      appSecrets: await ctx.db.query("appSecrets").collect(),
+      previews: await ctx.db.query("previews").collect(),
+      deployments: await ctx.db.query("deployments").collect(),
+      appDomains: await ctx.db.query("appDomains").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      agentThreads: await ctx.db.query("agentThreads").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+      fxSessions: await ctx.db.query("fxSessions").collect(),
+      fxJournal: await ctx.db.query("fxJournal").collect(),
+      connectionFlows: await ctx.db.query("connectionFlows").collect(),
+      desktopRequests: await ctx.db.query("desktopRequests").collect(),
+      cubicleSandboxes: await ctx.db.query("cubicleSandboxes").withIndex("by_ownerId_key", (q) => q.eq("ownerId", userId)).collect(),
       connections: await ctx.db
         .query("connections")
         .withIndex("by_userId", (q) => q.eq("userId", userId))
@@ -346,15 +526,33 @@ describe("v2/users", () => {
         .query("domainSearchRateLimits")
         .withIndex("by_userId", (q) => q.eq("userId", userId))
         .collect(),
+      blobs: await Promise.all([
+        ctx.db.system.get("_storage", seededBlobs.iconStorageId),
+        ctx.db.system.get("_storage", seededBlobs.proofStorageId),
+        ctx.db.system.get("_storage", seededBlobs.checkpointStorageId),
+        ctx.db.system.get("_storage", seededBlobs.journalStorageId),
+      ]),
     }));
     expect(remaining).toEqual({
       user: null,
+      apps: [],
+      appSecrets: [],
+      previews: [],
+      deployments: [],
+      appDomains: [],
+      agentThreads: [],
+      fxSessions: [],
+      fxJournal: [],
+      connectionFlows: [],
+      desktopRequests: [],
+      cubicleSandboxes: [],
       connections: [],
       storeAccounts: [],
       rateLimits: [],
+      blobs: [null, null, null, null],
     });
 
-    // 7. Other user's data is completely untouched
+    // 7. Other user's data (including uploaded file blob & owned app) is completely untouched
     expect(await t.query(components.auth.public.listSessions, { userId: otherUserId })).toHaveLength(
       1,
     );
@@ -368,14 +566,82 @@ describe("v2/users", () => {
     expect(
       await t.run((ctx) => ctx.db.get("users", otherUserId)),
     ).not.toBeNull();
-    // Other user's pending file still exists in components.files (fileInfo throws "File not found"
-    // only because no blob is attached yet, so verify via deleteFiles returning 1 owned file).
     expect(
-      await t.mutation(components.files.lib.deleteFiles, {
-        userId: otherUserId,
-        fileIds: [otherUpload.fileId],
+      await t.run((ctx) =>
+        ctx.db.query("apps").withIndex("by_userId", (q) => q.eq("userId", otherUserId)).collect(),
+      ),
+    ).toHaveLength(1);
+    expect(
+      (await t.query(components.files.lib.fileInfo, { userId: otherUserId, fileId: otherUpload.fileId }))
+        .contentType,
+    ).toBe("text/plain");
+  });
+
+  test("in-flight OAuth connectionFlows cannot recreate credentials after deleteAccount", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const session = await createSession(t, userId);
+    const authed = t.withIdentity(sessionIdentity(session));
+
+    // Start and claim a Convex OAuth flow before deleting the account
+    const claimedFlowId = await t.mutation(internal.connections.flows.start, {
+      userId,
+      provider: "convex",
+      stateHash: "claimed-hash-1",
+    });
+    await t.mutation(internal.connections.flows.claim, {
+      provider: "convex",
+      stateHash: "claimed-hash-1",
+    });
+    // Also leave a pending GitHub OAuth flow open
+    await t.mutation(internal.connections.flows.start, {
+      userId,
+      provider: "github",
+      stateHash: "pending-hash-2",
+    });
+
+    // User deletes their account
+    await authed.mutation(api.v2.users.deleteAccount, {});
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    // Neither pending claim nor claimed save can succeed or recreate connections
+    await expect(
+      t.mutation(internal.connections.flows.claim, {
+        provider: "github",
+        stateHash: "pending-hash-2",
       }),
-    ).toBe(1);
+    ).rejects.toThrow("Invalid or expired connection link");
+
+    await expect(
+      t.mutation(internal.connections.flows.save, {
+        flowId: claimedFlowId,
+        connection: {
+          convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed_tok" },
+        },
+      }),
+    ).rejects.toThrow("Invalid or expired connection link");
+
+    // Even if a stale claimed flow row were somehow still present, save rejects a deleted user
+    const orphanFlowId = await t.run((ctx) =>
+      ctx.db.insert("connectionFlows", {
+        userId,
+        provider: "convex",
+        state: { kind: "claimed", claimedAt: Date.now(), expiresAt: Date.now() + 60_000 },
+      }),
+    );
+    await expect(
+      t.mutation(internal.connections.flows.save, {
+        flowId: orphanFlowId,
+        connection: {
+          convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed_tok" },
+        },
+      }),
+    ).rejects.toThrow("Invalid or expired connection link");
+
+    const remainingConnections = await t.run((ctx) =>
+      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+    );
+    expect(remainingConnections).toEqual([]);
   });
 
   test("purgeAccount returns structured counts and is idempotent", async () => {
