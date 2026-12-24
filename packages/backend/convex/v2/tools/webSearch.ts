@@ -9,6 +9,8 @@ import { trimOutput } from "../lib/sandboxCommon";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 const PARALLEL_SEARCH_URL = "https://api.parallel.ai/v1/search";
+const PARALLEL_SEARCH_MODEL = "parallel/search";
+const PARALLEL_SEARCH_COST_NANOS = 5_000_000; // $0.005 per Parallel Search API request
 const MAX_BUDGET_TEXT = 8_000;
 
 const NATIVE_WEB_SEARCH_PREFIXES = [
@@ -86,8 +88,50 @@ function cleanDomains(domains?: string[]): string[] | undefined {
 
 async function searchViaParallelDirect(
   input: WebSearchInput,
-  opts: { apiKey: string; maxResults: number; signal?: AbortSignal },
+  opts: WebSearchOptions & { apiKey: string; maxResults: number },
 ): Promise<WebSearchResult> {
+  const aiBudget = new AIBudget(components.aiBudget, { defaultModel: PARALLEL_SEARCH_MODEL });
+  const appId = typeof opts.metadata?.appId === "string" ? opts.metadata.appId : undefined;
+  const t0 = Date.now();
+  const begun = await aiBudget.begin(opts.ctx, {
+    userId: opts.userId,
+    model: PARALLEL_SEARCH_MODEL,
+    action: "agent.v2.web_search",
+    messages: [{ role: "user", content: input.query.slice(0, 2_000) }],
+    tags: [
+      { dimension: "kind", value: "ai" },
+      { dimension: "provider", value: "parallel" },
+      { dimension: "purpose", value: "web_search" },
+      { dimension: "engine", value: "parallel-direct" },
+      { dimension: "thread", value: opts.threadId },
+      ...(appId ? [{ dimension: "app", value: appId }] : []),
+    ],
+    estimatedCostNanos: PARALLEL_SEARCH_COST_NANOS,
+    idempotencyKey: `v2:ws:${opts.threadId}:${opts.executionId ?? t0}:parallel-direct`,
+  });
+  if (!begun.allowed) {
+    throw new ConvexError(begun.reason || "AI budget limit reached.");
+  }
+
+  let settled = false;
+  const settleOnce = async (data: {
+    costNanos?: number;
+    responseText?: string;
+    error?: string;
+  }) => {
+    if (settled) return;
+    settled = true;
+    await aiBudget
+      .settle(opts.ctx, {
+        requestId: begun.requestId,
+        latencyMs: Date.now() - t0,
+        ...(data.costNanos !== undefined ? { costNanos: data.costNanos } : {}),
+        ...(data.responseText ? { responseText: data.responseText } : {}),
+        ...(data.error ? { error: data.error.slice(0, 400) } : {}),
+      })
+      .catch(() => {});
+  };
+
   const includeDomains = cleanDomains(input.allowedDomains);
   const excludeDomains = cleanDomains(input.excludeDomains);
   const sourcePolicy =
@@ -98,70 +142,88 @@ async function searchViaParallelDirect(
         }
       : undefined;
 
-  const res = await fetch(PARALLEL_SEARCH_URL, {
-    method: "POST",
-    redirect: "manual",
-    signal: opts.signal,
-    headers: {
-      "Content-Type": "application/json",
-      Accept: "application/json",
-      "x-api-key": opts.apiKey,
-    },
-    body: JSON.stringify({
-      search_queries: [input.query.slice(0, 200)],
-      ...(input.objective?.trim() ? { objective: input.objective.trim().slice(0, 5_000) } : {}),
-      advanced_settings: {
-        max_results: opts.maxResults,
-        ...(sourcePolicy ? { source_policy: sourcePolicy } : {}),
+  try {
+    const res = await fetch(PARALLEL_SEARCH_URL, {
+      method: "POST",
+      redirect: "manual",
+      signal: opts.signal,
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json",
+        "x-api-key": opts.apiKey,
       },
-    }),
-  });
-
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Parallel Search failed (${res.status}): ${text.slice(0, 300)}`);
-  }
-
-  const json = (await res.json()) as {
-    results?: Array<{
-      title?: string;
-      url?: string;
-      excerpts?: string[];
-      publish_date?: string;
-    }>;
-  };
-
-  const sources: WebSearchSource[] = (json.results ?? [])
-    .filter((r): r is { url: string; title?: string; excerpts?: string[]; publish_date?: string } =>
-      Boolean(r?.url),
-    )
-    .slice(0, opts.maxResults)
-    .map((r) => {
-      const excerpt = Array.isArray(r.excerpts)
-        ? r.excerpts.filter((e) => typeof e === "string" && e.trim()).join("\n").trim()
-        : "";
-      return {
-        title: r.title?.trim() || r.url,
-        url: r.url,
-        ...(excerpt ? { excerpt: excerpt.slice(0, 1_500) } : {}),
-        ...(r.publish_date ? { publishDate: r.publish_date } : {}),
-      };
+      body: JSON.stringify({
+        search_queries: [input.query.slice(0, 200)],
+        ...(input.objective?.trim() ? { objective: input.objective.trim().slice(0, 5_000) } : {}),
+        advanced_settings: {
+          max_results: opts.maxResults,
+          ...(sourcePolicy ? { source_policy: sourcePolicy } : {}),
+        },
+      }),
     });
 
-  const answer = trimOutput(
-    sources
-      .map((s, idx) =>
-        [`[${idx + 1}] ${s.title} (${s.url})`, s.excerpt ? s.excerpt : ""].filter(Boolean).join("\n"),
-      )
-      .join("\n\n") || "No results found.",
-  );
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      const msg = `Parallel Search failed (${res.status}): ${text.slice(0, 300)}`;
+      await settleOnce({ error: msg });
+      throw new Error(msg);
+    }
 
-  return {
-    query: input.query,
-    engine: "parallel-direct",
-    answer,
-    sources,
-  };
+    const json = (await res.json()) as {
+      results?: Array<{
+        title?: string;
+        url?: string;
+        excerpts?: string[];
+        publish_date?: string;
+      }>;
+    };
+
+    const sources: WebSearchSource[] = (json.results ?? [])
+      .filter(
+        (r): r is { url: string; title?: string; excerpts?: string[]; publish_date?: string } =>
+          Boolean(r?.url),
+      )
+      .slice(0, opts.maxResults)
+      .map((r) => {
+        const excerpt = Array.isArray(r.excerpts)
+          ? r.excerpts
+              .filter((e) => typeof e === "string" && e.trim())
+              .join("\n")
+              .trim()
+          : "";
+        return {
+          title: r.title?.trim() || r.url,
+          url: r.url,
+          ...(excerpt ? { excerpt: excerpt.slice(0, 1_500) } : {}),
+          ...(r.publish_date ? { publishDate: r.publish_date } : {}),
+        };
+      });
+
+    const answer = trimOutput(
+      sources
+        .map((s, idx) =>
+          [`[${idx + 1}] ${s.title} (${s.url})`, s.excerpt ? s.excerpt : ""]
+            .filter(Boolean)
+            .join("\n"),
+        )
+        .join("\n\n") || "No results found.",
+    );
+
+    await settleOnce({
+      costNanos: PARALLEL_SEARCH_COST_NANOS,
+      responseText: answer.slice(0, MAX_BUDGET_TEXT),
+    });
+
+    return {
+      query: input.query,
+      engine: "parallel-direct",
+      answer,
+      sources,
+    };
+  } catch (err) {
+    await settleOnce({ error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  }
 }
 
 type OpenRouterWebResponse = {
@@ -225,6 +287,35 @@ async function searchViaOpenRouter(
     throw new ConvexError(begun.reason || "AI budget limit reached.");
   }
 
+  let settled = false;
+  const settleOnce = async (data: {
+    promptTokens?: number;
+    completionTokens?: number;
+    cachedTokens?: number;
+    cachedWriteTokens?: number;
+    costNanos?: number;
+    responseText?: string;
+    error?: string;
+  }) => {
+    if (settled) return;
+    settled = true;
+    await aiBudget
+      .settle(opts.ctx, {
+        requestId: begun.requestId,
+        latencyMs: Date.now() - t0,
+        ...(data.promptTokens !== undefined ? { promptTokens: data.promptTokens } : {}),
+        ...(data.completionTokens !== undefined ? { completionTokens: data.completionTokens } : {}),
+        ...(data.cachedTokens !== undefined ? { cachedTokens: data.cachedTokens } : {}),
+        ...(data.cachedWriteTokens !== undefined
+          ? { cachedWriteTokens: data.cachedWriteTokens }
+          : {}),
+        ...(data.costNanos !== undefined ? { costNanos: data.costNanos } : {}),
+        ...(data.responseText ? { responseText: data.responseText } : {}),
+        ...(data.error ? { error: data.error.slice(0, 400) } : {}),
+      })
+      .catch(() => {});
+  };
+
   const includeDomains = cleanDomains(input.allowedDomains);
   const excludeDomains = cleanDomains(input.excludeDomains);
   const plugin: Record<string, unknown> = {
@@ -239,9 +330,8 @@ async function searchViaOpenRouter(
     ? `${input.query}\n\nGoal: ${input.objective.trim()}`
     : input.query;
 
-  let res: Response;
   try {
-    res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+    const res = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: "POST",
       redirect: "manual",
       signal: opts.signal,
@@ -266,47 +356,30 @@ async function searchViaOpenRouter(
         ],
       }),
     });
-  } catch (err) {
-    await aiBudget
-      .settle(opts.ctx, {
-        requestId: begun.requestId,
-        latencyMs: Date.now() - t0,
-        error: (err instanceof Error ? err.message : String(err)).slice(0, 400),
-      })
-      .catch(() => {});
-    throw err;
-  }
 
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "");
-    await aiBudget
-      .settle(opts.ctx, {
-        requestId: begun.requestId,
-        latencyMs: Date.now() - t0,
-        error: `HTTP ${res.status}: ${errText.slice(0, 300)}`,
-      })
-      .catch(() => {});
-    throw new OpenRouterSearchError(
-      res.status,
-      `OpenRouter web search (${opts.engine}) failed (${res.status}): ${errText.slice(0, 300)}`,
-    );
-  }
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "");
+      await settleOnce({ error: `HTTP ${res.status}: ${errText.slice(0, 300)}` });
+      throw new OpenRouterSearchError(
+        res.status,
+        `OpenRouter web search (${opts.engine}) failed (${res.status}): ${errText.slice(0, 300)}`,
+      );
+    }
 
-  const json = (await res.json()) as OpenRouterWebResponse;
-  const msg = json.choices?.[0]?.message;
-  const content = msg?.content?.trim() ?? "";
-  const u = json.usage;
-  const costNanos =
-    typeof u?.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0
-      ? Math.round(u.cost * 1e9)
-      : undefined;
+    const json = (await res.json()) as OpenRouterWebResponse;
+    const msg = json.choices?.[0]?.message;
+    const content = msg?.content?.trim() ?? "";
+    const u = json.usage;
+    const costNanos =
+      typeof u?.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0
+        ? Math.round(u.cost * 1e9)
+        : undefined;
 
-  await aiBudget
-    .settle(opts.ctx, {
-      requestId: begun.requestId,
-      latencyMs: Date.now() - t0,
+    await settleOnce({
       ...(typeof u?.prompt_tokens === "number" ? { promptTokens: u.prompt_tokens } : {}),
-      ...(typeof u?.completion_tokens === "number" ? { completionTokens: u.completion_tokens } : {}),
+      ...(typeof u?.completion_tokens === "number"
+        ? { completionTokens: u.completion_tokens }
+        : {}),
       ...(typeof u?.prompt_tokens_details?.cached_tokens === "number"
         ? { cachedTokens: u.prompt_tokens_details.cached_tokens }
         : {}),
@@ -315,35 +388,39 @@ async function searchViaOpenRouter(
         : {}),
       ...(costNanos !== undefined ? { costNanos } : {}),
       ...(content ? { responseText: content.slice(0, MAX_BUDGET_TEXT) } : {}),
-    })
-    .catch(() => {});
+    });
 
-  const sources: WebSearchSource[] = (msg?.annotations ?? [])
-    .filter((a) => a.type === "url_citation" && a.url_citation?.url)
-    .map((a) => ({
-      title: a.url_citation!.title?.trim() || a.url_citation!.url!,
-      url: a.url_citation!.url!,
-      ...(a.url_citation!.content ? { excerpt: a.url_citation!.content.slice(0, 1_500) } : {}),
-    }));
+    const sources: WebSearchSource[] = (msg?.annotations ?? [])
+      .filter((a) => a.type === "url_citation" && a.url_citation?.url)
+      .map((a) => ({
+        title: a.url_citation!.title?.trim() || a.url_citation!.url!,
+        url: a.url_citation!.url!,
+        ...(a.url_citation!.content ? { excerpt: a.url_citation!.content.slice(0, 1_500) } : {}),
+      }));
 
-  return {
-    query: input.query,
-    engine:
-      opts.engine === "native"
-        ? "native"
-        : opts.engine === "parallel"
-          ? "openrouter-parallel"
-          : "openrouter-exa",
-    model: opts.modelId,
-    answer: trimOutput(content),
-    sources,
-  };
+    return {
+      query: input.query,
+      engine:
+        opts.engine === "native"
+          ? "native"
+          : opts.engine === "parallel"
+            ? "openrouter-parallel"
+            : "openrouter-exa",
+      model: opts.modelId,
+      answer: trimOutput(content),
+      sources,
+    };
+  } catch (err) {
+    await settleOnce({ error: err instanceof Error ? err.message : String(err) });
+    throw err;
+  }
 }
 
 /**
  * Executes a web search with automatic engine selection:
  * 1. Native provider web search when the active model supports it (e.g. Meta's native search
- *    on Ember 1.1, OpenAI, Anthropic, Google, Perplexity, xAI).
+ *    on Ember 1.1, OpenAI, Anthropic, Google, Perplexity, xAI) and no domain filters require
+ *    engine-level filtering.
  * 2. Direct Parallel AI Search API (`api.parallel.ai/v1/search`) when `PARALLEL_API_KEY` is set.
  * 3. OpenRouter Parallel search plugin (`engine: "parallel"`), falling back to `"exa"` if needed.
  */
@@ -356,10 +433,13 @@ export async function webSearch(
 
   const maxResults = Math.max(1, Math.min(10, Math.floor(input.maxResults ?? 5)));
   const normalizedInput: WebSearchInput = { ...input, query };
+  const hasDomainFilters = Boolean(
+    cleanDomains(input.allowedDomains) || cleanDomains(input.excludeDomains),
+  );
 
   const stoppedResult = (): WebSearchResult => ({
     query,
-    engine: hasNativeWebSearch(opts.modelId) ? "native" : "openrouter-parallel",
+    engine: hasNativeWebSearch(opts.modelId) && !hasDomainFilters ? "native" : "openrouter-parallel",
     answer: "Stopped before web search started.",
     sources: [],
   });
@@ -370,8 +450,9 @@ export async function webSearch(
 
   if (await checkHalted()) return stoppedResult();
 
-  // 1. Prefer built-in native web search when the active model supports it.
-  if (hasNativeWebSearch(opts.modelId)) {
+  // 1. Prefer built-in native web search when the active model supports it and no domain
+  // restrictions were requested (native search ignores include_domains/exclude_domains).
+  if (hasNativeWebSearch(opts.modelId) && !hasDomainFilters) {
     try {
       return await searchViaOpenRouter(normalizedInput, {
         ...opts,
@@ -393,12 +474,12 @@ export async function webSearch(
   if (parallelKey) {
     try {
       return await searchViaParallelDirect(normalizedInput, {
+        ...opts,
         apiKey: parallelKey,
         maxResults,
-        signal: opts.signal,
       });
     } catch (err) {
-      if (opts.signal?.aborted) throw err;
+      if (opts.signal?.aborted || err instanceof ConvexError) throw err;
       if (await checkHalted()) return stoppedResult();
       // Fall through to OpenRouter Parallel plugin if direct Parallel fails.
     }
