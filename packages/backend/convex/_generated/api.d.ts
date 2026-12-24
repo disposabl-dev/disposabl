@@ -72,6 +72,7 @@ import type * as testStore from "../testStore.js";
 import type * as users from "../users.js";
 import type * as v2_agent from "../v2/agent.js";
 import type * as v2_billing from "../v2/billing.js";
+import type * as v2_health from "../v2/health.js";
 import type * as v2_lib_boat from "../v2/lib/boat.js";
 import type * as v2_lib_budget from "../v2/lib/budget.js";
 import type * as v2_lib_cubicle from "../v2/lib/cubicle.js";
@@ -159,6 +160,7 @@ declare const fullApi: ApiFromModules<{
   users: typeof users;
   "v2/agent": typeof v2_agent;
   "v2/billing": typeof v2_billing;
+  "v2/health": typeof v2_health;
   "v2/lib/boat": typeof v2_lib_boat;
   "v2/lib/budget": typeof v2_lib_budget;
   "v2/lib/cubicle": typeof v2_lib_cubicle;
