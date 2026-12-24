@@ -19,6 +19,12 @@ export type CubicleBoxSsh = {
   hostKey: string | null;
 };
 
+export type CubicleBoxForkSource = {
+  boxId: string;
+  boxName: string;
+  memorySaved?: boolean;
+};
+
 export type CubicleBox = {
   id: string;
   name: string;
@@ -36,6 +42,7 @@ export type CubicleBox = {
   pauseAt: string | null;
   expiresAt: string | null;
   sourceSnapshotId: string | null;
+  forkedFrom?: CubicleBoxForkSource | null;
   ssh: CubicleBoxSsh;
   createdAt: string;
 };
@@ -77,6 +84,8 @@ export type CubicleSnapshot = {
   id: string;
   name: string;
   state: string;
+  box?: { id: string; name: string };
+  org?: { id: string; name: string };
   size?: CubicleBoxSize;
   memorySaved?: boolean;
   failure?: string | null;
@@ -162,6 +171,29 @@ export function cubicleBoxName(ownerId: string, key: string): string {
   return `${head}-${hash}`.slice(0, 63).replace(/-+$/g, "");
 }
 
+/**
+ * Deterministic Cubicle template Box name derived from the shared Disposabl environment name.
+ * Matches `^[a-z0-9][a-z0-9-]{0,62}$` so new user Boxes can fork directly by name without snapshot UUIDs.
+ */
+export function cubicleTemplateBoxName(environmentName = "disposabl-environment"): string {
+  const slug = environmentName
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "");
+  return `disposabl-template-${slug || "default"}`.slice(0, 63).replace(/-+$/g, "");
+}
+
+/**
+ * Formats a Cubicle Box reference (`ORG/NAME` when `org` is configured, else bare `NAME`).
+ */
+export function cubicleBoxRef(name: string, org?: string | null): string {
+  const cleanName = name.trim();
+  const cleanOrg = org?.trim();
+  if (!cleanOrg || cleanName.includes("/")) return cleanName;
+  return `${cleanOrg}/${cleanName}`;
+}
+
 export function isIncompatibleMemoryError(err: unknown): boolean {
   const c = cubicleError(err);
   if (!c) return false;
@@ -175,6 +207,8 @@ export type CubicleClientOptions = {
   org?: string;
   fetchImpl?: typeof fetch;
   maxRateLimitRetries?: number;
+  maxTransientRetries?: number;
+  retryBaseDelayMs?: number;
 };
 
 /**
@@ -187,6 +221,8 @@ export class CubicleClient {
   private readonly org?: string;
   private readonly fetchImpl: typeof fetch;
   private readonly maxRateLimitRetries: number;
+  private readonly maxTransientRetries: number;
+  private readonly retryBaseDelayMs: number;
 
   constructor(opts: CubicleClientOptions) {
     if (!opts.apiKey.trim()) {
@@ -197,6 +233,8 @@ export class CubicleClient {
     this.org = opts.org?.trim() || undefined;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.maxRateLimitRetries = opts.maxRateLimitRetries ?? 2;
+    this.maxTransientRetries = opts.maxTransientRetries ?? 3;
+    this.retryBaseDelayMs = opts.retryBaseDelayMs ?? 500;
   }
 
   private async requestRaw(
@@ -210,9 +248,16 @@ export class CubicleClient {
       idempotencyKey?: string;
       timeoutMs?: number;
       allow404?: boolean;
+      retryable?: boolean;
     },
   ): Promise<Response | null> {
     const url = `${this.baseUrl}${path}`;
+    const isRetrySafe =
+      opts?.retryable ??
+      (method === "GET" ||
+        method === "PUT" ||
+        method === "DELETE" ||
+        Boolean(opts?.idempotencyKey));
     for (let attempt = 0; ; attempt++) {
       const headers: Record<string, string> = {
         Authorization: `Bearer ${this.apiKey}`,
@@ -259,6 +304,18 @@ export class CubicleClient {
 
       if (res.status === 429 && attempt < this.maxRateLimitRetries) {
         const waitMs = Math.min(15_000, Math.max(500, (retryAfterSeconds ?? 1) * 1000));
+        await sleep(waitMs);
+        continue;
+      }
+
+      const isTransientStatus =
+        res.status === 500 ||
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504 ||
+        (res.status === 409 && errObj?.reason === "retry");
+      if (isRetrySafe && isTransientStatus && attempt < this.maxTransientRetries) {
+        const waitMs = Math.min(8_000, this.retryBaseDelayMs * 2 ** attempt);
         await sleep(waitMs);
         continue;
       }
@@ -319,6 +376,34 @@ export class CubicleClient {
     });
   }
 
+  async forkBox(
+    boxRef: string,
+    params: {
+      name?: string;
+      labels?: Record<string, string | null>;
+      pauseOnIdleSeconds?: number | null;
+      environment?: string | null;
+      includeMemory?: boolean;
+      wait?: boolean;
+      idempotencyKey?: string;
+    } = {},
+  ): Promise<CubicleBox> {
+    const { idempotencyKey, ...rest } = params;
+    const payload: Record<string, unknown> = {
+      ...(rest.name ? { name: rest.name } : {}),
+      ...(rest.labels ? { labels: rest.labels } : {}),
+      ...(rest.pauseOnIdleSeconds !== undefined ? { pauseOnIdleSeconds: rest.pauseOnIdleSeconds } : {}),
+      ...(rest.environment !== undefined ? { environment: rest.environment } : {}),
+      ...(rest.includeMemory !== undefined ? { includeMemory: rest.includeMemory } : {}),
+      ...(rest.wait !== undefined ? { wait: rest.wait } : {}),
+    };
+    return this.requestJson<CubicleBox>("POST", `/v1/boxes/${encodeURIComponent(boxRef)}/fork`, {
+      json: payload,
+      idempotencyKey: idempotencyKey ?? makeIdempotencyKey("fork"),
+      timeoutMs: rest.wait ? 90_000 : 30_000,
+    });
+  }
+
   async getBox(boxRef: string): Promise<CubicleBox | null> {
     const res = await this.requestRaw("GET", `/v1/boxes/${encodeURIComponent(boxRef)}`, {
       allow404: true,
@@ -354,6 +439,7 @@ export class CubicleClient {
     return this.requestJson<CubicleBox>("POST", `/v1/boxes/${encodeURIComponent(boxRef)}/start`, {
       json: opts?.wait !== undefined ? { wait: opts.wait } : {},
       timeoutMs: opts?.wait ? 90_000 : 30_000,
+      retryable: true,
     });
   }
 
@@ -367,6 +453,7 @@ export class CubicleClient {
         ...(opts?.wait !== undefined ? { wait: opts.wait } : {}),
       },
       timeoutMs: opts?.wait ? 90_000 : 30_000,
+      retryable: true,
     });
   }
 

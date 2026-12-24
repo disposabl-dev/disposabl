@@ -15,7 +15,7 @@ on:
           - cubicle
         default: both
       force_snapshot:
-        description: 'Save a new snapshot even if One & Peach versions are unchanged'
+        description: 'Force full Boat re-snapshot and Cubicle base setup even if One & Peach versions are unchanged'
         type: boolean
         default: false
 
@@ -75,7 +75,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
       - uses: oven-sh/setup-bun@v2.2.0
-      - name: Refresh Cubicle snapshot with latest One and Peach
+      - name: Refresh Cubicle template Box with latest One and Peach
         shell: bash
         env:
           CUBICLE_API_KEY: ${{ secrets.CUBICLE_API_KEY }}
@@ -87,7 +87,7 @@ jobs:
           FORCE_SNAPSHOT: ${{ github.event_name == 'workflow_dispatch' && inputs.force_snapshot == true }}
         run: |
           if [[ -z "$CUBICLE_API_KEY" ]]; then
-            echo "::notice::CUBICLE_API_KEY secret is not configured yet; skipping Cubicle snapshot refresh."
+            echo "::notice::CUBICLE_API_KEY secret is not configured yet; skipping Cubicle template refresh."
             exit 0
           fi
           args=(scripts/refresh-cubicle-snapshot.ts)

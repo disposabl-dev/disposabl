@@ -21,6 +21,7 @@ import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 import publishing from "./components/publishing/convex.config.js";
 import { publishingEnv } from "./components/publishing/schema.js";
+import agentV2 from "./v2/components/agent/convex.config.js";
 
 const opt = v.optional(v.string());
 const app = defineApp({
@@ -40,6 +41,7 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
 app.use(agent);
+app.use(agentV2, { name: "agentV2" });
 app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",

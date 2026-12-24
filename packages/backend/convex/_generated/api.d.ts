@@ -69,6 +69,7 @@ import type * as stores from "../stores.js";
 import type * as telemetry from "../telemetry.js";
 import type * as testStore from "../testStore.js";
 import type * as users from "../users.js";
+import type * as v2_health from "../v2/health.js";
 import type * as viewer from "../viewer.js";
 
 import type {
@@ -139,6 +140,7 @@ declare const fullApi: ApiFromModules<{
   telemetry: typeof telemetry;
   testStore: typeof testStore;
   users: typeof users;
+  "v2/health": typeof v2_health;
   viewer: typeof viewer;
 }>;
 
@@ -177,6 +179,7 @@ export declare const components: {
   authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
   agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
+  agentV2: import("../v2/components/agent/_generated/component.js").ComponentApi<"agentV2">;
   aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
   workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;

@@ -9,9 +9,9 @@ Disposabl and `create-disposabl-app` no longer pin `"one"` in `package.json` or 
 
 1. **Local machines**: `scripts/install-one.ts` (invoked via `postinstall` and detached in `scripts/dev.ts`) installs `one` if missing and triggers a 6-hour-throttled, non-blocking background `one upgrade` when writable.
 2. **GitHub Actions**: `.github/workflows/pipeline.yml`, `create-disposabl-app.yml`, and `publish-cli.yml` resolve `https://r2.rnxsim.com/one-cli/channels/latest` (~80ms) and key `one-cli`, `one-ota`, `one-native`, and `android-gradle` caches off that exact version.
-3. **Boat sandboxes (new & existing)**:
-   - `.github/workflows/refresh-sandbox-snapshot.yml` runs every 6 hours (`cron: '0 */6 * * *'`) via `bun scripts/refresh-sandbox-snapshot.ts --skip-if-unchanged` and `scripts/refresh-cubicle-snapshot.ts --skip-if-unchanged` to keep `disposabl-environment` updated with the latest `one` + `peach` CLI and runtime on both Boat and Cubicle.
-   - `ensureSandbox()` in `packages/backend/convex/agent/sandbox.ts` (shared by Disposabl Agent, Mobile App, and `disposabl devices`) launches `/usr/local/sbin/disposabl-toolchain-sync` in the background (`systemd-run --no-block`), throttled to once every 6 hours, upgrading `one` atomically into root-owned `/opt/disposabl/bin/one` (immune to old-repo `bun install` downgrades) and upgrading `peach` without interrupting active sessions.
+3. **Cubicle & Boat sandboxes (new & existing)**:
+   - `.github/workflows/refresh-sandbox-snapshot.yml` runs every 6 hours (`cron: '0 */6 * * *'`) via `bun scripts/refresh-cubicle-snapshot.ts --skip-if-unchanged` (which keeps the single memory-paused Cubicle template Box `disposabl-template-disposabl-environment` updated for instant RAM forks and removes any legacy Cubicle snapshots — zero `CUBICLE_SNAPSHOT_ID` env vars to manage) and `bun scripts/refresh-sandbox-snapshot.ts --skip-if-unchanged` (Boat `disposabl-environment`).
+   - `ensureSandbox()` in `packages/backend/convex/agent/sandbox.ts` (shared by Disposabl Agent, Mobile App, and `disposabl devices`) forks the memory-paused Cubicle template Box by name for new users (with clean fallback to disk fork or base image) and resumes the user's persistent sandbox for existing users. It launches the single unified `/usr/local/sbin/disposabl-toolchain-sync` in the background (`systemd-run --no-block`), throttled to once every 6 hours, which installs `one` and `peach` (CLI + runtime) if missing or upgrades them atomically if present without interrupting active sessions.
 
 ## Manual Commands
 

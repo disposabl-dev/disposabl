@@ -36,15 +36,11 @@ export function getSandboxProvider(): SandboxProvider {
 }
 
 export function getActiveSnapshot(): string {
-  if (getSandboxProvider() === "cubicle") {
-    return env.CUBICLE_SNAPSHOT_ID?.trim() || SANDBOX_SNAPSHOT;
-  }
   return SANDBOX_SNAPSHOT;
 }
 
-export function sandboxRefFor(userId: string, provider: SandboxProvider = getSandboxProvider()): SandboxRef {
-  const snap = provider === "cubicle" ? env.CUBICLE_SNAPSHOT_ID?.trim() || SANDBOX_SNAPSHOT : SANDBOX_SNAPSHOT;
-  return { ownerId: userId, key: `${userId}:${snap}` };
+export function sandboxRefFor(userId: string, _provider: SandboxProvider = getSandboxProvider()): SandboxRef {
+  return { ownerId: userId, key: `${userId}:${SANDBOX_SNAPSHOT}` };
 }
 
 export async function getSandboxRow(
