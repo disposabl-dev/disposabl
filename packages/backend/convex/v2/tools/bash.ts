@@ -113,24 +113,29 @@ export function createBashTool({
       { command, cwd, timeoutSeconds, pty, transport },
       { signal },
     ): Promise<BashToolOutput> {
-      signal.throwIfAborted();
+      const stoppedResult = (): BashToolOutput => ({
+        provider,
+        exitCode: 130,
+        timedOut: false,
+        stdout: "",
+        stderr: "Stopped before command started.",
+      });
+      const checkHalted = async () => {
+        signal.throwIfAborted();
+        return Boolean(await isHalted?.());
+      };
+
+      if (await checkHalted()) return stoppedResult();
       const sandbox = await ensureReady();
-      if (!sandbox.ready) {
-        return {
-          provider,
-          exitCode: 130,
-          timedOut: false,
-          stdout: "",
-          stderr: "Stopped before sandbox became ready.",
-        };
-      }
-      signal.throwIfAborted();
+      if (!sandbox.ready || (await checkHalted())) return stoppedResult();
+
       if (sandbox.peachReady && /\bpeach\b/i.test(command)) {
         await sandbox.peachReady;
+        if (await checkHalted()) return stoppedResult();
       }
 
       const fullCommand = cwd?.trim()
-        ? `cd ${shellSingleQuote(cwd.trim())} && ${command}`
+        ? `cd -- ${shellSingleQuote(cwd.trim())} || exit $?\n${command}`
         : command;
 
       const res = await execSandbox(ctx, ref, {
