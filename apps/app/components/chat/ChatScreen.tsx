@@ -32,6 +32,7 @@ import {
 import { Glyph, PlatformIcon } from '../design/Icons'
 import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
 import { ScrollEdgeFade } from '../design/ScrollEdgeFade'
+import { WorkspaceOfflineError } from '../../lib/workspaceData'
 import { useChatDraft, useChatMessages, useWorkspace } from '../shell/WorkspaceContext'
 import { AttachTrigger } from './AttachTrigger'
 import { ChatBillingCard, ChatConnectionsCard, parseChatGate } from './ChatOnboardingCards'
@@ -258,11 +259,14 @@ function ChatComposer({
         for (const att of filesToSend) revokePreviewUri(att.uri)
       }
       if (result?.steered) showToast('Queued — steering active build')
-    } catch {
+    } catch (err) {
       hapticNotification('error')
       setChatDraft(text)
       setPendingFiles(filesToSend)
-      showToast('Could not send message', 'error')
+      showToast(
+        err instanceof WorkspaceOfflineError ? err.message : 'Could not send message',
+        'error',
+      )
     } finally {
       setSending(false)
     }

@@ -6,7 +6,6 @@ import { isEmbeddedFrame } from './urlSync'
 import type {
   AppItem,
   AppPreviewItem,
-  ChatAttachmentItem,
   ChatMessageItem,
   ConnectionsState,
   PlatformKey,
@@ -139,203 +138,20 @@ export const SAMPLE_APPS: AppItem[] = [
   },
 ]
 
-export const SAMPLE_PREVIEWS: Record<string, AppPreviewItem[]> = {
-  sample_snowglobe: [
-    {
-      _id: 'prev_sg_1',
-      previewSlug: 'pr-42-glass-refraction',
-      branchId: 'feat/glass-refraction',
-      status: 'published',
-      _creationTime: NOW - 600_000,
-      proofUrls: [],
-      deployments: [
-        {
-          _id: 'dep_p1_web',
-          platform: 'web',
-          environment: 'preview',
-          status: 'success',
-          type: 'native',
-          commitSha: '8f4c12a',
-          url: 'https://pr-42.snowglobe-3d.disposabl.dev',
-          updatedAt: NOW - 540_000,
-        },
-        {
-          _id: 'dep_p1_ios',
-          platform: 'ios',
-          environment: 'preview',
-          status: 'success',
-          type: 'ota',
-          commitSha: '8f4c12a',
-          url: 'https://pr-42.snowglobe-3d.disposabl.dev/ios',
-          updatedAt: NOW - 540_000,
-        },
-      ],
-    },
-    {
-      _id: 'prev_sg_2',
-      previewSlug: 'pr-39-gift-reveal',
-      branchId: 'feat/gift-reveal',
-      status: 'pending',
-      _creationTime: NOW - 7_200_000,
-      proofUrls: [],
-      deployments: [
-        {
-          _id: 'dep_p2_web',
-          platform: 'web',
-          environment: 'preview',
-          status: 'building',
-          type: 'native',
-          commitSha: '3b109de',
-          updatedAt: NOW - 6_900_000,
-        },
-      ],
-    },
-  ],
-  sample_neon_drift: [
-    {
-      _id: 'prev_nd_1',
-      previewSlug: 'pr-14-haptic-drift',
-      status: 'published',
-      _creationTime: NOW - 14_400_000,
-      proofUrls: [],
-      deployments: [
-        {
-          _id: 'dep_nd_p1',
-          platform: 'web',
-          environment: 'preview',
-          status: 'success',
-          type: 'native',
-          commitSha: 'a12e44c',
-          url: 'https://pr-14.neon-drift.disposabl.dev',
-          updatedAt: NOW - 14_000_000,
-        },
-      ],
-    },
-  ],
-}
+export type WorkspaceOfflineReason = 'unauthenticated' | 'offline'
 
-export const SAMPLE_MESSAGES: ChatMessageItem[] = [
-  {
-    id: 'demo-1',
-    key: 'demo-1',
-    order: 1,
-    role: 'user',
-    status: 'success',
-    text: 'Create SnowGlobe 3D with Astra 6.3 — an interactive Christmas snow globe with WebGPU glass refraction and shareable gift reveal cards.',
-    createdAt: NOW - 7_200_000,
-    working: false,
-    attachments: [],
-    toolSteps: [],
-  },
-  {
-    id: 'demo-2',
-    key: 'demo-2',
-    order: 2,
-    role: 'assistant',
-    status: 'success',
-    text: 'Built **SnowGlobe 3D** for Web, iOS, Android, and macOS using **Astra 6.3** shaders with real-time snow physics, warm cabin lights, and gift reveal cards.',
-    createdAt: NOW - 7_196_000,
-    completedAt: NOW - 7_152_000,
-    working: false,
-    attachments: [],
-    toolSteps: [
-      {
-        name: 'bash',
-        command: 'disposabl apps create "SnowGlobe 3D"',
-        state: 'output-available',
-        exitCode: 0,
-      },
-      { name: 'bash', command: 'one verify', state: 'output-available', exitCode: 0 },
-    ],
-  },
-  {
-    id: 'demo-3',
-    key: 'demo-3',
-    order: 3,
-    role: 'user',
-    status: 'success',
-    text: 'Add shake-to-swirl snow particles with haptic feedback on mobile.',
-    createdAt: NOW - 3_600_000,
-    working: false,
-    attachments: [],
-    toolSteps: [],
-  },
-  {
-    id: 'demo-4',
-    key: 'demo-4',
-    order: 4,
-    role: 'assistant',
-    status: 'success',
-    text: 'Added motion-reactive snow physics with native haptics and pushed an instant update to your iPhone and Android builds.',
-    createdAt: NOW - 3_596_000,
-    completedAt: NOW - 3_573_000,
-    working: false,
-    attachments: [],
-    toolSteps: [
-      { name: 'bash', command: 'one check && git push', state: 'output-available', exitCode: 0 },
-    ],
-  },
-  {
-    id: 'demo-5',
-    key: 'demo-5',
-    order: 5,
-    role: 'user',
-    status: 'success',
-    text: 'Give it pure black OLED dark mode and a shareable 3D holiday card.',
-    createdAt: NOW - 600_000,
-    working: false,
-    attachments: [],
-    toolSteps: [],
-  },
-  {
-    id: 'demo-6',
-    key: 'demo-6',
-    order: 6,
-    role: 'assistant',
-    status: 'success',
-    text: 'Updated **SnowGlobe 3D** with true `#000000` OLED dark mode, crisp glass caustics, and native share sheets. Preview **pr-42** is live now.',
-    createdAt: NOW - 596_000,
-    completedAt: NOW - 526_000,
-    working: false,
-    attachments: [],
-    toolSteps: [
-      { name: 'bash', command: 'one verify --theme dark', state: 'output-available', exitCode: 0 },
-      {
-        name: 'bash',
-        command: 'one updates publish',
-        state: 'output-available',
-        exitCode: 0,
-      },
-    ],
-  },
-  {
-    id: 'demo-7',
-    key: 'demo-7',
-    order: 7,
-    role: 'user',
-    status: 'success',
-    text: 'Also add a crisp speed-boost ring and night rain mode to Neon Drift.',
-    createdAt: NOW - 180_000,
-    working: false,
-    attachments: [],
-    toolSteps: [],
-  },
-  {
-    id: 'demo-8',
-    key: 'demo-8',
-    order: 8,
-    role: 'assistant',
-    status: 'success',
-    text: 'Added neon rain reflections and a dynamic speed-boost ring to **Neon Drift** (`SnowGlobe 3D` stays untouched) and queued the instant Android update.',
-    createdAt: NOW - 176_000,
-    completedAt: NOW - 161_000,
-    working: false,
-    attachments: [],
-    toolSteps: [
-      { name: 'bash', command: 'one check && one test', state: 'output-available', exitCode: 0 },
-    ],
-  },
-]
+export class WorkspaceOfflineError extends Error {
+  readonly reason: WorkspaceOfflineReason
+  constructor(reason: WorkspaceOfflineReason) {
+    super(
+      reason === 'unauthenticated'
+        ? 'Sign in to send messages.'
+        : 'Connect to Disposabl to send messages.',
+    )
+    this.name = 'WorkspaceOfflineError'
+    this.reason = reason
+  }
+}
 
 export type SendAttachmentInput = {
   fileId: string
@@ -461,178 +277,61 @@ export function canUseLiveConvex(): boolean {
   return true
 }
 
+export const EMPTY_CONNECTIONS: ConnectionsState = {
+  github: null,
+  convex: null,
+  apple: false,
+  play: false,
+  appleAuth: false,
+  googleAuth: false,
+}
+
+export const EMPTY_CHAT_DATA: WorkspaceChatData = {
+  messages: [],
+  hasMoreMessages: false,
+  remainingEarlierCount: 0,
+  loadingEarlier: false,
+  loadEarlierMessages: () => {},
+  chatLoading: false,
+}
+
+export function createOfflineWorkspaceActions(options?: {
+  reason?: WorkspaceOfflineReason
+  onRequireLogin?: () => void
+}) {
+  const reason: WorkspaceOfflineReason = options?.reason ?? 'unauthenticated'
+  const fail = async (): Promise<never> => {
+    if (reason === 'unauthenticated') options?.onRequireLogin?.()
+    throw new WorkspaceOfflineError(reason)
+  }
+  return {
+    createApp: fail,
+    deleteApp: fail,
+    sendChatMessage: fail,
+  }
+}
+
 /**
- * Offline / Guest Demo backend hook (calls ZERO convex/react hooks — 100% safe without ConvexProvider).
+ * Offline / unauthenticated workspace hook (calls ZERO convex/react hooks — 100% safe without ConvexProvider).
+ * Always starts empty with zero dummy apps, zero dummy chat messages, and zero fake queued replies.
  */
-export function useOfflineWorkspaceData(selectedAppSlug: string | null): WorkspaceBackendData {
-  const [localApps, setLocalApps] = useState<AppItem[]>(SAMPLE_APPS)
-  const [visibleLimit, setVisibleLimit] = useState(5)
-  const [loadingEarlier, setLoadingEarlier] = useState(false)
-  const [localMessages, setLocalMessages] = useState<ChatMessageItem[]>(SAMPLE_MESSAGES)
-  const [localActive, setLocalActive] = useState(false)
-  const pendingReplyRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const activeAppId = useMemo(() => {
-    const found = selectedAppSlug ? localApps.find((a) => a.slug === selectedAppSlug) : null
-    return (found ?? localApps[0])?._id ?? null
-  }, [localApps, selectedAppSlug])
-
-  const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
-    if (!activeAppId) return []
-    return SAMPLE_PREVIEWS[activeAppId] ?? []
-  }, [activeAppId])
-
-  const createApp = useCallback(
-    async (input: {
-      name: string
-      platforms: PlatformKey[]
-      features: Array<'authentication'>
-    }) => {
-      const slug =
-        input.name
-          .toLowerCase()
-          .match(/[a-z0-9]+/g)
-          ?.join('-') || 'new-app'
-      const now = Date.now()
-      const next: AppItem = {
-        _id: `local_${now}`,
-        name: input.name.trim(),
-        slug,
-        platforms: input.platforms,
-        features: input.features,
-        githubOwner: 'disposabl',
-        githubRepoName: slug,
-        _creationTime: now,
-        activePreviewCount: 0,
-        lastActivityAt: now,
-        deployments: [
-          {
-            _id: `dep_${now}`,
-            platform: 'web',
-            environment: 'production',
-            status: 'building',
-            type: 'native',
-            commitSha: 'initial',
-            updatedAt: now,
-          },
-        ],
-      }
-      setLocalApps((prev) => [next, ...prev])
-      return next._id
-    },
-    [],
-  )
-
-  const deleteApp = useCallback(async (appId: string) => {
-    setLocalApps((prev) => prev.filter((a) => a._id !== appId))
-  }, [])
-
-  const connections = useMemo<ConnectionsState>(
-    () => ({
-      github: { owner: 'disposabl', login: 'creator' },
-      convex: { teamSlug: 'disposabl' },
-      apple: false,
-      play: false,
-    }),
-    [],
-  )
+export function useOfflineWorkspaceData(
+  _selectedAppSlug: string | null,
+  options?: { reason?: WorkspaceOfflineReason; onRequireLogin?: () => void },
+): WorkspaceBackendData {
+  const reason = options?.reason ?? (canUseLiveConvex() ? 'unauthenticated' : 'offline')
+  const onRequireLogin = options?.onRequireLogin
 
   const connectProvider = useCallback(async () => null, [])
   const openCheckout = useCallback(async () => null, [])
   const refreshBalance = useCallback(async () => {}, [])
-
-  const messages = useMemo(() => localMessages.slice(-visibleLimit), [localMessages, visibleLimit])
-  const hasMoreMessages = localMessages.length > visibleLimit
-  const remainingEarlierCount = Math.min(5, Math.max(0, localMessages.length - visibleLimit))
-
-  const loadEarlierMessages = useCallback(() => {
-    if (!hasMoreMessages || loadingEarlier) return
-    setLoadingEarlier(true)
-    setVisibleLimit((prev) => prev + 5)
-    setTimeout(() => setLoadingEarlier(false), 200)
-  }, [hasMoreMessages, loadingEarlier])
-
-  const sendChatMessage = useCallback(
-    async (text: string, attachments: SendAttachmentInput[] = []) => {
-      const trimmed = text.trim()
-      if (!trimmed && attachments.length === 0) return { steered: false }
-      const now = Date.now()
-      const nextOrder = (localMessages[localMessages.length - 1]?.order ?? 0) + 1
-      const userAttachments: ChatAttachmentItem[] = attachments.map((a) => ({
-        kind: a.kind ?? 'file',
-        url: a.previewUrl ?? '',
-        filename: a.filename ?? 'Attachment',
-      }))
-      const steered = localActive
-      const userMsg: ChatMessageItem = {
-        id: `local-u-${now}`,
-        key: `local-u-${now}`,
-        order: nextOrder,
-        role: 'user',
-        status: 'success',
-        text: trimmed,
-        createdAt: now,
-        working: false,
-        steered,
-        attachments: userAttachments,
-        toolSteps: [],
-      }
-      setLocalMessages((prev) => [...prev, userMsg])
-      setLocalActive(true)
-      if (pendingReplyRef.current) clearTimeout(pendingReplyRef.current)
-      pendingReplyRef.current = setTimeout(() => {
-        pendingReplyRef.current = null
-        setLocalMessages((prev) => [
-          ...prev,
-          {
-            id: `local-a-${now + 1}`,
-            key: `local-a-${now + 1}`,
-            order: nextOrder + 1,
-            role: 'assistant',
-            status: 'success',
-            text: `Got it — queued **"${trimmed.slice(0, 64)}"**. Sign in to run live cloud builds and instant updates across Web, iOS, Android, and macOS.`,
-            createdAt: Date.now(),
-            working: false,
-            attachments: [],
-            toolSteps: [
-              {
-                name: 'bash',
-                command: 'one check && one verify',
-                state: 'output-available',
-                exitCode: 0,
-              },
-            ],
-          },
-        ])
-        setLocalActive(false)
-      }, 750)
-      return { steered }
-    },
-    [localActive, localMessages],
-  )
-
-  const stopChatMessage = useCallback(async () => {
-    if (pendingReplyRef.current) {
-      clearTimeout(pendingReplyRef.current)
-      pendingReplyRef.current = null
-    }
-    setLocalActive(false)
-  }, [])
-
+  const stopChatMessage = useCallback(async () => {}, [])
   const reportContent = useCallback(async () => {}, [])
-
   const generateUploadUrl = useCallback(async () => null, [])
 
-  const chat = useMemo<WorkspaceChatData>(
-    () => ({
-      messages,
-      hasMoreMessages,
-      remainingEarlierCount,
-      loadingEarlier,
-      loadEarlierMessages,
-      chatLoading: false,
-    }),
-    [hasMoreMessages, loadEarlierMessages, loadingEarlier, messages, remainingEarlierCount],
+  const actions = useMemo(
+    () => createOfflineWorkspaceActions({ reason, onRequireLogin }),
+    [onRequireLogin, reason],
   )
 
   return useMemo(
@@ -640,52 +339,45 @@ export function useOfflineWorkspaceData(selectedAppSlug: string | null): Workspa
       isAuthenticated: false,
       isDemo: true,
       userLabel: null,
-      apps: localApps,
+      apps: [],
       appsLoading: false,
-      createApp,
-      deleteApp,
-      activeAppPreviews,
-      connections,
+      createApp: actions.createApp,
+      deleteApp: actions.deleteApp,
+      activeAppPreviews: [],
+      connections: EMPTY_CONNECTIONS,
       connectionsLoaded: true,
       connectProvider,
       openCheckout,
       refreshBalance,
-      chatActive: localActive,
-      credits: 750,
-      activePlan: 'credits_500_monthly',
-      sendChatMessage,
+      chatActive: false,
+      credits: null,
+      activePlan: null,
+      sendChatMessage: actions.sendChatMessage,
       stopChatMessage,
       reportContent,
       generateUploadUrl,
-      chat,
+      chat: EMPTY_CHAT_DATA,
     }),
     [
-      activeAppPreviews,
-      chat,
+      actions,
       connectProvider,
-      connections,
-      createApp,
-      deleteApp,
       generateUploadUrl,
-      localActive,
-      localApps,
       openCheckout,
       refreshBalance,
       reportContent,
-      sendChatMessage,
       stopChatMessage,
     ],
   )
 }
 
 /**
- * Live Convex backend hook (ONLY mount when authenticated inside a confirmed ConvexProvider!).
+ * Live Convex backend hook (ONLY mount when inside a confirmed ConvexProvider!).
  */
 export function useLiveWorkspaceData(
   selectedAppSlug: string | null,
-  options: { chatVisible?: boolean; previewsVisible?: boolean } = {},
+  options: { chatVisible?: boolean; previewsVisible?: boolean; authReady?: boolean } = {},
 ): WorkspaceBackendData {
-  const { chatVisible = true, previewsVisible = true } = options
+  const { chatVisible = true, previewsVisible = true, authReady = true } = options
   const [visibleLimit, setVisibleLimit] = useState(5)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const lastHistoryRef = useRef<{
@@ -927,6 +619,7 @@ export function useLiveWorkspaceData(
   )
 
   const refreshBalance = useCallback(async () => {
+    if (!authReady) return
     try {
       const next = await fetchPaymentStatus({})
       if (next) {
@@ -935,7 +628,7 @@ export function useLiveWorkspaceData(
     } catch {
       // Keep last known balance on transient network error.
     }
-  }, [fetchPaymentStatus])
+  }, [authReady, fetchPaymentStatus])
 
   const prevChatActiveRef = useRef(false)
   useEffect(() => {

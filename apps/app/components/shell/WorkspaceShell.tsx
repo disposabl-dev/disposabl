@@ -590,6 +590,7 @@ function DesktopSidebarBody() {
 function RoutedWorkspaceHost({
   mode,
   actions,
+  signedIn,
   userLabel,
   onOpenSettings,
   onOpenLogin,
@@ -597,6 +598,7 @@ function RoutedWorkspaceHost({
 }: {
   mode: 'native-tabs' | 'sidebar'
   actions?: ReactNode
+  signedIn?: boolean
   userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -622,6 +624,7 @@ function RoutedWorkspaceHost({
     <DuoStateContext.Provider value={duo}>
       <WorkspaceProvider
         actions={actions}
+        signedIn={signedIn}
         userLabel={userLabel}
         onOpenSettings={onOpenSettings}
         onOpenLogin={onOpenLogin}
@@ -650,6 +653,7 @@ export function NativeTabsLayoutShell(props: {
       <RoutedWorkspaceHost
         mode={platform === 'macos' ? 'sidebar' : 'native-tabs'}
         actions={props.actions}
+        signedIn={props.signedIn}
         userLabel={props.userLabel}
         onOpenSettings={props.onOpenSettings}
         onOpenLogin={props.onOpenLogin}
@@ -673,6 +677,7 @@ export function DesktopSidebarLayoutShell(props: {
       <RoutedWorkspaceHost
         mode="sidebar"
         actions={props.actions}
+        signedIn={props.signedIn}
         userLabel={props.userLabel}
         onOpenSettings={props.onOpenSettings}
         onOpenLogin={props.onOpenLogin}
