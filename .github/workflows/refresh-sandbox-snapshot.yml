@@ -81,7 +81,6 @@ jobs:
           CUBICLE_API_KEY: ${{ secrets.CUBICLE_API_KEY }}
           CUBICLE_API_URL: ${{ vars.CUBICLE_API_URL }}
           CUBICLE_ORG: ${{ vars.CUBICLE_ORG }}
-          CUBICLE_TEMPLATE_BOX: ${{ vars.CUBICLE_TEMPLATE_BOX }}
           CUBICLE_SANDBOX_SIZE: ${{ vars.CUBICLE_SANDBOX_SIZE }}
           CUBICLE_BASE_IMAGE: ${{ vars.CUBICLE_BASE_IMAGE }}
           PEACH_API_KEY: ${{ secrets.PEACH_API_KEY }}

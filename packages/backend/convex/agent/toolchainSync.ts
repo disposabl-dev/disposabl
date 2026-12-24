@@ -221,6 +221,7 @@ sync_peach() {
     local install_sh
     install_sh="$(mktemp /tmp/peach-install.XXXXXX)"
     if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && \
+       chmod 0644 "$install_sh" && \
        timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" sh "$install_sh" >"$peach_log" 2>&1; then
       log "peach: installed CLI into $peach_bin"
     else

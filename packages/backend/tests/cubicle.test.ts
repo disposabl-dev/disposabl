@@ -11,6 +11,7 @@ import {
   type CubicleBox,
 } from "../convex/agent/cubicleClient";
 import {
+  bootstrapFreshCubicleBaseBox,
   buildEnvFileContent,
   provisionCubicleBox,
   runCubicleBootstrapAndToolchainSync,
@@ -457,6 +458,64 @@ describe("provisionCubicleBox & secret-free bootstrap", () => {
     );
     expect(res.source).toBe("adopted");
     expect(res.box.id).toBe("box-existing");
+  });
+
+  test("retries transient 409 box_busy before falling back to baseImage", async () => {
+    let attempts = 0;
+    const res = await provisionCubicleBox(
+      {
+        forkBox: async () => {
+          attempts++;
+          if (attempts < 3) {
+            throw new CubicleError(409, "conflict", "box busy", { reason: "box_busy" });
+          }
+          return sampleBox({ id: "box-after-busy" });
+        },
+        createBox: async () => {
+          throw new Error("should not call createBox");
+        },
+        getBox: async () => null,
+      },
+      {
+        boxName: "dsp-u1",
+        ownerId: "u1",
+        templateBoxRef: "disposabl-template-disposabl-environment",
+        size: "default",
+        baseImage: "ubuntu-ci",
+        pauseOnIdleSeconds: 3600,
+        busyRetryDelayMs: 1,
+      },
+    );
+    expect(attempts).toBe(3);
+    expect(res.source).toBe("template_fork");
+    expect(res.box.id).toBe("box-after-busy");
+  });
+
+  test("bootstrapFreshCubicleBaseBox runs setup-disposabl-sandbox.sh with PEACH_CANVAS_URL", async () => {
+    const commands: string[][] = [];
+    await bootstrapFreshCubicleBaseBox(
+      {
+        execCommand: async (_boxId, params) => {
+          commands.push(params.argv);
+          return {
+            id: "cmd-setup",
+            exitCode: 0,
+            timedOut: false,
+            stdout: "[disposabl-setup] OK",
+            stderr: "",
+            outputTruncated: false,
+            state: "complete",
+            failure: null,
+          };
+        },
+      },
+      "box-fresh",
+    );
+    expect(commands).toHaveLength(1);
+    const script = commands[0]!.join(" ");
+    expect(script).toContain("setup-disposabl-sandbox.sh");
+    expect(script).toContain("PEACH_CANVAS_URL=");
+    expect(script).toContain("SANDBOX_USER=cubicle");
   });
 
   test("runCubicleBootstrapAndToolchainSync passes PEACH_API_KEY via /files and never in command argv", async () => {

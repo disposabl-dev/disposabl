@@ -35,6 +35,39 @@ export const get = internalQuery({
       .unique(),
 });
 
+export const getLatestForOwner = internalQuery({
+  args: { ownerId: v.string() },
+  returns: v.union(sandboxDocValidator, v.null()),
+  handler: async (ctx, { ownerId }) => {
+    const rows = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", ownerId))
+      .collect();
+    if (rows.length === 0) return null;
+    rows.sort((a, b) => b.updatedAt - a.updatedAt);
+    return rows[0] ?? null;
+  },
+});
+
+export const migrateKey = internalMutation({
+  args: { id: v.id("cubicleSandboxes"), key: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { id, key }) => {
+    const doc = await ctx.db.get("cubicleSandboxes", id);
+    if (!doc) return null;
+    const collision = await ctx.db
+      .query("cubicleSandboxes")
+      .withIndex("by_ownerId_key", (q) => q.eq("ownerId", doc.ownerId).eq("key", key))
+      .unique();
+    if (collision && collision._id !== id) {
+      await ctx.db.delete("cubicleSandboxes", id);
+      return null;
+    }
+    await ctx.db.patch("cubicleSandboxes", id, { key, updatedAt: Date.now() });
+    return null;
+  },
+});
+
 export const upsert = internalMutation({
   args: {
     ownerId: v.string(),
