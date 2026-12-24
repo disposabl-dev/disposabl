@@ -68,5 +68,22 @@ describe('offline and default workspace safety', () => {
     expect(workspaceContextSrc).not.toContain('ConvexFallbackBoundary')
     expect(workspaceContextSrc).toContain('WorkspaceErrorBoundary')
     expect(workspaceContextSrc).toContain('props.signedIn')
+    expect(workspaceContextSrc).not.toContain('aria-label="Loading workspace"')
+
+    const nativeAuthSrc = readFileSync(
+      resolve(import.meta.dir, '../client/auth/Native.tsx'),
+      'utf8',
+    )
+    expect(nativeAuthSrc).toContain('if (loading) return')
+    expect(nativeAuthSrc).toContain('[signedIn, loading, open, closingForAuth]')
+
+    const newAppSheetSrc = readFileSync(
+      resolve(import.meta.dir, '../../../apps/app/components/apps/NewAppSheet.tsx'),
+      'utf8',
+    )
+    const sendIdx = newAppSheetSrc.indexOf('await sendChatMessage(fullMessage, uploaded)')
+    const closeIdx = newAppSheetSrc.indexOf('setNewAppSheetOpen(false)')
+    expect(sendIdx).toBeGreaterThan(-1)
+    expect(closeIdx).toBeGreaterThan(sendIdx)
   })
 })

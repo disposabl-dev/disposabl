@@ -44,7 +44,6 @@ import {
   type AppSection,
   type InstallQueryTarget,
 } from '../../lib/urlSync'
-import { DisposablLoader } from '../design/Brand'
 import {
   canUseLiveConvex,
   useConvexAuth,
@@ -923,25 +922,8 @@ function AuthAwareWorkspaceHost(props: ProviderShellProps) {
     return <LiveWorkspaceHost {...props} liveAuthenticated={isAuthenticated} />
   }
 
-  if (isLoading) {
-    return (
-      <div
-        role="status"
-        aria-label="Loading workspace"
-        style={{
-          flex: 1,
-          minHeight: '100%',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          backgroundColor: 'var(--ds-bg)',
-        }}
-      >
-        <DisposablLoader label="Loading" />
-      </div>
-    )
-  }
-
+  // OfflineWorkspaceHost is completely empty (no dummy data) and renders the
+  // public web LandingPage immediately without blocking on auth WebSocket startup.
   return <OfflineWorkspaceHost {...props} />
 }
 

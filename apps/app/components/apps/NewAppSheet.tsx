@@ -68,15 +68,15 @@ export function NewAppSheet() {
     try {
       const uploaded =
         filesToSend.length > 0 ? await uploadPendingAttachments(filesToSend, generateUploadUrl) : []
+      const result = await sendChatMessage(fullMessage, uploaded)
+      if (!isDemo) {
+        for (const att of filesToSend) revokePreviewUri(att.uri)
+      }
       pendingFilesRef.current = []
       setPrompt('')
       setPendingFiles([])
       setNewAppSheetOpen(false)
       setActiveTab('chat')
-      const result = await sendChatMessage(fullMessage, uploaded)
-      if (!isDemo) {
-        for (const att of filesToSend) revokePreviewUri(att.uri)
-      }
       if (result?.steered) showToast('Queued — steering active build')
     } catch (err) {
       showToast(

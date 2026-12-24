@@ -341,6 +341,9 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
       return
     }
     if (!signedIn) {
+      // Keep the workspace mounted across transient auth refreshes/reconnects;
+      // only return to Welcome once auth finishes resolving signed out.
+      if (loading) return
       setClosingForAuth(false)
       setMobileSignedIn(false)
       return
@@ -361,7 +364,7 @@ function ConnectedHome({ home: Home, api, feedback, customChrome }: HomeOptions 
       return () => clearTimeout(timer)
     }
     setMobileSignedIn(true)
-  }, [signedIn, open, closingForAuth])
+  }, [signedIn, loading, open, closingForAuth])
   const { action, dismiss } = useDialogClose(() => {
     setReporting(false)
     setPendingFlow(null)
