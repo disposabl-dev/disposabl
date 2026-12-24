@@ -1,4 +1,3 @@
-import { resolveSync } from 'bun'
 import type { OneProjectOptions } from 'one'
 import { resolveApp } from '@disposabl/kit/one'
 import { paymentsEnabled } from '@disposabl/legacy-ui/features'
@@ -20,8 +19,11 @@ const kitImports = {
   setup(build: KitPluginBuilder) {
     // Keep Play Billing and its Gradle build out of apps without payments.
     if (!paymentsEnabled) {
+      const storeOffPath = decodeURIComponent(
+        new URL('../../packages/legacy-ui/client/payments/Store.off.ts', import.meta.url).pathname,
+      )
       build.onResolve({ filter: /^\.\.\/payments\/Store$/ }, () => ({
-        path: resolveSync('../../packages/legacy-ui/client/payments/Store.off.ts', import.meta.dir),
+        path: storeOffPath,
       }))
     }
   },
