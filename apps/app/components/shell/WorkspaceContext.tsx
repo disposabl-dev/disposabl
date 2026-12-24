@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type ErrorInfo,
 } from 'react'
 import { platform as runtimePlatform } from 'one'
 import {
@@ -43,6 +44,7 @@ import {
   type AppSection,
   type InstallQueryTarget,
 } from '../../lib/urlSync'
+import { DisposablLoader } from '../design/Brand'
 import {
   canUseLiveConvex,
   useConvexAuth,
@@ -197,6 +199,7 @@ const ChatDraftContext = createContext<{
 type ProviderShellProps = {
   children: ReactNode
   actions?: ReactNode
+  signedIn?: boolean
   userLabel?: string
   onOpenSettings?: () => void
   onOpenLogin?: () => void
@@ -802,7 +805,10 @@ function WorkspaceProviderInner({
   )
 }
 
-function LiveWorkspaceHost(props: ProviderShellProps) {
+function LiveWorkspaceHost({
+  liveAuthenticated = true,
+  ...props
+}: ProviderShellProps & { liveAuthenticated?: boolean }) {
   const [activeTab, setActiveTabState] = useState<TabId>('chat')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
@@ -810,6 +816,7 @@ function LiveWorkspaceHost(props: ProviderShellProps) {
     chatVisible: (props.routeTab ?? activeTab) === 'chat' || Boolean(props.isSplit),
     previewsVisible:
       (props.routeTab ?? activeTab) === 'apps' || Boolean(props.isSplit) || previewSheetOpen,
+    authReady: liveAuthenticated,
   })
   return (
     <WorkspaceProviderInner
@@ -829,7 +836,9 @@ function OfflineWorkspaceHost(props: ProviderShellProps) {
   const [activeTab, setActiveTabState] = useState<TabId>('chat')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
-  const backend = useOfflineWorkspaceData(selectedAppSlug)
+  const backend = useOfflineWorkspaceData(selectedAppSlug, {
+    onRequireLogin: props.onOpenLogin,
+  })
   return (
     <WorkspaceProviderInner
       {...props}
@@ -844,23 +853,96 @@ function OfflineWorkspaceHost(props: ProviderShellProps) {
   )
 }
 
-class ConvexFallbackBoundary extends Component<
-  { fallback: ReactNode; children: ReactNode },
+class WorkspaceErrorBoundary extends Component<
+  { resetKey?: string; children: ReactNode },
   { hasError: boolean }
 > {
   state = { hasError: false }
+
   static getDerivedStateFromError() {
     return { hasError: true }
   }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('[WorkspaceErrorBoundary]', error, info.componentStack)
+  }
+
+  componentDidUpdate(prevProps: { resetKey?: string }) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false })
+    }
+  }
+
   render() {
-    if (this.state.hasError) return this.props.fallback
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          style={{
+            flex: 1,
+            minHeight: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            padding: 24,
+            backgroundColor: 'var(--ds-bg)',
+            color: 'var(--ds-ink)',
+            textAlign: 'center',
+          }}
+        >
+          <div style={{ fontSize: 16, fontWeight: 600 }}>Couldn’t load your workspace</div>
+          <button
+            type="button"
+            className="ds-btn ds-primary-pill"
+            onClick={() => this.setState({ hasError: false })}
+            style={{ minHeight: 44, padding: '0 20px' }}
+          >
+            Try again
+          </button>
+        </div>
+      )
+    }
     return this.props.children
   }
 }
 
 function AuthAwareWorkspaceHost(props: ProviderShellProps) {
-  const { isAuthenticated } = useConvexAuth()
-  return isAuthenticated ? <LiveWorkspaceHost {...props} /> : <OfflineWorkspaceHost {...props} />
+  const { isAuthenticated, isLoading } = useConvexAuth()
+  const [wasLive, setWasLive] = useState(() => isAuthenticated || Boolean(props.signedIn))
+
+  useEffect(() => {
+    if (isAuthenticated || props.signedIn) setWasLive(true)
+    else if (!isLoading) setWasLive(false)
+  }, [isAuthenticated, isLoading, props.signedIn])
+
+  // Never downgrade a signed-in user to OfflineWorkspaceHost during token refresh,
+  // OAuth return, or WebSocket reconnect (especially on Android mobile).
+  if (isAuthenticated || props.signedIn || (isLoading && wasLive)) {
+    return <LiveWorkspaceHost {...props} liveAuthenticated={isAuthenticated} />
+  }
+
+  if (isLoading) {
+    return (
+      <div
+        role="status"
+        aria-label="Loading workspace"
+        style={{
+          flex: 1,
+          minHeight: '100%',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          backgroundColor: 'var(--ds-bg)',
+        }}
+      >
+        <DisposablLoader label="Loading" />
+      </div>
+    )
+  }
+
+  return <OfflineWorkspaceHost {...props} />
 }
 
 export function WorkspaceProvider(props: ProviderShellProps) {
@@ -868,9 +950,9 @@ export function WorkspaceProvider(props: ProviderShellProps) {
     return <OfflineWorkspaceHost {...props} />
   }
   return (
-    <ConvexFallbackBoundary fallback={<OfflineWorkspaceHost {...props} />}>
+    <WorkspaceErrorBoundary resetKey={props.signedIn ? 'signed-in' : 'signed-out'}>
       <AuthAwareWorkspaceHost {...props} />
-    </ConvexFallbackBoundary>
+    </WorkspaceErrorBoundary>
   )
 }
 

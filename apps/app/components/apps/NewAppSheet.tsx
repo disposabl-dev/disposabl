@@ -12,6 +12,7 @@ import { DictationButton } from '../chat/DictationControls'
 import { DisposablInlineLoader } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { PLATFORM_LABELS, PlatformTargetsDropdown } from '../design/PlatformSelector'
+import { WorkspaceOfflineError } from '../../lib/workspaceData'
 import { useWorkspace } from '../shell/WorkspaceContext'
 
 export function NewAppSheet() {
@@ -77,8 +78,11 @@ export function NewAppSheet() {
         for (const att of filesToSend) revokePreviewUri(att.uri)
       }
       if (result?.steered) showToast('Queued — steering active build')
-    } catch {
-      showToast('Could not start build', 'error')
+    } catch (err) {
+      showToast(
+        err instanceof WorkspaceOfflineError ? err.message : 'Could not start build',
+        'error',
+      )
     } finally {
       setSending(false)
     }

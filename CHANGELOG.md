@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-24
+
+### Clean start for new users and reliable Android sign-in
+Platforms: Android, iOS, Mac, Web
+
+New workspaces now start cleanly without sample chat conversations or placeholder apps, and signed-in mobile sessions stay connected when sending messages.
+
+- Removed dummy chat history, sample apps, and fake queued sign-in replies from the workspace fallback state.
+- Kept signed-in sessions on the live workspace during reconnects and token refreshes, and replaced silent fallback to offline data with a clear retry screen if loading fails.
+- Preserved your message draft if sending fails and opened sign-in directly when you are signed out.
+
 ## 2026-12-23
 
 ### Real-time credit balance checks and accurate AI & sandbox metering
