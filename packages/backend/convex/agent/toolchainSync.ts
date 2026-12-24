@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v5";
+export const TOOLCHAIN_SYNC_VERSION = "v6";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -188,23 +188,48 @@ sync_one() {
   return 0
 }
 
-# 2. Peach CLI + runtime upgrade (CLI/host upgraded anonymously as $SB_USER; authenticated runtime
-#    upgraded as isolated peachd user so PEACH_API_KEY never touches $SB_HOME).
+# 2. Peach CLI + runtime install/upgrade (CLI/host installed or upgraded anonymously as $SB_USER;
+#    authenticated runtime installed/upgraded as isolated peachd user so PEACH_API_KEY never touches $SB_HOME).
 sync_peach() {
   local peach_bin="$SB_HOME/.local/bin/peach"
-  if [ ! -x "$peach_bin" ]; then
-    log "peach: binary not found at $peach_bin; skipping"
-    return 0
-  fi
-
   local before after peach_log rt_log ok=1
-  before="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+
+  # Ensure isolated peachd user & shared directories exist (supports both fresh and pre-provisioned boxes).
+  if ! id peachd >/dev/null 2>&1; then
+    useradd --system --create-home --home-dir /var/lib/peachd --shell /usr/sbin/nologin peachd 2>/dev/null || true
+  fi
+  if id peachd >/dev/null 2>&1; then
+    usermod -aG "$SB_USER" peachd 2>/dev/null || true
+    mkdir -p /var/lib/peachd/.peach
+    chown -R peachd:peachd /var/lib/peachd 2>/dev/null || true
+    chmod 0700 /var/lib/peachd 2>/dev/null || true
+  fi
+  mkdir -p "$SB_HOME/.local/bin" "$SB_HOME/.peach/runtimes" "$SB_HOME/.peach/compilers" "$SB_HOME/.peach/kotlin" "$SB_HOME/.peach/cache"
+  chown "$SB_USER:$SB_USER" "$SB_HOME/.local" "$SB_HOME/.local/bin" "$SB_HOME/.peach" "$SB_HOME/.peach/compilers" "$SB_HOME/.peach/kotlin" 2>/dev/null || true
+
+  if [ -x "$peach_bin" ]; then
+    before="$(sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" "$peach_bin" --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || true)"
+  else
+    before="none"
+  fi
   peach_log="$(mktemp /tmp/peach-upgrade.XXXXXX)"
 
-  # Step 2a: Upgrade Peach CLI + native host anonymously (without PEACH_API_KEY).
+  # Step 2a: Install Peach CLI if missing, otherwise upgrade CLI + native host anonymously (without PEACH_API_KEY).
   # Note: when no key is passed, peach upgrade exits non-zero at the final runtime step even after
   # successfully upgrading the CLI and native host, so we inspect the log instead of failing early.
-  if ! timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
+  if [ ! -x "$peach_bin" ]; then
+    local install_sh
+    install_sh="$(mktemp /tmp/peach-install.XXXXXX)"
+    if curl -fsSL --retry 2 --connect-timeout 15 https://peachsim.com/install.sh -o "$install_sh" && \
+       timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PEACH_NO_SETUP=1 PEACH_NO_MODIFY_PATH=1 PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" sh "$install_sh" >"$peach_log" 2>&1; then
+      log "peach: installed CLI into $peach_bin"
+    else
+      log "peach: CLI install failed"
+      tail -n 15 "$peach_log" | while IFS= read -r line; do log "peach: $line"; done
+      ok=0
+    fi
+    rm -f "$install_sh"
+  elif ! timeout 180 sudo -u "$SB_USER" -H env HOME="$SB_HOME" PEACH_HOME="$SB_HOME/.peach" PATH="$SB_HOME/.local/bin:/usr/local/bin:/usr/bin:/bin" "$peach_bin" upgrade >"$peach_log" 2>&1; then
     if ! grep -Fq "Sign-in needed" "$peach_log" 2>/dev/null; then
       log "peach: CLI upgrade failed"
       tail -n 15 "$peach_log" | while IFS= read -r line; do log "peach: $line"; done
@@ -213,6 +238,9 @@ sync_peach() {
   fi
   rm -f "$peach_log"
 
+  if [ ! -x "$peach_bin" ]; then
+    return 1
+  fi
   ln -sfn "$peach_bin" /usr/local/bin/peach
 
   # Ensure peachd shares $SB_USER's runtimes/compilers/kotlin/cache via symlinks and can write lazy packs.
@@ -319,17 +347,28 @@ const SCRIPT_B64 = encodeUtf8Base64(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
 
 /**
  * Builds a fast (<50ms) non-blocking shell snippet that:
- * 1. Self-installs/updates `/usr/local/sbin/disposabl-toolchain-sync` on older existing sandboxes.
- * 2. Launches the throttled (6h) background sync via `systemd-run --no-block` (with `setsid` fallback)
+ * 1. Self-installs/updates `/usr/local/sbin/disposabl-toolchain-sync` on new or existing sandboxes.
+ * 2. Transfers an optional ephemeral Peach key into root-only `/run/disposabl-toolchain-sync.key`
+ *    (either from a tmpfs file written via Cubicle `/files` so the secret never enters command
+ *    history, or from inline base64 on Boat).
+ * 3. Launches the throttled (6h) background sync via `systemd-run --no-block` (with `setsid` fallback)
  *    so agent startup, shell commands, and `disposabl devices` are never blocked or interrupted.
  */
-export function buildBackgroundToolchainSyncCommand(peachKeyB64?: string): string {
+export function buildBackgroundToolchainSyncCommand(
+  peachKeyB64?: string,
+  opts?: { keySourceFile?: string },
+): string {
   const lines: string[] = [
     `if ! grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null; then`,
     `  printf '%s' '${SCRIPT_B64}' | base64 -d | sudo tee '${TOOLCHAIN_SYNC_PATH}.tmp' >/dev/null && sudo chmod 0755 '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo chown root:root '${TOOLCHAIN_SYNC_PATH}.tmp' && sudo mv -f '${TOOLCHAIN_SYNC_PATH}.tmp' '${TOOLCHAIN_SYNC_PATH}';`,
     `fi`,
   ];
-  if (peachKeyB64) {
+  if (opts?.keySourceFile) {
+    const safeSrc = opts.keySourceFile.replace(/'/g, "'\\''");
+    lines.push(
+      `if [ -r '${safeSrc}' ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ '${safeSrc}' '${TOOLCHAIN_SYNC_KEY_FILE}' 2>/dev/null || rm -f '${safeSrc}'; fi`,
+    );
+  } else if (peachKeyB64) {
     lines.push(
       `printf '%s' '${peachKeyB64}' | base64 -d | sudo sh -c 'umask 077 && cat > "${TOOLCHAIN_SYNC_KEY_FILE}" && chmod 0600 "${TOOLCHAIN_SYNC_KEY_FILE}"' 2>/dev/null || true`,
     );
