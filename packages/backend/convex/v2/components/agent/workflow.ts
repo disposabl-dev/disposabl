@@ -1,13 +1,12 @@
 import { abortStream } from "@convex-dev/agent";
-import { defineWorkflow, start, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
+import { defineWorkflow, vResultValidator, vWorkflowId } from "@convex-dev/workflow";
 import type { FunctionHandle } from "convex/server";
 import { v } from "convex/values";
-import { components, internal } from "./_generated/api.js";
+import { components } from "./_generated/api.js";
 import { internalMutation, mutation, query, type MutationCtx } from "./_generated/server.js";
 import { vMetadata } from "./schema.js";
 
 const FAIL_TEXT = "Generation failed";
-const STEPS_PER_WORKFLOW = 20;
 
 const turnArgs = {
   userId: v.string(),
@@ -17,17 +16,6 @@ const turnArgs = {
   order: v.number(),
   runStepHandle: v.string(),
 };
-
-const runOutcome = v.union(
-  v.object({ kind: v.literal("done") }),
-  v.object({
-    kind: v.literal("handoff"),
-    stepIndex: v.number(),
-    resume: v.boolean(),
-    outputContinuations: v.number(),
-    accumulated: v.string(),
-  }),
-);
 
 type StepArgs = {
   userId: string;
@@ -46,16 +34,6 @@ type StepOutcome =
   | {
       kind: "continue";
       nextStepIndex: number;
-      resume: boolean;
-      outputContinuations: number;
-      accumulated: string;
-    };
-
-type RunOutcome =
-  | { kind: "done" }
-  | {
-      kind: "handoff";
-      stepIndex: number;
       resume: boolean;
       outputContinuations: number;
       accumulated: string;
@@ -137,30 +115,20 @@ export const getTurnContext = query({
 });
 
 export const run = defineWorkflow(components.workflow, {
-  args: {
-    ...turnArgs,
-    stepIndex: v.optional(v.number()),
-    resume: v.optional(v.boolean()),
-    outputContinuations: v.optional(v.number()),
-    accumulated: v.optional(v.string()),
-  },
-  returns: runOutcome,
-}).handler(async (step, { runStepHandle, ...args }): Promise<RunOutcome> => {
+  args: turnArgs,
+  returns: v.null(),
+}).handler(async (step, { runStepHandle, ...args }) => {
   const stepFn = runStepHandle as RunStepHandle;
-  let stepIndex = args.stepIndex ?? 0;
-  let resume = args.resume ?? false;
-  let outputContinuations = args.outputContinuations ?? 0;
-  let accumulated = args.accumulated ?? "";
+  let stepIndex = 0;
+  let resume = false;
+  let outputContinuations = 0;
+  let accumulated = "";
 
-  for (let i = 0; i < STEPS_PER_WORKFLOW; i++) {
+  for (;;) {
     const out: StepOutcome = await step.runAction(
       stepFn,
       {
-        userId: args.userId,
-        threadId: args.threadId,
-        userMessageId: args.userMessageId,
-        assistantMessageId: args.assistantMessageId,
-        order: args.order,
+        ...args,
         stepIndex,
         resume,
         outputContinuations,
@@ -168,45 +136,22 @@ export const run = defineWorkflow(components.workflow, {
       },
       { retry: { maxAttempts: 3, initialBackoffMs: 1_000, base: 2 } },
     );
-    if (out.kind !== "continue") return { kind: "done" };
+    if (out.kind !== "continue") break;
     stepIndex = out.nextStepIndex;
     resume = out.resume;
     outputContinuations = out.outputContinuations;
     accumulated = out.accumulated;
   }
 
-  return { kind: "handoff", stepIndex, resume, outputContinuations, accumulated };
+  return null;
 });
 
 export const finished = internalMutation({
   args: { workflowId: vWorkflowId, result: vResultValidator, context: v.object(turnArgs) },
   returns: v.null(),
-  handler: async (ctx, { workflowId, result, context }): Promise<null> => {
+  handler: async (ctx, { workflowId, result, context }) => {
     await ctx.scheduler.runAfter(86_400_000, components.workflow.workflow.cleanup, { workflowId });
-    if (result.kind === "success") {
-      const value = result.returnValue as RunOutcome | undefined;
-      if (value?.kind === "handoff") {
-        const [msg] = await ctx.runQuery(components.agent.messages.getMessagesByIds, {
-          messageIds: [context.assistantMessageId],
-          threadId: context.threadId,
-        });
-        if (msg?.status === "pending") {
-          await start(
-            ctx,
-            internal.workflow.run,
-            {
-              ...context,
-              stepIndex: value.stepIndex,
-              resume: value.resume,
-              outputContinuations: value.outputContinuations,
-              ...(value.accumulated ? { accumulated: value.accumulated } : {}),
-            },
-            { startAsync: true, onComplete: internal.workflow.finished, context },
-          );
-        }
-      }
-      return null;
-    }
+    if (result.kind === "success") return null;
 
     await abortStream(ctx, components.agent, {
       threadId: context.threadId,
