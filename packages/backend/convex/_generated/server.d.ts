@@ -67,9 +67,7 @@ type Env = {
   readonly GITHUB_TOKEN: string | undefined;
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
-  readonly OPENROUTER_API_KEY: string | undefined;
-  readonly OPENROUTER_BASE_URL: string | undefined;
-  readonly OPENROUTER_MODEL: string | undefined;
+  readonly OPENROUTER_API_KEY: string;
   readonly PEACH_API_KEY: string | undefined;
   readonly PUBLISHING_WEBHOOK_ORIGIN: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;

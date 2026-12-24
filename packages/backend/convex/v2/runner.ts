@@ -15,7 +15,8 @@ import { components } from "../_generated/api";
 import { env, internalAction, type ActionCtx } from "../_generated/server";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
-const DEFAULT_OPENROUTER_MODEL = "anthropic/claude-sonnet-4.5";
+const MODEL_ID = "subquadratic/subq-savant-1.5";
+const MODEL_CONTEXT_WINDOW = 4_194_304;
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
 const MAX_OUTPUT_CONTINUATIONS = 16;
@@ -25,12 +26,20 @@ const ATTACHMENTS_ERR = "Attachments are not supported yet";
 const EMPTY_PROMPT_ERR = "No prompt text to answer";
 const BASE_INSTRUCTIONS = "You are Disposabl, a helpful software engineering assistant.";
 
+const REASONING_EFFORTS = {
+  low: { reasoning: { effort: "low" } },
+  medium: { reasoning: { effort: "medium" } },
+  high: { reasoning: { effort: "high" } },
+  max: { reasoning: { effort: "max" } },
+};
+
 const OPENROUTER_MODEL_SPEC: FxCustomProviderModel = {
-  contextWindow: 200_000,
+  contextWindow: MODEL_CONTEXT_WINDOW,
   maxOutputTokens: 32_768,
   supportsToolUse: true,
   supportsVision: true,
   outputLimitField: "max_tokens",
+  reasoningEfforts: REASONING_EFFORTS,
 };
 
 const stepOutcome = v.union(
@@ -71,28 +80,24 @@ const extractText = (content: unknown): string => {
     .join("\n");
 };
 
-function resolveOpenRouter(threadId: string, userId: string): {
+function createOpenRouterProvider(threadId: string, userId: string): {
   definition: FxCustomProviderDefinition;
-  modelId: string;
   apiKey: string;
   fetch: FxFetch;
 } {
-  const apiKey = env.OPENROUTER_API_KEY?.trim();
-  if (!apiKey) throw new Error("OPENROUTER_API_KEY is not configured.");
-  const modelId = env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
-  const baseUrl = (env.OPENROUTER_BASE_URL?.trim() || OPENROUTER_BASE_URL).replace(/\/+$/, "");
+  const apiKey = env.OPENROUTER_API_KEY.trim();
+  if (!apiKey) throw new Error("OPENROUTER_API_KEY is empty.");
   const referer = env.CONVEX_SITE_URL || "https://disposabl.dev";
 
   return {
-    modelId,
     apiKey,
     definition: {
       name: "openrouter",
-      baseUrl,
-      models: { [modelId]: OPENROUTER_MODEL_SPEC },
+      baseUrl: OPENROUTER_BASE_URL,
+      models: { [MODEL_ID]: OPENROUTER_MODEL_SPEC },
       modelDefaults: OPENROUTER_MODEL_SPEC,
-      titleModel: modelId,
-      visionModel: modelId,
+      titleModel: MODEL_ID,
+      visionModel: MODEL_ID,
     },
     fetch: async (input, init) => {
       const headers = new Headers(init?.headers);
@@ -219,10 +224,10 @@ export const runStep = internalAction({
       }
     }
 
-    const openRouter = resolveOpenRouter(threadId, userId);
+    const openRouter = createOpenRouterProvider(threadId, userId);
     const engine = await createFxEngine({
       provider: openRouter.definition,
-      model: { id: openRouter.modelId },
+      model: { id: MODEL_ID, effort: "max" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
       tools: [],
@@ -253,7 +258,7 @@ export const runStep = internalAction({
         order,
         stepOrder: stepIndex + 1,
         agentName: "Disposabl",
-        model: openRouter.modelId,
+        model: MODEL_ID,
         provider: "openrouter",
         format: "UIMessageChunk",
       },
