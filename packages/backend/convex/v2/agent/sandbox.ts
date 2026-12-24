@@ -66,6 +66,25 @@ const sandboxRefFor = (userId: string): SandboxRef => ({ ownerId: userId, key: `
 
 const trimOutput = (s: string) => (s.length <= 12_000 ? s : `${s.slice(0, 8_000)}\n…[truncated]…\n${s.slice(-4_000)}`);
 
+function createBoundedOutput(headLimit = 32_768, tailLimit = 16_384) {
+  let head = "", tail = "", truncated = false;
+  return {
+    push(chunk: string) {
+      if (!truncated) {
+        head += chunk;
+        if (head.length <= headLimit) return;
+        truncated = true;
+        tail = head.slice(headLimit);
+        head = head.slice(0, headLimit);
+        if (tail.length > tailLimit) tail = tail.slice(-tailLimit);
+      } else {
+        tail = (tail + chunk).slice(-tailLimit);
+      }
+    },
+    read: () => (truncated ? `${head}\n…[truncated]…\n${tail}` : head),
+  };
+}
+
 function wrapShellCommand(command: string, opts: { cwd?: string; pty?: boolean }): string {
   const full = [
     `[ -x /opt/disposabl/bin/one ] && export ONE_CLI_PREFIX=/opt/disposabl`,
@@ -287,19 +306,25 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
     writeFileSync(knownHostsPath, `${opts.sshHost} ${opts.sshHostKey.trim()}\n`, { mode: 0o600 });
     const args = ["-T", "-i", keyPath, "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "StrictHostKeyChecking=yes", "-o", `UserKnownHostsFile=${knownHostsPath}`, `${opts.sshUser}@${opts.sshHost}`, "bash", "-s"];
     return await new Promise<SandboxExecResult>((resolve) => {
-      let stdout = "", stderr = "", timedOut = false;
+      const stdout = createBoundedOutput(), stderr = createBoundedOutput();
+      let timedOut = false;
+      let killTimer: ReturnType<typeof setTimeout> | undefined;
       const child = spawn("ssh", args, { stdio: ["pipe", "pipe", "pipe"] });
       child.stdin.on("error", () => child.kill());
       child.stdin.end(`${opts.command}\n`);
       const timer = setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, opts.timeoutSeconds * 1000);
-      const onAbort = () => child.kill("SIGTERM");
+      const onAbort = () => {
+        child.kill("SIGTERM");
+        killTimer = setTimeout(() => child.kill("SIGKILL"), 2_000);
+      };
       opts.signal.addEventListener("abort", onAbort, { once: true });
-      child.stdout.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-      child.stderr.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+      child.stdout.on("data", (d: Buffer) => stdout.push(d.toString("utf8")));
+      child.stderr.on("data", (d: Buffer) => stderr.push(d.toString("utf8")));
       const done = (exitCode: number, err?: string) => {
         clearTimeout(timer);
+        if (killTimer) clearTimeout(killTimer);
         opts.signal.removeEventListener("abort", onAbort);
-        resolve({ exitCode, timedOut, stdout, stderr: err ?? stderr });
+        resolve({ exitCode, timedOut, stdout: stdout.read(), stderr: err ?? stderr.read() });
       };
       child.on("close", (code) => done(code ?? (timedOut ? 124 : 1)));
       child.on("error", (err) => done(1, err.message));
@@ -317,15 +342,32 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
     const lease = await ctx.runQuery(internal.v2.billing.lease, { userId });
     if (lease && (lease.stopping || lease.provider !== provider))
       throw new ConvexError("Sandbox is changing. Please retry shortly.");
-    const box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
-    if (!box) {
-      const b = await ensureBoat(ctx, ref, isHalted);
-      if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
-      await b.peachReady;
+    const through = await touch();
+    let box: CubicleBox | null = null;
+    try {
+      box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
+      if (!box) {
+        const b = await ensureBoat(ctx, ref, isHalted);
+        if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
+        await b.peachReady;
+      }
+      if (await isHalted()) throw new ConvexError("Sandbox startup cancelled.");
+      await touch();
+      return { box, env: await login() };
+    } catch (err) {
+      session = undefined;
+      if (!lease) {
+        if (provider === "cubicle") {
+          const b = box ?? (await getCubicle(ref).catch(() => null));
+          if (b && b.state !== "paused")
+            await getCubicleClient().pauseBox(b.id, { includeMemory: true, wait: false }).catch(() => {});
+        } else {
+          await boat.stop(ctx, ref).catch(() => {});
+        }
+        await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.tick, { userId, through });
+      }
+      throw err;
     }
-    await touch();
-    if (await isHalted()) throw new ConvexError("Sandbox startup cancelled.");
-    return { box, env: await login() };
   }
   let session: ReturnType<typeof prepare> | undefined;
   return async (input: BashToolInput, signal: AbortSignal) => {
@@ -348,7 +390,7 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
         const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
         result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, command: `${exports}\n${wrapped}` });
       } else {
-        result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds });
+        result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds, signal });
       }
     } else {
       await boat.update(ctx, { ...ref, ttlSeconds: BOAT_OPTS.ttlSeconds }).catch(() => {});

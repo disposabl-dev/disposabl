@@ -116,11 +116,13 @@ export const touch = internalMutation({
     const now = Date.now();
     if (row.sandbox && (row.sandbox.stopping || row.sandbox.provider !== provider))
       throw new ConvexError("Sandbox is changing. Please retry shortly.");
+    const through = row.sandbox?.through ?? now;
     await ctx.db.patch("agentUsageV2", row._id, {
-      sandbox: { provider, through: row.sandbox?.through ?? now, touched: now },
+      sandbox: { provider, through, touched: now },
     });
     if (!row.sandbox)
-      await ctx.scheduler.runAfter(CHECK_INTERVAL, internal.v2.agent.sandbox.tick, { userId, through: now });
+      await ctx.scheduler.runAfter(CHECK_INTERVAL, internal.v2.agent.sandbox.tick, { userId, through });
+    return through;
   },
 });
 
