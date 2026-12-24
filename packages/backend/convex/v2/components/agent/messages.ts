@@ -189,11 +189,32 @@ export const sendMessage = mutation({
         : text
       : fileParts;
 
+    // Serialize turns per thread: if an assistant turn is already running, save the user
+    // message so the active worker steers/drains it without colliding on fxSessions.headCursor.
+    const activePending = existing
+      ? (
+          await ctx.runQuery(components.agent.messages.listMessagesByThreadId, {
+            threadId: resolvedThreadId,
+            order: "desc",
+            statuses: ["pending"],
+            paginationOpts: { cursor: null, numItems: 1 },
+          })
+        ).page[0]
+      : undefined;
+
     const savedUser = await saveMessage(ctx, components.agent, {
       threadId: resolvedThreadId,
       userId,
       message: { role: "user", content },
     });
+
+    if (activePending) {
+      return {
+        threadId: resolvedThreadId,
+        userMessageId: savedUser.messageId,
+        assistantMessageId: activePending._id,
+      };
+    }
 
     const savedAssistant = await saveMessage(ctx, components.agent, {
       threadId: resolvedThreadId,

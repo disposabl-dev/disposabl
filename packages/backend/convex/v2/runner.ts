@@ -1,7 +1,8 @@
 "use node";
 
+import { AIBudget } from "@convex-dev/ai-budget";
 import { compressUIMessageChunks, DeltaStreamer, type AgentComponent } from "@convex-dev/agent";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import {
   createFxEngine,
   FxFencedError,
@@ -9,6 +10,10 @@ import {
   type FxCustomProviderModel,
   type FxEngineTurn,
   type FxFetch,
+  type FxObserve,
+  type FxPromptBlock,
+  type FxStopReason,
+  type FxTool,
   type Persistence,
 } from "libfx";
 import { components } from "../_generated/api";
@@ -21,11 +26,14 @@ const INLINE_MAX = 32 * 1024;
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
 const MAX_OUTPUT_CONTINUATIONS = 16;
+const MAX_BUDGET_TEXT = 8_000;
 const STOPPED_TEXT = "Stopped by user";
 const FAIL_TEXT = "Generation failed";
-const ATTACHMENTS_ERR = "Attachments are not supported yet";
+const REFUSED_TEXT = "Request was refused by the model.";
 const EMPTY_PROMPT_ERR = "No prompt text to answer";
 const BASE_INSTRUCTIONS = "You are Disposabl, a helpful software engineering assistant.";
+
+const aiBudget = new AIBudget(components.aiBudget, { defaultModel: MODEL_ID });
 
 const REASONING_EFFORTS = {
   low: { reasoning: { effort: "low" } },
@@ -34,6 +42,7 @@ const REASONING_EFFORTS = {
   max: { reasoning: { effort: "max" } },
 };
 
+// Setting contextWindow enables libfx's built-in automatic context compaction.
 const OPENROUTER_MODEL_SPEC: FxCustomProviderModel = {
   contextWindow: MODEL_CONTEXT_WINDOW,
   maxOutputTokens: 32_768,
@@ -47,12 +56,34 @@ const stepOutcome = v.union(
   v.object({ kind: v.literal("done") }),
   v.object({
     kind: v.literal("continue"),
+    userMessageId: v.string(),
+    assistantMessageId: v.string(),
+    order: v.number(),
     nextStepIndex: v.number(),
     resume: v.boolean(),
     outputContinuations: v.number(),
-    accumulated: v.string(),
   }),
 );
+
+type StepUsage = {
+  promptTokens: number;
+  completionTokens: number;
+  cachedInputTokens: number;
+  reasoningTokens: number;
+  hasAny: boolean;
+};
+
+type AssistantPart =
+  | { type: "reasoning"; text: string }
+  | { type: "text"; text: string }
+  | { type: "tool-call"; toolCallId: string; toolName: string; input: unknown };
+
+type ToolResultRecord = {
+  toolCallId: string;
+  toolName: string;
+  output: unknown;
+  isError: boolean;
+};
 
 const toBuf = (bytes: Uint8Array) =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
@@ -64,9 +95,26 @@ const decodeBody = (body: RequestInit["body"]): string | null =>
       ? new TextDecoder().decode(body)
       : null;
 
-const hasFilePart = (content: unknown) =>
-  Array.isArray(content) &&
-  content.some((p) => p && typeof p === "object" && (p as { type?: string }).type === "file");
+const detectImageMime = (b: Uint8Array): string | null => {
+  if (b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47)
+    return "image/png";
+  if (b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38)
+    return "image/gif";
+  if (
+    b.length >= 12 &&
+    b[0] === 0x52 &&
+    b[1] === 0x49 &&
+    b[2] === 0x46 &&
+    b[3] === 0x46 &&
+    b[8] === 0x57 &&
+    b[9] === 0x45 &&
+    b[10] === 0x42 &&
+    b[11] === 0x50
+  )
+    return "image/webp";
+  return null;
+};
 
 const extractText = (content: unknown): string => {
   if (typeof content === "string") return content;
@@ -81,49 +129,89 @@ const extractText = (content: unknown): string => {
     .join("\n");
 };
 
-function createOpenRouterProvider(threadId: string, userId: string): {
-  definition: FxCustomProviderDefinition;
-  apiKey: string;
-  fetch: FxFetch;
-} {
-  const apiKey = env.OPENROUTER_API_KEY.trim();
-  if (!apiKey) throw new Error("OPENROUTER_API_KEY is empty.");
-  const referer = env.CONVEX_SITE_URL || "https://disposabl.dev";
+async function buildPromptBlocks(
+  ctx: ActionCtx,
+  userId: string,
+  content: unknown,
+): Promise<FxPromptBlock[]> {
+  if (typeof content === "string") {
+    const trimmed = content.trim();
+    return trimmed ? [{ type: "text", text: trimmed }] : [];
+  }
+  if (!Array.isArray(content)) return [];
 
-  return {
-    apiKey,
-    definition: {
-      name: "openrouter",
-      baseUrl: OPENROUTER_BASE_URL,
-      models: { [MODEL_ID]: OPENROUTER_MODEL_SPEC },
-      modelDefaults: OPENROUTER_MODEL_SPEC,
-      titleModel: MODEL_ID,
-      visionModel: MODEL_ID,
-    },
-    fetch: async (input, init) => {
-      const headers = new Headers(init?.headers);
-      headers.set("HTTP-Referer", referer);
-      headers.set("X-Title", "Disposabl");
-      let nextInit: RequestInit = { ...init, headers };
-      if (input.endsWith("/chat/completions") && init?.body) {
-        const raw = decodeBody(init.body);
-        if (raw) {
-          try {
-            const body = JSON.parse(raw) as Record<string, unknown>;
-            Object.assign(body, {
-              user: userId,
-              prompt_cache_key: threadId,
-              cache_control: body.cache_control ?? { type: "ephemeral" },
-            });
-            nextInit = { ...nextInit, body: JSON.stringify(body) };
-          } catch {
-            /* pass through */
-          }
+  const blocks = await Promise.all(
+    content.map(async (part): Promise<FxPromptBlock | null> => {
+      if (!part || typeof part !== "object") return null;
+      const rec = part as Record<string, unknown>;
+      if (rec.type === "text" && typeof rec.text === "string") {
+        return rec.text.trim() ? { type: "text", text: rec.text } : null;
+      }
+      if (rec.type !== "file") return null;
+      const fileId = (rec.data as { reference?: { disposabl?: string } } | undefined)?.reference
+        ?.disposabl;
+      if (!fileId) return null;
+      const info = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
+      const mediaType =
+        (typeof rec.mediaType === "string" ? rec.mediaType : info.contentType) ||
+        "application/octet-stream";
+      const filename = typeof rec.filename === "string" ? rec.filename : fileId;
+      if (/^image\/(png|jpeg|webp|gif)$/i.test(mediaType)) {
+        const res = await fetch(info.url, { redirect: "error" });
+        if (res.ok) {
+          const bytes = new Uint8Array(await res.arrayBuffer());
+          const detected = detectImageMime(bytes);
+          if (detected) return { type: "image", data: bytes, mimeType: detected };
         }
       }
-      return fetch(input, nextInit);
-    },
-  };
+      return {
+        type: "text",
+        text: `[Attached file (${mediaType}): ${filename} (fileId: ${fileId}) — ${info.url}]`,
+      };
+    }),
+  );
+  return blocks.filter((b): b is FxPromptBlock => b !== null);
+}
+
+function summarizeBudgetMessages(rawMessages: unknown): Array<{ role: string; content: string }> {
+  if (!Array.isArray(rawMessages)) return [];
+  return rawMessages.slice(-8).map((m) => {
+    const rec = m && typeof m === "object" ? (m as Record<string, unknown>) : {};
+    const role = typeof rec.role === "string" ? rec.role : "user";
+    const text =
+      typeof rec.content === "string"
+        ? rec.content
+        : Array.isArray(rec.content)
+          ? rec.content
+              .map((p) => {
+                if (!p || typeof p !== "object") return "";
+                const part = p as { type?: string; text?: string };
+                if (part.type === "text") return String(part.text ?? "");
+                return part.type ? `[${part.type}]` : "";
+              })
+              .filter(Boolean)
+              .join(" ")
+          : "";
+    return { role, content: text.slice(0, 2_000) };
+  });
+}
+
+function mapFinishReason(
+  stopReason: FxStopReason,
+): "stop" | "length" | "content-filter" | "tool-calls" | "other" | "interrupted" {
+  switch (stopReason) {
+    case "end_turn":
+      return "stop";
+    case "max_output_tokens":
+      return "length";
+    case "refused":
+      return "content-filter";
+    case "cancelled":
+      return "interrupted";
+    case "yielded":
+    case "max_model_turns":
+      return "other";
+  }
 }
 
 async function uploadFile(ctx: ActionCtx, userId: string, buf: ArrayBuffer): Promise<string> {
@@ -151,7 +239,11 @@ async function uploadFile(ctx: ActionCtx, userId: string, buf: ArrayBuffer): Pro
   return fileId;
 }
 
-async function downloadFile(ctx: ActionCtx, userId: string, fileId: string): Promise<Uint8Array<ArrayBuffer>> {
+async function downloadFile(
+  ctx: ActionCtx,
+  userId: string,
+  fileId: string,
+): Promise<Uint8Array<ArrayBuffer>> {
   const { url } = await ctx.runQuery(components.files.lib.fileInfo, { userId, fileId });
   const res = await fetch(url);
   if (!res.ok) throw new Error(`File download failed (${res.status})`);
@@ -229,9 +321,334 @@ const createPersistence = (ctx: ActionCtx, userId: string, threadId: string): Pe
   },
 });
 
-const isStopped = async (ctx: ActionCtx, threadId: string, assistantMessageId: string) =>
-  (await ctx.runQuery(components.agentV2.workflow.getTurnContext, { threadId, assistantMessageId }))
-    .stopped;
+function createOpenRouterRuntime(p: {
+  ctx: ActionCtx;
+  userId: string;
+  threadId: string;
+  order: number;
+  stepIndex: number;
+  appId?: string;
+  usage: StepUsage;
+  pendingSettles: Array<Promise<unknown>>;
+}): {
+  definition: FxCustomProviderDefinition;
+  apiKey: string;
+  fetch: FxFetch;
+  observe: FxObserve;
+} {
+  const apiKey = env.OPENROUTER_API_KEY.trim();
+  if (!apiKey) throw new Error("OPENROUTER_API_KEY is empty.");
+  const referer = env.CONVEX_SITE_URL || "https://disposabl.dev";
+
+  let callSeq = 0;
+  let activePurpose = "agent";
+
+  const observe: FxObserve = {
+    onEvent(ev) {
+      if (ev.type === "model.start") {
+        activePurpose = ev.data.purpose;
+      }
+    },
+  };
+
+  const trackedFetch: FxFetch = async (input, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("HTTP-Referer", referer);
+    headers.set("X-Title", "Disposabl");
+
+    if (!input.endsWith("/chat/completions") || !init?.body) {
+      return fetch(input, { ...init, headers, redirect: "manual" });
+    }
+
+    const purpose = activePurpose;
+    const seq = ++callSeq;
+    const t0 = Date.now();
+    let model = MODEL_ID;
+    let budgetMessages: Array<{ role: string; content: string }> = [];
+    let nextBody: RequestInit["body"] = init.body;
+
+    const raw = decodeBody(init.body);
+    if (raw) {
+      try {
+        const body = JSON.parse(raw) as Record<string, unknown>;
+        if (typeof body.model === "string" && body.model.trim()) model = body.model.trim();
+        budgetMessages = summarizeBudgetMessages(body.messages);
+        Object.assign(body, {
+          user: p.userId,
+          prompt_cache_key: p.threadId,
+          cache_control: body.cache_control ?? { type: "ephemeral" },
+          ...(Array.isArray(body.tools) &&
+            body.tools.length > 0 &&
+            body.tool_choice === undefined && { tool_choice: "auto" }),
+        });
+        nextBody = JSON.stringify(body);
+      } catch {
+        /* pass through */
+      }
+    }
+
+    const tags = [
+      { dimension: "kind", value: "ai" },
+      { dimension: "provider", value: "openrouter" },
+      { dimension: "purpose", value: purpose },
+      { dimension: "thread", value: p.threadId },
+      ...(p.appId ? [{ dimension: "app", value: p.appId }] : []),
+    ];
+
+    const begun = await aiBudget.begin(p.ctx, {
+      userId: p.userId,
+      model,
+      action: `agent.v2.${purpose}`,
+      messages: budgetMessages,
+      tags,
+      idempotencyKey: `v2:${p.threadId}:o${p.order}:s${p.stepIndex}:c${seq}`,
+    });
+    if (!begun.allowed) {
+      throw new ConvexError(begun.reason || "AI budget limit reached.");
+    }
+
+    const requestId = begun.requestId;
+    let settled = false;
+    const settleOnce = (data: {
+      promptTokens?: number;
+      completionTokens?: number;
+      cachedTokens?: number;
+      cachedWriteTokens?: number;
+      costNanos?: number;
+      responseText?: string;
+      error?: string;
+    }) => {
+      if (settled) return;
+      settled = true;
+      p.pendingSettles.push(
+        aiBudget
+          .settle(p.ctx, {
+            requestId,
+            latencyMs: Date.now() - t0,
+            ...(data.promptTokens !== undefined ? { promptTokens: data.promptTokens } : {}),
+            ...(data.completionTokens !== undefined
+              ? { completionTokens: data.completionTokens }
+              : {}),
+            ...(data.cachedTokens !== undefined ? { cachedTokens: data.cachedTokens } : {}),
+            ...(data.cachedWriteTokens !== undefined
+              ? { cachedWriteTokens: data.cachedWriteTokens }
+              : {}),
+            ...(data.costNanos !== undefined ? { costNanos: data.costNanos } : {}),
+            ...(data.responseText ? { responseText: data.responseText } : {}),
+            ...(data.error ? { error: data.error.slice(0, 400) } : {}),
+          })
+          .catch(() => {}),
+      );
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(input, { ...init, headers, body: nextBody, redirect: "manual" });
+    } catch (err) {
+      settleOnce({ error: err instanceof Error ? err.message : String(err) });
+      throw err;
+    }
+
+    if (!res.ok || !res.body) {
+      const errText = await res.clone().text().catch(() => "");
+      settleOnce({ error: `HTTP ${res.status}: ${errText.slice(0, 300)}` });
+      return res;
+    }
+
+    type UsageShape = {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      cost?: number;
+      prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+      completion_tokens_details?: { reasoning_tokens?: number };
+    };
+
+    const extractUsageFields = (u?: UsageShape) => {
+      if (!u) return {};
+      const pt = typeof u.prompt_tokens === "number" ? u.prompt_tokens : undefined;
+      const ct = typeof u.completion_tokens === "number" ? u.completion_tokens : undefined;
+      const cached =
+        typeof u.prompt_tokens_details?.cached_tokens === "number"
+          ? u.prompt_tokens_details.cached_tokens
+          : undefined;
+      const cacheWrite =
+        typeof u.prompt_tokens_details?.cache_write_tokens === "number"
+          ? u.prompt_tokens_details.cache_write_tokens
+          : undefined;
+      const reasoning =
+        typeof u.completion_tokens_details?.reasoning_tokens === "number"
+          ? u.completion_tokens_details.reasoning_tokens
+          : undefined;
+      const nanos =
+        typeof u.cost === "number" && Number.isFinite(u.cost) && u.cost >= 0
+          ? Math.round(u.cost * 1e9)
+          : undefined;
+      return { pt, ct, cached, cacheWrite, reasoning, nanos };
+    };
+
+    const addStepUsage = (u: {
+      pt?: number;
+      ct?: number;
+      cached?: number;
+      reasoning?: number;
+    }) => {
+      if (u.pt !== undefined) {
+        p.usage.promptTokens += u.pt;
+        p.usage.hasAny = true;
+      }
+      if (u.ct !== undefined) {
+        p.usage.completionTokens += u.ct;
+        p.usage.hasAny = true;
+      }
+      if (u.cached !== undefined) {
+        p.usage.cachedInputTokens += u.cached;
+        p.usage.hasAny = true;
+      }
+      if (u.reasoning !== undefined) {
+        p.usage.reasoningTokens += u.reasoning;
+        p.usage.hasAny = true;
+      }
+    };
+
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!contentType.includes("text/event-stream")) {
+      const cloned = res.clone();
+      p.pendingSettles.push(
+        cloned
+          .json()
+          .then((json: { choices?: Array<{ message?: { content?: string } }>; usage?: UsageShape }) => {
+            const u = extractUsageFields(json.usage);
+            addStepUsage(u);
+            const content =
+              typeof json.choices?.[0]?.message?.content === "string"
+                ? json.choices[0].message.content.slice(0, MAX_BUDGET_TEXT)
+                : undefined;
+            settleOnce({
+              promptTokens: u.pt,
+              completionTokens: u.ct,
+              cachedTokens: u.cached,
+              cachedWriteTokens: u.cacheWrite,
+              costNanos: u.nanos,
+              responseText: content,
+            });
+          })
+          .catch(() => settleOnce({})),
+      );
+      return res;
+    }
+
+    // Lossless SSE sniff to capture OpenRouter authoritative cost + full token breakdown.
+    const decoder = new TextDecoder();
+    let lineBuf = "";
+    let responseText = "";
+    let latestUsage: ReturnType<typeof extractUsageFields> = {};
+
+    const parseLines = (text: string) => {
+      lineBuf += text;
+      const lines = lineBuf.split(/\r?\n/);
+      lineBuf = lines.pop() ?? "";
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed.startsWith("data:")) continue;
+        const payload = trimmed.slice(5).trim();
+        if (!payload || payload === "[DONE]") continue;
+        try {
+          const json = JSON.parse(payload) as {
+            choices?: Array<{ delta?: { content?: string } }>;
+            usage?: UsageShape;
+          };
+          const delta = json.choices?.[0]?.delta?.content;
+          if (delta && responseText.length < MAX_BUDGET_TEXT) {
+            responseText += delta.slice(0, MAX_BUDGET_TEXT - responseText.length);
+          }
+          if (json.usage) {
+            latestUsage = { ...latestUsage, ...extractUsageFields(json.usage) };
+          }
+        } catch {
+          /* ignore non-JSON SSE lines */
+        }
+      }
+    };
+
+    const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        controller.enqueue(chunk);
+        parseLines(decoder.decode(chunk, { stream: true }));
+      },
+      flush() {
+        parseLines(`${decoder.decode()}\n`);
+        addStepUsage(latestUsage);
+        settleOnce({
+          promptTokens: latestUsage.pt,
+          completionTokens: latestUsage.ct,
+          cachedTokens: latestUsage.cached,
+          cachedWriteTokens: latestUsage.cacheWrite,
+          costNanos: latestUsage.nanos,
+          responseText,
+        });
+      },
+    });
+
+    void res.body.pipeTo(writable).catch((err) => {
+      addStepUsage(latestUsage);
+      settleOnce({
+        promptTokens: latestUsage.pt,
+        completionTokens: latestUsage.ct,
+        cachedTokens: latestUsage.cached,
+        cachedWriteTokens: latestUsage.cacheWrite,
+        costNanos: latestUsage.nanos,
+        responseText,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
+
+    return new Response(readable, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: res.headers,
+    });
+  };
+
+  return {
+    apiKey,
+    observe,
+    fetch: trackedFetch,
+    definition: {
+      name: "openrouter",
+      baseUrl: OPENROUTER_BASE_URL,
+      models: { [MODEL_ID]: OPENROUTER_MODEL_SPEC },
+      modelDefaults: OPENROUTER_MODEL_SPEC,
+      titleModel: MODEL_ID,
+      visionModel: MODEL_ID,
+    },
+  };
+}
+
+function buildTools(_p: {
+  ctx: ActionCtx;
+  userId: string;
+  threadId: string;
+  metadata?: Record<string, unknown>;
+}): FxTool[] {
+  return [];
+}
+
+function formatAssistantContent(parts: AssistantPart[]): string | AssistantPart[] {
+  if (parts.length === 0) return "";
+  if (parts.length === 1 && parts[0].type === "text") return parts[0].text;
+  return parts;
+}
+
+function formatStepUsage(usage: StepUsage) {
+  if (!usage.hasAny) return undefined;
+  return {
+    promptTokens: usage.promptTokens,
+    completionTokens: usage.completionTokens,
+    totalTokens: usage.promptTokens + usage.completionTokens,
+    ...(usage.cachedInputTokens > 0 ? { cachedInputTokens: usage.cachedInputTokens } : {}),
+    ...(usage.reasoningTokens > 0 ? { reasoningTokens: usage.reasoningTokens } : {}),
+  };
+}
 
 export const runStep = internalAction({
   args: {
@@ -243,7 +660,6 @@ export const runStep = internalAction({
     stepIndex: v.number(),
     resume: v.boolean(),
     outputContinuations: v.number(),
-    accumulated: v.optional(v.string()),
   },
   returns: stepOutcome,
   handler: async (
@@ -257,50 +673,68 @@ export const runStep = internalAction({
       stepIndex,
       resume,
       outputContinuations,
-      accumulated = "",
     },
   ) => {
-    const turnCtx = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
+    const initialCtx = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
       threadId,
       assistantMessageId,
-      ...(!resume && !accumulated ? { userMessageId } : {}),
+      ...(!resume && outputContinuations === 0 ? { userMessageId } : {}),
     });
-    if (turnCtx.stopped) return { kind: "done" as const };
+    if (initialCtx.stopped) return { kind: "done" as const };
 
-    let promptText = accumulated ? "Continue." : "";
-    if (!resume && !accumulated) {
-      if (hasFilePart(turnCtx.promptContent)) {
-        await ctx.runMutation(components.agentV2.workflow.finalize, {
+    let promptBlocks: FxPromptBlock[] =
+      outputContinuations > 0 ? [{ type: "text", text: "Continue." }] : [];
+    if (!resume && outputContinuations === 0) {
+      promptBlocks = await buildPromptBlocks(ctx, userId, initialCtx.promptContent);
+      if (promptBlocks.length === 0) {
+        await ctx.runMutation(components.agentV2.workflow.commitStep, {
+          userId,
           threadId,
           assistantMessageId,
-          status: "failed",
-          content: ATTACHMENTS_ERR,
-          error: ATTACHMENTS_ERR,
-        });
-        return { kind: "done" as const };
-      }
-      promptText = extractText(turnCtx.promptContent).trim();
-      if (!promptText) {
-        await ctx.runMutation(components.agentV2.workflow.finalize, {
-          threadId,
-          assistantMessageId,
+          order,
           status: "failed",
           content: EMPTY_PROMPT_ERR,
           error: EMPTY_PROMPT_ERR,
+          finishReason: "error",
         });
         return { kind: "done" as const };
       }
     }
 
-    const openRouter = createOpenRouterProvider(threadId, userId);
+    const appId =
+      typeof initialCtx.metadata?.appId === "string" && initialCtx.metadata.appId.trim()
+        ? initialCtx.metadata.appId.trim()
+        : undefined;
+    const stepUsage: StepUsage = {
+      promptTokens: 0,
+      completionTokens: 0,
+      cachedInputTokens: 0,
+      reasoningTokens: 0,
+      hasAny: false,
+    };
+    const pendingSettles: Array<Promise<unknown>> = [];
+
+    const openRouter = createOpenRouterRuntime({
+      ctx,
+      userId,
+      threadId,
+      order,
+      stepIndex,
+      appId,
+      usage: stepUsage,
+      pendingSettles,
+    });
+    const tools = buildTools({ ctx, userId, threadId, metadata: initialCtx.metadata });
+
     const engine = await createFxEngine({
       provider: openRouter.definition,
       model: { id: MODEL_ID, effort: "max" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
-      tools: [],
+      tools,
       credentials: async () => ({ apiKey: openRouter.apiKey }),
       fetch: openRouter.fetch,
+      observe: openRouter.observe,
       persistence: createPersistence(ctx, userId, threadId),
     });
 
@@ -332,43 +766,156 @@ export const runStep = internalAction({
       },
     );
 
-    let text = accumulated;
+    const parts: AssistantPart[] = [];
+    const toolResults: ToolResultRecord[] = [];
+    const steeredIds = new Set<string>();
+    let activeOrder = order;
+    let textSeq = 0;
+    let reasoningSeq = 0;
     let textId: string | null = null;
+    let reasoningId: string | null = null;
+    let currentText = "";
+    let currentReasoning = "";
+    let handedOff = false;
     let lastPoll = Date.now();
+
+    const flushReasoning = async () => {
+      if (reasoningId) {
+        await streamer.addParts([{ type: "reasoning-end", id: reasoningId }]);
+        reasoningId = null;
+      }
+      if (currentReasoning) {
+        parts.push({ type: "reasoning", text: currentReasoning });
+        currentReasoning = "";
+      }
+    };
+
+    const flushText = async () => {
+      if (textId) {
+        await streamer.addParts([{ type: "text-end", id: textId }]);
+        textId = null;
+      }
+      if (currentText) {
+        parts.push({ type: "text", text: currentText });
+        currentText = "";
+      }
+    };
+
+    const pollControl = async (): Promise<boolean> => {
+      const state = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
+        threadId,
+        assistantMessageId,
+        afterOrder: activeOrder,
+      });
+      if (state.stopped) return true;
+      for (const queued of state.queuedUserMessages) {
+        if (steeredIds.has(queued.id)) continue;
+        const steerText = extractText(queued.content).trim();
+        if (!steerText || !fxTurn) continue;
+        try {
+          await fxTurn.steer(steerText, queued.id);
+          steeredIds.add(queued.id);
+          activeOrder = Math.max(activeOrder, queued.order);
+        } catch {
+          // Turn is already concluding; drain after turn finishes.
+        }
+      }
+      return false;
+    };
+
     try {
       await streamer.getStreamId();
-      fxTurn = resume ? engine.resume({ yieldAt, signal: ctrl.signal }) : null;
+      const onAmbiguous = () => undefined;
+      fxTurn = resume ? engine.resume({ yieldAt, signal: ctrl.signal, onAmbiguous }) : null;
       if (!fxTurn) {
         if (resume) {
           await streamer.finish().catch(() => {});
-          await ctx.runMutation(components.agentV2.workflow.finalize, {
+          await ctx.runMutation(components.agentV2.workflow.commitStep, {
+            userId,
             threadId,
             assistantMessageId,
+            order,
             status: "success",
-            content: text,
+            content: "",
+            model: MODEL_ID,
+            provider: "openrouter",
+            finishReason: "stop",
           });
           return { kind: "done" as const };
         }
-        fxTurn = engine.prompt(promptText, {
+        fxTurn = engine.prompt(promptBlocks, {
           turnId: `order_${order}_s${stepIndex}`,
           yieldAt,
           signal: ctrl.signal,
+          onAmbiguous,
         });
       }
 
       for await (const ev of fxTurn) {
-        if (ev.type === "text_delta") {
+        if (ev.type === "reasoning_delta") {
+          await flushText();
+          if (!reasoningId) {
+            reasoningId = `reasoning-${stepIndex + 1}-${++reasoningSeq}`;
+            await streamer.addParts([{ type: "reasoning-start", id: reasoningId }]);
+          }
+          currentReasoning += ev.delta;
+          await streamer.addParts([{ type: "reasoning-delta", id: reasoningId, delta: ev.delta }]);
+        } else if (ev.type === "text_delta") {
+          await flushReasoning();
           if (!textId) {
-            textId = `text-${stepIndex + 1}`;
+            textId = `text-${stepIndex + 1}-${++textSeq}`;
             await streamer.addParts([{ type: "text-start", id: textId }]);
           }
-          text += ev.delta;
+          currentText += ev.delta;
           await streamer.addParts([{ type: "text-delta", id: textId, delta: ev.delta }]);
+        } else if (ev.type === "tool_start") {
+          await flushReasoning();
+          await flushText();
+          const input = ev.input ?? (ev.inputTruncated ? { preview: ev.inputPreview } : {});
+          parts.push({ type: "tool-call", toolCallId: ev.id, toolName: ev.name, input });
+          await streamer.addParts([
+            { type: "tool-input-available", toolCallId: ev.id, toolName: ev.name, input },
+          ]);
+        } else if (ev.type === "tool_end") {
+          let output: unknown = ev.content ?? "";
+          if (typeof ev.content === "string") {
+            try {
+              output = JSON.parse(ev.content);
+            } catch {
+              /* keep string */
+            }
+          }
+          toolResults.push({
+            toolCallId: ev.id,
+            toolName: ev.name,
+            output,
+            isError: ev.isError,
+          });
+          await streamer.addParts([
+            ev.isError
+              ? {
+                  type: "tool-output-error",
+                  toolCallId: ev.id,
+                  errorText: typeof output === "string" ? output : JSON.stringify(output),
+                }
+              : { type: "tool-output-available", toolCallId: ev.id, output },
+          ]);
+          lastPoll = Date.now();
+          if (ctrl.signal.aborted || (await pollControl())) {
+            fxTurn.cancel();
+            ctrl.abort(STOPPED_TEXT);
+            break;
+          }
+          if (Date.now() >= yieldAt) {
+            handedOff = true;
+            fxTurn.cancel({ reason: "handoff" });
+            break;
+          }
         }
+
         if (
           ctrl.signal.aborted ||
-          (Date.now() - lastPoll >= HALT_POLL_MS &&
-            ((lastPoll = Date.now()), await isStopped(ctx, threadId, assistantMessageId)))
+          (Date.now() - lastPoll >= HALT_POLL_MS && ((lastPoll = Date.now()), await pollControl()))
         ) {
           fxTurn.cancel();
           ctrl.abort(STOPPED_TEXT);
@@ -376,56 +923,144 @@ export const runStep = internalAction({
         }
       }
 
-      if (ctrl.signal.aborted || (await isStopped(ctx, threadId, assistantMessageId))) {
+      await flushReasoning();
+      await flushText();
+
+      if (ctrl.signal.aborted || (await pollControl())) {
         await fxTurn.result.catch(() => null);
         await streamer.fail(STOPPED_TEXT).catch(() => {});
         return { kind: "done" as const };
       }
 
-      const res = await fxTurn.result;
-      if (textId) await streamer.addParts([{ type: "text-end", id: textId }]);
-
-      if (res.stopReason === "cancelled") {
+      const res = await fxTurn.result.catch((err) => {
+        if (handedOff) return { stopReason: "yielded" as const, usage: {} };
+        throw err;
+      });
+      if (!handedOff && res.stopReason === "cancelled") {
         await streamer.fail(STOPPED_TEXT).catch(() => {});
         return { kind: "done" as const };
       }
 
       await streamer.finish().catch(() => {});
-      if (res.stopReason === "yielded") {
-        return {
-          kind: "continue" as const,
-          nextStepIndex: stepIndex + 1,
-          resume: true,
-          outputContinuations,
-          accumulated: text,
-        };
+      const usagePayload = formatStepUsage(stepUsage);
+      const content = formatAssistantContent(parts);
+
+      if (res.stopReason === "refused") {
+        await ctx.runMutation(components.agentV2.workflow.commitStep, {
+          userId,
+          threadId,
+          assistantMessageId,
+          order,
+          status: "failed",
+          content: typeof content === "string" && !content ? REFUSED_TEXT : content,
+          error: REFUSED_TEXT,
+          model: MODEL_ID,
+          provider: "openrouter",
+          finishReason: "content-filter",
+          ...(usagePayload ? { usage: usagePayload } : {}),
+          ...(toolResults.length > 0 ? { toolResults } : {}),
+        });
+        return { kind: "done" as const };
       }
-      if (res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS) {
+
+      const shouldYield = handedOff || res.stopReason === "yielded";
+      const shouldContinueOutput =
+        res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS;
+
+      if (shouldYield || shouldContinueOutput) {
+        const committed = await ctx.runMutation(components.agentV2.workflow.commitStep, {
+          userId,
+          threadId,
+          assistantMessageId,
+          order,
+          status: "success",
+          content,
+          model: MODEL_ID,
+          provider: "openrouter",
+          finishReason: shouldYield ? "tool-calls" : "length",
+          ...(usagePayload ? { usage: usagePayload } : {}),
+          ...(toolResults.length > 0 ? { toolResults } : {}),
+          createNextPending: true,
+        });
+        if (!committed.committed || !committed.nextAssistantMessageId) return { kind: "done" as const };
         return {
           kind: "continue" as const,
+          userMessageId,
+          assistantMessageId: committed.nextAssistantMessageId,
+          order,
           nextStepIndex: stepIndex + 1,
-          resume: false,
-          outputContinuations: outputContinuations + 1,
-          accumulated: text,
+          resume: shouldYield,
+          outputContinuations: shouldContinueOutput ? outputContinuations + 1 : outputContinuations,
         };
       }
 
-      await ctx.runMutation(components.agentV2.workflow.finalize, {
+      // Check for queued user messages that arrived while this turn was finishing.
+      const postState = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
         threadId,
         assistantMessageId,
-        status: "success",
-        content: text,
+        afterOrder: activeOrder,
       });
+      if (postState.stopped) return { kind: "done" as const };
+      const nextQueued = postState.queuedUserMessages.find((m) => !steeredIds.has(m.id));
+
+      const committed = await ctx.runMutation(components.agentV2.workflow.commitStep, {
+        userId,
+        threadId,
+        assistantMessageId,
+        order,
+        status: "success",
+        content,
+        model: MODEL_ID,
+        provider: "openrouter",
+        finishReason: mapFinishReason(res.stopReason),
+        ...(usagePayload ? { usage: usagePayload } : {}),
+        ...(toolResults.length > 0 ? { toolResults } : {}),
+        ...(nextQueued ? { createNextPending: true, nextOrder: nextQueued.order } : {}),
+      });
+      if (nextQueued && committed.committed && committed.nextAssistantMessageId) {
+        return {
+          kind: "continue" as const,
+          userMessageId: nextQueued.id,
+          assistantMessageId: committed.nextAssistantMessageId,
+          order: nextQueued.order,
+          nextStepIndex: stepIndex + 1,
+          resume: false,
+          outputContinuations: 0,
+        };
+      }
+
       return { kind: "done" as const };
     } catch (err) {
       await fxTurn?.result.catch(() => null);
-      if (ctrl.signal.aborted || (await isStopped(ctx, threadId, assistantMessageId))) {
+      if (err instanceof FxFencedError) {
+        await streamer.fail("Session handed off").catch(() => {});
+        return { kind: "done" as const };
+      }
+      if (ctrl.signal.aborted || (await pollControl().catch(() => false))) {
         await streamer.fail(STOPPED_TEXT).catch(() => {});
         return { kind: "done" as const };
       }
-      await streamer.fail(err instanceof Error ? err.message : FAIL_TEXT).catch(() => {});
+      const message = err instanceof Error ? err.message : FAIL_TEXT;
+      await streamer.fail(message).catch(() => {});
+      if (err instanceof ConvexError) {
+        const errText = typeof err.data === "string" ? err.data : message;
+        await ctx.runMutation(components.agentV2.workflow.commitStep, {
+          userId,
+          threadId,
+          assistantMessageId,
+          order,
+          status: "failed",
+          content: errText,
+          error: errText,
+          model: MODEL_ID,
+          provider: "openrouter",
+          finishReason: "error",
+        });
+        return { kind: "done" as const };
+      }
       throw err;
     } finally {
+      await Promise.allSettled(pendingSettles);
       await engine.close().catch(() => {});
     }
   },

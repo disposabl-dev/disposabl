@@ -180,28 +180,62 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       >;
     };
     workflow: {
-      finalize: FunctionReference<
+      commitStep: FunctionReference<
         "mutation",
         "internal",
         {
           assistantMessageId: string;
-          content: string;
+          content: string | Array<any>;
+          createNextPending?: boolean;
           error?: string;
+          finishReason?:
+            | "content-filter"
+            | "error"
+            | "interrupted"
+            | "length"
+            | "other"
+            | "stop"
+            | "tool-calls"
+            | "unknown";
+          model?: string;
+          nextOrder?: number;
+          order: number;
+          provider?: string;
           status: "failed" | "success";
           threadId: string;
+          toolResults?: Array<{
+            isError?: boolean;
+            output: any;
+            toolCallId: string;
+            toolName: string;
+          }>;
+          usage?: {
+            cachedInputTokens?: number;
+            completionTokens?: number;
+            promptTokens?: number;
+            reasoningTokens?: number;
+            totalTokens?: number;
+          };
+          userId: string;
         },
-        boolean,
+        { committed: boolean; nextAssistantMessageId?: string },
         Name
       >;
       getTurnContext: FunctionReference<
         "query",
         "internal",
         {
+          afterOrder?: number;
           assistantMessageId: string;
           threadId: string;
           userMessageId?: string;
         },
-        { metadata?: Metadata; promptContent?: any; stopped: boolean },
+        {
+          metadata?: Metadata;
+          promptContent?: any;
+          queuedUserMessages: Array<{ content: any; id: string; order: number }>;
+          stopped: boolean;
+        },
         Name
       >;
     };
