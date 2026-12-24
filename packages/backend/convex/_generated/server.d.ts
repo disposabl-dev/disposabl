@@ -30,6 +30,8 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly AGENT_MODEL: string | undefined;
+  readonly AGENT_PROVIDER: "convex-gateway" | "openrouter" | undefined;
   readonly APP_STORE_ISSUER_ID: string | undefined;
   readonly APP_STORE_KEY_ID: string | undefined;
   readonly APP_STORE_PRIVATE_KEY: string | undefined;
@@ -67,6 +69,8 @@ type Env = {
   readonly GITHUB_TOKEN: string | undefined;
   readonly GITHUB_WEBHOOK_SECRET: string | undefined;
   readonly GOOGLE_PLAY_SERVICE_ACCOUNT: string | undefined;
+  readonly OPENROUTER_API_KEY: string | undefined;
+  readonly OPENROUTER_BASE_URL: string | undefined;
   readonly PEACH_API_KEY: string | undefined;
   readonly PUBLISHING_WEBHOOK_ORIGIN: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;

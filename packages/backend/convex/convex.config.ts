@@ -22,11 +22,12 @@ import { fileEnv } from "@disposabl/kit/server/files/schema.js";
 import publishing from "./components/publishing/convex.config.js";
 import { publishingEnv } from "./components/publishing/schema.js";
 import agentV2 from "./v2/components/agent/convex.config.js";
+import { agentV2Env } from "./v2/components/agent/schema.js";
 
 const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv,
+    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv, ...agentV2Env,
     // Legacy Boat component requires a string env var until Boat is fully removed.
     BOAT_API_KEY: v.string(), BOAT_WEBHOOK_SECRET: opt,
     // Provider switch: "boat" (legacy default) | "cubicle"
@@ -41,7 +42,15 @@ const app = defineApp({
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
 app.use(agent);
-app.use(agentV2, { name: "agentV2" });
+app.use(agentV2, {
+  name: "agentV2",
+  env: {
+    AGENT_PROVIDER: app.env.AGENT_PROVIDER,
+    AGENT_MODEL: app.env.AGENT_MODEL,
+    OPENROUTER_API_KEY: app.env.OPENROUTER_API_KEY,
+    OPENROUTER_BASE_URL: app.env.OPENROUTER_BASE_URL,
+  },
+});
 app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",

@@ -39,6 +39,10 @@ import type { DataModel } from "./dataModel.js";
 type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
+  readonly AGENT_MODEL: string | undefined;
+  readonly AGENT_PROVIDER: "convex-gateway" | "openrouter" | undefined;
+  readonly OPENROUTER_API_KEY: string | undefined;
+  readonly OPENROUTER_BASE_URL: string | undefined;
 };
 
 export const query: QueryBuilder<DataModel, "public"> = queryGeneric;

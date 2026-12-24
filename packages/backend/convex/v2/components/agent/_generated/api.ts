@@ -9,6 +9,8 @@
  */
 
 import type * as messages from "../messages.js";
+import type * as persistence from "../persistence.js";
+import type * as runner from "../runner.js";
 import type * as workflow from "../workflow.js";
 
 import type {
@@ -20,6 +22,8 @@ import { anyApi, componentsGeneric } from "convex/server";
 
 const fullApi: ApiFromModules<{
   messages: typeof messages;
+  persistence: typeof persistence;
+  runner: typeof runner;
   workflow: typeof workflow;
 }> = anyApi as any;
 
