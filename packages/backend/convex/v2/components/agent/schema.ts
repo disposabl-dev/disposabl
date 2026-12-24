@@ -1,13 +1,6 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 
-export const agentV2Env = {
-  AGENT_PROVIDER: v.optional(v.union(v.literal("convex-gateway"), v.literal("openrouter"))),
-  AGENT_MODEL: v.optional(v.string()),
-  OPENROUTER_API_KEY: v.optional(v.string()),
-  OPENROUTER_BASE_URL: v.optional(v.string()),
-};
-
 export default defineSchema({
   fxSessions: defineTable({
     threadId: v.string(),

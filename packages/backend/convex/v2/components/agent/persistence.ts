@@ -1,5 +1,9 @@
 import { v } from "convex/values";
-import { internalMutation, internalQuery } from "./_generated/server.js";
+import { internal } from "./_generated/api.js";
+import type { Id } from "./_generated/dataModel.js";
+import { action, internalMutation, internalQuery } from "./_generated/server.js";
+
+const INLINE_MAX = 32 * 1024;
 
 export const load = internalQuery({
   args: { threadId: v.string() },
@@ -133,6 +137,91 @@ export const saveCheckpoint = internalMutation({
         }),
       );
     }
+    return null;
+  },
+});
+
+type LoadedState = {
+  headCursor: string | null;
+  checkpointThrough: string | null;
+  checkpointStorageId: Id<"_storage"> | null;
+  records: Array<{ cursor: string; data: ArrayBuffer | null; storageId: Id<"_storage"> | null }>;
+};
+
+type AppendResult = { ok: true; cursor: string } | { ok: false; fenced: true };
+
+export const loadState = action({
+  args: { threadId: v.string() },
+  returns: v.object({
+    headCursor: v.union(v.string(), v.null()),
+    checkpointThrough: v.union(v.string(), v.null()),
+    checkpointData: v.union(v.bytes(), v.null()),
+    records: v.array(v.object({ cursor: v.string(), data: v.bytes() })),
+  }),
+  handler: async (
+    ctx,
+    { threadId },
+  ): Promise<{
+    headCursor: string | null;
+    checkpointThrough: string | null;
+    checkpointData: ArrayBuffer | null;
+    records: Array<{ cursor: string; data: ArrayBuffer }>;
+  }> => {
+    const state: LoadedState = await ctx.runQuery(internal.persistence.load, { threadId });
+    const readBlob = async (id: Id<"_storage">) => (await ctx.storage.get(id))?.arrayBuffer() ?? null;
+    const [checkpointData, records] = await Promise.all([
+      state.checkpointStorageId && state.checkpointThrough
+        ? readBlob(state.checkpointStorageId)
+        : Promise.resolve(null),
+      Promise.all(
+        state.records.map(async (r) => {
+          const data = r.data ?? (r.storageId ? await readBlob(r.storageId) : null);
+          return data ? { cursor: r.cursor, data } : null;
+        }),
+      ),
+    ]);
+    return {
+      headCursor: state.headCursor,
+      checkpointThrough: state.checkpointThrough,
+      checkpointData,
+      records: records.filter((r): r is { cursor: string; data: ArrayBuffer } => r !== null),
+    };
+  },
+});
+
+export const appendRecord = action({
+  args: {
+    threadId: v.string(),
+    expected: v.union(v.string(), v.null()),
+    idempotencyKey: v.string(),
+    data: v.bytes(),
+  },
+  returns: v.union(
+    v.object({ ok: v.literal(true), cursor: v.string() }),
+    v.object({ ok: v.literal(false), fenced: v.literal(true) }),
+  ),
+  handler: async (ctx, { threadId, expected, idempotencyKey, data }): Promise<AppendResult> => {
+    const big = data.byteLength > INLINE_MAX;
+    const storageId = big
+      ? await ctx.storage.store(new Blob([data], { type: "application/octet-stream" }))
+      : undefined;
+    return await ctx.runMutation(internal.persistence.append, {
+      threadId,
+      expected,
+      idempotencyKey,
+      ...(big ? { storageId } : { data }),
+    });
+  },
+});
+
+export const saveCheckpointData = action({
+  args: { threadId: v.string(), through: v.string(), data: v.bytes() },
+  returns: v.null(),
+  handler: async (ctx, { threadId, through, data }): Promise<null> => {
+    const storageId = await ctx.storage.store(
+      new Blob([data], { type: "application/octet-stream" }),
+    );
+    await ctx.runMutation(internal.persistence.saveCheckpoint, { threadId, through, storageId });
     return null;
   },
 });

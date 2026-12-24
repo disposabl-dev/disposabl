@@ -1,29 +1,36 @@
 "use node";
 
-import { compressUIMessageChunks, DeltaStreamer } from "@convex-dev/agent";
+import { compressUIMessageChunks, DeltaStreamer, type AgentComponent } from "@convex-dev/agent";
 import { v } from "convex/values";
-import { createFxEngine, FxFencedError, type FxEngineTurn, type Persistence } from "libfx";
-import { components, internal } from "./_generated/api.js";
-import type { Id } from "./_generated/dataModel.js";
-import { internalAction, type ActionCtx } from "./_generated/server.js";
-import { resolveProvider } from "./provider.js";
+import {
+  createFxEngine,
+  FxFencedError,
+  type FxCustomProviderDefinition,
+  type FxCustomProviderModel,
+  type FxEngineTurn,
+  type FxFetch,
+  type Persistence,
+} from "libfx";
+import { components } from "../_generated/api";
+import { env, internalAction, type ActionCtx } from "../_generated/server";
 
-const INLINE_MAX = 32 * 1024;
+const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
+const DEFAULT_OPENROUTER_MODEL = "anthropic/claude-sonnet-4.5";
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
-const MAX_STEPS = 8;
+const MAX_OUTPUT_CONTINUATIONS = 16;
 const STOPPED_TEXT = "Stopped by user";
 const FAIL_TEXT = "Generation failed";
 const ATTACHMENTS_ERR = "Attachments are not supported yet";
 const EMPTY_PROMPT_ERR = "No prompt text to answer";
 const BASE_INSTRUCTIONS = "You are Disposabl, a helpful software engineering assistant.";
 
-const turnArgs = {
-  userId: v.string(),
-  threadId: v.string(),
-  userMessageId: v.string(),
-  assistantMessageId: v.string(),
-  order: v.number(),
+const OPENROUTER_MODEL_SPEC: FxCustomProviderModel = {
+  contextWindow: 200_000,
+  maxOutputTokens: 32_768,
+  supportsToolUse: true,
+  supportsVision: true,
+  outputLimitField: "max_tokens",
 };
 
 const stepOutcome = v.union(
@@ -32,12 +39,20 @@ const stepOutcome = v.union(
     kind: v.literal("continue"),
     nextStepIndex: v.number(),
     resume: v.boolean(),
+    outputContinuations: v.number(),
     accumulated: v.string(),
   }),
 );
 
 const toBuf = (bytes: Uint8Array) =>
   bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+
+const decodeBody = (body: RequestInit["body"]): string | null =>
+  typeof body === "string"
+    ? body
+    : body instanceof Uint8Array || body instanceof ArrayBuffer
+      ? new TextDecoder().decode(body)
+      : null;
 
 const hasFilePart = (content: unknown) =>
   Array.isArray(content) &&
@@ -56,86 +71,133 @@ const extractText = (content: unknown): string => {
     .join("\n");
 };
 
+function resolveOpenRouter(threadId: string, userId: string): {
+  definition: FxCustomProviderDefinition;
+  modelId: string;
+  apiKey: string;
+  fetch: FxFetch;
+} {
+  const apiKey = env.OPENROUTER_API_KEY?.trim();
+  if (!apiKey) throw new Error("OPENROUTER_API_KEY is not configured.");
+  const modelId = env.OPENROUTER_MODEL?.trim() || DEFAULT_OPENROUTER_MODEL;
+  const baseUrl = (env.OPENROUTER_BASE_URL?.trim() || OPENROUTER_BASE_URL).replace(/\/+$/, "");
+  const referer = env.CONVEX_SITE_URL || "https://disposabl.dev";
+
+  return {
+    modelId,
+    apiKey,
+    definition: {
+      name: "openrouter",
+      baseUrl,
+      models: { [modelId]: OPENROUTER_MODEL_SPEC },
+      modelDefaults: OPENROUTER_MODEL_SPEC,
+      titleModel: modelId,
+      visionModel: modelId,
+    },
+    fetch: async (input, init) => {
+      const headers = new Headers(init?.headers);
+      headers.set("HTTP-Referer", referer);
+      headers.set("X-Title", "Disposabl");
+      let nextInit: RequestInit = { ...init, headers };
+      if (input.endsWith("/chat/completions") && init?.body) {
+        const raw = decodeBody(init.body);
+        if (raw) {
+          try {
+            const body = JSON.parse(raw) as Record<string, unknown>;
+            Object.assign(body, {
+              user: userId,
+              prompt_cache_key: threadId,
+              cache_control: body.cache_control ?? { type: "ephemeral" },
+            });
+            nextInit = { ...nextInit, body: JSON.stringify(body) };
+          } catch {
+            /* pass through */
+          }
+        }
+      }
+      return fetch(input, nextInit);
+    },
+  };
+}
+
 const createPersistence = (ctx: ActionCtx, threadId: string): Persistence => ({
   async load() {
-    const state = await ctx.runQuery(internal.persistence.load, { threadId });
-    const readBlob = async (id: Id<"_storage">) =>
-      (await ctx.storage.get(id))?.arrayBuffer().then((b) => new Uint8Array(b));
-    const [cpData, journal] = await Promise.all([
-      state.checkpointStorageId && state.checkpointThrough
-        ? readBlob(state.checkpointStorageId)
-        : Promise.resolve(undefined),
-      Promise.all(
-        state.records.map(async (r) => {
-          const bytes = r.data
-            ? new Uint8Array(r.data)
-            : r.storageId
-              ? await readBlob(r.storageId)
-              : undefined;
-          return bytes ? { cursor: r.cursor, data: bytes } : null;
-        }),
-      ),
-    ]);
-    const valid = journal.filter((x): x is { cursor: string; data: Uint8Array<ArrayBuffer> } => x !== null);
+    const state = await ctx.runAction(components.agentV2.persistence.loadState, { threadId });
     return {
-      ...(cpData && state.checkpointThrough && { checkpoint: { through: state.checkpointThrough, data: cpData } }),
-      ...(valid.length && { journal: valid }),
+      ...(state.checkpointData &&
+        state.checkpointThrough && {
+          checkpoint: {
+            through: state.checkpointThrough,
+            data: new Uint8Array(state.checkpointData),
+          },
+        }),
+      ...(state.records.length && {
+        journal: state.records.map((r) => ({ cursor: r.cursor, data: new Uint8Array(r.data) })),
+      }),
       head: state.headCursor,
     };
   },
   async append({ expected, idempotencyKey, data }) {
-    const buf = toBuf(data);
-    const big = buf.byteLength > INLINE_MAX;
-    const storageId = big
-      ? await ctx.storage.store(new Blob([buf], { type: "application/octet-stream" }))
-      : undefined;
-    const res = await ctx.runMutation(internal.persistence.append, {
+    const res = await ctx.runAction(components.agentV2.persistence.appendRecord, {
       threadId,
       expected,
       idempotencyKey,
-      ...(big ? { storageId } : { data: buf }),
+      data: toBuf(data),
     });
     if (!res.ok) throw new FxFencedError(`Session ${threadId} was taken over by another worker`);
     return { cursor: res.cursor };
   },
   async saveCheckpoint({ through, data }) {
-    const storageId = await ctx.storage.store(
-      new Blob([toBuf(data)], { type: "application/octet-stream" }),
-    );
-    await ctx.runMutation(internal.persistence.saveCheckpoint, { threadId, through, storageId });
+    await ctx.runAction(components.agentV2.persistence.saveCheckpointData, {
+      threadId,
+      through,
+      data: toBuf(data),
+    });
   },
 });
 
-async function isStopped(ctx: ActionCtx, threadId: string, assistantMessageId: string) {
-  const [msg] = await ctx.runQuery(components.agent.messages.getMessagesByIds, {
-    messageIds: [assistantMessageId],
-    threadId,
-  });
-  return !msg || msg.status !== "pending";
-}
+const isStopped = async (ctx: ActionCtx, threadId: string, assistantMessageId: string) =>
+  (await ctx.runQuery(components.agentV2.workflow.getTurnContext, { threadId, assistantMessageId }))
+    .stopped;
 
 export const runStep = internalAction({
   args: {
-    ...turnArgs,
+    userId: v.string(),
+    threadId: v.string(),
+    userMessageId: v.string(),
+    assistantMessageId: v.string(),
+    order: v.number(),
     stepIndex: v.number(),
     resume: v.boolean(),
+    outputContinuations: v.number(),
     accumulated: v.optional(v.string()),
   },
   returns: stepOutcome,
   handler: async (
     ctx,
-    { userId, threadId, userMessageId, assistantMessageId, order, stepIndex, resume, accumulated = "" },
+    {
+      userId,
+      threadId,
+      userMessageId,
+      assistantMessageId,
+      order,
+      stepIndex,
+      resume,
+      outputContinuations,
+      accumulated = "",
+    },
   ) => {
-    if (await isStopped(ctx, threadId, assistantMessageId)) return { kind: "done" as const };
+    const turnCtx = await ctx.runQuery(components.agentV2.workflow.getTurnContext, {
+      threadId,
+      assistantMessageId,
+      ...(!resume && !accumulated ? { userMessageId } : {}),
+    });
+    if (turnCtx.stopped) return { kind: "done" as const };
 
     let promptText = accumulated ? "Continue." : "";
     if (!resume && !accumulated) {
-      const [promptMsg] = await ctx.runQuery(components.agent.messages.getMessagesByIds, {
-        messageIds: [userMessageId],
-        threadId,
-      });
-      if (hasFilePart(promptMsg?.message?.content)) {
-        await ctx.runMutation(internal.workflow.finalize, {
+      if (hasFilePart(turnCtx.promptContent)) {
+        await ctx.runMutation(components.agentV2.workflow.finalize, {
           threadId,
           assistantMessageId,
           status: "failed",
@@ -144,9 +206,9 @@ export const runStep = internalAction({
         });
         return { kind: "done" as const };
       }
-      promptText = extractText(promptMsg?.message?.content).trim();
+      promptText = extractText(turnCtx.promptContent).trim();
       if (!promptText) {
-        await ctx.runMutation(internal.workflow.finalize, {
+        await ctx.runMutation(components.agentV2.workflow.finalize, {
           threadId,
           assistantMessageId,
           status: "failed",
@@ -157,23 +219,24 @@ export const runStep = internalAction({
       }
     }
 
-    const provider = await resolveProvider(threadId, userId);
+    const openRouter = resolveOpenRouter(threadId, userId);
     const engine = await createFxEngine({
-      provider: provider.definition,
-      model: provider.model,
+      provider: openRouter.definition,
+      model: { id: openRouter.modelId },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
       tools: [],
-      credentials: provider.credentials,
-      fetch: provider.fetch,
+      credentials: async () => ({ apiKey: openRouter.apiKey }),
+      fetch: openRouter.fetch,
       persistence: createPersistence(ctx, threadId),
     });
 
     const yieldAt = Date.now() + YIELD_BUDGET_MS;
     const ctrl = new AbortController();
     let fxTurn: FxEngineTurn | null = null;
+    const streamComponent = { streams: components.agentV2.streams } as unknown as AgentComponent;
     const streamer = new DeltaStreamer(
-      components.agent,
+      streamComponent,
       ctx,
       {
         throttleMs: 150,
@@ -190,8 +253,8 @@ export const runStep = internalAction({
         order,
         stepOrder: stepIndex + 1,
         agentName: "Disposabl",
-        model: provider.model.id,
-        provider: provider.definition.name,
+        model: openRouter.modelId,
+        provider: "openrouter",
         format: "UIMessageChunk",
       },
     );
@@ -205,7 +268,7 @@ export const runStep = internalAction({
       if (!fxTurn) {
         if (resume) {
           await streamer.finish().catch(() => {});
-          await ctx.runMutation(internal.workflow.finalize, {
+          await ctx.runMutation(components.agentV2.workflow.finalize, {
             threadId,
             assistantMessageId,
             status: "success",
@@ -255,14 +318,26 @@ export const runStep = internalAction({
       }
 
       await streamer.finish().catch(() => {});
-      if (res.stopReason === "yielded" && stepIndex + 1 < MAX_STEPS) {
-        return { kind: "continue" as const, nextStepIndex: stepIndex + 1, resume: true, accumulated: text };
+      if (res.stopReason === "yielded") {
+        return {
+          kind: "continue" as const,
+          nextStepIndex: stepIndex + 1,
+          resume: true,
+          outputContinuations,
+          accumulated: text,
+        };
       }
-      if (res.stopReason === "max_output_tokens" && stepIndex + 1 < MAX_STEPS) {
-        return { kind: "continue" as const, nextStepIndex: stepIndex + 1, resume: false, accumulated: text };
+      if (res.stopReason === "max_output_tokens" && outputContinuations < MAX_OUTPUT_CONTINUATIONS) {
+        return {
+          kind: "continue" as const,
+          nextStepIndex: stepIndex + 1,
+          resume: false,
+          outputContinuations: outputContinuations + 1,
+          accumulated: text,
+        };
       }
 
-      await ctx.runMutation(internal.workflow.finalize, {
+      await ctx.runMutation(components.agentV2.workflow.finalize, {
         threadId,
         assistantMessageId,
         status: "success",

@@ -69,7 +69,9 @@ import type * as stores from "../stores.js";
 import type * as telemetry from "../telemetry.js";
 import type * as testStore from "../testStore.js";
 import type * as users from "../users.js";
+import type * as v2_agent from "../v2/agent.js";
 import type * as v2_health from "../v2/health.js";
+import type * as v2_runner from "../v2/runner.js";
 import type * as viewer from "../viewer.js";
 
 import type {
@@ -140,7 +142,9 @@ declare const fullApi: ApiFromModules<{
   telemetry: typeof telemetry;
   testStore: typeof testStore;
   users: typeof users;
+  "v2/agent": typeof v2_agent;
   "v2/health": typeof v2_health;
+  "v2/runner": typeof v2_runner;
   viewer: typeof viewer;
 }>;
 

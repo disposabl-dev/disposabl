@@ -110,13 +110,14 @@ export const sendMessage = mutation({
     threadId: v.optional(v.string()),
     message: v.optional(v.string()),
     attachments: v.optional(v.array(attachmentArg)),
+    runStepHandle: v.string(),
   },
   returns: v.object({
     threadId: v.string(),
     userMessageId: v.string(),
     assistantMessageId: v.string(),
   }),
-  handler: async (ctx, { userId, threadId, message, attachments = [] }) => {
+  handler: async (ctx, { userId, threadId, message, attachments = [], runStepHandle }) => {
     const text = message?.trim() ?? "";
     if (!text && attachments.length === 0) {
       throw new ConvexError("Message cannot be empty.");
@@ -180,6 +181,7 @@ export const sendMessage = mutation({
       userMessageId: savedUser.messageId,
       assistantMessageId: savedAssistant.messageId,
       order: savedUser.message.order,
+      runStepHandle,
     };
     await start(ctx, internal.workflow.run, turn, {
       startAsync: true,
@@ -205,10 +207,10 @@ export const stopMessage = mutation({
     const thread = await resolveThread(ctx, userId, threadId);
     if (!thread) return false;
 
-    const [[latest], activeStreams] = await Promise.all([
+    const [recent, activeStreams] = await Promise.all([
       listMessages(ctx, components.agent, {
         threadId: thread._id,
-        paginationOpts: { cursor: null, numItems: 1 },
+        paginationOpts: { cursor: null, numItems: 5 },
       }).then((res) => res.page),
       listStreams(ctx, components.agent, {
         threadId: thread._id,
@@ -223,16 +225,18 @@ export const stopMessage = mutation({
       }
     }
 
-    if (latest?.status === "pending") {
-      await ctx.runMutation(components.agent.messages.updateMessage, {
-        messageId: latest._id,
-        patch: {
-          status: "failed",
-          error: STOPPED_TEXT,
-          message: { role: "assistant", content: STOPPED_TEXT },
-        },
-      });
-      stopped = true;
+    for (const msg of recent) {
+      if (msg.status === "pending") {
+        await ctx.runMutation(components.agent.messages.updateMessage, {
+          messageId: msg._id,
+          patch: {
+            status: "failed",
+            error: STOPPED_TEXT,
+            message: { role: "assistant", content: STOPPED_TEXT },
+          },
+        });
+        stopped = true;
+      }
     }
 
     return stopped;
