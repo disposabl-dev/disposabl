@@ -369,6 +369,12 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
         idempotencyKey: "test:deduct:1",
       });
       expect(deducted).toEqual({ enabled: true, balance: 725, duplicate: false });
+      const fractional = await t.action(internal.stores.deductCredits, {
+        userId,
+        credits: 0.25,
+        idempotencyKey: "test:deduct:2",
+      });
+      expect(fractional).toEqual({ enabled: true, balance: 724.75, duplicate: false });
 
       // 5. End simulated test subscription cleanly
       await authed.action(api.testStore.endSubscription, {});

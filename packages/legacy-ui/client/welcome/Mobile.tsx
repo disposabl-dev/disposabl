@@ -429,7 +429,7 @@ function BillingRow({ onOpen }: { es?: boolean; onOpen: () => void }) {
   const status = useStorePaymentStatus()
   const activePlan = plans.find((p) => p.id === status?.plan) ?? null
   const summary = status
-    ? `${activePlan ? `${activePlan.name} · ` : ''}${status.credits.toLocaleString()} cr`
+    ? `${activePlan ? `${activePlan.name} · ` : ''}${Math.floor(status.credits).toLocaleString()} cr`
     : 'Manage'
   return (
     <Button className="settings-row" onClick={onOpen}>

@@ -1,8 +1,8 @@
 import { authTables } from "@disposabl/kit/server/auth/schema";
+import { feedbackTables } from "@disposabl/kit/server/feedback";
 import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
-import { v2Tables } from "./v2/schema";
 import {
   agentThreadState,
   appDomainState,
@@ -56,6 +56,7 @@ export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.
 
 export default defineSchema({
   ...authTables,
+  ...feedbackTables,
 
   testOrders: defineTable({
     userId: v.id("users"),
@@ -281,6 +282,4 @@ export default defineSchema({
   })
     .index("by_ownerId_key", ["ownerId", "key"])
     .index("by_boxId", ["boxId"]),
-
-  ...v2Tables,
 });

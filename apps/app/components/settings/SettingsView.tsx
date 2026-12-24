@@ -610,7 +610,7 @@ function LiveSettingsBody({
                   <span className="ds-settings-row-title">Plans & credits</span>
                   <span className="ds-settings-row-sub ds-tabular">
                     {credits !== null
-                      ? `${activePlanName ? `${activePlanName} · ` : ''}${credits.toLocaleString()} credits`
+                      ? `${activePlanName ? `${activePlanName} · ` : ''}${Math.floor(credits).toLocaleString()} credits`
                       : 'Manage subscription and top-ups'}
                   </span>
                 </div>
@@ -881,7 +881,7 @@ export function SettingsView({
                     <span className="ds-settings-row-title">Plans & credits</span>
                     <span className="ds-settings-row-sub ds-tabular">
                       {credits !== null
-                        ? `${activePlanName ? `${activePlanName} · ` : ''}${credits.toLocaleString()} credits`
+                        ? `${activePlanName ? `${activePlanName} · ` : ''}${Math.floor(credits).toLocaleString()} credits`
                         : 'Manage subscription and top-ups'}
                     </span>
                   </div>
