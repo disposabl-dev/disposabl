@@ -76,14 +76,6 @@ async function sealApple(ctx: ActionCtx, userId: Id<"users">, ap: { issuerId?: s
   });
 }
 
-async function loadSecretCtx(ctx: ActionCtx, appId: Id<"apps">, rawName: string) {
-  const userId = await requireUserId(ctx);
-  const name = matchId(rawName, RE.secretName, "Secret name must match ^[A-Z][A-Z0-9_]{1,127}$.");
-  const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.db.getAppContext, { userId, appId });
-  ensure(appCtx, "App not found.", 404);
-  return { userId, name, appCtx };
-}
-
 export const get = query({
   args: {}, returns: accountView,
   handler: async (ctx) => { const uid = await getAuthUserId(ctx); return presentAccount(uid ? await readAccount(ctx, uid) : null); },
@@ -179,9 +171,13 @@ export const setSecret = action({
   args: { appId: v.id("apps"), name: v.string(), value: v.string(), target: secretTarget, sync: v.optional(v.boolean()) },
   returns: v.object({ name: v.string(), target: secretTarget, syncedGithub: v.boolean(), syncedConvex: v.boolean() }),
   handler: async (ctx, { appId, name: rawName, value, target, sync }): Promise<{ name: string; target: Infer<typeof secretTarget>; syncedGithub: boolean; syncedConvex: boolean }> => {
-    const { userId, name, appCtx } = await loadSecretCtx(ctx, appId, rawName);
+    const userId = await requireUserId(ctx);
+    const name = matchId(rawName, RE.secretName, "Secret name must match ^[A-Z][A-Z0-9_]{1,127}$.");
     await ctx.runMutation(internal.v2.connections.db.writeAppSecrets, { userId, appId, rows: [{ name, value: await sealSecret(userId, SCOPES.appSecret(appId, name), value), target }] });
-    const res = (sync ?? true) ? await pushTargets(ctx, userId, appCtx, targetsGithub(target) ? [{ name, value }] : [], targetsConvex(target) ? [{ name, value }] : []) : { githubSynced: [], convexSynced: [] };
+    if (!(sync ?? true)) return { name, target, syncedGithub: false, syncedConvex: false };
+    const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.db.getAppContext, { userId, appId });
+    ensure(appCtx, "App not found.", 404);
+    const res = await pushTargets(ctx, userId, appCtx, targetsGithub(target) ? [{ name, value }] : [], targetsConvex(target) ? [{ name, value }] : []);
     return { name, target, syncedGithub: res.githubSynced.includes(name), syncedConvex: res.convexSynced.includes(name) };
   },
 });
@@ -190,7 +186,10 @@ export const removeSecret = action({
   args: { appId: v.id("apps"), name: v.string(), syncRemote: v.optional(v.boolean()) },
   returns: v.object({ removed: v.boolean() }),
   handler: async (ctx, { appId, name: rawName, syncRemote }): Promise<{ removed: boolean }> => {
-    const { userId, name, appCtx } = await loadSecretCtx(ctx, appId, rawName);
+    const userId = await requireUserId(ctx);
+    const name = matchId(rawName, RE.secretName, "Secret name must match ^[A-Z][A-Z0-9_]{1,127}$.");
+    const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.db.getAppContext, { userId, appId });
+    ensure(appCtx, "App not found.", 404);
     const existing = appCtx.secrets.find((s) => s.name === name);
     if (!existing) return { removed: false };
     if (syncRemote) await pushTargets(ctx, userId, appCtx, targetsGithub(existing.target) ? [{ name, value: null }] : [], targetsConvex(existing.target) && name !== "CONVEX_DEPLOY_KEY" ? [{ name, value: null }] : []);

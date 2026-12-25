@@ -43,9 +43,10 @@ async function getConvexDeployKey(userId: Id<"users">, ctx: AppContext): Promise
   if (fromV2) return fromV2;
   const fromV1 = ctx.legacyDeployKey ? await unsealSecret(userId, appSecretScope(ctx.app._id, "CONVEX_DEPLOY_KEY"), ctx.legacyDeployKey) : null;
   if (fromV1) return fromV1;
-  const cxConn = ctx.account?.convex ? toLibConvex(ctx.account.convex) : ctx.legacyConn?.convex;
-  const minted = cxConn ? await resolveProdDeployKeyForProject(userId, cxConn, ctx.app.convexProjectId) : null;
-  if (minted) return minted;
+  for (const cxConn of [ctx.account?.convex && toLibConvex(ctx.account.convex), ctx.legacyConn?.convex]) {
+    const minted = cxConn ? await resolveProdDeployKeyForProject(userId, cxConn, ctx.app.convexProjectId) : null;
+    if (minted) return minted;
+  }
   throw new ConvexError("Connect Convex or store CONVEX_DEPLOY_KEY to sync Convex environment variables.");
 }
 

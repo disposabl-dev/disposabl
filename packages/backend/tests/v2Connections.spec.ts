@@ -8,7 +8,7 @@ import sodium from "libsodium-wrappers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import publishingSchema from "../convex/components/publishing/schema";
-import { unsealSecret } from "../convex/lib/core";
+import { sealSecret, unsealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
 import { SCOPES as V2_SCOPES } from "../convex/v2/connections/parse";
 
@@ -666,5 +666,72 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     );
     expect(remainingAppConns).toEqual([]);
     expect(remainingSecrets).toEqual([]);
+  });
+
+  test("setSecret uses a newly saved CONVEX_DEPLOY_KEY immediately and syncApp falls back to v1 Convex when v2 fails", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Key App",
+        slug: "key-app",
+        platforms: ["web"],
+        githubOwner: "acme",
+        githubRepoName: "key-app",
+        githubRepositoryId: 77,
+        convexProjectId: 77,
+      }),
+    );
+
+    const authHeaders: string[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      const auth = new Headers(init?.headers).get("Authorization") ?? "";
+      authHeaders.push(`${url} :: ${auth}`);
+      if (url.endsWith("/api/v1/update_environment_variables")) {
+        return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.endsWith("/v1/token_details")) {
+        if (auth === "Bearer v2-revoked-token") return new Response("Unauthorized", { status: 401 });
+        if (auth === "Bearer v1-working-token") {
+          return new Response(JSON.stringify({ type: "teamToken", teamId: 202 }), { status: 200, headers: { "Content-Type": "application/json" } });
+        }
+      }
+      if (url.includes("/v1/projects/77/deployment") && auth === "Bearer v1-working-token") {
+        return new Response(JSON.stringify({ name: "happy-otter-77" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      if (url.includes("/v1/deployments/happy-otter-77/create_deploy_key") && auth === "Bearer v1-working-token") {
+        return new Response(JSON.stringify({ deployKey: "prod:happy-otter-77|minted_from_v1" }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1) First-time save of CONVEX_DEPLOY_KEY with sync: true uses the newly saved key right away.
+    const authed = t.withIdentity({ subject: userId });
+    const savedKey = await authed.action(api.v2.connections.index.setSecret, {
+      appId,
+      name: "CONVEX_DEPLOY_KEY",
+      value: "prod:fresh-app-77|fresh_deploy_key",
+      target: "convex",
+      sync: true,
+    });
+    expect(savedKey.syncedConvex).toBe(true);
+    expect(authHeaders.some((h) => h.includes("fresh-app-77.convex.cloud/api/v1/update_environment_variables") && h.includes("Convex prod:fresh-app-77|fresh_deploy_key"))).toBe(true);
+
+    // 2) Without a saved deploy key, syncApp falls back to v1 Convex when v2 Convex returns null.
+    await authed.action(api.v2.connections.index.removeSecret, { appId, name: "CONVEX_DEPLOY_KEY", syncRemote: false });
+    await authed.action(api.v2.connections.index.setSecret, { appId, name: "APP_TOKEN", value: "tok-123", target: "convex", sync: false });
+    const sealedV2 = await sealSecret(userId, "convex:101", "v2-revoked-token");
+    const sealedV1 = await sealSecret(userId, "convex:202", "v1-working-token");
+    await t.run(async (ctx) => {
+      await ctx.db.insert("v2Connections", { userId, convex: { teamId: 101, teamSlug: "v2-team", accessToken: sealedV2 } });
+      await ctx.db.insert("connections", { userId, convex: { teamId: 202, teamSlug: "v1-team", sealedAccessToken: sealedV1 } });
+    });
+
+    const synced = await authed.action(api.v2.connections.index.syncApp, { appId });
+    expect(synced.convexSynced).toEqual(["APP_TOKEN"]);
+    expect(authHeaders.some((h) => h.includes("happy-otter-77.convex.cloud/api/v1/update_environment_variables") && h.includes("Convex prod:happy-otter-77|minted_from_v1"))).toBe(true);
   });
 });
