@@ -6,6 +6,6 @@
     "lint": { "passThroughEnv": ["ALLOW_BREAKING_CHANGES", "DISPOSABL_ALLOW_BREAKING_CHANGES"] },
     "format": { "cache": false },
     "dev": { "cache": false, "persistent": true, "env": ["VITE_CONVEX_URL", "CONVEX_DEPLOYMENT"] },
-    "build": { "dependsOn": ["^build"], "outputs": ["dist/**"], "env": ["VITE_CONVEX_URL"] }
+    "build": { "dependsOn": ["^build"], "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/docs/**", "$TURBO_ROOT$/blog/**", "$TURBO_ROOT$/CHANGELOG.md", "$TURBO_ROOT$/packages/backend/convex/**", "$TURBO_ROOT$/packages/backend/platforms.generated.json", "$TURBO_ROOT$/packages/cli/package.json"], "outputs": ["dist/**"], "env": ["VITE_CONVEX_URL"] }
   }
 }

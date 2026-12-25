@@ -29,7 +29,7 @@
     "./client/mobile-settings": "./client/welcome/mobileSettingsRegistry.ts"
   },
   "dependencies": {
-    "@disposabl/kit": "^1.9.1"
+    "@disposabl/kit": "^1.10.0"
   },
   "peerDependencies": {
     "@convex-dev/auth": "^2.1.0",

@@ -65,6 +65,11 @@ jobs:
         run: |
           bun run --cwd packages/backend generate:platforms
           git diff --exit-code -- packages/backend/platforms.generated.json packages/backend/platforms.generated.ts
+          rm -f packages/backend/platforms.generated.json
+          bun run --cwd packages/backend generate:platforms
+          test -f packages/backend/platforms.generated.json
+          git diff --exit-code -- packages/backend/platforms.generated.json packages/backend/platforms.generated.ts
+          test -z "$(git status --porcelain -- packages/backend packages/cli)"
       - name: Bump the version from changes since the last npm release
         id: release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl'
