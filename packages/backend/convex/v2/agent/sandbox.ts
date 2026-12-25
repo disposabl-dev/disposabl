@@ -794,7 +794,7 @@ export const cleanupCubicleTemplate = internalAction({
     try {
       const box = await client.getBox(boxId);
       if (!box) return;
-      if (deleteBox) {
+      if (deleteBox && !box.labels.setup_sha) {
         await client.deleteBox(box.id, { wait: true });
         return;
       }
@@ -938,12 +938,13 @@ export const refreshCubicleTemplate = internalAction({
       }
       outcome = { provider: "cubicle", updated: !unchanged, firstSetup: isNew, oneVersion, peachCli, peachRuntime, setupSha };
     } finally {
-      let cleaned: boolean;
+      let cancelSafety: boolean;
       if (isNew && !safeForMemoryPause) {
         // Never leave an uninitialized base image parked under the canonical template name.
-        cleaned = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
-        if (!cleaned) {
+        cancelSafety = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
+        if (!cancelSafety) {
           await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: true });
+          cancelSafety = true;
         }
       } else {
         if (!safeForMemoryPause) {
@@ -953,13 +954,14 @@ export const refreshCubicleTemplate = internalAction({
         if (!paused && safeForMemoryPause) {
           paused = await client.pauseBox(boxId, { includeMemory: false, wait: true }).catch(() => null);
         }
-        cleaned = Boolean(paused);
-        if (!cleaned) {
+        cancelSafety = Boolean(paused);
+        if (!cancelSafety) {
           await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: false });
+          cancelSafety = true;
           pauseFailed = true;
         }
       }
-      if (cleaned) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
+      if (cancelSafety) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
     }
     if (pauseFailed) throw new Error(`Failed to pause Cubicle template Box ${templateBoxName}; scheduled cleanup retry.`);
     return outcome;
