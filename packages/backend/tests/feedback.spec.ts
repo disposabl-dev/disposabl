@@ -518,8 +518,9 @@ describe("/api/feedback deployment-JWT relay", () => {
       message: "Self feedback test",
       platform: "web",
     });
-    const res = await t.action(internal.feedback.process, { reportId });
-    expect(res.delivered).toBe(true);
+    await t.finishAllScheduledFunctions(() => new Promise((resolve) => setTimeout(resolve, 5)));
+    const saved = await t.query(internal.feedback.get, { reportId });
+    expect(saved?.status).toBe("forwarded");
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("https://www.disposabl.dev/api/feedback");
     expect(calls[0].auth).toMatch(/^Bearer /);
