@@ -11,6 +11,7 @@ flowchart LR
   preview["preview<br/>previews.state"]
   deployment["deployment<br/>deployments.state"]
   appDomain["appDomain<br/>appDomains.state"]
+  v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
   deployment -.->|"WEB_PENDING (ignore)"| preview
   deployment -.->|"WEB_PUBLISHED (ignore)"| preview
 ```
@@ -445,3 +446,69 @@ From `error`:
 - `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
 - `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` stays put. Updates the error message and DNS diagnostics while remaining in the error state.
 - `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this errored domain is marked as primary.
+
+## v2ConnectionFlow
+
+A short-lived v2 GitHub or Convex OAuth connection handshake, from link generation through one-time callback claim and v2Connections persistence.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "pending" as pending
+  pending : stateHash, expiresAt
+  note right of pending
+Awaiting the one-time OAuth callback
+with the matching state hash.
+  end note
+  state "claimed" as claimed
+  claimed : claimedAt, expiresAt
+  note right of claimed
+OAuth callback claimed the state hash
+and is exchanging the authorization code
+for credentials.
+  end note
+  state "completed" as completed
+  completed : completedAt
+  note right of completed
+Verified credentials were saved to the
+user's v2Connections record.
+  end note
+  state "superseded" as superseded
+  note right of superseded
+Replaced by a newer v2 connection flow
+for the same user and provider.
+  end note
+  state "expired" as expired
+  note right of expired
+Expired after the 10-minute connection
+window elapsed.
+  end note
+  [*] --> pending : START(stateHash) (server) / start
+  pending --> claimed : CLAIM (server) [notExpired] / claim
+  pending --> superseded : SUPERSEDE (server)
+  pending --> expired : EXPIRE after 10 minutes
+  claimed --> completed : COMPLETE(connection) (server) [notExpired, providerMatches] / complete
+  claimed --> superseded : SUPERSEDE (server)
+  claimed --> expired : EXPIRE at expiresAt
+  completed --> [*]
+  superseded --> [*]
+  expired --> [*]
+```
+
+How a row is born:
+
+- `START(stateHash) (server)` → `pending`. Creates a new private v2 OAuth connection link valid for 10 minutes.
+
+From `pending`:
+
+- The clock sends `EXPIRE` after 10 minutes. Expires an unused v2 connection link after 10 minutes.
+- `CLAIM (server)` [notExpired] → `claimed`. Consumes the one-time state hash when the OAuth callback arrives.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link when the user starts a fresh v2 flow for the same provider.
+- `EXPIRE after 10 minutes` → `expired`. Marks the pending connection link expired once its 10-minute window elapses.
+
+From `claimed`:
+
+- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if credential exchange never completes before the original deadline.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified GitHub or Convex connection on the user's v2Connections record and finishes the flow.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when a newer v2 connection flow is started.
+- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if credential persistence never completed in time.

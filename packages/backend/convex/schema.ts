@@ -53,6 +53,57 @@ export const appAuthSettings = v.object({
 export const play = v.object({ clientEmail: v.string(), sealedCredentials: v.string() });
 export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.literal("both"));
 
+// === V2 Connections ===
+const sealed = v.string();
+
+export const v2Github = v.object({
+  owner: v.string(),
+  installationId: v.string(),
+  member: v.object({ id: v.number(), login: v.string() }),
+  userToken: v.optional(sealed),
+  refreshToken: v.optional(sealed),
+});
+export const v2Convex = v.object({
+  teamId: v.number(),
+  teamSlug: v.string(),
+  accessToken: sealed,
+});
+export const v2AppleAuth = v.object({
+  teamId: v.string(),
+  keyId: v.string(),
+  defaultServicesId: v.optional(v.string()),
+  privateKey: sealed,
+});
+export const v2GoogleAuth = v.object({
+  clientId: v.string(),
+  clientSecret: sealed,
+});
+export const v2AppleIosCert = v.object({
+  sha1: v.string(),
+  expiresAt: v.number(),
+  p12: sealed,
+});
+export const v2AppleMacosCert = v.object({
+  identity: v.string(),
+  expiresAt: v.number(),
+  p12: sealed,
+});
+export const v2Apple = v.object({
+  issuerId: v.string(),
+  keyId: v.string(),
+  apiKey: sealed,
+  iosCert: v.optional(v2AppleIosCert),
+  macosCert: v.optional(v2AppleMacosCert),
+});
+export const v2Play = v.object({
+  clientEmail: v.string(),
+  serviceAccount: sealed,
+});
+export const v2AndroidKeystore = v.object({
+  alias: v.string(),
+  keystore: sealed,
+});
+
 export default defineSchema({
   ...authTables,
   ...feedbackTables,
@@ -217,4 +268,38 @@ export default defineSchema({
     durationMs: v.optional(v.number()),
     data: v.optional(v.any()),
   }).index("by_ts", ["ts"]),
+
+  // === V2 ===
+  v2Connections: defineTable({
+    userId: v.id("users"),
+    github: v.optional(v2Github),
+    convex: v.optional(v2Convex),
+    appleAuth: v.optional(v2AppleAuth),
+    googleAuth: v.optional(v2GoogleAuth),
+    apple: v.optional(v2Apple),
+    play: v.optional(v2Play),
+  }).index("by_userId", ["userId"]),
+
+  v2AppConnections: defineTable({
+    appId: v.id("apps"),
+    appleServicesId: v.optional(v.string()),
+    googleAuth: v.optional(v2GoogleAuth),
+    androidKeystore: v.optional(v2AndroidKeystore),
+  }).index("by_appId", ["appId"]),
+
+  v2ConnectionFlows: defineTable({
+    userId: v.id("users"),
+    provider: oauthProvider,
+    state: connectionFlowState,
+  })
+    .index("by_stateHash", ["state.stateHash"])
+    .index("by_userId_and_provider_and_state", ["userId", "provider", "state.kind"])
+    .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
+
+  v2AppSecrets: defineTable({
+    appId: v.id("apps"),
+    name: v.string(),
+    value: sealed,
+    target: secretTarget,
+  }).index("by_appId_and_name", ["appId", "name"]),
 });
