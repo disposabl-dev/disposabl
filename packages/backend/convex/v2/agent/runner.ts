@@ -29,7 +29,7 @@ const BASE_INSTRUCTIONS = [
   "- Read root `AGENTS.md`, `disposabl.json`, and `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (plus `get-started.md` for new apps and `index.md` for all guides).",
   "- Read `apps/app/.one/docs/README.md` for One UI, native navigation (`<Tabs>`, `<Stack>`), and `one/game` APIs.",
   "- Read `packages/backend/node_modules/convex/docs/what-to-use-when.md` for Convex backend and state machine patterns.",
-  "Before shipping any app, replace `apps/app/public/app-icon.png` with a bespoke 1024×1024 opaque PNG (< 1 MB), upload it via `disposabl apps update-branding`, and run the checks in `verify-and-ship.md` (`bun run check`, `bun run lint`, `one check`, `one verify`).",
+  "For newly scaffolded apps (or when `apps/app/public/app-icon.png` is still the default Disposabl starter icon), replace it with a bespoke 1024×1024 opaque PNG (< 1 MB) and upload it via `disposabl apps update-branding`; otherwise preserve existing app branding unless the user asks to change it. Run the checks in `verify-and-ship.md` (`bun run check`, `bun run lint`, `one check`, `one verify`).",
 ].join("\n");
 
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;

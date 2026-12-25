@@ -604,17 +604,19 @@ export const stop = internalAction({
   },
 });
 
+const TEMPLATE_PEACH_KEY_FILE = "/dev/shm/.peach-template.key";
 const TEMPLATE_PROBE_CMD = [
   `echo "ONE=$(command -v one >/dev/null 2>&1 && one version 2>/dev/null || echo none)"`,
   `echo "PEACH=$(command -v peach >/dev/null 2>&1 && peach --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || echo none)"`,
-  `echo "PW=$(find /home/cubicle/.peach/playwright-core /home/user/.peach/playwright-core -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | head -n 1 || echo none)"`,
+  `PW_PATH="$(find /home/cubicle/.peach/playwright-core /home/user/.peach/playwright-core -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | head -n 1 || true)"`,
+  `echo "PW=\${PW_PATH:-none}"`,
   `echo "SYNC=$(grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null && echo ok || echo missing)"`,
   `echo "SETUP_SHA=$(cat '${SETUP_SHA_FILE}' 2>/dev/null || echo none)"`,
 ].join("\n");
 
 const TEMPLATE_SCRUB_CMD = [
   `sudo systemctl stop peach-canvas.service peach-bridge.service 2>/dev/null || true`,
-  `sudo rm -f /tmp/setup-disposabl-sandbox.sh /tmp/peach-canvas.ts /tmp/disposabl-toolchain-sync /tmp/.peach-init.key '${TOOLCHAIN_SYNC_KEY_FILE}' /var/lib/peachd/.init.key /dev/shm/disposabl-env.sh /dev/shm/.peach-init.key /tmp/disposabl-toolchain-sync.log /run/peachd/daemon.json`,
+  `sudo rm -f /tmp/setup-disposabl-sandbox.sh /tmp/peach-canvas.ts /tmp/disposabl-toolchain-sync '${TEMPLATE_PEACH_KEY_FILE}' '${TOOLCHAIN_SYNC_KEY_FILE}' /var/lib/peachd/.init.key /dev/shm/disposabl-env.sh /dev/shm/.peach-init.key /tmp/disposabl-toolchain-sync.log /run/peachd/daemon.json`,
 ].join("\n");
 
 function parseProbe(output: string): Record<string, string> {
@@ -642,8 +644,10 @@ async function fetchSetupAssets() {
 function buildTemplateSyncCommand(opts: { user: "user" | "cubicle"; needsFullSetup: boolean; setupSha: string; hasPeachKey: boolean }) {
   return [
     "set -euo pipefail",
+    `cleanup() { ${TEMPLATE_SCRUB_CMD.replace(/\n/g, "; ")}; }`,
+    "trap cleanup EXIT",
     "chmod 0755 /tmp/disposabl-toolchain-sync",
-    ...(opts.hasPeachKey ? ["chmod 0600 /tmp/.peach-init.key"] : []),
+    ...(opts.hasPeachKey ? [`chmod 0600 '${TEMPLATE_PEACH_KEY_FILE}'`] : []),
     ...(opts.needsFullSetup
       ? [
           "chmod 0755 /tmp/setup-disposabl-sandbox.sh",
@@ -652,11 +656,10 @@ function buildTemplateSyncCommand(opts: { user: "user" | "cubicle"; needsFullSet
       : []),
     `sudo install -m 0755 -o root -g root /tmp/disposabl-toolchain-sync '${TOOLCHAIN_SYNC_PATH}'`,
     ...(opts.hasPeachKey
-      ? [`if [ -r /tmp/.peach-init.key ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ /tmp/.peach-init.key '${TOOLCHAIN_SYNC_KEY_FILE}'; fi`]
+      ? [`if [ -r '${TEMPLATE_PEACH_KEY_FILE}' ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ '${TEMPLATE_PEACH_KEY_FILE}' '${TOOLCHAIN_SYNC_KEY_FILE}'; fi`]
       : []),
     `sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`,
     `sudo mkdir -p /var/lib/disposabl && printf '%s\\n' '${opts.setupSha}' | sudo tee '${SETUP_SHA_FILE}' >/dev/null`,
-    TEMPLATE_SCRUB_CMD,
   ].join("\n");
 }
 
@@ -667,6 +670,32 @@ async function execBoatOrThrow(ctx: ActionCtx, ref: SandboxRef, command: string,
   }
   return res.stdout.trim();
 }
+
+export const finishBoatTemplateSnapshot = internalAction({
+  args: { refKey: v.string(), startedAt: v.number() },
+  handler: async (ctx, { refKey, startedAt }): Promise<{ status: string }> => {
+    const ref: SandboxRef = { ownerId: "system", key: refKey };
+    let stillSaving = false;
+    try {
+      const sliceDeadline = Date.now() + 240_000;
+      const maxDeadline = startedAt + 900_000;
+      for (;;) {
+        const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
+        if (snap.status === "ready") return { status: "ready" };
+        if (snap.status === "failed") throw new Error(`Boat snapshot ${SANDBOX_SNAPSHOT} failed: ${snap.error ?? "unknown error"}`);
+        if (Date.now() >= maxDeadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
+        if (Date.now() >= sliceDeadline) {
+          stillSaving = true;
+          await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, { refKey, startedAt });
+          return { status: "saving" };
+        }
+        await sleep(5_000);
+      }
+    } finally {
+      if (!stillSaving) await boat.destroy(ctx, ref).catch(() => {});
+    }
+  },
+});
 
 export const refreshBoatTemplate = internalAction({
   args: { force: v.optional(v.boolean()) },
@@ -683,22 +712,23 @@ export const refreshBoatTemplate = internalAction({
       if (!isBoatMissing(err)) throw err;
     }
 
-    const ref: SandboxRef = { ownerId: "system", key: `template-sync:${SANDBOX_SNAPSHOT}` };
-    const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
-    if (existing) {
-      if (!force && Date.now() - existing.updatedAt < 15 * 60_000 && !BROKEN_STATES.has(existing.state) && existing.state !== "archived") {
-        return { provider: "boat", skipped: true, reason: "refresh_in_progress" };
+    // Clean up any abandoned template-sync sandboxes left by an earlier hard-killed run (caller holds atomic lock).
+    const prior = await ctx.runQuery(components.boat.sandboxes.list, { ownerId: "system" });
+    for (const stale of prior) {
+      if (stale.key.startsWith(`template-sync:${SANDBOX_SNAPSHOT}`)) {
+        await boat.destroy(ctx, { ownerId: "system", key: stale.key }).catch((e) => { if (!isBoatMissing(e)) throw e; });
       }
-      await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
     }
 
     const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
+    const ref: SandboxRef = { ownerId: "system", key: `template-sync:${SANDBOX_SNAPSHOT}:${crypto.randomUUID().slice(0, 8)}` };
+    let handedOff = false;
     try {
       let row = await boat.create(ctx, {
         ...ref,
         options: { type: "default", noEnv: true, ttlSeconds: 1800, ...(hasSnapshot ? { from: SANDBOX_SNAPSHOT } : {}) },
       });
-      for (let delay = 500, deadline = Date.now() + 150_000; !READY_STATES.has(row.state); ) {
+      for (let delay = 500, deadline = Date.now() + 120_000; !READY_STATES.has(row.state); ) {
         if (BROKEN_STATES.has(row.state)) throw new Error(`Boat template sandbox entered ${row.state}: ${row.lastError ?? ""}`);
         if (Date.now() > deadline) throw new Error("Timed out waiting for Boat template sandbox");
         await sleep(delay);
@@ -713,7 +743,7 @@ export const refreshBoatTemplate = internalAction({
       const beforeRaw = await execBoatOrThrow(ctx, ref, TEMPLATE_PROBE_CMD, 60);
       const before = parseProbe(beforeRaw);
       const needsFullSetup =
-        !hasSnapshot || force || before.SETUP_SHA !== setupSha || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
+        !hasSnapshot || force || before.SETUP_SHA !== setupSha || !before.PW || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
 
       await boat.writeFile(ctx, { ...ref, path: "/tmp/disposabl-toolchain-sync", content: SANDBOX_TOOLCHAIN_SYNC_SCRIPT, encoding: "utf8" });
       if (needsFullSetup) {
@@ -723,13 +753,13 @@ export const refreshBoatTemplate = internalAction({
         ]);
       }
       const peachKey = env.PEACH_API_KEY?.trim() || "";
-      if (peachKey) await boat.writeFile(ctx, { ...ref, path: "/tmp/.peach-init.key", content: peachKey, encoding: "utf8" });
+      if (peachKey) await boat.writeFile(ctx, { ...ref, path: TEMPLATE_PEACH_KEY_FILE, content: peachKey, encoding: "utf8" });
 
       await execBoatOrThrow(
         ctx,
         ref,
         buildTemplateSyncCommand({ user: "user", needsFullSetup, setupSha, hasPeachKey: Boolean(peachKey) }),
-        360,
+        300,
       );
 
       const afterRaw = await execBoatOrThrow(ctx, ref, TEMPLATE_PROBE_CMD, 60);
@@ -742,17 +772,43 @@ export const refreshBoatTemplate = internalAction({
         return { provider: "boat", updated: false, firstSetup: false, oneVersion, peachCli, peachRuntime, setupSha };
       }
 
+      // Hand snapshot polling and temp-sandbox destruction to a separate action so total runtime can exceed 10m safely.
       await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
-      for (let deadline = Date.now() + 240_000; ; ) {
-        const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
-        if (snap.status === "ready") break;
-        if (snap.status === "failed") throw new Error(`Boat snapshot ${SANDBOX_SNAPSHOT} failed: ${snap.error ?? "unknown error"}`);
-        if (Date.now() > deadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
-        await sleep(3_000);
-      }
+      await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, {
+        refKey: ref.key,
+        startedAt: Date.now(),
+      });
+      handedOff = true;
       return { provider: "boat", updated: true, firstSetup: !hasSnapshot, oneVersion, peachCli, peachRuntime, setupSha };
     } finally {
-      await boat.destroy(ctx, ref).catch(() => {});
+      if (!handedOff) await boat.destroy(ctx, ref).catch(() => {});
+    }
+  },
+});
+
+export const cleanupCubicleTemplate = internalAction({
+  args: { boxId: v.string(), deleteBox: v.boolean(), attempt: v.optional(v.number()) },
+  handler: async (ctx, { boxId, deleteBox, attempt = 0 }): Promise<void> => {
+    if (!env.CUBICLE_API_KEY?.trim()) return;
+    const client = getCubicleClient();
+    try {
+      const box = await client.getBox(boxId);
+      if (!box) return;
+      if (deleteBox) {
+        await client.deleteBox(box.id, { wait: true });
+        return;
+      }
+      if (box.state === "paused") return;
+      await client.execCommand(box.id, { argv: ["bash", "-lc", TEMPLATE_SCRUB_CMD], timeoutSeconds: 30 }).catch(() => {});
+      await client.pauseBox(box.id, { includeMemory: false, wait: true });
+    } catch {
+      if (attempt < 10) {
+        await ctx.scheduler.runAfter(Math.min(300_000, 30_000 * (attempt + 1)), internal.v2.agent.sandbox.cleanupCubicleTemplate, {
+          boxId,
+          deleteBox,
+          attempt: attempt + 1,
+        });
+      }
     }
   },
 });
@@ -763,8 +819,9 @@ export const refreshCubicleTemplate = internalAction({
     ctx,
     { force = false },
   ): Promise<{ provider: "cubicle"; skipped?: boolean; reason?: string; updated?: boolean; firstSetup?: boolean; oneVersion?: string; peachCli?: string; peachRuntime?: string; setupSha?: string }> => {
-    void ctx;
     if (!env.CUBICLE_API_KEY?.trim()) return { provider: "cubicle", skipped: true, reason: "CUBICLE_API_KEY not configured" };
+    // Fetch setup assets before creating/starting the Box so fetch errors never leave a bare template behind.
+    const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
     const client = getCubicleClient();
     const envName = SANDBOX_SNAPSHOT.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
     const templateBoxName = cubicleTemplateBoxName(envName);
@@ -782,9 +839,6 @@ export const refreshCubicleTemplate = internalAction({
         wait: true,
       });
     } else {
-      if (!force && box.state !== "paused" && box.state !== "failed") {
-        return { provider: "cubicle", skipped: true, reason: `template_${box.state}` };
-      }
       wasMemorySaved = Boolean(box.memorySaved);
       if (box.state === "paused" || box.state === "failed") {
         try {
@@ -798,10 +852,20 @@ export const refreshCubicleTemplate = internalAction({
       }
     }
 
+    const boxId = box.id;
+    // Safety net: if Convex terminates this action mid-run before finally executes, clean up or delete an uninitialized box.
+    const safetyJobId = await ctx.scheduler.runAfter(9 * 60_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, {
+      boxId,
+      deleteBox: isNew,
+    });
     let safeForMemoryPause = false;
+    let pauseFailed = false;
+    let outcome:
+      | { provider: "cubicle"; updated: boolean; firstSetup: boolean; oneVersion: string; peachCli: string; peachRuntime: string; setupSha: string }
+      | undefined;
     try {
       if (box.state !== "running") {
-        const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { timeoutMs: 150_000 });
+        const ready = await client.waitForBoxState(boxId, CUBICLE_RUNNING, { timeoutMs: 120_000 });
         if (!ready || ready.state !== "running") throw new Error(`Cubicle template ${templateBoxName} failed to start (${ready?.state ?? "missing"}).`);
         box = ready;
       }
@@ -809,13 +873,11 @@ export const refreshCubicleTemplate = internalAction({
       // Best-effort cleanup of legacy Cubicle snapshots replaced by the memory-paused template Box.
       const snapshots = await client.listSnapshots({ limit: 100 }).catch(() => []);
       for (const snap of snapshots) {
-        if (snap.state !== "pending" && (snap.name === envName || snap.box?.name === templateBoxName || snap.box?.id === box.id)) {
+        if (snap.state !== "pending" && (snap.name === envName || snap.box?.name === templateBoxName || snap.box?.id === boxId)) {
           await client.deleteSnapshot(snap.id).catch(() => {});
         }
       }
 
-      const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
-      const boxId = box.id;
       const exec = async (cmd: string, timeoutSeconds: number) => {
         const res = await client.execCommand(boxId, { argv: ["bash", "-lc", cmd], timeoutSeconds });
         if (res.exitCode !== 0 || res.timedOut) {
@@ -827,19 +889,19 @@ export const refreshCubicleTemplate = internalAction({
       const beforeRaw = await exec(TEMPLATE_PROBE_CMD, 60);
       const before = parseProbe(beforeRaw);
       const needsFullSetup =
-        isNew || force || box.labels.setup_sha !== setupSha || before.SETUP_SHA !== setupSha || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
+        isNew || force || box.labels.setup_sha !== setupSha || before.SETUP_SHA !== setupSha || !before.PW || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
 
-      await client.writeFile(box.id, "/tmp/disposabl-toolchain-sync", SANDBOX_TOOLCHAIN_SYNC_SCRIPT, "utf8");
+      await client.writeFile(boxId, "/tmp/disposabl-toolchain-sync", SANDBOX_TOOLCHAIN_SYNC_SCRIPT, "utf8");
       if (needsFullSetup) {
         await Promise.all([
-          client.writeFile(box.id, "/tmp/setup-disposabl-sandbox.sh", setupScript, "utf8"),
-          client.writeFile(box.id, "/tmp/peach-canvas.ts", peachCanvas, "utf8"),
+          client.writeFile(boxId, "/tmp/setup-disposabl-sandbox.sh", setupScript, "utf8"),
+          client.writeFile(boxId, "/tmp/peach-canvas.ts", peachCanvas, "utf8"),
         ]);
       }
       const peachKey = env.PEACH_API_KEY?.trim() || "";
-      if (peachKey) await client.writeFile(box.id, "/tmp/.peach-init.key", peachKey, "utf8");
+      if (peachKey) await client.writeFile(boxId, TEMPLATE_PEACH_KEY_FILE, peachKey, "utf8");
 
-      await exec(buildTemplateSyncCommand({ user: "cubicle", needsFullSetup, setupSha, hasPeachKey: Boolean(peachKey) }), 420);
+      await exec(buildTemplateSyncCommand({ user: "cubicle", needsFullSetup, setupSha, hasPeachKey: Boolean(peachKey) }), 300);
       safeForMemoryPause = true;
 
       const afterRaw = await exec(TEMPLATE_PROBE_CMD, 60);
@@ -860,7 +922,7 @@ export const refreshCubicleTemplate = internalAction({
         box.labels.sync_version === TOOLCHAIN_SYNC_VERSION;
 
       if (!unchanged) {
-        await client.updateBox(box.id, {
+        await client.updateBox(boxId, {
           labels: {
             app: "disposabl",
             role: "template",
@@ -874,16 +936,33 @@ export const refreshCubicleTemplate = internalAction({
           },
         });
       }
-      return { provider: "cubicle", updated: !unchanged, firstSetup: isNew, oneVersion, peachCli, peachRuntime, setupSha };
+      outcome = { provider: "cubicle", updated: !unchanged, firstSetup: isNew, oneVersion, peachCli, peachRuntime, setupSha };
     } finally {
-      if (!safeForMemoryPause) {
-        await client.execCommand(box.id, { argv: ["bash", "-lc", TEMPLATE_SCRUB_CMD], timeoutSeconds: 30 }).catch(() => {});
+      let cleaned: boolean;
+      if (isNew && !safeForMemoryPause) {
+        // Never leave an uninitialized base image parked under the canonical template name.
+        cleaned = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
+        if (!cleaned) {
+          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: true });
+        }
+      } else {
+        if (!safeForMemoryPause) {
+          await client.execCommand(boxId, { argv: ["bash", "-lc", TEMPLATE_SCRUB_CMD], timeoutSeconds: 30 }).catch(() => {});
+        }
+        let paused = await client.pauseBox(boxId, { includeMemory: safeForMemoryPause, wait: true }).catch(() => null);
+        if (!paused && safeForMemoryPause) {
+          paused = await client.pauseBox(boxId, { includeMemory: false, wait: true }).catch(() => null);
+        }
+        cleaned = Boolean(paused);
+        if (!cleaned) {
+          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: false });
+          pauseFailed = true;
+        }
       }
-      const paused = await client.pauseBox(box.id, { includeMemory: safeForMemoryPause, wait: true }).catch(() => null);
-      if (!paused && safeForMemoryPause) {
-        await client.pauseBox(box.id, { includeMemory: false, wait: true }).catch(() => {});
-      }
+      if (cleaned) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
     }
+    if (pauseFailed) throw new Error(`Failed to pause Cubicle template Box ${templateBoxName}; scheduled cleanup retry.`);
+    return outcome;
   },
 });
 
@@ -892,18 +971,8 @@ export const refreshTemplates = internalAction({
     provider: v.optional(v.union(v.literal("both"), v.literal("boat"), v.literal("cubicle"))),
     force: v.optional(v.boolean()),
   },
-  handler: async (ctx, { provider = "both", force = false }): Promise<{ scheduled: string[] }> => {
-    const scheduled: string[] = [];
-    if (provider !== "cubicle" && env.BOAT_API_KEY.trim()) {
-      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshBoatTemplate, { force });
-      scheduled.push("boat");
-    }
-    if (provider !== "boat" && env.CUBICLE_API_KEY?.trim()) {
-      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshCubicleTemplate, { force });
-      scheduled.push("cubicle");
-    }
-    return { scheduled };
-  },
+  handler: async (ctx, args): Promise<{ scheduled: string[]; skipped: string[] }> =>
+    ctx.runMutation(internal.v2.agent.index.refreshTemplates, args),
 });
 
 export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput> {

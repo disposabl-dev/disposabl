@@ -1,10 +1,10 @@
 import { vStreamArgs, vStreamUIMessagesReturnValue } from "@convex-dev/agent";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { createFunctionHandle, paginationOptsValidator } from "convex/server";
+import { createFunctionHandle, getFunctionName, paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "../../_generated/api";
-import { mutation, query } from "../../_generated/server";
+import { env, internalMutation, mutation, query } from "../../_generated/server";
 
 const metadataArg = v.record(v.string(), v.any());
 const attachmentArg = v.object({
@@ -110,5 +110,49 @@ export const stopMessage = mutation({
   handler: async (ctx, { threadId }) => {
     const userId = await requireUserId(ctx);
     return await ctx.runMutation(components.agentV2.messages.stopMessage, { userId, ...(threadId !== undefined && { threadId }) });
+  },
+});
+
+const matchesFn = (stored: string, fnName: string) =>
+  stored === fnName || stored === fnName.replace(":", ".js:");
+
+export const refreshTemplates = internalMutation({
+  args: {
+    provider: v.optional(v.union(v.literal("both"), v.literal("boat"), v.literal("cubicle"))),
+    force: v.optional(v.boolean()),
+  },
+  returns: v.object({ scheduled: v.array(v.string()), skipped: v.array(v.string()) }),
+  handler: async (ctx, { provider = "both", force = false }) => {
+    const scheduled: string[] = [];
+    const skipped: string[] = [];
+    const active = await ctx.db.system
+      .query("_scheduled_functions")
+      .filter((q) => q.or(q.eq(q.field("state.kind"), "pending"), q.eq(q.field("state.kind"), "inProgress")))
+      .collect();
+    const isActive = (names: string[]) => active.some((job) => names.some((n) => matchesFn(job.name, n)));
+
+    if (provider !== "cubicle" && env.BOAT_API_KEY.trim()) {
+      const boatFns = [
+        getFunctionName(internal.v2.agent.sandbox.refreshBoatTemplate),
+        getFunctionName(internal.v2.agent.sandbox.finishBoatTemplateSnapshot),
+      ];
+      if (isActive(boatFns)) skipped.push("boat");
+      else {
+        await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshBoatTemplate, { force });
+        scheduled.push("boat");
+      }
+    }
+    if (provider !== "boat" && env.CUBICLE_API_KEY?.trim()) {
+      const cubicleFns = [
+        getFunctionName(internal.v2.agent.sandbox.refreshCubicleTemplate),
+        getFunctionName(internal.v2.agent.sandbox.cleanupCubicleTemplate),
+      ];
+      if (isActive(cubicleFns)) skipped.push("cubicle");
+      else {
+        await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshCubicleTemplate, { force });
+        scheduled.push("cubicle");
+      }
+    }
+    return { scheduled, skipped };
   },
 });

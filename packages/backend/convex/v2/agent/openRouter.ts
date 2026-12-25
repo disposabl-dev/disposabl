@@ -6,6 +6,7 @@ import { reserve } from "../billing";
 
 const OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1";
 export const MODEL_ID = "subquadratic/subq-savant-1.5";
+const NATIVE_SEARCH_PROVIDERS = /^(openai|anthropic|google|x-ai|perplexity|meta|meta-llama)\//i;
 const MAX_BUDGET_TEXT = 8_000;
 const MODEL_SPEC: FxCustomProviderModel = {
   contextWindow: 4_194_304,
@@ -102,7 +103,11 @@ export function createOpenRouterRuntime(p: {
         budgetMessages = summarizeBudgetMessages(body.messages);
         const tools = Array.isArray(body.tools) ? [...body.tools] : [];
         if (purpose === "agent" && !tools.some((t) => t && typeof t === "object" && (t as { type?: string }).type === "openrouter:web_search")) {
-          tools.push({ type: "openrouter:web_search" });
+          tools.push(
+            NATIVE_SEARCH_PROVIDERS.test(model)
+              ? { type: "openrouter:web_search" }
+              : { type: "openrouter:web_search", parameters: { engine: "parallel" } },
+          );
         }
         Object.assign(body, {
           user: p.userId,
