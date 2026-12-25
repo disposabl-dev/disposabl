@@ -4,7 +4,6 @@ import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
-  agentThreadState,
   appDomainState,
   connectionFlowState,
   deploymentState,
@@ -88,48 +87,6 @@ export default defineSchema({
     .index("by_stateHash", ["state.stateHash"])
     .index("by_userId_and_provider_and_state", ["userId", "provider", "state.kind"])
     .index("by_state_expiresAt", ["state.kind", "state.expiresAt"]),
-
-  agentThreads: defineTable({
-    userId: v.id("users"),
-    threadId: v.string(),
-    state: agentThreadState,
-    lastInputTokens: v.number(),
-    lastCachedInputTokens: v.number(),
-    lastOutputTokens: v.number(),
-    lastCostUsd: v.number(),
-    totalInputTokens: v.number(),
-    totalCachedInputTokens: v.number(),
-    totalOutputTokens: v.number(),
-    totalCostUsd: v.number(),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- tracks latest user message order to skip steering DB scans
-    lastUserOrder: v.optional(v.number()),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- coordinates 5-minute warm sandbox idle teardown
-    lastTurnFinishedAt: v.optional(v.number()),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- sub-cent AI cost remainder awaiting the next whole credit deduction
-    pendingAiNanos: v.optional(v.number()),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- tracks active Boat sandbox compute metering heartbeat
-    sandboxBillingActive: v.optional(v.boolean()),
-    // eslint-disable-next-line machines/no-optional-on-machine-tables -- timestamp through which Boat sandbox compute minutes have been billed
-    sandboxBilledThroughAt: v.optional(v.number()),
-  }).index("by_userId", ["userId"]),
-
-  fxSessions: defineTable({
-    userId: v.id("users"),
-    threadId: v.string(),
-    headCursor: v.union(v.string(), v.null()),
-    checkpointThrough: v.optional(v.string()),
-    checkpointStorageId: v.optional(v.id("_storage")),
-  }).index("by_threadId", ["threadId"]),
-
-  fxJournal: defineTable({
-    threadId: v.string(),
-    seq: v.number(),
-    idempotencyKey: v.string(),
-    data: v.optional(v.bytes()),
-    storageId: v.optional(v.id("_storage")),
-  })
-    .index("by_threadId_and_seq", ["threadId", "seq"])
-    .index("by_threadId_and_key", ["threadId", "idempotencyKey"]),
 
   apps: defineTable({
     userId: v.id("users"),
@@ -258,28 +215,4 @@ export default defineSchema({
     durationMs: v.optional(v.number()),
     data: v.optional(v.any()),
   }).index("by_ts", ["ts"]),
-
-  cubicleSandboxes: defineTable({
-    ownerId: v.string(),
-    key: v.string(),
-    boxId: v.string(),
-    boxName: v.string(),
-    org: v.optional(v.string()),
-    status: v.string(),
-    snapshotId: v.optional(v.string()),
-    size: v.optional(v.string()),
-    memorySaved: v.optional(v.boolean()),
-    failure: v.optional(v.string()),
-    previewPort: v.optional(v.number()),
-    previewUrl: v.optional(v.string()),
-    previewToken: v.optional(v.string()),
-    previewBrowserUrl: v.optional(v.string()),
-    previewExpiresAt: v.optional(v.string()),
-    sshHost: v.optional(v.string()),
-    sshCommand: v.optional(v.string()),
-    sshHostKey: v.optional(v.string()),
-    updatedAt: v.number(),
-  })
-    .index("by_ownerId_key", ["ownerId", "key"])
-    .index("by_boxId", ["boxId"]),
 });

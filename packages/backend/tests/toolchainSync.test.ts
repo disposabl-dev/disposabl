@@ -7,7 +7,7 @@ import {
   TOOLCHAIN_SYNC_KEY_FILE,
   TOOLCHAIN_SYNC_MARKER,
   TOOLCHAIN_SYNC_PATH,
-} from "../convex/agent/toolchainSync";
+} from "../convex/v2/agent/toolchainSync";
 
 function assertValidBash(script: string) {
   const res = Bun.spawnSync(["bash", "-n"], {
@@ -40,7 +40,7 @@ describe("sandbox toolchain background sync", () => {
   });
 
   test("toolchainSync.ts avoids Node Buffer global so Convex V8 analysis succeeds", () => {
-    const source = readFileSync(resolve(import.meta.dir, "../convex/agent/toolchainSync.ts"), "utf8");
+    const source = readFileSync(resolve(import.meta.dir, "../convex/v2/agent/toolchainSync.ts"), "utf8");
     expect(source).not.toContain("Buffer.from");
   });
 

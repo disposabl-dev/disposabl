@@ -14,7 +14,7 @@ import { components } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
-import { createBashTool, prepareTurn } from "./sandbox";
+import { createSandboxTools, detectImageMime, prepareTurn } from "./sandbox";
 
 const INLINE_MAX = 32 * 1024;
 const YIELD_BUDGET_MS = 270_000;
@@ -23,16 +23,6 @@ const MAX_OUTPUT_CONTINUATIONS = 16;
 const REFUSED_TEXT = "Request was refused by the model.";
 
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
-const detectImageMime = (b: Uint8Array): string | null =>
-  b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
-    ? "image/png"
-    : b.length >= 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff
-      ? "image/jpeg"
-      : b.length >= 6 && b[0] === 0x47 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x38
-        ? "image/gif"
-        : b.length >= 12 && b[0] === 0x52 && b[1] === 0x49 && b[2] === 0x46 && b[3] === 0x46 && b[8] === 0x57 && b[9] === 0x45 && b[10] === 0x42 && b[11] === 0x50
-          ? "image/webp"
-          : null;
 
 async function buildPromptBlocks(ctx: ActionCtx, userId: string, content: unknown): Promise<FxPromptBlock[]> {
   if (typeof content === "string") return content.trim() ? [{ type: "text", text: content.trim() }] : [];
@@ -294,7 +284,7 @@ export const runStep = internalAction({
       model: { id: MODEL_ID, effort: "max" },
       sessionId: threadId,
       instructions: BASE_INSTRUCTIONS,
-      tools: [createBashTool({ ctx, userId, login, isHalted })],
+      tools: createSandboxTools({ ctx, userId, login, isHalted }),
       credentials: async () => ({ apiKey: openRouter.apiKey }),
       fetch: openRouter.fetch,
       observe: openRouter.observe,

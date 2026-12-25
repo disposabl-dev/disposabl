@@ -1,4 +1,4 @@
-import { useAction, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import { useAction, useConvexAuth, useMutation, usePaginatedQuery, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
@@ -208,6 +208,15 @@ export type WorkspaceBackendData = {
   chat: WorkspaceChatData
 }
 
+const HISTORY_PAGE_SIZE = 20
+
+const inferAttachmentKind = (mime = '', name = ''): 'image' | 'video' | 'file' =>
+  mime.toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(name)
+    ? 'image'
+    : mime.toLowerCase().startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(name)
+      ? 'video'
+      : 'file'
+
 const summarizeToolInput = (input: unknown): string => {
   const r = input && typeof input === 'object' ? (input as Record<string, unknown>) : null
   const c = r
@@ -378,8 +387,6 @@ export function useLiveWorkspaceData(
   options: { chatVisible?: boolean; previewsVisible?: boolean; authReady?: boolean } = {},
 ): WorkspaceBackendData {
   const { chatVisible = true, previewsVisible = true, authReady = true } = options
-  const [visibleLimit, setVisibleLimit] = useState(5)
-  const [loadingEarlier, setLoadingEarlier] = useState(false)
   const lastHistoryRef = useRef<{
     messages: ChatMessageItem[]
     hasMore: boolean
@@ -400,14 +407,91 @@ export function useLiveWorkspaceData(
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
-  const liveHistory = useQuery(
-    api.agent.index.listHistory,
-    chatVisible ? { limit: visibleLimit } : 'skip',
+  const liveStatus = useQuery(api.v2.agent.index.getStatus, chatVisible ? {} : 'skip')
+  const {
+    results: paginatedMessages,
+    status: paginationStatus,
+    loadMore,
+  } = usePaginatedQuery(
+    api.v2.agent.index.getMessages,
+    chatVisible ? { streamArgs: { kind: 'deltas', cursors: [] } } : 'skip',
+    { initialNumItems: HISTORY_PAGE_SIZE },
   )
+  const liveHistory = useMemo(() => {
+    if (paginationStatus === 'LoadingFirstPage') return undefined
+    const isActive = Boolean(liveStatus?.isActive)
+    const activeOrder = liveStatus?.activeOrder ?? null
+    const rawMessages = [...paginatedMessages]
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)
+    const mapped: ChatMessageItem[] = rawMessages.map((m) => {
+      const parts = Array.isArray(m.parts) ? m.parts : []
+      const attachments: ChatMessageItem['attachments'] = []
+      const toolSteps: ChatMessageItem['toolSteps'] = []
+      for (const raw of parts) {
+        if (!raw || typeof raw !== 'object') continue
+        const p = raw as Record<string, unknown>
+        if (p.type === 'file' && typeof p.url === 'string' && p.url) {
+          const filename = typeof p.filename === 'string' ? p.filename : 'Attachment'
+          const mediaType = typeof p.mediaType === 'string' ? p.mediaType : undefined
+          attachments.push({
+            kind: inferAttachmentKind(mediaType, filename),
+            url: p.url,
+            filename,
+            ...(mediaType ? { mediaType } : {}),
+          })
+        } else if (typeof p.type === 'string' && p.type.startsWith('tool-')) {
+          const out = p.output
+          const exitCode =
+            out &&
+            typeof out === 'object' &&
+            typeof (out as { exitCode?: unknown }).exitCode === 'number'
+              ? (out as { exitCode: number }).exitCode
+              : undefined
+          toolSteps.push({
+            name: p.type.slice(5),
+            command: summarizeToolInput(p.input),
+            state: typeof p.state === 'string' ? p.state : 'done',
+            ...(exitCode !== undefined ? { exitCode } : {}),
+          })
+        }
+      }
+      const role: 'user' | 'assistant' = m.role === 'user' ? 'user' : 'assistant'
+      const working =
+        role === 'assistant' &&
+        (m.status === 'streaming' ||
+          m.status === 'pending' ||
+          (isActive && activeOrder !== null && m.order >= activeOrder))
+      return {
+        id: m.id,
+        key: m.key,
+        order: m.order,
+        role,
+        status: m.status,
+        text: m.text ?? '',
+        createdAt: m._creationTime,
+        working,
+        attachments,
+        toolSteps,
+      }
+    })
+    return {
+      messages: mapped,
+      hasMore: paginationStatus === 'CanLoadMore' || paginationStatus === 'LoadingMore',
+      isActive,
+      activeOrder,
+      threadId: liveStatus?.threadId ?? null,
+    }
+  }, [
+    liveStatus?.activeOrder,
+    liveStatus?.isActive,
+    liveStatus?.threadId,
+    paginatedMessages,
+    paginationStatus,
+  ])
   useEffect(() => {
     if (liveHistory) {
       lastHistoryRef.current = liveHistory
-      setLoadingEarlier(false)
     }
   }, [liveHistory])
   const effectiveHistory = liveHistory ?? lastHistoryRef.current
@@ -416,12 +500,21 @@ export function useLiveWorkspaceData(
       ? effectiveHistory.threadId
       : null
 
-  // O(1) incremental stream sync: metadata query only re-runs on stream start/finish,
-  // and delta query only reads new chunks after each stream's local cursor.
-  const streamMeta = useQuery(
-    api.agent.index.getActiveStreamMeta,
-    activeThreadId ? { threadId: activeThreadId } : 'skip',
+  // O(1) incremental stream sync via v2/agent getMessages streamArgs.
+  const streamListPage = useQuery(
+    api.v2.agent.index.getMessages,
+    activeThreadId
+      ? {
+          threadId: activeThreadId,
+          paginationOpts: { numItems: 1, cursor: null },
+          streamArgs: { kind: 'list', startOrder: 0 },
+        }
+      : 'skip',
   )
+  const streamMeta = useMemo(() => {
+    if (!activeThreadId || streamListPage?.streams?.kind !== 'list') return undefined
+    return streamListPage.streams.messages.filter((s) => s.status === 'streaming')
+  }, [activeThreadId, streamListPage?.streams])
   const streamAccRef = useRef<Map<string, StreamAccum>>(new Map())
   const [streamCursors, setStreamCursors] = useState<Array<{ streamId: string; cursor: number }>>(
     [],
@@ -468,12 +561,17 @@ export function useLiveWorkspaceData(
     )
   }, [activeThreadId, streamMeta])
 
-  const deltaBatch = useQuery(
-    api.agent.index.getStreamDeltas,
+  const deltaPage = useQuery(
+    api.v2.agent.index.getMessages,
     activeThreadId && streamCursors.length > 0
-      ? { threadId: activeThreadId, cursors: streamCursors }
+      ? {
+          threadId: activeThreadId,
+          paginationOpts: { numItems: 1, cursor: null },
+          streamArgs: { kind: 'deltas', cursors: streamCursors },
+        }
       : 'skip',
   )
+  const deltaBatch = deltaPage?.streams?.kind === 'deltas' ? deltaPage.streams.deltas : undefined
 
   useEffect(() => {
     if (!deltaBatch?.length) return
@@ -516,8 +614,8 @@ export function useLiveWorkspaceData(
     setStreamCursors(nextCursors)
   }, [activeThreadId, deltaBatch])
 
-  const sendMutation = useMutation(api.agent.index.sendMessage)
-  const stopMutation = useMutation(api.agent.index.stopMessage)
+  const sendMutation = useMutation(api.v2.agent.index.sendMessage)
+  const stopMutation = useMutation(api.v2.agent.index.stopMessage)
   const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
 
   const apps: AppItem[] = useMemo(() => {
@@ -642,11 +740,11 @@ export function useLiveWorkspaceData(
     prevChatActiveRef.current = isActive
   }, [effectiveHistory?.isActive, refreshBalance])
 
+  const loadingEarlier = paginationStatus === 'LoadingMore'
   const loadEarlierMessages = useCallback(() => {
-    if (!effectiveHistory?.hasMore || loadingEarlier) return
-    setLoadingEarlier(true)
-    setVisibleLimit((prev) => prev + 5)
-  }, [effectiveHistory?.hasMore, loadingEarlier])
+    if (paginationStatus !== 'CanLoadMore') return
+    loadMore(HISTORY_PAGE_SIZE)
+  }, [loadMore, paginationStatus])
 
   const sendChatMessage = useCallback(
     async (text: string, attachments: SendAttachmentInput[] = []) => {
@@ -662,9 +760,10 @@ export function useLiveWorkspaceData(
                 ...(filename ? { filename } : {}),
               }))
             : undefined,
+        ...(activeLiveAppId ? { metadata: { appId: String(activeLiveAppId) } } : {}),
       })
     },
-    [sendMutation],
+    [activeLiveAppId, sendMutation],
   )
 
   const stopChatMessage = useCallback(async () => {
@@ -692,7 +791,7 @@ export function useLiveWorkspaceData(
     () => ({
       messages: liveMessages,
       hasMoreMessages: Boolean(effectiveHistory?.hasMore),
-      remainingEarlierCount: 5,
+      remainingEarlierCount: HISTORY_PAGE_SIZE,
       loadingEarlier,
       loadEarlierMessages,
       chatLoading: chatVisible && effectiveHistory === null,

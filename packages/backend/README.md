@@ -315,8 +315,8 @@ to the original build.
 ## Exposing an internal function
 
 Use the kit builders in a TypeScript module under `convex/`. For example,
-[`users.me`](convex/users.ts) is available at `GET /api/users/me` and as the
-`users_me` MCP tool. Use `userId` as the stable identifier. Password accounts
+[`v2/users.profile`](convex/v2/users.ts) is available at `GET /api/v2/users/profile` and as the
+`v2_users_profile` MCP tool. Use `userId` as the stable identifier. Password accounts
 have a username. Google and Apple accounts return `username: null` and a
 provider label such as `"Apple account"`. Neither endpoint shares the email.
 
@@ -382,50 +382,41 @@ arguments directly. The kit validates them and handles Convex serialization.
 The second example assumes a `save` mutation accepting `title` and `tags`.
 
 ```sh
-curl "$CONVEX_SITE_URL/api/users/me" -H "Authorization: Bearer $API_KEY"
+curl "$CONVEX_SITE_URL/api/v2/users/profile" -H "Authorization: Bearer $API_KEY"
 curl "$CONVEX_SITE_URL/api/items/save" -H "Authorization: Bearer $API_KEY" \
   --json '{"title":"Draft","tags":["work"]}'
 ```
 
 ## Agent messages
 
-Each user has a single persistent chat thread (`agentThreads`) backed by `@convex-dev/agent`, so callers across web, mobile, MCP, and CLI never manage or pass a `threadId`. The agent uses `subquadratic/subq-savant-1.5` through [Convex AI Gateway](https://docs.convex.dev/ai-gateway/setup)
-and runs its `bash` tool inside a persistent per-user [Boat](https://boat.dev) sandbox via `@boatdev/convex`
-(`ownerId` and `key` are both `userId`). Set `BOAT_API_KEY` on the Convex deployment and use a deployment with
-Gateway access. The workflow starts or resumes the sandbox before `streamText` and stops it when the turn ends.
-On every sandbox create or resume, the backend injects environment variables so the Disposabl CLI
-(`DISPOSABL_API_KEY` and `DISPOSABL_API_ORIGIN`, using a managed per-turn API key that is revoked when the sandbox stops)
-and, when connected, GitHub (`GH_TOKEN`, `GITHUB_TOKEN`, and HTTPS git credentials) and Convex
-(`CONVEX_OVERRIDE_ACCESS_TOKEN`, `CONVEX_ACCESS_TOKEN`) are authenticated automatically.
-The corresponding MCP tools and key scopes are `agent_sendMessage`, `agent_getMessages`, `agent_stopMessage` and `agent_getUsage`.
+Each user has a persistent chat thread managed by the `agentV2` local component (`convex/v2/components/agent/`), so callers across web, mobile, MCP, and CLI can omit `threadId` to continue their latest thread. The agent runs `subquadratic/subq-savant-1.5` via OpenRouter with `bash`, `view_image`, and live web search inside a persistent per-user Boat or Cubicle sandbox (selected by `DISPOSABL_SANDBOX_PROVIDER`).
+Sandboxes start lazily on the first tool call and auto-authenticate the Disposabl CLI (`DISPOSABL_API_KEY` and `DISPOSABL_API_ORIGIN`, revoked when the sandbox stops), GitHub (`GH_TOKEN`, `GITHUB_TOKEN`), and Convex (`CONVEX_OVERRIDE_ACCESS_TOKEN`, `CONVEX_ACCESS_TOKEN`).
+The corresponding MCP tools and key scopes are `v2_agent_sendMessage`, `v2_agent_getMessages`, `v2_agent_getStatus`, and `v2_agent_stopMessage`.
 
 To exercise a tool call, send a message and read your persistent chat as it streams.
 
 ```sh
-curl -fsS "$CONVEX_SITE_URL/api/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
+curl -fsS "$CONVEX_SITE_URL/api/v2/agent/sendMessage" -H "Authorization: Bearer $API_KEY" \
   --json '{"message":"Run uname -a with bash and report the result."}'
-curl -fsSG "$CONVEX_SITE_URL/api/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
+curl -fsSG "$CONVEX_SITE_URL/api/v2/agent/getMessages" -H "Authorization: Bearer $API_KEY" \
   --data-urlencode 'args={"paginationOpts":{"cursor":null,"numItems":20},"streamArgs":{"kind":"list"}}'
-curl -fsSG "$CONVEX_SITE_URL/api/agent/getUsage" -H "Authorization: Bearer $API_KEY"
+curl -fsSG "$CONVEX_SITE_URL/api/v2/agent/getStatus" -H "Authorization: Bearer $API_KEY"
 ```
 
-`sendMessage` returns `{ userMessageId, steered }`. If a turn is already running when another message arrives, the message is saved into the thread (`steered: true`) and picked up at the next workflow step boundary without restarting the sandbox or launching a competing workflow. Each model call, including continuations after a tool result, runs in a separate Workflow action. A turn can use up to eight model calls, with tools disabled on the last call.
-
-`agentThreads` runs as a native `@convex-dev/state-machines` lifecycle (`idle` ↔ `running` → `stopping` → `idle`), coordinating active workflows, mid-run steering, and stop boundaries. `getUsage` reports the latest and cumulative input, cached-input, and output token counts, cache hit rate, and gateway cost.
+`sendMessage` returns `{ threadId, userMessageId, assistantMessageId, steered }`. If a turn is already running when another message arrives, the message is saved into the thread (`steered: true`) and picked up mid-turn without restarting the sandbox or launching a competing workflow.
 
 To send files, use `api.files.generateUploadUrl` with the file's content type,
 then upload using the returned method and exact `contentType` header. Pass
 `attachments: [{ fileId, storageId, filename }]` with or without `message`.
 Include the POST response's `storageId` on first use. Omit it for PUT uploads.
-The filename is optional. [`sendMessage`](convex/agent/internal.ts)
-checks the uploaded media type for images, PDFs, MP3/WAV audio and text files
-supported by `@convex-dev/ai-sdk-provider`. Attachments can be up to 100 MB per
-file and 500 MB combined per message.
+The filename is optional. [`sendMessage`](convex/v2/agent/internal.ts)
+resolves attachment metadata from the files component. Attachments can be up to
+100 MB per file and 500 MB combined per message.
 
 Pass `continueCursor` as the next page's `paginationOpts.cursor`. For live
 updates, pass `streamArgs: { kind: "deltas", cursors: [{ streamId, cursor: 0 }] }`
 using an ID from `streams.messages`. Advance the cursor to the last delta's
-`end`. POST `{}` to `/api/agent/stopMessage` to cancel the active reply and any
+`end`. POST `{}` to `/api/v2/agent/stopMessage` to cancel the active reply and any
 queued steered messages. Before a user's first message, reads return an empty
 page and stop returns `false`.
 

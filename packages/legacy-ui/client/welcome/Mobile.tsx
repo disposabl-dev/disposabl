@@ -335,7 +335,7 @@ function DeleteAccount({
   close: () => void
 }) {
   const { signOut } = useAuthActions()
-  const deleteAccount = useMutation(backendApi.users.deleteAccount)
+  const deleteAccount = useMutation(backendApi.v2.users.deleteAccount)
   const [confirming, setConfirming] = useState(false)
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')

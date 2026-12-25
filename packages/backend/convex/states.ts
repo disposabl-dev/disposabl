@@ -98,25 +98,6 @@ export const connectionFlowState = v.union(
   v.object({ kind: v.literal("expired") }),
 );
 
-export const agentThreadState = v.union(
-  v.object({
-    kind: v.literal("idle"),
-    stoppedThroughOrder: v.number(),
-  }),
-  v.object({
-    kind: v.literal("running"),
-    workflowId: v.string(),
-    activeOrder: v.number(),
-    stoppedThroughOrder: v.number(),
-  }),
-  v.object({
-    kind: v.literal("stopping"),
-    workflowId: v.string(),
-    activeOrder: v.number(),
-    stoppedThroughOrder: v.number(),
-  }),
-);
-
 export const previewState = v.union(
   v.object({ kind: v.literal("pending") }),
   v.object({ kind: v.literal("published"), publishedAt: v.number() }),

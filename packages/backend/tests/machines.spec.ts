@@ -3,7 +3,6 @@ import {
   listHistoryOf,
   listWorkerJobs,
   register as registerStateMachines,
-  runAsInternal,
 } from "@convex-dev/state-machines/test";
 import { DESKTOP_REQUEST_LIFETIME_MS } from "@disposabl/kit/server/auth/desktop";
 import { convexTest } from "convex-test";
@@ -14,7 +13,6 @@ import { api, internal } from "../convex/_generated/api";
 import { CONNECTION_FLOW_TTL_MS } from "../convex/connections/machine";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import { DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/deployments/machine";
-import { agentThread, machines } from "../convex/machines";
 import publishingSchema from "../convex/components/publishing/schema";
 import schema from "../convex/schema";
 
@@ -443,97 +441,17 @@ describe("disposabl native state machines end-to-end", () => {
     expect(purged.deletedFiles).toBe(1);
   });
 
-  test("agentThread: idle -> running -> stopping -> handoff steered -> complete + internal-only viewer", async () => {
-    const { t, stateMachines } = setupTest();
-    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    const authed = t.withIdentity({ subject: userId });
-
-    const threadRowId = await t.run((ctx) =>
-      runAsInternal(machines, ctx, async (inner) => {
-        const created = await agentThread.create(
-          inner,
-          {
-            userId,
-            threadId: "thread-1",
-            lastInputTokens: 0,
-            lastCachedInputTokens: 0,
-            lastOutputTokens: 0,
-            lastCostUsd: 0,
-            totalInputTokens: 0,
-            totalCachedInputTokens: 0,
-            totalOutputTokens: 0,
-            totalCostUsd: 0,
-          },
-          { type: "CREATE" },
-        );
-        await agentThread.send(inner, created.id, {
-          type: "START_TURN",
-          workflowId: "wf-1",
-          activeOrder: 1,
-        });
-        return created.id;
-      }),
-    );
-
-    expect(await authed.query(api.agent.index.getStatus, {})).toEqual({
-      threadId: "thread-1",
-      isActive: true,
-      activeOrder: 1,
-    });
-
-    await t.mutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: 3 });
-    expect((await authed.query(api.agent.index.getStatus, {})).activeOrder).toBe(3);
-
-    // Backwards order is rejected
-    await t.mutation(internal.agent.internal.advanceActiveOrder, { userId, activeOrder: 2 });
-    expect((await authed.query(api.agent.index.getStatus, {})).activeOrder).toBe(3);
-
-    // Stop -> message sent while stopping -> HANDOFF_STEERED transitions stopping -> running (not dropped!)
-    await t.run((ctx) =>
-      runAsInternal(machines, ctx, async (inner) => {
-        await agentThread.send(inner, threadRowId, { type: "REQUEST_STOP", stoppedThroughOrder: 3 });
-        const wrongWf = await agentThread.trySend(inner, threadRowId, { type: "COMPLETE_TURN", workflowId: "wf-old" });
-        expect(wrongWf.status).toBe("rejected");
-        await agentThread.send(inner, threadRowId, {
-          type: "HANDOFF_STEERED",
-          workflowId: "wf-1",
-          nextWorkflowId: "wf-2",
-          activeOrder: 4,
-        });
-        await agentThread.send(inner, threadRowId, { type: "COMPLETE_TURN", workflowId: "wf-2" });
-      }),
-    );
-
-    expect(await authed.query(api.agent.index.getStatus, {})).toEqual({
-      threadId: "thread-1",
-      isActive: false,
-      activeOrder: null,
-    });
-
-    const history = await listHistoryOf(t, stateMachines, "agentThread", threadRowId);
-    expect(history.map((h) => `${h.from}->${h.to}:${h.event}`)).toEqual([
-      "start->idle:CREATE",
-      "idle->running:START_TURN",
-      "running->running:ADVANCE_ORDER",
-      "running->stopping:REQUEST_STOP",
-      "stopping->running:HANDOFF_STEERED",
-      "running->idle:COMPLETE_TURN",
-    ]);
-
-    // Viewer is strictly internal-only (never exposed on public `api`)
+  test("internal-only viewer exposes the 5 root state machines", async () => {
+    const { t } = setupTest();
     expect("viewer" in api).toBe(false);
     const overview = await t.query(internal.viewer.getOverview, {});
     expect(overview?.machines.map((m) => m.name).sort()).toEqual([
-      "agentThread",
       "appDomain",
       "connectionFlow",
       "deployment",
       "desktopRequest",
       "preview",
     ]);
-
-    expect(await t.mutation(internal.agent.internal.resetThread, { userId })).toBe(true);
-    expect(await t.run((ctx) => ctx.db.get("agentThreads", threadRowId))).toBeNull();
   });
 
   test("desktopRequest: start -> approve (normalized code) -> collect and expiry timer", async () => {

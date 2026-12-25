@@ -890,7 +890,7 @@ export function Account({
   const account = useQuery(api.account)
   const { signOut } = useAuthActions()
   const changePassword = useMutation(api.changePassword)
-  const deleteAccountMutation = useMutation(backendApi.users.deleteAccount)
+  const deleteAccountMutation = useMutation(backendApi.v2.users.deleteAccount)
   const [changing, setChanging] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [revealIdentity, setRevealIdentity] = useState(false)

@@ -598,14 +598,50 @@ export class CubicleClient {
     };
   }
 
-  async readFileBytes(boxRef: string, path: string): Promise<Uint8Array> {
+  async readFileBytes(boxRef: string, path: string, maxBytes?: number): Promise<Uint8Array> {
     const res = await this.requestRaw(
       "GET",
       `/v1/boxes/${encodeURIComponent(boxRef)}/files?path=${encodeURIComponent(path)}`,
       { timeoutMs: 60_000 },
     );
     if (!res) throw new CubicleError(404, "not_found", `File not found: ${path}`);
-    return new Uint8Array(await res.arrayBuffer());
+    const contentLength = Number(res.headers.get("content-length") ?? "");
+    if (maxBytes !== undefined && Number.isFinite(contentLength) && contentLength > maxBytes) {
+      await res.body?.cancel().catch(() => {});
+      throw new Error(`File ${path} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+    }
+    if (maxBytes === undefined || !res.body) {
+      const bytes = new Uint8Array(await res.arrayBuffer());
+      if (maxBytes !== undefined && bytes.byteLength > maxBytes) {
+        throw new Error(`File ${path} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+      }
+      return bytes;
+    }
+    const reader = res.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`File ${path} exceeds the ${Math.round(maxBytes / (1024 * 1024))} MB limit.`);
+        }
+        chunks.push(value);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const chunk of chunks) {
+      out.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return out;
   }
 
   async readFile(boxRef: string, path: string, encoding: "utf8" | "base64" = "utf8"): Promise<string> {

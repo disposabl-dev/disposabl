@@ -1,4 +1,3 @@
-import agent from "@convex-dev/agent/convex.config.js";
 import aiBudget from "@convex-dev/ai-budget/convex.config.js";
 import boat from "@boatdev/convex/convex.config.js";
 import auth from "@convex-dev/auth/convex.config.js";
@@ -13,7 +12,6 @@ import { v } from "convex/values";
 import mcp from "@convex-dev/mcp/convex.config.js";
 import stateMachines from "@convex-dev/state-machines/convex.config.js";
 import staticHosting from "@convex-dev/static-hosting/convex.config.js";
-import workflow from "@convex-dev/workflow/convex.config.js";
 import { authEnv, installAuth } from "@disposabl/kit/server/auth/install";
 import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import { paymentEnv } from "@disposabl/kit/server/payments/config";
@@ -42,14 +40,12 @@ const app = defineApp({
   },
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
-app.use(agent);
 app.use(agentV2, { name: "agentV2" });
 app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",
   env: { BOAT_API_KEY: app.env.BOAT_API_KEY, BOAT_WEBHOOK_SECRET: app.env.BOAT_WEBHOOK_SECRET },
 });
-app.use(workflow);
 app.use(mcp);
 app.use(stateMachines);
 app.use(staticHosting);

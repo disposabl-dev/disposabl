@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-25
+
+### Faster chat replies, screenshot inspection, and complete account deletion
+Platforms: Web, iOS, Android, Mac
+
+Chat now runs on our unified builder engine with smoother streaming, live visual inspection of app screenshots, and complete one-tap account deletion.
+
+- Replies start faster without spinning up a workspace until your request actually needs one.
+- Your assistant can now visually inspect app icons and screenshots directly while building and verifying your app.
+- Deleting your account now immediately signs out every session and removes all conversations, files, apps, and cloud workspaces.
+
 ## 2026-12-24
 
 ### Clean start for new users and reliable Android sign-in
