@@ -1,4 +1,6 @@
 import '../components/design/tokens.css'
+import { posix } from 'node:path'
+import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
 import { DocsPage } from '@disposabl/legacy-ui/client/docs'
 import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
 import { apiEnabled, project } from '@disposabl/legacy-ui/features'
@@ -15,7 +17,18 @@ export async function loader({ path }: LoaderProps) {
   if (!page) {
     throw new Response('Not Found', { status: 404 })
   }
-  const rendered = await renderMarkdown(page.body, {
+  const isAgentDoc = page.relPath.startsWith('agent/')
+  // Resolve kit links against the source file, since index.md loses its filename in the URL.
+  let body = page.body
+  if (isAgentDoc) {
+    const directory = posix.dirname(page.relPath)
+    body = body.replace(/\]\(([^\s():?#]+\.md)(?=[?#)])/g, (match, link) => {
+      const target = posix.join(directory, link)
+      const doc = docs.pages.find((candidate) => candidate.relPath === target)
+      return doc ? `](${doc.href}` : match
+    })
+  }
+  const rendered = await renderMarkdown(body, {
     components: docsMarkdownComponents,
   })
   return {
@@ -31,7 +44,7 @@ export async function loader({ path }: LoaderProps) {
       mdHref: page.mdHref,
       title: page.title,
       description: page.description,
-      section: page.sectionTitle,
+      section: isAgentDoc ? `${page.sectionTitle} · Kit ${kitVersion}` : page.sectionTitle,
       badge: page.badge,
       headings:
         rendered.headings.length > 0
