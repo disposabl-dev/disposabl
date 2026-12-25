@@ -1218,7 +1218,7 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
         bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi;`;
       }
     }
-    // Ensure reused pre-migration sandboxes upgrade from legacy peach-canvas to disposabl-canvas before accepting readiness.
+    // Serialize upgrade/start per sandbox and re-check readiness inside the lock so concurrent starts never restart a live Canvas.
     const unitLines = [
       "[Unit]",
       "Description=Disposabl Canvas (4 iOS + 4 Android + 2 Foldable Duos)",
@@ -1241,24 +1241,32 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
     ];
     const unitArgs = unitLines.map(quote).join(" ");
     const upgradeLegacyCanvas = [
-      `if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; then`,
-      `  if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'apiSim: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
-      `    sudo curl -fsSL --retry 2 --connect-timeout 15 '${DISPOSABL_CANVAS_URL}' -o /usr/local/lib/disposabl-canvas.ts.tmp`,
-      `    sudo chmod 0644 /usr/local/lib/disposabl-canvas.ts.tmp && sudo mv -f /usr/local/lib/disposabl-canvas.ts.tmp /usr/local/lib/disposabl-canvas.ts`,
-      `    printf '%s\\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:$PATH"' 'exec /usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts "$@"' | sudo tee /usr/local/bin/disposabl-canvas >/dev/null`,
-      `    sudo chmod 0755 /usr/local/bin/disposabl-canvas`,
-      `    printf '%s\\n' ${unitArgs} | sudo tee /etc/systemd/system/disposabl-canvas.service >/dev/null`,
-      `    sudo systemctl disable --now peach-canvas.service >/dev/null 2>&1 || true`,
-      `    sudo rm -f /etc/systemd/system/peach-canvas.service /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts`,
-      `    sudo systemctl daemon-reload >/dev/null 2>&1 || true`,
-      `    sudo systemctl enable disposabl-canvas.service >/dev/null 2>&1 || true`,
-      `  fi`,
+      `is_ready() { [ -f /usr/local/lib/disposabl-canvas.ts ] && curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; }`,
+      `if ! is_ready; then`,
+      `  exec 9>/tmp/disposabl-canvas-start.lock`,
+      `  flock -w 40 9 || exit 1`,
+      `  if ! is_ready; then`,
+      `    UPGRADED=0`,
+      `    if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'apiSim: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
+      `      TMP_CANVAS="$(mktemp /tmp/disposabl-canvas.XXXXXX)"`,
+      `      curl -fsSL --retry 2 --connect-timeout 15 '${DISPOSABL_CANVAS_URL}' -o "$TMP_CANVAS" || { rm -f "$TMP_CANVAS"; exit 1; }`,
+      `      sudo install -m 0644 -o root -g root "$TMP_CANVAS" /usr/local/lib/disposabl-canvas.ts && rm -f "$TMP_CANVAS"`,
+      `      printf '%s\\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:$PATH"' 'exec /usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts "$@"' | sudo tee /usr/local/bin/disposabl-canvas >/dev/null`,
+      `      sudo chmod 0755 /usr/local/bin/disposabl-canvas`,
+      `      printf '%s\\n' ${unitArgs} | sudo tee /etc/systemd/system/disposabl-canvas.service >/dev/null`,
+      `      sudo systemctl disable --now peach-canvas.service >/dev/null 2>&1 || true`,
+      `      sudo rm -f /etc/systemd/system/peach-canvas.service /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts`,
+      `      sudo systemctl daemon-reload >/dev/null 2>&1 || true`,
+      `      sudo systemctl enable disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `      UPGRADED=1`,
+      `    fi`,
       bootstrapLine,
-      `  sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true`,
-      `  sudo systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true`,
-      `  for _ in $(seq 1 40); do curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true' && break; sleep 0.5; done;`,
+      `    sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `    if [ "$UPGRADED" -eq 1 ]; then sudo systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true; else sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true; fi`,
+      `    for _ in $(seq 1 40); do is_ready && break; sleep 0.5; done`,
+      `  fi`,
       `fi`,
-      `curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'`,
+      `is_ready`,
     ];
     const checkCmd = [
       ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),

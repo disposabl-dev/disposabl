@@ -156,7 +156,7 @@ function startCanvasServer(rawArgv: string[]) {
     slot: DeviceSlot; context?: PlaywrightContext; page?: PlaywrightPage; simId: string | null
     status: 'idle' | 'booting' | 'ready' | 'standby' | 'error'; appTarget: string | null; appLabel: string | null
     posture?: Posture; ptW: number; ptH: number; error?: string; lastErrors: string
-    lastUsedAt: number; touched: boolean; frameBase64?: string; frameHash?: bigint; busy: Promise<void>
+    lastUsedAt: number; touched: boolean; loadGen: number; frameBase64?: string; frameHash?: bigint; busy: Promise<void>
   }
   type WsData = { kind: 'ui' } | { kind: 'tunnel'; port: number; tunnelId: string }
   type TunnelEntry = { port: number; tunnelId: string; ws: ServerWebSocket<WsData>; proxy: ReturnType<typeof Bun.serve>; pending: Map<string, { resolve: (r: Response) => void; reject: (e: Error) => void; timer: ReturnType<typeof setTimeout> }> }
@@ -165,7 +165,7 @@ function startCanvasServer(rawArgv: string[]) {
   const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'content-encoding', 'accept-encoding'])
   const slotStates = new Map<string, SlotState>(SLOTS.map((slot) => [slot.id, {
     slot, simId: null, status: 'idle', appTarget: null, appLabel: null, posture: slot.posture,
-    ptW: slot.ptW, ptH: slot.ptH, lastErrors: 'no errors captured', lastUsedAt: 0, touched: false, busy: Promise.resolve(),
+    ptW: slot.ptW, ptH: slot.ptH, lastErrors: 'no errors captured', lastUsedAt: 0, touched: false, loadGen: 0, busy: Promise.resolve(),
   }]))
   const clients = new Set<ServerWebSocket<WsData>>()
   const tunnels = new Map<number, TunnelEntry>()
@@ -532,7 +532,7 @@ buildWorld(true);fitAll();connectWs();
         const target = isLoad ? body.target?.trim() : null
         if (isLoad && !target) return Response.json({ error: 'target port or URL is required' }, { status: 400 })
         const chosen = resolveSlots(body.slots)
-        for (const st of chosen) st.touched = true
+        for (const st of chosen) { st.touched = true; st.loadGen++ }
         await runPool(chosen, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target ?? null, isLoad ? body.appName : null)))
         const items = chosen.map((s) => serializeSlot(s, false))
         return Response.json(isLoad ? { ok: true, target, loaded: items } : { ok: true, cleared: items })
@@ -580,12 +580,13 @@ buildWorld(true);fitAll();connectWs();
         if (!targets.length) return Response.json({ error: `slot '${String(body.slots ?? body.id)}' not found` }, { status: 404 })
         const byId = new Map<string, { id: string; simId: string | null; ok: boolean; output: string }>()
         if (simArgs[0] === 'get' && simArgs[1] === 'errors') {
-          await Promise.all(targets.map(async (st) => {
-            if (st.simId && bridgeMeta) {
-              const res = await runSim(st.simId, simArgs), out = (res.stdout || res.stderr).trim() || 'no errors captured'
-              st.lastErrors = out; byId.set(st.slot.id, { id: st.slot.id, simId: st.simId, ok: res.ok, output: out })
-            } else byId.set(st.slot.id, { id: st.slot.id, simId: null, ok: true, output: st.lastErrors || '(standby — no errors captured)' })
-          }))
+          await Promise.all(targets.map((st) => enqueueSlot(st.slot.id, async (s) => {
+            const simId = s.simId
+            if (simId && bridgeMeta) {
+              const res = await runSim(simId, simArgs), out = (res.stdout || res.stderr).trim() || 'no errors captured'
+              s.lastErrors = out; byId.set(s.slot.id, { id: s.slot.id, simId, ok: res.ok, output: out })
+            } else byId.set(s.slot.id, { id: s.slot.id, simId: null, ok: true, output: s.lastErrors || '(standby — no errors captured)' })
+          })))
         } else {
           await runPool(targets, (st) => enqueueSlot(st.slot.id, async (s) => {
             if (simArgs[0] === 'device' && simArgs[1] === 'posture' && POSTURES.has(simArgs[2] as Posture) && s.slot.foldable) {
@@ -605,13 +606,19 @@ buildWorld(true);fitAll();connectWs();
         const port = Number(body.port)
         if (!Number.isInteger(port) || port < 3000 || port > 9999) return Response.json({ error: `Invalid tunnel port ${body.port}` }, { status: 400 })
         const expectedTunnelId = typeof body.tunnelId === 'string' && body.tunnelId ? body.tunnelId : undefined
-        const disconnected = stopTunnel(port, { expectedTunnelId, closeReason: `Stopped tunnel for port ${port}` })
+        const current = tunnels.get(port)
+        const ownedByOther = Boolean(expectedTunnelId && current && current.tunnelId !== expectedTunnelId)
+        const disconnected = ownedByOther ? false : stopTunnel(port, { expectedTunnelId, closeReason: `Stopped tunnel for port ${port}` })
         const clearedSlots: string[] = []
-        if (body.clearSlots !== false && (!expectedTunnelId || disconnected)) {
+        if (body.clearSlots !== false && !ownedByOther) {
           const matching = [...slotStates.values()].filter((st) => st.appTarget === String(port) || (() => { try { const u = new URL(st.appTarget || ''); return (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Number(u.port) === port } catch { return false } })())
-          for (const st of matching) st.touched = true
-          await runPool(matching, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, null, null)))
-          for (const st of matching) clearedSlots.push(st.slot.id)
+          // Queue per-slot clears synchronously with a generation guard so responses return immediately and newer loads are never clobbered.
+          for (const st of matching) {
+            st.touched = true
+            const gen = ++st.loadGen
+            clearedSlots.push(st.slot.id)
+            void enqueueSlot(st.slot.id, async (s) => { if (s.loadGen === gen) await navigateSlot(s, null, null) })
+          }
         }
         return Response.json({ ok: true, port, disconnected, clearedSlots, tunnels: [...tunnels.keys()] })
       }
