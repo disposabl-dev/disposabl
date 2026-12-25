@@ -8,8 +8,8 @@ import { v2ConnectionFlow } from "../../machines";
 import schema, {
   secretTarget,
   v2AndroidKeystore,
-  v2Apple,
-  v2AppleAuth,
+  v2AppleIosCert,
+  v2AppleMacosCert,
   v2Convex,
   v2Github,
   v2GoogleAuth,
@@ -50,7 +50,20 @@ export const getApp = internalQuery({
   handler: (ctx, { userId, appId }) => getV2AppConnection(ctx, userId, appId),
 });
 
-const ACCOUNT_SLOTS = ["github", "convex", "appleAuth", "googleAuth", "apple", "play"] as const;
+const applePatchArg = v.object({
+  issuerId: v.optional(v.string()),
+  keyId: v.optional(v.string()),
+  apiKey: v.optional(v.string()),
+  iosCert: v.optional(v2AppleIosCert),
+  macosCert: v.optional(v2AppleMacosCert),
+});
+
+const appleAuthPatchArg = v.object({
+  teamId: v.optional(v.string()),
+  keyId: v.optional(v.string()),
+  defaultServicesId: v.optional(v.union(v.string(), v.null())),
+  privateKey: v.optional(v.string()),
+});
 
 export const patchAccount = internalMutation({
   args: {
@@ -58,23 +71,62 @@ export const patchAccount = internalMutation({
     ifEmpty: v.optional(v.boolean()),
     github: v.optional(v.union(v2Github, v.null())),
     convex: v.optional(v.union(v2Convex, v.null())),
-    appleAuth: v.optional(v.union(v2AppleAuth, v.null())),
+    appleAuth: v.optional(v.union(appleAuthPatchArg, v.null())),
     googleAuth: v.optional(v.union(v2GoogleAuth, v.null())),
-    apple: v.optional(v.union(v2Apple, v.null())),
+    apple: v.optional(v.union(applePatchArg, v.null())),
     play: v.optional(v.union(v2Play, v.null())),
   },
   returns: v.array(v.string()),
-  handler: async (ctx, { userId, ifEmpty, ...slots }) => {
+  handler: async (ctx, { userId, ifEmpty, apple, appleAuth, ...rest }) => {
     const existing = await getV2Connections(ctx, userId);
     const patch: Record<string, unknown> = {};
     const written: string[] = [];
-    for (const key of ACCOUNT_SLOTS) {
-      const val = slots[key];
+
+    for (const key of ["github", "convex", "googleAuth", "play"] as const) {
+      const val = rest[key];
       if (val === undefined) continue;
       if (ifEmpty && (existing?.[key] !== undefined || val === null)) continue;
       patch[key] = val === null ? undefined : val;
       if (val !== null) written.push(key);
     }
+
+    if (appleAuth !== undefined && !(ifEmpty && (existing?.appleAuth !== undefined || appleAuth === null))) {
+      if (appleAuth === null) {
+        patch.appleAuth = undefined;
+      } else {
+        const prev = existing?.appleAuth;
+        const teamId = appleAuth.teamId ?? prev?.teamId;
+        const keyId = appleAuth.keyId ?? prev?.keyId;
+        const privateKey = appleAuth.privateKey ?? (prev?.keyId === keyId ? prev?.privateKey : undefined);
+        ensure(teamId && keyId && privateKey, "Provide Apple Team ID, Key ID, and .p8 private key.", 400);
+        const defaultServicesId =
+          appleAuth.defaultServicesId === undefined
+            ? prev?.defaultServicesId
+            : appleAuth.defaultServicesId === null
+              ? undefined
+              : appleAuth.defaultServicesId;
+        patch.appleAuth = { teamId, keyId, ...(defaultServicesId ? { defaultServicesId } : {}), privateKey };
+        written.push("appleAuth");
+      }
+    }
+
+    if (apple !== undefined && !(ifEmpty && (existing?.apple !== undefined || apple === null))) {
+      if (apple === null) {
+        patch.apple = undefined;
+      } else {
+        const prev = existing?.apple;
+        const issuerId = apple.issuerId ?? prev?.issuerId;
+        const keyId = apple.keyId ?? prev?.keyId;
+        const sameIssuer = prev?.issuerId === issuerId;
+        const apiKey = apple.apiKey ?? (sameIssuer && prev?.keyId === keyId ? prev?.apiKey : undefined);
+        ensure(issuerId && keyId && apiKey, "Provide App Store Connect Issuer ID, Key ID, and .p8 API key.", 400);
+        const iosCert = apple.iosCert ?? (sameIssuer ? prev?.iosCert : undefined);
+        const macosCert = apple.macosCert ?? (sameIssuer ? prev?.macosCert : undefined);
+        patch.apple = { issuerId, keyId, apiKey, ...(iosCert ? { iosCert } : {}), ...(macosCert ? { macosCert } : {}) };
+        written.push("apple");
+      }
+    }
+
     if (Object.keys(patch).length === 0) return written;
     if (existing) await ctx.db.patch("v2Connections", existing._id, patch);
     else if (written.length > 0) await ctx.db.insert("v2Connections", { userId, ...patch });

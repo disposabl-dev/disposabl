@@ -1,6 +1,6 @@
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { ConvexError, v, type Infer } from "convex/values";
+import { v, type Infer } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { Doc } from "../../_generated/dataModel";
 import { action, query } from "../../_generated/server";
@@ -215,25 +215,29 @@ export const save = action({
   returns: presentedAccount,
   handler: async (ctx, input): Promise<Infer<typeof presentedAccount>> => {
     const userId = await requireUserId(ctx);
-    const existing: Doc<"v2Connections"> | null = await ctx.runQuery(internal.v2.connections.internal.getAccount, { userId });
     const patch: {
-      appleAuth?: NonNullable<Doc<"v2Connections">["appleAuth"]>;
-      googleAuth?: NonNullable<Doc<"v2Connections">["googleAuth"]>;
-      apple?: NonNullable<Doc<"v2Connections">["apple"]>;
-      play?: NonNullable<Doc<"v2Connections">["play"]>;
+      appleAuth?: { teamId?: string; keyId?: string; defaultServicesId?: string | null; privateKey?: string };
+      googleAuth?: { clientId: string; clientSecret: string };
+      apple?: {
+        issuerId?: string;
+        keyId?: string;
+        apiKey?: string;
+        iosCert?: { sha1: string; expiresAt: number; p12: string };
+        macosCert?: { identity: string; expiresAt: number; p12: string };
+      };
+      play?: { clientEmail: string; serviceAccount: string };
     } = {};
 
     if (input.appleAuth) {
-      const prev = existing?.appleAuth;
-      const teamId = assertAppleId(input.appleAuth.teamId ?? prev?.teamId ?? "", "Apple Team ID");
-      const keyId = assertAppleId(input.appleAuth.keyId ?? extractAppleKeyId(input.appleAuth.fileName) ?? prev?.keyId ?? "", "Apple Sign-In Key ID");
-      const privateKey = input.appleAuth.privateKey?.trim()
-        ? await sealSecret(userId, V2_SCOPES.appleAuth, normalizePemKey(input.appleAuth.privateKey, "Apple Sign-In"))
-        : prev?.keyId === keyId
-          ? prev.privateKey
-          : (() => { throw new ConvexError("Provide the Sign in with Apple .p8 private key."); })();
-      const defaultServicesId = input.appleAuth.defaultServicesId !== undefined ? normalizeServicesId(input.appleAuth.defaultServicesId) : prev?.defaultServicesId;
-      patch.appleAuth = { teamId, keyId, ...(defaultServicesId ? { defaultServicesId } : {}), privateKey };
+      const rawKeyId = input.appleAuth.keyId ?? extractAppleKeyId(input.appleAuth.fileName);
+      patch.appleAuth = {
+        ...(input.appleAuth.teamId !== undefined ? { teamId: assertAppleId(input.appleAuth.teamId, "Apple Team ID") } : {}),
+        ...(rawKeyId !== undefined ? { keyId: assertAppleId(rawKeyId, "Apple Sign-In Key ID") } : {}),
+        ...(input.appleAuth.defaultServicesId !== undefined ? { defaultServicesId: normalizeServicesId(input.appleAuth.defaultServicesId) ?? null } : {}),
+        ...(input.appleAuth.privateKey?.trim()
+          ? { privateKey: await sealSecret(userId, V2_SCOPES.appleAuth, normalizePemKey(input.appleAuth.privateKey, "Apple Sign-In")) }
+          : {}),
+      };
     }
 
     if (input.googleAuth) {
@@ -242,27 +246,26 @@ export const save = action({
     }
 
     if (input.apple) {
-      const prev = existing?.apple;
-      const issuerId = assertAscIssuerId(input.apple.issuerId ?? prev?.issuerId ?? "");
-      const keyId = assertAscKeyId(input.apple.keyId ?? extractAppleKeyId(input.apple.fileName) ?? prev?.keyId ?? "");
-      const apiKey = input.apple.apiKey?.trim()
-        ? await sealSecret(userId, V2_SCOPES.appleApiKey, normalizePemKey(input.apple.apiKey, "App Store Connect API"))
-        : prev?.issuerId === issuerId && prev?.keyId === keyId
-          ? prev.apiKey
-          : (() => { throw new ConvexError("Provide the App Store Connect API .p8 private key."); })();
-
       const inspectAndSealCert = async (cert: { p12: string; password: string }, label: string, scope: string) => {
         const { p12, password } = validateP12(cert.p12, cert.password, label);
         const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, { p12Base64: p12, password });
         ensure(inspected.expiresAt > Date.now(), `${label} certificate has expired.`, 400);
         return { ...inspected, p12: await sealSecret(userId, scope, JSON.stringify({ p12, password })) };
       };
-      const sameIssuer = prev?.issuerId === issuerId;
-      const ios = input.apple.iosCert ? await inspectAndSealCert(input.apple.iosCert, "iOS Distribution", V2_SCOPES.appleIosCert) : null;
-      const mac = input.apple.macosCert ? await inspectAndSealCert(input.apple.macosCert, "macOS Developer ID", V2_SCOPES.appleMacosCert) : null;
-      const iosCert = ios ? { sha1: ios.sha1, expiresAt: ios.expiresAt, p12: ios.p12 } : sameIssuer ? prev?.iosCert : undefined;
-      const macosCert = mac ? { identity: mac.identity, expiresAt: mac.expiresAt, p12: mac.p12 } : sameIssuer ? prev?.macosCert : undefined;
-      patch.apple = { issuerId, keyId, apiKey, ...(iosCert ? { iosCert } : {}), ...(macosCert ? { macosCert } : {}) };
+      const rawKeyId = input.apple.keyId ?? extractAppleKeyId(input.apple.fileName);
+      const [ios, mac] = await Promise.all([
+        input.apple.iosCert ? inspectAndSealCert(input.apple.iosCert, "iOS Distribution", V2_SCOPES.appleIosCert) : null,
+        input.apple.macosCert ? inspectAndSealCert(input.apple.macosCert, "macOS Developer ID", V2_SCOPES.appleMacosCert) : null,
+      ]);
+      patch.apple = {
+        ...(input.apple.issuerId !== undefined ? { issuerId: assertAscIssuerId(input.apple.issuerId) } : {}),
+        ...(rawKeyId !== undefined ? { keyId: assertAscKeyId(rawKeyId) } : {}),
+        ...(input.apple.apiKey?.trim()
+          ? { apiKey: await sealSecret(userId, V2_SCOPES.appleApiKey, normalizePemKey(input.apple.apiKey, "App Store Connect API")) }
+          : {}),
+        ...(ios ? { iosCert: { sha1: ios.sha1, expiresAt: ios.expiresAt, p12: ios.p12 } } : {}),
+        ...(mac ? { macosCert: { identity: mac.identity, expiresAt: mac.expiresAt, p12: mac.p12 } } : {}),
+      };
     }
 
     if (input.play) {

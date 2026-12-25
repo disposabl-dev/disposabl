@@ -277,12 +277,28 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     expect(raw?.googleAuth?.clientSecret).not.toContain("GOCSPX-");
     expect(raw?.apple?.apiKey).not.toContain("NEWASCKEY");
 
+    // Overlapping iOS and macOS cert uploads merge atomically without overwriting each other.
+    const nextIosP12 = makeTestP12("Apple Distribution: Concurrent iOS", "conc-ios", 200);
+    const nextMacosP12 = makeTestP12("Developer ID Application: Concurrent macOS", "conc-mac", 300);
+    await Promise.all([
+      authed.action(api.v2.connections.index.save, {
+        apple: { iosCert: { p12: nextIosP12, password: "conc-ios" } },
+      }),
+      authed.action(api.v2.connections.index.save, {
+        apple: { macosCert: { p12: nextMacosP12, password: "conc-mac" } },
+      }),
+    ]);
+    const afterConcurrent = await authed.query(api.v2.connections.index.get, {});
+    expect(afterConcurrent.apple?.iosCert?.sha1).toMatch(/^[0-9A-F]{40}$/);
+    expect(afterConcurrent.apple?.iosCert?.sha1).not.toBe(savedApple.iosCert?.sha1);
+    expect(afterConcurrent.apple?.macosCert?.identity).toBe("Developer ID Application: Concurrent macOS");
+
     // Disconnecting appleIosCert leaves apple API key and macosCert intact.
     await authed.mutation(api.v2.connections.index.disconnect, { slot: "appleIosCert" });
     const afterCertDisconnect = await authed.query(api.v2.connections.index.get, {});
     expect(afterCertDisconnect.apple?.iosCert).toBeUndefined();
     expect(afterCertDisconnect.apple?.macosCert?.identity).toBe(
-      "Developer ID Application: Yast AI (XP9JVYA69J)",
+      "Developer ID Application: Concurrent macOS",
     );
   });
 
