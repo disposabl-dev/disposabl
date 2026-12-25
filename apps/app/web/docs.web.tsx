@@ -1,10 +1,12 @@
 import '../components/design/tokens.css'
+import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
 import { DocsPage } from '@disposabl/legacy-ui/client/docs'
 import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
 import { apiEnabled, project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
 import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
+import { rewriteAgentDocLinks } from '../lib/agentDocs'
 
 export const hydrate = 'intent' as const
 
@@ -15,7 +17,10 @@ export async function loader({ path }: LoaderProps) {
   if (!page) {
     throw new Response('Not Found', { status: 404 })
   }
-  const rendered = await renderMarkdown(page.body, {
+  const isAgentDoc = page.relPath.startsWith('agent/')
+  const body = rewriteAgentDocLinks(page.body, page.relPath, docs.pages, 'href')
+  const markdown = rewriteAgentDocLinks(page.markdown, page.relPath, docs.pages, 'mdHref')
+  const rendered = await renderMarkdown(body, {
     components: docsMarkdownComponents,
   })
   return {
@@ -31,14 +36,14 @@ export async function loader({ path }: LoaderProps) {
       mdHref: page.mdHref,
       title: page.title,
       description: page.description,
-      section: page.sectionTitle,
+      section: isAgentDoc ? `${page.sectionTitle} · Kit ${kitVersion}` : page.sectionTitle,
       badge: page.badge,
       headings:
         rendered.headings.length > 0
           ? rendered.headings.map((h) => ({ id: h.id, title: h.title, depth: h.level }))
           : page.headings,
       content: rendered.content,
-      markdown: page.markdown,
+      markdown,
       prev,
       next,
     },

@@ -6,7 +6,7 @@
     "lint": "one check --no-types",
     "format": "bun fmt",
     "dev": "bun --watch ../../scripts/dev.ts",
-    "build": "bun run --cwd ../../packages/backend generate:platforms && one export && disposabl-kit changelog && disposabl-kit static-docs && disposabl-kit build-mcp-apps --no-refresh",
+    "build": "bun run --cwd ../../packages/backend generate:platforms && one export && disposabl-kit changelog && disposabl-kit static-docs && bun ../../scripts/rewrite-agent-doc-links.ts && disposabl-kit build-mcp-apps --no-refresh",
     "build:mcp-apps": "disposabl-kit build-mcp-apps"
   },
   "prettier": {

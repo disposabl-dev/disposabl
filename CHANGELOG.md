@@ -2,6 +2,11 @@
 
 ## 2026-12-25
 
+### Browse the agent guides
+Platforms: Web
+
+Open Docs to search the same guides your agent uses to build and publish apps.
+
 ### Faster chat replies, screenshot inspection, and complete account deletion
 Platforms: Web, iOS, Android, Mac
 
