@@ -115,27 +115,30 @@ async function connectReverseTunnel(session, localPort, sandboxPort) {
   if (!WebSocketCtor) throw new Error("Node 22+ WebSocket support is required for reverse tunneling.");
   const tunnelId = randomUUID();
   const target = buildTunnelWsTarget(session, sandboxPort, tunnelId);
-  let closed = false, ws = null, pingTimer = null, remoteStopReason = null;
+  let closed = false, ws = null, pingTimer = null, reconnectTimer = null, remoteStopReason = null;
 
   const openOnce = () => new Promise((resolveReady, rejectReady) => {
     let settled = false;
-    ws = target.options ? new WebSocketCtor(target.url, target.options) : new WebSocketCtor(target.url);
+    const sock = target.options ? new WebSocketCtor(target.url, target.options) : new WebSocketCtor(target.url);
+    ws = sock;
+    const safeSend = (payload) => { if (sock.readyState === 1) { try { sock.send(JSON.stringify(payload)); } catch {} } };
     const fail = (err) => { if (!settled) { settled = true; rejectReady(err); } };
-    ws.addEventListener("error", () => fail(new Error("WebSocket tunnel connection failed")));
-    ws.addEventListener("close", (ev) => {
-      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    sock.addEventListener("error", () => fail(new Error("WebSocket tunnel connection failed")));
+    sock.addEventListener("close", (ev) => {
+      if (ws === sock && pingTimer) { clearInterval(pingTimer); pingTimer = null; }
       if (!settled) return fail(new Error(`Tunnel closed before ready (${ev.code})`));
       if (!closed && !remoteStopReason) {
         console.error(`[canvas] tunnel disconnected (${ev.code}); reconnecting...`);
-        setTimeout(() => { if (!closed && !remoteStopReason) openOnce().catch((e) => console.error(`[canvas] reconnect failed: ${e.message}`)); }, 1500);
+        reconnectTimer = setTimeout(() => { reconnectTimer = null; if (!closed && !remoteStopReason) openOnce().catch((e) => console.error(`[canvas] reconnect failed: ${e.message}`)); }, 1500);
       }
     });
-    ws.addEventListener("message", async (ev) => {
+    sock.addEventListener("message", async (ev) => {
       let msg;
       try { msg = JSON.parse(String(ev.data)); } catch { return; }
       if (msg.type === "ready") {
         if (!settled) { settled = true; resolveReady(); }
-        pingTimer = setInterval(() => { if (ws?.readyState === 1) ws.send(JSON.stringify({ type: "ping" })); }, 20_000);
+        if (pingTimer) clearInterval(pingTimer);
+        pingTimer = setInterval(() => safeSend({ type: "ping" }), 20_000);
       } else if (msg.type === "stopped") {
         remoteStopReason = msg.reason || `Tunnel for port ${sandboxPort} stopped.`;
         console.error(`[canvas] ${remoteStopReason}`);
@@ -150,9 +153,9 @@ async function connectReverseTunnel(session, localPort, sandboxPort) {
           });
           const resHeaders = {};
           localRes.headers.forEach((v, k) => { if (!HOP_HEADERS.has(k.toLowerCase())) resHeaders[k] = v; });
-          ws.send(JSON.stringify({ type: "res", id: msg.id, status: localRes.status, headers: resHeaders, bodyBase64: Buffer.from(await localRes.arrayBuffer()).toString("base64") }));
+          safeSend({ type: "res", id: msg.id, status: localRes.status, headers: resHeaders, bodyBase64: Buffer.from(await localRes.arrayBuffer()).toString("base64") });
         } catch (err) {
-          ws.send(JSON.stringify({ type: "res", id: msg.id, status: 502, headers: { "content-type": "text/plain" }, bodyBase64: Buffer.from(`Local http://127.0.0.1:${localPort} unreachable: ${err.message}`).toString("base64") }));
+          safeSend({ type: "res", id: msg.id, status: 502, headers: { "content-type": "text/plain" }, bodyBase64: Buffer.from(`Local http://127.0.0.1:${localPort} unreachable: ${err.message}`).toString("base64") });
         }
       }
     });
@@ -162,7 +165,12 @@ async function connectReverseTunnel(session, localPort, sandboxPort) {
   return {
     tunnelId,
     wasStoppedRemotely: () => Boolean(remoteStopReason),
-    close() { closed = true; if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } try { ws?.close(); } catch {} },
+    close() {
+      closed = true;
+      if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+      if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+      try { ws?.close(); } catch {}
+    },
   };
 }
 
@@ -230,7 +238,12 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     process.on("SIGINT", () => { cleanup().finally(() => process.exit(0)); });
     process.on("SIGTERM", () => { cleanup().finally(() => process.exit(0)); });
     console.error(`[canvas] tunnel http://127.0.0.1:${localPort} → sandbox :${sandboxPort}`);
-    await canvasFetch(session, "/api/load", { target: String(sandboxPort), slots, ...(appName ? { appName } : {}) }, 180_000);
+    try {
+      await canvasFetch(session, "/api/load", { target: String(sandboxPort), slots, ...(appName ? { appName } : {}) }, 180_000);
+    } catch (err) {
+      await cleanup();
+      throw err;
+    }
     if (!args.includes("--no-open")) openInBrowser(openUrl);
     console.log(`Disposabl Canvas live: ${openUrl}\nStreaming http://127.0.0.1:${localPort} — press Ctrl+C to disconnect.`);
     return new Promise(() => {});

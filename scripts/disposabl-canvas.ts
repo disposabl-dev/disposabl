@@ -612,13 +612,14 @@ buildWorld(true);fitAll();connectWs();
         const clearedSlots: string[] = []
         if (body.clearSlots !== false && !ownedByOther) {
           const matching = [...slotStates.values()].filter((st) => st.appTarget === String(port) || (() => { try { const u = new URL(st.appTarget || ''); return (u.hostname === '127.0.0.1' || u.hostname === 'localhost') && Number(u.port) === port } catch { return false } })())
-          // Queue per-slot clears synchronously with a generation guard so responses return immediately and newer loads are never clobbered.
+          const genById = new Map<string, number>()
           for (const st of matching) {
             st.touched = true
-            const gen = ++st.loadGen
+            genById.set(st.slot.id, ++st.loadGen)
             clearedSlots.push(st.slot.id)
-            void enqueueSlot(st.slot.id, async (s) => { if (s.loadGen === gen) await navigateSlot(s, null, null) })
           }
+          // Clear matching slots asynchronously through the bounded pool with a generation guard so responses return immediately and newer loads are never clobbered.
+          if (matching.length) void runPool(matching, (st) => enqueueSlot(st.slot.id, async (s) => { if (s.loadGen === genById.get(s.slot.id)) await navigateSlot(s, null, null) }))
         }
         return Response.json({ ok: true, port, disconnected, clearedSlots, tunnels: [...tunnels.keys()] })
       }
