@@ -772,7 +772,7 @@ export const refreshBoatTemplate = internalAction({
         return { provider: "boat", updated: false, firstSetup: false, oneVersion, peachCli, peachRuntime, setupSha };
       }
 
-      // Hand snapshot polling and temp-sandbox destruction to a separate action so total runtime can exceed 10m safely.
+      // Hand snapshot polling and temp-sandbox destruction to a separate action so snapshot saves can exceed a single action cleanly.
       await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
       await ctx.runMutation(internal.v2.agent.index.scheduleBoatFollowUp, {
         delayMs: 5_000,
@@ -873,9 +873,9 @@ export const refreshCubicleTemplate = internalAction({
     }
 
     const boxId = box.id;
-    // Safety net scheduled strictly past Convex's 10-minute action limit (and guarded by parentJobId) so cleanup never interrupts a live refresh.
+    // Safety net scheduled strictly past Convex's 25-minute Node 26 action limit (and guarded by parentJobId) so cleanup never interrupts a live refresh.
     const safetyJobId = await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-      delayMs: 11 * 60_000,
+      delayMs: 26 * 60_000,
       boxId,
       deleteBox: isNew,
     });
