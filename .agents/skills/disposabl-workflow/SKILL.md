@@ -105,7 +105,7 @@ bun scripts/verify-proof.ts --base origin/main --no-peach \
 
 Inspect `.verify/proof.mp4` (or `.verify/video-sheet.png`), `.verify/proof.json`, and `.verify/after/*.png`:
 1. **Feature Relevance & Assertions (P0):** Every click/type step succeeded with visible effect (`stepTrace` all `ok: true`), every `assert*` passed, zero HTTP 4xx/5xx or console errors, and the video clearly shows Before (`origin/main`) vs After (`HEAD`) for the changed feature.
-2. **Native Fidelity:** For shared or mobile-specific UI (`*.ios.tsx` / `*.android.tsx`), capture on Peach Canvas (drop `--no-peach`) or native simulators so the `native-platform-proof` claim is `held` rather than `unverified`.
+2. **Native Fidelity:** For shared or mobile-specific UI (`*.ios.tsx` / `*.android.tsx`), capture on Disposabl Canvas (drop `--no-peach`) or native simulators so the `native-platform-proof` claim is `held` rather than `unverified`.
 3. Once clean, re-run with `--post-pr` to embed the SHA-bound `proof.json` manifest + inline video on the PR (and pass `--save-flow .verify/flows/<name>.json` for key journeys you want replayed deterministically in the future).
 
 ## 5. Wait for CI Checks

@@ -57,4 +57,4 @@ Never trust code alone. After building or polishing any screen:
    bun scripts/verify-proof.ts --sheet --routes "/,<changed-route>" --viewports mobile,desktop
    ```
 3. Inspect `.verify/sheet.png` and `.verify/hillclimb.json` via `read_file`. Fix every overflow, clipping, contrast, alignment, or visual-weight issue and re-run `--sheet` until clean.
-4. For mobile changes, verify on real native renders via `peach-canvas` (see `peach-local-canvas` skill) or simulators — never assume a passing Chromium check means iOS/Android/macOS look native.
+4. For mobile changes, verify on real native renders via `disposabl-canvas` (see `disposabl-canvas` skill) or simulators — never assume a passing Chromium check means iOS/Android/macOS look native.

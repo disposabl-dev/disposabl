@@ -48,4 +48,4 @@ This app is built with **One 3.15+**: one React project that ships **true platfo
 1. `one check` checks JSX, CSS, platform imports, and TypeScript across **all targets** (`web`, `ios`, `android`, `macos`). Fix every error before building.
 2. `one test` runs `*.one.test.ts` suites.
 3. `one verify` builds and audits the production web app in light and dark mode.
-4. Hill-climb visually with `bun scripts/verify-proof.ts --sheet --routes "/,<changed>" --viewports mobile,desktop` and inspect real iOS/Android renders on Peach Canvas / simulators before shipping.
+4. Hill-climb visually with `bun scripts/verify-proof.ts --sheet --routes "/,<changed>" --viewports mobile,desktop` and inspect real iOS/Android renders on Disposabl Canvas / simulators before shipping.

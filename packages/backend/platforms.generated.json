@@ -1647,157 +1647,6 @@
       }
     },
     {
-      "path": "devices/heartbeat",
-      "name": "devices_heartbeat",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Extend the active idle TTL for your running 10-device sandbox.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "ttlSeconds": {
-            "type": "number"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          },
-          "ttlSeconds": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "ok",
-          "ttlSeconds"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "devices/start",
-      "name": "devices_start",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "ttlSeconds": {
-            "type": "number"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "canvasUrl": {
-            "type": "string"
-          },
-          "browserUrl": {
-            "type": "string"
-          },
-          "previewToken": {
-            "type": "string"
-          },
-          "authMode": {
-            "enum": [
-              "boat_cookie",
-              "cubicle_token"
-            ]
-          },
-          "provider": {
-            "enum": [
-              "boat",
-              "cubicle"
-            ]
-          },
-          "sandboxId": {
-            "type": "string"
-          },
-          "snapshot": {
-            "type": "string"
-          },
-          "ttlSeconds": {
-            "type": "number"
-          }
-        },
-        "required": [
-          "canvasUrl",
-          "authMode",
-          "provider",
-          "sandboxId",
-          "snapshot",
-          "ttlSeconds"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "devices/stop",
-      "name": "devices_stop",
-      "kind": "action",
-      "method": "POST",
-      "destructive": false,
-      "description": "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
-      "platforms": {
-        "api": true,
-        "mcp": true
-      },
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "force": {
-            "type": "boolean"
-          }
-        },
-        "additionalProperties": false
-      },
-      "outputSchema": {
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          },
-          "stopped": {
-            "type": "boolean"
-          },
-          "reason": {
-            "type": "string"
-          },
-          "activeTunnels": {
-            "type": "array",
-            "items": {
-              "type": "number"
-            }
-          },
-          "activeAgent": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok",
-          "stopped"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
       "path": "domains/buy",
       "name": "domains_buy",
       "kind": "action",
@@ -7131,6 +6980,265 @@
       },
       "outputSchema": {
         "type": "boolean"
+      }
+    },
+    {
+      "path": "v2/canvas/heartbeat",
+      "name": "v2_canvas_heartbeat",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Extend the active idle TTL for your running Disposabl Canvas sandbox.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "ok",
+          "ttlSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/canvas/start",
+      "name": "v2_canvas_start",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Start or resume your 10-device Disposabl Canvas sandbox and return its private hosted URL.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "canvasUrl": {
+            "type": "string"
+          },
+          "browserUrl": {
+            "type": "string"
+          },
+          "previewToken": {
+            "type": "string"
+          },
+          "authMode": {
+            "enum": [
+              "boat_cookie",
+              "cubicle_token"
+            ]
+          },
+          "provider": {
+            "enum": [
+              "boat",
+              "cubicle"
+            ]
+          },
+          "sandboxId": {
+            "type": "string"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "ttlSeconds": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "canvasUrl",
+          "authMode",
+          "provider",
+          "sandboxId",
+          "snapshot",
+          "ttlSeconds"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/canvas/status",
+      "name": "v2_canvas_status",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Inspect your Disposabl Canvas sandbox status without starting a stopped sandbox.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "running": {
+            "type": "boolean"
+          },
+          "canvasReady": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
+          },
+          "provider": {
+            "enum": [
+              "boat",
+              "cubicle"
+            ]
+          },
+          "sandboxId": {
+            "type": "string"
+          },
+          "activeAgent": {
+            "type": "boolean"
+          },
+          "tunnels": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "platform": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "appLabel": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "posture": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "platform",
+                "status",
+                "appLabel",
+                "posture"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "running",
+          "canvasReady",
+          "state",
+          "provider",
+          "activeAgent",
+          "tunnels",
+          "slots"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/canvas/stop",
+      "name": "v2_canvas_stop",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Stop or pause your Disposabl Canvas sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "force": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "activeTunnels": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            }
+          },
+          "activeAgent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok",
+          "stopped"
+        ],
+        "additionalProperties": false
       }
     },
     {

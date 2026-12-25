@@ -31,7 +31,7 @@ bun scripts/verify-proof.ts --sheet --routes "/" --viewports mobile,desktop
 Add `--base origin/main` (or `--before-url https://...`) to generate a side-by-side Before vs. After contact sheet (`.verify/sheet-diff.png`).
 
 1. Open `.verify/sheet.png` (and `.verify/sheet-diff.png`) + `.verify/hillclimb.json` with `read_file`.
-2. For native mobile/desktop changes, verify on Local Peach Canvas (10 devices) or real iOS Simulator / Android Emulator / macOS build.
+2. For native mobile/desktop changes, verify on Disposabl Canvas (10 devices) or real iOS Simulator / Android Emulator / macOS build.
 3. Fix every P0/P1 finding and re-run `--sheet` until clean in both light and dark modes.
 
 ## 3. Cover the Change with Real Tests (Red-on-Base for Bug Fixes)

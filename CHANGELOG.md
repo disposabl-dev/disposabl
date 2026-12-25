@@ -2,6 +2,14 @@
 
 ## 2026-12-25
 
+### Unified `disposabl canvas` command for cloud simulators
+Platforms: CLI
+
+Replaced separate device and canvas commands with a single `disposabl canvas` workflow that shares your cloud workspace lifecycle and billing and forwards simulator commands directly.
+
+- Run `disposabl canvas start`, `status` (read-only), and `stop` to manage your 10-device cloud canvas without starting a stopped workspace.
+- Stream local dev servers with `disposabl canvas load`, capture screenshots or recordings locally, and pass simulator verbs directly (for example `disposabl canvas describe` or `disposabl canvas and-pixel-10 do tap-text "Continue"`).
+
 ### Browse the agent guides
 Platforms: Web
 
