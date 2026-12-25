@@ -7198,7 +7198,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Stop or pause your Disposabl Canvas sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
+      "description": "Stop or pause your Disposabl Canvas sandbox, or disconnect a single reverse tunnel when port is provided. Refuses full stop while active tunnels or a cloud agent run are connected unless force is true.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -7207,6 +7207,12 @@
         "type": "object",
         "properties": {
           "force": {
+            "type": "boolean"
+          },
+          "port": {
+            "type": "number"
+          },
+          "keepSlots": {
             "type": "boolean"
           }
         },
@@ -7220,6 +7226,18 @@
           },
           "stopped": {
             "type": "boolean"
+          },
+          "disconnected": {
+            "type": "boolean"
+          },
+          "port": {
+            "type": "number"
+          },
+          "clearedSlots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "reason": {
             "type": "string"

@@ -256,14 +256,14 @@ function startCanvasServer(rawArgv: string[]) {
   type SlotState = {
     slot: DeviceSlot; context?: PlaywrightContext; page?: PlaywrightPage; simId: string | null
     status: 'idle' | 'booting' | 'ready' | 'standby' | 'error'; appTarget: string | null; appLabel: string | null
-    posture?: Posture; ptW: number; ptH: number; error?: string
+    posture?: Posture; ptW: number; ptH: number; error?: string; lastErrors: string
     lastUsedAt: number; touched: boolean; frameBase64?: string; frameHash?: bigint; busy: Promise<void>
   }
 
   const PRIMARY_HOT_IDS = new Set(['ios-17-pro', 'and-pixel-10', 'ios-duo-closed', 'ios-duo-book'])
   const slotStates = new Map<string, SlotState>(SLOTS.map((slot) => [slot.id, {
     slot, simId: null, status: 'idle', appTarget: null, appLabel: null, posture: slot.posture,
-    ptW: slot.ptW, ptH: slot.ptH, lastUsedAt: 0, touched: false, busy: Promise.resolve(),
+    ptW: slot.ptW, ptH: slot.ptH, lastErrors: 'no errors captured', lastUsedAt: 0, touched: false, busy: Promise.resolve(),
   }]))
 
   function enqueueSlot<T>(id: string, fn: (st: SlotState) => Promise<T>): Promise<T> {
@@ -286,24 +286,26 @@ function startCanvasServer(rawArgv: string[]) {
     return chosen
   }
 
-  type WsData = { kind: 'ui' } | { kind: 'tunnel'; port: number }
+  type WsData = { kind: 'ui' } | { kind: 'tunnel'; port: number; tunnelId: string }
   type TunnelPending = { resolve: (res: Response) => void; reject: (err: Error) => void; timer: ReturnType<typeof setTimeout> }
-  type TunnelEntry = { port: number; ws: ServerWebSocket<WsData>; proxy: ReturnType<typeof Bun.serve>; pending: Map<string, TunnelPending> }
+  type TunnelEntry = { port: number; tunnelId: string; ws: ServerWebSocket<WsData>; proxy: ReturnType<typeof Bun.serve>; pending: Map<string, TunnelPending> }
 
   const clients = new Set<ServerWebSocket<WsData>>()
   const tunnels = new Map<number, TunnelEntry>()
   const HOP_HEADERS = new Set(['host', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailers', 'transfer-encoding', 'upgrade', 'content-length', 'content-encoding', 'accept-encoding'])
 
-  function stopTunnel(port: number, expectedWs?: ServerWebSocket<WsData>, closeReason?: string): boolean {
+  function stopTunnel(port: number, optsStop?: { expectedWs?: ServerWebSocket<WsData>; expectedTunnelId?: string; closeReason?: string }): boolean {
     const entry = tunnels.get(port)
-    if (!entry || (expectedWs && entry.ws !== expectedWs)) return false
+    if (!entry) return false
+    if (optsStop?.expectedWs && entry.ws !== optsStop.expectedWs) return false
+    if (optsStop?.expectedTunnelId && entry.tunnelId !== optsStop.expectedTunnelId) return false
     tunnels.delete(port)
     try { entry.proxy.stop(true) } catch {}
     for (const p of entry.pending.values()) { clearTimeout(p.timer); p.reject(new Error('Reverse tunnel disconnected')) }
     entry.pending.clear()
-    if (closeReason) {
-      try { entry.ws.send(JSON.stringify({ type: 'stopped', port, reason: closeReason })) } catch {}
-      try { entry.ws.close(1000, closeReason.slice(0, 120)) } catch {}
+    if (optsStop?.closeReason) {
+      try { entry.ws.send(JSON.stringify({ type: 'stopped', port, reason: optsStop.closeReason })) } catch {}
+      try { entry.ws.close(1000, optsStop.closeReason.slice(0, 120)) } catch {}
     }
     return true
   }
@@ -315,8 +317,8 @@ function startCanvasServer(rawArgv: string[]) {
     catch { return false }
   }
 
-  function startTunnel(port: number, ws: ServerWebSocket<WsData>) {
-    stopTunnel(port, undefined, `Replaced by a newer tunnel on port ${port}`)
+  function startTunnel(port: number, tunnelId: string, ws: ServerWebSocket<WsData>) {
+    stopTunnel(port, { closeReason: `Replaced by a newer tunnel on port ${port}` })
     const pending = new Map<string, TunnelPending>()
     const proxy = Bun.serve({
       port, hostname: '127.0.0.1', idleTimeout: 60,
@@ -334,8 +336,8 @@ function startCanvasServer(rawArgv: string[]) {
         })
       },
     })
-    tunnels.set(port, { port, ws, proxy, pending })
-    ws.send(JSON.stringify({ type: 'ready', port }))
+    tunnels.set(port, { port, tunnelId, ws, proxy, pending })
+    ws.send(JSON.stringify({ type: 'ready', port, tunnelId }))
   }
 
   let focusedSlotId: string | null = null
@@ -466,6 +468,10 @@ function startCanvasServer(rawArgv: string[]) {
         }
       } else await Bun.sleep(1800)
       await captureSlotFrame(st)
+      if (st.simId) {
+        const errRes = await runSim(st.simId, ['get', 'errors', '5'], 8000)
+        st.lastErrors = (errRes.stdout || errRes.stderr).trim() || 'no errors captured'
+      }
       st.lastUsedAt = Date.now()
     } catch (err) {
       st.status = 'error'
@@ -536,7 +542,7 @@ function startCanvasServer(rawArgv: string[]) {
     shuttingDown = true
     console.log('\nStopping Disposabl Canvas and shared Chromium browser...')
     if (sharedBrowser) { await sharedBrowser.close().catch(() => {}); sharedBrowser = null }
-    for (const port of [...tunnels.keys()]) stopTunnel(port, undefined, 'Disposabl Canvas stopped')
+    for (const port of [...tunnels.keys()]) stopTunnel(port, { closeReason: 'Disposabl Canvas stopped' })
     process.exit(0)
   }
   process.on('SIGINT', handleShutdown)
@@ -760,11 +766,12 @@ function startCanvasServer(rawArgv: string[]) {
       if (url.pathname === '/tunnel') {
         const port = Number(url.searchParams.get('port') ?? 3100)
         if (!Number.isInteger(port) || port < 3000 || port > 9999 || port === opts.canvasPort || port === opts.bridgePort) return Response.json({ error: `Invalid tunnel port ${port}` }, { status: 400 })
-        return srv.upgrade(req, { data: { kind: 'tunnel', port } }) ? undefined : new Response('Tunnel upgrade failed', { status: 400 })
+        const tunnelId = url.searchParams.get('id')?.trim() || crypto.randomUUID()
+        return srv.upgrade(req, { data: { kind: 'tunnel', port, tunnelId } }) ? undefined : new Response('Tunnel upgrade failed', { status: 400 })
       }
       if (url.pathname === '/health') {
         return Response.json({
-          ok: true, canvasPort: opts.canvasPort, bridgePort: bridgeMeta?.bridgePort ?? opts.bridgePort,
+          ok: true, apiSim: true, canvasPort: opts.canvasPort, bridgePort: bridgeMeta?.bridgePort ?? opts.bridgePort,
           total: SLOTS.length, maxActive: opts.maxActive, tunnels: [...tunnels.keys()],
           items: [...slotStates.values()].map((st) => serializeSlot(st, false)),
         })
@@ -844,34 +851,53 @@ function startCanvasServer(rawArgv: string[]) {
           if (!st) return Response.json({ error: `slot '${slotId}' not found` }, { status: 404 })
           targets = [st]
         }
+        const isErrorRead = simArgs[0] === 'get' && simArgs[1] === 'errors'
         const resultsById = new Map<string, { id: string; simId: string | null; ok: boolean; output: string }>()
-        await runWithConcurrency(orderForPool(targets), poolConcurrency(), (st) =>
-          enqueueSlot(st.slot.id, async (s) => {
-            if (simArgs[0] === 'device' && simArgs[1] === 'posture' && POSTURES.has(simArgs[2] as Posture) && s.slot.foldable) {
-              const pRes = await applyPosture(s, simArgs[2] as Posture)
-              resultsById.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: pRes.ok, output: pRes.output })
-              return
-            }
-            if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
-              resultsById.set(s.slot.id, { id: s.slot.id, simId: null, ok: false, output: `slot '${s.slot.id}' failed to activate` })
-              return
-            }
-            const res = await runSim(s.simId, simArgs)
-            if (MUTATING_SIM_VERBS.has(simArgs[0]!)) { await Bun.sleep(150); await captureSlotFrame(s) }
-            resultsById.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: res.ok, output: res.stdout || res.stderr })
-          }),
-        )
+        if (isErrorRead) {
+          // Read live errors from active slots and cached errors from standby slots without waking/evicting live apps.
+          await Promise.all(
+            targets.map(async (st) => {
+              if (st.simId && bridgeMeta) {
+                const res = await runSim(st.simId, simArgs)
+                const out = (res.stdout || res.stderr).trim() || 'no errors captured'
+                st.lastErrors = out
+                resultsById.set(st.slot.id, { id: st.slot.id, simId: st.simId, ok: res.ok, output: out })
+              } else {
+                resultsById.set(st.slot.id, { id: st.slot.id, simId: null, ok: true, output: st.lastErrors || '(standby — no errors captured)' })
+              }
+            }),
+          )
+        } else {
+          await runWithConcurrency(orderForPool(targets), poolConcurrency(), (st) =>
+            enqueueSlot(st.slot.id, async (s) => {
+              if (simArgs[0] === 'device' && simArgs[1] === 'posture' && POSTURES.has(simArgs[2] as Posture) && s.slot.foldable) {
+                const pRes = await applyPosture(s, simArgs[2] as Posture)
+                resultsById.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: pRes.ok, output: pRes.output })
+                return
+              }
+              if (!(await ensureSlotActive(s)) || !s.simId || !bridgeMeta) {
+                resultsById.set(s.slot.id, { id: s.slot.id, simId: null, ok: false, output: `slot '${s.slot.id}' failed to activate` })
+                return
+              }
+              const res = await runSim(s.simId, simArgs)
+              if (MUTATING_SIM_VERBS.has(simArgs[0]!)) { await Bun.sleep(150); await captureSlotFrame(s) }
+              resultsById.set(s.slot.id, { id: s.slot.id, simId: s.simId, ok: res.ok, output: res.stdout || res.stderr })
+            }),
+          )
+        }
         const results = targets.map((t) => resultsById.get(t.slot.id)!)
         const ok = results.every((r) => r.ok)
         return Response.json({ ok, results, ...(results.length === 1 ? results[0] : {}) })
       }
       if (url.pathname === '/api/tunnel/stop' && req.method === 'POST') {
-        const body = (await req.json().catch(() => ({}))) as { port?: number | string; clearSlots?: boolean }
+        const body = (await req.json().catch(() => ({}))) as { port?: number | string; clearSlots?: boolean; tunnelId?: string }
         const port = Number(body.port)
         if (!Number.isInteger(port) || port < 3000 || port > 9999) return Response.json({ error: `Invalid tunnel port ${body.port}` }, { status: 400 })
-        const disconnected = stopTunnel(port, undefined, `Stopped tunnel for port ${port}`)
+        const expectedTunnelId = typeof body.tunnelId === 'string' && body.tunnelId ? body.tunnelId : undefined
+        const disconnected = stopTunnel(port, { expectedTunnelId, closeReason: `Stopped tunnel for port ${port}` })
         const clearedSlots: string[] = []
-        if (body.clearSlots !== false) {
+        // If caller scoped by tunnelId and that tunnel was already replaced, do not clear the replacement's slots.
+        if (body.clearSlots !== false && (!expectedTunnelId || disconnected)) {
           const matching = [...slotStates.values()].filter((st) => matchesTargetPort(st.appTarget, port))
           if (matching.length) {
             const ordered = orderForPool(matching)
@@ -889,7 +915,7 @@ function startCanvasServer(rawArgv: string[]) {
       maxPayloadLength: 64 * 1024 * 1024,
       open(ws) {
         if (ws.data?.kind === 'tunnel') {
-          try { startTunnel(ws.data.port, ws) }
+          try { startTunnel(ws.data.port, ws.data.tunnelId, ws) }
           catch (err) { ws.send(JSON.stringify({ type: 'error', message: err instanceof Error ? err.message : String(err) })); ws.close(1011, 'tunnel bind failed') }
           return
         }
@@ -897,7 +923,7 @@ function startCanvasServer(rawArgv: string[]) {
         ws.send(JSON.stringify({ type: 'snapshot', items: [...slotStates.values()].map((st) => serializeSlot(st, true)) }))
       },
       close(ws) {
-        if (ws.data?.kind === 'tunnel') stopTunnel(ws.data.port, ws)
+        if (ws.data?.kind === 'tunnel') stopTunnel(ws.data.port, { expectedWs: ws })
         else clients.delete(ws)
       },
       async message(ws, raw) {

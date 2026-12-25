@@ -16,6 +16,7 @@ import {
   buildTunnelWsTarget,
   parseSimPassthroughArgs,
   pickCanvasOpenUrl,
+  resolveCanvasSubcommand,
 } from "../../cli/canvas.mjs";
 import { validateSimArgs } from "../../../scripts/disposabl-canvas";
 
@@ -384,6 +385,19 @@ describe("CLI canvas auth & 1:1 simulator passthrough helpers", () => {
       options: undefined,
     });
     expect(pickCanvasOpenUrl(boat)).toBe("https://p.boat.dev?token=xyz");
+  });
+
+  test("resolveCanvasSubcommand treats leading start flags as implicit start while preserving sim flags", () => {
+    expect(resolveCanvasSubcommand([])).toEqual({ sub: "start", args: [] });
+    expect(resolveCanvasSubcommand(["--open"])).toEqual({ sub: "start", args: ["--open"] });
+    expect(resolveCanvasSubcommand(["--json"])).toEqual({ sub: "start", args: ["--json"] });
+    expect(resolveCanvasSubcommand(["--ttl", "3600"])).toEqual({ sub: "start", args: ["--ttl", "3600"] });
+    expect(resolveCanvasSubcommand(["--ttl=3600", "--open"])).toEqual({ sub: "start", args: ["--ttl=3600", "--open"] });
+    expect(resolveCanvasSubcommand(["--slots", "all", "get", "errors"])).toEqual({
+      sub: "--slots",
+      args: ["all", "get", "errors"],
+    });
+    expect(resolveCanvasSubcommand(["describe"])).toEqual({ sub: "describe", args: [] });
   });
 
   test("parseSimPassthroughArgs maps default slot, explicit slot, --slot, and --slots cleanly", () => {

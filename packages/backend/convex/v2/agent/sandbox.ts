@@ -1204,6 +1204,8 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
       sandboxId = row.sandboxId;
     }
 
+    const sbUser = provider === "cubicle" ? "cubicle" : "user";
+    const sbHome = `/home/${sbUser}`;
     const peachKey = env.PEACH_API_KEY?.trim();
     const client = box ? getCubicleClient() : null;
     let bootstrapLine = `  sudo systemctl start --no-block disposabl-canvas.service >/dev/null 2>&1 || true;`;
@@ -1216,18 +1218,56 @@ export async function startCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, ra
         bootstrapLine = `  if [ -x /usr/local/sbin/peach-bridge-bootstrap ]; then printf '%s' '${keyB64}' | base64 -d | sudo /usr/local/sbin/peach-bridge-bootstrap; fi;`;
       }
     }
+    // Ensure reused pre-migration sandboxes upgrade from legacy peach-canvas to disposabl-canvas before accepting readiness.
+    const unitLines = [
+      "[Unit]",
+      "Description=Disposabl Canvas (4 iOS + 4 Android + 2 Foldable Duos)",
+      "After=peach-bridge.service network-online.target",
+      "Wants=peach-bridge.service",
+      "StartLimitIntervalSec=0",
+      "[Service]",
+      "Type=simple",
+      `User=${sbUser}`,
+      `Group=${sbUser}`,
+      `Environment=HOME=${sbHome}`,
+      `Environment=PEACH_HOME=${sbHome}/.peach`,
+      `Environment=PATH=${sbHome}/.bun/bin:${sbHome}/.local/bin:/usr/local/bin:/usr/bin:/bin`,
+      "ExecStartPre=/bin/sh -c 'for i in $(seq 1 40); do [ -r /run/peachd/daemon.json ] && exit 0; sleep 0.5; done; exit 1'",
+      "ExecStart=/usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts serve --port 7670 --resolution low --no-open",
+      "Restart=on-failure",
+      "RestartSec=5",
+      "[Install]",
+      "WantedBy=multi-user.target",
+    ];
+    const unitArgs = unitLines.map(quote).join(" ");
+    const upgradeLegacyCanvas = [
+      `if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'; then`,
+      `  if [ ! -f /usr/local/lib/disposabl-canvas.ts ] || ! grep -Fq 'apiSim: true' /usr/local/lib/disposabl-canvas.ts 2>/dev/null; then`,
+      `    sudo curl -fsSL --retry 2 --connect-timeout 15 '${DISPOSABL_CANVAS_URL}' -o /usr/local/lib/disposabl-canvas.ts.tmp`,
+      `    sudo chmod 0644 /usr/local/lib/disposabl-canvas.ts.tmp && sudo mv -f /usr/local/lib/disposabl-canvas.ts.tmp /usr/local/lib/disposabl-canvas.ts`,
+      `    printf '%s\\n' '#!/usr/bin/env bash' 'set -euo pipefail' 'export PATH="$HOME/.bun/bin:$HOME/.local/bin:/usr/local/bin:$PATH"' 'exec /usr/local/bin/bun /usr/local/lib/disposabl-canvas.ts "$@"' | sudo tee /usr/local/bin/disposabl-canvas >/dev/null`,
+      `    sudo chmod 0755 /usr/local/bin/disposabl-canvas`,
+      `    printf '%s\\n' ${unitArgs} | sudo tee /etc/systemd/system/disposabl-canvas.service >/dev/null`,
+      `    sudo systemctl disable --now peach-canvas.service >/dev/null 2>&1 || true`,
+      `    sudo rm -f /etc/systemd/system/peach-canvas.service /usr/local/bin/peach-canvas /usr/local/lib/peach-canvas.ts`,
+      `    sudo systemctl daemon-reload >/dev/null 2>&1 || true`,
+      `    sudo systemctl enable disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `  fi`,
+      bootstrapLine,
+      `  sudo systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `  sudo systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true`,
+      `  for _ in $(seq 1 40); do curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true' && break; sleep 0.5; done;`,
+      `fi`,
+      `curl -sf http://127.0.0.1:7670/health 2>/dev/null | grep -Fq '"apiSim":true'`,
+    ];
     const checkCmd = [
       ...(box && peachKey ? [`trap 'rm -f "${CUBICLE_PEACH_KEY_FILE}"' EXIT`] : []),
-      `if ! curl -sf http://127.0.0.1:7670/health >/dev/null 2>&1; then`,
-      bootstrapLine,
-      `  for _ in $(seq 1 40); do curl -sf http://127.0.0.1:7670/health >/dev/null 2>&1 && break; sleep 0.5; done;`,
-      `fi`,
-      `curl -sf http://127.0.0.1:7670/health >/dev/null 2>&1`,
+      ...upgradeLegacyCanvas,
     ].join("\n");
 
     const checkExit = box && client
-      ? (await client.execCommand(box.id, { argv: ["bash", "-lc", checkCmd], timeoutSeconds: 30 })).exitCode
-      : (await boat.exec(ctx, { ...ref, command: checkCmd, timeoutSeconds: 30 })).exitCode;
+      ? (await client.execCommand(box.id, { argv: ["bash", "-lc", checkCmd], timeoutSeconds: 45 })).exitCode
+      : (await boat.exec(ctx, { ...ref, command: checkCmd, timeoutSeconds: 45 })).exitCode;
     if (checkExit !== 0) {
       throw new ConvexError(`Disposabl Canvas (:7670) did not become ready inside the ${providerLabel} sandbox.`);
     }
@@ -1324,7 +1364,12 @@ export async function heartbeatCanvasSandbox(ctx: ActionCtx, userId: Id<"users">
   return { ok: true, ttlSeconds };
 }
 
-export async function stopCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, force?: boolean) {
+export async function stopCanvasSandbox(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  opts?: { force?: boolean; port?: number; keepSlots?: boolean },
+) {
+  const { force, port, keepSlots } = opts ?? {};
   const provider = getSandboxProvider();
   const providerLabel = formatProviderLabel(provider);
   const ref = sandboxRefFor(userId);
@@ -1339,6 +1384,39 @@ export async function stopCanvasSandbox(ctx: ActionCtx, userId: Id<"users">, for
   }
   if (!state || PAUSED_SANDBOX_STATES.has(state)) {
     return { ok: true, stopped: false, reason: "already_stopped" };
+  }
+
+  // Disconnect a single reverse tunnel without starting compute or requiring credits.
+  if (port !== undefined) {
+    if (!Number.isInteger(port) || port < 3000 || port > 9999) {
+      throw new ConvexError(`Invalid tunnel port ${port} (expected 3000-9999).`);
+    }
+    if (!READY_STATES.has(state)) {
+      return { ok: true, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "not_running" };
+    }
+    const payload = JSON.stringify({ port, clearSlots: !keepSlots });
+    const cmd = `curl -sf --max-time 15 -X POST http://127.0.0.1:7670/api/tunnel/stop -H 'Content-Type: application/json' -d ${quote(payload)}`;
+    const res = box
+      ? await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 20 }).catch(() => null)
+      : await boat.exec(ctx, { ...ref, command: cmd, timeoutSeconds: 20 }).catch(() => null);
+    if (!res || res.exitCode !== 0 || !res.stdout.trim()) {
+      return { ok: false, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "Failed to disconnect tunnel on running Canvas." };
+    }
+    try {
+      const parsed = JSON.parse(res.stdout) as { ok?: boolean; disconnected?: boolean; clearedSlots?: unknown };
+      const clearedSlots = Array.isArray(parsed.clearedSlots)
+        ? parsed.clearedSlots.filter((s): s is string => typeof s === "string")
+        : [];
+      return {
+        ok: parsed.ok !== false,
+        stopped: false,
+        disconnected: Boolean(parsed.disconnected),
+        port,
+        clearedSlots,
+      };
+    } catch {
+      return { ok: false, stopped: false, disconnected: false, port, clearedSlots: [] as string[], reason: "Invalid Canvas response while disconnecting tunnel." };
+    }
   }
 
   if (!force) {
@@ -1383,8 +1461,14 @@ export const canvasHeartbeat = internalAction({
 });
 
 export const canvasStop = internalAction({
-  args: { userId: v.id("users"), force: v.optional(v.boolean()) },
-  handler: async (ctx, { userId, force }) => stopCanvasSandbox(ctx, userId, force),
+  args: {
+    userId: v.id("users"),
+    force: v.optional(v.boolean()),
+    port: v.optional(v.number()),
+    keepSlots: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { userId, force, port, keepSlots }) =>
+    stopCanvasSandbox(ctx, userId, { force, port, keepSlots }),
 });
 
 export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolInput>, FxHostTool<ViewImageToolInput>] {

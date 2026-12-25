@@ -40,6 +40,9 @@ const heartbeatReturns = v.object({ ok: v.boolean(), ttlSeconds: v.number() });
 const stopReturns = v.object({
   ok: v.boolean(),
   stopped: v.boolean(),
+  disconnected: v.optional(v.boolean()),
+  port: v.optional(v.number()),
+  clearedSlots: v.optional(v.array(v.string())),
   reason: v.optional(v.string()),
   activeTunnels: v.optional(v.array(v.number())),
   activeAgent: v.optional(v.boolean()),
@@ -75,8 +78,13 @@ export const heartbeat = platform.internalAction({
 export const stop = platform.internalAction({
   platforms: true,
   description:
-    "Stop or pause your Disposabl Canvas sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
-  args: { ...userArgs, force: v.optional(v.boolean()) },
+    "Stop or pause your Disposabl Canvas sandbox, or disconnect a single reverse tunnel when port is provided. Refuses full stop while active tunnels or a cloud agent run are connected unless force is true.",
+  args: {
+    ...userArgs,
+    force: v.optional(v.boolean()),
+    port: v.optional(v.number()),
+    keepSlots: v.optional(v.boolean()),
+  },
   returns: stopReturns,
   handler: async (ctx, args): Promise<Infer<typeof stopReturns>> =>
     ctx.runAction(internal.v2.agent.sandbox.canvasStop, args),

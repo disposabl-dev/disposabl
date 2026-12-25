@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 
 const DEFAULT_PORTS = [3100, 3000, 8081, 5173];
+const START_FLAGS = new Set(["--open", "--json", "--ttl"]);
 const HOP_HEADERS = new Set([
   "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
   "te", "trailers", "transfer-encoding", "upgrade", "content-length", "content-encoding", "accept-encoding",
@@ -93,16 +95,25 @@ export function buildPreviewHeaders(session) {
   return session.cookie ? { Cookie: session.cookie } : {};
 }
 
-export function buildTunnelWsTarget(session, port) {
+export function resolveCanvasSubcommand(tail) {
+  const first = tail[0];
+  if (!first || START_FLAGS.has(first) || first.startsWith("--ttl=")) {
+    return { sub: "start", args: tail };
+  }
+  return { sub: first, args: tail.slice(1) };
+}
+
+export function buildTunnelWsTarget(session, port, tunnelId) {
   const wsBase = session.hostOrigin.replace(/^http/, "ws");
+  const idParam = tunnelId ? `&id=${encodeURIComponent(tunnelId)}` : "";
   if (session.authMode === "cubicle_token") {
     return {
-      url: `${wsBase}/tunnel?port=${port}`,
+      url: `${wsBase}/tunnel?port=${port}${idParam}`,
       options: { headers: { "X-Cubicle-Preview-Token": session.previewToken } },
     };
   }
   const extra = session.query ? `&${session.query.replace(/^\?/, "")}` : "";
-  return { url: `${wsBase}/tunnel?port=${port}${extra}`, options: undefined };
+  return { url: `${wsBase}/tunnel?port=${port}${idParam}${extra}`, options: undefined };
 }
 
 export function pickCanvasOpenUrl(session) {
@@ -142,7 +153,8 @@ async function canvasFetch(session, pathname, body, timeoutMs = 120_000) {
 async function connectReverseTunnel(session, localPort, sandboxPort) {
   const WebSocketCtor = globalThis.WebSocket;
   if (!WebSocketCtor) throw new Error("Node 22+ WebSocket support is required for reverse tunneling.");
-  const target = buildTunnelWsTarget(session, sandboxPort);
+  const tunnelId = randomUUID();
+  const target = buildTunnelWsTarget(session, sandboxPort, tunnelId);
   let closed = false, ws = null, pingTimer = null, remoteStopReason = null;
 
   const openOnce = () => new Promise((resolveReady, rejectReady) => {
@@ -198,6 +210,8 @@ async function connectReverseTunnel(session, localPort, sandboxPort) {
 
   await openOnce();
   return {
+    tunnelId,
+    wasStoppedRemotely: () => Boolean(remoteStopReason),
     close() {
       closed = true;
       if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
@@ -211,8 +225,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     return console.log(CANVAS_HELP(bin));
   }
 
-  const sub = tail[0] || "start";
-  const args = tail[0] ? tail.slice(1) : [];
+  const { sub, args } = resolveCanvasSubcommand(tail);
   const ttlRaw = parseFlag(args, "--ttl");
   const ttlSeconds = ttlRaw ? Number(ttlRaw) : undefined;
   const asJson = args.includes("--json");
@@ -243,20 +256,21 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     const portFlag = parseFlag(args, "--port");
     if (portFlag) {
       const port = parsePortArg(portFlag);
-      const status = await callCanvasApi("v2/canvas/status", {}, 30_000);
-      if (!status.running || !status.canvasReady) {
-        const res = { ok: true, port, disconnected: false, clearedSlots: [], reason: "already_stopped" };
-        return asJson ? console.log(JSON.stringify(res, null, 2)) : console.log(`Sandbox is already stopped (no active tunnel on :${port}).`);
-      }
-      const session = await resolveCanvasSession(callCanvasApi);
-      const res = await canvasFetch(session, "/api/tunnel/stop", { port, clearSlots: !args.includes("--keep-slots") });
+      const res = await callCanvasApi("v2/canvas/stop", { port, keepSlots: args.includes("--keep-slots") }, 60_000);
+      if (!res.ok) process.exitCode = 1;
       if (asJson) return console.log(JSON.stringify(res, null, 2));
-      console.log(res.disconnected ? `Disconnected tunnel on :${port}.` : `No active tunnel on :${port}.`);
+      if (!res.ok) return console.error(res.reason || `Failed to disconnect tunnel on :${port}.`);
+      if (res.reason === "already_stopped" || res.reason === "not_running") {
+        console.log(`Sandbox is already stopped (no active tunnel on :${port}).`);
+      } else {
+        console.log(res.disconnected ? `Disconnected tunnel on :${port}.` : `No active tunnel on :${port}.`);
+      }
       return;
     }
     const res = await callCanvasApi("v2/canvas/stop", { force: args.includes("--force") }, 60_000);
+    if (!res.ok) process.exitCode = 1;
     if (asJson) return console.log(JSON.stringify(res, null, 2));
-    if (!res.ok) { console.error(res.reason || "Refused to stop sandbox."); process.exitCode = 1; return; }
+    if (!res.ok) return console.error(res.reason || "Refused to stop sandbox.");
     console.log(res.stopped ? "Disposabl Canvas sandbox stopped (compute billing paused)." : "Disposabl Canvas sandbox was already stopped.");
     return;
   }
@@ -288,7 +302,9 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
       if (cleanedUp) return;
       cleanedUp = true;
       clearInterval(hb);
-      await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, clearSlots: true }, 10_000).catch(() => {});
+      if (!tunnel.wasStoppedRemotely()) {
+        await canvasFetch(session, "/api/tunnel/stop", { port: sandboxPort, tunnelId: tunnel.tunnelId, clearSlots: true }, 10_000).catch(() => {});
+      }
       tunnel.close();
     };
     process.on("SIGINT", () => { cleanup().finally(() => process.exit(0)); });
