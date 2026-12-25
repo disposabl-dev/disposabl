@@ -60,11 +60,11 @@ jobs:
         env:
           ONE_VERSION: ${{ steps.one-version.outputs.version != 'latest' && steps.one-version.outputs.version || '' }}
         run: bun install --frozen-lockfile
-      - name: Verify generated CLI manifest is up to date
+      - name: Verify generated platform spec is up to date
         working-directory: .
         run: |
           bun run --cwd packages/backend generate:platforms
-          git diff --exit-code -- packages/cli/commands.generated.json packages/backend/platforms.generated.ts packages/backend/platforms.contract.json packages/backend/cli.generated.ts
+          git diff --exit-code -- packages/backend/platforms.generated.json packages/backend/platforms.generated.ts
       - name: Bump the version from changes since the last npm release
         id: release
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.repository == 'disposabl-dev/disposabl'

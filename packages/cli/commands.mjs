@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { convexRpc, keysRpc, loginBrowser, loginPassword, logout, resolveApiKey, resolveCloudOrigin, resolveOrigin, rotateCliApiKey, sessionToken } from "./auth.mjs";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
@@ -7,6 +9,37 @@ import { runExplicitUpdate } from "./update.mjs";
 
 const output = (result) => console.log(JSON.stringify(result, null, 2));
 const toKebab = (name) => name.replace(/([a-z0-9])([A-Z])/g, "$1-$2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1-$2").toLowerCase();
+
+export function normalizeManifest(raw) {
+  if (!raw || typeof raw !== "object") throw new Error("Invalid platforms manifest.");
+  const operations = (raw.operations || []).filter((op) => !op.platforms || op.platforms.api !== false);
+  if (!("app" in raw) && !("cli" in raw)) return { ...raw, operations };
+  const name = raw.cli?.name || raw.app?.name || "App";
+  const bin = raw.cli?.bin || raw.app?.scheme || "app";
+  const scheme = raw.cli?.scheme || raw.app?.scheme || bin;
+  return {
+    name,
+    bin,
+    scheme,
+    ...(raw.cli?.defaultOrigin ? { defaultOrigin: raw.cli.defaultOrigin } : {}),
+    ...(raw.cli?.defaultCloudOrigin ? { defaultCloudOrigin: raw.cli.defaultCloudOrigin } : {}),
+    operations,
+  };
+}
+
+export function resolveManifestPath(pkgDir) {
+  for (const candidate of [
+    join(pkgDir, "platforms.generated.json"),
+    join(pkgDir, "../backend/platforms.generated.json"),
+  ]) {
+    if (existsSync(candidate)) return candidate;
+  }
+  throw new Error("Missing platforms.generated.json. Run `bun run --cwd packages/backend generate:platforms`.");
+}
+
+export function loadManifest(pkgDir) {
+  return normalizeManifest(JSON.parse(readFileSync(resolveManifestPath(pkgDir), "utf8")));
+}
 
 export function extractGlobalFlags(argv) {
   let origin, noUpdate = false, help = false, version = false;
@@ -29,9 +62,11 @@ export function extractGlobalFlags(argv) {
 function buildTree(operations) {
   const root = { children: new Map(), aliases: new Map(), op: null };
   for (const op of operations) {
+    if (op.platforms && op.platforms.api === false) continue;
     let node = root;
-    const segments = op.command || op.path.split("/").map(toKebab);
-    const aliases = op.aliases || [];
+    const rawSegments = op.path.split("/");
+    const segments = op.command || rawSegments.map(toKebab);
+    const aliases = op.aliases || rawSegments.map((seg, i) => (seg === segments[i] ? "" : seg));
     for (let i = 0; i < segments.length; i++) {
       const seg = segments[i];
       if (!node.children.has(seg)) node.children.set(seg, { name: seg, children: new Map(), aliases: new Map(), op: null });
@@ -223,7 +258,8 @@ function parseSimpleFlags(tokens, allowed) {
   return result;
 }
 
-export async function runCli({ manifest, pkg, pkgDir, entryPath, argv, env = process.env }) {
+export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, argv, env = process.env }) {
+  const manifest = normalizeManifest(rawManifest);
   const { origin: flagOrigin, help, version, rest } = extractGlobalFlags(argv);
   const tree = buildTree(manifest.operations || []);
   const getOrigin = () => resolveOrigin({ flagOrigin, manifest, pkg, pkgDir, env });

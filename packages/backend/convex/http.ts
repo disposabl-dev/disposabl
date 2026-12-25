@@ -3,7 +3,7 @@ import { createHttpRouter } from "@disposabl/kit/server/lib/http";
 import { notification } from "@disposabl/kit/server/payments/stores";
 import { features, paymentsEnabled } from "@disposabl/legacy-ui/features";
 import { storeConfig } from "@disposabl/legacy-ui/payments";
-import { cliConfig } from "../cli.generated";
+import platforms from "../platforms.generated.json";
 import { components, internal } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
 import { callback } from "./connections/flows";
@@ -23,7 +23,7 @@ const http = createHttpRouter(
     }
   },
   [...emailFlowPaths, "/download", "/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
-  { features, cliConfig },
+  { features, cliConfig: platforms.cli },
 );
 
 // Serve the SPA shell for deep-linked /apps/:slugOrId/publish routes on web refresh.

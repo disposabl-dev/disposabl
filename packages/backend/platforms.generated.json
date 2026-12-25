@@ -1,5 +1,19 @@
 {
   "version": 1,
+  "app": {
+    "name": "Disposabl",
+    "version": "1.2.0",
+    "scheme": "disposabl"
+  },
+  "cli": {
+    "name": "Disposabl",
+    "packageName": "@disposabl/cli",
+    "bin": "disposabl",
+    "scheme": "disposabl",
+    "private": false,
+    "defaultOrigin": "https://www.disposabl.dev",
+    "defaultCloudOrigin": "https://patient-giraffe-483.convex.cloud"
+  },
   "operations": [
     {
       "path": "apps/actions/create",
@@ -7,6 +21,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Create new apps with optional package name and logo.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -67,6 +82,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Set an app's package name and/or logo (uploaded storageId or inline SVG).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -124,6 +140,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Get a one-time upload URL for uploading an app logo/icon image (PNG, JPEG, WebP, or SVG).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -156,6 +173,7 @@
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
+      "description": "Delete an app along with its GitHub repository, Convex project, previews, deployments, and storage files.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -213,9 +231,14 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "View your apps and downloads.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "apps-list-view",
+        "target": "components/apps/AppsListView"
       },
       "inputSchema": {
         "type": "object",
@@ -474,9 +497,16 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "See your list of apps.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "apps-list-view",
+        "target": "components/apps/AppsListView",
+        "title": "Disposabl Apps",
+        "description": "Interactive list of your Disposabl apps and production deployments."
       },
       "inputSchema": {
         "type": "object",
@@ -602,6 +632,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "List encrypted secret metadata (names, targets, fingerprints, sync status) for an app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -668,6 +699,7 @@
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
+      "description": "Delete an app-specific secret from Disposabl and optionally remove it from GitHub Actions and Convex.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -711,6 +743,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Store an encrypted app-specific secret or env variable and sync it to GitHub Actions and/or Convex production.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -786,6 +819,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Sync all stored app secrets (and saved Apple/Google Play account store credentials) to an app's GitHub repo and Convex production deployment.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -842,6 +876,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Verify live auth:providers status (Google and Apple sign-in) on an app's deployed Convex production backend.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -896,6 +931,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Enable, update, or disable Sign in with Apple or Sign in with Google for an app using account-level Connections or app-specific overrides, and sync immediately to Convex production.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -982,6 +1018,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "Inspect an app's settings: OAuth callback URLs, Sign in with Apple / Google status, account defaults, and encrypted secrets metadata.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1283,6 +1320,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Update an app's package name and/or uploaded logo icon.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1337,6 +1375,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "View saved account-level Sign in with Apple and Google OAuth defaults (metadata only, no secrets).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1416,6 +1455,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Remove saved account-level Apple or Google OAuth defaults from Connections.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1445,6 +1485,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Save account-level Sign in with Apple credentials (Team ID, Key ID, .p8 private key, and optional default Services ID) to reuse across all your apps.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1500,6 +1541,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Save account-level Google OAuth defaults (from Google Cloud client_secret.json or Client ID + Secret) to reuse across your apps.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1542,6 +1584,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "See connected accounts.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1569,6 +1612,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Sync your saved Apple TestFlight and Google Play Testing account credentials to an app's GitHub repository.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1608,6 +1652,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Extend the active idle TTL for your running 10-device sandbox.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1644,6 +1689,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Start or resume your 10-device sandbox Peach Canvas (Boat or Cubicle) and return its private hosted URL.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1708,6 +1754,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Stop or pause your 10-device sandbox to pause compute billing. Refuses while active tunnels or a cloud agent run are connected unless force is true.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -1756,9 +1803,14 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Reserve and connect an available domain to an app and return a direct checkout URL to complete registration.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "domains-view",
+        "target": "components/domains/DomainsView"
       },
       "inputSchema": {
         "type": "object",
@@ -1980,9 +2032,14 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Connect an existing custom domain to an app. Uses Convex Custom Domains when available and automatically falls back to Free Disposabl Edge Routing with zero gating.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "domains-view",
+        "target": "components/domains/DomainsView"
       },
       "inputSchema": {
         "type": "object",
@@ -2162,9 +2219,16 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "List custom domains, verification status, DNS records, and search quota for an app.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "domains-view",
+        "target": "components/domains/DomainsView",
+        "title": "App Domains",
+        "description": "Interactive custom domain manager for searching, buying, connecting, and refreshing app domains."
       },
       "inputSchema": {
         "type": "object",
@@ -2399,9 +2463,14 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Refresh custom domain status by revalidating Convex custom domains and checking live DNS records.",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "domains-view",
+        "target": "components/domains/DomainsView"
       },
       "inputSchema": {
         "type": "object",
@@ -2648,6 +2717,7 @@
       "kind": "action",
       "method": "DELETE",
       "destructive": true,
+      "description": "Disconnect and remove a custom domain from an app and from Convex.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -2692,9 +2762,14 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Search domain availability and annual registration/renewal prices across popular TLDs (keyless, rate limited per user).",
       "platforms": {
         "api": true,
         "mcp": true
+      },
+      "ui": {
+        "slug": "domains-view",
+        "target": "components/domains/DomainsView"
       },
       "inputSchema": {
         "type": "object",
@@ -2847,6 +2922,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Mark one of an app's connected custom domains as its primary domain.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3024,6 +3100,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Get a one-time upload URL for attaching a file to a bug or feedback report.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3056,6 +3133,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Submit a bug report or feedback with optional attachments.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3144,6 +3222,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Read your current subscription and remaining credits directly from Autumn.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3225,6 +3304,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Create a hosted browser checkout link for a subscription or credit top-up.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3260,6 +3340,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Attach Before/After visual proofs and deterministic verification metrics to an app preview.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3468,6 +3549,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Get a one-time upload URL for attaching a Before/After screenshot or clip to a preview proof.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3500,6 +3582,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "View app previews.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -3818,6 +3901,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "See app previews.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4132,6 +4216,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Cancel an in-review App Store submission.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4281,6 +4366,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Bind an app to App Store Connect or Google Play and auto-configure Apple webhooks and Play notification email.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4405,6 +4491,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Get a one-time upload URL for staging store screenshots or App Preview videos before uploading to Apple or Google Play.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4437,6 +4524,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Delete a screenshot or App Preview video from App Store Connect, or an image (or image set) from Google Play.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -4514,6 +4602,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "Inspect App Store and Google Play publishing setup, active releases, and status history for an app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5050,6 +5139,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Fetch the full plain-text body of a store notification email (loading and caching it from Resend if previously truncated).",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5139,6 +5229,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Trigger manual go-live for an approved App Store or Google Play release.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5288,6 +5379,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Inspect live App Store Connect or Google Play store listing metadata, tracks, screenshot sets, and preview sets.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5323,6 +5415,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "List TestFlight and Google Play Testing builds ready for store submission.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5410,6 +5503,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Promote a TestFlight or Google Play Testing build directly to App Store or Google Play production review.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5595,6 +5689,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Reconcile the live status of the latest release on each configured store for an app.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5779,6 +5874,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Reconcile the live status of an App Store or Google Play release.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -5928,6 +6024,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Update App Store or Google Play ASO listing metadata, release notes, links, categories, default language, and review details.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6082,6 +6179,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Expand, complete, pause, or resume a phased App Store or Google Play rollout.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6243,6 +6341,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Upload staged screenshots (including iPhone Duo, iPhone 6.9\", Android phone, or Play feature graphic) to App Store Connect or Google Play.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6386,6 +6485,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
+      "description": "Upload a staged App Preview video (.mp4/.mov/.m4v) to App Store Connect.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6498,6 +6598,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "Read a page of messages and sync streams in your persistent chat.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6868,6 +6969,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "Check whether your persistent chat agent is idle, running, or stopping.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6934,6 +7036,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Send text or uploaded files in your persistent chat. Messages sent while the agent is replying steer the active run.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -7012,6 +7115,7 @@
       "kind": "mutation",
       "method": "POST",
       "destructive": false,
+      "description": "Stop the active assistant reply and any pending steered messages in your chat.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -7035,6 +7139,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
+      "description": "View your profile.",
       "platforms": {
         "api": true,
         "mcp": true
