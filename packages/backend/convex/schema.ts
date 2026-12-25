@@ -282,4 +282,10 @@ export default defineSchema({
   })
     .index("by_ownerId_key", ["ownerId", "key"])
     .index("by_boxId", ["boxId"]),
+
+  sandboxTemplateRefreshes: defineTable({
+    provider: v.union(v.literal("boat"), v.literal("cubicle")),
+    primaryJobId: v.optional(v.id("_scheduled_functions")),
+    followUpJobId: v.optional(v.id("_scheduled_functions")),
+  }).index("by_provider", ["provider"]),
 });

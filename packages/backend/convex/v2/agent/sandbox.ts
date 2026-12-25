@@ -686,7 +686,7 @@ export const finishBoatTemplateSnapshot = internalAction({
         if (Date.now() >= maxDeadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
         if (Date.now() >= sliceDeadline) {
           stillSaving = true;
-          await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, { refKey, startedAt });
+          await ctx.runMutation(internal.v2.agent.index.scheduleBoatFollowUp, { delayMs: 5_000, refKey, startedAt });
           return { status: "saving" };
         }
         await sleep(5_000);
@@ -774,7 +774,8 @@ export const refreshBoatTemplate = internalAction({
 
       // Hand snapshot polling and temp-sandbox destruction to a separate action so total runtime can exceed 10m safely.
       await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
-      await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, {
+      await ctx.runMutation(internal.v2.agent.index.scheduleBoatFollowUp, {
+        delayMs: 5_000,
         refKey: ref.key,
         startedAt: Date.now(),
       });
@@ -787,9 +788,26 @@ export const refreshBoatTemplate = internalAction({
 });
 
 export const cleanupCubicleTemplate = internalAction({
-  args: { boxId: v.string(), deleteBox: v.boolean(), attempt: v.optional(v.number()) },
-  handler: async (ctx, { boxId, deleteBox, attempt = 0 }): Promise<void> => {
+  args: {
+    boxId: v.string(),
+    deleteBox: v.boolean(),
+    attempt: v.optional(v.number()),
+    parentJobId: v.optional(v.id("_scheduled_functions")),
+  },
+  handler: async (ctx, { boxId, deleteBox, attempt = 0, parentJobId }): Promise<void> => {
     if (!env.CUBICLE_API_KEY?.trim()) return;
+    if (parentJobId && (await ctx.runQuery(internal.v2.agent.index.isScheduledJobActive, { jobId: parentJobId }))) {
+      if (attempt < 15) {
+        await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
+          delayMs: 60_000,
+          boxId,
+          deleteBox,
+          attempt: attempt + 1,
+          parentJobId,
+        });
+      }
+      return;
+    }
     const client = getCubicleClient();
     try {
       const box = await client.getBox(boxId);
@@ -803,10 +821,12 @@ export const cleanupCubicleTemplate = internalAction({
       await client.pauseBox(box.id, { includeMemory: false, wait: true });
     } catch {
       if (attempt < 10) {
-        await ctx.scheduler.runAfter(Math.min(300_000, 30_000 * (attempt + 1)), internal.v2.agent.sandbox.cleanupCubicleTemplate, {
+        await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
+          delayMs: Math.min(300_000, 30_000 * (attempt + 1)),
           boxId,
           deleteBox,
           attempt: attempt + 1,
+          ...(parentJobId !== undefined && { parentJobId }),
         });
       }
     }
@@ -853,8 +873,9 @@ export const refreshCubicleTemplate = internalAction({
     }
 
     const boxId = box.id;
-    // Safety net: if Convex terminates this action mid-run before finally executes, clean up or delete an uninitialized box.
-    const safetyJobId = await ctx.scheduler.runAfter(9 * 60_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, {
+    // Safety net scheduled strictly past Convex's 10-minute action limit (and guarded by parentJobId) so cleanup never interrupts a live refresh.
+    const safetyJobId = await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
+      delayMs: 11 * 60_000,
       boxId,
       deleteBox: isNew,
     });
@@ -938,13 +959,18 @@ export const refreshCubicleTemplate = internalAction({
       }
       outcome = { provider: "cubicle", updated: !unchanged, firstSetup: isNew, oneVersion, peachCli, peachRuntime, setupSha };
     } finally {
-      let cancelSafety: boolean;
       if (isNew && !safeForMemoryPause) {
         // Never leave an uninitialized base image parked under the canonical template name.
-        cancelSafety = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
-        if (!cancelSafety) {
-          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: true });
-          cancelSafety = true;
+        const deleted = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
+        if (deleted) {
+          await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
+        } else {
+          await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
+            delayMs: 30_000,
+            boxId,
+            deleteBox: true,
+            cancelJobId: safetyJobId,
+          });
         }
       } else {
         if (!safeForMemoryPause) {
@@ -954,14 +980,18 @@ export const refreshCubicleTemplate = internalAction({
         if (!paused && safeForMemoryPause) {
           paused = await client.pauseBox(boxId, { includeMemory: false, wait: true }).catch(() => null);
         }
-        cancelSafety = Boolean(paused);
-        if (!cancelSafety) {
-          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: false });
-          cancelSafety = true;
+        if (paused) {
+          await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
+        } else {
+          await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
+            delayMs: 30_000,
+            boxId,
+            deleteBox: false,
+            cancelJobId: safetyJobId,
+          });
           pauseFailed = true;
         }
       }
-      if (cancelSafety) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
     }
     if (pauseFailed) throw new Error(`Failed to pause Cubicle template Box ${templateBoxName}; scheduled cleanup retry.`);
     return outcome;

@@ -1,10 +1,11 @@
 import { vStreamArgs, vStreamUIMessagesReturnValue } from "@convex-dev/agent";
 import { getAuthUserId } from "@convex-dev/auth/server";
 import { requireUserId } from "@disposabl/kit/server/lib/auth.js";
-import { createFunctionHandle, getFunctionName, paginationOptsValidator } from "convex/server";
+import { createFunctionHandle, paginationOptsValidator } from "convex/server";
 import { v } from "convex/values";
 import { components, internal } from "../../_generated/api";
-import { env, internalMutation, mutation, query } from "../../_generated/server";
+import type { Id } from "../../_generated/dataModel";
+import { env, internalMutation, internalQuery, mutation, query, type MutationCtx, type QueryCtx } from "../../_generated/server";
 
 const metadataArg = v.record(v.string(), v.any());
 const attachmentArg = v.object({
@@ -113,45 +114,121 @@ export const stopMessage = mutation({
   },
 });
 
-const matchesFn = (stored: string, fnName: string) =>
-  stored === fnName || stored === fnName.replace(":", ".js:");
+const vTemplateProvider = v.union(v.literal("boat"), v.literal("cubicle"));
+
+async function isJobActive(ctx: Pick<QueryCtx, "db">, jobId?: Id<"_scheduled_functions">) {
+  if (!jobId) return false;
+  const job = await ctx.db.system.get("_scheduled_functions", jobId);
+  return job !== null && (job.state.kind === "pending" || job.state.kind === "inProgress");
+}
+
+async function upsertRefreshLock(
+  ctx: Pick<MutationCtx, "db">,
+  provider: "boat" | "cubicle",
+  patch: { primaryJobId?: Id<"_scheduled_functions">; followUpJobId?: Id<"_scheduled_functions"> },
+) {
+  const row = await ctx.db
+    .query("sandboxTemplateRefreshes")
+    .withIndex("by_provider", (q) => q.eq("provider", provider))
+    .unique();
+  if (row) await ctx.db.patch("sandboxTemplateRefreshes", row._id, patch);
+  else await ctx.db.insert("sandboxTemplateRefreshes", { provider, ...patch });
+}
+
+export const isScheduledJobActive = internalQuery({
+  args: { jobId: v.id("_scheduled_functions") },
+  returns: v.boolean(),
+  handler: async (ctx, { jobId }) => isJobActive(ctx, jobId),
+});
+
+export const scheduleBoatFollowUp = internalMutation({
+  args: { delayMs: v.number(), refKey: v.string(), startedAt: v.number() },
+  returns: v.id("_scheduled_functions"),
+  handler: async (ctx, { delayMs, refKey, startedAt }): Promise<Id<"_scheduled_functions">> => {
+    const jobId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(
+      delayMs,
+      internal.v2.agent.sandbox.finishBoatTemplateSnapshot,
+      { refKey, startedAt },
+    );
+    await upsertRefreshLock(ctx, "boat", { followUpJobId: jobId });
+    return jobId;
+  },
+});
+
+export const scheduleCubicleCleanup = internalMutation({
+  args: {
+    delayMs: v.number(),
+    boxId: v.string(),
+    deleteBox: v.boolean(),
+    attempt: v.optional(v.number()),
+    parentJobId: v.optional(v.id("_scheduled_functions")),
+    cancelJobId: v.optional(v.id("_scheduled_functions")),
+  },
+  returns: v.id("_scheduled_functions"),
+  handler: async (
+    ctx,
+    { delayMs, boxId, deleteBox, attempt, parentJobId, cancelJobId },
+  ): Promise<Id<"_scheduled_functions">> => {
+    if (cancelJobId) {
+      const existing = await ctx.db.system.get("_scheduled_functions", cancelJobId);
+      if (existing?.state.kind === "pending") await ctx.scheduler.cancel(cancelJobId);
+    }
+    const row = await ctx.db
+      .query("sandboxTemplateRefreshes")
+      .withIndex("by_provider", (q) => q.eq("provider", "cubicle"))
+      .unique();
+    const resolvedParent =
+      parentJobId ?? ((await isJobActive(ctx, row?.primaryJobId)) ? row?.primaryJobId : undefined);
+    const jobId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(
+      delayMs,
+      internal.v2.agent.sandbox.cleanupCubicleTemplate,
+      {
+        boxId,
+        deleteBox,
+        ...(attempt !== undefined && { attempt }),
+        ...(resolvedParent !== undefined && { parentJobId: resolvedParent }),
+      },
+    );
+    await upsertRefreshLock(ctx, "cubicle", { followUpJobId: jobId });
+    return jobId;
+  },
+});
 
 export const refreshTemplates = internalMutation({
   args: {
-    provider: v.optional(v.union(v.literal("both"), v.literal("boat"), v.literal("cubicle"))),
+    provider: v.optional(v.union(v.literal("both"), vTemplateProvider)),
     force: v.optional(v.boolean()),
   },
   returns: v.object({ scheduled: v.array(v.string()), skipped: v.array(v.string()) }),
   handler: async (ctx, { provider = "both", force = false }) => {
     const scheduled: string[] = [];
     const skipped: string[] = [];
-    const active = await ctx.db.system
-      .query("_scheduled_functions")
-      .filter((q) => q.or(q.eq(q.field("state.kind"), "pending"), q.eq(q.field("state.kind"), "inProgress")))
-      .collect();
-    const isActive = (names: string[]) => active.some((job) => names.some((n) => matchesFn(job.name, n)));
+    const trySchedule = async (
+      name: "boat" | "cubicle",
+      schedule: () => Promise<Id<"_scheduled_functions">>,
+    ) => {
+      const row = await ctx.db
+        .query("sandboxTemplateRefreshes")
+        .withIndex("by_provider", (q) => q.eq("provider", name))
+        .unique();
+      if ((await isJobActive(ctx, row?.primaryJobId)) || (await isJobActive(ctx, row?.followUpJobId))) {
+        skipped.push(name);
+        return;
+      }
+      const jobId = await schedule();
+      await upsertRefreshLock(ctx, name, { primaryJobId: jobId, followUpJobId: undefined });
+      scheduled.push(name);
+    };
 
     if (provider !== "cubicle" && env.BOAT_API_KEY.trim()) {
-      const boatFns = [
-        getFunctionName(internal.v2.agent.sandbox.refreshBoatTemplate),
-        getFunctionName(internal.v2.agent.sandbox.finishBoatTemplateSnapshot),
-      ];
-      if (isActive(boatFns)) skipped.push("boat");
-      else {
-        await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshBoatTemplate, { force });
-        scheduled.push("boat");
-      }
+      await trySchedule("boat", () =>
+        ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshBoatTemplate, { force }),
+      );
     }
     if (provider !== "boat" && env.CUBICLE_API_KEY?.trim()) {
-      const cubicleFns = [
-        getFunctionName(internal.v2.agent.sandbox.refreshCubicleTemplate),
-        getFunctionName(internal.v2.agent.sandbox.cleanupCubicleTemplate),
-      ];
-      if (isActive(cubicleFns)) skipped.push("cubicle");
-      else {
-        await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshCubicleTemplate, { force });
-        scheduled.push("cubicle");
-      }
+      await trySchedule("cubicle", () =>
+        ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshCubicleTemplate, { force }),
+      );
     }
     return { scheduled, skipped };
   },
