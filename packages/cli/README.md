@@ -12,7 +12,7 @@ curl -fsSL https://<your-site>/install.sh | sh
 
 ## Local development
 
-Run `bun run dev` from the repository root. Convex watches `packages/backend/convex/` and regenerates `commands.generated.json`, while `packages/cli` links the local binary automatically.
+Run `bun run dev` from the repository root. Convex watches `packages/backend/convex/` and regenerates `packages/backend/platforms.generated.json`, while `packages/cli` links the local binary automatically.
 
 ```sh
 bun run dev

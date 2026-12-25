@@ -6,7 +6,7 @@
     "lint": "one check --no-types",
     "format": "bun fmt",
     "dev": "bun --watch ../../scripts/dev.ts",
-    "build": "one export && disposabl-kit changelog && disposabl-kit static-docs && disposabl-kit build-mcp-apps",
+    "build": "bun run --cwd ../../packages/backend generate:platforms && one export && disposabl-kit changelog && disposabl-kit static-docs && disposabl-kit build-mcp-apps --no-refresh",
     "build:mcp-apps": "disposabl-kit build-mcp-apps"
   },
   "prettier": {
@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
-    "@disposabl/kit": "^1.9.1",
+    "@disposabl/kit": "^1.10.0",
     "@disposabl/legacy-ui": "workspace:*",
     "convex": "^1.52.0",
     "react": "19.3.0",

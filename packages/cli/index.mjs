@@ -2,13 +2,13 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { extractGlobalFlags, runCli } from "./commands.mjs";
+import { extractGlobalFlags, loadManifest, runCli } from "./commands.mjs";
 import { maybeSelfUpdate } from "./update.mjs";
 
 const entryPath = fileURLToPath(import.meta.url);
 const pkgDir = dirname(entryPath);
 const pkg = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
-const manifest = JSON.parse(readFileSync(join(pkgDir, "commands.generated.json"), "utf8"));
+const manifest = loadManifest(pkgDir);
 
 const argv = process.argv.slice(2);
 

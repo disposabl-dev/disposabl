@@ -9,7 +9,7 @@ import { collectOpenApiSpec } from '@disposabl/kit/scripts/openapi-build'
 export const hydrate = 'intent' as const
 
 export async function loader() {
-  watchFile('../../packages/backend/openapi.generated.json')
+  watchFile('../../packages/backend/platforms.generated.json')
   watchFile('../../disposabl.json')
   const spec = collectOpenApiSpec('../..')
   const document = parseOpenApiSpec(spec)

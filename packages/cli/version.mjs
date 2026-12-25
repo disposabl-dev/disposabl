@@ -10,6 +10,7 @@ const gitHead = published?.gitHead;
 const cliPaths = [
   ":(top)packages/cli",
   ":(top)disposabl.json",
+  ":(top)packages/backend/platforms.generated.json",
 ];
 
 function isAncestor(commit) {

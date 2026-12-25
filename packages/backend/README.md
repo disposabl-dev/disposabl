@@ -342,7 +342,7 @@ is omitted, so `convex/items/internal.ts` exporting `save` becomes
 Use `description` to explain the operation in the tool listing and consent page.
 
 Run `bun run dev` in this package for automatic module discovery. Commit
-`platforms.generated.ts` and `platforms.contract.json` with the Convex generated
+`platforms.generated.json` and `platforms.generated.ts` with the Convex generated
 files. `bun run deploy` refreshes them before deployment. If running the Convex
 CLI directly, run `bun run generate:platforms` first. Keep exposed definitions
 in the Convex runtime. For Node dependencies, call a separate Node action from
@@ -352,12 +352,12 @@ the handler.
 
 `generate:platforms` (also invoked by `bun run lint`, `bun run dev`, and
 `bun run deploy`) compares the current exposed API/MCP/CLI operations against
-the committed `platforms.contract.json` baseline. Any breaking change—such as
+the committed `platforms.generated.json` baseline. Any breaking change—such as
 deleting/unexposing an operation, disabling `api`/`mcp`, changing HTTP method
 or kind, marking an operation destructive, removing an argument or return field,
 adding a required argument, making an optional argument required, making a
 required return field optional, or narrowing input / widening output types—fails
-with a structured report and leaves the committed contract untouched.
+with a structured report and leaves the committed spec untouched.
 
 If a breaking change is intentional after reviewing its impact, override and
 update the committed baseline once with:
