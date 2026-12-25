@@ -2,6 +2,7 @@
 import { Boat, boatError, type SandboxRef } from "@boatdev/convex";
 import { ConvexError, v } from "convex/values";
 import type { FxHostTool } from "libfx";
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -28,7 +29,14 @@ import {
   READY_SANDBOX_STATES,
   type SandboxProvider,
 } from "../../agent/sandboxProvider";
-import { buildBackgroundToolchainSyncCommand } from "../../agent/toolchainSync";
+import {
+  buildBackgroundToolchainSyncCommand,
+  SANDBOX_TOOLCHAIN_SYNC_SCRIPT,
+  TOOLCHAIN_SYNC_KEY_FILE,
+  TOOLCHAIN_SYNC_MARKER,
+  TOOLCHAIN_SYNC_PATH,
+  TOOLCHAIN_SYNC_VERSION,
+} from "../../agent/toolchainSync";
 import { resolveConvexToken } from "../../lib/convex";
 import { resolveGithubToken } from "../../lib/github";
 import { budget, checkCredits, CREDIT, toCredits } from "../billing";
@@ -52,8 +60,9 @@ const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
 const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
 const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
-const CUBICLE_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
-const CUBICLE_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/peach-canvas.ts";
+const SANDBOX_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
+const PEACH_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/peach-canvas.ts";
+const SETUP_SHA_FILE = "/var/lib/disposabl/setup.sha";
 const TEMPLATE_CLEANUP_LABELS: Record<string, null> = {
   role: null, template: null, snapshot: null, one_version: null, peach_cli: null, peach_runtime: null, sync_version: null, setup_sha: null,
 };
@@ -274,9 +283,9 @@ async function createCubicle(ref: SandboxRef, sessionId: string): Promise<Cubicl
       "set -euo pipefail",
       `TMP_SETUP="$(mktemp /tmp/setup-disposabl.XXXXXX)"`,
       `trap 'rm -f "$TMP_SETUP"' EXIT`,
-      `curl -fsSL --retry 2 --connect-timeout 15 '${CUBICLE_SETUP_URL}' -o "$TMP_SETUP"`,
+      `curl -fsSL --retry 2 --connect-timeout 15 '${SANDBOX_SETUP_URL}' -o "$TMP_SETUP"`,
       `chmod 0755 "$TMP_SETUP"`,
-      `sudo env SANDBOX_USER=cubicle PEACH_CANVAS_URL='${CUBICLE_CANVAS_URL}' bash "$TMP_SETUP"`,
+      `sudo env SANDBOX_USER=cubicle PEACH_CANVAS_URL='${PEACH_CANVAS_URL}' bash "$TMP_SETUP"`,
     ].join("\n");
     const res = await client.execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds: 480 });
     if (res.exitCode !== 0 || res.timedOut) throw new Error(`Cubicle bootstrap failed (exit=${res.exitCode}): ${(res.stderr || res.stdout).slice(-600)}`);
@@ -592,6 +601,308 @@ export const stop = internalAction({
     } catch {
       await ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.stop, args);
     }
+  },
+});
+
+const TEMPLATE_PROBE_CMD = [
+  `echo "ONE=$(command -v one >/dev/null 2>&1 && one version 2>/dev/null || echo none)"`,
+  `echo "PEACH=$(command -v peach >/dev/null 2>&1 && peach --version 2>/dev/null | tr '\\n' ' ' | sed 's/  */ /g' || echo none)"`,
+  `echo "PW=$(find /home/cubicle/.peach/playwright-core /home/user/.peach/playwright-core -maxdepth 4 -path '*/node_modules/playwright-core/package.json' 2>/dev/null | head -n 1 || echo none)"`,
+  `echo "SYNC=$(grep -Fq '${TOOLCHAIN_SYNC_MARKER}' '${TOOLCHAIN_SYNC_PATH}' 2>/dev/null && echo ok || echo missing)"`,
+  `echo "SETUP_SHA=$(cat '${SETUP_SHA_FILE}' 2>/dev/null || echo none)"`,
+].join("\n");
+
+const TEMPLATE_SCRUB_CMD = [
+  `sudo systemctl stop peach-canvas.service peach-bridge.service 2>/dev/null || true`,
+  `sudo rm -f /tmp/setup-disposabl-sandbox.sh /tmp/peach-canvas.ts /tmp/disposabl-toolchain-sync /tmp/.peach-init.key '${TOOLCHAIN_SYNC_KEY_FILE}' /var/lib/peachd/.init.key /dev/shm/disposabl-env.sh /dev/shm/.peach-init.key /tmp/disposabl-toolchain-sync.log /run/peachd/daemon.json`,
+].join("\n");
+
+function parseProbe(output: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of output.split("\n")) {
+    const idx = line.indexOf("=");
+    if (idx > 0) out[line.slice(0, idx).trim()] = line.slice(idx + 1).trim();
+  }
+  return out;
+}
+
+const extractSemver = (raw: string | undefined, pattern: RegExp) => raw?.match(pattern)?.[1] ?? "none";
+
+async function fetchSetupAssets() {
+  const load = async (url: string) => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(30_000) });
+    if (!res.ok) throw new Error(`Failed to fetch ${url} (${res.status})`);
+    return res.text();
+  };
+  const [setupScript, peachCanvas] = await Promise.all([load(SANDBOX_SETUP_URL), load(PEACH_CANVAS_URL)]);
+  const setupSha = createHash("sha256").update(setupScript).update("\0").update(peachCanvas).digest("hex").slice(0, 16);
+  return { setupScript, peachCanvas, setupSha };
+}
+
+function buildTemplateSyncCommand(opts: { user: "user" | "cubicle"; needsFullSetup: boolean; setupSha: string; hasPeachKey: boolean }) {
+  return [
+    "set -euo pipefail",
+    "chmod 0755 /tmp/disposabl-toolchain-sync",
+    ...(opts.hasPeachKey ? ["chmod 0600 /tmp/.peach-init.key"] : []),
+    ...(opts.needsFullSetup
+      ? [
+          "chmod 0755 /tmp/setup-disposabl-sandbox.sh",
+          `sudo env SANDBOX_USER=${opts.user} PEACH_CANVAS_SRC=/tmp/peach-canvas.ts bash /tmp/setup-disposabl-sandbox.sh`,
+        ]
+      : []),
+    `sudo install -m 0755 -o root -g root /tmp/disposabl-toolchain-sync '${TOOLCHAIN_SYNC_PATH}'`,
+    ...(opts.hasPeachKey
+      ? [`if [ -r /tmp/.peach-init.key ]; then sudo sh -c 'umask 077 && cat "$1" > "$2" && chmod 0600 "$2" && rm -f "$1"' _ /tmp/.peach-init.key '${TOOLCHAIN_SYNC_KEY_FILE}'; fi`]
+      : []),
+    `sudo '${TOOLCHAIN_SYNC_PATH}' --force --no-restart`,
+    `sudo mkdir -p /var/lib/disposabl && printf '%s\\n' '${opts.setupSha}' | sudo tee '${SETUP_SHA_FILE}' >/dev/null`,
+    TEMPLATE_SCRUB_CMD,
+  ].join("\n");
+}
+
+async function execBoatOrThrow(ctx: ActionCtx, ref: SandboxRef, command: string, timeoutSeconds: number) {
+  const res = await boat.exec(ctx, { ...ref, command, timeoutSeconds });
+  if (res.exitCode !== 0 || res.timedOut) {
+    throw new Error(`Boat template command failed (exit=${res.exitCode}, timedOut=${res.timedOut}): ${(res.stderr || res.stdout).slice(-800)}`);
+  }
+  return res.stdout.trim();
+}
+
+export const refreshBoatTemplate = internalAction({
+  args: { force: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    { force = false },
+  ): Promise<{ provider: "boat"; skipped?: boolean; reason?: string; updated?: boolean; firstSetup?: boolean; oneVersion?: string; peachCli?: string; peachRuntime?: string; setupSha?: string }> => {
+    let hasSnapshot = false;
+    try {
+      const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
+      if (snap.status === "saving") return { provider: "boat", skipped: true, reason: "snapshot_already_saving" };
+      hasSnapshot = snap.status === "ready";
+    } catch (err) {
+      if (!isBoatMissing(err)) throw err;
+    }
+
+    const ref: SandboxRef = { ownerId: "system", key: `template-sync:${SANDBOX_SNAPSHOT}` };
+    const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
+    if (existing) {
+      if (!force && Date.now() - existing.updatedAt < 15 * 60_000 && !BROKEN_STATES.has(existing.state) && existing.state !== "archived") {
+        return { provider: "boat", skipped: true, reason: "refresh_in_progress" };
+      }
+      await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+    }
+
+    const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
+    try {
+      let row = await boat.create(ctx, {
+        ...ref,
+        options: { type: "default", noEnv: true, ttlSeconds: 1800, ...(hasSnapshot ? { from: SANDBOX_SNAPSHOT } : {}) },
+      });
+      for (let delay = 500, deadline = Date.now() + 150_000; !READY_STATES.has(row.state); ) {
+        if (BROKEN_STATES.has(row.state)) throw new Error(`Boat template sandbox entered ${row.state}: ${row.lastError ?? ""}`);
+        if (Date.now() > deadline) throw new Error("Timed out waiting for Boat template sandbox");
+        await sleep(delay);
+        delay = Math.min(2_500, Math.round(delay * 1.4));
+        const next = row.sandboxId
+          ? await boat.refresh(ctx, ref)
+          : await ctx.runQuery(components.boat.sandboxes.get, ref);
+        if (!next) throw new Error("Boat template sandbox disappeared");
+        row = next;
+      }
+
+      const beforeRaw = await execBoatOrThrow(ctx, ref, TEMPLATE_PROBE_CMD, 60);
+      const before = parseProbe(beforeRaw);
+      const needsFullSetup =
+        !hasSnapshot || force || before.SETUP_SHA !== setupSha || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
+
+      await boat.writeFile(ctx, { ...ref, path: "/tmp/disposabl-toolchain-sync", content: SANDBOX_TOOLCHAIN_SYNC_SCRIPT, encoding: "utf8" });
+      if (needsFullSetup) {
+        await Promise.all([
+          boat.writeFile(ctx, { ...ref, path: "/tmp/setup-disposabl-sandbox.sh", content: setupScript, encoding: "utf8" }),
+          boat.writeFile(ctx, { ...ref, path: "/tmp/peach-canvas.ts", content: peachCanvas, encoding: "utf8" }),
+        ]);
+      }
+      const peachKey = env.PEACH_API_KEY?.trim() || "";
+      if (peachKey) await boat.writeFile(ctx, { ...ref, path: "/tmp/.peach-init.key", content: peachKey, encoding: "utf8" });
+
+      await execBoatOrThrow(
+        ctx,
+        ref,
+        buildTemplateSyncCommand({ user: "user", needsFullSetup, setupSha, hasPeachKey: Boolean(peachKey) }),
+        360,
+      );
+
+      const afterRaw = await execBoatOrThrow(ctx, ref, TEMPLATE_PROBE_CMD, 60);
+      const after = parseProbe(afterRaw);
+      const oneVersion = extractSemver(after.ONE, /v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/);
+      const peachCli = extractSemver(after.PEACH, /peach\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i);
+      const peachRuntime = extractSemver(after.PEACH, /runtime\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i);
+
+      if (!force && hasSnapshot && beforeRaw === afterRaw) {
+        return { provider: "boat", updated: false, firstSetup: false, oneVersion, peachCli, peachRuntime, setupSha };
+      }
+
+      await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
+      for (let deadline = Date.now() + 240_000; ; ) {
+        const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
+        if (snap.status === "ready") break;
+        if (snap.status === "failed") throw new Error(`Boat snapshot ${SANDBOX_SNAPSHOT} failed: ${snap.error ?? "unknown error"}`);
+        if (Date.now() > deadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
+        await sleep(3_000);
+      }
+      return { provider: "boat", updated: true, firstSetup: !hasSnapshot, oneVersion, peachCli, peachRuntime, setupSha };
+    } finally {
+      await boat.destroy(ctx, ref).catch(() => {});
+    }
+  },
+});
+
+export const refreshCubicleTemplate = internalAction({
+  args: { force: v.optional(v.boolean()) },
+  handler: async (
+    ctx,
+    { force = false },
+  ): Promise<{ provider: "cubicle"; skipped?: boolean; reason?: string; updated?: boolean; firstSetup?: boolean; oneVersion?: string; peachCli?: string; peachRuntime?: string; setupSha?: string }> => {
+    void ctx;
+    if (!env.CUBICLE_API_KEY?.trim()) return { provider: "cubicle", skipped: true, reason: "CUBICLE_API_KEY not configured" };
+    const client = getCubicleClient();
+    const envName = SANDBOX_SNAPSHOT.toLowerCase().replace(/[^a-z0-9._-]+/g, "-");
+    const templateBoxName = cubicleTemplateBoxName(envName);
+    const boxRef = cubicleBoxRef(templateBoxName, env.CUBICLE_ORG);
+
+    let box = await client.getBox(boxRef);
+    const isNew = !box;
+    let wasMemorySaved = false;
+    if (!box) {
+      box = await client.createBox({
+        name: templateBoxName,
+        ...getCubicleConfig(),
+        pauseOnIdleSeconds: 1800,
+        labels: { app: "disposabl", role: "template", template: envName },
+        wait: true,
+      });
+    } else {
+      if (!force && box.state !== "paused" && box.state !== "failed") {
+        return { provider: "cubicle", skipped: true, reason: `template_${box.state}` };
+      }
+      wasMemorySaved = Boolean(box.memorySaved);
+      if (box.state === "paused" || box.state === "failed") {
+        try {
+          box = await client.startBox(box.id, { wait: true });
+        } catch (err) {
+          if (!isIncompatibleMemoryError(err)) throw err;
+          await client.pauseBox(box.id, { includeMemory: false, wait: true }).catch(() => {});
+          wasMemorySaved = false;
+          box = await client.startBox(box.id, { wait: true });
+        }
+      }
+    }
+
+    let safeForMemoryPause = false;
+    try {
+      if (box.state !== "running") {
+        const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { timeoutMs: 150_000 });
+        if (!ready || ready.state !== "running") throw new Error(`Cubicle template ${templateBoxName} failed to start (${ready?.state ?? "missing"}).`);
+        box = ready;
+      }
+
+      // Best-effort cleanup of legacy Cubicle snapshots replaced by the memory-paused template Box.
+      const snapshots = await client.listSnapshots({ limit: 100 }).catch(() => []);
+      for (const snap of snapshots) {
+        if (snap.state !== "pending" && (snap.name === envName || snap.box?.name === templateBoxName || snap.box?.id === box.id)) {
+          await client.deleteSnapshot(snap.id).catch(() => {});
+        }
+      }
+
+      const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
+      const boxId = box.id;
+      const exec = async (cmd: string, timeoutSeconds: number) => {
+        const res = await client.execCommand(boxId, { argv: ["bash", "-lc", cmd], timeoutSeconds });
+        if (res.exitCode !== 0 || res.timedOut) {
+          throw new Error(`Cubicle template command failed (exit=${res.exitCode}, timedOut=${res.timedOut}): ${(res.stderr || res.stdout).slice(-800)}`);
+        }
+        return res.stdout.trim();
+      };
+
+      const beforeRaw = await exec(TEMPLATE_PROBE_CMD, 60);
+      const before = parseProbe(beforeRaw);
+      const needsFullSetup =
+        isNew || force || box.labels.setup_sha !== setupSha || before.SETUP_SHA !== setupSha || before.PW === "none" || before.ONE === "none" || before.PEACH === "none";
+
+      await client.writeFile(box.id, "/tmp/disposabl-toolchain-sync", SANDBOX_TOOLCHAIN_SYNC_SCRIPT, "utf8");
+      if (needsFullSetup) {
+        await Promise.all([
+          client.writeFile(box.id, "/tmp/setup-disposabl-sandbox.sh", setupScript, "utf8"),
+          client.writeFile(box.id, "/tmp/peach-canvas.ts", peachCanvas, "utf8"),
+        ]);
+      }
+      const peachKey = env.PEACH_API_KEY?.trim() || "";
+      if (peachKey) await client.writeFile(box.id, "/tmp/.peach-init.key", peachKey, "utf8");
+
+      await exec(buildTemplateSyncCommand({ user: "cubicle", needsFullSetup, setupSha, hasPeachKey: Boolean(peachKey) }), 420);
+      safeForMemoryPause = true;
+
+      const afterRaw = await exec(TEMPLATE_PROBE_CMD, 60);
+      const after = parseProbe(afterRaw);
+      const oneVersion = extractSemver(after.ONE, /v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/);
+      const peachCli = extractSemver(after.PEACH, /peach\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i);
+      const peachRuntime = extractSemver(after.PEACH, /runtime\s+v?([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/i);
+
+      const unchanged =
+        !force &&
+        !isNew &&
+        beforeRaw === afterRaw &&
+        wasMemorySaved &&
+        box.labels.setup_sha === setupSha &&
+        box.labels.one_version === oneVersion &&
+        box.labels.peach_cli === peachCli &&
+        box.labels.peach_runtime === peachRuntime &&
+        box.labels.sync_version === TOOLCHAIN_SYNC_VERSION;
+
+      if (!unchanged) {
+        await client.updateBox(box.id, {
+          labels: {
+            app: "disposabl",
+            role: "template",
+            template: envName,
+            snapshot: null,
+            one_version: oneVersion,
+            peach_cli: peachCli,
+            peach_runtime: peachRuntime,
+            sync_version: TOOLCHAIN_SYNC_VERSION,
+            setup_sha: setupSha,
+          },
+        });
+      }
+      return { provider: "cubicle", updated: !unchanged, firstSetup: isNew, oneVersion, peachCli, peachRuntime, setupSha };
+    } finally {
+      if (!safeForMemoryPause) {
+        await client.execCommand(box.id, { argv: ["bash", "-lc", TEMPLATE_SCRUB_CMD], timeoutSeconds: 30 }).catch(() => {});
+      }
+      const paused = await client.pauseBox(box.id, { includeMemory: safeForMemoryPause, wait: true }).catch(() => null);
+      if (!paused && safeForMemoryPause) {
+        await client.pauseBox(box.id, { includeMemory: false, wait: true }).catch(() => {});
+      }
+    }
+  },
+});
+
+export const refreshTemplates = internalAction({
+  args: {
+    provider: v.optional(v.union(v.literal("both"), v.literal("boat"), v.literal("cubicle"))),
+    force: v.optional(v.boolean()),
+  },
+  handler: async (ctx, { provider = "both", force = false }): Promise<{ scheduled: string[] }> => {
+    const scheduled: string[] = [];
+    if (provider !== "cubicle" && env.BOAT_API_KEY.trim()) {
+      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshBoatTemplate, { force });
+      scheduled.push("boat");
+    }
+    if (provider !== "boat" && env.CUBICLE_API_KEY?.trim()) {
+      await ctx.scheduler.runAfter(0, internal.v2.agent.sandbox.refreshCubicleTemplate, { force });
+      scheduled.push("cubicle");
+    }
+    return { scheduled };
   },
 });
 

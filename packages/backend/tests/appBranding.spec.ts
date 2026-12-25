@@ -236,7 +236,7 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(remainingIcon).toBeNull();
   });
 
-  test("workflow skills and agent prompts enforce a bespoke app icon different from the starter logo", () => {
+  test("workflow docs routing and agent prompts enforce installed kit docs and a bespoke app icon", () => {
     const starterIconBytes = readFileSync(
       resolve(import.meta.dirname, "../../../apps/app/public/app-icon.png"),
     );
@@ -244,17 +244,23 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(STARTER_APP_ICON_SHA256).toBe(starterIconSha);
 
     const adapted = createSkillsAdapter(DEFAULT_SKILLS);
-    const workflow = DEFAULT_SKILLS.find((skill) => skill.name === "disposabl-workflow");
-    expect(workflow).toBeDefined();
+    const docsSkill = DEFAULT_SKILLS.find((skill) => skill.name === "disposabl-docs");
+    expect(docsSkill).toBeDefined();
+    expect(adapted.instructions).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
     expect(adapted.instructions).toContain(STARTER_APP_ICON_SHA256);
-    expect(workflow!.instructions).toContain("Mandatory Custom App Icon Gate");
-    expect(workflow!.instructions).toContain("create-icon-upload-url");
-    expect(workflow!.instructions).toContain("update-branding");
-    expect(workflow!.instructions).toContain(".app.iconUrl");
-    expect(workflow!.instructions).toContain("readUInt32BE");
+    expect(docsSkill!.instructions).toContain("create-icon-upload-url");
+    expect(docsSkill!.instructions).toContain("update-branding");
+    expect(docsSkill!.instructions).toContain(".app.iconUrl");
     expect(BASE_INSTRUCTIONS).toContain(STARTER_APP_ICON_SHA256);
     expect(ROLE_PROMPTS.design).toContain(STARTER_APP_ICON_SHA256);
     expect(ROLE_PROMPTS.cto).toContain(STARTER_APP_ICON_SHA256);
     expect(ROLE_PROMPTS.cto).toContain(".app.iconUrl");
+
+    const v2RunnerSource = readFileSync(
+      resolve(import.meta.dirname, "../convex/v2/agent/runner.ts"),
+      "utf8",
+    );
+    expect(v2RunnerSource).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
+    expect(v2RunnerSource).toContain("disposabl apps update-branding");
   });
 });

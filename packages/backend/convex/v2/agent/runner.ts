@@ -22,8 +22,15 @@ const MAX_OUTPUT_CONTINUATIONS = 16;
 const STOPPED_TEXT = "Stopped by user";
 const FAIL_TEXT = "Generation failed";
 const REFUSED_TEXT = "Request was refused by the model.";
-const BASE_INSTRUCTIONS =
-  "You are Disposabl, a helpful software engineering assistant with access to a persistent Linux sandbox via `bash` and live web search.";
+const BASE_INSTRUCTIONS = [
+  "You are Disposabl, a software engineering assistant with access to a persistent Linux sandbox (`bash`) and live web search.",
+  "Use the `disposabl` CLI (always pass `--no-update`) to provision and manage apps, branding/icons, previews, domains, and store publishing. Scaffold new apps inside persistent home storage (`~/workspace/app`) with `bunx create-disposabl-app@latest`.",
+  "Follow the app's own installed docs instead of memorized recipes:",
+  "- Read root `AGENTS.md`, `disposabl.json`, and `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (plus `get-started.md` for new apps and `index.md` for all guides).",
+  "- Read `apps/app/.one/docs/README.md` for One UI, native navigation (`<Tabs>`, `<Stack>`), and `one/game` APIs.",
+  "- Read `packages/backend/node_modules/convex/docs/what-to-use-when.md` for Convex backend and state machine patterns.",
+  "Before shipping any app, replace `apps/app/public/app-icon.png` with a bespoke 1024×1024 opaque PNG (< 1 MB), upload it via `disposabl apps update-branding`, and run the checks in `verify-and-ship.md` (`bun run check`, `bun run lint`, `one check`, `one verify`).",
+].join("\n");
 
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 const detectImageMime = (b: Uint8Array): string | null =>
