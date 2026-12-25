@@ -7803,12 +7803,6 @@
               },
               "password": {
                 "type": "string"
-              },
-              "sha1": {
-                "type": "string"
-              },
-              "expiresAt": {
-                "type": "number"
               }
             },
             "required": [
@@ -7825,12 +7819,6 @@
               },
               "password": {
                 "type": "string"
-              },
-              "identity": {
-                "type": "string"
-              },
-              "expiresAt": {
-                "type": "number"
               }
             },
             "required": [

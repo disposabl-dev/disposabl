@@ -73,7 +73,7 @@ export const listUserApps = internalQuery({
 /**
  * Idempotent migration from v1 (`connections`, `apps.authSettings`, `appSecrets`)
  * into v2 (`v2Connections`, `v2AppConnections`, `v2AppSecrets`).
- * Re-seals credentials under v2 AAD scopes without mutating or deleting v1 records.
+ * Writes via atomic fill-if-empty mutations so concurrent user saves are never overwritten.
  */
 export const backfillUser = internalAction({
   args: { userId: v.id("users") },
@@ -81,6 +81,7 @@ export const backfillUser = internalAction({
     migratedAccountSlots: v.array(v.string()),
     migratedApps: v.number(),
     migratedCustomSecrets: v.number(),
+    warnings: v.array(v.string()),
   }),
   handler: async (
     ctx,
@@ -89,13 +90,14 @@ export const backfillUser = internalAction({
     migratedAccountSlots: string[];
     migratedApps: number;
     migratedCustomSecrets: number;
+    warnings: string[];
   }> => {
     const [v1Conn, existingV2]: [Doc<"connections"> | null, Doc<"v2Connections"> | null] = await Promise.all([
       ctx.runQuery(internal.connections.internal.get, { userId }),
       ctx.runQuery(internal.v2.connections.internal.getAccount, { userId }),
     ]);
 
-    const migratedAccountSlots: string[] = [];
+    const warnings: string[] = [];
     const accountPatch: {
       github?: NonNullable<Doc<"v2Connections">["github"]>;
       convex?: NonNullable<Doc<"v2Connections">["convex"]>;
@@ -107,12 +109,10 @@ export const backfillUser = internalAction({
 
     if (v1Conn?.github && !existingV2?.github) {
       accountPatch.github = fromLibGithub(v1Conn.github);
-      migratedAccountSlots.push("github");
     }
 
     if (v1Conn?.convex && !existingV2?.convex) {
       accountPatch.convex = fromLibConvex(v1Conn.convex);
-      migratedAccountSlots.push("convex");
     }
 
     if (v1Conn?.appleAuth && !existingV2?.appleAuth) {
@@ -128,7 +128,6 @@ export const backfillUser = internalAction({
           ...(v1Conn.appleAuth.defaultServicesId ? { defaultServicesId: v1Conn.appleAuth.defaultServicesId } : {}),
           privateKey: await sealSecret(userId, V2_SCOPES.appleAuth, pem),
         };
-        migratedAccountSlots.push("appleAuth");
       }
     }
 
@@ -143,7 +142,6 @@ export const backfillUser = internalAction({
           clientId: v1Conn.googleAuth.clientId,
           clientSecret: await sealSecret(userId, V2_SCOPES.googleAuth, secret),
         };
-        migratedAccountSlots.push("googleAuth");
       }
     }
 
@@ -157,21 +155,25 @@ export const backfillUser = internalAction({
         const parsed = JSON.parse(rawApple) as LegacyApplePayload;
         let iosCert: NonNullable<Doc<"v2Connections">["apple"]>["iosCert"];
         if (parsed.p12 && parsed.password) {
-          const inspected = await ctx
-            .runAction(internal.v2.connections.certNode.inspectP12, {
+          try {
+            const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
               p12Base64: parsed.p12,
               password: parsed.password,
-            })
-            .catch(() => null);
-          iosCert = {
-            sha1: inspected?.sha1 ?? "0000000000000000000000000000000000000000",
-            expiresAt: inspected?.expiresAt ?? Date.now() + 365 * 86_400_000,
-            p12: await sealSecret(
-              userId,
-              V2_SCOPES.appleIosCert,
-              JSON.stringify({ p12: parsed.p12, password: parsed.password }),
-            ),
-          };
+            });
+            iosCert = {
+              sha1: inspected.sha1,
+              expiresAt: inspected.expiresAt,
+              p12: await sealSecret(
+                userId,
+                V2_SCOPES.appleIosCert,
+                JSON.stringify({ p12: parsed.p12, password: parsed.password }),
+              ),
+            };
+          } catch (err) {
+            warnings.push(
+              `Skipped legacy iOS Distribution .p12 certificate: ${err instanceof Error ? err.message : "inspection failed"}`,
+            );
+          }
         }
 
         let macosCert: NonNullable<Doc<"v2Connections">["apple"]>["macosCert"];
@@ -183,15 +185,25 @@ export const backfillUser = internalAction({
           );
           if (rawMacos) {
             const parsedMac = JSON.parse(rawMacos) as LegacyMacosPayload;
-            macosCert = {
-              identity: parsedMac.identity,
-              expiresAt: v1Conn.apple.macos.expiresAt,
-              p12: await sealSecret(
-                userId,
-                V2_SCOPES.appleMacosCert,
-                JSON.stringify({ p12: parsedMac.p12, password: parsedMac.password }),
-              ),
-            };
+            try {
+              const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
+                p12Base64: parsedMac.p12,
+                password: parsedMac.password,
+              });
+              macosCert = {
+                identity: inspected.identity,
+                expiresAt: inspected.expiresAt,
+                p12: await sealSecret(
+                  userId,
+                  V2_SCOPES.appleMacosCert,
+                  JSON.stringify({ p12: parsedMac.p12, password: parsedMac.password }),
+                ),
+              };
+            } catch (err) {
+              warnings.push(
+                `Skipped legacy macOS Developer ID .p12 certificate: ${err instanceof Error ? err.message : "inspection failed"}`,
+              );
+            }
           }
         }
 
@@ -202,7 +214,6 @@ export const backfillUser = internalAction({
           ...(iosCert ? { iosCert } : {}),
           ...(macosCert ? { macosCert } : {}),
         };
-        migratedAccountSlots.push("apple");
       }
     }
 
@@ -217,18 +228,18 @@ export const backfillUser = internalAction({
           clientEmail: v1Conn.play.clientEmail,
           serviceAccount: await sealSecret(userId, V2_SCOPES.play, rawPlay),
         };
-        migratedAccountSlots.push("play");
       }
     }
 
-    if (migratedAccountSlots.length > 0) {
-      await ctx.runMutation(internal.v2.connections.internal.patchAccount, {
-        userId,
-        ...accountPatch,
-      });
-    }
+    const migratedAccountSlots: string[] =
+      Object.keys(accountPatch).length > 0
+        ? await ctx.runMutation(internal.v2.connections.internal.patchAccountIfEmpty, {
+            userId,
+            ...accountPatch,
+          })
+        : [];
 
-    // Migrate per-app overrides, Android upload keystores, and custom secrets.
+    // Migrate per-app overrides, Android upload keystores, and custom secrets using atomic fill-if-empty writes.
     const apps = await ctx.runQuery(internal.v2.connections.migrate.listUserApps, { userId });
     let migratedApps = 0;
     let migratedCustomSecrets = 0;
@@ -260,7 +271,15 @@ export const backfillUser = internalAction({
 
       const customGoogleId = unsealedByName.get("AUTH_GOOGLE_CLIENT_ID")?.value;
       const customGoogleSecret = unsealedByName.get("AUTH_GOOGLE_CLIENT_SECRET")?.value;
-      if (customGoogleId && customGoogleSecret && !existingAppConn?.googleAuth) {
+      // Only migrate app-level Google credentials when effective v1 googleMode is "custom" (not leftover rows from switching back to "account").
+      const effectiveGoogleMode =
+        app.authSettings?.googleMode ?? (customGoogleId && customGoogleSecret ? "custom" : "account");
+      if (
+        effectiveGoogleMode === "custom" &&
+        customGoogleId &&
+        customGoogleSecret &&
+        !existingAppConn?.googleAuth
+      ) {
         appPatch.googleAuth = {
           clientId: customGoogleId,
           clientSecret: await sealSecret(userId, V2_SCOPES.appGoogleAuth(app._id), customGoogleSecret),
@@ -282,12 +301,12 @@ export const backfillUser = internalAction({
       }
 
       if (Object.keys(appPatch).length > 0) {
-        await ctx.runMutation(internal.v2.connections.internal.patchApp, {
+        const wroteApp = await ctx.runMutation(internal.v2.connections.internal.patchAppIfEmpty, {
           userId,
           appId: app._id,
           ...appPatch,
         });
-        migratedApps++;
+        if (wroteApp) migratedApps++;
       }
 
       const existingV2Names = new Set(existingV2Secrets.map((s: Doc<"v2AppSecrets">) => s.name));
@@ -301,15 +320,17 @@ export const backfillUser = internalAction({
         });
       }
       if (customToInsert.length > 0) {
-        await ctx.runMutation(internal.v2.connections.internal.upsertAppSecrets, {
-          userId,
-          appId: app._id,
-          rows: customToInsert,
-        });
-        migratedCustomSecrets += customToInsert.length;
+        migratedCustomSecrets += await ctx.runMutation(
+          internal.v2.connections.internal.insertAppSecretsIfMissing,
+          {
+            userId,
+            appId: app._id,
+            rows: customToInsert,
+          },
+        );
       }
     }
 
-    return { migratedAccountSlots, migratedApps, migratedCustomSecrets };
+    return { migratedAccountSlots, migratedApps, migratedCustomSecrets, warnings };
   },
 });

@@ -47,7 +47,7 @@ function setupTest() {
   return t;
 }
 
-function makeTestP12(commonName: string, password: string, daysValid = 365): string {
+function makeCertAndKey(commonName: string, daysValid = 365) {
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const priv = forge.pki.privateKeyFromPem(privateKey.export({ type: "pkcs1", format: "pem" }).toString());
   const cert = forge.pki.createCertificate();
@@ -61,7 +61,32 @@ function makeTestP12(commonName: string, password: string, daysValid = 365): str
   cert.setSubject(attrs);
   cert.setIssuer(attrs);
   cert.sign(priv, forge.md.sha256.create());
+  return { priv, cert };
+}
+
+function makeTestP12(commonName: string, password: string, daysValid = 365): string {
+  const { priv, cert } = makeCertAndKey(commonName, daysValid);
   const asn1 = forge.pkcs12.toPkcs12Asn1(priv, [cert], password, {
+    friendlyName: commonName,
+    algorithm: "3des",
+  });
+  return Buffer.from(forge.asn1.toDer(asn1).getBytes(), "binary").toString("base64");
+}
+
+function makeChainFirstP12(caName: string, leafName: string, password: string): string {
+  const ca = makeCertAndKey(caName, 1000);
+  const leaf = makeCertAndKey(leafName, 365);
+  // Put CA certificate BEFORE leaf certificate so bag order would mislead naive inspection.
+  const asn1 = forge.pkcs12.toPkcs12Asn1(leaf.priv, [ca.cert, leaf.cert], password, {
+    friendlyName: leafName,
+    algorithm: "3des",
+  });
+  return Buffer.from(forge.asn1.toDer(asn1).getBytes(), "binary").toString("base64");
+}
+
+function makeCertOnlyP12(commonName: string, password: string): string {
+  const { cert } = makeCertAndKey(commonName, 365);
+  const asn1 = forge.pkcs12.toPkcs12Asn1(null, [cert], password, {
     friendlyName: commonName,
     algorithm: "3des",
   });
@@ -189,6 +214,25 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       }),
     ).rejects.toThrow(/Could not unlock \.p12/i);
 
+    // Certificate-only .p12 (no private key) is rejected.
+    const certOnlyP12 = makeCertOnlyP12("No Private Key Cert", "cert-only-pass");
+    await expect(
+      authed.action(api.v2.connections.index.saveApple, {
+        iosCert: { p12: certOnlyP12, password: "cert-only-pass" },
+      }),
+    ).rejects.toThrow(/No signing private key/i);
+
+    // Bundle with CA cert before leaf cert resolves the leaf signing certificate matching the private key.
+    const chainFirstP12 = makeChainFirstP12(
+      "Apple Worldwide Developer Relations CA",
+      "Developer ID Application: Yast AI (XP9JVYA69J)",
+      "chain-pass",
+    );
+    const chainSaved = await authed.action(api.v2.connections.index.saveApple, {
+      macosCert: { p12: chainFirstP12, password: "chain-pass" },
+    });
+    expect(chainSaved.macosCert?.identity).toBe("Developer ID Application: Yast AI (XP9JVYA69J)");
+
     // Save Google Play service account.
     const playJson = JSON.stringify({
       type: "service_account",
@@ -315,23 +359,15 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       clientId: "account-google-id.apps.googleusercontent.com",
       clientSecret: "GOCSPX-account-google-secret",
     });
+    const iosP12 = makeTestP12("Apple Distribution: Yast AI (XP9JVYA69J)", "ios-p12-password", 180);
+    const macosP12 = makeTestP12("Developer ID Application: Yast AI (XP9JVYA69J)", "macos-p12-password", 365);
     await authed.action(api.v2.connections.index.saveApple, {
       issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
       keyId: "ASCKEY1234",
       apiKey:
         "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgASCAPIKEY1234567\n-----END PRIVATE KEY-----",
-      iosCert: {
-        p12: btoa("fake-ios-distribution-p12-payload-bytes-0123456789"),
-        password: "ios-p12-password",
-        sha1: "A1B2C3D4E5F6A1B2C3D4E5F6A1B2C3D4E5F6A1B2",
-        expiresAt: Date.now() + 86_400_000,
-      },
-      macosCert: {
-        p12: btoa("fake-macos-developer-id-p12-payload-bytes-0123456789"),
-        password: "macos-p12-password",
-        identity: "Developer ID Application: Yast AI (XP9JVYA69J)",
-        expiresAt: Date.now() + 86_400_000,
-      },
+      iosCert: { p12: iosP12, password: "ios-p12-password" },
+      macosCert: { p12: macosP12, password: "macos-p12-password" },
     });
     await authed.action(api.v2.connections.index.savePlay, {
       serviceAccount: JSON.stringify({
@@ -414,6 +450,7 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     const ghPubKey = sodium.to_base64(kp.publicKey, sodium.base64_variants.ORIGINAL);
 
     const ghPuts = new Map<string, string>();
+    const ghDeletes: string[] = [];
     const convexEnvChanges: Array<{ name: string; value: string | null }> = [];
 
     globalThis.fetch = vi.fn(async (input, init) => {
@@ -431,15 +468,19 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       if (url.endsWith("/repos/disposabl-dev/disposabl/actions/secrets/public-key")) {
         return jsonResponse({ key_id: "key-1", key: ghPubKey });
       }
-      const secretPutMatch = /\/repos\/disposabl-dev\/disposabl\/actions\/secrets\/([A-Z0-9_]+)$/.exec(url);
-      if (secretPutMatch && init?.method?.toUpperCase() === "PUT") {
+      const secretMatch = /\/repos\/disposabl-dev\/disposabl\/actions\/secrets\/([A-Z0-9_]+)$/.exec(url);
+      if (secretMatch && init?.method?.toUpperCase() === "PUT") {
         const body = JSON.parse(String(init.body)) as { encrypted_value: string };
         const plain = sodium.crypto_box_seal_open(
           sodium.from_base64(body.encrypted_value, sodium.base64_variants.ORIGINAL),
           kp.publicKey,
           kp.privateKey,
         );
-        ghPuts.set(secretPutMatch[1]!, new TextDecoder().decode(plain));
+        ghPuts.set(secretMatch[1]!, new TextDecoder().decode(plain));
+        return new Response(null, { status: 204 });
+      }
+      if (secretMatch && init?.method?.toUpperCase() === "DELETE") {
+        ghDeletes.push(secretMatch[1]!);
         return new Response(null, { status: 204 });
       }
       if (url === "https://patient-giraffe-483.convex.cloud/api/v1/update_environment_variables") {
@@ -496,6 +537,34 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     const afterFallback = new Map(convexEnvChanges.map((c) => [c.name, c.value]));
     expect(afterFallback.get("AUTH_GOOGLE_CLIENT_ID")).toBe("account-google-id.apps.googleusercontent.com");
     expect(afterFallback.get("AUTH_GOOGLE_CLIENT_SECRET")).toBe("GOCSPX-account-google-secret");
+
+    // Clearing androidKeystore with sync=true deletes the 3 GitHub Actions keystore secrets.
+    ghDeletes.length = 0;
+    await authed.action(api.v2.connections.index.setApp, {
+      appId,
+      androidKeystore: null,
+      sync: true,
+    });
+    expect(ghDeletes.sort()).toEqual([
+      "ANDROID_KEYSTORE_BASE64",
+      "ANDROID_KEYSTORE_PASSWORD",
+      "ANDROID_KEY_ALIAS",
+    ]);
+
+    // Explicitly disabled sign-in providers in authSettings are NOT re-enabled by syncApp.
+    await t.run((ctx) =>
+      ctx.db.patch("apps", appId, {
+        authSettings: { appleEnabled: false, googleEnabled: false },
+      }),
+    );
+    convexEnvChanges.length = 0;
+    await authed.action(api.v2.connections.index.syncApp, { appId });
+    const afterDisabledSync = new Map(convexEnvChanges.map((c) => [c.name, c.value]));
+    expect(afterDisabledSync.has("AUTH_APPLE_CLIENT_ID")).toBe(false);
+    expect(afterDisabledSync.has("AUTH_GOOGLE_CLIENT_ID")).toBe(false);
+    const disabledView = await authed.query(api.v2.connections.index.getApp, { appId });
+    expect(disabledView?.appleAuth.ready).toBe(false);
+    expect(disabledView?.googleAuth.ready).toBe(false);
   });
 
   test("backfillUser migrates v1 connections, authSettings, Android keystore, and custom secrets idempotently", async () => {
@@ -626,6 +695,7 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     ]);
     expect(first.migratedApps).toBe(1);
     expect(first.migratedCustomSecrets).toBe(1);
+    expect(first.warnings).toEqual([]);
 
     const authed = t.withIdentity({ subject: userId });
     const acct = await authed.query(api.v2.connections.index.get, {});
@@ -649,7 +719,154 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       migratedAccountSlots: [],
       migratedApps: 0,
       migratedCustomSecrets: 0,
+      warnings: [],
     });
+  });
+
+  test("backfillUser skips leftover custom Google secrets in account mode, reports corrupt certs as warnings, and never overwrites newer v2 saves", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await t.run((ctx) =>
+      ctx.db.insert("apps", {
+        userId,
+        name: "Account Mode App",
+        slug: "account-mode-app",
+        platforms: ["web"],
+        features: ["authentication"],
+        authSettings: { googleEnabled: true, googleMode: "account" },
+        githubOwner: "acme",
+        githubRepoName: "account-mode-app",
+        githubRepositoryId: 55,
+        convexProjectId: 55,
+      }),
+    );
+
+    const issuerId = "8ee12938-30bf-4a55-80b9-f920059a90a9";
+    const sealedCorruptApple = await sealSecret(
+      userId,
+      `apple:${issuerId}`,
+      JSON.stringify({
+        issuerId,
+        keyId: "CORRUPTKEY",
+        privateKey: "-----BEGIN PRIVATE KEY-----\nASC_KEY\n-----END PRIVATE KEY-----",
+        p12: btoa("not-a-valid-pkcs12-bundle-at-all-0123456789"),
+        password: "bad-password",
+      }),
+    );
+    const sealedLeftoverId = await sealSecret(
+      userId,
+      appSecretScope(appId, "AUTH_GOOGLE_CLIENT_ID"),
+      "stale-custom-id.apps.googleusercontent.com",
+    );
+    const sealedLeftoverSecret = await sealSecret(
+      userId,
+      appSecretScope(appId, "AUTH_GOOGLE_CLIENT_SECRET"),
+      "GOCSPX-stale-custom",
+    );
+    const sealedNewerV2Play = await sealSecret(
+      userId,
+      V2_SCOPES.play,
+      JSON.stringify({
+        type: "service_account",
+        client_email: "fresh-v2@example.iam.gserviceaccount.com",
+        private_key: "-----BEGIN PRIVATE KEY-----\nFRESH\n-----END PRIVATE KEY-----",
+      }),
+    );
+
+    await t.run(async (ctx) => {
+      await ctx.db.insert("connections", {
+        userId,
+        apple: { issuerId, sealedCredentials: sealedCorruptApple },
+        play: {
+          clientEmail: "old-v1@example.iam.gserviceaccount.com",
+          sealedCredentials: await sealSecret(
+            userId,
+            "play:old-v1@example.iam.gserviceaccount.com",
+            JSON.stringify({
+              type: "service_account",
+              client_email: "old-v1@example.iam.gserviceaccount.com",
+              private_key: "-----BEGIN PRIVATE KEY-----\nOLD\n-----END PRIVATE KEY-----",
+            }),
+          ),
+        },
+      });
+      // Pre-existing newer v2 Play connection must never be overwritten by backfill.
+      await ctx.db.insert("v2Connections", {
+        userId,
+        play: {
+          clientEmail: "fresh-v2@example.iam.gserviceaccount.com",
+          serviceAccount: sealedNewerV2Play,
+        },
+      });
+      await ctx.db.insert("appSecrets", {
+        userId,
+        appId,
+        name: "AUTH_GOOGLE_CLIENT_ID",
+        sealedValue: sealedLeftoverId,
+        target: "convex",
+        fingerprint: "000000000000",
+        updatedAt: Date.now(),
+      });
+      await ctx.db.insert("appSecrets", {
+        userId,
+        appId,
+        name: "AUTH_GOOGLE_CLIENT_SECRET",
+        sealedValue: sealedLeftoverSecret,
+        target: "convex",
+        fingerprint: "000000000000",
+        updatedAt: Date.now(),
+      });
+    });
+
+    const result = await t.action(internal.v2.connections.migrate.backfillUser, { userId });
+    expect(result.migratedAccountSlots).toEqual(["apple"]);
+    expect(result.migratedApps).toBe(0);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toMatch(/iOS Distribution \.p12/i);
+
+    const authed = t.withIdentity({ subject: userId });
+    const acct = await authed.query(api.v2.connections.index.get, {});
+    // Corrupt iosCert was left unset rather than fabricated with an all-zero SHA-1.
+    expect(acct.apple?.iosCert).toBeUndefined();
+    // Newer v2 Play connection remained untouched.
+    expect(acct.play?.clientEmail).toBe("fresh-v2@example.iam.gserviceaccount.com");
+
+    // Leftover custom Google secrets were NOT turned into a v2AppConnections.googleAuth override.
+    const appConn = await t.query(internal.v2.connections.internal.getApp, { userId, appId });
+    expect(appConn).toBeNull();
+  });
+
+  test("disconnecting github or convex supersedes active pending and claimed OAuth flows even before a connection row exists", async () => {
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const authed = t.withIdentity({ subject: userId });
+
+    const flowId = await t.mutation(internal.v2.connections.flows.start, {
+      userId,
+      provider: "convex",
+      stateHash: "disconnect-race-hash",
+    });
+    await t.mutation(internal.v2.connections.flows.claim, {
+      provider: "convex",
+      stateHash: "disconnect-race-hash",
+    });
+
+    // Disconnect before any v2Connections row exists yet.
+    await authed.mutation(api.v2.connections.index.disconnect, { slot: "convex" });
+
+    // In-flight callback save must now be rejected.
+    await expect(
+      t.mutation(internal.v2.connections.flows.save, {
+        flowId,
+        connection: { convex: { teamId: 99, teamSlug: "race", accessToken: "sealed_tok" } },
+      }),
+    ).rejects.toThrow("Invalid or expired connection link");
+
+    expect(
+      await t.run((ctx) =>
+        ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+      ),
+    ).toBeNull();
   });
 
   test("purgeRecords removes v2AppConnections and v2AppSecrets cleanly", async () => {

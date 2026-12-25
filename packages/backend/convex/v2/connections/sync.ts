@@ -22,6 +22,7 @@ export const targetsConvex = (target: SecretTarget) => target === "convex" || ta
 
 export type SyncEntriesResult = {
   githubEntries: Array<{ name: string; value: string }>;
+  githubRemovals: string[];
   convexChanges: Array<{ name: string; value: string | null }>;
   derivedNames: string[];
   customNames: string[];
@@ -107,24 +108,31 @@ export async function pushTargetSecrets(
   app: Pick<Doc<"apps">, "_id" | "githubOwner" | "githubRepoName" | "githubInstallationId" | "convexProjectId">,
   githubEntries: Array<{ name: string; value: string }>,
   convexChanges: Array<{ name: string; value: string | null }>,
+  githubRemovals: string[] = [],
 ): Promise<{ githubSynced: string[]; convexSynced: string[] }> {
   const githubSynced: string[] = [];
   const convexSynced: string[] = [];
 
-  if (githubEntries.length) {
+  if (githubEntries.length || githubRemovals.length) {
     const gh = await resolveV2GithubClient(ctx, userId, app);
-    const publicKey = await gh.getRepoPublicKey(app.githubRepoName);
-    const encrypted: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(
-      internal.lib.secretsNode.sealGithubSecrets,
-      {
-        publicKey: publicKey.key,
-        entries: githubEntries,
-      },
-    );
-    await Promise.all(
-      encrypted.map((s) => gh.putRepoSecret(app.githubRepoName, s.name, s.encryptedValue, publicKey.key_id)),
-    );
-    githubSynced.push(...encrypted.map((s) => s.name));
+    if (githubEntries.length) {
+      const publicKey = await gh.getRepoPublicKey(app.githubRepoName);
+      const encrypted: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(
+        internal.lib.secretsNode.sealGithubSecrets,
+        {
+          publicKey: publicKey.key,
+          entries: githubEntries,
+        },
+      );
+      await Promise.all(
+        encrypted.map((s) => gh.putRepoSecret(app.githubRepoName, s.name, s.encryptedValue, publicKey.key_id)),
+      );
+      githubSynced.push(...encrypted.map((s) => s.name));
+    }
+    if (githubRemovals.length) {
+      await Promise.all(githubRemovals.map((name) => gh.deleteRepoSecret(app.githubRepoName, name)));
+      githubSynced.push(...githubRemovals);
+    }
   }
 
   if (convexChanges.length) {
@@ -144,7 +152,7 @@ export async function resolveAppSyncEntries(
   ctx: ActionCtx,
   userId: Id<"users">,
   app: Doc<"apps">,
-  options?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean },
+  options?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedAndroidKeystore?: boolean },
 ): Promise<SyncEntriesResult> {
   const [account, appConn, customRows] = await Promise.all([
     ctx.runQuery(internal.v2.connections.internal.getAccount, { userId }),
@@ -153,12 +161,14 @@ export async function resolveAppSyncEntries(
   ]);
 
   const ghMap = new Map<string, string>();
+  const ghRemovalSet = new Set<string>();
   const cxMap = new Map<string, string | null>();
   const derivedNames = new Set<string>();
   const customNames = new Set<string>();
 
   const setGhDerived = (name: string, value: string) => {
     ghMap.set(name, value);
+    ghRemovalSet.delete(name);
     derivedNames.add(name);
   };
   const setCxDerived = (name: string, value: string | null) => {
@@ -170,6 +180,8 @@ export async function resolveAppSyncEntries(
   const hasMacos = app.platforms.includes("macos");
   const hasAndroid = app.platforms.includes("android");
   const hasAuth = Boolean(app.features?.includes("authentication"));
+  const appleAuthEnabled = app.authSettings?.appleEnabled !== false;
+  const googleAuthEnabled = app.authSettings?.googleEnabled !== false;
   const hasPayments =
     Boolean(options?.includeIap) ||
     Boolean((app.features as readonly string[] | undefined)?.includes("payments"));
@@ -220,16 +232,24 @@ export async function resolveAppSyncEntries(
       setGhDerived("ANDROID_KEYSTORE_PASSWORD", ks.password);
       setGhDerived("ANDROID_KEY_ALIAS", ks.alias);
     }
+  } else if (options?.clearRemovedAndroidKeystore && !appConn?.androidKeystore) {
+    for (const name of ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"]) {
+      ghRemovalSet.add(name);
+      derivedNames.add(name);
+    }
   }
 
   // 3. Sign in with Apple & Sign in with Google (Convex env)
+  // Respect explicit per-provider disable flags in app.authSettings so disabled providers are never re-enabled on sync.
   if (
     hasAuth ||
     Boolean(appConn?.appleServicesId) ||
     Boolean(appConn?.googleAuth) ||
     Boolean(options?.clearUnconfiguredAuth)
   ) {
-    const appleAuth = await resolveAppleAuth(ctx, userId, app._id, account, appConn);
+    const appleAuth = appleAuthEnabled
+      ? await resolveAppleAuth(ctx, userId, app._id, account, appConn)
+      : null;
     if (appleAuth?.servicesId) {
       setCxDerived("AUTH_APPLE_CLIENT_ID", appleAuth.servicesId);
       setCxDerived("AUTH_APPLE_TEAM_ID", appleAuth.teamId);
@@ -242,7 +262,9 @@ export async function resolveAppSyncEntries(
       setCxDerived("AUTH_APPLE_PRIVATE_KEY", null);
     }
 
-    const googleAuth = await resolveGoogleAuth(ctx, userId, app._id, account, appConn);
+    const googleAuth = googleAuthEnabled
+      ? await resolveGoogleAuth(ctx, userId, app._id, account, appConn)
+      : null;
     if (googleAuth) {
       setCxDerived("AUTH_GOOGLE_CLIENT_ID", googleAuth.clientId);
       setCxDerived("AUTH_GOOGLE_CLIENT_SECRET", googleAuth.clientSecret);
@@ -252,12 +274,13 @@ export async function resolveAppSyncEntries(
     }
   }
 
-  // 4. Custom app secrets overlay on top (explicit user secrets always win).
+  // 4. Custom app secrets overlay on top (explicit user secrets always win and cancel derived removals).
   for (const row of customRows) {
     const plaintext = await unsealSecret(userId, V2_SCOPES.appSecret(app._id, row.name), row.value);
     ensure(plaintext !== null, `Could not decrypt custom app secret ${row.name}.`, 500);
     if (targetsGithub(row.target)) {
       ghMap.set(row.name, plaintext);
+      ghRemovalSet.delete(row.name);
       customNames.add(row.name);
       derivedNames.delete(row.name);
     }
@@ -270,6 +293,7 @@ export async function resolveAppSyncEntries(
 
   return {
     githubEntries: Array.from(ghMap, ([name, value]) => ({ name, value })),
+    githubRemovals: Array.from(ghRemovalSet).sort(),
     convexChanges: Array.from(cxMap, ([name, value]) => ({ name, value })),
     derivedNames: Array.from(derivedNames).sort(),
     customNames: Array.from(customNames).sort(),
@@ -280,22 +304,19 @@ export async function syncAppImpl(
   ctx: ActionCtx,
   userId: Id<"users">,
   appId: Id<"apps">,
-  options?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean },
+  options?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedAndroidKeystore?: boolean },
 ): Promise<SyncAppResult> {
   const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
   ensure(app, "App not found.", 404);
-  const { githubEntries, convexChanges, derivedNames, customNames } = await resolveAppSyncEntries(
-    ctx,
-    userId,
-    app,
-    options,
-  );
+  const { githubEntries, githubRemovals, convexChanges, derivedNames, customNames } =
+    await resolveAppSyncEntries(ctx, userId, app, options);
   const { githubSynced, convexSynced } = await pushTargetSecrets(
     ctx,
     userId,
     app,
     githubEntries,
     convexChanges,
+    githubRemovals,
   );
   const syncedSet = new Set([...githubSynced, ...convexSynced]);
   return {

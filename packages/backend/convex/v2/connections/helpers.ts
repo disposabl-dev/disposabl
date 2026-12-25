@@ -7,7 +7,6 @@ const APPLE_ID_RE = /^[A-Z0-9]{10}$/;
 const ASC_KEY_ID_RE = /^[A-Z0-9]{6,20}$/i;
 const SERVICES_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9.-]{2,149}$/;
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-const SHA1_RE = /^[0-9a-f]{40}$/i;
 const BASE64_RE = /^[A-Za-z0-9+/=\s]+$/;
 const PEM_HEADER = "-----BEGIN PRIVATE KEY-----";
 const PEM_FOOTER = "-----END PRIVATE KEY-----";
@@ -178,12 +177,6 @@ export function validateP12Input(p12: string, password: string, label: string): 
   ensure(cleanP12.length >= 32 && BASE64_RE.test(cleanP12), `${label} .p12 must be valid base64.`, 400);
   ensure(password.length > 0, `${label} .p12 password is required.`, 400);
   return { p12: cleanP12, password };
-}
-
-export function validateSha1(raw: string): string {
-  const clean = raw.trim().replace(/:/g, "");
-  ensure(SHA1_RE.test(clean), "Certificate SHA-1 must be 40 hex characters.", 400);
-  return clean.toUpperCase();
 }
 
 export function validateSecretName(raw: string): string {

@@ -1,9 +1,17 @@
 "use node";
 
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey } from "node:crypto";
 import { ConvexError, v } from "convex/values";
 import forge from "node-forge";
 import { internalAction } from "../../_generated/server";
+
+function spkiDerFromPem(pem: string): Buffer | null {
+  try {
+    return createPublicKey(pem).export({ type: "spki", format: "der" });
+  } catch {
+    return null;
+  }
+}
 
 export const inspectP12 = internalAction({
   args: {
@@ -30,18 +38,39 @@ export const inspectP12 = internalAction({
       throw new ConvexError("Could not unlock .p12 certificate. Check the file and password.");
     }
 
-    const certBags = pkcs12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? [];
-    const cert = certBags.find((bag) => bag.cert)?.cert;
-    if (!cert) {
-      throw new ConvexError("No X.509 certificate found inside the .p12 bundle.");
+    const keyBags = [
+      ...(pkcs12.getBags({ bagType: forge.pki.oids.pkcs8ShroudedKeyBag })[
+        forge.pki.oids.pkcs8ShroudedKeyBag
+      ] ?? []),
+      ...(pkcs12.getBags({ bagType: forge.pki.oids.keyBag })[forge.pki.oids.keyBag] ?? []),
+    ];
+    const keySpkis: Buffer[] = [];
+    for (const bag of keyBags) {
+      if (!bag.key) continue;
+      const pem = forge.pki.privateKeyToPem(bag.key);
+      const spki = spkiDerFromPem(pem);
+      if (spki) keySpkis.push(spki);
+    }
+    if (keySpkis.length === 0) {
+      throw new ConvexError("No signing private key found inside the .p12 bundle.");
     }
 
-    const certDer = forge.asn1.toDer(forge.pki.certificateToAsn1(cert)).getBytes();
+    const certBags = pkcs12.getBags({ bagType: forge.pki.oids.certBag })[forge.pki.oids.certBag] ?? [];
+    const matchedCert = certBags.find((bag) => {
+      if (!bag.cert) return false;
+      const certSpki = spkiDerFromPem(forge.pki.certificateToPem(bag.cert));
+      return certSpki !== null && keySpkis.some((keySpki) => keySpki.equals(certSpki));
+    })?.cert;
+
+    if (!matchedCert) {
+      throw new ConvexError("No signing certificate matching the private key was found inside the .p12 bundle.");
+    }
+
+    const certDer = forge.asn1.toDer(forge.pki.certificateToAsn1(matchedCert)).getBytes();
     const sha1 = createHash("sha1").update(Buffer.from(certDer, "binary")).digest("hex").toUpperCase();
-    const cnAttr = cert.subject.getField("CN");
-    const identity =
-      (typeof cnAttr?.value === "string" && cnAttr.value.trim()) || sha1;
-    const expiresAt = cert.validity.notAfter.getTime();
+    const cnAttr = matchedCert.subject.getField("CN");
+    const identity = (typeof cnAttr?.value === "string" && cnAttr.value.trim()) || sha1;
+    const expiresAt = matchedCert.validity.notAfter.getTime();
     if (!Number.isFinite(expiresAt)) {
       throw new ConvexError("Certificate does not have a valid expiration date.");
     }

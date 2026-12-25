@@ -25,9 +25,8 @@ import {
   validateAscKeyId,
   validateP12Input,
   validateSecretName,
-  validateSha1,
 } from "./helpers";
-import { getV2AppConnection, getV2Connections } from "./internal";
+import { disconnectSlot, getV2AppConnection, getV2Connections } from "./internal";
 import {
   pushTargetSecrets,
   resolveV2ConvexDeployKey,
@@ -124,18 +123,9 @@ const saveGoogleAuthResult = v.object({
   clientId: v.string(),
 });
 
-const iosCertInput = v.object({
+const certP12Input = v.object({
   p12: v.string(),
   password: v.string(),
-  sha1: v.optional(v.string()),
-  expiresAt: v.optional(v.number()),
-});
-
-const macosCertInput = v.object({
-  p12: v.string(),
-  password: v.string(),
-  identity: v.optional(v.string()),
-  expiresAt: v.optional(v.number()),
 });
 
 const saveAppleArgs = {
@@ -143,8 +133,8 @@ const saveAppleArgs = {
   keyId: v.optional(v.string()),
   apiKey: v.optional(v.string()),
   fileName: v.optional(v.string()),
-  iosCert: v.optional(iosCertInput),
-  macosCert: v.optional(macosCertInput),
+  iosCert: v.optional(certP12Input),
+  macosCert: v.optional(certP12Input),
 };
 
 const saveAppleResult = v.object({
@@ -161,17 +151,6 @@ const savePlayArgs = {
 const savePlayResult = v.object({
   clientEmail: v.string(),
 });
-
-const disconnectSlot = v.union(
-  v.literal("github"),
-  v.literal("convex"),
-  v.literal("appleAuth"),
-  v.literal("googleAuth"),
-  v.literal("apple"),
-  v.literal("appleIosCert"),
-  v.literal("appleMacosCert"),
-  v.literal("play"),
-);
 
 const setAppArgs = {
   appId: v.id("apps"),
@@ -294,6 +273,8 @@ async function readAppView(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">
 
   const explicitServicesId = appConn?.appleServicesId?.trim() || undefined;
   const resolvedServicesId = explicitServicesId ?? account?.appleAuth?.defaultServicesId;
+  const appleAuthEnabled = app.authSettings?.appleEnabled !== false;
+  const googleAuthEnabled = app.authSettings?.googleEnabled !== false;
   const googleSource: "app" | "account" | null = appConn?.googleAuth
     ? "app"
     : account?.googleAuth
@@ -314,12 +295,12 @@ async function readAppView(ctx: QueryCtx, userId: Id<"users">, appId: Id<"apps">
       googleRedirectUri: `${oauthOrigin}/oauth/google/callback`,
     },
     appleAuth: {
-      ready: Boolean(account?.appleAuth && resolvedServicesId),
+      ready: Boolean(appleAuthEnabled && account?.appleAuth && resolvedServicesId),
       ...(resolvedServicesId ? { servicesId: resolvedServicesId } : {}),
       usesAccountDefault: !explicitServicesId && Boolean(account?.appleAuth?.defaultServicesId),
     },
     googleAuth: {
-      ready: googleSource !== null,
+      ready: Boolean(googleAuthEnabled && googleSource !== null),
       source: googleSource,
       ...(googleClientId ? { clientId: googleClientId } : {}),
     },
@@ -520,8 +501,8 @@ async function saveAppleImpl(
     keyId?: string;
     apiKey?: string;
     fileName?: string;
-    iosCert?: { p12: string; password: string; sha1?: string; expiresAt?: number };
-    macosCert?: { p12: string; password: string; identity?: string; expiresAt?: number };
+    iosCert?: { p12: string; password: string };
+    macosCert?: { p12: string; password: string };
   },
 ): Promise<SaveAppleResult> {
   const existing: Doc<"v2Connections"> | null = await ctx.runQuery(
@@ -549,24 +530,18 @@ async function saveAppleImpl(
   let iosCert = sameIssuer ? prev?.iosCert : undefined;
   if (input.iosCert) {
     const { p12, password } = validateP12Input(input.iosCert.p12, input.iosCert.password, "iOS Distribution");
-    let sha1 = input.iosCert.sha1 ? validateSha1(input.iosCert.sha1) : undefined;
-    let expiresAt = input.iosCert.expiresAt;
-    if (!sha1 || expiresAt === undefined) {
-      const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
-        p12Base64: p12,
-        password,
-      });
-      sha1 = sha1 ?? inspected.sha1;
-      expiresAt = expiresAt ?? inspected.expiresAt;
-    }
+    const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
+      p12Base64: p12,
+      password,
+    });
     ensure(
-      expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt > Date.now(),
+      Number.isFinite(inspected.expiresAt) && inspected.expiresAt > Date.now(),
       "iOS Distribution certificate has expired.",
       400,
     );
     iosCert = {
-      sha1,
-      expiresAt,
+      sha1: inspected.sha1,
+      expiresAt: inspected.expiresAt,
       p12: await sealSecret(userId, V2_SCOPES.appleIosCert, JSON.stringify({ p12, password })),
     };
   }
@@ -574,25 +549,18 @@ async function saveAppleImpl(
   let macosCert = sameIssuer ? prev?.macosCert : undefined;
   if (input.macosCert) {
     const { p12, password } = validateP12Input(input.macosCert.p12, input.macosCert.password, "macOS Developer ID");
-    let identity = input.macosCert.identity?.trim() || undefined;
-    let expiresAt = input.macosCert.expiresAt;
-    if (!identity || expiresAt === undefined) {
-      const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
-        p12Base64: p12,
-        password,
-      });
-      identity = identity ?? inspected.identity;
-      expiresAt = expiresAt ?? inspected.expiresAt;
-    }
-    ensure(typeof identity === "string" && identity.length > 0, "macOS Developer ID signing identity is required.", 400);
+    const inspected = await ctx.runAction(internal.v2.connections.certNode.inspectP12, {
+      p12Base64: p12,
+      password,
+    });
     ensure(
-      expiresAt !== undefined && Number.isFinite(expiresAt) && expiresAt > Date.now(),
+      Number.isFinite(inspected.expiresAt) && inspected.expiresAt > Date.now(),
       "macOS Developer ID certificate has expired.",
       400,
     );
     macosCert = {
-      identity,
-      expiresAt,
+      identity: inspected.identity,
+      expiresAt: inspected.expiresAt,
       p12: await sealSecret(userId, V2_SCOPES.appleMacosCert, JSON.stringify({ p12, password })),
     };
   }
@@ -655,51 +623,14 @@ export const savePlayForUser = platform.internalAction({
   handler: (ctx, { userId, serviceAccount }) => savePlayImpl(ctx, userId, serviceAccount),
 });
 
-type DisconnectCtx = QueryCtx & {
-  db: QueryCtx["db"] & {
-    patch(table: "v2Connections", id: Id<"v2Connections">, value: Partial<Doc<"v2Connections">>): Promise<void>;
-  };
-};
-
-async function disconnectSlotImpl(
-  ctx: DisconnectCtx,
-  userId: Id<"users">,
-  slot:
-    | "github"
-    | "convex"
-    | "appleAuth"
-    | "googleAuth"
-    | "apple"
-    | "appleIosCert"
-    | "appleMacosCert"
-    | "play",
-) {
-  const saved = await getV2Connections(ctx, userId);
-  if (!saved) return null;
-  if (slot === "appleIosCert") {
-    if (saved.apple?.iosCert) {
-      await ctx.db.patch("v2Connections", saved._id, {
-        apple: { ...saved.apple, iosCert: undefined },
-      });
-    }
-    return null;
-  }
-  if (slot === "appleMacosCert") {
-    if (saved.apple?.macosCert) {
-      await ctx.db.patch("v2Connections", saved._id, {
-        apple: { ...saved.apple, macosCert: undefined },
-      });
-    }
-    return null;
-  }
-  await ctx.db.patch("v2Connections", saved._id, { [slot]: undefined });
-  return null;
-}
-
 export const disconnect = mutation({
   args: { slot: disconnectSlot },
   returns: v.null(),
-  handler: async (ctx, { slot }) => disconnectSlotImpl(ctx, await requireUserId(ctx), slot),
+  handler: async (ctx, { slot }): Promise<null> =>
+    ctx.runMutation(internal.v2.connections.internal.disconnectAccount, {
+      userId: await requireUserId(ctx),
+      slot,
+    }),
 });
 
 export const disconnectForUser = platform.internalMutation({
@@ -708,7 +639,8 @@ export const disconnectForUser = platform.internalMutation({
   description: "Disconnect an account-wide v2 connection or Apple certificate slot.",
   args: { userId: v.id("users"), slot: disconnectSlot },
   returns: v.null(),
-  handler: async (ctx, { userId, slot }) => disconnectSlotImpl(ctx, userId, slot),
+  handler: async (ctx, { userId, slot }): Promise<null> =>
+    ctx.runMutation(internal.v2.connections.internal.disconnectAccount, { userId, slot }),
 });
 
 // --- App-Level Connection Overrides & Secrets ---
@@ -787,6 +719,7 @@ async function setAppImpl(
   if (input.sync) {
     const synced = await syncAppImpl(ctx, userId, input.appId, {
       clearUnconfiguredAuth: nextAppleServicesId === null || nextGoogleAuth === null,
+      clearRemovedAndroidKeystore: nextAndroidKeystore === null,
     });
     return { appId: input.appId, synced };
   }
