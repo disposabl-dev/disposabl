@@ -14,8 +14,7 @@ import * as module11 from "./convex/publishing/index";
 import * as module12 from "./convex/publishing/media";
 import * as module13 from "./convex/v2/agent/internal";
 import * as module14 from "./convex/v2/canvas";
-import * as module15 from "./convex/v2/connections/index";
-import * as module16 from "./convex/v2/users";
+import * as module15 from "./convex/v2/users";
 
 export default {
   "apps/actions": module0,
@@ -33,6 +32,5 @@ export default {
   "publishing/media": module12,
   "v2/agent/internal": module13,
   "v2/canvas": module14,
-  "v2/connections/index": module15,
-  "v2/users": module16,
+  "v2/users": module15,
 };

@@ -140,34 +140,38 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
 
     const appleAuthPem =
       "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgTESTKEY1234567890\n-----END PRIVATE KEY-----";
-    const savedAuth = await authed.action(api.v2.connections.index.saveAppleAuth, {
-      teamId: "xp9jvya69j",
-      fileName: "AuthKey_AB12CD34EF.p8",
-      privateKey: appleAuthPem,
-      defaultServicesId: "dev.disposabl.auth",
+    const savedAuth = await authed.action(api.v2.connections.index.save, {
+      appleAuth: {
+        teamId: "xp9jvya69j",
+        fileName: "AuthKey_AB12CD34EF.p8",
+        privateKey: appleAuthPem,
+        defaultServicesId: "dev.disposabl.auth",
+      },
     });
-    expect(savedAuth).toEqual({
+    expect(savedAuth.appleAuth).toEqual({
       teamId: "XP9JVYA69J",
       keyId: "AB12CD34EF",
       defaultServicesId: "dev.disposabl.auth",
     });
 
     // Updating defaultServicesId without re-uploading .p8 preserves sealed privateKey.
-    const updatedAuth = await authed.action(api.v2.connections.index.saveAppleAuth, {
-      defaultServicesId: "dev.disposabl.signin",
+    const updatedAuth = await authed.action(api.v2.connections.index.save, {
+      appleAuth: { defaultServicesId: "dev.disposabl.signin" },
     });
-    expect(updatedAuth.defaultServicesId).toBe("dev.disposabl.signin");
+    expect(updatedAuth.appleAuth?.defaultServicesId).toBe("dev.disposabl.signin");
 
     // Save Google Auth via Google Cloud client_secret JSON.
-    const savedGoogle = await authed.action(api.v2.connections.index.saveGoogleAuth, {
-      clientSecretJson: JSON.stringify({
-        web: {
-          client_id: "1234567890-abc.apps.googleusercontent.com",
-          client_secret: "GOCSPX-account-secret-123",
-        },
-      }),
+    const savedGoogle = await authed.action(api.v2.connections.index.save, {
+      googleAuth: {
+        clientSecretJson: JSON.stringify({
+          web: {
+            client_id: "1234567890-abc.apps.googleusercontent.com",
+            client_secret: "GOCSPX-account-secret-123",
+          },
+        }),
+      },
     });
-    expect(savedGoogle).toEqual({ clientId: "1234567890-abc.apps.googleusercontent.com" });
+    expect(savedGoogle.googleAuth).toEqual({ clientId: "1234567890-abc.apps.googleusercontent.com" });
 
     // Save Apple Store Connect key + real PKCS#12 iOS & macOS certs (auto-parsed by certNode.inspectP12).
     const iosP12 = makeTestP12("Apple Distribution: Yast AI (XP9JVYA69J)", "ios-pass-123", 180);
@@ -175,13 +179,17 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
 
     const ascPem =
       "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgASCKEY9876543210\n-----END PRIVATE KEY-----";
-    const savedApple = await authed.action(api.v2.connections.index.saveApple, {
-      issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
-      keyId: "ASC1234567",
-      apiKey: ascPem,
-      iosCert: { p12: iosP12, password: "ios-pass-123" },
-      macosCert: { p12: macosP12, password: "mac-pass-456" },
-    });
+    const savedApple = (
+      await authed.action(api.v2.connections.index.save, {
+        apple: {
+          issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
+          keyId: "ASC1234567",
+          apiKey: ascPem,
+          iosCert: { p12: iosP12, password: "ios-pass-123" },
+          macosCert: { p12: macosP12, password: "mac-pass-456" },
+        },
+      })
+    ).apple!;
     expect(savedApple.issuerId).toBe("8ee12938-30bf-4a55-80b9-f920059a90a9");
     expect(savedApple.keyId).toBe("ASC1234567");
     expect(savedApple.iosCert?.sha1).toMatch(/^[0-9A-F]{40}$/);
@@ -190,11 +198,15 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     expect(savedApple.macosCert?.expiresAt).toBeGreaterThan(Date.now());
 
     // Updating only the ASC key preserves both iosCert and macosCert.
-    const rotatedAsc = await authed.action(api.v2.connections.index.saveApple, {
-      keyId: "NEWKEY9999",
-      apiKey:
-        "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNEWASCKEY1111111\n-----END PRIVATE KEY-----",
-    });
+    const rotatedAsc = (
+      await authed.action(api.v2.connections.index.save, {
+        apple: {
+          keyId: "NEWKEY9999",
+          apiKey:
+            "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgNEWASCKEY1111111\n-----END PRIVATE KEY-----",
+        },
+      })
+    ).apple!;
     expect(rotatedAsc.keyId).toBe("NEWKEY9999");
     expect(rotatedAsc.iosCert?.sha1).toBe(savedApple.iosCert?.sha1);
     expect(rotatedAsc.macosCert?.identity).toBe("Developer ID Application: Yast AI (XP9JVYA69J)");
@@ -202,23 +214,23 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     // Expired cert is rejected cleanly.
     const expiredP12 = makeTestP12("Expired Cert", "exp-pass", -5);
     await expect(
-      authed.action(api.v2.connections.index.saveApple, {
-        macosCert: { p12: expiredP12, password: "exp-pass" },
+      authed.action(api.v2.connections.index.save, {
+        apple: { macosCert: { p12: expiredP12, password: "exp-pass" } },
       }),
     ).rejects.toThrow(/expired/i);
 
     // Wrong .p12 password is rejected cleanly.
     await expect(
-      authed.action(api.v2.connections.index.saveApple, {
-        iosCert: { p12: iosP12, password: "wrong-password" },
+      authed.action(api.v2.connections.index.save, {
+        apple: { iosCert: { p12: iosP12, password: "wrong-password" } },
       }),
     ).rejects.toThrow(/Could not unlock \.p12/i);
 
     // Certificate-only .p12 (no private key) is rejected.
     const certOnlyP12 = makeCertOnlyP12("No Private Key Cert", "cert-only-pass");
     await expect(
-      authed.action(api.v2.connections.index.saveApple, {
-        iosCert: { p12: certOnlyP12, password: "cert-only-pass" },
+      authed.action(api.v2.connections.index.save, {
+        apple: { iosCert: { p12: certOnlyP12, password: "cert-only-pass" } },
       }),
     ).rejects.toThrow(/No signing private key/i);
 
@@ -228,10 +240,10 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       "Developer ID Application: Yast AI (XP9JVYA69J)",
       "chain-pass",
     );
-    const chainSaved = await authed.action(api.v2.connections.index.saveApple, {
-      macosCert: { p12: chainFirstP12, password: "chain-pass" },
+    const chainSaved = await authed.action(api.v2.connections.index.save, {
+      apple: { macosCert: { p12: chainFirstP12, password: "chain-pass" } },
     });
-    expect(chainSaved.macosCert?.identity).toBe("Developer ID Application: Yast AI (XP9JVYA69J)");
+    expect(chainSaved.apple?.macosCert?.identity).toBe("Developer ID Application: Yast AI (XP9JVYA69J)");
 
     // Save Google Play service account.
     const playJson = JSON.stringify({
@@ -239,10 +251,10 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       client_email: "play@disposabl-production.iam.gserviceaccount.com",
       private_key: "-----BEGIN PRIVATE KEY-----\nPLAY_TEST_KEY\n-----END PRIVATE KEY-----\n",
     });
-    const savedPlay = await authed.action(api.v2.connections.index.savePlay, {
-      serviceAccount: playJson,
+    const savedPlay = await authed.action(api.v2.connections.index.save, {
+      play: { serviceAccount: playJson },
     });
-    expect(savedPlay.clientEmail).toBe("play@disposabl-production.iam.gserviceaccount.com");
+    expect(savedPlay.play?.clientEmail).toBe("play@disposabl-production.iam.gserviceaccount.com");
 
     // Public query returns metadata only, never sealed ciphertexts or plaintext secrets.
     const view = await authed.query(api.v2.connections.index.get, {});
@@ -347,34 +359,36 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
       }),
     );
 
-    // Seed account-wide connections.
-    await authed.action(api.v2.connections.index.saveAppleAuth, {
-      teamId: "XP9JVYA69J",
-      keyId: "AUTHKEY123",
-      defaultServicesId: "dev.disposabl.default.auth",
-      privateKey:
-        "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAPPLEAUTH1234567\n-----END PRIVATE KEY-----",
-    });
-    await authed.action(api.v2.connections.index.saveGoogleAuth, {
-      clientId: "account-google-id.apps.googleusercontent.com",
-      clientSecret: "GOCSPX-account-google-secret",
-    });
+    // Seed account-wide connections in one unified save call.
     const iosP12 = makeTestP12("Apple Distribution: Yast AI (XP9JVYA69J)", "ios-p12-password", 180);
     const macosP12 = makeTestP12("Developer ID Application: Yast AI (XP9JVYA69J)", "macos-p12-password", 365);
-    await authed.action(api.v2.connections.index.saveApple, {
-      issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
-      keyId: "ASCKEY1234",
-      apiKey:
-        "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgASCAPIKEY1234567\n-----END PRIVATE KEY-----",
-      iosCert: { p12: iosP12, password: "ios-p12-password" },
-      macosCert: { p12: macosP12, password: "macos-p12-password" },
-    });
-    await authed.action(api.v2.connections.index.savePlay, {
-      serviceAccount: JSON.stringify({
-        type: "service_account",
-        client_email: "play@disposabl-production.iam.gserviceaccount.com",
-        private_key: "-----BEGIN PRIVATE KEY-----\nPLAYKEY\n-----END PRIVATE KEY-----",
-      }),
+    await authed.action(api.v2.connections.index.save, {
+      appleAuth: {
+        teamId: "XP9JVYA69J",
+        keyId: "AUTHKEY123",
+        defaultServicesId: "dev.disposabl.default.auth",
+        privateKey:
+          "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgAPPLEAUTH1234567\n-----END PRIVATE KEY-----",
+      },
+      googleAuth: {
+        clientId: "account-google-id.apps.googleusercontent.com",
+        clientSecret: "GOCSPX-account-google-secret",
+      },
+      apple: {
+        issuerId: "8ee12938-30bf-4a55-80b9-f920059a90a9",
+        keyId: "ASCKEY1234",
+        apiKey:
+          "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgASCAPIKEY1234567\n-----END PRIVATE KEY-----",
+        iosCert: { p12: iosP12, password: "ios-p12-password" },
+        macosCert: { p12: macosP12, password: "macos-p12-password" },
+      },
+      play: {
+        serviceAccount: JSON.stringify({
+          type: "service_account",
+          client_email: "play@disposabl-production.iam.gserviceaccount.com",
+          private_key: "-----BEGIN PRIVATE KEY-----\nPLAYKEY\n-----END PRIVATE KEY-----",
+        }),
+      },
     });
 
     // Seed app-level overrides + Android keystore + custom secrets (including CONVEX_DEPLOY_KEY for sync).

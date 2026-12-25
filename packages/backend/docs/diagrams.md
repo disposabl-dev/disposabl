@@ -449,7 +449,7 @@ From `error`:
 
 ## v2ConnectionFlow
 
-A short-lived v2 GitHub or Convex OAuth connection handshake, from link generation through one-time callback claim and v2Connections persistence.
+Short-lived v2 GitHub or Convex OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2
@@ -463,20 +463,19 @@ with the matching state hash.
   state "claimed" as claimed
   claimed : claimedAt, expiresAt
   note right of claimed
-OAuth callback claimed the state hash
-and is exchanging the authorization code
-for credentials.
+Callback claimed the state hash and is
+exchanging the authorization code.
   end note
   state "completed" as completed
   completed : completedAt
   note right of completed
-Verified credentials were saved to the
-user's v2Connections record.
+Verified credentials were saved to
+v2Connections.
   end note
   state "superseded" as superseded
   note right of superseded
-Replaced by a newer v2 connection flow
-for the same user and provider.
+Replaced by a newer flow or explicit
+disconnect.
   end note
   state "expired" as expired
   note right of expired
@@ -503,12 +502,12 @@ From `pending`:
 
 - The clock sends `EXPIRE` after 10 minutes. Expires an unused v2 connection link after 10 minutes.
 - `CLAIM (server)` [notExpired] → `claimed`. Consumes the one-time state hash when the OAuth callback arrives.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link when the user starts a fresh v2 flow for the same provider.
-- `EXPIRE after 10 minutes` → `expired`. Marks the pending connection link expired once its 10-minute window elapses.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link when a fresh flow starts or disconnects.
+- `EXPIRE after 10 minutes` → `expired`. Marks the pending link expired after 10 minutes.
 
 From `claimed`:
 
-- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if credential exchange never completes before the original deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified GitHub or Convex connection on the user's v2Connections record and finishes the flow.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when a newer v2 connection flow is started.
-- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if credential persistence never completed in time.
+- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if credential exchange misses the original deadline.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified connection on v2Connections.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when superseded or disconnected.
+- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence did not complete in time.
