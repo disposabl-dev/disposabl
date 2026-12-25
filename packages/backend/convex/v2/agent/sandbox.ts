@@ -173,10 +173,16 @@ const isBoatMissing = (err: unknown) => {
   return b !== null && ((b.status === 404 && (b.code === "not_found" || b.code === "sandbox_not_found")) || b.status === 410);
 };
 
-async function ensureBoat(ctx: ActionCtx, ref: SandboxRef, halted: () => Promise<boolean>) {
+async function ensureBoat(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  halted: () => Promise<boolean>,
+  onStarting: () => Promise<void>,
+) {
   let row = await ctx.runQuery(components.boat.sandboxes.get, ref);
   let kind: "warm" | "create" | "recreate" | "resume" = "warm";
   const boot = async (k: "create" | "recreate" | "resume") => {
+    await onStarting();
     if (k === "recreate") await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
     kind = k;
     return k === "resume"
@@ -281,10 +287,17 @@ async function createCubicle(ref: SandboxRef, sessionId: string): Promise<Cubicl
   return box;
 }
 
-async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>, sessionId?: string) {
+async function ensureCubicle(
+  ref: SandboxRef,
+  halted: () => Promise<boolean>,
+  onStarting: (sessionId: string) => Promise<void>,
+) {
   const client = getCubicleClient();
   const existing = await getCubicle(ref);
-  const sid = sessionId ?? crypto.randomUUID();
+  const sid = crypto.randomUUID();
+  if (!existing || existing.state !== "running" || !existing.labels.session) {
+    await onStarting(sid);
+  }
   let box = existing ?? (await createCubicle(ref, sid));
   if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
   if (box.state === "paused") {
@@ -379,17 +392,10 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
   const ref = sandboxRefFor(userId);
   const provider = getSandboxProvider();
   async function prepare() {
-    let wasRunning: boolean;
-    let sessionId: string | undefined;
-    if (provider === "cubicle") {
-      const existing = await getCubicle(ref).catch(() => null);
-      wasRunning = Boolean(existing?.state === "running" && existing.labels.session);
-      if (!wasRunning) sessionId = crypto.randomUUID();
-    } else {
-      const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
-      wasRunning = Boolean(existing?.sandboxId && READY_STATES.has(existing.state));
-    }
-    if (!wasRunning) {
+    let started = false;
+    const onStarting = async (sessionId?: string) => {
+      if (started) return;
+      started = true;
       const now = Date.now();
       const slot = Math.floor(now / SLOT_MS) + 1;
       const delayMs = Math.max(60_000, slot * SLOT_MS - now);
@@ -399,12 +405,12 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
         slot,
         ...(sessionId ? { sinceMs: now, sessionId } : {}),
       });
-    }
+    };
     let box: CubicleBox | null = null;
     try {
-      box = provider === "cubicle" ? await ensureCubicle(ref, isHalted, sessionId) : null;
+      box = provider === "cubicle" ? await ensureCubicle(ref, isHalted, onStarting) : null;
       if (!box) {
-        const b = await ensureBoat(ctx, ref, isHalted);
+        const b = await ensureBoat(ctx, ref, isHalted, onStarting);
         if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
         await b.peachReady;
       }
@@ -412,7 +418,7 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
       return { box, env: await login() };
     } catch (err) {
       session = undefined;
-      if (!wasRunning) await stopProvider(ctx, ref, provider, box).catch(() => {});
+      if (started) await stopProvider(ctx, ref, provider, box).catch(() => {});
       throw err;
     }
   }
