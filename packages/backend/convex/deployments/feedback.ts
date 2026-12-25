@@ -24,8 +24,9 @@ import { env, httpAction, internalQuery, type ActionCtx, type QueryCtx } from ".
 import { getConnections } from "../connections/internal";
 import { appOrigin } from "../lib/core";
 
+export const DISPOSABL_SITE_URL = "https://www.disposabl.dev";
+
 const CLOUD_ORIGIN_RE = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)?)\.convex\.cloud$/i;
-const REPO_RE = /^([\w-]+)\/([\w.-]+)$/;
 const REPORT_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 const MAX_FEEDBACK_MESSAGE_LENGTH = 16_000;
 const MAX_FEEDBACK_CONTEXT_LENGTH = 16_000;
@@ -33,10 +34,9 @@ const MAX_ENCODED_ATTACHMENT_LENGTH = Math.ceil((MAX_ATTACHMENT_BYTES * 4) / 3) 
 const MAX_RELAY_BODY_LENGTH = MAX_ATTACHMENTS * MAX_ENCODED_ATTACHMENT_LENGTH + 128_000;
 
 const relayTarget = v.object({
-  kind: v.union(v.literal("app"), v.literal("self")),
   githubOwner: v.string(),
   githubRepoName: v.string(),
-  githubRepositoryId: v.optional(v.number()),
+  githubRepositoryId: v.number(),
   installationId: v.optional(v.string()),
   expectedAudiences: v.array(v.string()),
 });
@@ -44,12 +44,6 @@ const relayTarget = v.object({
 function siteUrlFromCloudIssuer(issuer: string): string | null {
   const match = CLOUD_ORIGIN_RE.exec(issuer);
   return match ? `https://${match[1].toLowerCase()}.convex.site` : null;
-}
-
-function parseRepo(raw?: string): { owner: string; repo: string } | null {
-  const match = REPO_RE.exec(raw?.trim() ?? "");
-  if (!match || match[2] === "." || match[2] === "..") return null;
-  return { owner: match[1], repo: match[2] };
 }
 
 function audienceUrls(origins: ReadonlyArray<string | undefined>): string[] {
@@ -99,21 +93,7 @@ export const resolveTarget = internalQuery({
   returns: v.union(v.null(), relayTarget),
   handler: async (ctx, { issuer }) => {
     const normalizedIssuer = normalizeIssuerOrigin(issuer);
-    if (!normalizedIssuer) return null;
-
-    const selfIssuer = normalizeIssuerOrigin(env.CONVEX_CLOUD_URL);
-    if (selfIssuer && normalizedIssuer === selfIssuer) {
-      const repo = parseRepo(env.FEEDBACK_GITHUB_REPO);
-      if (!repo) return null;
-      return {
-        kind: "self" as const,
-        githubOwner: repo.owner,
-        githubRepoName: repo.repo,
-        expectedAudiences: audienceUrls([env.CONVEX_SITE_URL, env.DISPOSABL_SITE_URL]),
-      };
-    }
-
-    const convexSiteUrl = siteUrlFromCloudIssuer(normalizedIssuer);
+    const convexSiteUrl = normalizedIssuer ? siteUrlFromCloudIssuer(normalizedIssuer) : null;
     if (!convexSiteUrl) return null;
 
     const appMatches = await ctx.db
@@ -130,16 +110,21 @@ export const resolveTarget = internalQuery({
           .withIndex("by_appId_and_hostname", (q) => q.eq("appId", app._id))
           .collect(),
       ]);
+      const selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL);
       const customOrigins = domains
         .filter((d) => d.state.kind === "active")
         .flatMap((d) => [`https://${d.hostname}`, ...(d.isApex ? [`https://www.${d.hostname}`] : [])]);
       return {
-        kind: "app" as const,
         githubOwner: app.githubOwner,
         githubRepoName: app.githubRepoName,
         githubRepositoryId: app.githubRepositoryId,
         ...(installationId ? { installationId } : {}),
-        expectedAudiences: audienceUrls([convexSiteUrl, appOrigin(app.slug), ...customOrigins]),
+        expectedAudiences: audienceUrls([
+          convexSiteUrl,
+          appOrigin(app.slug),
+          ...(selfSite && convexSiteUrl === selfSite ? [DISPOSABL_SITE_URL] : []),
+          ...customOrigins,
+        ]),
       };
     }
 
@@ -153,7 +138,6 @@ export const resolveTarget = internalQuery({
     if (!app) return null;
     const installationId = await resolveAppInstallationId(ctx, app);
     return {
-      kind: "app" as const,
       githubOwner: app.githubOwner,
       githubRepoName: app.githubRepoName,
       githubRepositoryId: app.githubRepositoryId,
@@ -176,20 +160,15 @@ export function createFeedbackRelayHandler(opts?: FeedbackRelayHandlerOptions) {
     const issuer = jwt ? readUnverifiedFeedbackIssuer(jwt) : null;
     if (!jwt || !issuer) return Response.json({ error: "unauthorized" }, { status: 401 });
 
-    // Look up the issuer before fetching JWKS so unknown or component sub-issuers
-    // are rejected without making outbound requests.
+    // Look up the issuer in apps/previews before fetching JWKS so unknown or
+    // component sub-issuers are rejected without making outbound requests.
     const target = await ctx.runQuery(internal.deployments.feedback.resolveTarget, { issuer });
     if (!target) return Response.json({ error: "unauthorized" }, { status: 401 });
+    if (!target.installationId) return Response.json({ error: "not_found" }, { status: 404 });
 
     const appId = env.GITHUB_CLIENT_ID?.trim();
     const privateKey = env.GITHUB_APP_PRIVATE_KEY?.trim();
-    const staticToken = target.kind === "self" ? env.GITHUB_TOKEN?.trim() : undefined;
-    if (target.kind === "app") {
-      if (!target.installationId) return Response.json({ error: "not_found" }, { status: 404 });
-      if (!appId || !privateKey) return Response.json({ error: "unavailable" }, { status: 503 });
-    } else if (!staticToken && !(appId && privateKey)) {
-      return Response.json({ error: "unavailable" }, { status: 503 });
-    }
+    if (!appId || !privateKey) return Response.json({ error: "unavailable" }, { status: 503 });
 
     const declaredLength = Number(request.headers.get("Content-Length") ?? "");
     if (Number.isFinite(declaredLength) && declaredLength > MAX_RELAY_BODY_LENGTH) {
@@ -256,19 +235,13 @@ export function createFeedbackRelayHandler(opts?: FeedbackRelayHandlerOptions) {
       },
     );
     const issue = await buildFeedbackIssue(report, triage);
-    const withContents = payload.attachments.length > 0;
-    const token =
-      appId && privateKey
-        ? await mintGitHubAppToken(
-            appId,
-            privateKey,
-            target.kind === "app" && target.installationId && target.githubRepositoryId !== undefined
-              ? { installationId: target.installationId, repositoryId: target.githubRepositoryId }
-              : { owner: target.githubOwner, repo: target.githubRepoName },
-            withContents,
-            fetchImpl,
-          )
-        : (staticToken ?? null);
+    const token = await mintGitHubAppToken(
+      appId,
+      privateKey,
+      { installationId: target.installationId, repositoryId: target.githubRepositoryId },
+      payload.attachments.length > 0,
+      fetchImpl,
+    );
     if (!token) return Response.json({ error: "github_token_failed" }, { status: 502 });
 
     const published = await publishToGitHub(

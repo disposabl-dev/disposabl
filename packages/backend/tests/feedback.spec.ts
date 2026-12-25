@@ -77,15 +77,26 @@ function setupTest() {
 }
 
 describe("/api/feedback deployment-JWT relay", () => {
-  test("resolveTarget handles prod apps (with active custom domains), previews, self, and fails closed on ambiguity", async () => {
+  test("resolveTarget looks up prod apps (including Disposabl itself and active custom domains) and previews via DB, ignoring FEEDBACK_GITHUB_REPO", async () => {
     process.env.CONVEX_CLOUD_URL = "https://disposabl-main.convex.cloud";
     process.env.CONVEX_SITE_URL = "https://disposabl-main.convex.site";
-    process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
-    process.env.FEEDBACK_GITHUB_REPO = "disposabl-dev/disposabl";
+    process.env.FEEDBACK_GITHUB_REPO = "should-be-ignored/repo";
 
     const t = setupTest();
     const { appId, dupAppId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
+      await ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web"],
+        githubOwner: "disposabl-dev",
+        githubInstallationId: "9000",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 700,
+        convexProjectId: 100,
+        convexSiteUrl: "https://disposabl-main.convex.site",
+      });
       const appId = await ctx.db.insert("apps", {
         userId,
         name: "Orbit",
@@ -181,11 +192,13 @@ describe("/api/feedback deployment-JWT relay", () => {
         issuer: "https://disposabl-main.convex.cloud",
       }),
     ).toEqual({
-      kind: "self",
       githubOwner: "disposabl-dev",
       githubRepoName: "disposabl",
+      githubRepositoryId: 700,
+      installationId: "9000",
       expectedAudiences: [
         "https://disposabl-main.convex.site/api/feedback",
+        "https://disposabl.disposabl.xyz/api/feedback",
         "https://www.disposabl.dev/api/feedback",
       ],
     });
@@ -195,7 +208,6 @@ describe("/api/feedback deployment-JWT relay", () => {
         issuer: "https://cool-chef-123.convex.cloud",
       }),
     ).toEqual({
-      kind: "app",
       githubOwner: "acme",
       githubRepoName: "orbit",
       githubRepositoryId: 777,
@@ -213,7 +225,6 @@ describe("/api/feedback deployment-JWT relay", () => {
         issuer: "https://brave-otter-456.convex.cloud",
       }),
     ).toEqual({
-      kind: "app",
       githubOwner: "acme",
       githubRepoName: "orbit",
       githubRepositoryId: 777,
@@ -485,5 +496,32 @@ describe("/api/feedback deployment-JWT relay", () => {
     const doc = await t.run((ctx) => ctx.db.get("apps", createdId));
     expect(doc?.feedbackKeyHash).toBeUndefined();
     expect(doc?.convexSiteUrl).toBe("https://nova-app-123.convex.site");
+  });
+
+  test("Disposabl's own feedback:process always posts to https://www.disposabl.dev/api/feedback even if FEEDBACK_GITHUB_REPO is set", async () => {
+    process.env.CONVEX_CLOUD_URL = "https://some.convex.cloud";
+    process.env.CONVEX_SITE_URL = "https://some.convex.site";
+    process.env.DISPOSABL_SITE_URL = "https://override.example";
+    process.env.FEEDBACK_GITHUB_REPO = "should-be-ignored/repo";
+    process.env.GITHUB_TOKEN = "should-be-ignored";
+
+    const t = setupTest();
+    const { api } = await import("../convex/_generated/api");
+    const calls: Array<{ url: string; auth: string | null }> = [];
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: String(input), auth: new Headers(init?.headers).get("Authorization") });
+      return Response.json({ status: "ok", aiProcessed: true, deduplicated: false, issueNumber: 1, issueUrl: "https://github.com/disposabl-dev/disposabl/issues/1" });
+    }) as typeof fetch;
+
+    const { reportId } = await t.mutation(api.feedback.submit, {
+      kind: "bug",
+      message: "Self feedback test",
+      platform: "web",
+    });
+    const res = await t.action(internal.feedback.process, { reportId });
+    expect(res.delivered).toBe(true);
+    expect(calls).toHaveLength(1);
+    expect(calls[0].url).toBe("https://www.disposabl.dev/api/feedback");
+    expect(calls[0].auth).toMatch(/^Bearer /);
   });
 });
