@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { text } from "node:stream/consumers";
 import { convexRpc, keysRpc, loginBrowser, loginPassword, logout, resolveApiKey, resolveCloudOrigin, resolveOrigin, rotateCliApiKey, sessionToken } from "./auth.mjs";
 import { runAuthSetupCommand } from "./auth-setup.mjs";
-import { runDevicesCommand } from "./devices.mjs";
+import { runCanvasCommand } from "./canvas.mjs";
 import { runPublishCommand } from "./publish.mjs";
 import { runExplicitUpdate } from "./update.mjs";
 
@@ -96,7 +96,7 @@ function formatRootHelp(manifest, pkg, tree) {
     `${manifest.name} CLI (${pkg.version})`, "", `Usage: ${manifest.bin} <command> [options]`, "",
     "Built-in commands:",
     "  auth [cmd]             Configure account-level & per-app Sign in with Apple / Google",
-    "  devices [cmd]          Stream local dev server to Disposabl's 10-device cloud Canvas",
+    "  canvas [cmd]           Manage Disposabl's 10-device cloud Canvas and drive simulators",
     "  publish [cmd]          Update store ASO, screenshots (iPhone Duo), video & submit for review",
     "  login                  Sign in via browser or --username <name>",
     "  logout                 Revoke the saved CLI session",
@@ -288,14 +288,13 @@ export async function runCli({ manifest: rawManifest, pkg, pkgDir, entryPath, ar
       output,
     });
   }
-  if (first === "devices") {
+  if (first === "canvas") {
     const origin = getOrigin(), authOpts = getAuthOpts(origin);
-    return runDevicesCommand({
+    return runCanvasCommand({
       bin: manifest.bin,
       tail,
       showHelp,
-      apiOrigin: origin,
-      callDevicesApi: (path, args, timeoutMs = 180_000) => callOperation(origin, { path, method: "POST" }, args, authOpts, timeoutMs),
+      callCanvasApi: (path, args, timeoutMs = 180_000) => callOperation(origin, { path, method: "POST" }, args, authOpts, timeoutMs),
     });
   }
   if (first === "publish") {

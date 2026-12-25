@@ -14,8 +14,11 @@ import { formatProviderLabel, resolveSandboxProvider, sandboxRefFor } from "../c
 import {
   buildPreviewHeaders,
   buildTunnelWsTarget,
+  parseSimPassthroughArgs,
   pickCanvasOpenUrl,
-} from "../../cli/devices.mjs";
+  resolveCanvasSubcommand,
+} from "../../cli/canvas.mjs";
+import { validateSimArgs } from "../../../scripts/disposabl-canvas";
 
 function jsonResponse(body: unknown, status = 200, headers: Record<string, string> = {}) {
   return new Response(JSON.stringify(body), {
@@ -341,7 +344,7 @@ describe("v2 image detection & setup script", () => {
     expect(script).toContain('SB_USER="user"');
     expect(script).toContain("peach serve --quiet");
     expect(script).toContain("playwright-core");
-    expect(script).toContain("peach-canvas.service");
+    expect(script).toContain("disposabl-canvas.service");
     expect(script).toContain("visual-capture");
     // Must upgrade an existing Peach CLI before attempting `peach runtime install`.
     const upgradeIdx = script.indexOf('"$SB_HOME/.local/bin/peach" upgrade');
@@ -351,7 +354,7 @@ describe("v2 image detection & setup script", () => {
   });
 });
 
-describe("CLI devices auth helpers", () => {
+describe("CLI canvas auth & 1:1 simulator passthrough helpers", () => {
   test("uses X-Cubicle-Preview-Token + browserUrl for Cubicle and cookie/query for Boat", () => {
     const cub = {
       provider: "cubicle",
@@ -382,5 +385,45 @@ describe("CLI devices auth helpers", () => {
       options: undefined,
     });
     expect(pickCanvasOpenUrl(boat)).toBe("https://p.boat.dev?token=xyz");
+  });
+
+  test("resolveCanvasSubcommand treats leading start flags as implicit start while preserving sim flags", () => {
+    expect(resolveCanvasSubcommand([])).toEqual({ sub: "start", args: [] });
+    expect(resolveCanvasSubcommand(["--open"])).toEqual({ sub: "start", args: ["--open"] });
+    expect(resolveCanvasSubcommand(["--json"])).toEqual({ sub: "start", args: ["--json"] });
+    expect(resolveCanvasSubcommand(["--ttl", "3600"])).toEqual({ sub: "start", args: ["--ttl", "3600"] });
+    expect(resolveCanvasSubcommand(["--ttl=3600", "--open"])).toEqual({ sub: "start", args: ["--ttl=3600", "--open"] });
+    expect(resolveCanvasSubcommand(["--slots", "all", "get", "errors"])).toEqual({
+      sub: "--slots",
+      args: ["all", "get", "errors"],
+    });
+    expect(resolveCanvasSubcommand(["describe"])).toEqual({ sub: "describe", args: [] });
+  });
+
+  test("parseSimPassthroughArgs maps default slot, explicit slot, --slot, and --slots cleanly", () => {
+    expect(parseSimPassthroughArgs(["describe"])).toEqual({ id: "ios-17-pro", args: ["describe"] });
+    expect(parseSimPassthroughArgs(["and-pixel-10", "do", "tap-text", "Continue"])).toEqual({
+      id: "and-pixel-10",
+      args: ["do", "tap-text", "Continue"],
+    });
+    expect(parseSimPassthroughArgs(["--slot", "ios-16", "settings", "--theme", "dark"])).toEqual({
+      id: "ios-16",
+      args: ["settings", "--theme", "dark"],
+    });
+    expect(parseSimPassthroughArgs(["--slots=all", "get", "errors", "5"])).toEqual({
+      slots: "all",
+      args: ["get", "errors", "5"],
+    });
+  });
+
+  test("validateSimArgs allowlists per-simulator verbs and blocks host verbs and daemon flags", () => {
+    expect(validateSimArgs(["describe"])).toEqual({ ok: true, args: ["describe"] });
+    expect(validateSimArgs(["device", "posture", "open"])).toEqual({ ok: true, args: ["device", "posture", "open"] });
+    expect(validateSimArgs(["login"]).ok).toBe(false);
+    expect(validateSimArgs(["upgrade"]).ok).toBe(false);
+    expect(validateSimArgs(["serve"]).ok).toBe(false);
+    expect(validateSimArgs(["describe", "--sim", "other"]).ok).toBe(false);
+    expect(validateSimArgs(["describe", "--port=9999"]).ok).toBe(false);
+    expect(validateSimArgs([]).ok).toBe(false);
   });
 });

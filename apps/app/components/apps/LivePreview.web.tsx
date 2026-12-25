@@ -81,7 +81,7 @@ function inspectDomElementAt(
  * - Defaults to the live deployed Web app viewport (Desktop, Tablet 768px, or Mobile 390px)
  *   with optional Light/Dark appearance preview and interactive Annotate / Element Pick mode
  *   that sends structured design feedback directly to Chat for agent hill-climbing.
- * - Live 10-device Peach Canvas is only surfaced when an active chat/sandbox is running.
+ * - Live 10-device Disposabl Canvas is only surfaced when an active chat/sandbox is running.
  */
 export function LivePreview({
   app,

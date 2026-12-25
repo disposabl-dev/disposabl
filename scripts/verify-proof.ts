@@ -1588,12 +1588,12 @@ async function capturePeachCanvas(
   const port = new URL(devUrl).port
   await peachApi('/api/load', { target: port, slots })
   await Bun.sleep(2500)
-  const errRes = await peachApi<{ results?: Array<{ errors?: string }> }>(`/api/errors?slots=${encodeURIComponent(slots)}`, undefined, 20_000)
+  const errRes = await peachApi<{ results?: Array<{ output?: string }> }>('/api/sim', { slots, args: ['get', 'errors', '5'] }, 20_000)
   const consoleErrors = errRes?.results
     ? errRes.results.reduce(
         (n, r) =>
           n +
-          (r.errors || '')
+          (r.output || '')
             .split('\n')
             .map((l) => l.trim())
             .filter((l) => l && !/0 errors|no errors|clean/i.test(l) && /error|exception|uncaught|failed/i.test(l)).length,
@@ -1602,14 +1602,16 @@ async function capturePeachCanvas(
     : null
   const shotDir = join(outDir, stage)
   mkdirSync(shotDir, { recursive: true })
-  await peachApi('/api/capture', { slots, outDir: shotDir })
+  await peachApi('/api/capture', { slots, dir: shotDir })
   let videoFile: string | null = null
   if (recordVideo) {
     const firstSlot = slots === 'all' ? 'ios-17-pro' : slots.split(',')[0]?.trim() || 'ios-17-pro'
-    const rawPeachVideo = join(outDir, `${stage}-peach.mp4`)
-    const peachBin = existsSync(join(repoRoot, 'scripts/peach-canvas.ts')) ? [process.execPath, join(repoRoot, 'scripts/peach-canvas.ts')] : ['peach-canvas']
-    const rec = runCmd([...peachBin, 'record', firstSlot, '--output', rawPeachVideo, '--duration', '5'], repoRoot, 60_000)
-    if (rec.ok && existsSync(rawPeachVideo) && statSync(rawPeachVideo).size > 0) videoFile = rawPeachVideo
+    const rawCanvasVideo = join(outDir, `${stage}-canvas.mp4`)
+    const canvasBin = existsSync(join(repoRoot, 'scripts/disposabl-canvas.ts'))
+      ? [process.execPath, join(repoRoot, 'scripts/disposabl-canvas.ts')]
+      : ['disposabl-canvas']
+    const rec = runCmd([...canvasBin, 'record', firstSlot, '--output', rawCanvasVideo, '--duration', '5'], repoRoot, 60_000)
+    if (rec.ok && existsSync(rawCanvasVideo) && statSync(rawCanvasVideo).size > 0) videoFile = rawCanvasVideo
   }
   const images: ProofImage[] = existsSync(shotDir)
     ? readdirSync(shotDir)

@@ -18,7 +18,7 @@
     "auth.mjs",
     "auth-setup.mjs",
     "commands.mjs",
-    "devices.mjs",
+    "canvas.mjs",
     "publish.mjs",
     "update.mjs",
     "platforms.generated.json"
@@ -35,7 +35,7 @@
     "prepack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.copyFileSync('../backend/platforms.generated.json','platforms.generated.json')\"",
     "postpack": "node -e \"const fs=require('node:fs');if(fs.existsSync('../backend/platforms.generated.json'))fs.rmSync('platforms.generated.json',{force:true})\"",
     "dev": "bun run dev.mjs",
-    "check": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs devices.mjs publish.mjs update.mjs dev.mjs version.mjs",
-    "lint": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs devices.mjs publish.mjs update.mjs dev.mjs version.mjs"
+    "check": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs canvas.mjs publish.mjs update.mjs dev.mjs version.mjs",
+    "lint": "node --check index.mjs auth.mjs auth-setup.mjs commands.mjs canvas.mjs publish.mjs update.mjs dev.mjs version.mjs"
   }
 }

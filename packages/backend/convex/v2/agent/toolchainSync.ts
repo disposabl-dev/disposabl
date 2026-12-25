@@ -1,4 +1,4 @@
-export const TOOLCHAIN_SYNC_VERSION = "v6";
+export const TOOLCHAIN_SYNC_VERSION = "v7";
 export const TOOLCHAIN_SYNC_MARKER = `# disposabl-toolchain-sync ${TOOLCHAIN_SYNC_VERSION}`;
 export const TOOLCHAIN_SYNC_PATH = "/usr/local/sbin/disposabl-toolchain-sync";
 export const TOOLCHAIN_SYNC_KEY_FILE = "/run/disposabl-toolchain-sync.key";
@@ -23,8 +23,8 @@ function encodeUtf8Base64(input: string): string {
  * 3. Upgrade `peach` CLI + native host as `$SANDBOX_USER`, and (when an ephemeral 0600 root key file
  *    is supplied) upgrade the shared Peach runtime as the isolated `peachd` user (never exposing
  *    `PEACH_API_KEY` to `$SANDBOX_USER`).
- * 4. If `peach` upgraded and no active `disposabl devices` tunnel is connected, gracefully reload
- *    `peach-bridge.service` + `peach-canvas.service`. If an active tunnel is streaming, leave the
+ * 4. If `peach` upgraded and no active `disposabl canvas` tunnel is connected, gracefully reload
+ *    `peach-bridge.service` + `disposabl-canvas.service`. If an active tunnel is streaming, leave the
  *    running bridge untouched so nothing is interrupted.
  */
 export const SANDBOX_TOOLCHAIN_SYNC_SCRIPT = `#!/usr/bin/env bash
@@ -288,7 +288,7 @@ sync_peach() {
 
   log "peach: upgraded ($before) -> ($after)"
 
-  # Reload peach-bridge + peach-canvas ONLY if no active tunnel is streaming and we have the key.
+  # Reload peach-bridge + disposabl-canvas ONLY if no active tunnel is streaming and we have the key.
   if [ "$NO_RESTART" -eq 1 ]; then
     [ "$ok" -eq 1 ] && return 0 || return 1
   fi
@@ -328,9 +328,9 @@ sync_peach() {
     fi
     sleep 0.25
   done
-  systemctl reset-failed peach-canvas.service >/dev/null 2>&1 || true
-  systemctl restart --no-block peach-canvas.service >/dev/null 2>&1 || true
-  log "peach: reloaded idle peach-bridge and peach-canvas onto latest runtime"
+  systemctl reset-failed disposabl-canvas.service >/dev/null 2>&1 || true
+  systemctl restart --no-block disposabl-canvas.service >/dev/null 2>&1 || true
+  log "peach: reloaded idle peach-bridge and disposabl-canvas onto latest runtime"
   [ "$ok" -eq 1 ] && return 0 || return 1
 }
 
@@ -353,7 +353,7 @@ const SCRIPT_B64 = encodeUtf8Base64(SANDBOX_TOOLCHAIN_SYNC_SCRIPT);
  *    (either from a tmpfs file written via Cubicle `/files` so the secret never enters command
  *    history, or from inline base64 on Boat).
  * 3. Launches the throttled (6h) background sync via `systemd-run --no-block` (with `setsid` fallback)
- *    so agent startup, shell commands, and `disposabl devices` are never blocked or interrupted.
+ *    so agent startup, shell commands, and `disposabl canvas` are never blocked or interrupted.
  */
 export function buildBackgroundToolchainSyncCommand(
   peachKeyB64?: string,
