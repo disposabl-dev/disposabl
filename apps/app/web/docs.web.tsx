@@ -1,5 +1,4 @@
 import '../components/design/tokens.css'
-import { posix } from 'node:path'
 import { version as kitVersion } from '../../../node_modules/@disposabl/kit/package.json'
 import { DocsPage } from '@disposabl/legacy-ui/client/docs'
 import { docsMarkdownComponents } from '@disposabl/legacy-ui/client/docs/components'
@@ -7,6 +6,7 @@ import { apiEnabled, project } from '@disposabl/legacy-ui/features'
 import { Head, useLoader, watchFile, type LoaderProps } from 'one'
 import { renderMarkdown } from 'one/markdown'
 import { collectDocs, resolveDocByPath } from '@disposabl/kit/scripts/docs-build'
+import { rewriteAgentDocLinks } from '../lib/agentDocs'
 
 export const hydrate = 'intent' as const
 
@@ -18,16 +18,8 @@ export async function loader({ path }: LoaderProps) {
     throw new Response('Not Found', { status: 404 })
   }
   const isAgentDoc = page.relPath.startsWith('agent/')
-  // Resolve kit links against the source file, since index.md loses its filename in the URL.
-  let body = page.body
-  if (isAgentDoc) {
-    const directory = posix.dirname(page.relPath)
-    body = body.replace(/\]\(([^\s():?#]+\.md)(?=[?#)])/g, (match, link) => {
-      const target = posix.join(directory, link)
-      const doc = docs.pages.find((candidate) => candidate.relPath === target)
-      return doc ? `](${doc.href}` : match
-    })
-  }
+  const body = rewriteAgentDocLinks(page.body, page.relPath, docs.pages, 'href')
+  const markdown = rewriteAgentDocLinks(page.markdown, page.relPath, docs.pages, 'mdHref')
   const rendered = await renderMarkdown(body, {
     components: docsMarkdownComponents,
   })
@@ -51,7 +43,7 @@ export async function loader({ path }: LoaderProps) {
           ? rendered.headings.map((h) => ({ id: h.id, title: h.title, depth: h.level }))
           : page.headings,
       content: rendered.content,
-      markdown: page.markdown,
+      markdown,
       prev,
       next,
     },
