@@ -208,6 +208,13 @@ export type WorkspaceBackendData = {
   chat: WorkspaceChatData
 }
 
+const inferAttachmentKind = (mime = '', name = ''): 'image' | 'video' | 'file' =>
+  mime.toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(name)
+    ? 'image'
+    : mime.toLowerCase().startsWith('video/') || /\.(mp4|mov|webm|m4v)$/i.test(name)
+      ? 'video'
+      : 'file'
+
 const summarizeToolInput = (input: unknown): string => {
   const r = input && typeof input === 'object' ? (input as Record<string, unknown>) : null
   const c = r
@@ -400,10 +407,82 @@ export function useLiveWorkspaceData(
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
-  const liveHistory = useQuery(
-    api.agent.index.listHistory,
-    chatVisible ? { limit: visibleLimit } : 'skip',
+  const liveStatus = useQuery(api.v2.agent.index.getStatus, chatVisible ? {} : 'skip')
+  const livePage = useQuery(
+    api.v2.agent.index.getMessages,
+    chatVisible
+      ? {
+          paginationOpts: { numItems: Math.min(100, visibleLimit * 4), cursor: null },
+          streamArgs: { kind: 'list', startOrder: 0 },
+        }
+      : 'skip',
   )
+  const liveHistory = useMemo(() => {
+    if (!livePage) return undefined
+    const isActive = Boolean(liveStatus?.isActive)
+    const activeOrder = liveStatus?.activeOrder ?? null
+    const rawMessages = [...livePage.page]
+      .filter((m) => m.role === 'user' || m.role === 'assistant')
+      .sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder)
+    const mapped: ChatMessageItem[] = rawMessages.slice(-visibleLimit).map((m) => {
+      const parts = Array.isArray(m.parts) ? m.parts : []
+      const attachments: ChatMessageItem['attachments'] = []
+      const toolSteps: ChatMessageItem['toolSteps'] = []
+      for (const raw of parts) {
+        if (!raw || typeof raw !== 'object') continue
+        const p = raw as Record<string, unknown>
+        if (p.type === 'file' && typeof p.url === 'string' && p.url) {
+          const filename = typeof p.filename === 'string' ? p.filename : 'Attachment'
+          const mediaType = typeof p.mediaType === 'string' ? p.mediaType : undefined
+          attachments.push({
+            kind: inferAttachmentKind(mediaType, filename),
+            url: p.url,
+            filename,
+            ...(mediaType ? { mediaType } : {}),
+          })
+        } else if (typeof p.type === 'string' && p.type.startsWith('tool-')) {
+          const out = p.output
+          const exitCode =
+            out &&
+            typeof out === 'object' &&
+            typeof (out as { exitCode?: unknown }).exitCode === 'number'
+              ? (out as { exitCode: number }).exitCode
+              : undefined
+          toolSteps.push({
+            name: p.type.slice(5),
+            command: summarizeToolInput(p.input),
+            state: typeof p.state === 'string' ? p.state : 'done',
+            ...(exitCode !== undefined ? { exitCode } : {}),
+          })
+        }
+      }
+      const role: 'user' | 'assistant' = m.role === 'user' ? 'user' : 'assistant'
+      const working =
+        role === 'assistant' &&
+        (m.status === 'streaming' ||
+          m.status === 'pending' ||
+          (isActive && activeOrder !== null && m.order >= activeOrder))
+      return {
+        id: m.id,
+        key: m.key,
+        order: m.order,
+        role,
+        status: m.status,
+        text: m.text ?? '',
+        createdAt: m._creationTime,
+        working,
+        attachments,
+        toolSteps,
+      }
+    })
+    return {
+      messages: mapped,
+      hasMore: rawMessages.length > visibleLimit || !livePage.isDone,
+      isActive,
+      activeOrder,
+      threadId: livePage.threadId ?? liveStatus?.threadId ?? null,
+    }
+  }, [livePage, liveStatus?.activeOrder, liveStatus?.isActive, liveStatus?.threadId, visibleLimit])
   useEffect(() => {
     if (liveHistory) {
       lastHistoryRef.current = liveHistory
@@ -416,12 +495,11 @@ export function useLiveWorkspaceData(
       ? effectiveHistory.threadId
       : null
 
-  // O(1) incremental stream sync: metadata query only re-runs on stream start/finish,
-  // and delta query only reads new chunks after each stream's local cursor.
-  const streamMeta = useQuery(
-    api.agent.index.getActiveStreamMeta,
-    activeThreadId ? { threadId: activeThreadId } : 'skip',
-  )
+  // O(1) incremental stream sync via v2/agent getMessages streamArgs.
+  const streamMeta = useMemo(() => {
+    if (!activeThreadId || livePage?.streams?.kind !== 'list') return undefined
+    return livePage.streams.messages.filter((s) => s.status === 'streaming')
+  }, [activeThreadId, livePage?.streams])
   const streamAccRef = useRef<Map<string, StreamAccum>>(new Map())
   const [streamCursors, setStreamCursors] = useState<Array<{ streamId: string; cursor: number }>>(
     [],
@@ -468,12 +546,17 @@ export function useLiveWorkspaceData(
     )
   }, [activeThreadId, streamMeta])
 
-  const deltaBatch = useQuery(
-    api.agent.index.getStreamDeltas,
+  const deltaPage = useQuery(
+    api.v2.agent.index.getMessages,
     activeThreadId && streamCursors.length > 0
-      ? { threadId: activeThreadId, cursors: streamCursors }
+      ? {
+          threadId: activeThreadId,
+          paginationOpts: { numItems: 1, cursor: null },
+          streamArgs: { kind: 'deltas', cursors: streamCursors },
+        }
       : 'skip',
   )
+  const deltaBatch = deltaPage?.streams?.kind === 'deltas' ? deltaPage.streams.deltas : undefined
 
   useEffect(() => {
     if (!deltaBatch?.length) return
@@ -516,8 +599,8 @@ export function useLiveWorkspaceData(
     setStreamCursors(nextCursors)
   }, [activeThreadId, deltaBatch])
 
-  const sendMutation = useMutation(api.agent.index.sendMessage)
-  const stopMutation = useMutation(api.agent.index.stopMessage)
+  const sendMutation = useMutation(api.v2.agent.index.sendMessage)
+  const stopMutation = useMutation(api.v2.agent.index.stopMessage)
   const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
 
   const apps: AppItem[] = useMemo(() => {
@@ -662,9 +745,10 @@ export function useLiveWorkspaceData(
                 ...(filename ? { filename } : {}),
               }))
             : undefined,
+        ...(activeLiveAppId ? { metadata: { appId: String(activeLiveAppId) } } : {}),
       })
     },
-    [sendMutation],
+    [activeLiveAppId, sendMutation],
   )
 
   const stopChatMessage = useCallback(async () => {

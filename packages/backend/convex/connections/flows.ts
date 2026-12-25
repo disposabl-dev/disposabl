@@ -47,6 +47,7 @@ export const claim = internalMutation({
   handler: async (ctx, { stateHash, provider }) => {
     const flow = await ctx.db.query("connectionFlows").withIndex("by_stateHash", (q) => q.eq("state.stateHash", stateHash)).unique();
     ensure(flow && flow.provider === provider && flow.state.kind === "pending", EXPIRED_MSG);
+    ensure(await ctx.db.get("users", flow.userId), EXPIRED_MSG);
     const res = await connectionFlow.trySend(ctx, flow._id, { type: "CLAIM" });
     ensure(res.status === "done", EXPIRED_MSG);
     return { flowId: flow._id, userId: flow.userId };
@@ -60,6 +61,7 @@ export const save = internalMutation({
     const flow = await ctx.db.get("connectionFlows", flowId);
     const expected: Infer<typeof oauthProvider> = "github" in connection ? "github" : "convex";
     ensure(flow && flow.provider === expected && flow.state.kind === "claimed", EXPIRED_MSG);
+    ensure(await ctx.db.get("users", flow.userId), EXPIRED_MSG);
     const res = await connectionFlow.trySend(ctx, flowId, { type: "COMPLETE", connection });
     ensure(res.status === "done", EXPIRED_MSG);
     return null;

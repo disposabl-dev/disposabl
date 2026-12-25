@@ -8,20 +8,6 @@
  * @module
  */
 
-import type * as agent_config from "../agent/config.js";
-import type * as agent_cubicleActions from "../agent/cubicleActions.js";
-import type * as agent_cubicleClient from "../agent/cubicleClient.js";
-import type * as agent_cubicleStore from "../agent/cubicleStore.js";
-import type * as agent_fxRunner from "../agent/fxRunner.js";
-import type * as agent_index from "../agent/index.js";
-import type * as agent_internal from "../agent/internal.js";
-import type * as agent_machine from "../agent/machine.js";
-import type * as agent_persistence from "../agent/persistence.js";
-import type * as agent_revylMcp from "../agent/revylMcp.js";
-import type * as agent_sandbox from "../agent/sandbox.js";
-import type * as agent_sandboxProvider from "../agent/sandboxProvider.js";
-import type * as agent_toolchainSync from "../agent/toolchainSync.js";
-import type * as agent_workflow from "../agent/workflow.js";
 import type * as apps_actions from "../apps/actions.js";
 import type * as apps_index from "../apps/index.js";
 import type * as apps_internal from "../apps/internal.js";
@@ -57,7 +43,6 @@ import type * as lib_domains from "../lib/domains.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
-import type * as metering from "../metering.js";
 import type * as payments from "../payments.js";
 import type * as platformKeys from "../platformKeys.js";
 import type * as previews_index from "../previews/index.js";
@@ -69,13 +54,17 @@ import type * as states from "../states.js";
 import type * as stores from "../stores.js";
 import type * as telemetry from "../telemetry.js";
 import type * as testStore from "../testStore.js";
-import type * as users from "../users.js";
+import type * as v2_agent_cubicleClient from "../v2/agent/cubicleClient.js";
 import type * as v2_agent_index from "../v2/agent/index.js";
+import type * as v2_agent_internal from "../v2/agent/internal.js";
 import type * as v2_agent_openRouter from "../v2/agent/openRouter.js";
 import type * as v2_agent_runner from "../v2/agent/runner.js";
 import type * as v2_agent_sandbox from "../v2/agent/sandbox.js";
+import type * as v2_agent_sandboxProvider from "../v2/agent/sandboxProvider.js";
+import type * as v2_agent_toolchainSync from "../v2/agent/toolchainSync.js";
 import type * as v2_billing from "../v2/billing.js";
 import type * as v2_health from "../v2/health.js";
+import type * as v2_users from "../v2/users.js";
 import type * as viewer from "../viewer.js";
 
 import type {
@@ -85,20 +74,6 @@ import type {
 } from "convex/server";
 
 declare const fullApi: ApiFromModules<{
-  "agent/config": typeof agent_config;
-  "agent/cubicleActions": typeof agent_cubicleActions;
-  "agent/cubicleClient": typeof agent_cubicleClient;
-  "agent/cubicleStore": typeof agent_cubicleStore;
-  "agent/fxRunner": typeof agent_fxRunner;
-  "agent/index": typeof agent_index;
-  "agent/internal": typeof agent_internal;
-  "agent/machine": typeof agent_machine;
-  "agent/persistence": typeof agent_persistence;
-  "agent/revylMcp": typeof agent_revylMcp;
-  "agent/sandbox": typeof agent_sandbox;
-  "agent/sandboxProvider": typeof agent_sandboxProvider;
-  "agent/toolchainSync": typeof agent_toolchainSync;
-  "agent/workflow": typeof agent_workflow;
   "apps/actions": typeof apps_actions;
   "apps/index": typeof apps_index;
   "apps/internal": typeof apps_internal;
@@ -134,7 +109,6 @@ declare const fullApi: ApiFromModules<{
   "lib/github": typeof lib_github;
   "lib/secretsNode": typeof lib_secretsNode;
   machines: typeof machines;
-  metering: typeof metering;
   payments: typeof payments;
   platformKeys: typeof platformKeys;
   "previews/index": typeof previews_index;
@@ -146,13 +120,17 @@ declare const fullApi: ApiFromModules<{
   stores: typeof stores;
   telemetry: typeof telemetry;
   testStore: typeof testStore;
-  users: typeof users;
+  "v2/agent/cubicleClient": typeof v2_agent_cubicleClient;
   "v2/agent/index": typeof v2_agent_index;
+  "v2/agent/internal": typeof v2_agent_internal;
   "v2/agent/openRouter": typeof v2_agent_openRouter;
   "v2/agent/runner": typeof v2_agent_runner;
   "v2/agent/sandbox": typeof v2_agent_sandbox;
+  "v2/agent/sandboxProvider": typeof v2_agent_sandboxProvider;
+  "v2/agent/toolchainSync": typeof v2_agent_toolchainSync;
   "v2/billing": typeof v2_billing;
   "v2/health": typeof v2_health;
+  "v2/users": typeof v2_users;
   viewer: typeof viewer;
 }>;
 
@@ -190,11 +168,9 @@ export declare const components: {
   authUsername: import("@convex-dev/auth/components/username/_generated/component.js").ComponentApi<"authUsername">;
   authGoogle: import("@convex-dev/auth/components/google/_generated/component.js").ComponentApi<"authGoogle">;
   authApple: import("@convex-dev/auth/components/apple/_generated/component.js").ComponentApi<"authApple">;
-  agent: import("@convex-dev/agent/_generated/component.js").ComponentApi<"agent">;
   agentV2: import("../v2/components/agent/_generated/component.js").ComponentApi<"agentV2">;
   aiBudget: import("@convex-dev/ai-budget/_generated/component.js").ComponentApi<"aiBudget">;
   boat: import("@boatdev/convex/_generated/component.js").ComponentApi<"boat">;
-  workflow: import("@convex-dev/workflow/_generated/component.js").ComponentApi<"workflow">;
   mcp: import("@convex-dev/mcp/_generated/component.js").ComponentApi<"mcp">;
   stateMachines: import("@convex-dev/state-machines/_generated/component.js").ComponentApi<"stateMachines">;
   staticHosting: import("@convex-dev/static-hosting/_generated/component.js").ComponentApi<"staticHosting">;

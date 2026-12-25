@@ -4,7 +4,6 @@ import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import { BASE_INSTRUCTIONS as LEGACY_BASE_INSTRUCTIONS } from "../convex/agent/config";
 import { BASE_INSTRUCTIONS } from "../convex/v2/components/agent/constants";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import {
@@ -228,8 +227,8 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(remainingIcon).toBeNull();
   });
 
-  test("shared agent instructions enforce installed kit docs and bespoke app branding", () => {
-    expect(LEGACY_BASE_INSTRUCTIONS).toBe(BASE_INSTRUCTIONS);
+  test("shared agent instructions enforce installed kit docs, view_image, and bespoke app branding", () => {
+    expect(BASE_INSTRUCTIONS).toContain("view_image");
     expect(BASE_INSTRUCTIONS).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
     expect(BASE_INSTRUCTIONS).toContain("apps/app/.one/docs/README.md");
     expect(BASE_INSTRUCTIONS).toContain("packages/backend/node_modules/convex/docs/what-to-use-when.md");

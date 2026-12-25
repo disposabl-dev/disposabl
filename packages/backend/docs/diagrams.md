@@ -8,7 +8,6 @@ Generated from `convex/machines.ts` by `bun run diagrams`. Do not edit by hand.
 flowchart LR
   desktopRequest["desktopRequest<br/>desktopRequests.state"]
   connectionFlow["connectionFlow<br/>connectionFlows.state"]
-  agentThread["agentThread<br/>agentThreads.state"]
   preview["preview<br/>previews.state"]
   deployment["deployment<br/>deployments.state"]
   appDomain["appDomain<br/>appDomains.state"]
@@ -158,70 +157,6 @@ From `claimed`:
 - `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified GitHub or Convex connection on the user account and finishes the flow.
 - `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when a newer connection flow is started.
 - `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if credential persistence never completed in time.
-
-## agentThread
-
-A user's persistent Disposabl agent chat thread, coordinating active workflow runs, mid-run steering, and explicit user stops.
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  state "idle" as idle
-  idle : stoppedThroughOrder
-  note right of idle
-No agent workflow is currently running
-on this thread.
-  end note
-  state "running" as running
-  running : workflowId, activeOrder, stoppedThroughOrder
-  note right of running
-An agent workflow is actively executing
-and streaming replies for the thread.
-  end note
-  state "stopping" as stopping
-  stopping : workflowId, activeOrder, stoppedThroughOrder
-  note right of stopping
-The user requested a stop; waiting for
-the active workflow to wind down and
-release the sandbox.
-  end note
-  [*] --> idle : CREATE (server) / create
-  idle --> running : START_TURN(workflowId, activeOrder) (server) / startTurn
-  idle --> idle : REQUEST_STOP(stoppedThroughOrder) (server) / recordStopIdle
-  running --> running : ADVANCE_ORDER(activeOrder) (server) [orderAdvances] / advanceOrder
-  running --> stopping : REQUEST_STOP(stoppedThroughOrder) (server) / requestStop
-  running --> running : HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server) [matchesWorkflow] / handoffSteered
-  running --> idle : COMPLETE_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
-  running --> idle : FAIL_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
-  stopping --> stopping : REQUEST_STOP(stoppedThroughOrder) (server) / extendStop
-  stopping --> running : HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server) [matchesWorkflow] / handoffSteered
-  stopping --> idle : COMPLETE_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
-  stopping --> idle : FAIL_TURN(workflowId) (server) [matchesWorkflow] / finishToIdle
-```
-
-How a row is born:
-
-- `CREATE (server)` → `idle`. Initializes a user's persistent chat thread in the idle state.
-
-From `idle`:
-
-- `START_TURN(workflowId, activeOrder) (server)` → `running`. Starts a durable agent workflow run for a newly submitted user message.
-- `REQUEST_STOP(stoppedThroughOrder) (server)` stays put. Records a stop boundary through the latest message order while idle.
-
-From `running`:
-
-- `ADVANCE_ORDER(activeOrder) (server)` [orderAdvances] stays put. Advances the active message order when a steered follow-up message is absorbed mid-run.
-- `REQUEST_STOP(stoppedThroughOrder) (server)` → `stopping`. Marks the active run as stopping so the worker aborts cleanly.
-- `HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server)` [matchesWorkflow] stays put. Hands off directly to a follow-up workflow run for a queued steered user message.
-- `COMPLETE_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle once the active workflow finishes.
-- `FAIL_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle after an active workflow fails.
-
-From `stopping`:
-
-- `REQUEST_STOP(stoppedThroughOrder) (server)` stays put. Advances the stop boundary if additional messages were queued before shutdown.
-- `HANDOFF_STEERED(workflowId, nextWorkflowId, activeOrder) (server)` [matchesWorkflow] → `running`. Starts a follow-up workflow run for a new user message submitted after the stop request.
-- `COMPLETE_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle once the stopped workflow completes teardown.
-- `FAIL_TURN(workflowId) (server)` [matchesWorkflow] → `idle`. Returns the thread to idle once the stopped workflow terminates with failure.
 
 ## preview
 

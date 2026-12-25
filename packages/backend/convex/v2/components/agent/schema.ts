@@ -29,7 +29,9 @@ export default defineSchema({
     state: agentThreadState,
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- App metadata survives every turn.
     metadata: vMetadata,
-  }).index("by_threadId", ["threadId"]),
+  })
+    .index("by_threadId", ["threadId"])
+    .index("by_userId", ["userId"]),
 
   fxCheckpoints: defineTable({
     threadId: v.string(),

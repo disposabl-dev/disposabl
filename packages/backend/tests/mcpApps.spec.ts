@@ -130,7 +130,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     tokensByHash[tokenHash] = {
       userId,
-      scopes: ["apps_list", "apps_get", "users_me"],
+      scopes: ["apps_list", "apps_get", "v2_users_profile"],
       grantId: "grant-1",
     };
 
@@ -187,7 +187,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       ui: { resourceUri: APPS_UI_URI },
       [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
     });
-    expect(byName.get("users_me")._meta).toBeUndefined();
+    expect(byName.get("v2_users_profile")._meta).toBeUndefined();
 
     // 3. resources/list advertises the MCP App resource with text/html;profile=mcp-app
     const listRes = await postMcp({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });

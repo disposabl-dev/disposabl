@@ -6,212 +6,6 @@
   "defaultCloudOrigin": "https://patient-giraffe-483.convex.cloud",
   "operations": [
     {
-      "path": "agent/getMessages",
-      "name": "agent_getMessages",
-      "command": [
-        "agent",
-        "get-messages"
-      ],
-      "aliases": [
-        "",
-        "getMessages"
-      ],
-      "method": "GET",
-      "kind": "query",
-      "destructive": false,
-      "description": "Read a page of messages and sync streams in your persistent chat.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "paginationOpts": {
-            "type": "object",
-            "properties": {
-              "numItems": {
-                "type": "number"
-              },
-              "cursor": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "endCursor": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "id": {
-                "type": "number"
-              },
-              "maximumRowsRead": {
-                "type": "number"
-              },
-              "maximumBytesRead": {
-                "type": "number"
-              }
-            },
-            "required": [
-              "numItems",
-              "cursor"
-            ],
-            "additionalProperties": false
-          },
-          "streamArgs": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "const": "list"
-                  },
-                  "startOrder": {
-                    "type": "number"
-                  }
-                },
-                "required": [
-                  "kind"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "const": "deltas"
-                  },
-                  "cursors": {
-                    "type": "array",
-                    "items": {
-                      "type": "object",
-                      "properties": {
-                        "streamId": {
-                          "type": "string"
-                        },
-                        "cursor": {
-                          "type": "number"
-                        }
-                      },
-                      "required": [
-                        "streamId",
-                        "cursor"
-                      ],
-                      "additionalProperties": false
-                    }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "cursors"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          }
-        },
-        "required": [
-          "paginationOpts"
-        ],
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "agent/getUsage",
-      "name": "agent_getUsage",
-      "command": [
-        "agent",
-        "get-usage"
-      ],
-      "aliases": [
-        "",
-        "getUsage"
-      ],
-      "method": "GET",
-      "kind": "query",
-      "destructive": false,
-      "description": "Inspect token usage, prompt cache hits, and gateway cost for your chat.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "agent/sendMessage",
-      "name": "agent_sendMessage",
-      "command": [
-        "agent",
-        "send-message"
-      ],
-      "aliases": [
-        "",
-        "sendMessage"
-      ],
-      "method": "POST",
-      "kind": "mutation",
-      "destructive": false,
-      "description": "Send text or uploaded files in your persistent chat. Messages sent while the agent is replying steer the active run.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {
-          "message": {
-            "type": "string"
-          },
-          "attachments": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "fileId": {
-                  "type": "string"
-                },
-                "storageId": {
-                  "type": "string"
-                },
-                "filename": {
-                  "type": "string"
-                }
-              },
-              "required": [
-                "fileId"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "additionalProperties": false
-      }
-    },
-    {
-      "path": "agent/stopMessage",
-      "name": "agent_stopMessage",
-      "command": [
-        "agent",
-        "stop-message"
-      ],
-      "aliases": [
-        "",
-        "stopMessage"
-      ],
-      "method": "POST",
-      "kind": "mutation",
-      "destructive": false,
-      "description": "Stop the active assistant reply and any pending steered messages in your chat.",
-      "inputSchema": {
-        "type": "object",
-        "properties": {},
-        "additionalProperties": false
-      }
-    },
-    {
       "path": "apps/actions/create",
       "name": "apps_actions_create",
       "command": [
@@ -2408,13 +2202,250 @@
       }
     },
     {
-      "path": "users/me",
-      "name": "users_me",
+      "path": "v2/agent/getMessages",
+      "name": "v2_agent_getMessages",
       "command": [
-        "users",
-        "me"
+        "v2",
+        "agent",
+        "get-messages"
       ],
       "aliases": [
+        "",
+        "",
+        "getMessages"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Read a page of messages and sync streams in your persistent chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "paginationOpts": {
+            "type": "object",
+            "properties": {
+              "numItems": {
+                "type": "number"
+              },
+              "cursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "endCursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "id": {
+                "type": "number"
+              },
+              "maximumRowsRead": {
+                "type": "number"
+              },
+              "maximumBytesRead": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "numItems",
+              "cursor"
+            ],
+            "additionalProperties": false
+          },
+          "streamArgs": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "list"
+                  },
+                  "startOrder": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "const": "deltas"
+                  },
+                  "cursors": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "streamId": {
+                          "type": "string"
+                        },
+                        "cursor": {
+                          "type": "number"
+                        }
+                      },
+                      "required": [
+                        "streamId",
+                        "cursor"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "cursors"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/agent/getStatus",
+      "name": "v2_agent_getStatus",
+      "command": [
+        "v2",
+        "agent",
+        "get-status"
+      ],
+      "aliases": [
+        "",
+        "",
+        "getStatus"
+      ],
+      "method": "GET",
+      "kind": "query",
+      "destructive": false,
+      "description": "Check whether your persistent chat agent is idle, running, or stopping.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/agent/sendMessage",
+      "name": "v2_agent_sendMessage",
+      "command": [
+        "v2",
+        "agent",
+        "send-message"
+      ],
+      "aliases": [
+        "",
+        "",
+        "sendMessage"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Send text or uploaded files in your persistent chat. Messages sent while the agent is replying steer the active run.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "attachments": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "fileId": {
+                  "type": "string"
+                },
+                "storageId": {
+                  "type": "string"
+                },
+                "mediaType": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "size": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "fileId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "metadata": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/agent/stopMessage",
+      "name": "v2_agent_stopMessage",
+      "command": [
+        "v2",
+        "agent",
+        "stop-message"
+      ],
+      "aliases": [
+        "",
+        "",
+        "stopMessage"
+      ],
+      "method": "POST",
+      "kind": "mutation",
+      "destructive": false,
+      "description": "Stop the active assistant reply and any pending steered messages in your chat.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/users/profile",
+      "name": "v2_users_profile",
+      "command": [
+        "v2",
+        "users",
+        "profile"
+      ],
+      "aliases": [
+        "",
         "",
         ""
       ],

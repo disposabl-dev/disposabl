@@ -9,7 +9,7 @@ import {
   vStreamArgs,
   vStreamUIMessagesReturnValue,
 } from "@convex-dev/agent";
-import { start } from "@convex-dev/workflow";
+import { cancel, start, type WorkflowId } from "@convex-dev/workflow";
 import { paginationOptsValidator } from "convex/server";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "./_generated/api.js";
@@ -24,7 +24,7 @@ import {
   STOP_RECENT_MESSAGES_LIMIT,
   STOPPED_TEXT,
 } from "./constants.js";
-import { agentThread, mutation } from "./machines.js";
+import { agentThread, internalMutation, mutation } from "./machines.js";
 import { vMetadata } from "./schema.js";
 
 const attachmentArg = v.object({
@@ -227,5 +227,54 @@ export const stopMessage = mutation({
       await agentThread.trySend(ctx, threadRow._id, { type: "REQUEST_STOP", stoppedThroughOrder: recent[0]?.order ?? -1 });
     }
     return stopped;
+  },
+});
+
+export const purgeThreadRow = internalMutation({
+  args: { id: v.id("agentThreads") },
+  returns: v.null(),
+  handler: async (ctx, { id }) => {
+    await agentThread.purge(ctx, id, { force: true });
+    return null;
+  },
+});
+
+export const purgeUser = mutation({
+  args: { userId: v.string() },
+  returns: v.null(),
+  handler: async (ctx, { userId }) => {
+    const rows = await ctx.db
+      .query("agentThreads")
+      .withIndex("by_userId", (q) => q.eq("userId", userId))
+      .collect();
+    for (const row of rows) {
+      if (row.state.kind !== "idle") {
+        await cancel(ctx, components.workflow, row.state.workflowId as WorkflowId).catch(() => {});
+      }
+      const activeStreams = await listStreams(ctx, components.agent, {
+        threadId: row.threadId,
+        includeStatuses: ["streaming"],
+      });
+      for (const s of activeStreams) {
+        await abortStream(ctx, components.agent, { streamId: s.streamId, reason: STOPPED_TEXT }).catch(() => {});
+      }
+      const [checkpoints, journalRows] = await Promise.all([
+        ctx.db.query("fxCheckpoints").withIndex("by_threadId", (q) => q.eq("threadId", row.threadId)).collect(),
+        ctx.db.query("fxJournal").withIndex("by_threadId_and_seq", (q) => q.eq("threadId", row.threadId)).collect(),
+      ]);
+      for (const cp of checkpoints) {
+        if (await ctx.db.system.get("_storage", cp.storageId)) await ctx.storage.delete(cp.storageId);
+        await ctx.db.delete("fxCheckpoints", cp._id);
+      }
+      for (const jr of journalRows) {
+        if (jr.storageId && (await ctx.db.system.get("_storage", jr.storageId))) {
+          await ctx.storage.delete(jr.storageId);
+        }
+        await ctx.db.delete("fxJournal", jr._id);
+      }
+      await ctx.runMutation(internal.messages.purgeThreadRow, { id: row._id });
+    }
+    await ctx.runMutation(components.agent.users.deleteAllForUserIdAsync, { userId });
+    return null;
   },
 });
