@@ -12,6 +12,7 @@ import {
 } from "libfx";
 import { components } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
+import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
 import { createBashTool, prepareTurn } from "./sandbox";
 
@@ -19,18 +20,7 @@ const INLINE_MAX = 32 * 1024;
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
 const MAX_OUTPUT_CONTINUATIONS = 16;
-const STOPPED_TEXT = "Stopped by user";
-const FAIL_TEXT = "Generation failed";
 const REFUSED_TEXT = "Request was refused by the model.";
-const BASE_INSTRUCTIONS = [
-  "You are Disposabl, a software engineering assistant with access to a persistent Linux sandbox (`bash`) and live web search.",
-  "Use the `disposabl` CLI (always pass `--no-update`) to provision and manage apps, branding/icons, previews, domains, and store publishing. Scaffold new apps inside persistent home storage (`~/workspace/app`) with `bunx create-disposabl-app@latest`.",
-  "Follow the app's own installed docs instead of memorized recipes:",
-  "- Read root `AGENTS.md`, `disposabl.json`, and `node_modules/@disposabl/kit/docs/what-to-use-when.md` first (plus `get-started.md` for new apps and `index.md` for all guides).",
-  "- Read `apps/app/.one/docs/README.md` for One UI, native navigation (`<Tabs>`, `<Stack>`), and `one/game` APIs.",
-  "- Read `packages/backend/node_modules/convex/docs/what-to-use-when.md` for Convex backend and state machine patterns.",
-  "For newly scaffolded apps (or when `apps/app/public/app-icon.png` is still the default Disposabl starter icon), replace it with a bespoke 1024×1024 opaque PNG (< 1 MB) and upload it via `disposabl apps update-branding`; otherwise preserve existing app branding unless the user asks to change it. Run the checks in `verify-and-ship.md` (`bun run check`, `bun run lint`, `one check`, `one verify`).",
-].join("\n");
 
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 const detectImageMime = (b: Uint8Array): string | null =>

@@ -4,21 +4,19 @@ import { compressUIMessageChunks, DeltaStreamer, saveMessage } from "@convex-dev
 import { isSubscription, plans, topups } from "@disposabl/legacy-ui/payments";
 import { getServiceToken, getServiceUrl } from "convex/server";
 import { ConvexError, v } from "convex/values";
-import { createFxEngine, type FxFetch, type FxHostTool, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
-import type { McpAdapter } from "libfx/mcp";
-import { createSkillsAdapter } from "libfx/skills";
+import { createFxEngine, type FxFetch, type FxModelOptions, type FxPromptBlock, type FxTool, type FxUsage } from "libfx";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { internalAction, type ActionCtx } from "../_generated/server";
 import { ensure } from "../lib/core";
-import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, DEFAULT_SKILLS, MODELS, ROLE_PROMPTS, STARTER_APP_ICON_SHA256, type SubagentRole } from "./config";
+import { BASE_INSTRUCTIONS, buildConvexGatewayProvider, MODELS } from "./config";
 import { checkBudget, stopped } from "./internal";
 import { createConvexPersistence } from "./persistence";
 import { createRevylMcpAdapter } from "./revylMcp";
-import { buildSandboxTools, detectImageMediaType, ensureSandbox, getActiveSnapshot, getSandboxProvider, isPermanentSandboxError, OutOfCreditsError, SANDBOX_TYPE, trim, userRef, type ImageCache } from "./sandbox";
+import { buildSandboxTools, detectImageMediaType, ensureSandbox, getActiveSnapshot, getSandboxProvider, isPermanentSandboxError, OutOfCreditsError, SANDBOX_TYPE, userRef, type ImageCache } from "./sandbox";
 
 const { agent: agentComp, files } = components;
-const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HARD_TURN_BUDGET_MS = 520_000, HALT_POLL_MS = 1_500;
+const GATEWAY_HOST = "https://ai-gateway.convex.dev", DEFAULT_YIELD_MS = 270_000, HALT_POLL_MS = 1_500;
 
 export type TurnOutcome = { kind: "done" } | { kind: "failed" } | { kind: "continue"; promptMessageId: string; order: number; resume: boolean; nextStepIndex: number; nudge?: boolean };
 export const turnOutcome = v.union(v.object({ kind: v.literal("done") }), v.object({ kind: v.literal("failed") }), v.object({ kind: v.literal("continue"), promptMessageId: v.string(), order: v.number(), resume: v.boolean(), nextStepIndex: v.number(), nudge: v.optional(v.boolean()) }));
@@ -100,119 +98,6 @@ const makeEngine = (p: { ctx: ActionCtx; gatewayBaseUrl: string; model: FxModelO
   const base = { provider: buildConvexGatewayProvider(p.gatewayBaseUrl, p.extraIds), model: p.model, sessionId: p.sessionId, instructions: p.instructions, tools: p.tools, credentials: async () => ({ apiKey: await getServiceToken("ai-gateway") }), fetch: createGatewayFetch(p.ctx, p.sessionId, p.userId, p.onErr, p.onOutOfCredits), ...(p.observe && { observe: p.observe }) };
   return p.persistence ? createFxEngine({ ...base, persistence: p.persistence }) : createFxEngine(base);
 };
-
-const ALL_ROLES = ["architect", "design", "frontend", "ios", "android", "qa", "cto", "reviewer"] as const;
-const REVYL_ROLES = new Set<SubagentRole>(["qa", "ios", "android", "cto", "reviewer"]);
-type ChildCtx = { ctx: ActionCtx; userId: Id<"users">; threadId: string; gatewayBaseUrl: string; usage: Usage; skills: ReturnType<typeof createSkillsAdapter>; revyl: McpAdapter; log: (c: string, e: string, ms?: number, d?: Record<string, unknown>) => void; deadlineMs: number; peachReady?: Promise<void>; imageCache: ImageCache; onOutOfCredits?: (err: OutOfCreditsError) => void; pendingMeters: Array<Promise<unknown>> };
-
-async function runChildAgent(p: ChildCtx, opts: { label: string; role: SubagentRole; task: string; model?: string; readOnly?: boolean; extraSystem?: string; executionId: string; signal: AbortSignal; observe?: Parameters<typeof createFxEngine>[0]["observe"] }) {
-  const t0 = Date.now(), base = MODELS.subagents[opts.role] ?? MODELS.subagents.frontend, chosen = opts.model?.trim() ? { id: opts.model.trim(), effort: base.effort } : base;
-  const readOnly = opts.readOnly ?? (opts.role === "cto" || opts.role === "reviewer");
-  const childTimeoutMs = Math.min(240_000, Math.max(45_000, p.deadlineMs - Date.now()));
-  const childSignal = AbortSignal.any([opts.signal, AbortSignal.timeout(childTimeoutMs)]);
-  const revylTools = REVYL_ROLES.has(opts.role) ? p.revyl.tools : [];
-  const childModels = new Map<number, string>();
-  const childObserve: NonNullable<Parameters<typeof createFxEngine>[0]["observe"]> = {
-    onEvent(ev) {
-      void opts.observe?.onEvent(ev);
-      if (ev.type === "model.start") {
-        childModels.set(ev.data.modelCallId, ev.data.model);
-      } else if (ev.type === "model.end" && ev.data.usage) {
-        const u = ev.data.usage;
-        const model = childModels.get(ev.data.modelCallId) ?? chosen.id;
-        childModels.delete(ev.data.modelCallId);
-        addUsage(p.usage, {
-          ...(typeof u.inputTokens === "number" && { inputTokens: u.inputTokens }),
-          ...(typeof u.outputTokens === "number" && { outputTokens: u.outputTokens }),
-          ...(typeof u.cacheReadTokens === "number" && { cacheReadTokens: u.cacheReadTokens }),
-        });
-        p.pendingMeters.push(
-          p.ctx.runAction(internal.metering.settleAiUsage, {
-            userId: p.userId,
-            model,
-            actionName: `subagent.${opts.role}`,
-            idempotencyKey: `${p.threadId}:${opts.label}:${opts.executionId}:m${ev.data.modelCallId}`,
-            ...(typeof u.inputTokens === "number" && { promptTokens: u.inputTokens }),
-            ...(typeof u.outputTokens === "number" && { completionTokens: u.outputTokens }),
-            ...(typeof u.cacheReadTokens === "number" && { cachedTokens: u.cacheReadTokens }),
-            ...(ev.data.error && { error: ev.data.error.slice(0, 200) }),
-          }).catch((err) => {
-            console.error(JSON.stringify({ category: "metering", event: "child_settle_failed", userId: p.userId, error: err instanceof Error ? err.message : String(err) }));
-          }),
-        );
-      }
-    },
-  };
-  const child = await makeEngine({
-    ctx: p.ctx, gatewayBaseUrl: p.gatewayBaseUrl, model: chosen, userId: p.userId, extraIds: [chosen.id], observe: childObserve, onOutOfCredits: p.onOutOfCredits,
-    sessionId: `${p.threadId}-${opts.label}-${opts.executionId}`.replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 255),
-    instructions: [ROLE_PROMPTS[opts.role], opts.extraSystem, "SPEED DISCIPLINE: Batch parallel `read_file` / `write_file` calls and finish your assignment in <=12 tool calls (~60–110s). Return a crisp, verified engineering/design report with exact file paths.", p.skills.instructions, revylTools.length ? p.revyl.instructions : ""].filter(Boolean).join("\n\n"),
-    tools: [...buildSandboxTools({ ctx: p.ctx, userId: p.userId, gatewayBaseUrl: p.gatewayBaseUrl, onUsage: (u) => addUsage(p.usage, u), readOnly, peachReady: p.peachReady, imageCache: p.imageCache }), ...revylTools, ...p.skills.tools],
-  });
-  const toolCalls: Array<{ name: string; isError: boolean }> = [];
-  let output = "";
-  try {
-    const turn = child.prompt(opts.task, { signal: childSignal });
-    for await (const ev of turn) { if (ev.type === "text_delta") output += ev.delta; else if (ev.type === "tool_end") toolCalls.push({ name: ev.name, isError: ev.isError }); }
-    const res = await turn.result;
-    addUsage(p.usage, res.usage);
-    return { label: opts.label, role: opts.role, model: chosen.id, ok: true, durationMs: Date.now() - t0, stopReason: res.stopReason, toolCalls: toolCalls.length, toolErrors: toolCalls.filter((t) => t.isError).length, output: trim(output.trim()) };
-  } catch (err) {
-    return { label: opts.label, role: opts.role, model: chosen.id, ok: false, durationMs: Date.now() - t0, stopReason: "error", toolCalls: toolCalls.length, toolErrors: toolCalls.filter((t) => t.isError).length, output: trim(`${output.trim()}\n[Error: ${err instanceof Error ? err.message : String(err)}]`.trim()) };
-  } finally { await child.close().catch(() => {}); }
-}
-
-const buildSubagentTool = (p: ChildCtx): FxHostTool<{ role?: SubagentRole; task: string; model?: string; readOnly?: boolean }> => ({
-  name: "subagent", description: "Delegate one focused task to a Principal specialist (`architect`, `design`, `frontend`, `ios`, `android`, `qa`, `cto`, `reviewer`) with real sandbox tools.", idempotent: false, writes: true,
-  inputSchema: { type: "object", properties: { role: { type: "string", enum: [...ALL_ROLES] }, task: { type: "string" }, model: { type: "string" }, readOnly: { type: "boolean" } }, required: ["task"] },
-  async execute({ role = "frontend", task, model, readOnly }, toolCtx) {
-    toolCtx.signal.throwIfAborted();
-    const res = await runChildAgent(p, { label: `sub-${role}`, role, task, model, readOnly, executionId: toolCtx.executionId, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve() });
-    void p.log("subagent", "subagent_complete", res.durationMs, { role, ok: res.ok, toolCalls: res.toolCalls, toolErrors: res.toolErrors });
-    return res;
-  },
-});
-
-const buildTeamRunTool = (p: ChildCtx): FxHostTool<{ brief: string; members: Array<{ role: SubagentRole; task: string; filesOwned?: string[]; readOnly?: boolean }> }> => ({
-  name: "team_run", idempotent: false, writes: true,
-  description: "Run 2–6 real tool-using Principal specialists concurrently in parallel (`architect`, `design`, `frontend`, `ios`, `android`, `qa`) with disjoint file ownership.",
-  inputSchema: { type: "object", properties: { brief: { type: "string" }, members: { type: "array", items: { type: "object", properties: { role: { type: "string", enum: [...ALL_ROLES] }, task: { type: "string" }, filesOwned: { type: "array", items: { type: "string" } }, readOnly: { type: "boolean" } }, required: ["role", "task"] } } }, required: ["brief", "members"] },
-  async execute({ brief, members }, toolCtx) {
-    toolCtx.signal.throwIfAborted();
-    const list = members.slice(0, 6), t0 = Date.now();
-    const results = await Promise.all(list.map((m, i) => runChildAgent(p, {
-      label: `team-${i + 1}-${m.role}`, role: m.role, readOnly: m.readOnly ?? false, executionId: `${toolCtx.executionId}-${i + 1}`, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve(),
-      extraSystem: m.filesOwned?.length ? `FILE OWNERSHIP BOUNDARY: Only create or modify these paths: ${m.filesOwned.join(", ")}. You may read any other file for context, but NEVER edit files owned by teammates.` : undefined,
-      task: `Product Brief:\n${brief}\n\nYour Assignment (${m.role}):\n${m.task}`,
-    })));
-    const durationMs = Date.now() - t0;
-    void p.log("subagent", "team_run_complete", durationMs, { count: list.length, succeeded: results.filter((r) => r.ok).length, members: results.map((r) => ({ role: r.role, ok: r.ok, durationMs: r.durationMs, toolCalls: r.toolCalls })) });
-    return { durationMs, count: list.length, succeeded: results.filter((r) => r.ok).length, results };
-  },
-});
-
-const buildCtoReviewTool = (p: ChildCtx): FxHostTool<{ appDir: string; summary: string; routes: string[]; screenshots: string[]; verifySummary: string }> => ({
-  name: "cto_review", idempotent: true, writes: false,
-  description: "Run the fresh-context Final Release Review Gate: CTO + 3 independent Principal reviewers (Design Visual Critic, Cross-Platform Native Critic, Systems & QA Critic) concurrently with read-only sandbox + PNG screenshot vision.",
-  inputSchema: { type: "object", properties: { appDir: { type: "string" }, summary: { type: "string" }, routes: { type: "array", items: { type: "string" } }, screenshots: { type: "array", items: { type: "string" } }, verifySummary: { type: "string" } }, required: ["appDir", "summary", "routes", "screenshots", "verifySummary"] },
-  async execute({ appDir, summary, routes, screenshots, verifySummary }, toolCtx) {
-    toolCtx.signal.throwIfAborted();
-    const t0 = Date.now(), ctxBlock = `App directory: ${appDir}\nRoutes: ${routes.join(", ")}\nOne Verify summary: ${verifySummary}\nCaptured PNG screenshots (MUST inspect with read_file): ${screenshots.join(", ")}\n\nAuthor Summary:\n${summary}`;
-    const board: Array<{ label: string; role: SubagentRole; mandate: string }> = [
-      { label: "cto", role: "cto", mandate: `Batch parallel \`list_files\` + \`read_file\` on key routes, core engine/backend files, \`disposabl.json\`, \`apps/app/public/app-icon.png\`, and >=2 screenshots (<=10 calls). P0 APP ICON CHECK: verify \`apps/app/public/app-icon.png\` is a bespoke square PNG >=512×512 (NOT the Disposabl starter \`d\`/window mark or SHA-256 \`${STARTER_APP_ICON_SHA256}\`), \`disposabl.json\` is not named \`Disposabl\`/\`dev.disposabl.starter\`, and \`disposabl apps get\` returns a non-empty \`.app.iconUrl\`; REVISE if missing or still starter branding. Verify this is a complete native-feeling product (NOT a 1–2 screen mock, website landing page, or blocky placeholder). For apps: verify \`<UI.Scroll>\`/\`<UI.VirtualList>\` on every scrollable route. For 3D games: verify \`PerspectiveCamera.fov\` is in radians (~0.75–1.15, NEVER degrees!), real \`one/game/physics\` Jolt physics, zero fake 2D canvas masking \`<Scene.View>\`, correct landscape/portrait orientation, and full-bleed gameplay viewport. Give VERDICT: APPROVE or REVISE, P0 blockers, and concrete fixes.` },
-      { label: "design-critic", role: "reviewer", mandate: "You are a fresh-context Principal Head of Design. Call `read_file` in ONE parallel batch on `apps/app/public/app-icon.png` and EVERY screenshot listed above plus `theme.css`/UI components (<=10 calls). P0 REJECT (`REVISE`) for: (0) `apps/app/public/app-icon.png` missing, blurry/tiny, text-cluttered, or still showing the default Disposabl `d`/window starter logo; (1) text clutter / walls of labels / bullet-joined metadata dumps / wordy uppercase button trays instead of clean icons, numbers, and whitespace; (2) upside-down, blank, or blocky primitive-box 3D visuals; (3) webpage header/tab-bar/drawer chrome cluttering live gameplay; (4) any clipped text/numbers or mobile horizontal overflow. List exact visual reductions and file paths." },
-      { label: "platform-critic", role: "reviewer", mandate: "You are a fresh-context Principal Cross-Platform (iOS/Android/macOS/Web) Engineer (<=10 calls). P0 CHECKS: (1) For non-game scrollable routes, verify `<UI.Scroll style={{ flex: 1 }}>` or `<UI.VirtualList style={{ flex: 1 }}>` inside `flex: 1; minHeight: 0` (bare `<main>` DOES NOT SCROLL on native iOS/Android!); (2) For games, verify `native.app.orientation` in `one.config.ts` matches the genre (landscape for racing/FPS/platformers/fighters, portrait for vertical runners/puzzles/cards), `PerspectiveCamera.fov` is in radians, `<Scene.View>` is full-bleed with zero fake 2D fallback, and touch controls have >=44pt ergonomic thumb zones; (3) audit safe areas, haptics, and zero clipping." },
-      { label: "systems-critic", role: "reviewer", mandate: "You are a fresh-context Principal Software & QA Engineer (<=10 calls). Inspect persistence (`packages/backend/convex/` or `One.Storage`), core simulation/physics (`one/game/physics` Jolt bodies/raycasts/FixedUpdate vs toy `setInterval` loops for games), interactive handlers, edge cases, and `apps/app/tests/*.one.test.ts`. Catch dead buttons, fake/stubbed mechanics, and data bugs with exact file paths." },
-    ];
-    const reviews = await Promise.all(board.map((b, i) => runChildAgent(p, {
-      label: `review-${b.label}`, role: b.role, readOnly: true, executionId: `${toolCtx.executionId}-rev-${i + 1}`, signal: toolCtx.signal, observe: toolCtx.observation?.childObserve(),
-      task: `${ctxBlock}\n\nYour Review Mandate (${b.label}):\n${b.mandate}`,
-    })));
-    const durationMs = Date.now() - t0;
-    void p.log("subagent", "cto_review_complete", durationMs, { reviewers: reviews.map((r) => ({ label: r.label, ok: r.ok, durationMs: r.durationMs, toolCalls: r.toolCalls })) });
-    return { durationMs, reviewers: reviews };
-  },
-});
 
 const latestAt = async (ctx: ActionCtx, threadId: string, upToAndIncludingMessageId: string) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, upToAndIncludingMessageId, order: "desc", paginationOpts: { cursor: null, numItems: 1 } })).page[0];
 const pendingUserMessages = async (ctx: ActionCtx, threadId: string, fromOrder: number, stoppedThrough?: number, numItems = 25) => (await ctx.runQuery(agentComp.messages.listMessagesByThreadId, { threadId, order: "desc", statuses: ["success"], paginationOpts: { cursor: null, numItems } })).page.filter((m) => m.message?.role === "user" && m.order >= fromOrder && (stoppedThrough === undefined || m.order > stoppedThrough)).sort((a, b) => a.order - b.order || a.stepOrder - b.stepOrder);
@@ -370,11 +255,11 @@ export const runTurn = internalAction({
       let permanentErr: { status: number; message: string } | null = null, fallbackResume = false;
       const imageCache: ImageCache = new Map();
       const onOutOfCredits = (err: OutOfCreditsError) => { outOfCreditsErr ??= err; };
-      const skills = createSkillsAdapter(DEFAULT_SKILLS), tEng = Date.now(), childCtx: ChildCtx = { ctx, userId, threadId, gatewayBaseUrl, usage, skills, revyl, log, deadlineMs: tTurn + HARD_TURN_BUDGET_MS, peachReady: sandboxRes.peachReady, imageCache, onOutOfCredits, pendingMeters };
+      const tEng = Date.now();
       const engOpts = {
         ctx, gatewayBaseUrl, model: MODELS.main, sessionId: threadId, userId, observe: observeUsage, onOutOfCredits,
-        instructions: [BASE_INSTRUCTIONS, skills.instructions, revyl.instructions].filter(Boolean).join("\n\n"),
-        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u), peachReady: sandboxRes.peachReady, imageCache }), ...revyl.tools, buildSubagentTool(childCtx), buildTeamRunTool(childCtx), buildCtoReviewTool(childCtx), ...skills.tools],
+        instructions: [BASE_INSTRUCTIONS, revyl.instructions].filter(Boolean).join("\n\n"),
+        tools: [...buildSandboxTools({ ctx, userId, gatewayBaseUrl, onUsage: (u) => addUsage(usage, u), peachReady: sandboxRes.peachReady, imageCache }), ...revyl.tools],
         onErr: (status: number, message: string) => { log("agent", "gateway_error", undefined, { stepIndex, status, message: message.slice(0, 300) }); if (status >= 400 && status < 500 && ![408, 409, 429].includes(status)) permanentErr = { status, message }; },
       };
       const engine = await Promise.race([

@@ -686,7 +686,7 @@ export const finishBoatTemplateSnapshot = internalAction({
         if (Date.now() >= maxDeadline) throw new Error(`Timed out waiting for Boat snapshot ${SANDBOX_SNAPSHOT}`);
         if (Date.now() >= sliceDeadline) {
           stillSaving = true;
-          await ctx.runMutation(internal.v2.agent.index.scheduleBoatFollowUp, { delayMs: 5_000, refKey, startedAt });
+          await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, { refKey, startedAt });
           return { status: "saving" };
         }
         await sleep(5_000);
@@ -703,6 +703,7 @@ export const refreshBoatTemplate = internalAction({
     ctx,
     { force = false },
   ): Promise<{ provider: "boat"; skipped?: boolean; reason?: string; updated?: boolean; firstSetup?: boolean; oneVersion?: string; peachCli?: string; peachRuntime?: string; setupSha?: string }> => {
+    if (!env.BOAT_API_KEY.trim()) return { provider: "boat", skipped: true, reason: "BOAT_API_KEY not configured" };
     let hasSnapshot = false;
     try {
       const snap = await boat.getSnapshot(ctx, { name: SANDBOX_SNAPSHOT });
@@ -710,14 +711,6 @@ export const refreshBoatTemplate = internalAction({
       hasSnapshot = snap.status === "ready";
     } catch (err) {
       if (!isBoatMissing(err)) throw err;
-    }
-
-    // Clean up any abandoned template-sync sandboxes left by an earlier hard-killed run (caller holds atomic lock).
-    const prior = await ctx.runQuery(components.boat.sandboxes.list, { ownerId: "system" });
-    for (const stale of prior) {
-      if (stale.key.startsWith(`template-sync:${SANDBOX_SNAPSHOT}`)) {
-        await boat.destroy(ctx, { ownerId: "system", key: stale.key }).catch((e) => { if (!isBoatMissing(e)) throw e; });
-      }
     }
 
     const { setupScript, peachCanvas, setupSha } = await fetchSetupAssets();
@@ -774,8 +767,7 @@ export const refreshBoatTemplate = internalAction({
 
       // Hand snapshot polling and temp-sandbox destruction to a separate action so snapshot saves can exceed a single action cleanly.
       await boat.saveSnapshot(ctx, { ...ref, name: SANDBOX_SNAPSHOT });
-      await ctx.runMutation(internal.v2.agent.index.scheduleBoatFollowUp, {
-        delayMs: 5_000,
+      await ctx.scheduler.runAfter(5_000, internal.v2.agent.sandbox.finishBoatTemplateSnapshot, {
         refKey: ref.key,
         startedAt: Date.now(),
       });
@@ -788,26 +780,9 @@ export const refreshBoatTemplate = internalAction({
 });
 
 export const cleanupCubicleTemplate = internalAction({
-  args: {
-    boxId: v.string(),
-    deleteBox: v.boolean(),
-    attempt: v.optional(v.number()),
-    parentJobId: v.optional(v.id("_scheduled_functions")),
-  },
-  handler: async (ctx, { boxId, deleteBox, attempt = 0, parentJobId }): Promise<void> => {
+  args: { boxId: v.string(), deleteBox: v.boolean(), attempt: v.optional(v.number()) },
+  handler: async (ctx, { boxId, deleteBox, attempt = 0 }): Promise<void> => {
     if (!env.CUBICLE_API_KEY?.trim()) return;
-    if (parentJobId && (await ctx.runQuery(internal.v2.agent.index.isScheduledJobActive, { jobId: parentJobId }))) {
-      if (attempt < 15) {
-        await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-          delayMs: 60_000,
-          boxId,
-          deleteBox,
-          attempt: attempt + 1,
-          parentJobId,
-        });
-      }
-      return;
-    }
     const client = getCubicleClient();
     try {
       const box = await client.getBox(boxId);
@@ -821,12 +796,10 @@ export const cleanupCubicleTemplate = internalAction({
       await client.pauseBox(box.id, { includeMemory: false, wait: true });
     } catch {
       if (attempt < 10) {
-        await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-          delayMs: Math.min(300_000, 30_000 * (attempt + 1)),
+        await ctx.scheduler.runAfter(Math.min(300_000, 30_000 * (attempt + 1)), internal.v2.agent.sandbox.cleanupCubicleTemplate, {
           boxId,
           deleteBox,
           attempt: attempt + 1,
-          ...(parentJobId !== undefined && { parentJobId }),
         });
       }
     }
@@ -859,6 +832,9 @@ export const refreshCubicleTemplate = internalAction({
         wait: true,
       });
     } else {
+      if (!force && box.state === "running") {
+        return { provider: "cubicle", skipped: true, reason: "already_running" };
+      }
       wasMemorySaved = Boolean(box.memorySaved);
       if (box.state === "paused" || box.state === "failed") {
         try {
@@ -873,9 +849,8 @@ export const refreshCubicleTemplate = internalAction({
     }
 
     const boxId = box.id;
-    // Safety net scheduled strictly past Convex's 25-minute Node 26 action limit (and guarded by parentJobId) so cleanup never interrupts a live refresh.
-    const safetyJobId = await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-      delayMs: 26 * 60_000,
+    // Safety net scheduled strictly past Convex's 25-minute Node 26 action limit so cleanup never interrupts a live refresh.
+    const safetyJobId = await ctx.scheduler.runAfter(26 * 60_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, {
       boxId,
       deleteBox: isNew,
     });
@@ -962,15 +937,8 @@ export const refreshCubicleTemplate = internalAction({
       if (isNew && !safeForMemoryPause) {
         // Never leave an uninitialized base image parked under the canonical template name.
         const deleted = await client.deleteBox(boxId, { wait: true }).then(() => true, () => false);
-        if (deleted) {
-          await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
-        } else {
-          await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-            delayMs: 30_000,
-            boxId,
-            deleteBox: true,
-            cancelJobId: safetyJobId,
-          });
+        if (!deleted) {
+          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: true });
         }
       } else {
         if (!safeForMemoryPause) {
@@ -980,31 +948,16 @@ export const refreshCubicleTemplate = internalAction({
         if (!paused && safeForMemoryPause) {
           paused = await client.pauseBox(boxId, { includeMemory: false, wait: true }).catch(() => null);
         }
-        if (paused) {
-          await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
-        } else {
-          await ctx.runMutation(internal.v2.agent.index.scheduleCubicleCleanup, {
-            delayMs: 30_000,
-            boxId,
-            deleteBox: false,
-            cancelJobId: safetyJobId,
-          });
+        if (!paused) {
+          await ctx.scheduler.runAfter(30_000, internal.v2.agent.sandbox.cleanupCubicleTemplate, { boxId, deleteBox: false });
           pauseFailed = true;
         }
       }
+      await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId: safetyJobId }).catch(() => {});
     }
     if (pauseFailed) throw new Error(`Failed to pause Cubicle template Box ${templateBoxName}; scheduled cleanup retry.`);
     return outcome;
   },
-});
-
-export const refreshTemplates = internalAction({
-  args: {
-    provider: v.optional(v.union(v.literal("both"), v.literal("boat"), v.literal("cubicle"))),
-    force: v.optional(v.boolean()),
-  },
-  handler: async (ctx, args): Promise<{ scheduled: string[]; skipped: string[] }> =>
-    ctx.runMutation(internal.v2.agent.index.refreshTemplates, args),
 });
 
 export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput> {
