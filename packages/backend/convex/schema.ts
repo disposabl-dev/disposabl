@@ -103,6 +103,7 @@ export default defineSchema({
     githubRepositoryId: v.number(),
     convexProjectId: v.number(),
     convexSiteUrl: v.optional(v.string()),
+    // deprecated: retained for existing apps documents until backfilled
     feedbackKeyHash: v.optional(v.string()),
     activePreviewCount: v.optional(v.number()),
     latestDeployments: v.optional(v.array(presentedDeployment)),
@@ -110,7 +111,7 @@ export default defineSchema({
     .index("by_userId", ["userId"])
     .index("by_slug", ["slug"])
     .index("by_githubRepositoryId", ["githubRepositoryId"])
-    .index("by_feedbackKeyHash", ["feedbackKeyHash"]),
+    .index("by_convexSiteUrl", ["convexSiteUrl"]),
 
   appSecrets: defineTable({
     userId: v.id("users"),
@@ -169,6 +170,7 @@ export default defineSchema({
     .index("by_appId_and_state", ["appId", "state.kind"])
     .index("by_appId_and_branchId", ["appId", "branchId"])
     .index("by_hostname", ["hostname"])
+    .index("by_convexSiteUrl", ["convexSiteUrl"])
     .index("by_state", ["state.kind"]),
 
   deployments: defineTable({

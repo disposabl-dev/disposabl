@@ -1,4 +1,5 @@
 import { emailFlowPaths } from "@disposabl/kit/routes";
+import { feedbackRelayPath } from "@disposabl/kit/server/feedback";
 import { createHttpRouter } from "@disposabl/kit/server/lib/http";
 import { notification } from "@disposabl/kit/server/payments/stores";
 import { features, paymentsEnabled } from "@disposabl/legacy-ui/features";
@@ -17,7 +18,7 @@ const http = createHttpRouter(
   (http) => {
     registerRoutes(http);
     http.route({ path: "/webhooks/github", method: "POST", handler: workflowEvent });
-    http.route({ path: "/github/feedback", method: "POST", handler: relayFeedback });
+    http.route({ path: feedbackRelayPath, method: "POST", handler: relayFeedback });
     for (const provider of ["github", "convex"] as const) {
       http.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
     }

@@ -24,7 +24,7 @@ const teamIdFor = async (token: string) => TEAM.safeParse(await convexJson("/v1/
 export async function resolveConvexToken(userId: Id<"users">, { teamId, sealedAccessToken }: Team) { const token = await unsealSecret(userId, `convex:${teamId}`, sealedAccessToken); return token && (await teamIdFor(token)) === teamId ? token : null; }
 export async function checkConvex(userId: Id<"users">, conn: Team) {
   const token = await resolveConvexToken(userId, conn);
-  return token ? { createConvexProject: (slug: string, feedbackKey?: string) => createConvexProject(token, conn.teamId, slug, feedbackKey), deleteConvexProject: (projectId: number) => deleteConvexProject(token, projectId) } : null;
+  return token ? { createConvexProject: (slug: string) => createConvexProject(token, conn.teamId, slug), deleteConvexProject: (projectId: number) => deleteConvexProject(token, projectId) } : null;
 }
 export async function verifyTeam(code: string, userId: Id<"users">) {
   const token = (await convexJson("/oauth/token", { method: "POST", body: new URLSearchParams({ ...credentials("convex"), grant_type: "authorization_code", code }), headers: { Accept: "application/json" } }))?.access_token;
@@ -35,7 +35,7 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
   return { teamId, teamSlug, sealedAccessToken: await sealSecret(userId, `convex:${teamId}`, token) };
 }
 
-async function createConvexProject(token: string, teamId: number, projectName: string, feedbackKey?: string) {
+async function createConvexProject(token: string, teamId: number, projectName: string) {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
   const res = await convexJson(`/v1/teams/${teamId}/create_project`, { method: "POST", headers, body: JSON.stringify({ projectName, deploymentType: "prod" }) });
   const projectId = positiveId.parse(res?.id ?? res?.projectId);
@@ -48,13 +48,6 @@ async function createConvexProject(token: string, teamId: number, projectName: s
   const deployKey = prod?.deployKey;
   ensure(typeof deployKey === "string" && deployKey.startsWith(`prod:${deploymentName}|`), "Convex did not issue a production deploy key.", 502);
   const previewDeployKey = typeof preview?.previewDeployKey === "string" && /^preview:[^:\s]+:[^|\s]+\|[^|\s]+$/.test(preview.previewDeployKey) ? preview.previewDeployKey : undefined;
-  if (feedbackKey) {
-    const change = { name: "DISPOSABL_FEEDBACK_KEY", value: feedbackKey };
-    await Promise.all([
-      fetch(`https://${deploymentName}.convex.cloud/api/v1/update_environment_variables`, { method: "POST", headers: { Authorization: `Convex ${deployKey}`, "Content-Type": "application/json" }, body: JSON.stringify({ changes: [change] }), redirect: "error" }).catch(() => null),
-      fetch(`${API}/v1/projects/${projectId}/update_default_environment_variables`, { method: "POST", headers, body: JSON.stringify({ changes: [{ ...change, deploymentType: "preview", applyToExistingDeployments: true }] }), redirect: "error" }).catch(() => null),
-    ]);
-  }
   return { projectId, deploymentName, convexSiteUrl: `https://${deploymentName}.convex.site`, deployKey, previewDeployKey };
 }
 

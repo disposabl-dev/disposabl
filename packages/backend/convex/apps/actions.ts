@@ -11,7 +11,6 @@ import {
   appSecretScope,
   defaultPackageName,
   ensure,
-  hashState,
   normalizePackageName,
   sanitizeSvgIcon,
   sealSecret,
@@ -72,11 +71,10 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   const { slug, attempt } = repo;
   void log("github_create_repo", Date.now() - tRepo, { owner: github.owner, slug });
 
-  const feedbackKey = "dsp_feedback_" + Array.from(crypto.getRandomValues(new Uint8Array(24)), (b) => b.toString(16).padStart(2, "0")).join("");
   const tParallel = Date.now();
-  const [feedbackKeyHash, publicKey, convexProject] = await Promise.all([
-    hashState(feedbackKey), getRepoPublicKey(slug),
-    createConvexProject(slug, feedbackKey).catch(async (err) => {
+  const [publicKey, convexProject] = await Promise.all([
+    getRepoPublicKey(slug),
+    createConvexProject(slug).catch(async (err) => {
       await deleteRepo(slug, githubRepositoryId).catch(() => {});
       throw new ConvexError(`Convex project creation failed: ${err instanceof ConvexError ? String(err.data) : `Check Convex for project ${slug}.`}`);
     }),
@@ -112,13 +110,11 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
     githubRepositoryId,
     convexProjectId: convexProject.projectId,
     convexSiteUrl: convexProject.convexSiteUrl,
-    feedbackKeyHash,
     platforms: [...new Set(["web" as const, ...platforms])],
     features: features && [...new Set(features)],
   });
   const persistEntries: Array<{ name: string; value: string; target: "github" | "convex"; syncedGithubAt?: number; syncedConvexAt?: number }> = [
     ...prepared.appSecrets.map((s) => ({ ...s, target: "github" as const, syncedGithubAt: syncedAt })),
-    { name: "DISPOSABL_FEEDBACK_KEY", value: feedbackKey, target: "convex" as const, syncedConvexAt: syncedAt },
   ];
   const sealedRows = await Promise.all(
     persistEntries.map(async (s) => ({
