@@ -123,7 +123,7 @@ export const create = internalMutation({
     target: v.object(target),
     ...schema
       .doc("apps")
-      .pick("packageName", "iconStorageId", "githubRepoName", "githubRepositoryId", "convexProjectId", "convexSiteUrl", "feedbackKeyHash", "platforms", "features")
+      .pick("packageName", "iconStorageId", "githubRepoName", "githubRepositoryId", "convexProjectId", "convexSiteUrl", "platforms", "features")
       .fields,
   },
   returns: v.id("apps"),

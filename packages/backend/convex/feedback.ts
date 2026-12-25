@@ -10,9 +10,13 @@ import {
 import { v } from "convex/values";
 import { api } from "./_generated/api";
 import { env } from "./_generated/server";
+import { DISPOSABL_SITE_URL } from "./deployments/feedback";
 import { platform } from "./functions";
 
-export const { uploadUrl, submit, process, get, markForwarded, recordFailure, signToken } = feedbackApi(env);
+export const { uploadUrl, submit, process, get, markForwarded, recordFailure, signToken } = feedbackApi({
+  CONVEX_SITE_URL: env.CONVEX_SITE_URL,
+  DISPOSABL_SITE_URL,
+});
 
 export const createUploadUrlForAgent = platform.internalMutation({
   platforms: true,
