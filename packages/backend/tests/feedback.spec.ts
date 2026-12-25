@@ -498,31 +498,93 @@ describe("/api/feedback deployment-JWT relay", () => {
     expect(doc?.convexSiteUrl).toBe("https://nova-app-123.convex.site");
   });
 
-  test("Disposabl's own feedback:process always posts to https://www.disposabl.dev/api/feedback even if FEEDBACK_GITHUB_REPO is set", async () => {
+  test("round-trips feedbackApi sender through /api/feedback to GitHub with real deployment JWT, even if FEEDBACK_GITHUB_REPO is set", async () => {
     process.env.CONVEX_CLOUD_URL = "https://some.convex.cloud";
     process.env.CONVEX_SITE_URL = "https://some.convex.site";
     process.env.DISPOSABL_SITE_URL = "https://override.example";
     process.env.FEEDBACK_GITHUB_REPO = "should-be-ignored/repo";
     process.env.GITHUB_TOKEN = "should-be-ignored";
+    process.env.GITHUB_CLIENT_ID = "123456";
+    process.env.GITHUB_APP_PRIVATE_KEY = await makeTestGitHubAppPem();
 
     const t = setupTest();
+    await t.run(async (ctx) => {
+      const userId = await ctx.db.insert("users", {});
+      await ctx.db.insert("apps", {
+        userId,
+        name: "Disposabl",
+        slug: "disposabl",
+        platforms: ["web"],
+        githubOwner: "disposabl-dev",
+        githubInstallationId: "9000",
+        githubRepoName: "disposabl",
+        githubRepositoryId: 700,
+        convexProjectId: 100,
+        convexSiteUrl: "https://some.convex.site",
+      });
+    });
+
     const { api } = await import("../convex/_generated/api");
-    const calls: Array<{ url: string; auth: string | null }> = [];
+    const jwks = await t.jwks();
+    const relayUrls: string[] = [];
+    const downstream: Array<{ url: string; method: string; body?: Record<string, unknown> }> = [];
+
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-      calls.push({ url: String(input), auth: new Headers(init?.headers).get("Authorization") });
-      return Response.json({ status: "ok", aiProcessed: true, deduplicated: false, issueNumber: 1, issueUrl: "https://github.com/disposabl-dev/disposabl/issues/1" });
+      const url = String(input);
+      if (url === "https://www.disposabl.dev/api/feedback") {
+        relayUrls.push(url);
+        return t.fetch("/api/feedback", {
+          method: init?.method,
+          headers: init?.headers,
+          body: init?.body,
+        });
+      }
+      const method = init?.method ?? "GET";
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
+      downstream.push({ url, method, body });
+      if (url === "https://some.convex.cloud/.well-known/jwks.json") {
+        return Response.json(jwks);
+      }
+      if (url === "https://ai-gateway.convex.test/alpha/decisions") {
+        return Response.json({
+          model: "google/gemini-decision-2",
+          answers: {
+            kind: { type: "choice", choice: "bug", probabilities: { bug: 0.95, feedback: 0.05 } },
+            priority: { type: "choice", choice: "medium", probabilities: { medium: 0.9 } },
+          },
+        });
+      }
+      if (url === "https://api.github.com/app/installations/9000/access_tokens" && method === "POST") {
+        return Response.json({ token: "ghs_roundtrip_token" });
+      }
+      if (url === "https://api.github.com/repos/disposabl-dev/disposabl/issues" && method === "POST") {
+        return Response.json({ number: 99, html_url: "https://github.com/disposabl-dev/disposabl/issues/99" });
+      }
+      return Response.json([]);
     }) as typeof fetch;
 
     const { reportId } = await t.mutation(api.feedback.submit, {
       kind: "bug",
-      message: "Self feedback test",
+      message: "Round-trip feedback with Bearer secret_token_1234567890",
       platform: "web",
     });
     await t.finishAllScheduledFunctions(() => new Promise((resolve) => setTimeout(resolve, 5)));
+
+    expect(relayUrls).toEqual(["https://www.disposabl.dev/api/feedback"]);
     const saved = await t.query(internal.feedback.get, { reportId });
-    expect(saved?.status).toBe("forwarded");
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe("https://www.disposabl.dev/api/feedback");
-    expect(calls[0].auth).toMatch(/^Bearer /);
+    expect(saved).toMatchObject({
+      status: "forwarded",
+      aiProcessed: true,
+      issueNumber: 99,
+      issueUrl: "https://github.com/disposabl-dev/disposabl/issues/99",
+    });
+    const tokenCall = downstream.find((c) => c.url === "https://api.github.com/app/installations/9000/access_tokens");
+    expect(tokenCall?.body).toMatchObject({ repository_ids: [700], permissions: { issues: "write" } });
+    const issueCall = downstream.find(
+      (c) => c.url === "https://api.github.com/repos/disposabl-dev/disposabl/issues" && c.method === "POST",
+    );
+    expect(issueCall?.body?.title).toBe("Round-trip feedback with Bearer [redacted]");
+    expect(issueCall?.body?.labels).toContain("priority:medium");
+    expect(String(issueCall?.body?.body)).not.toContain("secret_token_1234567890");
   });
 });
