@@ -55,7 +55,6 @@ export const secretTarget = v.union(v.literal("github"), v.literal("convex"), v.
 
 // === V2 Connections ===
 const sealed = v.string();
-
 export const v2Github = v.object({
   owner: v.string(),
   installationId: v.string(),
@@ -63,46 +62,14 @@ export const v2Github = v.object({
   userToken: v.optional(sealed),
   refreshToken: v.optional(sealed),
 });
-export const v2Convex = v.object({
-  teamId: v.number(),
-  teamSlug: v.string(),
-  accessToken: sealed,
-});
-export const v2AppleAuth = v.object({
-  teamId: v.string(),
-  keyId: v.string(),
-  defaultServicesId: v.optional(v.string()),
-  privateKey: sealed,
-});
-export const v2GoogleAuth = v.object({
-  clientId: v.string(),
-  clientSecret: sealed,
-});
-export const v2AppleIosCert = v.object({
-  sha1: v.string(),
-  expiresAt: v.number(),
-  p12: sealed,
-});
-export const v2AppleMacosCert = v.object({
-  identity: v.string(),
-  expiresAt: v.number(),
-  p12: sealed,
-});
-export const v2Apple = v.object({
-  issuerId: v.string(),
-  keyId: v.string(),
-  apiKey: sealed,
-  iosCert: v.optional(v2AppleIosCert),
-  macosCert: v.optional(v2AppleMacosCert),
-});
-export const v2Play = v.object({
-  clientEmail: v.string(),
-  serviceAccount: sealed,
-});
-export const v2AndroidKeystore = v.object({
-  alias: v.string(),
-  keystore: sealed,
-});
+export const v2Convex = v.object({ teamId: v.number(), teamSlug: v.string(), accessToken: sealed });
+export const v2AppleAuth = v.object({ teamId: v.string(), keyId: v.string(), defaultServicesId: v.optional(v.string()), privateKey: sealed });
+export const v2GoogleAuth = v.object({ clientId: v.string(), clientSecret: sealed });
+export const v2AppleIosCert = v.object({ sha1: v.string(), expiresAt: v.number(), p12: sealed });
+export const v2AppleMacosCert = v.object({ identity: v.string(), expiresAt: v.number(), p12: sealed });
+export const v2Apple = v.object({ issuerId: v.string(), keyId: v.string(), apiKey: sealed, iosCert: v.optional(v2AppleIosCert), macosCert: v.optional(v2AppleMacosCert) });
+export const v2Play = v.object({ clientEmail: v.string(), serviceAccount: sealed });
+export const v2AndroidKeystore = v.object({ alias: v.string(), keystore: sealed });
 
 export default defineSchema({
   ...authTables,

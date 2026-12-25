@@ -6,202 +6,129 @@ import { resolveProdDeployKeyForProject, updateConvexDeploymentEnvVars } from ".
 import { appSecretScope, ensure, unsealSecret } from "../../lib/core";
 import { githubRepoSecretsClient } from "../../lib/github";
 import { secretTarget } from "../../schema";
-import { toLibConvex, V2_SCOPES } from "./helpers";
-import { unsealAndroidKeystore, unsealAppleAuth, unsealAppleStore, unsealGoogleAuth, unsealPlayStore } from "./internal";
+import { resolveAuthSources, SCOPES, toLibConvex, unsealJson, unsealOrThrow } from "./parse";
 
 export type SecretTarget = Infer<typeof secretTarget>;
-export const targetsGithub = (t: SecretTarget) => t === "github" || t === "both";
-export const targetsConvex = (t: SecretTarget) => t === "convex" || t === "both";
-
-export type SyncAppResult = {
-  githubSynced: string[];
-  convexSynced: string[];
-  derivedSynced: string[];
-  customSynced: string[];
+export type SecretChange = { name: string; value: string | null };
+export type SyncAppResult = { githubSynced: string[]; convexSynced: string[]; derivedSynced: string[]; customSynced: string[] };
+export type AppContext = {
+  app: Doc<"apps">; account: Doc<"v2Connections"> | null; appConn: Doc<"v2AppConnections"> | null;
+  secrets: Doc<"v2AppSecrets">[]; legacyConn: Doc<"connections"> | null; legacyDeployKey: string | null;
 };
 
-const ANDROID_KEYSTORE_SECRETS = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"] as const;
+export const targetsGithub = (t: SecretTarget) => t !== "convex";
+export const targetsConvex = (t: SecretTarget) => t !== "github";
 
-export async function resolveV2GithubClient(ctx: ActionCtx, userId: Id<"users">, app: Pick<Doc<"apps">, "githubOwner" | "githubInstallationId">) {
+const APPLE_AUTH_VARS = ["AUTH_APPLE_CLIENT_ID", "AUTH_APPLE_TEAM_ID", "AUTH_APPLE_KEY_ID", "AUTH_APPLE_PRIVATE_KEY"] as const;
+const ANDROID_KS_VARS = ["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"] as const;
+
+type SyncPlan = { gh: Map<string, string | null>; cx: Map<string, string | null>; derived: Set<string>; custom: Set<string> };
+
+const addDerived = (plan: SyncPlan, target: "gh" | "cx", pairs: ReadonlyArray<readonly [string, string | null]>) => {
+  for (const [k, v] of pairs) { plan[target].set(k, v); plan.derived.add(k); }
+};
+
+async function getGithubClient({ app, account, legacyConn }: AppContext) {
   const owner = app.githubOwner.toLowerCase();
-  const v2Conn = app.githubInstallationId ? null : await ctx.runQuery(internal.v2.connections.internal.getAccount, { userId });
-  const v1Conn = app.githubInstallationId || v2Conn?.github?.owner.toLowerCase() === owner ? null : await ctx.runQuery(internal.connections.internal.get, { userId });
-  const installationId =
-    app.githubInstallationId ??
-    (v2Conn?.github?.owner.toLowerCase() === owner ? v2Conn.github.installationId : undefined) ??
-    (v1Conn?.github?.owner.toLowerCase() === owner ? v1Conn.github.installationId : undefined);
-  ensure(installationId, `Connect GitHub for ${app.githubOwner} to sync GitHub secrets.`, 400);
-  return githubRepoSecretsClient(app.githubOwner, installationId);
+  const id = app.githubInstallationId
+    ?? (account?.github?.owner.toLowerCase() === owner ? account.github.installationId : undefined)
+    ?? (legacyConn?.github?.owner.toLowerCase() === owner ? legacyConn.github.installationId : undefined);
+  ensure(id, `Connect GitHub for ${app.githubOwner} to sync GitHub secrets.`, 400);
+  return githubRepoSecretsClient(app.githubOwner, id);
 }
 
-export async function resolveV2ConvexDeployKey(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">, convexProjectId: number) {
-  const v2Row = await ctx.runQuery(internal.v2.connections.internal.getAppSecretRaw, { userId, appId, name: "CONVEX_DEPLOY_KEY" });
-  const fromV2 = v2Row ? await unsealSecret(userId, V2_SCOPES.appSecret(appId, "CONVEX_DEPLOY_KEY"), v2Row.value) : null;
+async function getConvexDeployKey(userId: Id<"users">, ctx: AppContext): Promise<string> {
+  const v2Key = ctx.secrets.find((s) => s.name === "CONVEX_DEPLOY_KEY");
+  const fromV2 = v2Key ? await unsealSecret(userId, SCOPES.appSecret(ctx.app._id, "CONVEX_DEPLOY_KEY"), v2Key.value) : null;
   if (fromV2) return fromV2;
-
-  const v1Row = await ctx.runQuery(internal.apps.secrets.getRaw, { userId, appId, name: "CONVEX_DEPLOY_KEY" });
-  const fromV1 = v1Row ? await unsealSecret(userId, appSecretScope(appId, "CONVEX_DEPLOY_KEY"), v1Row.sealedValue) : null;
+  const fromV1 = ctx.legacyDeployKey ? await unsealSecret(userId, appSecretScope(ctx.app._id, "CONVEX_DEPLOY_KEY"), ctx.legacyDeployKey) : null;
   if (fromV1) return fromV1;
-
-  const v2Conn = await ctx.runQuery(internal.v2.connections.internal.getAccount, { userId });
-  if (v2Conn?.convex) {
-    const key = await resolveProdDeployKeyForProject(userId, toLibConvex(v2Conn.convex), convexProjectId);
-    if (key) return key;
-  }
-  const v1Conn = await ctx.runQuery(internal.connections.internal.get, { userId });
-  if (v1Conn?.convex) {
-    const key = await resolveProdDeployKeyForProject(userId, v1Conn.convex, convexProjectId);
-    if (key) return key;
-  }
+  const cxConn = ctx.account?.convex ? toLibConvex(ctx.account.convex) : ctx.legacyConn?.convex;
+  const minted = cxConn ? await resolveProdDeployKeyForProject(userId, cxConn, ctx.app.convexProjectId) : null;
+  if (minted) return minted;
   throw new ConvexError("Connect Convex or store CONVEX_DEPLOY_KEY to sync Convex environment variables.");
 }
 
-export async function pushTargetSecrets(
-  ctx: ActionCtx,
-  userId: Id<"users">,
-  app: Pick<Doc<"apps">, "_id" | "githubOwner" | "githubRepoName" | "githubInstallationId" | "convexProjectId">,
-  githubEntries: Array<{ name: string; value: string }>,
-  convexChanges: Array<{ name: string; value: string | null }>,
-  githubRemovals: string[] = [],
-) {
-  const githubSynced: string[] = [];
-  const convexSynced: string[] = [];
-
-  if (githubEntries.length || githubRemovals.length) {
-    const gh = await resolveV2GithubClient(ctx, userId, app);
-    if (githubEntries.length) {
-      const pk = await gh.getRepoPublicKey(app.githubRepoName);
-      const encrypted: Array<{ name: string; encryptedValue: string }> = await ctx.runAction(
-        internal.lib.secretsNode.sealGithubSecrets,
-        { publicKey: pk.key, entries: githubEntries },
-      );
-      await Promise.all(encrypted.map((s) => gh.putRepoSecret(app.githubRepoName, s.name, s.encryptedValue, pk.key_id)));
-      githubSynced.push(...encrypted.map((s) => s.name));
+export async function pushTargets(actCtx: ActionCtx, userId: Id<"users">, appCtx: AppContext, ghChanges: SecretChange[], cxChanges: SecretChange[]) {
+  const githubSynced: string[] = [], convexSynced: string[] = [];
+  if (ghChanges.length) {
+    const gh = await getGithubClient(appCtx);
+    const puts = ghChanges.flatMap((c) => (c.value === null ? [] : [{ name: c.name, value: c.value }]));
+    const dels = ghChanges.flatMap((c) => (c.value === null ? [c.name] : [])).sort();
+    if (puts.length) {
+      const pk = await gh.getRepoPublicKey(appCtx.app.githubRepoName);
+      const sealed: Array<{ name: string; encryptedValue: string }> = await actCtx.runAction(internal.lib.secretsNode.sealGithubSecrets, { publicKey: pk.key, entries: puts });
+      await Promise.all(sealed.map((s) => gh.putRepoSecret(appCtx.app.githubRepoName, s.name, s.encryptedValue, pk.key_id)));
+      githubSynced.push(...sealed.map((s) => s.name));
     }
-    if (githubRemovals.length) {
-      await Promise.all(githubRemovals.map((name) => gh.deleteRepoSecret(app.githubRepoName, name)));
-      githubSynced.push(...githubRemovals);
-    }
+    if (dels.length) { await Promise.all(dels.map((n) => gh.deleteRepoSecret(appCtx.app.githubRepoName, n))); githubSynced.push(...dels); }
   }
-
-  if (convexChanges.length) {
-    const deployKey = await resolveV2ConvexDeployKey(ctx, userId, app._id, app.convexProjectId);
-    await updateConvexDeploymentEnvVars(deployKey, convexChanges);
-    convexSynced.push(...convexChanges.map((e) => e.name));
-  }
+  if (cxChanges.length) { await updateConvexDeploymentEnvVars(await getConvexDeployKey(userId, appCtx), cxChanges); convexSynced.push(...cxChanges.map((c) => c.name)); }
   return { githubSynced, convexSynced };
 }
 
-export async function syncAppImpl(
-  ctx: ActionCtx,
-  userId: Id<"users">,
-  appId: Id<"apps">,
-  options?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedAndroidKeystore?: boolean },
-): Promise<SyncAppResult> {
-  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
-  ensure(app, "App not found.", 404);
-  const [account, appConn, customRows] = await Promise.all([
-    ctx.runQuery(internal.v2.connections.internal.getAccount, { userId }),
-    ctx.runQuery(internal.v2.connections.internal.getApp, { userId, appId }),
-    ctx.runQuery(internal.v2.connections.internal.listAppSecretsRaw, { userId, appId }),
-  ]);
-
-  const gh = new Map<string, string>();
-  const ghRemove = new Set<string>();
-  const cx = new Map<string, string | null>();
-  const derived = new Set<string>();
-  const custom = new Set<string>();
-  const setGh = (k: string, v: string) => { gh.set(k, v); ghRemove.delete(k); derived.add(k); };
-  const setCx = (k: string, v: string | null) => { cx.set(k, v); derived.add(k); };
-
-  const hasIos = app.platforms.includes("ios");
-  const hasMacos = app.platforms.includes("macos");
-  const hasAndroid = app.platforms.includes("android");
-  const hasPayments = Boolean(options?.includeIap) || Boolean((app.features as readonly string[] | undefined)?.includes("payments"));
-
-  if ((hasIos || hasMacos || hasPayments) && account?.apple) {
-    const apple = await unsealAppleStore(userId, account.apple);
-    if (apple) {
-      if (hasIos || hasMacos) {
-        setGh("APP_STORE_CONNECT_ISSUER_ID", apple.issuerId);
-        setGh("APP_STORE_CONNECT_KEY_ID", apple.keyId);
-        setGh("APP_STORE_CONNECT_PRIVATE_KEY", apple.apiKey);
-      }
-      if (hasIos && apple.iosCert) {
-        setGh("IOS_DISTRIBUTION_P12_BASE64", apple.iosCert.p12);
-        setGh("IOS_DISTRIBUTION_P12_PASSWORD", apple.iosCert.password);
-      }
-      if (hasMacos && apple.macosCert) {
-        setGh("MACOS_DEVELOPER_ID_P12_BASE64", apple.macosCert.p12);
-        setGh("MACOS_DEVELOPER_ID_P12_PASSWORD", apple.macosCert.password);
-        setGh("MACOS_SIGNING_IDENTITY", apple.macosCert.identity);
-      }
-      if (hasPayments) {
-        setCx("APP_STORE_ISSUER_ID", apple.issuerId);
-        setCx("APP_STORE_KEY_ID", apple.keyId);
-        setCx("APP_STORE_PRIVATE_KEY", apple.apiKey);
-      }
+async function collectStores(userId: Id<"users">, { app, account, appConn }: AppContext, plan: SyncPlan, iap: boolean, clearRemovedKeystore: boolean) {
+  const hasIos = app.platforms.includes("ios"), hasMacos = app.platforms.includes("macos"), hasAndroid = app.platforms.includes("android");
+  if (account?.apple && (hasIos || hasMacos || iap)) {
+    const a = account.apple;
+    const apiKey = await unsealOrThrow(userId, SCOPES.appleApiKey, a.apiKey, "Apple App Store Connect API key");
+    if (hasIos || hasMacos) addDerived(plan, "gh", [["APP_STORE_CONNECT_ISSUER_ID", a.issuerId], ["APP_STORE_CONNECT_KEY_ID", a.keyId], ["APP_STORE_CONNECT_PRIVATE_KEY", apiKey]]);
+    if (hasIos && a.iosCert) {
+      const c = await unsealJson<{ p12: string; password: string }>(userId, SCOPES.appleIosCert, a.iosCert.p12, "iOS Distribution certificate");
+      addDerived(plan, "gh", [["IOS_DISTRIBUTION_P12_BASE64", c.p12], ["IOS_DISTRIBUTION_P12_PASSWORD", c.password]]);
     }
-  }
-
-  if ((hasAndroid || hasPayments) && account?.play) {
-    const play = await unsealPlayStore(userId, account.play);
-    if (play) {
-      if (hasAndroid) setGh("GOOGLE_PLAY_SERVICE_ACCOUNT", play.serviceAccount);
-      if (hasPayments) setCx("GOOGLE_PLAY_SERVICE_ACCOUNT", play.serviceAccount);
+    if (hasMacos && a.macosCert) {
+      const c = await unsealJson<{ p12: string; password: string }>(userId, SCOPES.appleMacosCert, a.macosCert.p12, "macOS Developer ID certificate");
+      addDerived(plan, "gh", [["MACOS_DEVELOPER_ID_P12_BASE64", c.p12], ["MACOS_DEVELOPER_ID_P12_PASSWORD", c.password], ["MACOS_SIGNING_IDENTITY", a.macosCert.identity]]);
     }
+    if (iap) addDerived(plan, "cx", [["APP_STORE_ISSUER_ID", a.issuerId], ["APP_STORE_KEY_ID", a.keyId], ["APP_STORE_PRIVATE_KEY", apiKey]]);
   }
-
+  if (account?.play && (hasAndroid || iap)) {
+    const sa = await unsealOrThrow(userId, SCOPES.play, account.play.serviceAccount, "Google Play service account");
+    if (hasAndroid) addDerived(plan, "gh", [["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]]);
+    if (iap) addDerived(plan, "cx", [["GOOGLE_PLAY_SERVICE_ACCOUNT", sa]]);
+  }
   if (hasAndroid && appConn?.androidKeystore) {
-    const ks = await unsealAndroidKeystore(userId, appId, appConn);
-    if (ks) {
-      setGh("ANDROID_KEYSTORE_BASE64", ks.base64);
-      setGh("ANDROID_KEYSTORE_PASSWORD", ks.password);
-      setGh("ANDROID_KEY_ALIAS", ks.alias);
-    }
-  } else if (options?.clearRemovedAndroidKeystore && !appConn?.androidKeystore) {
-    for (const k of ANDROID_KEYSTORE_SECRETS) { ghRemove.add(k); derived.add(k); }
+    const ks = await unsealJson<{ base64: string; password: string }>(userId, SCOPES.appKeystore(app._id), appConn.androidKeystore.keystore, "Android upload keystore");
+    addDerived(plan, "gh", [["ANDROID_KEYSTORE_BASE64", ks.base64], ["ANDROID_KEYSTORE_PASSWORD", ks.password], ["ANDROID_KEY_ALIAS", appConn.androidKeystore.alias]]);
+  } else if (clearRemovedKeystore && !appConn?.androidKeystore) addDerived(plan, "gh", ANDROID_KS_VARS.map((k) => [k, null]));
+}
+
+async function collectAuth(userId: Id<"users">, { app, account, appConn }: AppContext, plan: SyncPlan, clearUnconfigured: boolean) {
+  if (!app.features?.includes("authentication") && !appConn?.appleServicesId && !appConn?.googleAuth && !clearUnconfigured) return;
+  const auth = resolveAuthSources(app, account, appConn);
+  if (auth.appleReady && account?.appleAuth && auth.servicesId) {
+    const key = await unsealOrThrow(userId, SCOPES.appleAuth, account.appleAuth.privateKey, "Sign in with Apple key");
+    addDerived(plan, "cx", [["AUTH_APPLE_CLIENT_ID", auth.servicesId], ["AUTH_APPLE_TEAM_ID", account.appleAuth.teamId], ["AUTH_APPLE_KEY_ID", account.appleAuth.keyId], ["AUTH_APPLE_PRIVATE_KEY", key]]);
+  } else if (clearUnconfigured) addDerived(plan, "cx", APPLE_AUTH_VARS.map((k) => [k, null]));
+
+  if (auth.googleReady && auth.googleSource && auth.googleClientId) {
+    const isApp = auth.googleSource === "app";
+    const secret = await unsealOrThrow(userId, isApp ? SCOPES.appGoogleAuth(app._id) : SCOPES.googleAuth, isApp ? appConn!.googleAuth!.clientSecret : account!.googleAuth!.clientSecret, `${auth.googleSource} Google OAuth secret`);
+    addDerived(plan, "cx", [["AUTH_GOOGLE_CLIENT_ID", auth.googleClientId], ["AUTH_GOOGLE_CLIENT_SECRET", secret]]);
+  } else if (clearUnconfigured) addDerived(plan, "cx", [["AUTH_GOOGLE_CLIENT_ID", null], ["AUTH_GOOGLE_CLIENT_SECRET", null]]);
+}
+
+export async function syncAppImpl(
+  actCtx: ActionCtx, userId: Id<"users">, appId: Id<"apps">,
+  opts?: { includeIap?: boolean; clearUnconfiguredAuth?: boolean; clearRemovedKeystore?: boolean },
+): Promise<SyncAppResult> {
+  const appCtx: AppContext | null = await actCtx.runQuery(internal.v2.connections.db.getAppContext, { userId, appId });
+  ensure(appCtx, "App not found.", 404);
+  const plan: SyncPlan = { gh: new Map(), cx: new Map(), derived: new Set(), custom: new Set() };
+  const iap = Boolean(opts?.includeIap) || Boolean((appCtx.app.features as readonly string[] | undefined)?.includes("payments"));
+
+  await collectStores(userId, appCtx, plan, iap, Boolean(opts?.clearRemovedKeystore));
+  await collectAuth(userId, appCtx, plan, Boolean(opts?.clearUnconfiguredAuth));
+  for (const row of appCtx.secrets) {
+    const plain = await unsealOrThrow(userId, SCOPES.appSecret(appId, row.name), row.value, `custom app secret ${row.name}`);
+    if (targetsGithub(row.target)) plan.gh.set(row.name, plain);
+    if (targetsConvex(row.target)) plan.cx.set(row.name, plain);
+    plan.custom.add(row.name);
+    plan.derived.delete(row.name);
   }
 
-  if (app.features?.includes("authentication") || appConn?.appleServicesId || appConn?.googleAuth || options?.clearUnconfiguredAuth) {
-    const appleAuth = app.authSettings?.appleEnabled !== false ? await unsealAppleAuth(userId, account, appConn) : null;
-    if (appleAuth?.servicesId) {
-      setCx("AUTH_APPLE_CLIENT_ID", appleAuth.servicesId);
-      setCx("AUTH_APPLE_TEAM_ID", appleAuth.teamId);
-      setCx("AUTH_APPLE_KEY_ID", appleAuth.keyId);
-      setCx("AUTH_APPLE_PRIVATE_KEY", appleAuth.privateKey);
-    } else if (options?.clearUnconfiguredAuth) {
-      for (const k of ["AUTH_APPLE_CLIENT_ID", "AUTH_APPLE_TEAM_ID", "AUTH_APPLE_KEY_ID", "AUTH_APPLE_PRIVATE_KEY"]) setCx(k, null);
-    }
-
-    const googleAuth = app.authSettings?.googleEnabled !== false ? await unsealGoogleAuth(userId, appId, account, appConn) : null;
-    if (googleAuth) {
-      setCx("AUTH_GOOGLE_CLIENT_ID", googleAuth.clientId);
-      setCx("AUTH_GOOGLE_CLIENT_SECRET", googleAuth.clientSecret);
-    } else if (options?.clearUnconfiguredAuth) {
-      setCx("AUTH_GOOGLE_CLIENT_ID", null);
-      setCx("AUTH_GOOGLE_CLIENT_SECRET", null);
-    }
-  }
-
-  for (const row of customRows) {
-    const plain = await unsealSecret(userId, V2_SCOPES.appSecret(appId, row.name), row.value);
-    ensure(plain !== null, `Could not decrypt custom app secret ${row.name}.`, 500);
-    if (targetsGithub(row.target)) { gh.set(row.name, plain); ghRemove.delete(row.name); custom.add(row.name); derived.delete(row.name); }
-    if (targetsConvex(row.target)) { cx.set(row.name, plain); custom.add(row.name); derived.delete(row.name); }
-  }
-
-  const { githubSynced, convexSynced } = await pushTargetSecrets(
-    ctx, userId, app,
-    Array.from(gh, ([name, value]) => ({ name, value })),
-    Array.from(cx, ([name, value]) => ({ name, value })),
-    Array.from(ghRemove).sort(),
-  );
-  const syncedSet = new Set([...githubSynced, ...convexSynced]);
-  return {
-    githubSynced,
-    convexSynced,
-    derivedSynced: Array.from(derived).filter((n) => syncedSet.has(n)).sort(),
-    customSynced: Array.from(custom).filter((n) => syncedSet.has(n)).sort(),
-  };
+  const { githubSynced, convexSynced } = await pushTargets(actCtx, userId, appCtx, Array.from(plan.gh, ([name, value]) => ({ name, value })), Array.from(plan.cx, ([name, value]) => ({ name, value })));
+  const synced = new Set([...githubSynced, ...convexSynced]);
+  return { githubSynced, convexSynced, derivedSynced: Array.from(plan.derived).filter((n) => synced.has(n)).sort(), customSynced: Array.from(plan.custom).filter((n) => synced.has(n)).sort() };
 }

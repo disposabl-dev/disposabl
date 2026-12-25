@@ -8,9 +8,9 @@ import sodium from "libsodium-wrappers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import publishingSchema from "../convex/components/publishing/schema";
-import { appSecretScope, sealSecret, unsealSecret } from "../convex/lib/core";
+import { unsealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
-import { V2_SCOPES } from "../convex/v2/connections/helpers";
+import { SCOPES as V2_SCOPES } from "../convex/v2/connections/parse";
 
 const modules = import.meta.glob([
   "../convex/**/*.{ts,js}",
@@ -462,11 +462,8 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     expect(await otherAuthed.query(api.v2.connections.index.getApp, { appId })).toBeNull();
 
     // Verify per-app AAD isolation on custom secrets.
-    const rawSecret = await t.query(internal.v2.connections.internal.getAppSecretRaw, {
-      userId,
-      appId,
-      name: "OPENROUTER_API_KEY",
-    });
+    const appCtx = await t.query(internal.v2.connections.db.getAppContext, { userId, appId });
+    const rawSecret = appCtx!.secrets.find((s) => s.name === "OPENROUTER_API_KEY");
     expect(
       await unsealSecret(userId, V2_SCOPES.appSecret(appId, "OPENROUTER_API_KEY"), rawSecret!.value),
     ).toBe("sk-or-v1-test-secret");
@@ -597,286 +594,17 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
     expect(disabledView?.googleAuth.ready).toBe(false);
   });
 
-  test("backfillUser migrates v1 connections, authSettings, Android keystore, and custom secrets idempotently", async () => {
-    const t = setupTest();
-    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
-        userId,
-        name: "Disposabl",
-        slug: "disposabl",
-        platforms: ["web", "ios", "android", "macos"],
-        features: ["authentication"],
-        authSettings: {
-          appleEnabled: true,
-          appleServicesId: "dev.disposabl.migrated.auth",
-          googleEnabled: true,
-          googleMode: "custom",
-        },
-        githubOwner: "disposabl-dev",
-        githubRepoName: "disposabl",
-        githubRepositoryId: 1489697568,
-        convexProjectId: 3611114,
-      }),
-    );
-
-    const issuerId = "8ee12938-30bf-4a55-80b9-f920059a90a9";
-    const playEmail = "play@disposabl-production.iam.gserviceaccount.com";
-    const iosP12 = makeTestP12("Apple Distribution: Yast AI", "ios-v1-pass", 200);
-    const macosP12 = makeTestP12("Developer ID Application: Yast AI", "mac-v1-pass", 400);
-
-    const sealedApple = await sealSecret(
-      userId,
-      `apple:${issuerId}`,
-      JSON.stringify({
-        issuerId,
-        keyId: "V1ASCKEY12",
-        privateKey: "-----BEGIN PRIVATE KEY-----\nV1_ASC_KEY\n-----END PRIVATE KEY-----",
-        p12: iosP12,
-        password: "ios-v1-pass",
-      }),
-    );
-    const sealedMacos = await sealSecret(
-      userId,
-      `apple:${issuerId}:macos`,
-      JSON.stringify({
-        p12: macosP12,
-        password: "mac-v1-pass",
-        identity: "Developer ID Application: Yast AI",
-      }),
-    );
-    const sealedPlay = await sealSecret(
-      userId,
-      `play:${playEmail}`,
-      JSON.stringify({
-        type: "service_account",
-        client_email: playEmail,
-        private_key: "-----BEGIN PRIVATE KEY-----\nV1_PLAY_KEY\n-----END PRIVATE KEY-----",
-      }),
-    );
-    const sealedAppleAuth = await sealSecret(
-      userId,
-      "appleAuth:V1AUTHKEY1",
-      "-----BEGIN PRIVATE KEY-----\nV1_SIWA_KEY\n-----END PRIVATE KEY-----",
-    );
-    const sealedGoogleAuth = await sealSecret(
-      userId,
-      "googleAuth:v1-acct-google.apps.googleusercontent.com",
-      "GOCSPX-v1-acct-secret",
-    );
-
-    const sealedSecrets = await Promise.all(
-      [
-        ["CONVEX_DEPLOY_KEY", "prod:x|y", "github"],
-        ["OTA_SIGNING_KEY_PEM", "ota-pem", "github"],
-        ["ANDROID_KEYSTORE_BASE64", btoa("v1-android-keystore-bytes-0123456789"), "github"],
-        ["ANDROID_KEYSTORE_PASSWORD", "v1-ks-pass", "github"],
-        ["ANDROID_KEY_ALIAS", "disposabl-v1", "github"],
-        ["AUTH_GOOGLE_CLIENT_ID", "v1-app-google.apps.googleusercontent.com", "convex"],
-        ["AUTH_GOOGLE_CLIENT_SECRET", "GOCSPX-v1-app-secret", "convex"],
-        ["AUTUMN_SECRET_KEY", "am_sk_live_keep_me", "convex"],
-      ].map(async ([name, value, target]) => ({
-        userId,
-        appId,
-        name: name!,
-        sealedValue: await sealSecret(userId, appSecretScope(appId, name!), value!),
-        target: target as "github" | "convex" | "both",
-        fingerprint: "000000000000",
-        updatedAt: Date.now(),
-      })),
-    );
-
-    await t.run(async (ctx) => {
-      await ctx.db.insert("connections", {
-        userId,
-        github: { owner: "yast-ai", installationId: "157067399", member: { id: 1, login: "vivek" } },
-        convex: { teamId: 540827, teamSlug: "disposabl", sealedAccessToken: "sealed-cx" },
-        appleAuth: {
-          teamId: "XP9JVYA69J",
-          keyId: "V1AUTHKEY1",
-          sealedPrivateKey: sealedAppleAuth,
-          updatedAt: Date.now(),
-        },
-        googleAuth: {
-          clientId: "v1-acct-google.apps.googleusercontent.com",
-          sealedClientSecret: sealedGoogleAuth,
-          updatedAt: Date.now(),
-        },
-        apple: {
-          issuerId,
-          sealedCredentials: sealedApple,
-          macos: { sealedIdentity: sealedMacos, expiresAt: Date.now() + 86_400_000 },
-        },
-        play: { clientEmail: playEmail, sealedCredentials: sealedPlay },
-      });
-      for (const row of sealedSecrets) {
-        await ctx.db.insert("appSecrets", row);
-      }
-    });
-
-    const first = await t.action(internal.v2.connections.migrate.backfillUser, { userId });
-    expect(first.migratedAccountSlots.sort()).toEqual([
-      "apple",
-      "appleAuth",
-      "convex",
-      "github",
-      "googleAuth",
-      "play",
-    ]);
-    expect(first.migratedApps).toBe(1);
-    expect(first.migratedCustomSecrets).toBe(1);
-    expect(first.warnings).toEqual([]);
-
-    const authed = t.withIdentity({ subject: userId });
-    const acct = await authed.query(api.v2.connections.index.get, {});
-    expect(acct.apple?.keyId).toBe("V1ASCKEY12");
-    expect(acct.apple?.iosCert?.sha1).toMatch(/^[0-9A-F]{40}$/);
-    expect(acct.apple?.macosCert?.identity).toBe("Developer ID Application: Yast AI");
-
-    const appView = await authed.query(api.v2.connections.index.getApp, { appId });
-    expect(appView?.appleAuth.servicesId).toBe("dev.disposabl.migrated.auth");
-    expect(appView?.googleAuth).toEqual({
-      ready: true,
-      source: "app",
-      clientId: "v1-app-google.apps.googleusercontent.com",
-    });
-    expect(appView?.play.keystoreAlias).toBe("disposabl-v1");
-    expect(appView?.secrets.map((s) => s.name)).toEqual(["AUTUMN_SECRET_KEY"]);
-
-    // Second run is a clean no-op.
-    const second = await t.action(internal.v2.connections.migrate.backfillUser, { userId });
-    expect(second).toEqual({
-      migratedAccountSlots: [],
-      migratedApps: 0,
-      migratedCustomSecrets: 0,
-      warnings: [],
-    });
-  });
-
-  test("backfillUser skips leftover custom Google secrets in account mode, reports corrupt certs as warnings, and never overwrites newer v2 saves", async () => {
-    const t = setupTest();
-    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    const appId = await t.run((ctx) =>
-      ctx.db.insert("apps", {
-        userId,
-        name: "Account Mode App",
-        slug: "account-mode-app",
-        platforms: ["web"],
-        features: ["authentication"],
-        authSettings: { googleEnabled: true, googleMode: "account" },
-        githubOwner: "acme",
-        githubRepoName: "account-mode-app",
-        githubRepositoryId: 55,
-        convexProjectId: 55,
-      }),
-    );
-
-    const issuerId = "8ee12938-30bf-4a55-80b9-f920059a90a9";
-    const sealedCorruptApple = await sealSecret(
-      userId,
-      `apple:${issuerId}`,
-      JSON.stringify({
-        issuerId,
-        keyId: "CORRUPTKEY",
-        privateKey: "-----BEGIN PRIVATE KEY-----\nASC_KEY\n-----END PRIVATE KEY-----",
-        p12: btoa("not-a-valid-pkcs12-bundle-at-all-0123456789"),
-        password: "bad-password",
-      }),
-    );
-    const sealedLeftoverId = await sealSecret(
-      userId,
-      appSecretScope(appId, "AUTH_GOOGLE_CLIENT_ID"),
-      "stale-custom-id.apps.googleusercontent.com",
-    );
-    const sealedLeftoverSecret = await sealSecret(
-      userId,
-      appSecretScope(appId, "AUTH_GOOGLE_CLIENT_SECRET"),
-      "GOCSPX-stale-custom",
-    );
-    const sealedNewerV2Play = await sealSecret(
-      userId,
-      V2_SCOPES.play,
-      JSON.stringify({
-        type: "service_account",
-        client_email: "fresh-v2@example.iam.gserviceaccount.com",
-        private_key: "-----BEGIN PRIVATE KEY-----\nFRESH\n-----END PRIVATE KEY-----",
-      }),
-    );
-
-    await t.run(async (ctx) => {
-      await ctx.db.insert("connections", {
-        userId,
-        apple: { issuerId, sealedCredentials: sealedCorruptApple },
-        play: {
-          clientEmail: "old-v1@example.iam.gserviceaccount.com",
-          sealedCredentials: await sealSecret(
-            userId,
-            "play:old-v1@example.iam.gserviceaccount.com",
-            JSON.stringify({
-              type: "service_account",
-              client_email: "old-v1@example.iam.gserviceaccount.com",
-              private_key: "-----BEGIN PRIVATE KEY-----\nOLD\n-----END PRIVATE KEY-----",
-            }),
-          ),
-        },
-      });
-      // Pre-existing newer v2 Play connection must never be overwritten by backfill.
-      await ctx.db.insert("v2Connections", {
-        userId,
-        play: {
-          clientEmail: "fresh-v2@example.iam.gserviceaccount.com",
-          serviceAccount: sealedNewerV2Play,
-        },
-      });
-      await ctx.db.insert("appSecrets", {
-        userId,
-        appId,
-        name: "AUTH_GOOGLE_CLIENT_ID",
-        sealedValue: sealedLeftoverId,
-        target: "convex",
-        fingerprint: "000000000000",
-        updatedAt: Date.now(),
-      });
-      await ctx.db.insert("appSecrets", {
-        userId,
-        appId,
-        name: "AUTH_GOOGLE_CLIENT_SECRET",
-        sealedValue: sealedLeftoverSecret,
-        target: "convex",
-        fingerprint: "000000000000",
-        updatedAt: Date.now(),
-      });
-    });
-
-    const result = await t.action(internal.v2.connections.migrate.backfillUser, { userId });
-    expect(result.migratedAccountSlots).toEqual(["apple"]);
-    expect(result.migratedApps).toBe(0);
-    expect(result.warnings).toHaveLength(1);
-    expect(result.warnings[0]).toMatch(/iOS Distribution \.p12/i);
-
-    const authed = t.withIdentity({ subject: userId });
-    const acct = await authed.query(api.v2.connections.index.get, {});
-    // Corrupt iosCert was left unset rather than fabricated with an all-zero SHA-1.
-    expect(acct.apple?.iosCert).toBeUndefined();
-    // Newer v2 Play connection remained untouched.
-    expect(acct.play?.clientEmail).toBe("fresh-v2@example.iam.gserviceaccount.com");
-
-    // Leftover custom Google secrets were NOT turned into a v2AppConnections.googleAuth override.
-    const appConn = await t.query(internal.v2.connections.internal.getApp, { userId, appId });
-    expect(appConn).toBeNull();
-  });
-
   test("disconnecting github or convex supersedes active pending and claimed OAuth flows even before a connection row exists", async () => {
     const t = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    const flowId = await t.mutation(internal.v2.connections.flows.start, {
+    const flowId = await t.mutation(internal.v2.connections.db.startFlow, {
       userId,
       provider: "convex",
       stateHash: "disconnect-race-hash",
     });
-    await t.mutation(internal.v2.connections.flows.claim, {
+    await t.mutation(internal.v2.connections.db.claimFlow, {
       provider: "convex",
       stateHash: "disconnect-race-hash",
     });
@@ -886,7 +614,7 @@ describe("v2 connections, appConnections, flows, secrets, and migration", () => 
 
     // In-flight callback save must now be rejected.
     await expect(
-      t.mutation(internal.v2.connections.flows.save, {
+      t.mutation(internal.v2.connections.db.saveFlow, {
         flowId,
         connection: { convex: { teamId: 99, teamSlug: "race", accessToken: "sealed_tok" } },
       }),

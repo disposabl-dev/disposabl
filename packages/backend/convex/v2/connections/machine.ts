@@ -18,32 +18,25 @@ export const v2ConnectionFlow = defineMachine(
         SUPERSEDE: {},
       },
     },
-    guards: {
-      notExpired: "Connection link has expired.",
-      providerMatches: "Connection payload does not match the flow provider.",
-    },
+    guards: { notExpired: "Connection link has expired.", providerMatches: "Connection payload does not match the flow provider." },
     states: {
-      start: {
-        on: {
-          START: { to: "pending", effect: "start", description: "Creates a new private v2 OAuth connection link valid for 10 minutes." },
-        },
-      },
+      start: { on: { START: { to: "pending", effect: "start", description: "Creates a private v2 OAuth link valid for 10 minutes." } } },
       pending: {
         description: "Awaiting the one-time OAuth callback with the matching state hash.",
-        timers: { EXPIRE: { at: "expiresAt", after: V2_CONNECTION_FLOW_TTL_MS, description: "Expires an unused v2 connection link after 10 minutes." } },
+        timers: { EXPIRE: { at: "expiresAt", after: V2_CONNECTION_FLOW_TTL_MS, description: "Expires an unused link after 10 minutes." } },
         on: {
-          CLAIM: { to: "claimed", guard: "notExpired", effect: "claim", description: "Consumes the one-time state hash when the OAuth callback arrives." },
-          SUPERSEDE: { to: "superseded", description: "Invalidates an older pending link when a fresh flow starts or disconnects." },
+          CLAIM: { to: "claimed", guard: "notExpired", effect: "claim", description: "Consumes the one-time state hash on callback." },
+          SUPERSEDE: { to: "superseded", description: "Invalidates an older pending link on restart or disconnect." },
           EXPIRE: { to: "expired", description: "Marks the pending link expired after 10 minutes." },
         },
       },
       claimed: {
         description: "Callback claimed the state hash and is exchanging the authorization code.",
-        timers: { EXPIRE: { at: "expiresAt", description: "Expires a claimed flow if credential exchange misses the original deadline." } },
+        timers: { EXPIRE: { at: "expiresAt", description: "Expires a claimed flow if exchange misses the deadline." } },
         on: {
-          COMPLETE: { to: "completed", guard: ["notExpired", "providerMatches"], effect: "complete", description: "Persists the verified connection on v2Connections." },
-          SUPERSEDE: { to: "superseded", description: "Invalidates an in-flight claimed flow when superseded or disconnected." },
-          EXPIRE: { to: "expired", description: "Marks a claimed flow expired if persistence did not complete in time." },
+          COMPLETE: { to: "completed", guard: ["notExpired", "providerMatches"], effect: "complete", description: "Saves verified credentials on v2Connections." },
+          SUPERSEDE: { to: "superseded", description: "Invalidates an in-flight claimed flow on restart or disconnect." },
+          EXPIRE: { to: "expired", description: "Marks a claimed flow expired if persistence missed the deadline." },
         },
       },
       completed: { description: "Verified credentials were saved to v2Connections." },

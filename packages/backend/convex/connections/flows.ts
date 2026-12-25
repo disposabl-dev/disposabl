@@ -9,7 +9,7 @@ import { checkGithub, githubAuthorizationUrl, githubInstallationUrl, listEligibl
 import { connectionFlow } from "../machines";
 import { convex, github } from "../schema";
 import { oauthProvider } from "../states";
-import { fromLibConvex, fromLibGithub } from "../v2/connections/helpers";
+import { fromLibConvex, fromLibGithub } from "../v2/connections/parse";
 import { connectionKey, getConnections } from "./internal";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
@@ -118,7 +118,7 @@ export function callback(provider: Provider) {
       if (provider === "github" && !id) {
         const expiresAt =
           (await ctx.runQuery(internal.connections.flows.checkPending, { provider, stateHash })) ??
-          (await ctx.runQuery(internal.v2.connections.flows.checkPending, { provider, stateHash }));
+          (await ctx.runQuery(internal.v2.connections.db.checkPendingFlow, { provider, stateHash }));
         ensure(expiresAt !== null && expiresAt > Date.now(), EXPIRED_MSG);
         const eligible = await listEligibleInstallations(code);
         if (eligible.length === 0) {
@@ -126,10 +126,10 @@ export function callback(provider: Provider) {
         }
         return renderGithubPicker(state, eligible);
       }
-      const isV2 = (await ctx.runQuery(internal.v2.connections.flows.checkPending, { provider, stateHash })) !== null;
+      const isV2 = (await ctx.runQuery(internal.v2.connections.db.checkPendingFlow, { provider, stateHash })) !== null;
       if (isV2) {
-        const { flowId, userId } = await ctx.runMutation(internal.v2.connections.flows.claim, { provider, stateHash });
-        await ctx.runMutation(internal.v2.connections.flows.save, {
+        const { flowId, userId } = await ctx.runMutation(internal.v2.connections.db.claimFlow, { provider, stateHash });
+        await ctx.runMutation(internal.v2.connections.db.saveFlow, {
           flowId,
           connection:
             provider === "github"

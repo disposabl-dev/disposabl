@@ -459,12 +459,12 @@ describe("disposabl native state machines end-to-end", () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
 
-    const flow1 = await t.mutation(internal.v2.connections.flows.start, {
+    const flow1 = await t.mutation(internal.v2.connections.db.startFlow, {
       userId,
       provider: "github",
       stateHash: "v2-hash-1",
     });
-    const flow2 = await t.mutation(internal.v2.connections.flows.start, {
+    const flow2 = await t.mutation(internal.v2.connections.db.startFlow, {
       userId,
       provider: "github",
       stateHash: "v2-hash-2",
@@ -474,13 +474,13 @@ describe("disposabl native state machines end-to-end", () => {
       kind: "superseded",
     });
 
-    const claimed = await t.mutation(internal.v2.connections.flows.claim, {
+    const claimed = await t.mutation(internal.v2.connections.db.claimFlow, {
       provider: "github",
       stateHash: "v2-hash-2",
     });
     expect(claimed.flowId).toBe(flow2);
 
-    await t.mutation(internal.v2.connections.flows.save, {
+    await t.mutation(internal.v2.connections.db.saveFlow, {
       flowId: flow2,
       connection: {
         github: { owner: "acme", installationId: "123", member: { id: 7, login: "alice" } },
@@ -488,7 +488,7 @@ describe("disposabl native state machines end-to-end", () => {
     });
     expect((await t.run((ctx) => ctx.db.get("v2ConnectionFlows", flow2)))?.state.kind).toBe("completed");
 
-    const expiring = await t.mutation(internal.v2.connections.flows.start, {
+    const expiring = await t.mutation(internal.v2.connections.db.startFlow, {
       userId,
       provider: "convex",
       stateHash: "v2-hash-expire",

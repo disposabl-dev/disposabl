@@ -496,18 +496,18 @@ window elapsed.
 
 How a row is born:
 
-- `START(stateHash) (server)` → `pending`. Creates a new private v2 OAuth connection link valid for 10 minutes.
+- `START(stateHash) (server)` → `pending`. Creates a private v2 OAuth link valid for 10 minutes.
 
 From `pending`:
 
-- The clock sends `EXPIRE` after 10 minutes. Expires an unused v2 connection link after 10 minutes.
-- `CLAIM (server)` [notExpired] → `claimed`. Consumes the one-time state hash when the OAuth callback arrives.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link when a fresh flow starts or disconnects.
+- The clock sends `EXPIRE` after 10 minutes. Expires an unused link after 10 minutes.
+- `CLAIM (server)` [notExpired] → `claimed`. Consumes the one-time state hash on callback.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an older pending link on restart or disconnect.
 - `EXPIRE after 10 minutes` → `expired`. Marks the pending link expired after 10 minutes.
 
 From `claimed`:
 
-- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if credential exchange misses the original deadline.
-- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Persists the verified connection on v2Connections.
-- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow when superseded or disconnected.
-- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence did not complete in time.
+- The clock sends `EXPIRE` at expiresAt. Expires a claimed flow if exchange misses the deadline.
+- `COMPLETE(connection) (server)` [notExpired, providerMatches] → `completed`. Saves verified credentials on v2Connections.
+- `SUPERSEDE (server)` → `superseded`. Invalidates an in-flight claimed flow on restart or disconnect.
+- `EXPIRE at expiresAt` → `expired`. Marks a claimed flow expired if persistence missed the deadline.
