@@ -240,10 +240,10 @@ async function getCubicle(ref: SandboxRef) {
   return box;
 }
 
-async function createCubicle(ref: SandboxRef): Promise<CubicleBox> {
+async function createCubicle(ref: SandboxRef, sessionId: string): Promise<CubicleBox> {
   const client = getCubicleClient();
   const params = { name: cubicleBoxName(ref.ownerId, ref.key), pauseOnIdleSeconds: 3600, wait: true };
-  const labels = { app: "disposabl", owner: ref.ownerId };
+  const labels = { app: "disposabl", owner: ref.ownerId, session: sessionId };
   const template = cubicleBoxRef(cubicleTemplateBoxName(SANDBOX_SNAPSHOT), env.CUBICLE_ORG);
   let includeMemory = true;
   for (let attempt = 0; ; attempt++) {
@@ -281,10 +281,11 @@ async function createCubicle(ref: SandboxRef): Promise<CubicleBox> {
   return box;
 }
 
-async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
+async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>, sessionId?: string) {
   const client = getCubicleClient();
   const existing = await getCubicle(ref);
-  let box = existing ?? (await createCubicle(ref));
+  const sid = sessionId ?? crypto.randomUUID();
+  let box = existing ?? (await createCubicle(ref, sid));
   if (box.labels.owner !== ref.ownerId) throw new ConvexError("Unexpected Cubicle owner.");
   if (box.state === "paused") {
     try { box = await client.startBox(box.id, { wait: true }); } catch (error) {
@@ -297,6 +298,9 @@ async function ensureCubicle(ref: SandboxRef, halted: () => Promise<boolean>) {
     const ready = await client.waitForBoxState(box.id, CUBICLE_RUNNING, { halted });
     if (!ready || ready.state !== "running") throw new ConvexError("Cubicle could not start.");
     box = ready;
+  }
+  if (existing?.state === "paused" || !box.labels.session) {
+    box = await client.updateBox(box.id, { labels: { session: sid } });
   }
   if (existing?.state !== "running") {
     const key = env.PEACH_API_KEY?.trim() || "";
@@ -359,8 +363,11 @@ async function runViaSsh(opts: { sshHost: string; sshUser: string; sshHostKey?: 
 
 async function stopProvider(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider, existing?: CubicleBox | null) {
   if (provider === "cubicle") {
+    const client = getCubicleClient();
     const box = existing ?? (await getCubicle(ref));
-    if (box && box.state !== "paused") await getCubicleClient().pauseBox(box.id, { includeMemory: true, wait: true });
+    if (!box) return;
+    if (box.labels.session) await client.updateBox(box.id, { labels: { session: null } }).catch(() => {});
+    if (box.state !== "paused") await client.pauseBox(box.id, { includeMemory: true, wait: true });
   } else {
     await boat.stop(ctx, ref).catch((e) => {
       if (!isBoatMissing(e)) throw e;
@@ -372,17 +379,30 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
   const ref = sandboxRefFor(userId);
   const provider = getSandboxProvider();
   async function prepare() {
-    const wasRunning = (await isRunning(ctx, ref, provider).catch(() => false)) === true;
-    const now = Date.now();
-    const nextSlot = Math.floor(now / SLOT_MS) + 1;
-    const firstSlot = nextSlot * SLOT_MS - now < 60_000 ? nextSlot + 1 : nextSlot;
-    const slot = wasRunning ? firstSlot + 1 : firstSlot;
-    const delayMs = Math.max(60_000, slot * SLOT_MS - now);
-    const minutes = wasRunning ? SLOT_MINUTES : Math.round((delayMs / 60_000) * 1e4) / 1e4;
-    await ctx.scheduler.runAfter(delayMs, internal.v2.agent.sandbox.tick, { userId, provider, slot, minutes });
+    let wasRunning: boolean;
+    let sessionId: string | undefined;
+    if (provider === "cubicle") {
+      const existing = await getCubicle(ref).catch(() => null);
+      wasRunning = Boolean(existing?.state === "running" && existing.labels.session);
+      if (!wasRunning) sessionId = crypto.randomUUID();
+    } else {
+      const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
+      wasRunning = Boolean(existing?.sandboxId && READY_STATES.has(existing.state));
+    }
+    if (!wasRunning) {
+      const now = Date.now();
+      const slot = Math.floor(now / SLOT_MS) + 1;
+      const delayMs = Math.max(60_000, slot * SLOT_MS - now);
+      await ctx.scheduler.runAfter(delayMs, internal.v2.agent.sandbox.tick, {
+        userId,
+        provider,
+        slot,
+        ...(sessionId ? { sinceMs: now, sessionId } : {}),
+      });
+    }
     let box: CubicleBox | null = null;
     try {
-      box = provider === "cubicle" ? await ensureCubicle(ref, isHalted) : null;
+      box = provider === "cubicle" ? await ensureCubicle(ref, isHalted, sessionId) : null;
       if (!box) {
         const b = await ensureBoat(ctx, ref, isHalted);
         if (!b.ready) throw new ConvexError("Sandbox startup cancelled.");
@@ -429,76 +449,114 @@ export function createShell({ ctx, userId, login, isHalted }: ShellOptions) {
   };
 }
 
-async function isRunning(ctx: ActionCtx, ref: SandboxRef, provider: SandboxProvider) {
-  if (provider === "cubicle") {
-    const box = await getCubicle(ref);
-    return !box || box.state === "paused" || box.state === "failed" ? false : box.state === "running" ? true : null;
-  }
-  const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
-  if (!existing) return false;
-  if (!existing.sandboxId) return existing.state === "creating" ? null : false;
-  try {
-    const { state } = await boat.refresh(ctx, ref);
-    return READY_STATES.has(state) ? true : state === "archived" || BROKEN_STATES.has(state) ? false : null;
-  } catch (error) {
-    if (isBoatMissing(error)) return false;
-    throw error;
-  }
-}
-
 export const tick = internalAction({
   args: {
     userId: v.id("users"),
     provider: v.union(v.literal("boat"), v.literal("cubicle")),
     slot: v.number(),
-    minutes: v.number(),
+    sinceMs: v.optional(v.number()),
+    sessionId: v.optional(v.string()),
     retry: v.optional(v.boolean()),
   },
   handler: async (ctx, args): Promise<void> => {
-    const { userId, provider, slot, minutes, retry = false } = args;
+    const { userId, provider, slot, sinceMs, sessionId, retry = false } = args;
     const ref = sandboxRefFor(userId);
     const reschedule = () =>
       ctx.scheduler.runAfter(60_000, internal.v2.agent.sandbox.tick, { ...args, retry: true });
 
-    const running = await isRunning(ctx, ref, provider).catch(() => null);
-    if (running === null) {
+    let running: boolean;
+    let minutes: number;
+    let nextSinceMs: number | undefined;
+    try {
+      if (provider === "cubicle") {
+        const box = await getCubicle(ref);
+        if (!box || box.state === "paused" || box.state === "failed") {
+          await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+          return;
+        }
+        if (box.state !== "running") {
+          await reschedule();
+          return;
+        }
+        // Ignore stale ticks left over from an earlier stopped/resumed Cubicle session.
+        if (!sessionId || box.labels.session !== sessionId) return;
+        const startMs = sinceMs ?? (slot - 1) * SLOT_MS;
+        const endMs = Math.max(startMs + 60_000, slot * SLOT_MS);
+        running = true;
+        minutes = Math.max(0, (endMs - startMs) / 60_000);
+        nextSinceMs = endMs;
+      } else {
+        const existing = await ctx.runQuery(components.boat.sandboxes.get, ref);
+        if (!existing) {
+          await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+          return;
+        }
+        if (!existing.sandboxId) {
+          if (existing.state === "creating") await reschedule();
+          else await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+          return;
+        }
+        try {
+          const usage = await boat.usage(ctx, {
+            ...ref,
+            since: new Date((slot - 1) * SLOT_MS).toISOString(),
+            until: new Date(slot * SLOT_MS).toISOString(),
+          });
+          running = usage.running;
+          minutes = Math.max(0, usage.seconds) / 60;
+        } catch (err) {
+          if (isBoatMissing(err)) {
+            await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+            return;
+          }
+          throw err;
+        }
+      }
+    } catch {
       await reschedule();
-      return;
-    }
-    if (!running) {
-      await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
       return;
     }
 
     try {
-      const costNanos = Math.max(1, Math.round(minutes * CREDIT));
-      const key = `sandbox-${slot}`;
-      const admission = await budget.begin(ctx, {
-        userId,
-        model: `${provider}/sandbox-compute`,
-        action: "agent.v2.sandbox",
-        tags: [{ dimension: "kind", value: "compute" }],
-        estimatedCostNanos: costNanos,
-        idempotencyKey: `v2:${userId}:${key}`,
-      });
-      if (admission.allowed && admission.reused && !retry) return;
-
-      let outOfCredits = !admission.allowed;
-      if (admission.allowed) {
-        await budget.settle(ctx, { requestId: admission.requestId, costNanos });
-        const deducted = await ctx.runAction(internal.stores.deductCredits, {
+      let outOfCredits = false;
+      let checkedBalance = false;
+      if (minutes > 0) {
+        const costNanos = Math.max(1, Math.round(minutes * CREDIT));
+        const key = sessionId ? `sandbox-${sessionId}-${slot}` : `sandbox-${slot}`;
+        const admission = await budget.begin(ctx, {
           userId,
-          credits: toCredits(costNanos),
+          model: `${provider}/sandbox-compute`,
+          action: "agent.v2.sandbox",
+          tags: [{ dimension: "kind", value: "compute" }],
+          estimatedCostNanos: costNanos,
           idempotencyKey: `v2:${userId}:${key}`,
-          properties: { kind: "compute" },
         });
-        if (deducted.enabled) {
-          const remaining =
-            deducted.balance !== null
-              ? deducted.balance
-              : (await ctx.runAction(internal.stores.checkCredits, { userId, required: 1e-6 })).balance;
-          if (remaining <= 0) outOfCredits = true;
+        if (admission.allowed && admission.reused && !retry) return;
+        if (!admission.allowed) {
+          outOfCredits = true;
+        } else {
+          await budget.settle(ctx, { requestId: admission.requestId, costNanos });
+          const deducted = await ctx.runAction(internal.stores.deductCredits, {
+            userId,
+            credits: toCredits(costNanos),
+            idempotencyKey: `v2:${userId}:${key}`,
+            properties: { kind: "compute" },
+          });
+          if (deducted.enabled && deducted.balance !== null) {
+            checkedBalance = true;
+            if (deducted.balance <= 0) outOfCredits = true;
+          }
         }
+      }
+
+      if (!running) {
+        await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+        return;
+      }
+
+      if (!outOfCredits && !checkedBalance) {
+        const balance = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1e-6 });
+        if (balance.enabled && !balance.allowed && balance.balance <= 0) outOfCredits = true;
       }
 
       if (outOfCredits) {
@@ -510,7 +568,7 @@ export const tick = internalAction({
           userId,
           provider,
           slot: nextSlot,
-          minutes: SLOT_MINUTES,
+          ...(sessionId ? { sinceMs: nextSinceMs, sessionId } : {}),
         });
       }
     } catch {

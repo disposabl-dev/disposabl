@@ -2,7 +2,7 @@ import { AIBudget } from "@convex-dev/ai-budget";
 import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
-import { internalAction, type ActionCtx } from "../_generated/server";
+import { internalAction, internalMutation, type ActionCtx } from "../_generated/server";
 
 export const CREDIT = 10_000_000; // $0.01 in nanodollars
 export const budget = new AIBudget(components.aiBudget);
@@ -45,29 +45,46 @@ export const retryDeduct = internalAction({
   },
 });
 
-export async function deduct(
-  ctx: ActionCtx,
-  args: { userId: Id<"users">; nanos: number; key: string; kind: "ai" | "compute" },
-) {
-  const credits = toCredits(args.nanos);
-  if (!credits) return { enabled: false, balance: null as number | null, duplicate: false };
-  try {
-    return await ctx.runAction(internal.stores.deductCredits, {
-      userId: args.userId,
+export const cancelDelivery = internalMutation({
+  args: { jobId: v.id("_scheduled_functions") },
+  handler: async (ctx, { jobId }) => {
+    await ctx.scheduler.cancel(jobId);
+  },
+});
+
+export const settle = internalMutation({
+  args: {
+    userId: v.id("users"),
+    requestId: v.string(),
+    latencyMs: v.number(),
+    costNanos: v.optional(v.number()),
+    promptTokens: v.optional(v.number()),
+    completionTokens: v.optional(v.number()),
+    cachedTokens: v.optional(v.number()),
+    cachedWriteTokens: v.optional(v.number()),
+    responseText: v.optional(v.string()),
+    error: v.optional(v.string()),
+  },
+  handler: async (
+    ctx,
+    { userId, ...args },
+  ): Promise<{ costNanos: number; jobId: Id<"_scheduled_functions"> | null }> => {
+    const req = await ctx.runQuery(components.aiBudget.lib.getRequest, { requestId: args.requestId });
+    if (!req || req.userId !== userId) throw new ConvexError("Unknown usage request.");
+    if (req.status !== "pending" && !req.reservationExpired) return { costNanos: 0, jobId: null };
+    const { costNanos } = await budget.settle(ctx, args);
+    const credits = toCredits(costNanos);
+    if (!credits) return { costNanos, jobId: null };
+    // Schedule durable debit delivery atomically with budget.settle so an action crash/timeout cannot lose the charge.
+    const jobId: Id<"_scheduled_functions"> = await ctx.scheduler.runAfter(15_000, internal.v2.billing.retryDeduct, {
+      userId,
       credits,
-      idempotencyKey: `v2:${args.userId}:${args.key}`,
-      properties: { kind: args.kind },
+      key: args.requestId,
+      kind: "ai",
     });
-  } catch {
-    await ctx.scheduler.runAfter(2_000, internal.v2.billing.retryDeduct, {
-      userId: args.userId,
-      credits,
-      key: args.key,
-      kind: args.kind,
-    });
-    throw new ConvexError("Billing service temporarily unavailable. Please retry.");
-  }
-}
+    return { costNanos, jobId };
+  },
+});
 
 type Admission = Parameters<typeof budget.begin>[1];
 type SettleUsage = Pick<
@@ -92,13 +109,26 @@ export async function reserve(ctx: ActionCtx, args: Admission & { userId: string
   let result: Promise<void> | undefined;
   return async (settled: SettleUsage) => {
     result ??= (async () => {
-      const { costNanos } = await budget.settle(ctx, {
+      const { costNanos, jobId } = await ctx.runMutation(internal.v2.billing.settle, {
+        userId,
         requestId: admission.requestId,
         latencyMs: Date.now() - start,
         ...settled,
         error: settled.error?.slice(0, 400),
       });
-      if (costNanos > 0) await deduct(ctx, { userId, nanos: costNanos, key: admission.requestId, kind: "ai" });
+      const credits = toCredits(costNanos);
+      if (!credits) return;
+      try {
+        await ctx.runAction(internal.stores.deductCredits, {
+          userId,
+          credits,
+          idempotencyKey: `v2:${userId}:${admission.requestId}`,
+          properties: { kind: "ai" },
+        });
+      } catch {
+        throw new ConvexError("Billing service temporarily unavailable. Please retry.");
+      }
+      if (jobId) await ctx.runMutation(internal.v2.billing.cancelDelivery, { jobId }).catch(() => {});
     })();
     try {
       await result;
