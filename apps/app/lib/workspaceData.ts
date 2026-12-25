@@ -208,6 +208,8 @@ export type WorkspaceBackendData = {
   chat: WorkspaceChatData
 }
 
+const HISTORY_PAGE_SIZE = 20
+
 const inferAttachmentKind = (mime = '', name = ''): 'image' | 'video' | 'file' =>
   mime.toLowerCase().startsWith('image/') || /\.(png|jpe?g|webp|gif|avif|heic)$/i.test(name)
     ? 'image'
@@ -413,7 +415,7 @@ export function useLiveWorkspaceData(
   } = usePaginatedQuery(
     api.v2.agent.index.getMessages,
     chatVisible ? { streamArgs: { kind: 'deltas', cursors: [] } } : 'skip',
-    { initialNumItems: 20 },
+    { initialNumItems: HISTORY_PAGE_SIZE },
   )
   const liveHistory = useMemo(() => {
     if (paginationStatus === 'LoadingFirstPage') return undefined
@@ -475,7 +477,7 @@ export function useLiveWorkspaceData(
     })
     return {
       messages: mapped,
-      hasMore: paginationStatus === 'CanLoadMore',
+      hasMore: paginationStatus === 'CanLoadMore' || paginationStatus === 'LoadingMore',
       isActive,
       activeOrder,
       threadId: liveStatus?.threadId ?? null,
@@ -741,7 +743,7 @@ export function useLiveWorkspaceData(
   const loadingEarlier = paginationStatus === 'LoadingMore'
   const loadEarlierMessages = useCallback(() => {
     if (paginationStatus !== 'CanLoadMore') return
-    loadMore(20)
+    loadMore(HISTORY_PAGE_SIZE)
   }, [loadMore, paginationStatus])
 
   const sendChatMessage = useCallback(
@@ -789,7 +791,7 @@ export function useLiveWorkspaceData(
     () => ({
       messages: liveMessages,
       hasMoreMessages: Boolean(effectiveHistory?.hasMore),
-      remainingEarlierCount: 5,
+      remainingEarlierCount: HISTORY_PAGE_SIZE,
       loadingEarlier,
       loadEarlierMessages,
       chatLoading: chatVisible && effectiveHistory === null,
