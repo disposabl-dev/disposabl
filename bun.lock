@@ -5,7 +5,7 @@
     "": {
       "name": "disposabl-starter",
       "devDependencies": {
-        "@disposabl/kit": "^1.8.2",
+        "@disposabl/kit": "^1.9.1",
         "convex": "^1.52.0",
         "turbo": "2.11.14",
       },
@@ -14,7 +14,7 @@
       "name": "app",
       "dependencies": {
         "@convex-dev/auth": "2.1.0",
-        "@disposabl/kit": "^1.8.2",
+        "@disposabl/kit": "^1.9.1",
         "@disposabl/legacy-ui": "workspace:*",
         "convex": "^1.52.0",
         "react": "19.3.0",
@@ -35,7 +35,7 @@
         "@convex-dev/static-hosting": "0.2.2",
         "@convex-dev/workflow": "0.5.1",
         "@convex-dev/workpool": "0.5.1",
-        "@disposabl/kit": "^1.8.2",
+        "@disposabl/kit": "^1.9.1",
         "@disposabl/legacy-ui": "workspace:*",
         "@octokit/auth-app": "^8.3.1",
         "@octokit/webhooks-methods": "^6.0.0",
@@ -71,7 +71,7 @@
     "packages/legacy-ui": {
       "name": "@disposabl/legacy-ui",
       "dependencies": {
-        "@disposabl/kit": "^1.8.2",
+        "@disposabl/kit": "^1.9.1",
       },
       "peerDependencies": {
         "@convex-dev/auth": "^2.1.0",
@@ -140,7 +140,7 @@
 
     "@disposabl/cli": ["@disposabl/cli@workspace:packages/cli"],
 
-    "@disposabl/kit": ["@disposabl/kit@1.8.2", "", { "dependencies": { "@apple/app-store-server-library": "3.1.0", "@convex-dev/eslint-plugin": "^6.0.1", "@convex-dev/mcp": "0.1.0", "@convex-dev/state-machines": "0.2.1", "@convex-dev/static-hosting": "0.2.2", "@eslint/js": "^10.0.1", "@modelcontextprotocol/ext-apps": "^2.2.0", "@typescript-eslint/eslint-plugin": "^8.77.0", "@typescript-eslint/parser": "^8.77.0", "autumn-js": "1.6.183", "aws4fetch": "^1.0.20", "eslint": "^10.16.0", "globals": "^17.15.1", "jose": "5.10.0" }, "peerDependencies": { "@convex-dev/auth": "^2.1.0", "convex": "^1.52.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "bin": { "disposabl-kit": "bin.mjs" } }, "sha512-IJXbsMKjtUV4rC/2RPppmaLvXpA3N4yVaohHS/nWMzi/lYTGqrYkQnKENI7PeCcyBh6CtcOyShsne3DLNQdk2A=="],
+    "@disposabl/kit": ["@disposabl/kit@1.9.1", "", { "dependencies": { "@apple/app-store-server-library": "3.1.0", "@convex-dev/eslint-plugin": "^6.0.1", "@convex-dev/mcp": "0.1.0", "@convex-dev/state-machines": "0.2.1", "@convex-dev/static-hosting": "0.2.2", "@eslint/js": "^10.0.1", "@modelcontextprotocol/ext-apps": "^2.2.0", "@typescript-eslint/eslint-plugin": "^8.77.0", "@typescript-eslint/parser": "^8.77.0", "autumn-js": "1.6.183", "aws4fetch": "^1.0.20", "eslint": "^10.16.0", "globals": "^17.15.1", "jose": "5.10.0" }, "peerDependencies": { "@convex-dev/auth": "^2.1.0", "convex": "^1.52.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "bin": { "disposabl-kit": "bin.mjs" } }, "sha512-WCaD94gpxguVzu+BltnGqc2e4VFoWs1u42PeAJuXdrb1QX4vLpZ1+6kjgXFLIJJ5ncyFOZZzRBksbuGI1uQr1Q=="],
 
     "@disposabl/legacy-ui": ["@disposabl/legacy-ui@workspace:packages/legacy-ui"],
 

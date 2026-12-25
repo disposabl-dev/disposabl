@@ -399,8 +399,8 @@ export function ChatBillingCard({
             </span>
             <span style={{ fontSize: 13.5, fontWeight: 560, color: 'var(--ds-ink)' }}>
               {autoStartedRef.current
-                ? `Payment complete · ${effectiveCredits.toLocaleString()} credits ready · Starting…`
-                : `Payment complete · ${effectiveCredits.toLocaleString()} credits ready`}
+                ? `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready · Starting…`
+                : `Payment complete · ${Math.floor(effectiveCredits).toLocaleString()} credits ready`}
             </span>
           </div>
         </div>

@@ -16,7 +16,7 @@
   },
   "dependencies": {
     "@convex-dev/auth": "2.1.0",
-    "@disposabl/kit": "^1.8.2",
+    "@disposabl/kit": "^1.9.1",
     "@disposabl/legacy-ui": "workspace:*",
     "convex": "^1.52.0",
     "react": "19.3.0",

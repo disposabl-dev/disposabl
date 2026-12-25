@@ -439,7 +439,11 @@ export function DesktopRail({
 
           <RailActionButton
             expanded={expanded}
-            tooltip={credits !== null ? `${credits.toLocaleString()} credits` : 'Plans & credits'}
+            tooltip={
+              credits !== null
+                ? `${Math.floor(credits).toLocaleString()} credits`
+                : 'Plans & credits'
+            }
             className="ds-btn ds-rail-tab"
             ariaLabel="Plans and credits"
             onClick={openPlans}

@@ -360,7 +360,7 @@ function usePaymentPanelController({
           <div>
             <div className="payment-eyebrow">{es ? 'Créditos' : 'Credits'}</div>
             <div className="payment-balance-value">
-              {status ? status.credits.toLocaleString() : failed ? '—' : '…'}
+              {status ? Math.floor(status.credits).toLocaleString() : failed ? '—' : '…'}
             </div>
           </div>
           {activePlan || (status?.sandbox && status?.source === 'test') ? (

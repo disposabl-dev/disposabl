@@ -141,6 +141,22 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function sleepAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!signal) return sleep(ms);
+  if (signal.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 function makeIdempotencyKey(prefix: string): string {
   const rand =
     typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -486,6 +502,14 @@ export class CubicleClient {
     return res ? await res.text() : "";
   }
 
+  async cancelCommand(boxRef: string, commandId: string): Promise<void> {
+    await this.requestRaw(
+      "POST",
+      `/v1/boxes/${encodeURIComponent(boxRef)}/commands/${encodeURIComponent(commandId)}/cancel`,
+      { timeoutMs: 10_000 },
+    ).catch(() => {});
+  }
+
   async execCommand(
     boxRef: string,
     params: {
@@ -495,10 +519,12 @@ export class CubicleClient {
       stdin?: string;
       timeoutSeconds?: number;
       idempotencyKey?: string;
+      signal?: AbortSignal;
     },
   ): Promise<CubicleExecResult> {
+    params.signal?.throwIfAborted();
     const timeoutSeconds = Math.max(1, Math.min(604_800, Math.floor(params.timeoutSeconds ?? 60)));
-    const inlineWait = timeoutSeconds <= 60;
+    const inlineWait = timeoutSeconds <= 60 && !params.signal;
     const payload: Record<string, unknown> = {
       argv: params.argv,
       ...(params.cwd ? { cwd: params.cwd } : {}),
@@ -518,16 +544,21 @@ export class CubicleClient {
       },
     );
 
+    const cancelAndThrow = async (): Promise<never> => {
+      if (!COMMAND_TERMINAL_STATES.has(cmd.state)) await this.cancelCommand(boxRef, cmd.id);
+      params.signal?.throwIfAborted();
+      throw new Error("Command cancelled");
+    };
+
+    if (params.signal?.aborted) await cancelAndThrow();
+
     if (!COMMAND_TERMINAL_STATES.has(cmd.state)) {
       const deadline = Date.now() + (timeoutSeconds + 30) * 1000;
       let delayMs = 300;
       while (!COMMAND_TERMINAL_STATES.has(cmd.state)) {
+        if (params.signal?.aborted) await cancelAndThrow();
         if (Date.now() >= deadline) {
-          await this.requestRaw(
-            "POST",
-            `/v1/boxes/${encodeURIComponent(boxRef)}/commands/${encodeURIComponent(cmd.id)}/cancel`,
-            { timeoutMs: 10_000 },
-          ).catch(() => {});
+          await this.cancelCommand(boxRef, cmd.id);
           return {
             id: cmd.id,
             exitCode: 124,
@@ -539,7 +570,8 @@ export class CubicleClient {
             failure: "client_wait_timeout",
           };
         }
-        await sleep(delayMs);
+        await sleepAbortable(delayMs, params.signal);
+        if (params.signal?.aborted) await cancelAndThrow();
         delayMs = Math.min(1_500, Math.round(delayMs * 1.4));
         cmd = await this.requestJson<CubicleCommandResult>(
           "GET",

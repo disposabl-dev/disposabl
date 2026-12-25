@@ -45,3 +45,28 @@ export const revokeSandboxApiKeys = internalMutation({
     (await platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY_NAME })) +
     (await platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY_NAME })),
 });
+
+// Keep v2 rotation independent of existing production sessions.
+const V2_KEY = "Disposabl v2 sandbox (managed)";
+export const revokeV2 = internalMutation({
+  args: { userId: v.id("users"), grantId: v.optional(v.string()) },
+  handler: async (ctx, { userId, grantId }) => {
+    if (grantId !== undefined) {
+      await ctx.runMutation(components.mcp.grants.revoke, { userId, grantId });
+      return 1;
+    }
+    return platforms.revokeUserApiKeysByName(ctx, { userId, name: V2_KEY });
+  },
+});
+
+export const issueV2 = internalAction({
+  args: { userId: v.id("users") },
+  handler: async (ctx, { userId }): Promise<{ id: string; apiKey: string; origin: string }> => {
+    await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+    const { id, apiKey } = await ctx.runAction(internal.platformKeys.createApiKeyForUser, {
+      userId,
+      name: V2_KEY,
+    });
+    return { id, apiKey, origin: new URL(publicOrigin).origin };
+  },
+});
