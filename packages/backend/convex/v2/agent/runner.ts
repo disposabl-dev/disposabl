@@ -12,6 +12,7 @@ import {
 } from "libfx";
 import { components } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
+import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
 import { createBashTool, prepareTurn } from "./sandbox";
 
@@ -19,11 +20,7 @@ const INLINE_MAX = 32 * 1024;
 const YIELD_BUDGET_MS = 270_000;
 const HALT_POLL_MS = 1_500;
 const MAX_OUTPUT_CONTINUATIONS = 16;
-const STOPPED_TEXT = "Stopped by user";
-const FAIL_TEXT = "Generation failed";
 const REFUSED_TEXT = "Request was refused by the model.";
-const BASE_INSTRUCTIONS =
-  "You are Disposabl, a helpful software engineering assistant with access to a persistent Linux sandbox via `bash` and live web search.";
 
 const toBuf = (b: Uint8Array) => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer;
 const detectImageMime = (b: Uint8Array): string | null =>

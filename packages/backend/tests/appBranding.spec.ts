@@ -1,19 +1,11 @@
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { convexTest } from "convex-test";
 import { defineSchema, mutationGeneric, queryGeneric } from "convex/server";
 import { v } from "convex/values";
-import { createSkillsAdapter } from "libfx/skills";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
-import {
-  BASE_INSTRUCTIONS,
-  DEFAULT_SKILLS,
-  ROLE_PROMPTS,
-  STARTER_APP_ICON_SHA256,
-} from "../convex/agent/config";
+import { BASE_INSTRUCTIONS as LEGACY_BASE_INSTRUCTIONS } from "../convex/agent/config";
+import { BASE_INSTRUCTIONS } from "../convex/v2/components/agent/constants";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import {
   artifactFilename,
@@ -236,25 +228,11 @@ describe("app branding, package names, and artifact filenames", () => {
     expect(remainingIcon).toBeNull();
   });
 
-  test("workflow skills and agent prompts enforce a bespoke app icon different from the starter logo", () => {
-    const starterIconBytes = readFileSync(
-      resolve(import.meta.dirname, "../../../apps/app/public/app-icon.png"),
-    );
-    const starterIconSha = createHash("sha256").update(starterIconBytes).digest("hex");
-    expect(STARTER_APP_ICON_SHA256).toBe(starterIconSha);
-
-    const adapted = createSkillsAdapter(DEFAULT_SKILLS);
-    const workflow = DEFAULT_SKILLS.find((skill) => skill.name === "disposabl-workflow");
-    expect(workflow).toBeDefined();
-    expect(adapted.instructions).toContain(STARTER_APP_ICON_SHA256);
-    expect(workflow!.instructions).toContain("Mandatory Custom App Icon Gate");
-    expect(workflow!.instructions).toContain("create-icon-upload-url");
-    expect(workflow!.instructions).toContain("update-branding");
-    expect(workflow!.instructions).toContain(".app.iconUrl");
-    expect(workflow!.instructions).toContain("readUInt32BE");
-    expect(BASE_INSTRUCTIONS).toContain(STARTER_APP_ICON_SHA256);
-    expect(ROLE_PROMPTS.design).toContain(STARTER_APP_ICON_SHA256);
-    expect(ROLE_PROMPTS.cto).toContain(STARTER_APP_ICON_SHA256);
-    expect(ROLE_PROMPTS.cto).toContain(".app.iconUrl");
+  test("shared agent instructions enforce installed kit docs and bespoke app branding", () => {
+    expect(LEGACY_BASE_INSTRUCTIONS).toBe(BASE_INSTRUCTIONS);
+    expect(BASE_INSTRUCTIONS).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
+    expect(BASE_INSTRUCTIONS).toContain("apps/app/.one/docs/README.md");
+    expect(BASE_INSTRUCTIONS).toContain("packages/backend/node_modules/convex/docs/what-to-use-when.md");
+    expect(BASE_INSTRUCTIONS).toContain("disposabl apps update-branding");
   });
 });

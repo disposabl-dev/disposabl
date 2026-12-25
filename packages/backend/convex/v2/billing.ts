@@ -48,7 +48,8 @@ export const retryDeduct = internalAction({
 export const cancelDelivery = internalMutation({
   args: { jobId: v.id("_scheduled_functions") },
   handler: async (ctx, { jobId }) => {
-    await ctx.scheduler.cancel(jobId);
+    const job = await ctx.db.system.get("_scheduled_functions", jobId);
+    if (job?.state.kind === "pending") await ctx.scheduler.cancel(jobId);
   },
 });
 
