@@ -14,6 +14,8 @@ import { register as registerStateMachines } from "@convex-dev/state-machines/te
 import { register as registerWorkflow } from "@convex-dev/workflow/test";
 import filesSchema from "@disposabl/kit/server/files/schema.js";
 import { convexTest } from "convex-test";
+import { actionGeneric, queryGeneric } from "convex/server";
+import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, components, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
@@ -31,7 +33,22 @@ const filesModules = import.meta.glob([
   "../node_modules/@disposabl/kit/server/files/_generated/*.ts",
 ]);
 const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
-const agentV2Modules = import.meta.glob("../convex/v2/components/agent/**/*.{ts,js}");
+const agentV2Modules = {
+  ...import.meta.glob("../convex/v2/components/agent/**/*.{ts,js}"),
+  "../convex/v2/components/agent/testStorage.ts": async () => ({
+    storeBlob: actionGeneric({
+      args: { bytes: v.bytes() },
+      returns: v.id("_storage"),
+      handler: async (ctx, { bytes }) =>
+        await ctx.storage.store(new Blob([bytes], { type: "application/octet-stream" })),
+    }),
+    hasBlob: queryGeneric({
+      args: { storageId: v.id("_storage") },
+      returns: v.boolean(),
+      handler: async (ctx, { storageId }) => (await ctx.db.system.get("_storage", storageId)) !== null,
+    }),
+  }),
+};
 
 function setupTest() {
   const t = convexTest(schema, modules);
@@ -45,11 +62,11 @@ function setupTest() {
   registerStateMachines(t);
   t.registerComponent("files", filesSchema, filesModules);
   t.registerComponent("publishing", publishingSchema, publishingModules);
-  t.registerComponent("agentV2", agentV2Schema, agentV2Modules);
+  const agentV2Api = t.registerComponent<any>("agentV2", agentV2Schema, agentV2Modules);
   registerAgent(t, "agentV2/agent");
   registerWorkflow(t, "agentV2/workflow");
   registerStateMachines(t, "agentV2/stateMachines");
-  return { t };
+  return { t, agentV2Api };
 }
 
 const DEFAULT_TTL = {
@@ -175,7 +192,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
   });
 
   test("deleteAccount purges sessions, identities, files, agentV2 state/blobs, grants, and owned apps without affecting other users", async () => {
-    const { t } = setupTest();
+    const { t, agentV2Api } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const otherUserId = await t.run((ctx) => ctx.db.insert("users", {}));
 
@@ -242,17 +259,34 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     const otherSent = await otherAuthed.mutation(api.v2.agent.index.sendMessage, {
       message: "keep me",
     });
-    const cpUrl = await t.mutation(components.agentV2.persistence.generateUploadUrl, {});
-    expect(typeof cpUrl).toBe("string");
+    const cpStorageId = await t.action(agentV2Api.testStorage.storeBlob, {
+      bytes: new Uint8Array([9, 8, 7]).buffer,
+    });
+    const journalStorageId = await t.action(agentV2Api.testStorage.storeBlob, {
+      bytes: new Uint8Array([4, 5, 6]).buffer,
+    });
     await t.mutation(components.agentV2.persistence.append, {
       threadId: sent.threadId,
       expected: null,
       idempotencyKey: "k1",
       data: new Uint8Array([1, 2]).buffer,
     });
-    expect(
-      (await t.query(components.agentV2.persistence.load, { threadId: sent.threadId })).records,
-    ).toHaveLength(1);
+    await t.mutation(components.agentV2.persistence.saveCheckpoint, {
+      threadId: sent.threadId,
+      through: "1",
+      storageId: cpStorageId,
+    });
+    await t.mutation(components.agentV2.persistence.append, {
+      threadId: sent.threadId,
+      expected: "1",
+      idempotencyKey: "k2",
+      storageId: journalStorageId,
+    });
+    const loadedBefore = await t.query(components.agentV2.persistence.load, { threadId: sent.threadId });
+    expect(loadedBefore.checkpointThrough).toBe("1");
+    expect(loadedBefore.records).toHaveLength(1);
+    expect(await t.query(agentV2Api.testStorage.hasBlob, { storageId: cpStorageId })).toBe(true);
+    expect(await t.query(agentV2Api.testStorage.hasBlob, { storageId: journalStorageId })).toBe(true);
 
     // Delete victim account
     await authed.mutation(api.v2.users.deleteAccount, {});
@@ -287,7 +321,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
       ),
     ).toEqual([]);
 
-    // Verify agentV2 thread status & persistence records were purged
+    // Verify agentV2 thread status, persistence records, and component storage blobs were purged
     expect(await t.query(components.agentV2.messages.getStatus, { userId })).toEqual({
       threadId: null,
       status: "idle",
@@ -297,6 +331,8 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     expect(
       await t.query(components.agentV2.persistence.load, { threadId: sent.threadId }),
     ).toEqual({ checkpointThrough: null, checkpointUrl: null, records: [] });
+    expect(await t.query(agentV2Api.testStorage.hasBlob, { storageId: cpStorageId })).toBe(false);
+    expect(await t.query(agentV2Api.testStorage.hasBlob, { storageId: journalStorageId })).toBe(false);
 
     // Verify other user's data and agentV2 thread are completely untouched
     expect(await t.query(components.auth.public.listSessions, { userId: otherUserId })).toHaveLength(1);

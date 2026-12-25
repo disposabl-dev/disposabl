@@ -26,7 +26,7 @@ export const getStatus = query({
 });
 
 export const getMessages = query({
-  args: { threadId: v.optional(v.string()), paginationOpts: v.optional(paginationOptsValidator), streamArgs: vStreamArgs },
+  args: { threadId: v.optional(v.string()), paginationOpts: paginationOptsValidator, streamArgs: vStreamArgs },
   returns: messagesReturn,
   handler: async (ctx, { threadId, paginationOpts, streamArgs }): Promise<Infer<typeof messagesReturn>> => {
     const userId = await getAuthUserId(ctx);
@@ -42,7 +42,7 @@ export const getMessages = query({
     return await ctx.runQuery(internal.v2.agent.internal.getMessages, {
       userId,
       ...(threadId !== undefined && { threadId }),
-      ...(paginationOpts !== undefined && { paginationOpts }),
+      paginationOpts,
       ...(streamArgs !== undefined && { streamArgs }),
     });
   },

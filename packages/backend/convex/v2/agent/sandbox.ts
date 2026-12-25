@@ -66,6 +66,7 @@ const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
 const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
 const CUBICLE_PEACH_KEY_FILE = "/dev/shm/.peach-init.key";
+const CANVAS_PREVIEW_CACHE_FILE = "/dev/shm/.disposabl-canvas-preview.json";
 const SANDBOX_SETUP_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/sandbox/setup-disposabl-sandbox.sh";
 const PEACH_CANVAS_URL = "https://raw.githubusercontent.com/disposabl-dev/disposabl/main/scripts/peach-canvas.ts";
 const SETUP_SHA_FILE = "/var/lib/disposabl/setup.sha";
@@ -79,6 +80,13 @@ const lastWarmSyncAt = new Map<string, number>();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const quote = (val: string) => `'${val.replace(/'/g, "'\\''")}'`;
 const clampTimeout = (s?: number) => Math.max(5, Math.min(600, Math.floor(s ?? 300)));
+
+function buildEnvFile(envMap: Record<string, string>): string {
+  return Object.entries(envMap)
+    .filter(([k]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+    .map(([k, val]) => `export ${k}=${quote(val)}`)
+    .join("\n");
+}
 
 export const detectImageMime = (b: Uint8Array): string | null =>
   b.length >= 8 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47
@@ -210,7 +218,7 @@ async function ensureBoat(
   ctx: ActionCtx,
   ref: SandboxRef,
   halted: () => Promise<boolean>,
-  onStarting: () => Promise<void>,
+  onStarting: (sessionId?: string, opts?: { warm?: boolean }) => Promise<void>,
 ) {
   let row = await ctx.runQuery(components.boat.sandboxes.get, ref);
   let kind: "warm" | "create" | "recreate" | "resume" = "warm";
@@ -240,6 +248,8 @@ async function ensureBoat(
       row = (await ctx.runQuery(components.boat.sandboxes.get, ref))!;
     }
   }
+
+  if (kind === "warm") await onStarting(undefined, { warm: true });
 
   const peachKey = env.PEACH_API_KEY?.trim();
   const keyB64 = peachKey ? Buffer.from(peachKey, "utf8").toString("base64") : undefined;
@@ -426,9 +436,11 @@ function createSessionManager({ ctx, userId, login, isHalted }: ShellOptions) {
   const provider = getSandboxProvider();
   async function prepare() {
     let started = false;
-    const onStarting = async (sessionId?: string) => {
-      if (started) return;
-      started = true;
+    let tickScheduled = false;
+    const onStarting = async (sessionId?: string, opts?: { warm?: boolean }) => {
+      if (!opts?.warm) started = true;
+      if (tickScheduled) return;
+      tickScheduled = true;
       const now = Date.now();
       const slot = Math.floor(now / SLOT_MS) + 1;
       const delayMs = Math.max(60_000, slot * SLOT_MS - now);
@@ -469,6 +481,54 @@ function createSessionManager({ ctx, userId, login, isHalted }: ShellOptions) {
   };
 }
 
+async function execSessionCommand(
+  ctx: ActionCtx,
+  ref: SandboxRef,
+  provider: SandboxProvider,
+  box: CubicleBox | null,
+  sessionEnv: Record<string, string>,
+  input: BashToolInput,
+  signal: AbortSignal,
+) {
+  const timeoutSeconds = clampTimeout(input.timeoutSeconds);
+  const wrapped = wrapShellCommand(input.command, input);
+  const secrets = collectSecrets(sessionEnv);
+  let result: SandboxExecResult;
+  if (box) {
+    if (input.transport === "ssh") {
+      if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
+      result = await runViaSsh({
+        sshHost: box.ssh.host,
+        sshUser: box.ssh.user,
+        sshHostKey: box.ssh.hostKey ?? undefined,
+        timeoutSeconds,
+        signal,
+        secrets,
+        command: `${buildEnvFile(sessionEnv)}\n${wrapped}`,
+      });
+    } else {
+      // Stage credentials in tmpfs via /files rather than execCommand's `env` payload,
+      // because Cubicle retains unredacted command history org-wide for 7 days.
+      const client = getCubicleClient();
+      const envFile = `/dev/shm/.dsp-env-${crypto.randomUUID().slice(0, 12)}.sh`;
+      await client.writeFile(box.id, envFile, `${buildEnvFile(sessionEnv)}\n`, "utf8");
+      const cmd = `chmod 0600 ${quote(envFile)} && trap 'rm -f ${quote(envFile)}' EXIT && source ${quote(envFile)} && rm -f ${quote(envFile)}\n${wrapped}`;
+      try {
+        result = await client.execCommand(box.id, { argv: ["bash", "-lc", cmd], timeoutSeconds, signal });
+      } catch (err) {
+        await client.execCommand(box.id, { argv: ["rm", "-f", envFile], timeoutSeconds: 10 }).catch(() => {});
+        throw err;
+      }
+    }
+  } else {
+    await boat.update(ctx, { ...ref, ttlSeconds: BOAT_OPTS.ttlSeconds }).catch(() => {});
+    const r = await boat.exec(ctx, { ...ref, env: sessionEnv, command: wrapped, timeoutSeconds });
+    result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
+  }
+  const clean = (text: string) => trimOutput(redactText(text, secrets));
+  return { provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
+}
+
 export function createShell(options: ShellOptions) {
   const mgr = createSessionManager(options);
   return async (input: BashToolInput, signal: AbortSignal) => {
@@ -476,25 +536,7 @@ export function createShell(options: ShellOptions) {
     const { box, env: sessionEnv } = await mgr.ensure();
     await mgr.guard(signal);
     signal.throwIfAborted();
-    const timeoutSeconds = clampTimeout(input.timeoutSeconds);
-    const wrapped = wrapShellCommand(input.command, input);
-    const secrets = collectSecrets(sessionEnv);
-    let result: SandboxExecResult;
-    if (box) {
-      if (input.transport === "ssh") {
-        if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
-        const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
-        result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, secrets, command: `${exports}\n${wrapped}` });
-      } else {
-        result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds, signal });
-      }
-    } else {
-      await boat.update(options.ctx, { ...mgr.ref, ttlSeconds: BOAT_OPTS.ttlSeconds }).catch(() => {});
-      const r = await boat.exec(options.ctx, { ...mgr.ref, env: sessionEnv, command: wrapped, timeoutSeconds });
-      result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
-    }
-    const clean = (text: string) => trimOutput(redactText(text, secrets));
-    return { provider: mgr.provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
+    return execSessionCommand(options.ctx, mgr.ref, mgr.provider, box, sessionEnv, input, signal);
   };
 }
 
@@ -995,23 +1037,81 @@ export const refreshCubicleTemplate = internalAction({
 });
 
 export const purgeUserSandboxes = internalAction({
-  args: { userId: v.id("users") },
-  handler: async (ctx, { userId }): Promise<void> => {
+  args: { userId: v.id("users"), attempt: v.optional(v.number()) },
+  handler: async (ctx, { userId, attempt = 0 }): Promise<void> => {
     const refs: SandboxRef[] = [
       sandboxRefFor(userId),
       { ownerId: userId, key: `v2:${userId}:${SANDBOX_SNAPSHOT}` },
     ];
+    let failed = false;
     for (const ref of refs) {
       if (env.BOAT_API_KEY.trim()) {
-        await boat.destroy(ctx, ref).catch((e) => { if (!isBoatMissing(e)) throw e; });
+        try {
+          await boat.destroy(ctx, ref);
+        } catch (err) {
+          if (!isBoatMissing(err)) failed = true;
+        }
       }
       if (env.CUBICLE_API_KEY?.trim()) {
-        const box = await getCubicle(ref).catch(() => null);
-        if (box) await getCubicleClient().deleteBox(box.id, { wait: false }).catch(() => {});
+        try {
+          const box = await getCubicle(ref);
+          if (box) {
+            await getCubicleClient().deleteBox(box.id, { wait: false });
+          }
+        } catch (err) {
+          const c = cubicleError(err);
+          if (!c || (c.status !== 404 && c.status !== 410)) failed = true;
+        }
       }
+    }
+    if (failed && attempt < 10) {
+      await ctx.scheduler.runAfter(
+        Math.min(3_600_000, 30_000 * 2 ** attempt),
+        internal.v2.agent.sandbox.purgeUserSandboxes,
+        { userId, attempt: attempt + 1 },
+      );
     }
   },
 });
+
+type CachedCanvasPreview = {
+  port: number;
+  url: string;
+  browserUrl: string;
+  token: string;
+  expiresAt?: string;
+};
+
+async function getOrCreateCubicleCanvasPreview(client: CubicleClient, boxId: string) {
+  // Reuse active preview credentials stored in box tmpfs so repeated `devices start` calls
+  // never rotate the token or disconnect live Canvas browser sessions.
+  try {
+    const [raw, activePreviews] = await Promise.all([
+      client.readFile(boxId, CANVAS_PREVIEW_CACHE_FILE, "utf8").catch(() => null),
+      client.listPreviews(boxId).catch(() => []),
+    ]);
+    if (raw) {
+      const cached = JSON.parse(raw) as Partial<CachedCanvasPreview>;
+      const validExpiry = !cached.expiresAt || Date.parse(cached.expiresAt) > Date.now() + 60_000;
+      const stillActive = activePreviews.some((p) => p.port === 7670 && p.url === cached.url);
+      if (cached.port === 7670 && cached.url && cached.browserUrl && cached.token && validExpiry && stillActive) {
+        return { url: cached.url, browserUrl: cached.browserUrl, token: cached.token };
+      }
+    }
+  } catch {
+    // Fall through and create a fresh preview.
+  }
+  const created = await client.createPreview(boxId, { port: 7670 });
+  const payload: CachedCanvasPreview = {
+    port: 7670,
+    url: created.url,
+    browserUrl: created.browserUrl,
+    token: created.token,
+    ...(created.expiresAt ? { expiresAt: created.expiresAt } : {}),
+  };
+  await client.writeFile(boxId, CANVAS_PREVIEW_CACHE_FILE, JSON.stringify(payload), "utf8").catch(() => {});
+  return { url: created.url, browserUrl: created.browserUrl, token: created.token };
+}
 
 export async function startDeviceSandbox(ctx: ActionCtx, userId: Id<"users">, ttlSeconds: number) {
   await checkCredits(ctx, userId);
@@ -1019,9 +1119,11 @@ export async function startDeviceSandbox(ctx: ActionCtx, userId: Id<"users">, tt
   const providerLabel = formatProviderLabel(provider);
   const ref = sandboxRefFor(userId);
   let started = false;
-  const onStarting = async (sessionId?: string) => {
-    if (started) return;
-    started = true;
+  let tickScheduled = false;
+  const onStarting = async (sessionId?: string, opts?: { warm?: boolean }) => {
+    if (!opts?.warm) started = true;
+    if (tickScheduled) return;
+    tickScheduled = true;
     const now = Date.now();
     const slot = Math.floor(now / SLOT_MS) + 1;
     const delayMs = Math.max(60_000, slot * SLOT_MS - now);
@@ -1068,11 +1170,13 @@ export async function startDeviceSandbox(ctx: ActionCtx, userId: Id<"users">, tt
     }
 
     if (box) {
-      const created = await getCubicleClient().createPreview(box.id, { port: 7670 });
+      const client = getCubicleClient();
+      await client.updateBox(box.id, { pauseOnIdleSeconds: ttlSeconds });
+      const preview = await getOrCreateCubicleCanvasPreview(client, box.id);
       return {
-        canvasUrl: created.url,
-        browserUrl: created.browserUrl,
-        previewToken: created.token,
+        canvasUrl: preview.url,
+        browserUrl: preview.browserUrl,
+        previewToken: preview.token,
         authMode: "cubicle_token" as const,
         provider: "cubicle" as const,
         sandboxId,
@@ -1102,6 +1206,7 @@ export async function heartbeatDeviceSandbox(ctx: ActionCtx, userId: Id<"users">
   if (provider === "cubicle") {
     const box = await getCubicle(ref);
     if (!box || box.state !== "running") return { ok: false, ttlSeconds };
+    await getCubicleClient().updateBox(box.id, { pauseOnIdleSeconds: ttlSeconds });
     return { ok: true, ttlSeconds };
   }
   const row = await ctx.runQuery(components.boat.sandboxes.get, ref);
@@ -1198,25 +1303,7 @@ export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolI
       const { box, env: sessionEnv } = await mgr.ensure();
       await mgr.guard(signal);
       signal.throwIfAborted();
-      const timeoutSeconds = clampTimeout(input.timeoutSeconds);
-      const wrapped = wrapShellCommand(input.command, input);
-      const secrets = collectSecrets(sessionEnv);
-      let result: SandboxExecResult;
-      if (box) {
-        if (input.transport === "ssh") {
-          if (!box.ssh.host) throw new ConvexError("SSH is not enabled for this box.");
-          const exports = Object.entries(sessionEnv).map(([k, val]) => `export ${k}=${quote(val)}`).join("\n");
-          result = await runViaSsh({ sshHost: box.ssh.host, sshUser: box.ssh.user, sshHostKey: box.ssh.hostKey ?? undefined, timeoutSeconds, signal, secrets, command: `${exports}\n${wrapped}` });
-        } else {
-          result = await getCubicleClient().execCommand(box.id, { argv: ["bash", "-lc", wrapped], env: sessionEnv, timeoutSeconds, signal });
-        }
-      } else {
-        await boat.update(options.ctx, { ...mgr.ref, ttlSeconds: BOAT_OPTS.ttlSeconds }).catch(() => {});
-        const r = await boat.exec(options.ctx, { ...mgr.ref, env: sessionEnv, command: wrapped, timeoutSeconds });
-        result = { exitCode: r.exitCode ?? (r.timedOut ? 124 : 1), timedOut: r.timedOut, stdout: r.stdout, stderr: r.stderr };
-      }
-      const clean = (text: string) => trimOutput(redactText(text, secrets));
-      return { provider: mgr.provider, exitCode: result.exitCode, timedOut: result.timedOut, stdout: clean(result.stdout), stderr: clean(result.stderr) };
+      return execSessionCommand(options.ctx, mgr.ref, mgr.provider, box, sessionEnv, input, signal);
     },
   };
 
@@ -1241,8 +1328,13 @@ export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolI
       signal.throwIfAborted();
       let bytes: Uint8Array;
       if (box) {
-        bytes = await getCubicleClient().readFileBytes(box.id, resolvedPath);
+        bytes = await getCubicleClient().readFileBytes(box.id, resolvedPath, MAX_VIEW_IMAGE_BYTES);
       } else {
+        const info = await boat.fileInfo(options.ctx, { ...mgr.ref, path: resolvedPath }).catch(() => null);
+        if (info?.isDir) throw new Error(`Path is a directory, not an image: ${resolvedPath}`);
+        if (typeof info?.size === "number" && info.size > MAX_VIEW_IMAGE_BYTES) {
+          throw new Error(`Image ${resolvedPath} exceeds the 10 MB limit (${Math.round(info.size / 1024)} KB).`);
+        }
         const b64 = await boat.readFile(options.ctx, { ...mgr.ref, path: resolvedPath, encoding: "base64" });
         bytes = new Uint8Array(Buffer.from(b64, "base64"));
       }

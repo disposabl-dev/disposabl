@@ -142,19 +142,16 @@ export const purgeAccount = internalMutation({
       }
     }
 
-    // Delete approved desktop approval links, credentials, store accounts, rate limits, and users doc.
-    const [approvedDesktopRequests, connections, storeAccounts, rateLimits] = await Promise.all([
+    // Delete desktop approval links, credentials, store accounts, rate limits, and users doc.
+    const [userDesktopRequests, connections, storeAccounts, rateLimits] = await Promise.all([
       ctx.db
         .query("desktopRequests")
-        .withIndex("by_state_expiresAt", (q) => q.eq("state.kind", "approved"))
+        .withIndex("by_user", (q) => q.eq("state.userId", userId))
         .collect(),
       ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("storeAccounts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("domainSearchRateLimits").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
     ]);
-    const userDesktopRequests = approvedDesktopRequests.filter(
-      (req) => req.state.kind === "approved" && req.state.userId === userId,
-    );
     for (const req of userDesktopRequests) {
       await desktopRequest.purge(ctx, req._id, { force: true });
     }
