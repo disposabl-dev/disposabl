@@ -33,6 +33,7 @@ import {
 } from "../../states";
 import { runAppSync } from "../connections/internal";
 import { latestV2Deployments, v2DeploymentView, type V2DeploymentView } from "../deployments/internal";
+import { isPreviewBranchClosed } from "../previews/internal";
 import { appConvex, CONVEX_FREE_PROJECT_LIMIT, countConvexTeamProjects, deleteConvexProject, verifyConvexToken } from "../lib/convex";
 import { appGithub, checkGithubRepoExists, deleteGithubRepo, verifyGithubAccess } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
@@ -227,35 +228,13 @@ export async function presentV2AppSummary(
     presentV2App(ctx, app, access),
     latestV2Deployments(ctx, app._id, undefined, app.platforms, { onlySuccess: access === "read" }),
     canSeePreviews
-      ? ctx.db
-          .query("v2Previews")
-          .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending"))
-          .order("desc")
-          .take(100)
+      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).order("desc").take(100)
       : Promise.resolve([]),
     canSeePreviews
-      ? ctx.db
-          .query("v2Previews")
-          .withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published"))
-          .order("desc")
-          .take(100)
+      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).order("desc").take(100)
       : Promise.resolve([]),
   ]);
-  const activePendingCount = pendingPreviews.length
-    ? (
-        await Promise.all(
-          pendingPreviews.map((p) =>
-            ctx.db
-              .query("v2PreviewClosures")
-              .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", p.branch))
-              .unique(),
-          ),
-        )
-      ).filter(
-        (closure) =>
-          closure === null || (closure.reopenedAt !== undefined && closure.reopenedAt > closure.closedAt),
-      ).length
-    : 0;
+  const activePendingCount = (await Promise.all(pendingPreviews.map((p) => isPreviewBranchClosed(ctx, app._id, p.branch)))).filter((closed) => !closed).length;
   const origin = appOrigin(app.state.slug);
   const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));
   return {

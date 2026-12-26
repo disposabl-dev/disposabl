@@ -226,13 +226,8 @@ export const reportJob = internalMutation({
     let staleClosure = false;
     if (event.preview) {
       const { slug, branch } = event.preview;
-      const closure = await ctx.db
-        .query("v2PreviewClosures")
-        .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
-        .unique();
+      const closure = await ctx.db.query("v2PreviewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).unique();
       if (closure && event.createdAt > closure.closedAt) {
-        // Legitimate PR reopen or branch recreation: mark branch active again while keeping the
-        // monotonic closedAt watermark so any still-in-flight pre-close run remains rejected.
         if (closure.reopenedAt === undefined || event.createdAt > closure.reopenedAt) {
           await ctx.db.patch("v2PreviewClosures", closure._id, { reopenedAt: event.createdAt });
         }
@@ -240,37 +235,16 @@ export const reportJob = internalMutation({
         staleClosure = true;
       }
       const existing =
-        (await ctx.db
-          .query("v2Previews")
-          .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
-          .first()) ??
-        (await ctx.db
-          .query("v2Previews")
-          .withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id).eq("slug", slug))
-          .unique());
+        (await ctx.db.query("v2Previews").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).first()) ??
+        (await ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id).eq("slug", slug)).unique());
       if (existing) {
         previewId = existing._id;
-      } else if (staleClosure) {
-        const origin = event.status === "success" ? convexSiteOrigin(event.url) : undefined;
-        const prodOrigin = appConvex(app)?.siteUrl.toLowerCase();
-        // Avoid creating ghost pending preview rows for pre-close non-publishing jobs; only create
-        // a row if this stale build actually deployed a Convex preview URL that must be paused.
-        if (!origin || origin.toLowerCase() === prodOrigin) {
-          return true;
-        }
-        const created = await v2Preview.create(
-          ctx,
-          { appId: app._id, slug, branch, hostname: previewHostname(app.state.slug, slug) },
-          { type: "CREATE" },
-        );
-        previewId = created.id;
       } else {
-        const created = await v2Preview.create(
-          ctx,
-          { appId: app._id, slug, branch, hostname: previewHostname(app.state.slug, slug) },
-          { type: "CREATE" },
-        );
-        previewId = created.id;
+        if (staleClosure) {
+          const origin = event.status === "success" ? convexSiteOrigin(event.url) : undefined;
+          if (!origin || origin.toLowerCase() === appConvex(app)?.siteUrl.toLowerCase()) return true;
+        }
+        previewId = (await v2Preview.create(ctx, { appId: app._id, slug, branch, hostname: previewHostname(app.state.slug, slug) }, { type: "CREATE" })).id;
       }
     }
 
@@ -326,12 +300,7 @@ export const reportJob = internalMutation({
         if (origin && origin.toLowerCase() !== prodOrigin) {
           const latestSuccessfulWeb = await latestSuccessfulNative(ctx, app._id, previewId, "web");
           if (latestSuccessfulWeb?._id === depId) {
-            if (staleClosure) {
-              // Stale pre-close build finished after PR close / branch delete: pause immediately instead of publishing.
-              await v2Preview.trySend(ctx, previewId, { type: "ARCHIVE_STALE_PUBLISH", siteUrl: origin });
-            } else {
-              await v2Preview.trySend(ctx, previewId, { type: "PUBLISH", siteUrl: origin });
-            }
+            await v2Preview.trySend(ctx, previewId, { type: staleClosure ? "ARCHIVE_STALE_PUBLISH" : "PUBLISH", siteUrl: origin });
           }
         }
       }

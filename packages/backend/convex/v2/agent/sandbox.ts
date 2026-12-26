@@ -53,12 +53,7 @@ export type ViewImageToolInput = { path: string };
 export type SandboxFileBridge = {
   prepare: (signal: AbortSignal) => Promise<void>;
   readImage: (path: string, signal: AbortSignal) => Promise<{ resolvedPath: string; mimeType: string; bytes: Uint8Array }>;
-  writeFile: (
-    path: string,
-    bytes: Uint8Array,
-    signal: AbortSignal,
-    opts?: { skipCreditCheck?: boolean },
-  ) => Promise<{ resolvedPath: string }>;
+  writeFile: (path: string, bytes: Uint8Array, signal: AbortSignal, opts?: { skipCreditCheck?: boolean }) => Promise<{ resolvedPath: string }>;
 };
 export type ShellOptions = {
   ctx: ActionCtx;
@@ -1571,9 +1566,7 @@ export function createSandboxRuntime(options: ShellOptions): {
     const check = opts?.skipCreditCheck ? mgr.guardHalted : mgr.guard;
     await check(signal);
     const trimmed = path.trim();
-    if (!trimmed || trimmed.endsWith("/") || /(?:^|\/)\.\.?$/.test(trimmed) || trimmed === "~") {
-      throw new ConvexError("Invalid output file path.");
-    }
+    if (!trimmed || trimmed.endsWith("/") || /(?:^|\/)\.\.?$/.test(trimmed) || trimmed === "~") throw new ConvexError("Invalid output file path.");
     const resolvedPath = resolveSandboxPath(trimmed, mgr.provider);
     const home = mgr.provider === "cubicle" ? "/home/cubicle" : "/home/user";
     if (resolvedPath === "/" || resolvedPath === home) throw new ConvexError("Invalid output file path.");
@@ -1585,43 +1578,27 @@ export function createSandboxRuntime(options: ShellOptions): {
       const client = getCubicleClient();
       if (dir && dir !== "/") {
         const mk = await client.execCommand(box.id, { argv: ["mkdir", "-p", "--", dir], timeoutSeconds: 15, signal });
-        if (mk.exitCode !== 0) {
-          throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
-        }
+        if (mk.exitCode !== 0) throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
       }
       await client.writeFile(box.id, resolvedPath, bytes);
     } else {
       if (dir && dir !== "/") {
         const mk = await boat.exec(options.ctx, { ...mgr.ref, command: `mkdir -p -- ${quote(dir)}`, timeoutSeconds: 15 });
-        if ((mk.exitCode ?? 1) !== 0) {
-          throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
-        }
+        if ((mk.exitCode ?? 1) !== 0) throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
       }
       if (bytes.byteLength > MAX_BOAT_WRITE_BYTES) {
-        const signed = (await boat.uploadUrl(options.ctx, {
-          ...mgr.ref,
-          path: resolvedPath,
-          ttlSeconds: 120,
-        })) as { url?: unknown } | null;
-        const uploadUrl = typeof signed?.url === "string" ? signed.url : "";
-        if (!uploadUrl) throw new Error(`Failed obtaining Boat upload URL for ${resolvedPath}.`);
-        const putRes = await fetch(uploadUrl, {
+        const signed = (await boat.uploadUrl(options.ctx, { ...mgr.ref, path: resolvedPath, ttlSeconds: 120 })) as { url?: unknown } | null;
+        if (typeof signed?.url !== "string" || !signed.url) throw new Error(`Failed obtaining Boat upload URL for ${resolvedPath}.`);
+        const putRes = await fetch(signed.url, {
           method: "PUT",
           headers: { "Content-Type": "application/octet-stream" },
           body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
           redirect: "manual",
           signal,
         });
-        if (!putRes.ok) {
-          throw new Error(`Boat file upload failed for ${resolvedPath} (HTTP ${putRes.status}).`);
-        }
+        if (!putRes.ok) throw new Error(`Boat file upload failed for ${resolvedPath} (HTTP ${putRes.status}).`);
       } else {
-        await boat.writeFile(options.ctx, {
-          ...mgr.ref,
-          path: resolvedPath,
-          content: Buffer.from(bytes).toString("base64"),
-          encoding: "base64",
-        });
+        await boat.writeFile(options.ctx, { ...mgr.ref, path: resolvedPath, content: Buffer.from(bytes).toString("base64"), encoding: "base64" });
       }
     }
     return { resolvedPath };

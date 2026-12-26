@@ -378,42 +378,23 @@ export async function verifyGithubBranchDeleted(
   const apps = await createGithubAppAppsClient();
   let token: string | undefined;
   try {
-    token = (
-      await apps.createInstallationAccessToken({
-        installation_id: installationId,
-        permissions: { contents: "read" },
-      })
-    ).data?.token;
+    token = (await apps.createInstallationAccessToken({ installation_id: installationId, permissions: { contents: "read" } })).data?.token;
   } catch (err) {
-    if (err instanceof RequestError && !isRateLimited(err) && [401, 403, 404, 422].includes(err.status)) {
-      return { deleted: false };
-    }
-    throw new HttpError(
-      err instanceof RequestError
-        ? `GitHub installation token unavailable (HTTP ${err.status}): ${formatGithubMessage(err)}`
-        : "GitHub installation token unavailable.",
-      502,
-    );
+    if (err instanceof RequestError && !isRateLimited(err) && [401, 403, 404, 422].includes(err.status)) return { deleted: false };
+    throw new HttpError(err instanceof RequestError ? `GitHub token failed (HTTP ${err.status}): ${formatGithubMessage(err)}` : "GitHub token unavailable.", 502);
   }
   if (!token) throw new HttpError("GitHub did not grant contents read access.", 502);
-  const client = new GitHub({ auth: token });
   try {
-    await client.rest.repos.getBranch({ owner, repo, branch });
+    await new GitHub({ auth: token }).rest.repos.getBranch({ owner, repo, branch });
     return { deleted: false };
   } catch (err) {
     if (err instanceof RequestError) {
       if (err.status === 404) {
-        const message = (err.response?.data as { message?: unknown } | undefined)?.message;
-        // Only treat GitHub's explicit missing-branch 404 as proof the branch is deleted;
-        // a generic "Not Found" can mean revoked selected-repo access and must not archive a live branch.
-        if (message !== "Branch not found") return { deleted: false };
-        const headerDate = err.response?.headers?.date;
-        const parsed = typeof headerDate === "string" ? Date.parse(headerDate) : NaN;
+        if ((err.response?.data as { message?: unknown } | undefined)?.message !== "Branch not found") return { deleted: false };
+        const parsed = typeof err.response?.headers?.date === "string" ? Date.parse(err.response.headers.date) : NaN;
         return { deleted: true, checkedAt: Number.isFinite(parsed) ? parsed : Date.now() };
       }
-      if (!isRateLimited(err) && [401, 403, 422].includes(err.status)) {
-        return { deleted: false };
-      }
+      if (!isRateLimited(err) && [401, 403, 422].includes(err.status)) return { deleted: false };
       throw new HttpError(`GitHub branch check failed (HTTP ${err.status}): ${formatGithubMessage(err)}`, 502);
     }
     throw new HttpError("GitHub branch check unavailable.", 502);

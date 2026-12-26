@@ -911,502 +911,124 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       const authed = t.withIdentity({ subject: userId });
       const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "prism", repoId: 7711, projectId: 8811 });
 
-      const pausedDeployments: string[] = [];
+      const paused: string[] = [];
       let branchCheckMode: "exists" | "generic_404" | "transient_429_then_deleted" | "deleted" = "deleted";
       let branchCheckAttempts = 0;
-      const branchDeleteCheckedAt = "Sat, 26 Dec 2026 12:05:00 GMT";
+      const checkedDate = "Sat, 26 Dec 2026 12:05:00 GMT";
+      const previewNames = ["preview-pr-42", "preview-branch-feat", "preview-pr-55", "preview-pr-66"];
+
       globalThis.fetch = vi.fn(async (input) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-        if (url === "https://api.github.com/app/installations/101/access_tokens") {
-          return jsonRes({ token: "ghs_tok" }, 201, url);
-        }
+        if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
         if (url === "https://api.github.com/repos/acme-org/prism/branches/feat%2Fcards") {
           branchCheckAttempts++;
-          if (branchCheckMode === "exists") {
-            return jsonRes({ name: "feat/cards" }, 200, url);
-          }
-          if (branchCheckMode === "generic_404") {
-            return jsonRes({ message: "Not Found" }, 404, url);
-          }
-          if (branchCheckMode === "transient_429_then_deleted" && branchCheckAttempts === 1) {
-            return jsonRes({ message: "API rate limit exceeded" }, 429, url);
-          }
-          const res = new Response(JSON.stringify({ message: "Branch not found" }), {
-            status: 404,
-            headers: { "Content-Type": "application/json", Date: branchDeleteCheckedAt },
-          });
+          if (branchCheckMode === "exists") return jsonRes({ name: "feat/cards" }, 200, url);
+          if (branchCheckMode === "generic_404") return jsonRes({ message: "Not Found" }, 404, url);
+          if (branchCheckMode === "transient_429_then_deleted" && branchCheckAttempts === 1) return jsonRes({ message: "Rate limit" }, 429, url);
+          const res = new Response(JSON.stringify({ message: "Branch not found" }), { status: 404, headers: { "Content-Type": "application/json", Date: checkedDate } });
           Object.defineProperty(res, "url", { value: url });
           return res;
         }
-        if (url === "https://api.convex.dev/v1/token_details") {
-          return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
-        }
+        if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
         if (url === "https://api.convex.dev/v1/projects/8811/list_deployments?deploymentType=preview") {
-          return jsonRes(
-            [
-              {
-                id: 1,
-                name: "preview-pr-42",
-                projectId: 8811,
-                deploymentType: "preview",
-                kind: "cloud",
-                deploymentUrl: "https://preview-pr-42.convex.cloud",
-              },
-              {
-                id: 2,
-                name: "preview-branch-feat",
-                projectId: 8811,
-                deploymentType: "preview",
-                kind: "cloud",
-                deploymentUrl: "https://preview-branch-feat.convex.cloud",
-              },
-              {
-                id: 3,
-                name: "preview-pr-55",
-                projectId: 8811,
-                deploymentType: "preview",
-                kind: "cloud",
-                deploymentUrl: "https://preview-pr-55.convex.cloud",
-              },
-              {
-                id: 4,
-                name: "preview-pr-66",
-                projectId: 8811,
-                deploymentType: "preview",
-                kind: "cloud",
-                deploymentUrl: "https://preview-pr-66.convex.cloud",
-              },
-            ],
-            200,
-            url,
-          );
+          return jsonRes(previewNames.map((name, i) => ({ id: i + 1, name, projectId: 8811, deploymentType: "preview", kind: "cloud", deploymentUrl: `https://${name}.convex.cloud` })), 200, url);
         }
-        if (url.endsWith("/api/v1/pause_deployment")) {
-          pausedDeployments.push(url);
-          return jsonRes({}, 200, url);
-        }
+        if (url.endsWith("/api/v1/pause_deployment")) { paused.push(url); return jsonRes({}, 200, url); }
         throw new Error(`Unexpected fetch: ${url}`);
       }) as typeof fetch;
 
-      const sendWebhook = async (event: string, payload: unknown, signatureOverride?: string) => {
-        const raw = JSON.stringify(payload);
-        const signature = signatureOverride ?? (await sign("whsec_preview_test", raw));
+      const hook = async (event: string, payload: unknown, sig?: string) => {
+        const body = JSON.stringify(payload);
         return t.fetch("/webhooks/github", {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "X-GitHub-Event": event,
-            "X-Hub-Signature-256": signature,
-          },
-          body: raw,
+          headers: { "Content-Type": "application/json", "X-GitHub-Event": event, "X-Hub-Signature-256": sig ?? (await sign("whsec_preview_test", body)) },
+          body,
         });
       };
-
-      // Publish both a PR preview (refs/pull/42/merge) and a branch preview (refs/heads/feat/cards).
-      for (const item of [
-        { branch: "refs/pull/42/merge", slug: "feat-cards-42", url: "https://preview-pr-42.convex.site", sha: "pr42sha", runId: 201 },
-        { branch: "refs/heads/feat/cards", slug: "feat-cards", url: "https://preview-branch-feat.convex.site", sha: "brsha", runId: 202 },
-      ]) {
-        await t.mutation(internal.v2.deployments.internal.reportJob, {
-          event: {
-            repositoryId: repoId,
-            installationId: "101",
-            commitSha: item.sha,
-            runId: item.runId,
-            createdAt: 1_000,
-            updatedAt: 2_000,
-            preview: { branch: item.branch, slug: item.slug },
-            platforms: ["web"],
-            type: "native",
-            status: "success",
-            url: item.url,
-          },
+      const flush = async (ms = 1_000) => { await advanceTime(t, ms); await t.finishInProgressScheduledFunctions(); };
+      const report = (p: { branch: string; slug: string; sha: string; runId: number; createdAt: number; updatedAt: number; status: "building" | "success"; url?: string }) =>
+        t.mutation(internal.v2.deployments.internal.reportJob, {
+          event: { repositoryId: repoId, installationId: "101", commitSha: p.sha, runId: p.runId, createdAt: p.createdAt, updatedAt: p.updatedAt, preview: { branch: p.branch, slug: p.slug }, platforms: ["web"], type: "native", status: p.status, ...(p.url ? { url: p.url } : {}) },
         });
-      }
+      const getClosure = (branch: string) =>
+        t.run((ctx) => ctx.db.query("v2PreviewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", branch)).unique());
+      const getRows = (branch: string) =>
+        t.run((ctx) => ctx.db.query("v2Previews").withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", branch)).collect());
 
-      // Invalid signature is rejected with 401.
-      const badSig = await sendWebhook(
-        "pull_request",
-        { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42 } },
-        "sha256=" + "0".repeat(64),
-      );
-      expect(badSig.status).toBe(401);
+      // 1. Publish PR #42 and branch feat/cards; verify auth/filtering guards.
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "pr42", runId: 201, createdAt: 1_000, updatedAt: 2_000, status: "success", url: "https://preview-pr-42.convex.site" });
+      await report({ branch: "refs/heads/feat/cards", slug: "feat-cards", sha: "br", runId: 202, createdAt: 1_000, updatedAt: 2_000, status: "success", url: "https://preview-branch-feat.convex.site" });
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42 } }, "sha256=" + "0".repeat(64))).status).toBe(401);
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "opened", pull_request: { number: 42 } })).status).toBe(204);
+      expect((await hook("pull_request", { installation: { id: 999 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42 } })).status).toBe(204);
+      expect((await authed.query(api.v2.previews.index.list, { appId })).every((p) => p.preview.status === "published")).toBe(true);
 
-      // Non-closed PR action & wrong installation ID do not archive anything.
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "opened",
-            pull_request: { number: 42 },
-          })
-        ).status,
-      ).toBe(204);
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 999 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 42 },
-          })
-        ).status,
-      ).toBe(204);
-      const stillPublished = await authed.query(api.v2.previews.index.list, { appId });
-      expect(stillPublished.every((p) => p.preview.status === "published")).toBe(true);
+      // 2. Close PR #42 -> archives ONLY PR #42; reopen queues build -> stale pre-close build stays archived -> reopened build publishes.
+      const closedAt = Date.parse("2026-12-26T12:00:00Z");
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" } })).status).toBe(204);
+      await flush();
+      const [pr42Row] = await getRows("refs/pull/42/merge");
+      expect(pr42Row?.state.kind).toBe("archived");
+      expect(paused).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
 
-      // Closing PR #42 archives ONLY refs/pull/42/merge and pauses its Convex preview deployment.
-      const pr42ClosedAt = new Date("2026-12-26T12:00:00Z").getTime();
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" },
-          })
-        ).status,
-      ).toBe(204);
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      const afterPrClose = await authed.query(api.v2.previews.index.list, { appId });
-      const prPreview = afterPrClose.find((p) => p.preview.branch === "refs/pull/42/merge");
-      expect(prPreview?.preview.status).toBe("archived");
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
-      expect(afterPrClose.find((p) => p.preview.branch === "refs/heads/feat/cards")?.preview.status).toBe("published");
-      expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "reopen", runId: 204, createdAt: closedAt + 10_000, updatedAt: closedAt + 10_000, status: "building" });
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "stale", runId: 203, createdAt: closedAt - 5_000, updatedAt: closedAt + 11_000, status: "success", url: "https://preview-pr-42.convex.site" });
+      await flush();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", pr42Row!._id)))?.state.kind).toBe("archived");
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "reopen", runId: 204, createdAt: closedAt + 10_000, updatedAt: closedAt + 12_000, status: "success", url: "https://preview-pr-42.convex.site" });
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", pr42Row!._id)))?.state.kind).toBe("published");
 
-      // Reopening PR #42 starts a new build (queued/building) — this keeps the closedAt watermark intact
-      // so a still-in-flight pre-close build finishing BEFORE the reopened build finishes MUST NOT revive the preview!
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr42reopened",
-          runId: 204,
-          createdAt: pr42ClosedAt + 10_000,
-          updatedAt: pr42ClosedAt + 10_000,
-          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
-          platforms: ["web"],
-          type: "native",
-          status: "building",
-        },
-      });
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr42stale",
-          runId: 203,
-          createdAt: pr42ClosedAt - 5_000,
-          updatedAt: pr42ClosedAt + 11_000,
-          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
-          platforms: ["web"],
-          type: "native",
-          status: "success",
-          url: "https://preview-pr-42.convex.site",
-        },
-      });
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
-      expect(pausedDeployments).toEqual(["https://preview-pr-42.convex.cloud/api/v1/pause_deployment"]);
+      // 3. Duplicate old close (< reopenedAt) is ignored; same-second second close (=== reopenedAt) archives & blocks in-flight build.
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" } })).status).toBe(204);
+      await flush();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", pr42Row!._id)))?.state.kind).toBe("published");
+      expect((await getClosure("refs/pull/42/merge"))?.reopenedAt).toBe(closedAt + 10_000);
 
-      // Once the reopened post-close build (createdAt > closedAt) succeeds, PR #42 republishes cleanly.
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr42reopened",
-          runId: 204,
-          createdAt: pr42ClosedAt + 10_000,
-          updatedAt: pr42ClosedAt + 12_000,
-          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
-          platforms: ["web"],
-          type: "native",
-          status: "success",
-          url: "https://preview-pr-42.convex.site",
-        },
-      });
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("published");
+      const secondAt = closedAt + 15_000;
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "sameSec", runId: 2041, createdAt: secondAt, updatedAt: secondAt, status: "building" });
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 42, closed_at: new Date(secondAt).toISOString() } })).status).toBe(204);
+      await flush();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", pr42Row!._id)))?.state.kind).toBe("archived");
+      await report({ branch: "refs/pull/42/merge", slug: "feat-cards-42", sha: "sameSec", runId: 2041, createdAt: secondAt, updatedAt: secondAt + 2_000, status: "success", url: "https://preview-pr-42.convex.site" });
+      await flush();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", pr42Row!._id)))?.state.kind).toBe("archived");
 
-      // A duplicate/redelivered pull_request closed webhook from the earlier close (closedAt <= reopenedAt)
-      // MUST NOT re-archive the reopened preview or clear reopenedAt.
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" },
-          })
-        ).status,
-      ).toBe(204);
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("published");
-      const pr42ClosureAfterDup = await t.run((ctx) =>
-        ctx.db
-          .query("v2PreviewClosures")
-          .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/42/merge"))
-          .unique(),
-      );
-      expect(pr42ClosureAfterDup?.reopenedAt).toBe(pr42ClosedAt + 10_000);
+      // 4. Close while pending (PR #55) & close before first job (PR #66): no leaked preview, late pre-close build pauses immediately.
+      await report({ branch: "refs/pull/55/merge", slug: "pending-55", sha: "pr55", runId: 205, createdAt: closedAt + 20_000, updatedAt: closedAt + 20_000, status: "building" });
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 55, closed_at: new Date(closedAt + 25_000).toISOString() } })).status).toBe(204);
+      expect((await authed.query(api.v2.previews.index.list, { appId })).some((p) => p.preview.branch === "refs/pull/55/merge")).toBe(false);
+      await report({ branch: "refs/pull/55/merge", slug: "pending-55", sha: "pr55", runId: 205, createdAt: closedAt + 20_000, updatedAt: closedAt + 30_000, status: "success", url: "https://preview-pr-55.convex.site" });
+      await flush();
+      expect((await getRows("refs/pull/55/merge"))[0]?.state.kind).toBe("archived");
 
-      // A second close happening in the exact same second as a newly started reopened build (closedAt === reopenedAt)
-      // MUST archive the preview and keep the inclusive cutoff so that same-second build cannot publish later.
-      const pr42SecondBuildAt = pr42ClosedAt + 15_000;
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr42sameSec",
-          runId: 2041,
-          createdAt: pr42SecondBuildAt,
-          updatedAt: pr42SecondBuildAt,
-          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
-          platforms: ["web"],
-          type: "native",
-          status: "building",
-        },
-      });
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 42, closed_at: new Date(pr42SecondBuildAt).toISOString() },
-          })
-        ).status,
-      ).toBe(204);
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr42sameSec",
-          runId: 2041,
-          createdAt: pr42SecondBuildAt,
-          updatedAt: pr42SecondBuildAt + 2_000,
-          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
-          platforms: ["web"],
-          type: "native",
-          status: "success",
-          url: "https://preview-pr-42.convex.site",
-        },
-      });
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      expect((await hook("pull_request", { installation: { id: 101 }, repository: { id: repoId }, action: "closed", pull_request: { number: 66, closed_at: new Date(closedAt + 40_000).toISOString() } })).status).toBe(204);
+      await report({ branch: "refs/pull/66/merge", slug: "early-66", sha: "pr66", runId: 206, createdAt: closedAt + 35_000, updatedAt: closedAt + 36_000, status: "building" });
+      expect(await getRows("refs/pull/66/merge")).toHaveLength(0);
+      await report({ branch: "refs/pull/66/merge", slug: "early-66", sha: "pr66", runId: 206, createdAt: closedAt + 35_000, updatedAt: closedAt + 45_000, status: "success", url: "https://preview-pr-66.convex.site" });
+      await flush();
+      expect((await getRows("refs/pull/66/merge"))[0]?.state.kind).toBe("archived");
 
-      // Race 1: PR #55 closes WHILE its first build is still in progress (pending).
-      // The closed pending row is hidden from list/previewCount, and when the pre-close build finishes it pauses immediately.
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr55sha",
-          runId: 205,
-          createdAt: pr42ClosedAt + 20_000,
-          updatedAt: pr42ClosedAt + 20_000,
-          preview: { branch: "refs/pull/55/merge", slug: "pending-55" },
-          platforms: ["web"],
-          type: "native",
-          status: "building",
-        },
-      });
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 55, closed_at: new Date(pr42ClosedAt + 25_000).toISOString() },
-          })
-        ).status,
-      ).toBe(204);
-      const listWhileClosedPending = await authed.query(api.v2.previews.index.list, { appId });
-      expect(listWhileClosedPending.some((p) => p.preview.branch === "refs/pull/55/merge")).toBe(false);
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr55sha",
-          runId: 205,
-          createdAt: pr42ClosedAt + 20_000,
-          updatedAt: pr42ClosedAt + 30_000,
-          preview: { branch: "refs/pull/55/merge", slug: "pending-55" },
-          platforms: ["web"],
-          type: "native",
-          status: "success",
-          url: "https://preview-pr-55.convex.site",
-        },
-      });
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      const pr55Row = (await authed.query(api.v2.previews.index.list, { appId })).find(
-        (p) => p.preview.branch === "refs/pull/55/merge",
-      );
-      expect(pr55Row?.preview.status).toBe("archived");
-      expect(pausedDeployments).toContain("https://preview-pr-55.convex.cloud/api/v1/pause_deployment");
-
-      // Race 2: PR #66 closes BEFORE any workflow_job creates a preview row.
-      // No ghost preview row is created on close or pre-close building, and a late pre-close success pauses immediately.
-      expect(
-        (
-          await sendWebhook("pull_request", {
-            installation: { id: 101 },
-            repository: { id: repoId },
-            action: "closed",
-            pull_request: { number: 66, closed_at: new Date(pr42ClosedAt + 40_000).toISOString() },
-          })
-        ).status,
-      ).toBe(204);
-      expect(
-        await t.run((ctx) =>
-          ctx.db
-            .query("v2Previews")
-            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/66/merge"))
-            .collect(),
-        ),
-      ).toHaveLength(0);
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr66sha",
-          runId: 206,
-          createdAt: pr42ClosedAt + 35_000,
-          updatedAt: pr42ClosedAt + 36_000,
-          preview: { branch: "refs/pull/66/merge", slug: "early-close-66" },
-          platforms: ["web"],
-          type: "native",
-          status: "building",
-        },
-      });
-      expect(
-        await t.run((ctx) =>
-          ctx.db
-            .query("v2Previews")
-            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/66/merge"))
-            .collect(),
-        ),
-      ).toHaveLength(0);
-      await t.mutation(internal.v2.deployments.internal.reportJob, {
-        event: {
-          repositoryId: repoId,
-          installationId: "101",
-          commitSha: "pr66sha",
-          runId: 206,
-          createdAt: pr42ClosedAt + 35_000,
-          updatedAt: pr42ClosedAt + 45_000,
-          preview: { branch: "refs/pull/66/merge", slug: "early-close-66" },
-          platforms: ["web"],
-          type: "native",
-          status: "success",
-          url: "https://preview-pr-66.convex.site",
-        },
-      });
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
-      const pr66Row = (await authed.query(api.v2.previews.index.list, { appId })).find(
-        (p) => p.preview.branch === "refs/pull/66/merge",
-      );
-      expect(pr66Row?.preview.status).toBe("archived");
-      expect(pausedDeployments).toContain("https://preview-pr-66.convex.cloud/api/v1/pause_deployment");
-
-      // Tag delete and default-branch delete are ignored cleanly.
-      const pausedBeforeDeleteChecks = pausedDeployments.length;
-      expect(
-        (
-          await sendWebhook("delete", {
-            installation: { id: 101 },
-            repository: { id: repoId, default_branch: "main" },
-            ref_type: "tag",
-            ref: "v1.0.0",
-          })
-        ).status,
-      ).toBe(204);
-      expect(
-        (
-          await sendWebhook("delete", {
-            installation: { id: 101 },
-            repository: { id: repoId, default_branch: "main" },
-            ref_type: "branch",
-            ref: "main",
-          })
-        ).status,
-      ).toBe(204);
-      expect(pausedDeployments).toHaveLength(pausedBeforeDeleteChecks);
-
-      // If a delayed delete webhook arrives AFTER the branch was already recreated on GitHub (200),
-      // or GitHub returns a generic access-revoked 404 ("Not Found"), ignore it so the live preview is untouched.
+      // 5. Branch delete: ignore tag, default branch, recreated branch (200), and access-revoked 404; durably retry 429 & archive on "Branch not found" 404.
+      const deletePayload = { installation: { id: 101 }, repository: { id: repoId, default_branch: "main", name: "prism", owner: { login: "acme-org" } }, ref_type: "branch", ref: "feat/cards" };
+      expect((await hook("delete", { ...deletePayload, ref_type: "tag", ref: "v1.0.0" })).status).toBe(204);
+      expect((await hook("delete", { ...deletePayload, ref: "main" })).status).toBe(204);
       for (const mode of ["exists", "generic_404"] as const) {
         branchCheckMode = mode;
-        expect(
-          (
-            await sendWebhook("delete", {
-              installation: { id: 101 },
-              repository: { id: repoId, default_branch: "main", name: "prism", owner: { login: "acme-org" } },
-              ref_type: "branch",
-              ref: "feat/cards",
-            })
-          ).status,
-        ).toBe(204);
-        await advanceTime(t, 1_000);
-        await t.finishInProgressScheduledFunctions();
-        expect(
-          (await authed.query(api.v2.previews.index.list, { appId })).find(
-            (p) => p.preview.branch === "refs/heads/feat/cards",
-          )?.preview.status,
-        ).toBe("published");
-        expect(
-          await t.run((ctx) =>
-            ctx.db
-              .query("v2PreviewClosures")
-              .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
-              .unique(),
-          ),
-        ).toBeNull();
+        expect((await hook("delete", deletePayload)).status).toBe(204);
+        await flush();
+        expect((await getRows("refs/heads/feat/cards"))[0]?.state.kind).toBe("published");
+        expect(await getClosure("refs/heads/feat/cards")).toBeNull();
       }
-
-      // Deleting branch feat/cards with a transient GitHub 429 on the first verification attempt durably
-      // retries in the background, confirms "Branch not found" 404, records GitHub's Date watermark, and pauses Convex.
       branchCheckMode = "transient_429_then_deleted";
       branchCheckAttempts = 0;
-      expect(
-        (
-          await sendWebhook("delete", {
-            installation: { id: 101 },
-            repository: { id: repoId, default_branch: "main", name: "prism", owner: { login: "acme-org" } },
-            ref_type: "branch",
-            ref: "feat/cards",
-          })
-        ).status,
-      ).toBe(204);
-      // First attempt hits 429 and schedules backoff retry; advance past the first retry delay.
-      await advanceTime(t, 1_000);
-      await t.finishInProgressScheduledFunctions();
+      expect((await hook("delete", deletePayload)).status).toBe(204);
+      await flush();
       expect(branchCheckAttempts).toBe(1);
-      await advanceTime(t, V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS[0] + 1_000);
-      await t.finishInProgressScheduledFunctions();
+      await flush(V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS[0] + 1_000);
       expect(branchCheckAttempts).toBe(2);
-      const afterBranchDelete = await authed.query(api.v2.previews.index.list, { appId });
-      const branchPreview = afterBranchDelete.find((p) => p.preview.branch === "refs/heads/feat/cards");
-      expect(branchPreview?.preview.status).toBe("archived");
-      expect((await t.run((ctx) => ctx.db.get("v2Previews", branchPreview!.preview.previewId)))?.state.kind).toBe("archived");
-      const branchClosure = await t.run((ctx) =>
-        ctx.db
-          .query("v2PreviewClosures")
-          .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
-          .unique(),
-      );
-      expect(branchClosure?.closedAt).toBe(Date.parse(branchDeleteCheckedAt));
-      expect(pausedDeployments).toEqual([
+      expect((await getRows("refs/heads/feat/cards"))[0]?.state.kind).toBe("archived");
+      expect((await getClosure("refs/heads/feat/cards"))?.closedAt).toBe(Date.parse(checkedDate));
+      expect(paused).toEqual([
         "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-55.convex.cloud/api/v1/pause_deployment",
