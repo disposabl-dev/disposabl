@@ -5,10 +5,11 @@ import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, query, type ActionCtx, type QueryCtx } from "../_generated/server";
 import { internalMutation, platform } from "../functions";
-import { deploymentNameFromSiteUrl } from "../lib/convex";
+import { deploymentNameFromSiteUrl } from "../v2/lib/convex";
 import { appOrigin, convexSiteOrigin, defaultPackageName, ensure } from "../lib/core";
 import { appAuthSettings, secretTarget, v2AppId } from "../schema";
 import { readAccount } from "../v2/lib/account";
+import { primaryVerifiedDomain } from "../v2/lib/domains";
 import { resolveAppleAuth, sealAppAppleAuth } from "../v2/lib/apple";
 import { appConvex, syncConvexEnvVars } from "../v2/lib/convex";
 import { SCOPES, unsealOrThrow } from "../v2/lib/crypto";
@@ -147,13 +148,11 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
   const [account, appConn, domains, secretRows] = await Promise.all([
     readAccount(ctx, userId),
     ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).unique(),
-    ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
+    ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
     ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
   ]);
 
-  const activeConvexDomain =
-    domains.find((d) => d.state.kind === "active" && d.routingMode === "convex" && d.isPrimary) ??
-    domains.find((d) => d.state.kind === "active" && d.routingMode === "convex");
+  const activeConvexDomain = primaryVerifiedDomain(domains);
   const convexOrigin = convexSiteOrigin(app.convexSiteUrl);
   const oauthOrigin = activeConvexDomain ? `https://${activeConvexDomain.hostname}` : (convexOrigin ?? appOrigin(app.slug));
   const usesConvexSiteCallback = !activeConvexDomain && Boolean(convexOrigin);

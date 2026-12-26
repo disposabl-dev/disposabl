@@ -47,6 +47,10 @@ type Env = {
   readonly B2_SECRET_ACCESS_KEY: string | undefined;
   readonly BOAT_API_KEY: string;
   readonly BOAT_WEBHOOK_SECRET: string | undefined;
+  readonly CLOUDFLARE_ACCOUNT_ID: string | undefined;
+  readonly CLOUDFLARE_API_TOKEN: string | undefined;
+  readonly CLOUDFLARE_OAUTH_CLIENT_ID: string | undefined;
+  readonly CLOUDFLARE_OAUTH_CLIENT_SECRET: string | undefined;
   readonly CONNECTIONS_ENCRYPTION_KEY: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_ID: string | undefined;
   readonly CONVEX_OAUTH_CLIENT_SECRET: string | undefined;

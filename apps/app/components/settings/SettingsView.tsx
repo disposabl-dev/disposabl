@@ -46,6 +46,7 @@ function LiveSettingsBody({
   const [appleOpen, setAppleOpen] = useState(initialSection === 'apple')
   const [googleOpen, setGoogleOpen] = useState(initialSection === 'google')
   const [connectingProvider, setConnectingProvider] = useState<'github' | 'convex' | null>(null)
+  const [disconnectingCloudflare, setDisconnectingCloudflare] = useState(false)
 
   const [appleTeamId, setAppleTeamId] = useState('')
   const [appleKeyId, setAppleKeyId] = useState('')
@@ -206,6 +207,20 @@ function LiveSettingsBody({
     }
   }
 
+  const handleDisconnectCloudflare = async () => {
+    if (disconnectingCloudflare) return
+    setDisconnectingCloudflare(true)
+    hapticSelection()
+    try {
+      await disconnectSlot({ slot: 'cloudflare' })
+      showToast('Cloudflare disconnected', 'neutral')
+    } catch (err) {
+      showToast(settingsErrorMessage(err), 'error')
+    } finally {
+      setDisconnectingCloudflare(false)
+    }
+  }
+
   const handleDisconnectGoogle = async () => {
     setSavingGoogle(true)
     setGoogleError(null)
@@ -303,6 +318,27 @@ function LiveSettingsBody({
                   : 'Connect'}
             </button>
           </div>
+
+          {accountConn?.cloudflare ? (
+            <div className="ds-settings-row">
+              <div className="ds-row" style={{ gap: 12, minWidth: 0, flex: 1 }}>
+                <Glyph name="globe" size={18} color="var(--ds-ink)" />
+                <div className="ds-col" style={{ gap: 4, minWidth: 0 }}>
+                  <span className="ds-settings-row-title">Cloudflare</span>
+                  <span className="ds-settings-row-sub">{accountConn.cloudflare.accountName}</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                disabled={disconnectingCloudflare}
+                style={{ color: 'var(--ds-error)' }}
+                onClick={() => void handleDisconnectCloudflare()}
+              >
+                {disconnectingCloudflare ? 'Disconnecting…' : 'Disconnect'}
+              </button>
+            </div>
+          ) : null}
         </div>
       </section>
 

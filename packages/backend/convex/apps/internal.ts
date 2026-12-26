@@ -17,7 +17,7 @@ import {
   MAX_DNS_LABEL,
   normalizePackageName,
 } from "../lib/core";
-import { appDomain as appDomainMachine, deployment as deploymentMachine, preview as previewMachine } from "../machines";
+import { deployment as deploymentMachine, preview as previewMachine, v2Domain as v2DomainMachine } from "../machines";
 import schema, { v2Github } from "../schema";
 import { presentedDeployment } from "../states";
 import { deleteApp, deleteFields, deleteResult } from "./actions";
@@ -247,9 +247,9 @@ export const purgeRecords = internalMutation({
     for (const c of v2AppConns) {
       await ctx.db.delete("v2AppConnections", c._id);
     }
-    const domains = await ctx.db.query("appDomains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
+    const domains = await ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).take(25);
     for (const dom of domains) {
-      await appDomainMachine.purge(ctx, dom._id, { force: true });
+      await v2DomainMachine.purge(ctx, dom._id, { force: true });
     }
     if (domains.length === 25) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
     if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {

@@ -9,11 +9,11 @@ flowchart LR
   desktopRequest["desktopRequest<br/>desktopRequests.state"]
   preview["preview<br/>previews.state"]
   deployment["deployment<br/>deployments.state"]
-  appDomain["appDomain<br/>appDomains.state"]
   v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
   v2App["v2App<br/>v2Apps.state"]
   v2Preview["v2Preview<br/>v2Previews.state"]
   v2Deployment["v2Deployment<br/>v2Deployments.state"]
+  v2Domain["v2Domain<br/>v2Domains.state"]
   deployment -.->|"WEB_PENDING (ignore)"| preview
   deployment -.->|"WEB_PUBLISHED (ignore)"| preview
 ```
@@ -315,77 +315,9 @@ From `skipped`:
 - `JOB_SUCCEEDED(runId, runCreatedAt, createdAt, updatedAt, url?) (server)` [isLateOrNewerJob] → `success`. Accepts a late success result or a newer successful job.
 - `JOB_ERRORED(runId, runCreatedAt, createdAt, updatedAt, errorMessage) (server)` [isLateOrNewerJob] → `error`. Accepts a late error result or a newer failed job.
 
-## appDomain
-
-A custom domain attached to a Disposabl app, progressing from DNS setup through Convex or Free Disposabl Edge verification to active HTTPS routing.
-
-```mermaid
-stateDiagram-v2
-  direction LR
-  state "pending_dns" as pending_dns
-  pending_dns : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, lastCheckedAt, nextCheckAt, checkoutUrl?
-  note right of pending_dns
-Domain is connected to the app and
-waiting for DNS records, ownership
-verification, or Convex custom domain
-validation.
-  end note
-  state "active" as active
-  active : dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, verifiedAt, lastCheckedAt, convexVerifiedAt?
-  note right of active
-Domain DNS and ownership checks passed
-and HTTPS traffic is actively routed to
-the app.
-  end note
-  state "error" as error
-  error : errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, failedAt, lastCheckedAt, checkoutUrl?
-  note right of error
-Domain setup encountered a recoverable
-error and can be retried or refreshed.
-  end note
-  [*] --> pending_dns : START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
-  pending_dns --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
-  pending_dns --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / enterActive
-  pending_dns --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
-  pending_dns --> pending_dns : SET_PRIMARY(isPrimary) (server) / setPrimaryPending
-  active --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / refreshActive
-  active --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
-  active --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
-  active --> active : SET_PRIMARY(isPrimary) (server) / setPrimaryActive
-  error --> pending_dns : MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server) / enterPendingDns
-  error --> active : MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server) / enterActive
-  error --> error : MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server) / enterError
-  error --> error : SET_PRIMARY(isPrimary) (server) / setPrimaryError
-```
-
-How a row is born:
-
-- `START_CONNECT(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Connects a custom domain and records the DNS entries required for verification.
-
-From `pending_dns`:
-
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` stays put. Refreshes DNS verification diagnostics while remaining in pending DNS verification.
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` → `error`. Records a recoverable Convex or DNS verification error.
-- `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this pending domain is marked as primary.
-
-From `active`:
-
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` stays put. Refreshes verification timestamps, routing mode, and Convex custom domain sync details on an active domain.
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` → `error`. Records a recoverable Convex or DNS verification error.
-- `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this active domain is marked as primary.
-
-From `error`:
-
-- `MARK_PENDING_DNS(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, checkoutUrl?) (server)` → `pending_dns`. Updates DNS verification diagnostics while waiting for records and SSL to finish propagating.
-- `MARK_ACTIVE(routingMode?, dnsRecords, convexSyncStatus, convexPlanNote?, statusSummary, convexVerifiedAt?) (server)` → `active`. Marks the custom domain verified and actively routing traffic over HTTPS.
-- `MARK_ERROR(routingMode?, errorMessage, dnsRecords, convexSyncStatus, convexPlanNote?, checkoutUrl?) (server)` stays put. Updates the error message and DNS diagnostics while remaining in the error state.
-- `SET_PRIMARY(isPrimary) (server)` stays put. Updates whether this errored domain is marked as primary.
-
 ## v2ConnectionFlow
 
-Short-lived v2 GitHub or Convex OAuth handshake from link generation through one-time claim and persistence.
+Short-lived v2 GitHub, Convex, or Cloudflare OAuth handshake from link generation through one-time claim and persistence.
 
 ```mermaid
 stateDiagram-v2
@@ -808,3 +740,45 @@ From `skipped`:
 - `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] → `building`. Moves into building when a newer CI job runs.
 - `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Accepts a late success result or a newer successful job.
 - `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Accepts a late error result or a newer failed job.
+
+## v2Domain
+
+A custom domain attached to a Convex deployment, starting unverified with automatic DNS recheck backoff until Convex verifies it permanently.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "unverified" as unverified
+  unverified : lastCheckedAt, nextCheckAt, checkCount
+  note right of unverified
+Domain is registered on Convex and
+waiting for DNS records to propagate and
+pass Convex validation. Can still be
+removed while unverified.
+  end note
+  state "verified" as verified
+  verified : verifiedAt, lastCheckedAt
+  note right of verified
+Domain has been verified by Convex and
+is permanently locked against
+modification or removal.
+  end note
+  [*] --> unverified : LINK (server) / startUnverified
+  [*] --> verified : LINK_VERIFIED(verifiedAt) (server) / startVerified
+  unverified --> unverified : SYNC_UNVERIFIED (server) / refreshUnverified
+  unverified --> verified : MARK_VERIFIED(verifiedAt) (server) / enterVerified
+  unverified --> unverified : RECHECK at nextCheckAt / bumpRecheck, starts job enqueueVerify
+  verified --> [*]
+```
+
+How a row is born:
+
+- `LINK (server)` → `unverified`. Links a custom domain in the unverified state and schedules automatic DNS verification checks.
+- `LINK_VERIFIED(verifiedAt) (server)` → `verified`. Links a custom domain that Convex has already verified.
+
+From `unverified`:
+
+- The clock sends `RECHECK` at nextCheckAt. Triggers a background Convex custom domain revalidation check with exponential backoff.
+- `SYNC_UNVERIFIED (server)` stays put. Records a live verification check that is still unverified and resets the recheck schedule.
+- `MARK_VERIFIED(verifiedAt) (server)` → `verified`. Marks the domain verified once Convex confirms DNS ownership and routing.
+- `RECHECK at nextCheckAt` stays put. Advances the backoff recheck deadline and schedules a background Convex verification check.
