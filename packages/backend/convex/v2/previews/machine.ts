@@ -4,6 +4,8 @@ import { internal } from "../../_generated/api";
 import schema from "../../schema";
 
 export const V2_PREVIEW_ARCHIVE_MS = 14 * 24 * 60 * 60 * 1000;
+export const V2_PREVIEW_PAUSE_WATCHDOG_MS = 2 * 60_000;
+export const V2_PREVIEW_PAUSE_RETRY_DELAYS_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000, 60 * 60_000] as const;
 
 export const v2Preview = defineMachine(
   schema,
@@ -18,7 +20,14 @@ export const v2Preview = defineMachine(
         PUBLISH: { siteUrl: v.string() },
         ARCHIVE: {},
         RESUME: {},
+        PAUSE_SUCCEEDED: { archivedAt: v.number() },
+        PAUSE_FAILED: { archivedAt: v.number(), attempt: v.number() },
       },
+    },
+    guards: {
+      matchesArchival: "Ignoring stale pause completion from an earlier archival.",
+      matchesPauseAttempt: "Ignoring stale pause failure from an earlier or superseded attempt.",
+      hasPauseRetriesLeft: "Pause retry budget is exhausted.",
     },
     states: {
       start: {
@@ -53,21 +62,74 @@ export const v2Preview = defineMachine(
             description: "Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.",
           },
           ARCHIVE: {
-            to: "archived",
+            to: "archiving",
             effect: "archive",
             job: "pauseRemote",
-            description: "Archives the preview and pauses its Convex preview deployment.",
+            description: "Starts archiving the preview and pausing its Convex preview deployment.",
           },
           ARCHIVE_DUE: {
-            to: "archived",
+            to: "archiving",
             effect: "archive",
             job: "pauseRemote",
-            description: "Automatically archives the preview and pauses its Convex preview deployment after 14 days.",
+            description: "Automatically archives the preview and starts pausing its Convex preview deployment after 14 days.",
+          },
+        },
+      },
+      archiving: {
+        description: "Preview is archived and pausing its remote Convex preview deployment with automatic backoff retries on transient provider errors.",
+        timers: {
+          PAUSE_RETRY_DUE: {
+            at: "pauseRetryAt",
+            description: "Retries pausing the remote Convex preview deployment after a transient failure or watchdog timeout.",
+          },
+        },
+        on: {
+          PAUSE_SUCCEEDED: {
+            to: "archived",
+            guard: "matchesArchival",
+            effect: "completeArchive",
+            description: "Finalizes archival once Convex confirms the preview deployment is paused (or no longer present).",
+          },
+          PAUSE_FAILED: [
+            {
+              guard: ["matchesPauseAttempt", "hasPauseRetriesLeft"],
+              effect: "schedulePauseRetry",
+              description: "Schedules a backoff retry after a transient Convex pause failure.",
+            },
+            {
+              to: "archived",
+              guard: "matchesPauseAttempt",
+              effect: "completeArchive",
+              description: "Stops retrying once the pause retry budget is exhausted.",
+            },
+          ],
+          PAUSE_RETRY_DUE: [
+            {
+              guard: "hasPauseRetriesLeft",
+              effect: "retryPause",
+              job: "pauseRemote",
+              description: "Dispatches the next Convex pause attempt while this archival is still current.",
+            },
+            {
+              to: "archived",
+              effect: "completeArchive",
+              description: "Stops retrying once the pause retry budget is exhausted.",
+            },
+          ],
+          RESUME: {
+            to: "published",
+            effect: "resume",
+            description: "Restores the preview to published with a fresh 14-day window after unpausing Convex.",
+          },
+          PUBLISH: {
+            to: "published",
+            effect: "publish",
+            description: "Republishes the preview when a new web build succeeds.",
           },
         },
       },
       archived: {
-        description: "Archived preview older than 14 days; can be resumed via Convex unpause or republished by a new commit.",
+        description: "Archived preview older than 14 days with its Convex preview deployment paused; can be resumed via Convex unpause or republished by a new commit.",
         on: {
           RESUME: {
             to: "published",
@@ -84,6 +146,11 @@ export const v2Preview = defineMachine(
     },
   },
   {
+    guards: {
+      matchesArchival: (_ctx, { state, event }) => state.archivedAt === event.archivedAt,
+      matchesPauseAttempt: (_ctx, { state, event }) => state.archivedAt === event.archivedAt && state.pauseAttempts === event.attempt,
+      hasPauseRetriesLeft: (_ctx, { state }) => state.pauseAttempts <= V2_PREVIEW_PAUSE_RETRY_DELAYS_MS.length,
+    },
     effects: {
       publish: async (_ctx, { event }) => {
         const now = Date.now();
@@ -94,10 +161,32 @@ export const v2Preview = defineMachine(
           archiveAt: now + V2_PREVIEW_ARCHIVE_MS,
         };
       },
-      archive: async (_ctx, { state }) => ({
+      archive: async (_ctx, { state }) => {
+        const now = Date.now();
+        return {
+          kind: "archiving",
+          siteUrl: state.siteUrl,
+          archivedAt: now,
+          pauseAttempts: 1,
+          pauseRetryAt: now + V2_PREVIEW_PAUSE_WATCHDOG_MS,
+        };
+      },
+      completeArchive: async (_ctx, { state }) => ({
         kind: "archived",
         siteUrl: state.siteUrl,
-        archivedAt: Date.now(),
+        archivedAt: state.archivedAt,
+      }),
+      schedulePauseRetry: async (_ctx, { state }) => {
+        const delay = V2_PREVIEW_PAUSE_RETRY_DELAYS_MS[state.pauseAttempts - 1] ?? V2_PREVIEW_PAUSE_WATCHDOG_MS;
+        return {
+          ...state,
+          pauseRetryAt: Date.now() + delay,
+        };
+      },
+      retryPause: async (_ctx, { state }) => ({
+        ...state,
+        pauseAttempts: state.pauseAttempts + 1,
+        pauseRetryAt: Date.now() + V2_PREVIEW_PAUSE_WATCHDOG_MS,
       }),
       resume: async (_ctx, { state }) => {
         const now = Date.now();
@@ -111,8 +200,12 @@ export const v2Preview = defineMachine(
     },
     jobs: {
       pauseRemote: async (ctx, { id, next }) => {
-        if (next.kind === "archived") {
-          await ctx.scheduler.runAfter(0, internal.v2.previews.internal.pauseRemote, { previewId: id });
+        if (next.kind === "archiving") {
+          await ctx.scheduler.runAfter(0, internal.v2.previews.internal.pauseRemote, {
+            previewId: id,
+            archivedAt: next.archivedAt,
+            attempt: next.pauseAttempts,
+          });
         }
       },
     },

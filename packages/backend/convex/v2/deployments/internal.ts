@@ -17,6 +17,7 @@ import {
 import { v2Deployment, v2Preview } from "../../machines";
 import { deploymentType, platform as platformValidator } from "../../states";
 import { readAccount } from "../lib/account";
+import { appConvex } from "../lib/convex";
 import { appGithub } from "../lib/github";
 
 const PLATFORMS = ["web", "ios", "android", "macos"] as const;
@@ -239,7 +240,8 @@ export const reportJob = internalMutation({
 
       if (applied && plat === "web" && event.status === "success" && previewId && depId) {
         const origin = convexSiteOrigin(event.url);
-        if (origin) {
+        const prodOrigin = appConvex(app)?.siteUrl.toLowerCase();
+        if (origin && origin.toLowerCase() !== prodOrigin) {
           const latestSuccessfulWeb = await latestSuccessfulNative(ctx, app._id, previewId, "web");
           if (latestSuccessfulWeb?._id === depId) {
             await v2Preview.trySend(ctx, previewId, { type: "PUBLISH", siteUrl: origin });

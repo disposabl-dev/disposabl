@@ -242,15 +242,58 @@ function cloudUrlFromSiteUrl(siteUrl: string): string {
   return `https://${match[1].toLowerCase()}.convex.cloud`;
 }
 
-async function setConvexDeploymentPaused(
+async function setConvexPreviewDeploymentPaused(
   userId: Id<"users">,
   conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
   siteUrl: string,
   paused: boolean,
 ): Promise<void> {
+  const expectedCloudUrl = cloudUrlFromSiteUrl(siteUrl);
   const tokenRes = await verifyConvexToken(userId, conn);
   if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
-  const endpoint = `${cloudUrlFromSiteUrl(siteUrl)}/api/v1/${paused ? "pause_deployment" : "unpause_deployment"}`;
+
+  // Resolve deployments for this specific app's project and require a cloud preview deployment
+  // so untrusted job output can never pause/unpause prod or another app's deployment in the same team.
+  const listed = await convexApi<unknown>(`/v1/projects/${projectId}/list_deployments?deploymentType=preview`, {
+    headers: { Authorization: `Bearer ${tokenRes.data}`, Accept: "application/json" },
+  });
+  if (!listed.ok) {
+    if (paused && listed.status === 404) return;
+    throw new ConvexError(`[${listed.errorCode}] ${listed.message}`);
+  }
+  const rows = Array.isArray(listed.data) ? listed.data : [];
+  const hostPrefix = expectedCloudUrl.slice("https://".length, -".convex.cloud".length);
+  const matched = rows.find((item) => {
+    if (!item || typeof item !== "object") return false;
+    const rec = item as {
+      projectId?: unknown;
+      deploymentType?: unknown;
+      kind?: unknown;
+      name?: unknown;
+      deploymentUrl?: unknown;
+    };
+    if (rec.projectId !== projectId || rec.deploymentType !== "preview") return false;
+    if (rec.kind !== undefined && rec.kind !== "cloud") return false;
+    if (typeof rec.deploymentUrl === "string") {
+      return rec.deploymentUrl.trim().replace(/\/+$/, "").toLowerCase() === expectedCloudUrl;
+    }
+    return typeof rec.name === "string" && rec.name.trim().toLowerCase() === hostPrefix;
+  }) as { deploymentUrl?: string } | undefined;
+
+  if (!matched) {
+    if (paused) return;
+    throw new ConvexError(
+      "Convex preview deployment not found in this app's project. Push a commit or re-run the preview workflow to recreate it.",
+    );
+  }
+
+  const targetOrigin =
+    typeof matched.deploymentUrl === "string" &&
+    /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)?\.convex\.cloud\/?$/i.test(matched.deploymentUrl.trim())
+      ? matched.deploymentUrl.trim().replace(/\/+$/, "")
+      : expectedCloudUrl;
+  const endpoint = `${targetOrigin}/api/v1/${paused ? "pause_deployment" : "unpause_deployment"}`;
   const res = await fetch(endpoint, {
     method: "POST",
     headers: { Authorization: `Convex ${tokenRes.data}` },
@@ -278,14 +321,16 @@ async function setConvexDeploymentPaused(
 export const pauseConvexDeployment = (
   userId: Id<"users">,
   conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
   siteUrl: string,
-) => setConvexDeploymentPaused(userId, conn, siteUrl, true);
+) => setConvexPreviewDeploymentPaused(userId, conn, projectId, siteUrl, true);
 
 export const unpauseConvexDeployment = (
   userId: Id<"users">,
   conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
   siteUrl: string,
-) => setConvexDeploymentPaused(userId, conn, siteUrl, false);
+) => setConvexPreviewDeploymentPaused(userId, conn, projectId, siteUrl, false);
 
 export async function deleteConvexProject(
   userId: Id<"users">,

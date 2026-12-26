@@ -415,6 +415,13 @@ export const v2PreviewState = v.union(
     archiveAt: v.number(),
   }),
   v.object({
+    kind: v.literal("archiving"),
+    siteUrl: v.string(),
+    archivedAt: v.number(),
+    pauseAttempts: v.number(),
+    pauseRetryAt: v.number(),
+  }),
+  v.object({
     kind: v.literal("archived"),
     siteUrl: v.string(),
     archivedAt: v.number(),

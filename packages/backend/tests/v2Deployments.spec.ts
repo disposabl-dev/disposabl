@@ -13,7 +13,7 @@ import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
 import { sealSecret } from "../convex/lib/core";
 import schema from "../convex/schema";
 import { V2_DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/v2/deployments/machine";
-import { V2_PREVIEW_ARCHIVE_MS } from "../convex/v2/previews/machine";
+import { V2_PREVIEW_ARCHIVE_MS, V2_PREVIEW_PAUSE_RETRY_DELAYS_MS } from "../convex/v2/previews/machine";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 const TEST_SITE_URL = "https://some.convex.site";
@@ -572,23 +572,62 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(await authed.query(api.v2.apps.index.get, { appId })).toBeNull();
   });
 
-  test("v2/previews auto-archives after 14 days (pausing Convex) and resumes via Convex unpause", async () => {
+  test("v2/previews auto-archives after 14 days, retries transient pause 5xx, verifies project ownership, and resumes via Convex unpause", async () => {
     const { t } = setupTest();
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
-    const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "arch", platforms: ["web"] });
+    const { appId, repoId, projectId } = await seedReadyV2App(t, userId, { slug: "arch", platforms: ["web"] });
 
     let pauseCalls = 0;
     let unpauseCalls = 0;
+    let unauthorizedPauseCalls = 0;
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
       if (url === "https://api.convex.dev/v1/token_details") return jsonRes({ type: "teamToken", teamId: 42 }, 200, url);
+      if (url === `https://api.convex.dev/v1/projects/${projectId}/list_deployments?deploymentType=preview`) {
+        return jsonRes(
+          [
+            {
+              id: 1,
+              name: "prev-arch",
+              projectId,
+              deploymentType: "preview",
+              kind: "cloud",
+              deploymentUrl: "https://prev-arch.convex.cloud",
+            },
+            {
+              id: 2,
+              name: "arch-prod",
+              projectId,
+              deploymentType: "prod",
+              kind: "cloud",
+              deploymentUrl: "https://arch-prod.convex.cloud",
+            },
+            {
+              id: 3,
+              name: "other-app-prev",
+              projectId: projectId + 999,
+              deploymentType: "preview",
+              kind: "cloud",
+              deploymentUrl: "https://other-app-prev.convex.cloud",
+            },
+          ],
+          200,
+          url,
+        );
+      }
       if (url === "https://prev-arch.convex.cloud/api/v1/pause_deployment" && init?.method === "POST") {
         pauseCalls++;
+        // First pause attempt hits transient 503 -> must retry via PAUSE_RETRY_DUE
+        if (pauseCalls === 1) return jsonRes({ message: "Temporary outage" }, 503, url);
         return jsonRes({}, 200, url);
       }
       if (url === "https://prev-arch.convex.cloud/api/v1/unpause_deployment" && init?.method === "POST") {
         unpauseCalls++;
+        return jsonRes({}, 200, url);
+      }
+      if (url.includes("/pause_deployment") || url.includes("/unpause_deployment")) {
+        unauthorizedPauseCalls++;
         return jsonRes({}, 200, url);
       }
       throw new Error(`Unexpected fetch: ${init?.method ?? "GET"} ${url}`);
@@ -614,18 +653,27 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(live.preview.status).toBe("published");
     expect(live.preview.archiveAt).toBeDefined();
 
-    // Advance 14 days -> ARCHIVE_DUE timer archives preview and pauses Convex preview deployment
+    // Advance 14 days -> ARCHIVE_DUE transitions to archiving, first pause hits 503 and schedules PAUSE_RETRY_DUE
     await advanceTime(t, V2_PREVIEW_ARCHIVE_MS + 1_000);
     await t.finishInProgressScheduledFunctions();
-
-    const archived = await authed.query(api.v2.previews.index.get, { previewId: live.preview.previewId });
-    expect(archived?.preview.status).toBe("archived");
-    expect(archived?.preview.archivedAt).toBeDefined();
     expect(pauseCalls).toBe(1);
+    const pendingRetry = await t.run((ctx) => ctx.db.get("v2Previews", live.preview.previewId));
+    expect(pendingRetry?.state.kind).toBe("archiving");
+    if (pendingRetry?.state.kind === "archiving") {
+      expect(pendingRetry.state.pauseRetryAt).toBeGreaterThan(Date.now());
+    }
+
+    // Advance past first retry backoff -> PAUSE_RETRY_DUE retries pause, succeeds, and transitions to archived
+    await advanceTime(t, V2_PREVIEW_PAUSE_RETRY_DELAYS_MS[0] + 1_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(pauseCalls).toBe(2);
+    const pausedRow = await t.run((ctx) => ctx.db.get("v2Previews", live.preview.previewId));
+    expect(pausedRow?.state.kind).toBe("archived");
+
     expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toBeNull();
     expect(await t.query(internal.deployments.feedback.resolveTarget, { issuer: "https://prev-arch.convex.cloud" })).toBeNull();
 
-    // Calling resume unpauses Convex and restores published status with a fresh 14-day window
+    // Calling resume verifies project ownership, unpauses Convex, and restores published with a fresh 14-day window
     const resumed = await authed.action(api.v2.previews.index.resume, { previewId: live.preview.previewId });
     expect(unpauseCalls).toBe(1);
     expect(resumed.preview.status).toBe("published");
@@ -633,6 +681,31 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     expect(await t.query(api.gateway.index.resolve, { hostname: "arch--feat-99.disposabl.xyz" })).toEqual({
       origin: "https://prev-arch.convex.site",
     });
+
+    // Foreign or prod deployment URLs reported by a workflow MUST NEVER be paused or unpaused!
+    await t.mutation(internal.v2.deployments.internal.reportJob, {
+      event: {
+        repositoryId: repoId,
+        installationId: "101",
+        commitSha: "bbb222",
+        runId: 401,
+        createdAt: 3_000,
+        updatedAt: 4_000,
+        preview: { branch: "refs/pull/100/merge", slug: "spoof-100" },
+        platforms: ["web"],
+        type: "native",
+        status: "success",
+        url: "https://other-app-prev.convex.site",
+      },
+    });
+    const spoofPreview = (await authed.query(api.v2.previews.index.list, { appId })).find((p) => p.preview.slug === "spoof-100")!;
+    await advanceTime(t, V2_PREVIEW_ARCHIVE_MS + 1_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(unauthorizedPauseCalls).toBe(0);
+    await expect(authed.action(api.v2.previews.index.resume, { previewId: spoofPreview.preview.previewId })).rejects.toThrow(
+      /not found in this app's project/i,
+    );
+    expect(unauthorizedPauseCalls).toBe(0);
   });
 
   test("v2/apps delete fences atomic claim, restores retry_wait checkpoint on pre-delete failure, and keeps deleting once remote delete is sent", async () => {

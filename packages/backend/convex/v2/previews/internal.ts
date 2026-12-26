@@ -3,7 +3,7 @@ import { internal } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { internalAction, type QueryCtx } from "../../_generated/server";
 import { internalMutation, internalQuery, platform } from "../../functions";
-import { brandDeployment, ensure } from "../../lib/core";
+import { brandDeployment, ensure, HttpError } from "../../lib/core";
 import { v2Preview } from "../../machines";
 import schema from "../../schema";
 import { latestV2Deployments, v2DeploymentView } from "../deployments/internal";
@@ -38,10 +38,10 @@ export function presentV2Preview(p: Doc<"v2Previews">): Infer<typeof v2PreviewVi
     branch: p.branch,
     hostname: p.hostname,
     url: `https://${p.hostname}`,
-    status: p.state.kind,
+    status: p.state.kind === "archiving" ? "archived" : p.state.kind,
     ...(p.state.kind === "published"
       ? { siteUrl: p.state.siteUrl, publishedAt: p.state.publishedAt, archiveAt: p.state.archiveAt }
-      : p.state.kind === "archived"
+      : p.state.kind === "archived" || p.state.kind === "archiving"
         ? { siteUrl: p.state.siteUrl, archivedAt: p.state.archivedAt }
         : {}),
     createdAt: p._creationTime,
@@ -96,7 +96,7 @@ export const markResumed = internalMutation({
     if (!preview) return null;
     const app = await ctx.db.get("v2Apps", preview.appId);
     if (!app || app.userId !== userId || app.state.kind === "deleting") return null;
-    if (preview.state.kind === "archived" && preview.state.siteUrl === expectedSiteUrl) {
+    if ((preview.state.kind === "archived" || preview.state.kind === "archiving") && preview.state.siteUrl === expectedSiteUrl) {
       await v2Preview.trySend(ctx, previewId, { type: "RESUME" });
     }
     const updated = await ctx.db.get("v2Previews", previewId);
@@ -104,17 +104,56 @@ export const markResumed = internalMutation({
   },
 });
 
-export const pauseRemote = internalAction({
-  args: { previewId: v.id("v2Previews") },
+export const recordPauseResult = internalMutation({
+  args: {
+    previewId: v.id("v2Previews"),
+    archivedAt: v.number(),
+    attempt: v.number(),
+    outcome: v.union(v.literal("done"), v.literal("retry")),
+  },
   returns: v.null(),
-  handler: async (ctx, { previewId }) => {
+  handler: async (ctx, { previewId, archivedAt, attempt, outcome }) => {
+    await v2Preview.trySend(
+      ctx,
+      previewId,
+      outcome === "done" ? { type: "PAUSE_SUCCEEDED", archivedAt } : { type: "PAUSE_FAILED", archivedAt, attempt },
+    );
+    return null;
+  },
+});
+
+export const pauseRemote = internalAction({
+  args: { previewId: v.id("v2Previews"), archivedAt: v.number(), attempt: v.number() },
+  returns: v.null(),
+  handler: async (ctx, { previewId, archivedAt, attempt }) => {
     const data = await ctx.runQuery(internal.v2.previews.internal.getResumeContext, { previewId });
-    if (!data || data.preview.state.kind !== "archived" || data.app.state.kind === "deleting" || !data.account?.convex) return null;
-    const appTeamId = appConvex(data.app)?.teamId;
-    if (appTeamId !== undefined && data.account.convex.teamId !== appTeamId) return null;
-    await pauseConvexDeployment(data.app.userId, data.account.convex, data.preview.state.siteUrl).catch((err) => {
-      console.error(`[v2/previews] pauseRemote failed for ${previewId}:`, err);
-    });
+    if (
+      !data ||
+      data.preview.state.kind !== "archiving" ||
+      data.preview.state.archivedAt !== archivedAt ||
+      data.preview.state.pauseAttempts !== attempt ||
+      data.app.state.kind === "deleting"
+    ) {
+      return null;
+    }
+    const cx = appConvex(data.app);
+    if (!cx || !data.account?.convex || data.account.convex.teamId !== cx.teamId) {
+      await ctx.runMutation(internal.v2.previews.internal.recordPauseResult, { previewId, archivedAt, attempt, outcome: "done" });
+      return null;
+    }
+    try {
+      await pauseConvexDeployment(data.app.userId, data.account.convex, cx.projectId, data.preview.state.siteUrl);
+      await ctx.runMutation(internal.v2.previews.internal.recordPauseResult, { previewId, archivedAt, attempt, outcome: "done" });
+    } catch (err) {
+      const transient = err instanceof HttpError;
+      console.error(`[v2/previews] pauseRemote ${transient ? "transient failure" : "failed"} for ${previewId}:`, err);
+      await ctx.runMutation(internal.v2.previews.internal.recordPauseResult, {
+        previewId,
+        archivedAt,
+        attempt,
+        outcome: transient ? "retry" : "done",
+      });
+    }
     return null;
   },
 });
@@ -135,12 +174,13 @@ export const list = platform.internalQuery({
   handler: async (ctx, { userId, appId }) => {
     const app = await ctx.db.get("v2Apps", appId);
     if (!app || app.userId !== userId) return [];
-    const [pending, published, archived] = await Promise.all([
+    const [pending, published, archiving, archived] = await Promise.all([
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).order("desc").take(25),
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).order("desc").take(50),
+      ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archiving")).order("desc").take(50),
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(50),
     ]);
-    const previews = [...pending, ...published, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
+    const previews = [...pending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
     return Promise.all(previews.map((p) => resolvePreview(ctx, p)));
   },
 });
@@ -160,14 +200,15 @@ export const resume = platform.internalAction({
       ensure(entry, "Preview not found.", 404);
       return entry;
     }
-    ensure(preview.state.kind === "archived", "Preview has not been published yet.", 400);
-    const appTeamId = appConvex(app)?.teamId;
+    ensure(preview.state.kind === "archived" || preview.state.kind === "archiving", "Preview has not been published yet.", 400);
+    const cx = appConvex(app);
+    ensure(cx, "App Convex project is not provisioned yet.", 400);
     ensure(
-      account?.convex && (appTeamId === undefined || account.convex.teamId === appTeamId),
+      account?.convex && account.convex.teamId === cx.teamId,
       'Connect the Convex team that owns this app via v2/connections/startFlow with provider="convex" first.',
       400,
     );
-    await unpauseConvexDeployment(userId, account.convex, preview.state.siteUrl);
+    await unpauseConvexDeployment(userId, account.convex, cx.projectId, preview.state.siteUrl);
     const resumed = await ctx.runMutation(internal.v2.previews.internal.markResumed, {
       userId,
       previewId,

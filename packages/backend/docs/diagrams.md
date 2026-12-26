@@ -630,18 +630,34 @@ Preview has a live web deployment;
 automatically archives after 14 days
 without a new web publish.
   end note
+  state "archiving" as archiving
+  archiving : siteUrl, archivedAt, pauseAttempts, pauseRetryAt
+  note right of archiving
+Preview is archived and pausing its
+remote Convex preview deployment with
+automatic backoff retries on transient
+provider errors.
+  end note
   state "archived" as archived
   archived : siteUrl, archivedAt
   note right of archived
-Archived preview older than 14 days; can
-be resumed via Convex unpause or
+Archived preview older than 14 days with
+its Convex preview deployment paused;
+can be resumed via Convex unpause or
 republished by a new commit.
   end note
   [*] --> pending : CREATE (server)
   pending --> published : PUBLISH(siteUrl) (server) / publish
   published --> published : PUBLISH(siteUrl) (server) / publish
-  published --> archived : ARCHIVE (server) / archive, starts job pauseRemote
-  published --> archived : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
+  published --> archiving : ARCHIVE (server) / archive, starts job pauseRemote
+  published --> archiving : ARCHIVE_DUE at archiveAt / archive, starts job pauseRemote
+  archiving --> archived : PAUSE_SUCCEEDED(archivedAt) (server) [matchesArchival] / completeArchive
+  archiving --> archiving : PAUSE_FAILED(archivedAt, attempt) (server) [1. matchesPauseAttempt, hasPauseRetriesLeft] / schedulePauseRetry
+  archiving --> archived : PAUSE_FAILED(archivedAt, attempt) (server) [2. matchesPauseAttempt] / completeArchive
+  archiving --> archiving : PAUSE_RETRY_DUE at pauseRetryAt [1. hasPauseRetriesLeft] / retryPause, starts job pauseRemote
+  archiving --> archived : PAUSE_RETRY_DUE at pauseRetryAt [else] / completeArchive
+  archiving --> published : RESUME (server) / resume
+  archiving --> published : PUBLISH(siteUrl) (server) / publish
   archived --> published : RESUME (server) / resume
   archived --> published : PUBLISH(siteUrl) (server) / publish
 ```
@@ -658,8 +674,19 @@ From `published`:
 
 - The clock sends `ARCHIVE_DUE` at archiveAt. Archives the preview and pauses its Convex deployment after 14 days.
 - `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and resets the 14-day archival deadline when a newer web build succeeds.
-- `ARCHIVE (server)` → `archived`. Archives the preview and pauses its Convex preview deployment.
-- `ARCHIVE_DUE at archiveAt` → `archived`. Automatically archives the preview and pauses its Convex preview deployment after 14 days.
+- `ARCHIVE (server)` → `archiving`. Starts archiving the preview and pausing its Convex preview deployment.
+- `ARCHIVE_DUE at archiveAt` → `archiving`. Automatically archives the preview and starts pausing its Convex preview deployment after 14 days.
+
+From `archiving`:
+
+- The clock sends `PAUSE_RETRY_DUE` at pauseRetryAt. Retries pausing the remote Convex preview deployment after a transient failure or watchdog timeout.
+- `PAUSE_SUCCEEDED(archivedAt) (server)` [matchesArchival] → `archived`. Finalizes archival once Convex confirms the preview deployment is paused (or no longer present).
+- `PAUSE_FAILED(archivedAt, attempt) (server)` [1. matchesPauseAttempt, hasPauseRetriesLeft] stays put. Schedules a backoff retry after a transient Convex pause failure.
+- `PAUSE_FAILED(archivedAt, attempt) (server)` [2. matchesPauseAttempt] → `archived`. Stops retrying once the pause retry budget is exhausted.
+- `PAUSE_RETRY_DUE at pauseRetryAt` [1. hasPauseRetriesLeft] stays put. Dispatches the next Convex pause attempt while this archival is still current.
+- `PAUSE_RETRY_DUE at pauseRetryAt` [else] → `archived`. Stops retrying once the pause retry budget is exhausted.
+- `RESUME (server)` → `published`. Restores the preview to published with a fresh 14-day window after unpausing Convex.
+- `PUBLISH(siteUrl) (server)` → `published`. Republishes the preview when a new web build succeeds.
 
 From `archived`:
 
