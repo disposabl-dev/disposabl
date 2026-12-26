@@ -5,8 +5,7 @@ import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, env, internalAction, internalMutation, internalQuery, mutation, query, type ActionCtx } from "../_generated/server";
 import { getOwnedApp } from "../apps/internal";
-import { getConnections } from "../connections/internal";
-import { resolveStorePublishingCredentials } from "../connections/stores";
+import { readAccount, resolveStorePublishingCredentials } from "../v2/lib/account";
 import { platform } from "../functions";
 import { ensure } from "../lib/core";
 import {
@@ -189,7 +188,7 @@ export const getSummary = query({
     if (!app) return null;
     const [summary, conns] = await Promise.all([
       ctx.runQuery(components.publishing.lib.getAppSummary, { appId: String(appId) }),
-      getConnections(ctx, userId),
+      readAccount(ctx, userId),
     ]);
     return {
       ...summary,
@@ -211,7 +210,7 @@ export const getDetails = query({
     if (!app) return null;
     const [details, conns] = await Promise.all([
       ctx.runQuery(components.publishing.lib.getAppDetails, { appId: String(appId) }),
-      getConnections(ctx, userId),
+      readAccount(ctx, userId),
     ]);
     return {
       ...details,
@@ -233,7 +232,7 @@ export const getDetailsForUser = platform.internalQuery({
     if (!app) return null;
     const [details, conns] = await Promise.all([
       ctx.runQuery(components.publishing.lib.getAppDetails, { appId: String(appId) }),
-      getConnections(ctx, userId),
+      readAccount(ctx, userId),
     ]);
     return {
       ...details,
@@ -272,12 +271,14 @@ export const connectApple = action({
         privateKey: input.privateKey.trim(),
       },
     });
-    await ctx.runAction(internal.connections.stores.saveAppleForUser, {
+    await ctx.runAction(internal.v2.connections.internal.save, {
       userId,
-      issuerId: input.issuerId.trim(),
-      keyId: input.keyId.trim(),
-      privateKey: input.privateKey.trim(),
-      ...(input.p12 && input.password ? { p12: input.p12, password: input.password } : {}),
+      apple: {
+        issuerId: input.issuerId.trim(),
+        keyId: input.keyId.trim(),
+        apiKey: input.privateKey.trim(),
+        ...(input.p12 && input.password ? { iosCert: { p12: input.p12, password: input.password } } : {}),
+      },
     });
     return { issuerId: input.issuerId.trim(), apps: verified.apps };
   },
@@ -308,11 +309,11 @@ export const connectPlay = action({
       verified = check.ok;
       reportingAvailable = check.reportingAvailable;
     }
-    const saved = await ctx.runAction(internal.connections.stores.savePlayForUser, {
+    const saved = await ctx.runAction(internal.v2.connections.internal.save, {
       userId,
-      serviceAccountJson: serviceAccountJson.trim(),
+      play: { serviceAccount: serviceAccountJson.trim() },
     });
-    return { clientEmail: saved.clientEmail, verified, reportingAvailable };
+    return { clientEmail: saved.play!.clientEmail, verified, reportingAvailable };
   },
 });
 

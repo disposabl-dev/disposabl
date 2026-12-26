@@ -14,7 +14,6 @@ export const platform = v.union(
 );
 
 export const oauthProvider = v.union(v.literal("github"), v.literal("convex"));
-export const provider = v.union(v.literal("github"), v.literal("convex"), v.literal("apple"), v.literal("play"));
 export const deploymentType = v.union(v.literal("ota"), v.literal("native"));
 
 export const deploymentArtifact = v.object({

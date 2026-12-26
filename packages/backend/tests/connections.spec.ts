@@ -86,7 +86,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    const flow = await authed.action(api.connections.index.startFlow, { provider: "convex" });
+    const flow = await authed.action(api.v2.connections.index.startFlow, { provider: "convex" });
     const authUrl = new URL(flow.url);
     expect(authUrl.origin + authUrl.pathname).toBe("https://dashboard.convex.dev/oauth/authorize/team");
     expect(authUrl.searchParams.get("redirect_uri")).toBe(`${TEST_SITE_URL}/webhooks/connections/convex`);
@@ -110,7 +110,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     expect(await res.text()).toContain("Convex connected");
 
     const saved = await t.run((ctx) =>
-      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
     );
     expect(saved?.convex?.teamId).toBe(42);
     expect(saved?.convex?.teamSlug).toBe("acme-team");
@@ -121,7 +121,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    const flow = await authed.action(api.connections.index.startFlow, { provider: "github" });
+    const flow = await authed.action(api.v2.connections.index.startFlow, { provider: "github" });
     const authUrl = new URL(flow.url);
     expect(authUrl.origin + authUrl.pathname).toBe("https://github.com/login/oauth/authorize");
     expect(authUrl.searchParams.get("redirect_uri")).toBe(`${TEST_SITE_URL}/webhooks/connections/github`);
@@ -146,7 +146,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     );
 
     // Flow must remain pending so the subsequent install callback can complete it
-    const pendingRow = await t.run((ctx) => ctx.db.query("connectionFlows").unique());
+    const pendingRow = await t.run((ctx) => ctx.db.query("v2ConnectionFlows").unique());
     expect(pendingRow?.state.kind).toBe("pending");
   });
 
@@ -155,7 +155,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
-    const flow = await authed.action(api.connections.index.startFlow, { provider: "github" });
+    const flow = await authed.action(api.v2.connections.index.startFlow, { provider: "github" });
     const state = new URL(flow.url).searchParams.get("state")!;
 
     globalThis.fetch = vi.fn(async (input) => {
@@ -205,7 +205,7 @@ describe("GitHub and Convex OAuth connection flows", () => {
     expect(await doneRes.text()).toContain("GitHub connected");
 
     const saved = await t.run((ctx) =>
-      ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique(),
     );
     expect(saved?.github).toEqual({
       owner: "disposabl-dev",

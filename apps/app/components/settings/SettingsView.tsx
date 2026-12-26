@@ -1,5 +1,5 @@
 import { plans } from '@disposabl/legacy-ui/payments'
-import { useAction, useQuery } from 'convex/react'
+import { useAction, useMutation, useQuery } from 'convex/react'
 import { platform } from 'one'
 import { useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
@@ -9,8 +9,6 @@ import {
   extractGoogleFromJson,
   maskClientId,
   settingsErrorMessage,
-  type AccountAuthDetails,
-  type AccountStoreDetails,
 } from '../../lib/settingsData'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
@@ -38,15 +36,9 @@ function LiveSettingsBody({
     showToast,
   } = useWorkspace()
   const { value: scheme, set: setScheme, canToggle: canToggleScheme } = useAppScheme()
-  const authDetails = useQuery(api.connections.auth.details, isAuthenticated ? {} : 'skip') as
-    AccountAuthDetails | undefined
-  const storeDetails = useQuery(
-    api.connections.index.storeDetails,
-    isAuthenticated ? {} : 'skip',
-  ) as AccountStoreDetails | undefined
-  const saveAppleAuth = useAction(api.connections.auth.saveAppleAuth)
-  const saveGoogleAuth = useAction(api.connections.auth.saveGoogleAuth)
-  const disconnectAuth = useAction(api.connections.auth.disconnect)
+  const accountConn = useQuery(api.v2.connections.index.get, isAuthenticated ? {} : 'skip')
+  const saveConnection = useAction(api.v2.connections.index.save)
+  const disconnectSlot = useMutation(api.v2.connections.index.disconnect)
 
   const activePlanName = activePlan
     ? (plans.find((p) => p.id === activePlan)?.name ?? activePlan)
@@ -57,7 +49,6 @@ function LiveSettingsBody({
 
   const [appleTeamId, setAppleTeamId] = useState('')
   const [appleKeyId, setAppleKeyId] = useState('')
-  const [appleDefaultServicesId, setAppleDefaultServicesId] = useState('')
   const [applePrivateKey, setApplePrivateKey] = useState('')
   const [appleFileName, setAppleFileName] = useState('')
   const [savingApple, setSavingApple] = useState(false)
@@ -69,15 +60,14 @@ function LiveSettingsBody({
   const [savingGoogle, setSavingGoogle] = useState(false)
   const [googleError, setGoogleError] = useState<string | null>(null)
 
-  const savedApple = authDetails?.appleAuth ?? null
-  const savedGoogle = authDetails?.googleAuth ?? null
+  const savedApple = accountConn?.appleAuth ?? null
+  const savedGoogle = accountConn?.googleAuth ?? null
 
   const openAppleEditor = () => {
     hapticSelection()
     if (!appleOpen && savedApple) {
       setAppleTeamId((v) => v || savedApple.teamId)
       setAppleKeyId((v) => v || savedApple.keyId)
-      setAppleDefaultServicesId((v) => v || (savedApple.defaultServicesId ?? ''))
     }
     setAppleError(null)
     setAppleOpen((v) => !v)
@@ -148,17 +138,19 @@ function LiveSettingsBody({
     setSavingApple(true)
     setAppleError(null)
     try {
-      const res = await saveAppleAuth({
-        teamId: (appleTeamId || savedApple?.teamId || '').trim(),
-        keyId: (appleKeyId || savedApple?.keyId || '').trim() || undefined,
-        privateKey: applePrivateKey.trim() || undefined,
-        fileName: appleFileName || undefined,
-        defaultServicesId: appleDefaultServicesId.trim(),
+      const res = await saveConnection({
+        appleAuth: {
+          teamId: (appleTeamId || savedApple?.teamId || '').trim() || undefined,
+          keyId: (appleKeyId || savedApple?.keyId || '').trim() || undefined,
+          privateKey: applePrivateKey.trim() || undefined,
+          fileName: appleFileName || undefined,
+        },
       })
       hapticNotification('success')
-      setAppleTeamId(res.teamId)
-      setAppleKeyId(res.keyId)
-      setAppleDefaultServicesId(res.defaultServicesId ?? '')
+      if (res.appleAuth) {
+        setAppleTeamId(res.appleAuth.teamId)
+        setAppleKeyId(res.appleAuth.keyId)
+      }
       setApplePrivateKey('')
       setAppleFileName('')
       setAppleOpen(false)
@@ -175,10 +167,9 @@ function LiveSettingsBody({
     setSavingApple(true)
     setAppleError(null)
     try {
-      await disconnectAuth({ provider: 'apple' })
+      await disconnectSlot({ slot: 'appleAuth' })
       setAppleTeamId('')
       setAppleKeyId('')
-      setAppleDefaultServicesId('')
       setApplePrivateKey('')
       setAppleOpen(false)
       showToast('Apple Sign-In disconnected', 'neutral')
@@ -194,13 +185,15 @@ function LiveSettingsBody({
     setSavingGoogle(true)
     setGoogleError(null)
     try {
-      const res = await saveGoogleAuth({
-        clientId: googleClientId.trim() || undefined,
-        clientSecret: googleClientSecret.trim() || undefined,
-        clientSecretJson: googleJson.trim() || undefined,
+      const res = await saveConnection({
+        googleAuth: {
+          clientId: googleClientId.trim() || undefined,
+          clientSecret: googleClientSecret.trim() || undefined,
+          clientSecretJson: googleJson.trim() || undefined,
+        },
       })
       hapticNotification('success')
-      setGoogleClientId(res.clientId)
+      if (res.googleAuth) setGoogleClientId(res.googleAuth.clientId)
       setGoogleClientSecret('')
       setGoogleJson('')
       setGoogleOpen(false)
@@ -217,7 +210,7 @@ function LiveSettingsBody({
     setSavingGoogle(true)
     setGoogleError(null)
     try {
-      await disconnectAuth({ provider: 'google' })
+      await disconnectSlot({ slot: 'googleAuth' })
       setGoogleClientId('')
       setGoogleClientSecret('')
       setGoogleJson('')
@@ -324,7 +317,7 @@ function LiveSettingsBody({
                   <span className="ds-settings-row-title">Sign in with Apple</span>
                   <span className="ds-settings-row-sub">
                     {savedApple
-                      ? `Team ${savedApple.teamId} · Key ${savedApple.keyId}${savedApple.defaultServicesId ? ` · ${savedApple.defaultServicesId}` : ''}`
+                      ? `Team ${savedApple.teamId} · Key ${savedApple.keyId}`
                       : 'Save Team ID & .p8 key once, reuse on every app'}
                   </span>
                 </div>
@@ -368,18 +361,6 @@ function LiveSettingsBody({
                     />
                   </label>
                 </div>
-
-                <label className="ds-settings-field">
-                  <span>Default Services ID (optional)</span>
-                  <input
-                    type="text"
-                    className="ds-settings-input ds-mono"
-                    placeholder="dev.myapp.auth"
-                    autoCapitalize="none"
-                    value={appleDefaultServicesId}
-                    onChange={(e) => setAppleDefaultServicesId(e.target.value)}
-                  />
-                </label>
 
                 <div className="ds-settings-field">
                   <div className="ds-row-between">
@@ -569,14 +550,14 @@ function LiveSettingsBody({
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">App Store Connect</span>
                 <span className="ds-settings-row-sub">
-                  {storeDetails?.apple
-                    ? `Issuer ${storeDetails.apple.issuerId.slice(0, 8)}…${storeDetails.apple.hasMacos ? ' · macOS signing ready' : ''}`
+                  {accountConn?.apple
+                    ? `Issuer ${accountConn.apple.issuerId.slice(0, 8)}…${accountConn.apple.macosCert ? ' · macOS signing ready' : ''}`
                     : 'Configure inside any app’s Publish to Stores flow'}
                 </span>
               </div>
             </div>
-            <span className={`ds-publish-pill ${storeDetails?.apple ? 'is-live' : 'is-neutral'}`}>
-              {storeDetails?.apple ? 'Connected' : 'Not set'}
+            <span className={`ds-publish-pill ${accountConn?.apple ? 'is-live' : 'is-neutral'}`}>
+              {accountConn?.apple ? 'Connected' : 'Not set'}
             </span>
           </div>
 
@@ -586,14 +567,14 @@ function LiveSettingsBody({
               <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                 <span className="ds-settings-row-title">Google Play Console</span>
                 <span className="ds-settings-row-sub">
-                  {storeDetails?.play
-                    ? storeDetails.play.clientEmail
+                  {accountConn?.play
+                    ? accountConn.play.clientEmail
                     : 'Configure inside any app’s Publish to Stores flow'}
                 </span>
               </div>
             </div>
-            <span className={`ds-publish-pill ${storeDetails?.play ? 'is-live' : 'is-neutral'}`}>
-              {storeDetails?.play ? 'Connected' : 'Not set'}
+            <span className={`ds-publish-pill ${accountConn?.play ? 'is-live' : 'is-neutral'}`}>
+              {accountConn?.play ? 'Connected' : 'Not set'}
             </span>
           </div>
         </div>

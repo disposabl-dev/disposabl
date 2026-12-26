@@ -8,10 +8,6 @@ export type AppSettingsSecretItem = {
   name: string
   target: SecretTarget
   category: SecretCategory
-  fingerprint: string
-  syncedGithubAt?: number
-  syncedConvexAt?: number
-  updatedAt: number
 }
 
 export type AppSettingsPayload = {

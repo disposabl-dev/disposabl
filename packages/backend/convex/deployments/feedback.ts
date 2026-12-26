@@ -21,7 +21,7 @@ import type { JSONWebKeySet } from "jose";
 import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { env, httpAction, internalQuery, type ActionCtx, type QueryCtx } from "../_generated/server";
-import { getConnections } from "../connections/internal";
+import { readAccount } from "../v2/lib/account";
 import { appOrigin } from "../lib/core";
 
 export const DISPOSABL_SITE_URL = "https://www.disposabl.dev";
@@ -61,7 +61,7 @@ function audienceUrls(origins: ReadonlyArray<string | undefined>): string[] {
 
 async function resolveAppInstallationId(ctx: QueryCtx, app: Doc<"apps">): Promise<string | undefined> {
   if (app.githubInstallationId) return app.githubInstallationId;
-  const gh = (await getConnections(ctx, app.userId))?.github;
+  const gh = (await readAccount(ctx, app.userId))?.github;
   return gh?.owner === app.githubOwner ? gh.installationId : undefined;
 }
 

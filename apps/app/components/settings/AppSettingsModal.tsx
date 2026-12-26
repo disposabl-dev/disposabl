@@ -20,7 +20,7 @@ import {
   type LiveAuthCheckResult,
   type SecretTarget,
 } from '../../lib/settingsData'
-import { formatRelativeTime, type AppItem } from '../../lib/types'
+import type { AppItem } from '../../lib/types'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph, PlatformIcon } from '../design/Icons'
@@ -80,10 +80,12 @@ type AppSettingsActions = {
     sync: boolean
   }) => Promise<unknown>
   removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
-  syncApp: (args: {
-    appId: Id<'apps'>
-    includeStoreConnections: boolean
-  }) => Promise<{ githubSynced: string[]; convexSynced: string[]; storeSynced: string[] }>
+  syncApp: (args: { appId: Id<'apps'> }) => Promise<{
+    githubSynced: string[]
+    convexSynced: string[]
+    derivedSynced: string[]
+    customSynced: string[]
+  }>
 }
 
 function AppSettingsContent({
@@ -294,8 +296,8 @@ function AppSettingsContent({
     setSyncingAll(true)
     hapticSelection()
     try {
-      const res = await actions.syncApp({ appId, includeStoreConnections: true })
-      const total = res.githubSynced.length + res.convexSynced.length + res.storeSynced.length
+      const res = await actions.syncApp({ appId })
+      const total = new Set([...res.githubSynced, ...res.convexSynced]).size
       hapticNotification('success')
       showToast(
         total > 0 ? `Synced ${total} secrets & connections` : 'Already up to date',
@@ -718,10 +720,7 @@ function AppSettingsContent({
                 <div key={item._id} className="ds-settings-row">
                   <div className="ds-col" style={{ gap: 2, minWidth: 0, flex: 1 }}>
                     <span className="ds-settings-row-title ds-mono ds-truncate">{item.name}</span>
-                    <span className="ds-settings-row-sub ds-mono ds-tabular">
-                      {item.target} · ····{item.fingerprint.slice(0, 6)} ·{' '}
-                      {formatRelativeTime(item.updatedAt)}
-                    </span>
+                    <span className="ds-settings-row-sub ds-mono ds-tabular">{item.target}</span>
                   </div>
                   <button
                     type="button"
@@ -773,7 +772,7 @@ function AppSettingsContent({
                           {item.name}
                         </span>
                         <span className="ds-settings-row-sub ds-mono ds-tabular">
-                          {item.target} · ····{item.fingerprint.slice(0, 6)}
+                          {item.target}
                         </span>
                       </div>
                       <span className="ds-publish-pill is-neutral">{item.category}</span>
@@ -895,9 +894,9 @@ function LiveAppSettingsModalBody({
     AppSettingsPayload | null | undefined
   const configureAuth = useAction(api.apps.settings.configureAuth)
   const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
-  const setSecret = useAction(api.apps.secrets.set)
-  const removeSecret = useAction(api.apps.secrets.remove)
-  const syncApp = useAction(api.apps.secrets.syncApp)
+  const setSecret = useAction(api.v2.connections.index.setSecret)
+  const removeSecret = useAction(api.v2.connections.index.removeSecret)
+  const syncApp = useAction(api.v2.connections.index.syncApp)
 
   if (payload === undefined) {
     return (

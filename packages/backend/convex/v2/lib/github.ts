@@ -3,19 +3,11 @@ import type { Doc } from "../../_generated/dataModel";
 import type { ActionCtx } from "../../_generated/server";
 import { ensure } from "../../lib/core";
 import { githubAuthorizationUrl, githubInstallationUrl, githubRepoSecretsClient } from "../../lib/github";
-import { defined } from "./crypto";
 
 export type SecretChange = { name: string; value: string | null };
 
 export const githubConnectionKey = (conn: Doc<"v2Connections">["github"]) =>
   conn ? `${conn.installationId}:${conn.owner}:${conn.member.id}:${conn.member.login}` : undefined;
-
-export const fromLibGithub = ({
-  sealedUserToken: userToken,
-  sealedRefreshToken: refreshToken,
-  ...rest
-}: NonNullable<Doc<"connections">["github"]>) =>
-  defined({ ...rest, userToken, refreshToken }) as NonNullable<Doc<"v2Connections">["github"]>;
 
 export const githubFlowUrls = (state: string) => ({
   url: githubAuthorizationUrl(state),

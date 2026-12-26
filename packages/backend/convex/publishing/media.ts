@@ -3,7 +3,7 @@ import { ConvexError, v } from "convex/values";
 import { components, internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import { action, type ActionCtx } from "../_generated/server";
-import { resolveStorePublishingCredentials } from "../connections/stores";
+import { resolveStorePublishingCredentials } from "../v2/lib/account";
 import { platform } from "../functions";
 import { ensure } from "../lib/core";
 import { storeKind } from "../components/publishing/schema";

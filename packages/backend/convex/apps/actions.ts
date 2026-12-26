@@ -3,20 +3,18 @@ import { ConvexError, v, type ObjectType } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Id } from "../_generated/dataModel";
 import type { ActionCtx } from "../_generated/server";
-import { resolveAccountAppleAuth, resolveAccountGoogleAuth } from "../connections/auth";
-import { requireConnections } from "../connections/flows";
-import { resolveStoreGithubEntries } from "../connections/stores";
 import { updateConvexDeploymentEnvVars } from "../lib/convex";
 import {
-  appSecretScope,
   defaultPackageName,
   ensure,
   normalizePackageName,
   sanitizeSvgIcon,
   sealSecret,
-  secretFingerprint,
 } from "../lib/core";
 import schema from "../schema";
+import { requireConnections } from "../v2/connections/flows";
+import { resolveStoreGithubEntries } from "../v2/lib/account";
+import { SCOPES, unsealOrThrow } from "../v2/lib/crypto";
 
 const { name, platforms, features, packageName, iconStorageId } = schema.doc("apps").fields;
 export const createFields = {
@@ -82,7 +80,8 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
   void log("convex_and_pubkey", Date.now() - tParallel, { slug, projectId: convexProject.projectId });
 
   const tSecrets = Date.now();
-  const storeEntries = await resolveStoreGithubEntries(ctx, userId).catch(() => []);
+  const resolvedPlatforms = [...new Set(["web" as const, ...platforms])];
+  const storeEntries = await resolveStoreGithubEntries(ctx, userId, resolvedPlatforms).catch(() => []);
   const prepared: {
     encrypted: Array<{ name: string; encryptedValue: string }>;
     appSecrets: Array<{ name: string; value: string }>;
@@ -110,62 +109,55 @@ export async function createApp(ctx: ActionCtx, input: ObjectType<typeof args>):
     githubRepositoryId,
     convexProjectId: convexProject.projectId,
     convexSiteUrl: convexProject.convexSiteUrl,
-    platforms: [...new Set(["web" as const, ...platforms])],
+    platforms: resolvedPlatforms,
     features: features && [...new Set(features)],
   });
-  const persistEntries: Array<{ name: string; value: string; target: "github" | "convex"; syncedGithubAt?: number; syncedConvexAt?: number }> = [
-    ...prepared.appSecrets.map((s) => ({ ...s, target: "github" as const, syncedGithubAt: syncedAt })),
-  ];
-  const sealedRows = await Promise.all(
-    persistEntries.map(async (s) => ({
-      name: s.name,
-      target: s.target,
-      sealedValue: await sealSecret(userId, appSecretScope(appId, s.name), s.value),
-      fingerprint: await secretFingerprint(s.value),
-      syncedGithubAt: s.syncedGithubAt,
-      syncedConvexAt: s.syncedConvexAt,
-    })),
-  );
-  await ctx.runMutation(internal.apps.secrets.upsertMany, { userId, appId, rows: sealedRows });
 
-  // Automatically inherit account-level Apple/Google OAuth defaults on new authenticated apps.
+  const secretByName = new Map(prepared.appSecrets.map((s) => [s.name, s.value]));
+  const ksB64 = secretByName.get("ANDROID_KEYSTORE_BASE64");
+  const ksPw = secretByName.get("ANDROID_KEYSTORE_PASSWORD");
+  const ksAlias = secretByName.get("ANDROID_KEY_ALIAS");
+  if (ksB64 && ksPw && ksAlias) {
+    await ctx.runMutation(internal.v2.connections.internal.patchApp, {
+      userId,
+      appId,
+      androidKeystore: {
+        alias: ksAlias,
+        keystore: await sealSecret(userId, SCOPES.appKeystore(appId), JSON.stringify({ base64: ksB64, password: ksPw })),
+      },
+    });
+  }
+  const ksNames = new Set(["ANDROID_KEYSTORE_BASE64", "ANDROID_KEYSTORE_PASSWORD", "ANDROID_KEY_ALIAS"]);
+  const v2SecretRows = await Promise.all(
+    prepared.appSecrets
+      .filter((s) => !ksNames.has(s.name))
+      .map(async (s) => ({
+        name: s.name,
+        value: await sealSecret(userId, SCOPES.appSecret(appId, s.name), s.value),
+        target: "github" as const,
+      })),
+  );
+  if (v2SecretRows.length) {
+    await ctx.runMutation(internal.v2.connections.internal.writeAppSecrets, { userId, appId, rows: v2SecretRows });
+  }
+
+  // Automatically inherit account-level Google OAuth default on new authenticated apps.
   const normalizedFeatures = features && [...new Set(features)];
   if (normalizedFeatures?.includes("authentication")) {
-    const [accountApple, accountGoogle] = await Promise.all([
-      resolveAccountAppleAuth(ctx, userId).catch(() => null),
-      resolveAccountGoogleAuth(ctx, userId).catch(() => null),
-    ]);
-    const autoChanges: Array<{ name: string; value: string }> = [];
-    const nextAuthSettings: {
-      appleEnabled?: boolean;
-      appleServicesId?: string;
-      googleEnabled?: boolean;
-      googleMode?: "account";
-    } = {};
-    if (accountApple?.defaultServicesId) {
-      nextAuthSettings.appleEnabled = true;
-      autoChanges.push(
-        { name: "AUTH_APPLE_CLIENT_ID", value: accountApple.defaultServicesId },
-        { name: "AUTH_APPLE_TEAM_ID", value: accountApple.teamId },
-        { name: "AUTH_APPLE_KEY_ID", value: accountApple.keyId },
-        { name: "AUTH_APPLE_PRIVATE_KEY", value: accountApple.privateKey },
-      );
-    }
-    if (accountGoogle) {
-      nextAuthSettings.googleEnabled = true;
-      nextAuthSettings.googleMode = "account";
-      autoChanges.push(
-        { name: "AUTH_GOOGLE_CLIENT_ID", value: accountGoogle.clientId },
-        { name: "AUTH_GOOGLE_CLIENT_SECRET", value: accountGoogle.clientSecret },
-      );
-    }
-    if (autoChanges.length) {
-      await updateConvexDeploymentEnvVars(convexProject.deployKey, autoChanges).catch(() => {});
-      await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
-        userId,
-        appId,
-        authSettings: nextAuthSettings,
-      });
+    const account = await ctx.runQuery(internal.v2.connections.internal.getAccountRow, { userId });
+    if (account?.googleAuth) {
+      const clientSecret = await unsealOrThrow(userId, SCOPES.googleAuth, account.googleAuth.clientSecret, "Google OAuth secret").catch(() => null);
+      if (clientSecret) {
+        await updateConvexDeploymentEnvVars(convexProject.deployKey, [
+          { name: "AUTH_GOOGLE_CLIENT_ID", value: account.googleAuth.clientId },
+          { name: "AUTH_GOOGLE_CLIENT_SECRET", value: clientSecret },
+        ]).catch(() => {});
+        await ctx.runMutation(internal.apps.settings.patchAuthSettings, {
+          userId,
+          appId,
+          authSettings: { googleEnabled: true, googleMode: "account" },
+        });
+      }
     }
   }
 

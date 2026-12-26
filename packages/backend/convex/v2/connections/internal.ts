@@ -18,6 +18,7 @@ import schema, {
   v2Play,
 } from "../../schema";
 import { oauthProvider } from "../../states";
+import { readAccount } from "../lib/account";
 import {
   collectAppleSecrets,
   mergeAccountAppleAuth,
@@ -90,11 +91,6 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
   const patch: Record<string, unknown> = {};
   for (const k of keys) if (updates[k] !== undefined) patch[k] = updates[k] === null ? undefined : updates[k];
   return patch;
-}
-
-async function readAccount(ctx: QueryCtx, userId: Id<"users">) {
-  ensure(await ctx.db.get("users", userId), "Account unavailable.");
-  return ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).unique();
 }
 
 export function presentAccount(s: Doc<"v2Connections"> | null): Infer<typeof accountView> {
@@ -285,6 +281,20 @@ export const patchApp = internalMutation({
       else await ctx.db.patch("v2AppConnections", existing._id, patch);
     } else if (Object.values(patch).some((val) => val !== undefined)) {
       await ctx.db.insert("v2AppConnections", { appId, ...patch });
+    }
+    return null;
+  },
+});
+
+export const updateGithubTokens = internalMutation({
+  args: { userId: v.id("users"), installationId: v.string(), userToken: v.string(), refreshToken: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, { userId, installationId, userToken, refreshToken }) => {
+    const saved = await readAccount(ctx, userId);
+    if (saved?.github?.installationId === installationId) {
+      await ctx.db.patch("v2Connections", saved._id, {
+        github: { ...saved.github, userToken, ...(refreshToken !== undefined ? { refreshToken } : {}) },
+      });
     }
     return null;
   },

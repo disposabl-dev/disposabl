@@ -2,7 +2,7 @@ import { v, type Infer } from "convex/values";
 import { internal } from "../_generated/api";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
-import { getConnections } from "../connections/internal";
+import { readAccount } from "../v2/lib/account";
 import { internalMutation } from "../functions";
 import { convexSiteOrigin } from "../lib/core";
 import { deployment, preview as previewMachine } from "../machines";
@@ -187,7 +187,7 @@ export const report = internalMutation({
     const app = await findApp(ctx, event.repositoryId);
     if (!app) return null;
     if (app.githubInstallationId !== event.installationId) {
-      const gh = (await getConnections(ctx, app.userId))?.github;
+      const gh = (await readAccount(ctx, app.userId))?.github;
       if (gh?.owner !== app.githubOwner || gh.installationId !== event.installationId) return null;
       await ctx.db.patch("apps", app._id, { githubInstallationId: event.installationId });
     }

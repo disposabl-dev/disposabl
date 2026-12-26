@@ -4,7 +4,7 @@ import type { Doc, Id } from "../_generated/dataModel";
 import { credentials, ensure, HttpError, keyBytes, positiveId, sealSecret, unsealSecret } from "./core";
 
 const API = "https://api.convex.dev", TEAM = z.object({ type: z.literal("teamToken"), teamId: positiveId }), DEPLOY_RE = /^[a-z0-9-]+$/;
-type Team = NonNullable<Doc<"connections">["convex"]>;
+type Team = NonNullable<Doc<"v2Connections">["convex"]>;
 
 export const convexConnectionUrl = (state: string) => { keyBytes(); const { client_id, redirect_uri } = credentials("convex"); return `https://dashboard.convex.dev/oauth/authorize/team?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", state })}`; };
 async function convexJson(path: string, init: RequestInit) {
@@ -21,7 +21,7 @@ async function convexJson(path: string, init: RequestInit) {
   return data;
 }
 const teamIdFor = async (token: string) => TEAM.safeParse(await convexJson("/v1/token_details", { headers: { Authorization: `Bearer ${token}` } })).data?.teamId;
-export async function resolveConvexToken(userId: Id<"users">, { teamId, sealedAccessToken }: Team) { const token = await unsealSecret(userId, `convex:${teamId}`, sealedAccessToken); return token && (await teamIdFor(token)) === teamId ? token : null; }
+export async function resolveConvexToken(userId: Id<"users">, { teamId, accessToken }: Team) { const token = await unsealSecret(userId, `convex:${teamId}`, accessToken); return token && (await teamIdFor(token)) === teamId ? token : null; }
 export async function checkConvex(userId: Id<"users">, conn: Team) {
   const token = await resolveConvexToken(userId, conn);
   return token ? { createConvexProject: (slug: string) => createConvexProject(token, conn.teamId, slug), deleteConvexProject: (projectId: number) => deleteConvexProject(token, projectId) } : null;
@@ -32,7 +32,7 @@ export async function verifyTeam(code: string, userId: Id<"users">) {
   const teamSlug = /^team:([a-zA-Z0-9_-]+)\|[^|\s]+$/.exec(token)?.[1], teamId = teamSlug ? await teamIdFor(token) : undefined;
   ensure(teamSlug, "Convex did not return a valid team token.");
   ensure(teamId, "Authorize access to a Convex team.");
-  return { teamId, teamSlug, sealedAccessToken: await sealSecret(userId, `convex:${teamId}`, token) };
+  return { teamId, teamSlug, accessToken: await sealSecret(userId, `convex:${teamId}`, token) };
 }
 
 async function createConvexProject(token: string, teamId: number, projectName: string) {

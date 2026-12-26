@@ -243,7 +243,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         githubRepositoryId: 102,
         convexProjectId: 203,
       });
-      await ctx.db.insert("connections", { userId });
+      await ctx.db.insert("v2Connections", { userId });
       await ctx.db.insert("storeAccounts", { userId, token: "tok-1" });
       await ctx.db.insert("domainSearchRateLimits", {
         userId,
@@ -304,7 +304,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     ).toEqual([]);
     expect(
       await t.run((ctx) =>
-        ctx.db.query("connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
+        ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ),
     ).toEqual([]);
     expect(
@@ -349,16 +349,16 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     const session = await createSession(t, userId);
     const authed = t.withIdentity(sessionIdentity(session));
 
-    const claimedFlowId = await t.mutation(internal.connections.flows.start, {
+    const claimedFlowId = await t.mutation(internal.v2.connections.internal.createFlow, {
       userId,
       provider: "convex",
       stateHash: "claimed-hash-1",
     });
-    await t.mutation(internal.connections.flows.claim, {
+    await t.mutation(internal.v2.connections.internal.claimFlow, {
       provider: "convex",
       stateHash: "claimed-hash-1",
     });
-    await t.mutation(internal.connections.flows.start, {
+    await t.mutation(internal.v2.connections.internal.createFlow, {
       userId,
       provider: "github",
       stateHash: "pending-hash-2",
@@ -368,17 +368,17 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
     await expect(
-      t.mutation(internal.connections.flows.claim, {
+      t.mutation(internal.v2.connections.internal.claimFlow, {
         provider: "github",
         stateHash: "pending-hash-2",
       }),
     ).rejects.toThrow("Invalid or expired connection link");
 
     await expect(
-      t.mutation(internal.connections.flows.save, {
+      t.mutation(internal.v2.connections.internal.saveFlow, {
         flowId: claimedFlowId,
         connection: {
-          convex: { teamId: 42, teamSlug: "acme", sealedAccessToken: "sealed_tok" },
+          convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed_tok" },
         },
       }),
     ).rejects.toThrow("Invalid or expired connection link");

@@ -81,11 +81,11 @@ async function seedUserAndApp(
     }),
   );
   if (opts.withConvex) {
-    const sealedAccessToken = await sealSecret(userId, "convex:77", "team:acme|secret-token");
+    const accessToken = await sealSecret(userId, "convex:77", "team:acme|secret-token");
     await t.run(async (ctx) => {
-      await ctx.db.insert("connections", {
+      await ctx.db.insert("v2Connections", {
         userId,
-        convex: { teamId: 77, teamSlug: "acme", sealedAccessToken },
+        convex: { teamId: 77, teamSlug: "acme", accessToken },
       });
     });
   }
