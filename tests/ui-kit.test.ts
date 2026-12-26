@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import { nextRollState } from '../apps/app/components/ui/rolling-number'
 
 const ROOT = resolve(import.meta.dir, '..')
 const UI_DIR = resolve(ROOT, 'apps/app/components/ui')
@@ -72,5 +73,14 @@ describe('Disposabl UI primitives & theme contract', () => {
     }
     expect(mcp.mcpServers?.one?.command).toBe('one')
     expect(mcp.mcpServers?.one?.args).toEqual(['mcp'])
+    expect(existsSync(resolve(UI_DIR, 'rolling-number.tsx'))).toBe(true)
+    expect(existsSync(resolve(UI_DIR, 'checkmark-draw.tsx'))).toBe(true)
+    const start = { prev: 10, direction: null, tick: 0 } as const
+    expect(nextRollState(start, 20)).toEqual({ prev: 20, direction: 'up', tick: 1 })
+    expect(nextRollState({ prev: 20, direction: 'up', tick: 1 }, 5)).toEqual({
+      prev: 5,
+      direction: 'down',
+      tick: 2,
+    })
   })
 })

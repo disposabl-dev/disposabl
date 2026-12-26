@@ -29,6 +29,12 @@
   --brand-foreground: var(--ds-accent-ink);
   --destructive: var(--ds-error);
   --destructive-foreground: light-dark(#ffffff, #1a0605);
+  --success: light-dark(#166534, #4ade80);
+  --success-foreground: light-dark(#ffffff, #052e16);
+  --warning: light-dark(#92400e, #fbbf24);
+  --warning-foreground: light-dark(#ffffff, #271202);
+  --info: var(--ds-blue);
+  --info-foreground: light-dark(#ffffff, #0b1938);
   --border: var(--ds-border);
   --input: var(--ds-border-strong);
   --ring: var(--ds-focus);
@@ -87,6 +93,12 @@ html.t_dark,
   --color-brand-foreground: var(--brand-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-info: var(--info);
+  --color-info-foreground: var(--info-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -145,6 +157,50 @@ html.t_dark,
   }
 }
 
+@keyframes checkmark-draw {
+  0% {
+    stroke-dashoffset: 24;
+    opacity: 0.25;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes digit-roll-up {
+  0% {
+    transform: translateY(35%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes digit-roll-down {
+  0% {
+    transform: translateY(-35%);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes row-collapse {
+  0% {
+    opacity: 1;
+    transform: scaleY(1);
+  }
+  100% {
+    opacity: 0;
+    transform: scaleY(0.92);
+  }
+}
+
 @layer utilities {
   .animate-error-shake {
     animation: error-shake 320ms cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
@@ -153,11 +209,34 @@ html.t_dark,
   .animate-pulse-confirm {
     animation: pulse-confirm 260ms ease-out both;
   }
+
+  .animate-checkmark-draw {
+    stroke-dasharray: 24;
+    stroke-dashoffset: 0;
+    animation: checkmark-draw 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-digit-roll-up {
+    animation: digit-roll-up 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-digit-roll-down {
+    animation: digit-roll-down 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .animate-row-collapse {
+    transform-origin: top;
+    animation: row-collapse 180ms ease-out forwards;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-error-shake,
-  .animate-pulse-confirm {
+  .animate-pulse-confirm,
+  .animate-checkmark-draw,
+  .animate-digit-roll-up,
+  .animate-digit-roll-down,
+  .animate-row-collapse {
     animation: none;
   }
 }

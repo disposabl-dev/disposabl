@@ -56,17 +56,17 @@ index 418600529084e6539705588a9147888c85e2c7ba..5f472fd001eab608dbe5f26bac10c8d2
  Keep this guide improving continuously alongside human reviewers and automated review bots:
 diff --git a/docs/convex-and-mcp.md b/docs/convex-and-mcp.md
 new file mode 100644
-index 0000000000000000000000000000000000000000..5e105f7642692b365cecf9b56a1af9e8f027e0b4
+index 0000000000000000000000000000000000000000..75d9f4dd298d7efc31494d237d6ab1ddabbb97b9
 --- /dev/null
 +++ b/docs/convex-and-mcp.md
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,58 @@
 +# Convex State Machines & MCP Apps
 +
 +_Backend lifecycle and AI-host UI patterns pre-installed in every Disposabl app. Pair with `packages/backend/node_modules/convex/docs/what-to-use-when.md`._
 +
 +## 1. Convex State Machines (`@convex-dev/state-machines`)
 +
-+Use a state machine for any table row that moves through stages over time where allowed actions, valid fields, or deadlines depend on the stage (orders, bookings, jobs, subscriptions, approvals, previews, deployments, lobbies). Keep non-lifecycle tables (profiles, settings, logs) as plain Convex tables; if a non-machine table has a `kind`-tagged `state` field, list `"table.field"` in `notMachines` in both `convex/machines.ts` and `eslint.config.mjs`.
++Use a state machine for any table row that moves through stages over time where allowed actions, valid fields, or deadlines depend on the stage (orders, bookings, jobs, subscriptions, approvals, previews, deployments, lobbies). Keep non-lifecycle tables (profiles, settings, logs) as plain Convex tables; if a non-machine table has a `kind`-tagged `state` field, list `"table.field"` in `notMachines` in `convex/machines.ts` (and pass it to a local `packages/backend/eslint.config.mjs` extending `@disposabl/kit/eslint.config` if you customize ESLint beyond `disposabl-kit eslint-config`).
 +
 +1. **Tagged union schema (`packages/backend/convex/schema.ts`):**
 +   - Put stage-specific fields inside a required `state: v.union(v.object({ kind: v.literal("..."), ... }), ...)`.
@@ -105,10 +105,13 @@ index 0000000000000000000000000000000000000000..5e105f7642692b365cecf9b56a1af9e8
 +```tsx
 +import { useMcpApp } from '@disposabl/kit/client/mcp'
 +
-+export function ItemsListView({ items: itemsProp, onSelect }: Props) {
++export function ItemsListView({ items: itemsProp, onToggle }: Props) {
 +  const mcp = useMcpApp<Item[]>()
-+  const items = itemsProp ?? mcp?.data ?? []
-+  const handleSelect = onSelect ?? (mcp ? (item) => void mcp.callTool('items_get', { itemId: item._id }) : undefined)
++  const items = itemsProp ?? (Array.isArray(mcp?.data) ? mcp.data : [])
++  // Note: each `callTool` replaces `mcp.data` with its return payload — either return the
++  // refreshed `Item[]` list or narrow `mcp.data` when mixing list and detail payloads.
++  const handleToggle =
++    onToggle ?? (mcp ? (item) => void mcp.callTool('items_toggle', { itemId: item._id }) : undefined)
 +  return (...)
 +}
 +```
@@ -423,7 +426,7 @@ index 3f2c2a78b03820338526f4142e5009eb2d2be596..70cde685ae28967bacbdb0d29806d8f7
 +- **Custom native root layouts:** When passing custom `children` (such as a `<Stack>` navigator) into `NativeAuthProvider`, mount `<SchemeProvider>` explicitly around your navigator (custom `children` bypass the default `NativeRootLayout` wrapper).
 +- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, Payments, and MCP Consent screens inside `apps/app/components/`. Follow [design-craft.md](./design-craft.md) for visual uniqueness, anti-slop rules, and native motion.
 diff --git a/docs/verify-and-ship.md b/docs/verify-and-ship.md
-index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..1705c99d9566aa56f9eab64b9bcf6da2a393fedd 100644
+index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..8b672bc6bd44010f4962fcca82c9133f2c0b5e6f 100644
 --- a/docs/verify-and-ship.md
 +++ b/docs/verify-and-ship.md
 @@ -1,14 +1,59 @@
@@ -485,7 +488,7 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..1705c99d9566aa56f9eab64b9bcf6da2
 +    - **Cloud sandbox:** `disposabl-canvas status|load 3100|capture --dir /tmp/qa --fresh|record ios-17-pro --output /tmp/demo.mp4`
 +    - **Laptop → cloud sandbox:** `disposabl canvas start|load 3100|capture --dir /tmp/qa|record ios-17-pro|stop`
 +    - **Local macOS (with Peach installed):** `bun scripts/disposabl-canvas.ts serve --no-open` → `load <port> --slots all` → `capture --dir /tmp/qa --fresh` → `stop`.
-+  - **Minimum native QA pass:** Load the running `one dev --port <port>` server (`--slots` accepts `all`, `ios`, `android`, `duo`, or a single slot ID — not comma-separated lists), visually inspect `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` in both light and dark (`settings --theme dark`), tap through primary tabs (`do tap-text "<Tab>" --first` — `--first` avoids duplicate matches on iOS Liquid Glass floating tab lenses), toggle foldable posture (`ios-duo-book device posture open`), and confirm `--slots all get errors 5` reports zero runtime errors.
++  - **Minimum native QA pass:** Load the running `one dev --port <port>` server (`--slots all|ios|android|duo|<id1,id2>`), visually inspect `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` in both light and dark (`settings --theme dark`), tap through primary tabs (`do tap-text "<Tab>" --first` — `--first` avoids duplicate matches on iOS Liquid Glass floating tab lenses), toggle foldable posture (`ios-duo-book device posture open`), and confirm `--slots all get errors 5` reports zero runtime errors.
 +  - **Maestro/Detox mobile flows on Peach:** `peach test <flow.yaml> --app <url> --record --zero-hitch`.
 +- **macOS Desktop:** `one check --target macos` runs on Linux and macOS. On an Apple Silicon Mac with Xcode, verify live with `one build --target macos --outdir ./build-macos` and `one test --target macos --app ./build-macos/*.app`.
 +

@@ -95,6 +95,7 @@ export function CopyButton({
               strokeWidth="1.75"
               strokeLinecap="round"
               strokeLinejoin="round"
+              className="animate-checkmark-draw"
             />
           </svg>
         ) : (
