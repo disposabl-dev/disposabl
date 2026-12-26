@@ -15,7 +15,6 @@
       "dependencies": {
         "@convex-dev/auth": "2.1.0",
         "@disposabl/kit": "^1.10.0",
-        "@disposabl/legacy-ui": "workspace:*",
         "@tailwindcss/postcss": "^4.3.5",
         "clsx": "^2.1.1",
         "convex": "^1.52.0",
@@ -70,18 +69,6 @@
       "version": "6.0.0",
       "bin": {
         "disposabl": "./index.mjs",
-      },
-    },
-    "packages/legacy-ui": {
-      "name": "@disposabl/legacy-ui",
-      "dependencies": {
-        "@disposabl/kit": "^1.10.0",
-      },
-      "peerDependencies": {
-        "@convex-dev/auth": "^2.1.0",
-        "convex": "^1.52.0",
-        "react": "^19.0.0",
-        "react-dom": "^19.0.0",
       },
     },
   },
@@ -147,8 +134,6 @@
     "@disposabl/cli": ["@disposabl/cli@workspace:packages/cli"],
 
     "@disposabl/kit": ["@disposabl/kit@1.10.0", "", { "dependencies": { "@apple/app-store-server-library": "3.1.0", "@convex-dev/eslint-plugin": "^6.0.1", "@convex-dev/mcp": "0.1.0", "@convex-dev/state-machines": "0.2.1", "@convex-dev/static-hosting": "0.2.2", "@eslint/js": "^10.0.1", "@modelcontextprotocol/ext-apps": "^2.2.0", "@typescript-eslint/eslint-plugin": "^8.77.0", "@typescript-eslint/parser": "^8.77.0", "autumn-js": "1.6.183", "aws4fetch": "^1.0.20", "eslint": "^10.16.0", "globals": "^17.15.1", "jose": "5.10.0" }, "peerDependencies": { "@convex-dev/auth": "^2.1.0", "convex": "^1.52.0", "react": "^19.0.0", "react-dom": "^19.0.0" }, "bin": { "disposabl-kit": "bin.mjs" } }, "sha512-cW1dRrg/ksepuW+0y7CQ6wM5yD1djYNfm+8pHW+QDpZb4ucKNXjnMbB++xpGQGN19feL47egRIWePbq3A5cz+A=="],
-
-    "@disposabl/legacy-ui": ["@disposabl/legacy-ui@workspace:packages/legacy-ui"],
 
     "@e2e-dev/core": ["@e2e-dev/core@0.26.1", "", { "dependencies": { "@napi-rs/image": "1.16.0", "pixelmatch": "8.0.0", "zod": "4.6.7" }, "peerDependencies": { "ai": "^7.0.0" }, "optionalPeers": ["ai"] }, "sha512-A8S8T9yhthJiVSVGq02iS3Ipf1XLD3n7xtO7WJ4wfYojbb9DQt5XWPZ/zWarCo6m5sX2wqnyANaRJlg9vfmsCQ=="],
 

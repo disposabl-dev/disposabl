@@ -2,6 +2,11 @@
 
 ## 2026-12-26
 
+### Refreshed sign-in, welcome, mobile settings, and billing screens
+Platforms: Web, iOS, Android, Mac
+
+Modernized email sign-in, password reset, agent connection consent, welcome previews, mobile settings, feedback, and billing panels with Disposabl's unified light and dark design across every platform.
+
 ### Polished native-feeling controls and refreshed public pages
 Platforms: Web, iOS, Android, Mac
 

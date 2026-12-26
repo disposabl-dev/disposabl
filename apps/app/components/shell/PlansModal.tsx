@@ -8,9 +8,7 @@ import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 import { useWorkspace } from './WorkspaceContext'
 
-const LazyPayments = lazy(() =>
-  import('@disposabl/legacy-ui/client/payments').then((m) => ({ default: m.Payments })),
-)
+const LazyPayments = lazy(() => import('../payments/PaymentsPanel'))
 
 export function PlansModal() {
   const { plansModalOpen, setPlansModalOpen, isAuthenticated, onOpenLogin } = useWorkspace()

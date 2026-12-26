@@ -1,6 +1,6 @@
 {
   "$schema": "https://turborepo.dev/schema.json",
-  "globalDependencies": ["disposabl.json", "payments.ts", "patches/**", "packages/legacy-ui/**"],
+  "globalDependencies": ["disposabl.json", "payments.ts", "patches/**"],
   "tasks": {
     "check": { "dependsOn": ["^check"] },
     "lint": { "passThroughEnv": ["ALLOW_BREAKING_CHANGES", "DISPOSABL_ALLOW_BREAKING_CHANGES"] },

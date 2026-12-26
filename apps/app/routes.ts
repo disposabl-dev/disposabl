@@ -12,54 +12,34 @@ import { features } from './lib/features'
 const { docsPaths, blogPaths } = discoverContentPaths()
 const accountPaths = getAccountPaths(features, [...emailFlowPaths, '/download'])
 const openApiPaths = getOpenApiPaths(features)
+const webRoutes = (paths: readonly string[], file: string) =>
+  paths.map((path) => ({ kind: 'route' as const, path: path.slice(1), file }))
 
 export default [
-  { kind: 'dir', prefix: '', directory: './routes' },
   {
     kind: 'layout',
-    file: './routes/_layout.web.tsx',
+    file: './layout.tsx',
     children: [
+      { kind: 'dir', prefix: '', directory: './routes' },
       {
         kind: 'layout',
-        file: './routes/(tabs)/_layout.web.tsx',
-        children: [{ kind: 'route' as const, path: 'settings', file: './web/settings.web.tsx' }],
+        file: './routes/_layout.web.tsx',
+        children: [
+          {
+            kind: 'layout',
+            file: './routes/(tabs)/_layout.web.tsx',
+            children: [
+              { kind: 'route' as const, path: 'settings', file: './web/settings.web.tsx' },
+            ],
+          },
+          ...webRoutes(accountPaths, './web/account.web.tsx'),
+        ],
       },
-      ...accountPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/account.web.tsx',
-      })),
-    ],
-  },
-  {
-    kind: 'layout',
-    file: './web/_static.web.tsx',
-    children: [
-      ...changelogPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/changelog.web.tsx',
-      })),
-      ...legalPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/legal.web.tsx',
-      })),
-      ...openApiPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/openapi.web.tsx',
-      })),
-      ...docsPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/docs.web.tsx',
-      })),
-      ...blogPaths.map((path) => ({
-        kind: 'route' as const,
-        path: path.slice(1),
-        file: './web/blog.web.tsx',
-      })),
+      ...webRoutes(changelogPaths, './web/changelog.web.tsx'),
+      ...webRoutes(legalPaths, './web/legal.web.tsx'),
+      ...webRoutes(openApiPaths, './web/openapi.web.tsx'),
+      ...webRoutes(docsPaths, './web/docs.web.tsx'),
+      ...webRoutes(blogPaths, './web/blog.web.tsx'),
       { kind: 'route' as const, path: 'pricing', file: './web/pricing.web.tsx' },
       { kind: 'route' as const, path: 'downloads', file: './web/downloads.web.tsx' },
     ],
