@@ -1,6 +1,6 @@
 import { useAction, useMutation } from 'convex/react'
 import { platform } from 'one'
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import { hapticNotification, hapticSelection } from '../../lib/native'
 import { extractAppleKeyIdFromFilename, settingsErrorMessage } from '../../lib/settingsData'
@@ -46,6 +46,13 @@ export function ApnsCredentialsForm({
   const [fileName, setFileName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const touched = useRef({ env: false, team: false })
+
+  useEffect(() => {
+    if (!saved) return
+    if (!touched.current.env) setEnv(initEnv(saved))
+    if (!touched.current.team && saved.teamId) setTeamId(saved.teamId)
+  }, [saved])
 
   const hint =
     env === 'production'
@@ -141,6 +148,7 @@ export function ApnsCredentialsForm({
         value={env}
         options={[...ENV_OPTS]}
         onChange={(next) => {
+          touched.current.env = true
           hapticSelection()
           setEnv(next)
           clearDraft()
@@ -153,7 +161,10 @@ export function ApnsCredentialsForm({
             className="font-mono"
             placeholder="XP9JVYA69J"
             value={teamId}
-            onValueChange={(v) => setTeamId(v.toUpperCase())}
+            onValueChange={(v) => {
+              touched.current.team = true
+              setTeamId(v.toUpperCase())
+            }}
           />
         </label>
         <label className="ds-settings-field">
@@ -201,6 +212,7 @@ export function ApnsCredentialsForm({
               type="button"
               variant="outline"
               size="sm"
+              className="min-h-11 sm:min-h-9"
               disabled={busy}
               onClick={() => void onRemove(slot)}
             >
@@ -208,7 +220,13 @@ export function ApnsCredentialsForm({
             </Button>
           ))}
         </div>
-        <Button type="button" size="sm" disabled={busy} onClick={() => void onSave()}>
+        <Button
+          type="button"
+          size="sm"
+          className="min-h-11 sm:min-h-9"
+          disabled={busy}
+          onClick={() => void onSave()}
+        >
           {busy ? 'Saving…' : 'Save APNs key'}
         </Button>
       </div>

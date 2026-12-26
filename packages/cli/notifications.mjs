@@ -61,10 +61,12 @@ function readLocalManifest(manifestPath, app, cwd) {
     if (!matched) return null;
   }
   const platforms = Array.isArray(p?.platforms) ? p.platforms.map(str).map((s) => s.toLowerCase()).filter(Boolean) : [];
+  const bundleId = str(p?.id);
+  const packageName = str(p?.androidId) || bundleId;
   return {
     ...(platforms.length ? { manifestPlatforms: platforms } : {}),
-    ...(str(p?.id) ? { bundleId: str(p.id) } : {}),
-    ...(str(p?.androidId) ? { packageName: str(p.androidId) } : {}),
+    ...(bundleId ? { bundleId } : {}),
+    ...(packageName ? { packageName } : {}),
   };
 }
 

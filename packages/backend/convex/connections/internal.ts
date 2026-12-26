@@ -20,7 +20,7 @@ import schema, {
   googleCloudConnection,
   playConnection,
 } from "../schema";
-import { oauthProvider } from "../states";
+import { oauthProvider, platform as platformValidator } from "../states";
 import { readAccount } from "../lib/account";
 import {
   apnsEnvironment,
@@ -45,7 +45,7 @@ import { googleCloudConnectionKey, googleCloudFlowUrl } from "../lib/googleCloud
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleCloud", "googleAuth", "play", "appleAuth", "apple", "apns"] as const;
-const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore", "androidPush", "applePush"] as const;
+const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore", "androidPush", "applePush", "notificationPlatforms"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
 type OAuthProvider = Infer<typeof oauthProvider>;
@@ -318,6 +318,7 @@ export const patchApp = internalMutation({
     androidKeystore: v.optional(v.union(androidKeystore, v.null())),
     androidPush: v.optional(v.union(androidPushConnection, v.null())),
     applePush: v.optional(v.union(applePushConnection, v.null())),
+    notificationPlatforms: v.optional(v.union(v.array(platformValidator), v.null())),
   },
   returns: v.null(),
   handler: async (ctx, { userId, appId, appleAuth, ...rest }) => {

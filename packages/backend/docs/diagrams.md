@@ -574,13 +574,13 @@ Per-app push provider provisioning lifecycle (web, androidPush, applePush) with 
 stateDiagram-v2
   direction LR
   state "disabled" as disabled
-  disabled : checkpoint?
+  disabled : opSeq, targetId?, checkpoint?
   note right of disabled
 Push notifications are disabled for this
 platform.
   end note
   state "awaiting_connection" as awaiting_connection
-  awaiting_connection : targetId?, checkpoint?, errorCode, errorMessage, updatedAt
+  awaiting_connection : opSeq, targetId?, checkpoint?, errorCode, errorMessage, updatedAt
   note right of awaiting_connection
 Waiting for Google Cloud OAuth, APNs, or
 App Store Connect credentials.
@@ -607,7 +607,7 @@ Paused on an actionable provider error
 checkpoint preserved.
   end note
   state "ready" as ready
-  ready : targetId, verifiedAt
+  ready : opSeq, targetId, verifiedAt
   note right of ready
 Push notifications are provisioned and
 ready for this platform.
@@ -634,6 +634,8 @@ ready for this platform.
   provisioning --> needs_attention : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [3. matchesOp] / enterNeedsAttention
   provisioning --> retry_wait : TIMEOUT at deadlineAt [1. hasRetriesLeft] / timeoutToRetryWait
   provisioning --> needs_attention : TIMEOUT at deadlineAt [else] / timeoutToNeedsAttention
+  provisioning --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
+  provisioning --> awaiting_connection : AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server) / enterAwaiting
   provisioning --> disabled : DISABLE (server) / enterDisabled
   retry_wait --> provisioning : AUTO_RETRY at nextRetryAt / resumeAutoRetry, starts job enqueueProvision
   retry_wait --> ready : MARK_READY(targetId) (server) / enterReady
@@ -687,6 +689,8 @@ From `provisioning`:
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [3. matchesOp] → `needs_attention`. Pauses with checkpoint preserved on an actionable error or exhausted retries.
 - `TIMEOUT at deadlineAt` [1. hasRetriesLeft] → `retry_wait`. Schedules an automatic backoff retry after a provisioning timeout.
 - `TIMEOUT at deadlineAt` [else] → `needs_attention`. Pauses provisioning after repeated timeouts.
+- `BEGIN_PROVISION(targetId) (server)` stays put. Restarts provisioning with a bumped opSeq when target settings change mid-flight.
+- `AWAIT_CONNECTION(targetId?, errorCode, errorMessage) (server)` → `awaiting_connection`. Waits for a missing Google Cloud, APNs, or App Store Connect connection.
 - `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
 
 From `retry_wait`:

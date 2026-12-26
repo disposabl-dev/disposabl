@@ -14,36 +14,32 @@ type PushErr = Infer<typeof pushErrorCode>;
 const CONNECTION_ERRORS = new Set<PushErr>(["google_cloud_not_connected", "apns_not_connected", "apple_push_asc_required"]);
 const deadline = () => Date.now() + PUSH_TIMEOUT_MS;
 const retryDelay = (n: number) => PUSH_RETRY_DELAYS_MS[n] ?? PUSH_RETRY_DELAYS_MS[PUSH_RETRY_DELAYS_MS.length - 1];
-const prevOpSeq = (s?: ProviderState) => (s && "opSeq" in s ? s.opSeq : 0);
+const prevOpSeq = (s?: ProviderState) => s?.opSeq ?? 0;
+const prevTarget = (s?: ProviderState) => (s && "targetId" in s ? s.targetId : undefined);
 const prevCp = (s?: ProviderState): Checkpoint | undefined => (s && "checkpoint" in s ? s.checkpoint : undefined);
 const optCp = (cp?: Checkpoint) => (cp && Object.values(cp).some(Boolean) ? { checkpoint: cp } : {});
 
-function mergeCp(prev: Checkpoint | undefined, next: Checkpoint): Checkpoint {
-  return {
-    ...(next.projectId ?? prev?.projectId ? { projectId: next.projectId ?? prev?.projectId } : {}),
-    ...(next.projectNumber ?? prev?.projectNumber ? { projectNumber: next.projectNumber ?? prev?.projectNumber } : {}),
-    ...(next.androidAppId ?? prev?.androidAppId ? { androidAppId: next.androidAppId ?? prev?.androidAppId } : {}),
-    ...(next.bundleResourceId ?? prev?.bundleResourceId ? { bundleResourceId: next.bundleResourceId ?? prev?.bundleResourceId } : {}),
-  };
-}
+const mergeCp = (prev: Checkpoint | undefined, next: Checkpoint): Checkpoint => ({
+  ...(next.projectId ?? prev?.projectId ? { projectId: next.projectId ?? prev?.projectId } : {}),
+  ...(next.projectNumber ?? prev?.projectNumber ? { projectNumber: next.projectNumber ?? prev?.projectNumber } : {}),
+  ...(next.androidAppId ?? prev?.androidAppId ? { androidAppId: next.androidAppId ?? prev?.androidAppId } : {}),
+  ...(next.bundleResourceId ?? prev?.bundleResourceId ? { bundleResourceId: next.bundleResourceId ?? prev?.bundleResourceId } : {}),
+});
 
 function carryCp(state: ProviderState | undefined, nextTarget?: string): Checkpoint | undefined {
   const cp = prevCp(state);
-  if (!cp || !nextTarget) return cp;
-  const prevTarget = state && "targetId" in state ? state.targetId : undefined;
-  if (!prevTarget || prevTarget === nextTarget) return cp;
+  if (!cp) return undefined;
+  const prev = prevTarget(state);
+  if (prev && nextTarget && prev === nextTarget) return cp;
   const kept = { ...(cp.projectId ? { projectId: cp.projectId } : {}), ...(cp.projectNumber ? { projectNumber: cp.projectNumber } : {}) };
   return Object.keys(kept).length ? kept : undefined;
 }
 
 const toRetry = (s: { targetId: string; opSeq: number; retryCount: number; checkpoint?: Checkpoint }, errorCode: PushErr, errorMessage: string) => ({
-  kind: "retry_wait" as const, targetId: s.targetId, opSeq: s.opSeq, retryCount: s.retryCount + 1, ...optCp(s.checkpoint),
-  errorCode, errorMessage, nextRetryAt: Date.now() + retryDelay(s.retryCount),
+  kind: "retry_wait" as const, targetId: s.targetId, opSeq: s.opSeq, retryCount: s.retryCount + 1, ...optCp(s.checkpoint), errorCode, errorMessage, nextRetryAt: Date.now() + retryDelay(s.retryCount),
 });
-
 const toPaused = (s: { targetId: string; opSeq: number; checkpoint?: Checkpoint }, errorCode: PushErr, errorMessage: string) => ({
-  kind: "needs_attention" as const, targetId: s.targetId, opSeq: s.opSeq, ...optCp(s.checkpoint),
-  errorCode, errorMessage, pausedAt: Date.now(),
+  kind: "needs_attention" as const, targetId: s.targetId, opSeq: s.opSeq, ...optCp(s.checkpoint), errorCode, errorMessage, pausedAt: Date.now(),
 });
 
 const base = {
@@ -97,6 +93,8 @@ export const notificationProviderMachine = defineMachine(
             { to: "retry_wait", guard: "hasRetriesLeft", effect: "timeoutToRetryWait", description: "Schedules an automatic backoff retry after a provisioning timeout." },
             { to: "needs_attention", effect: "timeoutToNeedsAttention", description: "Pauses provisioning after repeated timeouts." },
           ],
+          BEGIN_PROVISION: { effect: "enterProvisioning", description: "Restarts provisioning with a bumped opSeq when target settings change mid-flight." },
+          AWAIT_CONNECTION: base.AWAIT_CONNECTION,
           DISABLE: base.DISABLE,
         },
       },
@@ -117,25 +115,13 @@ export const notificationProviderMachine = defineMachine(
       hasRetriesLeft: (_ctx, { state }) => state.retryCount < PUSH_RETRY_DELAYS_MS.length,
     },
     effects: {
-      enterDisabled: async (_ctx, { state }) => ({ kind: "disabled", ...optCp(prevCp(state)) }),
-      enterAwaiting: async (_ctx, { state, event }) => ({
-        kind: "awaiting_connection", ...(event.targetId ? { targetId: event.targetId } : {}),
-        ...optCp(carryCp(state, event.targetId)), errorCode: event.errorCode, errorMessage: event.errorMessage, updatedAt: Date.now(),
-      }),
-      failToAwaiting: async (_ctx, { state, event }) => ({
-        kind: "awaiting_connection", targetId: state.targetId, ...optCp(state.checkpoint),
-        errorCode: event.errorCode, errorMessage: event.errorMessage, updatedAt: Date.now(),
-      }),
-      enterProvisioning: async (_ctx, { state, event }) => ({
-        kind: "provisioning", targetId: event.targetId, opSeq: prevOpSeq(state) + 1, retryCount: 0,
-        ...optCp(carryCp(state, event.targetId)), deadlineAt: deadline(),
-      }),
-      resumeAutoRetry: async (_ctx, { state }) => ({
-        kind: "provisioning", targetId: state.targetId, opSeq: state.opSeq + 1, retryCount: state.retryCount,
-        ...optCp(state.checkpoint), deadlineAt: deadline(),
-      }),
+      enterDisabled: async (_ctx, { state }) => ({ kind: "disabled", opSeq: prevOpSeq(state), ...(prevTarget(state) ? { targetId: prevTarget(state) } : {}), ...optCp(prevCp(state)) }),
+      enterAwaiting: async (_ctx, { state, event }) => ({ kind: "awaiting_connection", opSeq: prevOpSeq(state), ...(event.targetId ? { targetId: event.targetId } : {}), ...optCp(carryCp(state, event.targetId)), errorCode: event.errorCode, errorMessage: event.errorMessage, updatedAt: Date.now() }),
+      failToAwaiting: async (_ctx, { state, event }) => ({ kind: "awaiting_connection", opSeq: state.opSeq, targetId: state.targetId, ...optCp(state.checkpoint), errorCode: event.errorCode, errorMessage: event.errorMessage, updatedAt: Date.now() }),
+      enterProvisioning: async (_ctx, { state, event }) => ({ kind: "provisioning", targetId: event.targetId, opSeq: prevOpSeq(state) + 1, retryCount: 0, ...optCp(carryCp(state, event.targetId)), deadlineAt: deadline() }),
+      resumeAutoRetry: async (_ctx, { state }) => ({ kind: "provisioning", targetId: state.targetId, opSeq: state.opSeq + 1, retryCount: state.retryCount, ...optCp(state.checkpoint), deadlineAt: deadline() }),
       saveCheckpoint: async (_ctx, { state, event }) => ({ ...state, checkpoint: mergeCp(state.checkpoint, event.checkpoint), deadlineAt: deadline() }),
-      enterReady: async (_ctx, { event }) => ({ kind: "ready", targetId: event.targetId, verifiedAt: Date.now() }),
+      enterReady: async (_ctx, { state, event }) => ({ kind: "ready", opSeq: "opSeq" in event ? event.opSeq : prevOpSeq(state), targetId: event.targetId, verifiedAt: Date.now() }),
       enterRetryWait: async (_ctx, { state, event }) => toRetry(state, event.errorCode, event.errorMessage),
       enterNeedsAttention: async (_ctx, { state, event }) => toPaused(state, event.errorCode, event.errorMessage),
       timeoutToRetryWait: async (_ctx, { state }) => toRetry(state, "timeout", "Push provisioning timed out waiting for the provider. Retrying automatically."),
@@ -143,9 +129,7 @@ export const notificationProviderMachine = defineMachine(
     },
     jobs: {
       enqueueProvision: async (ctx, { id, next }) => {
-        if (next.kind === "provisioning") {
-          await ctx.scheduler.runAfter(0, internal.notifications.internal.runProvisionJob, { providerId: id, opSeq: next.opSeq });
-        }
+        if (next.kind === "provisioning") await ctx.scheduler.runAfter(0, internal.notifications.internal.runProvisionJob, { providerId: id, opSeq: next.opSeq });
       },
     },
   },

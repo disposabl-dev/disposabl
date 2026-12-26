@@ -611,7 +611,7 @@ function LiveSettingsBody({
                 {savedGoogleCloud ? (
                   <button
                     type="button"
-                    className="ds-btn ds-secondary-pill ds-pill-sm"
+                    className="ds-btn ds-secondary-pill ds-pill-sm min-h-11 sm:min-h-8"
                     disabled={disconnectingSlot === 'googleCloud'}
                     style={{ color: 'var(--ds-error)' }}
                     onClick={() => void handleDisconnectOauth('googleCloud')}
@@ -621,7 +621,7 @@ function LiveSettingsBody({
                 ) : null}
                 <button
                   type="button"
-                  className={`ds-btn ${savedGoogleCloud ? 'ds-secondary-pill' : 'ds-primary-pill'} ds-pill-sm`}
+                  className={`ds-btn ${savedGoogleCloud ? 'ds-secondary-pill' : 'ds-primary-pill'} ds-pill-sm min-h-11 sm:min-h-8`}
                   disabled={connectingProvider === 'googleCloud'}
                   onClick={() => void handleConnectOauth('googleCloud')}
                 >
@@ -640,7 +640,7 @@ function LiveSettingsBody({
                 </span>
                 <button
                   type="button"
-                  className="ds-btn ds-primary-pill ds-pill-sm"
+                  className="ds-btn ds-primary-pill ds-pill-sm min-h-11 sm:min-h-8"
                   style={{ alignSelf: 'flex-start' }}
                   onClick={() => {
                     hapticSelection()
@@ -671,7 +671,7 @@ function LiveSettingsBody({
                 {savedApns ? <span className="ds-status-pill is-emerald">Saved</span> : null}
                 <button
                   type="button"
-                  className="ds-btn ds-secondary-pill ds-pill-sm"
+                  className="ds-btn ds-secondary-pill ds-pill-sm min-h-11 sm:min-h-8"
                   aria-expanded={apnsOpen}
                   onClick={() => {
                     hapticSelection()
@@ -682,7 +682,7 @@ function LiveSettingsBody({
                 </button>
               </div>
             </div>
-            {apnsOpen ? (
+            {apnsOpen && accountConn !== undefined ? (
               <ApnsCredentialsForm
                 saved={savedApns}
                 onSaved={() => {

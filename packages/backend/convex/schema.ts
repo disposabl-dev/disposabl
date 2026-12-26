@@ -122,6 +122,7 @@ export default defineSchema({
     androidKeystore: v.optional(androidKeystore),
     androidPush: v.optional(androidPushConnection),
     applePush: v.optional(applePushConnection),
+    notificationPlatforms: v.optional(v.array(platform)),
   }).index("by_appId", ["appId"]),
 
   connectionFlows: defineTable({

@@ -2,7 +2,7 @@ import { type Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { platform as platformValidator, pushCheckpoint, pushErrorCode } from "../states";
 import { ascRequest, signAscJwt } from "./apple";
-import { sealSecret } from "./core";
+import { sealSecret, unsealSecret } from "./core";
 import { SCOPES } from "./crypto";
 import { googleApiRequest, pollGoogleOperation, resolveGoogleCloudAccessToken, type GoogleApiResponse, type GoogleCloudConn, type GoogleCloudTokensUpdate, type GoogleOperation } from "./googleCloud";
 
@@ -10,7 +10,7 @@ export type AppPlatform = Infer<typeof platformValidator>;
 export type PushErrorCode = Infer<typeof pushErrorCode>;
 export type PushCheckpoint = Infer<typeof pushCheckpoint>;
 export type ProvisionFailure = { ok: false; code: PushErrorCode; retryable: boolean; message: string };
-export type AndroidPushResult = { ok: true; androidPush: NonNullable<Doc<"appConnections">["androidPush"]> } | ProvisionFailure;
+export type AndroidPushResult = { ok: true; androidPush: NonNullable<Doc<"appConnections">["androidPush"]>; plainGoogleServicesJson: string } | ProvisionFailure;
 export type ApplePushResult = { ok: true; applePush: NonNullable<Doc<"appConnections">["applePush"]> } | ProvisionFailure;
 
 const CRM = "https://cloudresourcemanager.googleapis.com/v3";
@@ -22,8 +22,8 @@ const VALID_PLATFORMS = new Set<AppPlatform>(["web", "android", "ios", "macos", 
 
 const fail = (code: PushErrorCode, message: string, retryable = false): ProvisionFailure => ({ ok: false, code, retryable, message });
 const projectNumber = (name?: string) => /^projects\/(\d+)$/.exec(name?.trim() ?? "")?.[1];
-const gcpProjectId = (slug: string) =>
-  `disposabl-${slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 12) || "app"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`.replace(/-+/g, "-").slice(0, 30);
+const gcpProjectId = (slug: string) => `disposabl-${slug.toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 12) || "app"}-${crypto.randomUUID().replace(/-/g, "").slice(0, 6)}`.replace(/-+/g, "-").slice(0, 30);
+const gcpDisplay = (name: string) => { const clean = name.replace(/[^a-zA-Z0-9 '"!-]+/g, " ").trim().slice(0, 30); return clean.length >= 4 ? clean : "Disposabl App"; };
 export const hasApnsCredentials = (apns: Doc<"connections">["apns"]) => Boolean(apns?.teamId && (apns.production || apns.sandbox));
 
 export function normalizePlatforms(raw: unknown): AppPlatform[] | undefined {
@@ -35,11 +35,9 @@ export function normalizePlatforms(raw: unknown): AppPlatform[] | undefined {
 export function parseDisposablManifest(rawJson: string): { platforms?: AppPlatform[]; bundleId?: string; packageName?: string } | null {
   try {
     const p = JSON.parse(rawJson) as { platforms?: unknown; id?: unknown; androidId?: unknown };
-    return {
-      platforms: normalizePlatforms(p?.platforms),
-      bundleId: typeof p?.id === "string" && p.id.trim() ? p.id.trim() : undefined,
-      packageName: typeof p?.androidId === "string" && p.androidId.trim() ? p.androidId.trim() : undefined,
-    };
+    const bundleId = typeof p?.id === "string" && p.id.trim() ? p.id.trim() : undefined;
+    const androidId = typeof p?.androidId === "string" && p.androidId.trim() ? p.androidId.trim() : undefined;
+    return { platforms: normalizePlatforms(p?.platforms), bundleId, packageName: androidId ?? bundleId };
   } catch { return null; }
 }
 
@@ -59,7 +57,10 @@ export async function provisionAndroidPush(input: {
 }): Promise<AndroidPushResult> {
   const packageName = input.packageName.trim();
   if (!ANDROID_PKG_RE.test(packageName)) return fail("invalid_identifier", `Invalid Android package name "${packageName}". Set androidId in disposabl.json.`);
-  if (input.existing?.packageName === packageName && input.existing.googleServicesJson) return { ok: true, androidPush: input.existing };
+  if (input.existing?.packageName === packageName && input.existing.googleServicesJson) {
+    const plain = await unsealSecret(input.userId, SCOPES.appAndroidPush(input.appId), input.existing.googleServicesJson);
+    if (plain) return { ok: true, androidPush: input.existing, plainGoogleServicesJson: plain };
+  }
 
   let token = await resolveGoogleCloudAccessToken(input.userId, input.googleCloud, input.onRefreshTokens);
   if (!token) return fail("android_push_auth_revoked", "Google Cloud authorization expired. Reconnect Google Cloud and retry.");
@@ -90,14 +91,14 @@ export async function provisionAndroidPush(input: {
   if (cp.projectId && !cp.projectNumber) {
     const found = await call<{ name?: string }>(`${CRM}/projects/${encodeURIComponent(cp.projectId)}`);
     if (found.ok) { cp.projectNumber = projectNumber(found.data.name); if (cp.projectNumber) await input.onCheckpoint(cp); }
-    else if (found.status === 404) cp.projectId = undefined;
+    else if (found.status === 404 || found.status === 403) cp.projectId = undefined;
     else return mapGoogleError(found, "gcp");
   }
   if (!cp.projectId || !cp.projectNumber) {
     for (let attempt = 0; attempt < 2; attempt++) {
       cp.projectId = cp.projectId ?? gcpProjectId(input.slug);
       await input.onCheckpoint(cp);
-      const created = await runLro<{ name?: string }>(CRM, `${CRM}/projects`, { projectId: cp.projectId, displayName: input.appName.trim().slice(0, 30) || "Disposabl App" });
+      const created = await runLro<{ name?: string }>(CRM, `${CRM}/projects`, { projectId: cp.projectId, displayName: gcpDisplay(input.appName) });
       if (!created.ok) { if (created.status === 409 && attempt === 0) { cp.projectId = undefined; continue; } return mapGoogleError(created, "gcp"); }
       cp.projectNumber = projectNumber(created.data.name);
       if (!cp.projectNumber) {
@@ -147,6 +148,7 @@ export async function provisionAndroidPush(input: {
   catch { return fail("android_push_error", "Firebase returned invalid base64 for google-services.json."); }
   return {
     ok: true,
+    plainGoogleServicesJson: decoded,
     androidPush: { projectId: cp.projectId, projectNumber: cp.projectNumber, androidAppId: cp.androidAppId, packageName, googleServicesJson: await sealSecret(input.userId, SCOPES.appAndroidPush(input.appId), decoded) },
   };
 }

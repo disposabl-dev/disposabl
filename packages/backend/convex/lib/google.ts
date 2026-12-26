@@ -87,7 +87,7 @@ export async function collectGoogleSecrets(
     for (const name of ANDROID_KS_VARS) gh.push([name, null]);
   }
 
-  if (hasAndroid && appConn?.androidPush) {
+  if (appConn?.androidPush) {
     gh.push([
       "GOOGLE_SERVICES_JSON",
       appConn.androidPush.googleServicesJson

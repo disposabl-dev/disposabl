@@ -1,11 +1,14 @@
+import { generateKeyPairSync } from "node:crypto";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { convexTest } from "convex-test";
 import { defineSchema, queryGeneric } from "convex/server";
 import { v } from "convex/values";
 import { jwtVerify } from "jose";
+import sodium from "libsodium-wrappers";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
+import { GITHUB_APP_NAME } from "../convex/constants";
 import { signApnsJwt, verifyAppleStoreAccess } from "../convex/lib/apple";
 import { callbackPath, sealSecret } from "../convex/lib/core";
 import { SCOPES } from "../convex/lib/crypto";
@@ -46,6 +49,11 @@ function jsonRes(body: unknown, status = 200) {
   });
 }
 
+function makeTestRsaKeyBase64(): string {
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  return privateKey.export({ type: "pkcs8", format: "pem" }).toString().replace(/-----[^-]+-----|\s+/g, "");
+}
+
 async function generateEcP256KeyPair() {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
   const der = new Uint8Array(await crypto.subtle.exportKey("pkcs8", pair.privateKey));
@@ -81,13 +89,18 @@ async function seedApp(
 describe("notifications, Google Cloud OAuth, APNs, and state-machine push provisioning", () => {
   const originalFetch = globalThis.fetch;
   const savedEnv: Record<string, string | undefined> = {};
+  let ghPublicKeyBase64 = "";
 
-  beforeEach(() => {
+  beforeEach(async () => {
+    await sodium.ready;
+    ghPublicKeyBase64 = sodium.to_base64(sodium.crypto_box_keypair().publicKey, sodium.base64_variants.ORIGINAL);
     for (const [key, value] of Object.entries({
       CONVEX_SITE_URL: TEST_SITE_URL,
       CONNECTIONS_ENCRYPTION_KEY: TEST_ENCRYPTION_KEY,
       GOOGLE_CLOUD_OAUTH_CLIENT_ID: "gcp-client-id",
       GOOGLE_CLOUD_OAUTH_CLIENT_SECRET: "gcp-client-secret",
+      GITHUB_CLIENT_ID: "123456",
+      GITHUB_APP_PRIVATE_KEY: makeTestRsaKeyBase64(),
     })) {
       savedEnv[key] = process.env[key];
       process.env[key] = value;
@@ -301,11 +314,32 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
     let termsAccepted = false;
     let applePushEnabled = false;
     let sawNumericBatchEnable = false;
+    let failGithubSync = true;
+    const pushedSecrets: string[] = [];
     const gServicesRaw = JSON.stringify({ project_info: { project_number: "987654321" } });
 
     globalThis.fetch = vi.fn(async (input, init) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-      const method = init?.method ?? "GET";
+      const method = (init?.method ?? "GET").toUpperCase();
+
+      // GitHub App endpoints (manifest read + secret sync)
+      if (url.endsWith("/app/installations/123") && method === "GET") {
+        return jsonRes({ id: 123, app_slug: GITHUB_APP_NAME, suspended_at: null, account: { login: "acme", type: "Organization" } });
+      }
+      if (url.includes("/app/installations/123/access_tokens") && method === "POST") {
+        return jsonRes({ token: "ghs_test_token" }, 201);
+      }
+      if (url.includes("/contents/disposabl.json")) {
+        return new Response(null, { status: 404 });
+      }
+      if (url.includes("/actions/secrets/public-key")) {
+        return jsonRes({ key_id: "pk_1", key: ghPublicKeyBase64 });
+      }
+      if (url.includes("/actions/secrets/GOOGLE_SERVICES_JSON") && method === "PUT") {
+        if (failGithubSync) return jsonRes({ message: "GitHub 502" }, 502);
+        pushedSecrets.push("GOOGLE_SERVICES_JSON");
+        return new Response(null, { status: 204 });
+      }
 
       // GCP Resource Manager
       if (url === "https://cloudresourcemanager.googleapis.com/v3/projects" && method === "POST") {
@@ -337,7 +371,7 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       if (url === "https://api.appstoreconnect.apple.com/v1/bundleIds" && method === "POST") {
         return jsonRes({ data: { id: "BUNDLE_RES_1" } }, 201);
       }
-      if (url === "https://api.appstoreconnect.apple.com/v1/bundleIds/BUNDLE_RES_1/bundleIdCapabilities?limit=50") {
+      if (url.includes("/v1/bundleIds/BUNDLE_RES_1/bundleIdCapabilities?limit=50")) {
         return jsonRes({
           data: applePushEnabled ? [{ attributes: { capabilityType: "PUSH_NOTIFICATIONS" } }] : [],
         });
@@ -364,10 +398,19 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       bundleResourceId: "BUNDLE_RES_1",
     });
 
-    // Run 2: User accepts Firebase Terms and retries -> MUST reuse checkpointed GCP project (gcpCreateCount stays 1!)
+    // Run 2: Firebase Terms accepted, but GitHub secret sync fails (502) -> MUST NOT falsely mark ready!
     termsAccepted = true;
+    const run2SyncFail = await authed.action(api.notifications.index.enable, { appId });
+    expect(gcpCreateCount).toBe(1);
+    expect(run2SyncFail.status).toBe("disabled");
+    expect(run2SyncFail.providers.androidPush.state).toBe("retry_wait");
+    expect(run2SyncFail.androidPush).toBeNull();
+
+    // Run 3: GitHub sync succeeds -> reuses checkpointed project & androidAppId, pushes GOOGLE_SERVICES_JSON, marks ready!
+    failGithubSync = false;
     const run2 = await authed.action(api.notifications.index.enable, { appId });
     expect(gcpCreateCount).toBe(1);
+    expect(pushedSecrets).toEqual(["GOOGLE_SERVICES_JSON"]);
     expect(run2.status).toBe("enabled");
     expect(run2.enabled).toBe(true);
     expect(run2.providers.androidPush.state).toBe("ready");
@@ -379,17 +422,20 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       hasGoogleServicesJson: true,
     });
 
-    // Verify connections/getApp exposes redacted androidPush + applePush, and collectGoogleSecrets emits GOOGLE_SERVICES_JSON.
+    // Verify connections/getApp exposes redacted androidPush + applePush, and collectGoogleSecrets emits GOOGLE_SERVICES_JSON
+    // even when apps.platforms does NOT include "android" (manifest-driven Android enable).
     const appConnView = await authed.query(api.connections.index.getApp, { appId });
     expect(appConnView?.androidPush?.hasGoogleServicesJson).toBe(true);
     expect(appConnView?.applePush?.bundleResourceId).toBe("BUNDLE_RES_1");
 
     const ctxData = await t.query(internal.connections.internal.getAppContext, { userId, appId });
-    const gSecrets = await collectGoogleSecrets(userId, ctxData!.app, ctxData!.account, ctxData!.appConn, {
-      iap: false,
-      clearUnconfiguredAuth: false,
-      clearRemovedKeystore: false,
-    });
+    const gSecrets = await collectGoogleSecrets(
+      userId,
+      { ...ctxData!.app, platforms: ["web"] },
+      ctxData!.account,
+      ctxData!.appConn,
+      { iap: false, clearUnconfiguredAuth: false, clearRemovedKeystore: false },
+    );
     expect(gSecrets.gh).toContainEqual(["GOOGLE_SERVICES_JSON", gServicesRaw]);
 
     // Verify stale GOOGLE_SERVICES_JSON cleanup when googleServicesJson is absent on androidPush.
@@ -448,6 +494,57 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
     expect(fake409.applePush).toBeNull();
   });
 
+  test("pollGoogleOperation maps canonical gRPC status codes, clears 403 pre-create probes, and defaults Android packageName to manifest id", async () => {
+    const { parseDisposablManifest, provisionAndroidPush } = await import("../convex/lib/pushProvisioning");
+    const { pollGoogleOperation } = await import("../convex/lib/googleCloud");
+    expect(parseDisposablManifest(JSON.stringify({ id: "com.acme.shared", platforms: ["web", "android"] }))).toEqual({
+      platforms: ["web", "android"],
+      bundleId: "com.acme.shared",
+      packageName: "com.acme.shared",
+    });
+    expect(await pollGoogleOperation("https://example.com", { done: true, error: { code: 6, message: "already exists" } }, "tok")).toMatchObject({ ok: false, status: 409 });
+    expect(await pollGoogleOperation("https://example.com", { done: true, error: { code: 8, message: "quota" } }, "tok")).toMatchObject({ ok: false, status: 429, code: "RESOURCE_EXHAUSTED" });
+    expect(await pollGoogleOperation("https://example.com", { done: true, error: { code: 16, message: "unauth" } }, "tok")).toMatchObject({ ok: false, status: 401 });
+
+    // Unconfirmed checkpointed projectId returning 403 from CRM v3 must clear and fall through to POST /v3/projects.
+    const t = setupTest();
+    const userId = await t.run((ctx) => ctx.db.insert("users", {}));
+    const appId = await seedApp(t, userId, ["web", "android"]);
+    const gcConn = {
+      email: "dev@acme.dev",
+      subject: "sub-probe",
+      accessToken: await sealSecret(userId, "googleCloud:sub-probe", "ya29.probe"),
+      refreshToken: await sealSecret(userId, "googleCloud:sub-probe", "1//probe"),
+      expiresAt: Date.now() + 3600_000,
+      scopes: ["openid", "email", "https://www.googleapis.com/auth/cloud-platform"],
+      connectedAt: Date.now(),
+    };
+    let createdDisplayName = "";
+    globalThis.fetch = vi.fn(async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/v3/projects/disposabl-stale-000")) return jsonRes({ error: { message: "Forbidden" } }, 403);
+      if (url === "https://cloudresourcemanager.googleapis.com/v3/projects" && init?.method === "POST") {
+        createdDisplayName = JSON.parse(String(init.body)).displayName;
+        return jsonRes({ done: true, error: { code: 8, message: "quota reached" } });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const res = await provisionAndroidPush({
+      userId,
+      appId,
+      appName: "Hi!", // <4 chars & symbol -> sanitized to "Disposabl App"
+      slug: "hi",
+      packageName: "com.acme.hi",
+      googleCloud: gcConn,
+      checkpoint: { projectId: "disposabl-stale-000" },
+      onRefreshTokens: async () => {},
+      onCheckpoint: async () => {},
+    });
+    expect(createdDisplayName).toBe("Disposabl App");
+    expect(res).toMatchObject({ ok: false, code: "android_push_quota_exceeded" });
+  });
+
   test("state machine enforces opSeq fencing, fires AUTO_RETRY timer, transitions missing ASC to awaiting_connection, and auto-resumes on connect", async () => {
     vi.useFakeTimers();
     try {
@@ -472,22 +569,62 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       const started = await t.mutation(internal.notifications.internal.prepareEnable, {
         userId,
         appId,
+        platforms: ["web", "android", "ios"],
         webOnly: false,
         waiting: [],
         start: [{ provider: "androidPush", targetId: "com.acme.pulseapp" }],
       });
       const androidJob = started[0]!;
+      // Re-running prepareEnable for the same targetId while already provisioning must NOT crash or start a duplicate job!
+      const dupStart = await t.mutation(internal.notifications.internal.prepareEnable, {
+        userId,
+        appId,
+        platforms: ["web", "android", "ios"],
+        webOnly: false,
+        waiting: [],
+        start: [{ provider: "androidPush", targetId: "com.acme.pulseapp" }],
+      });
+      expect(dupStart).toEqual([]);
+      // Checkpoint androidAppId on job 1, disable, then re-enable with a DIFFERENT targetId:
+      // opSeq must remain strictly monotonic (> job1.opSeq) and androidAppId must be discarded while projectId is kept!
       expect(
-        await t.mutation(internal.notifications.internal.finishProvision, {
-          providerId: androidJob.providerId,
-          opSeq: androidJob.opSeq - 1,
-          result: { ok: true, targetId: "com.acme.pulseapp" },
-        }),
-      ).toBe(false);
-      expect(
-        await t.mutation(internal.notifications.internal.finishProvision, {
+        await t.mutation(internal.notifications.internal.checkpointProvision, {
           providerId: androidJob.providerId,
           opSeq: androidJob.opSeq,
+          checkpoint: { projectId: "disposabl-keep-1", projectNumber: "42", androidAppId: "1:42:android:OLD" },
+        }),
+      ).toBe(true);
+      await authed.mutation(api.notifications.index.disable, { appId });
+      const restarted = await t.mutation(internal.notifications.internal.prepareEnable, {
+        userId,
+        appId,
+        platforms: ["web", "android", "ios"],
+        webOnly: false,
+        waiting: [],
+        start: [{ provider: "androidPush", targetId: "com.acme.renamed" }],
+      });
+      const job2 = restarted[0]!;
+      expect(job2.opSeq).toBeGreaterThan(androidJob.opSeq);
+      expect(job2.checkpoint).toEqual({ projectId: "disposabl-keep-1", projectNumber: "42" });
+
+      // Stale opSeq from job1 must NOT succeed or overwrite appConnections.androidPush!
+      expect(
+        await t.mutation(internal.notifications.internal.finishProvision, {
+          providerId: job2.providerId,
+          opSeq: androidJob.opSeq,
+          result: {
+            ok: true,
+            targetId: "com.acme.pulseapp",
+            androidPush: { projectId: "stale", projectNumber: "1", androidAppId: "stale", packageName: "com.acme.pulseapp" },
+          },
+        }),
+      ).toBe(false);
+      expect((await authed.query(api.notifications.index.status, { appId }))?.androidPush).toBeNull();
+
+      expect(
+        await t.mutation(internal.notifications.internal.finishProvision, {
+          providerId: job2.providerId,
+          opSeq: job2.opSeq,
           result: { ok: false, retryable: true, errorCode: "android_push_transient", errorMessage: "503 upstream" },
         }),
       ).toBe(true);
@@ -503,6 +640,8 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
 
       // 2. Saving APNs without App Store Connect auto-resumes applePush via resumeAwaiting,
       // runs provisionApplePush -> apple_push_asc_required -> transitions cleanly to awaiting_connection.
+      // (Re-put applePush in awaiting_connection first since disable paused it above.)
+      await authed.action(api.notifications.index.enable, { appId, manifestPlatforms: ["web", "android", "ios"] });
       await authed.action(api.connections.index.save, {
         apns: { teamId: "TEAM123456", keyId: "APNS123456", privateKey: key.pem, environment: "production" },
       });
@@ -530,6 +669,14 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
         teamId: "TEAM123456",
         bundleResourceId: "BID_AUTO",
       });
+
+      // 4. Switching manifest to web-only persists notificationPlatforms separately from apps.platforms so status stays enabled!
+      const webOnly = await authed.action(api.notifications.index.enable, { appId, manifestPlatforms: ["web"] });
+      expect(webOnly.status).toBe("enabled");
+      const persistedStatus = await authed.query(api.notifications.index.status, { appId });
+      expect(persistedStatus?.status).toBe("enabled");
+      expect(persistedStatus?.platforms).toEqual(["web"]);
+      expect(persistedStatus?.errors).toEqual([]);
     } finally {
       vi.useRealTimers();
     }

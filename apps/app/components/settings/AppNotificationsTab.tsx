@@ -19,15 +19,17 @@ const BADGE = {
   needs_attention: ['Needs attention', 'destructive'],
   disabled: ['Disabled', 'secondary'],
 } as const
+const BTN = 'min-h-11 sm:min-h-9'
 
 function LiveAppNotificationsTab({ app }: { app: AppItem }) {
-  const { showToast } = useWorkspace()
+  const { connectProvider, showToast } = useWorkspace()
   const appId = app._id as Id<'apps'>
   const status = useQuery(api.notifications.index.status, { appId })
   const account = useQuery(api.connections.index.get, {})
   const enableAction = useAction(api.notifications.index.enable)
   const disableMutation = useMutation(api.notifications.index.disable)
   const [busy, setBusy] = useState(false)
+  const [connectingGc, setConnectingGc] = useState(false)
   const [oauth, setOauth] = useState<{ connectUrl?: string; connectUrlError?: string } | null>(null)
   const [reqErr, setReqErr] = useState<string | null>(null)
 
@@ -43,6 +45,24 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
     void copyText(value)
     hapticSelection()
     showToast(`${label} copied`, 'success')
+  }
+
+  const openGoogleCloud = async (existingUrl?: string) => {
+    hapticSelection()
+    if (existingUrl) return void openExternalUrl(existingUrl)
+    if (connectingGc) return
+    setConnectingGc(true)
+    try {
+      const flow = await connectProvider('googleCloud')
+      if (flow?.url) {
+        setOauth({ connectUrl: flow.url })
+        await openExternalUrl(flow.url)
+      }
+    } catch (err) {
+      setOauth({ connectUrlError: settingsErrorMessage(err) })
+    } finally {
+      setConnectingGc(false)
+    }
   }
 
   const run = async (mode: 'enable' | 'disable') => {
@@ -138,6 +158,7 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
             type="button"
             variant={status.enabled ? 'outline' : 'default'}
             size="sm"
+            className={BTN}
             disabled={busy}
             onClick={() => void run(status.enabled ? 'disable' : 'enable')}
           >
@@ -174,38 +195,47 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
             {err.connectUrlError ? (
               <span className="text-xs text-muted-foreground">{err.connectUrlError}</span>
             ) : null}
-            {err.action === 'configure_apns' ? (
+            {err.action === 'configure_apns' && account !== undefined ? (
               <ApnsCredentialsForm
-                saved={account?.apns ?? null}
+                saved={account.apns ?? null}
                 compact
                 onSaved={() => void run('enable')}
               />
             ) : null}
             <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-              {err.action === 'connect_google_cloud' && err.connectUrl ? (
+              {err.action === 'connect_google_cloud' ? (
                 <>
                   <Button
                     type="button"
                     size="sm"
-                    onClick={() => {
-                      hapticSelection()
-                      void openExternalUrl(err.connectUrl!)
-                    }}
+                    className={BTN}
+                    disabled={connectingGc}
+                    onClick={() => void openGoogleCloud(err.connectUrl)}
                   >
-                    Connect Google Cloud <Glyph name="external" size={13} />
+                    {connectingGc ? 'Opening…' : 'Connect Google Cloud'}{' '}
+                    <Glyph name="external" size={13} />
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => copy(err.connectUrl!, 'OAuth link')}
-                  >
-                    <Glyph name="copy" size={13} /> Copy link
-                  </Button>
+                  {err.connectUrl ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className={BTN}
+                      onClick={() => copy(err.connectUrl!, 'OAuth link')}
+                    >
+                      <Glyph name="copy" size={13} /> Copy link
+                    </Button>
+                  ) : null}
                 </>
               ) : null}
               {err.action === 'retry' ? (
-                <Button type="button" size="sm" disabled={busy} onClick={() => void run('enable')}>
+                <Button
+                  type="button"
+                  size="sm"
+                  className={BTN}
+                  disabled={busy}
+                  onClick={() => void run('enable')}
+                >
                   Retry
                 </Button>
               ) : null}
@@ -214,6 +244,7 @@ function LiveAppNotificationsTab({ app }: { app: AppItem }) {
                   type="button"
                   variant="outline"
                   size="sm"
+                  className={BTN}
                   onClick={() => copy(err.cliCommand!, 'CLI command')}
                 >
                   <Glyph name="terminal" size={13} /> Copy CLI

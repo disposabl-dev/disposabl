@@ -106,11 +106,20 @@ export async function googleApiRequest<T>(url: string, token: string, init?: { m
   return { ok: true, data: (json ?? {}) as T };
 }
 
+const RPC_STATUS: Record<number, { status: number; code?: string }> = {
+  3: { status: 400 }, 5: { status: 404 }, 6: { status: 409 }, 7: { status: 403 },
+  8: { status: 429, code: "RESOURCE_EXHAUSTED" }, 9: { status: 400 }, 16: { status: 401 },
+};
+
 export async function pollGoogleOperation<T>(origin: string, op: GoogleOperation<T>, token: string, maxAttempts = 10): Promise<GoogleApiResponse<T>> {
   let cur = op;
   for (let i = 0; i < maxAttempts; i++) {
     if (cur.done) {
-      if (cur.error) return { ok: false, status: cur.error.code === 409 ? 409 : cur.error.code === 403 ? 403 : 500, code: cur.error.status, message: cur.error.message || "Google Cloud operation failed." };
+      if (cur.error) {
+        const mapped = cur.error.code !== undefined ? RPC_STATUS[cur.error.code] : undefined;
+        const status = mapped?.status ?? (cur.error.code && cur.error.code >= 400 && cur.error.code < 600 ? cur.error.code : 500);
+        return { ok: false, status, code: cur.error.status ?? mapped?.code, message: cur.error.message || "Google Cloud operation failed." };
+      }
       return { ok: true, data: (cur.response ?? {}) as T };
     }
     if (!cur.name) return { ok: false, status: 502, message: "Google Cloud returned an incomplete operation." };
