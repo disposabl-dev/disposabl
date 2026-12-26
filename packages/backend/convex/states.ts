@@ -316,7 +316,6 @@ export const v2AppErrorCode = v.union(
 const v2AppTargetMeta = {
   slug: v.string(),
   slugAttempt: v.number(),
-  customPackageName: v.boolean(),
   githubOwner: v.string(),
   githubInstallationId: v.string(),
   convexTeamId: v.number(),

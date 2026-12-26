@@ -6499,9 +6499,6 @@
               ]
             }
           },
-          "packageName": {
-            "type": "string"
-          },
           "iconStorageId": {
             "type": "string",
             "description": "ID of a document in \"_storage\""
@@ -7104,9 +7101,6 @@
                 "payments"
               ]
             }
-          },
-          "packageName": {
-            "type": "string"
           },
           "iconStorageId": {
             "type": "string",

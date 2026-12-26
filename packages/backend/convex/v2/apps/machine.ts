@@ -1,7 +1,6 @@
 import { defineMachine } from "@convex-dev/state-machines";
 import { v, type Infer } from "convex/values";
 import { internal } from "../../_generated/api";
-import { defaultPackageName } from "../../lib/core";
 import schema from "../../schema";
 import { v2AppConvex, v2AppErrorCode, type v2AppStage, type v2AppState } from "../../states";
 
@@ -18,8 +17,8 @@ const retryDelay = (count: number) => V2_APP_RETRY_DELAYS_MS[count] ?? V2_APP_RE
 
 function snapshot(s: ActiveState) {
   const base = s.kind === "creating_github"
-    ? { slugAttempt: s.slugAttempt, customPackageName: s.customPackageName, githubOwner: s.githubOwner, githubInstallationId: s.githubInstallationId, convexTeamId: s.convexTeamId }
-    : { slugAttempt: 1, customPackageName: true, githubOwner: s.github.owner, githubInstallationId: s.github.installationId, convexTeamId: s.kind === "creating_convex" ? s.convexTeamId : s.convex.teamId };
+    ? { slugAttempt: s.slugAttempt, githubOwner: s.githubOwner, githubInstallationId: s.githubInstallationId, convexTeamId: s.convexTeamId }
+    : { slugAttempt: 1, githubOwner: s.github.owner, githubInstallationId: s.github.installationId, convexTeamId: s.kind === "creating_convex" ? s.convexTeamId : s.convex.teamId };
   return {
     slug: s.slug,
     ...base,
@@ -74,7 +73,7 @@ export const v2App = defineMachine(
     description: "Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead keys/secrets without ever recreating completed resources.",
     events: {
       server: {
-        START: { slug: v.string(), customPackageName: v.boolean(), githubOwner: v.string(), githubInstallationId: v.string(), convexTeamId: v.number() },
+        START: { slug: v.string(), githubOwner: v.string(), githubInstallationId: v.string(), convexTeamId: v.number() },
         GITHUB_SLUG_TAKEN: { opSeq: v.number(), nextSlug: v.string(), nextAttempt: v.number() },
         GITHUB_CREATED: { opSeq: v.number(), repositoryId: v.number() },
         CONVEX_CREATED: { opSeq: v.number(), convex: v2AppConvex },
@@ -159,7 +158,6 @@ export const v2App = defineMachine(
         kind: "creating_github",
         slug: event.slug,
         slugAttempt: 1,
-        customPackageName: event.customPackageName,
         githubOwner: event.githubOwner,
         githubInstallationId: event.githubInstallationId,
         convexTeamId: event.convexTeamId,
@@ -167,12 +165,13 @@ export const v2App = defineMachine(
         opSeq: 1,
         deadlineAt: deadline(),
       }),
-      bumpSlug: async (ctx, { id, state, event }) => {
-        if (!state.customPackageName) {
-          await ctx.db.patch("v2Apps", id, { packageName: defaultPackageName(state.githubOwner, event.nextSlug) });
-        }
-        return { ...state, slug: event.nextSlug, slugAttempt: event.nextAttempt, opSeq: state.opSeq + 1, deadlineAt: deadline() };
-      },
+      bumpSlug: async (_ctx, { state, event }) => ({
+        ...state,
+        slug: event.nextSlug,
+        slugAttempt: event.nextAttempt,
+        opSeq: state.opSeq + 1,
+        deadlineAt: deadline(),
+      }),
       enterConvex: async (_ctx, { state, event }) => ({
         kind: "creating_convex",
         slug: state.slug,
@@ -208,19 +207,15 @@ export const v2App = defineMachine(
         const { kind: _k, retryCount: _r, nextRetryAt: _n, ...rest } = state;
         return { kind: "needs_attention", ...rest, pausedAt: Date.now() };
       },
-      resumeGithub: async (ctx, { id, state, event }) => {
+      resumeGithub: async (_ctx, { state, event }) => {
         const manual = event.type === "RETRY";
         const githubOwner = (manual && event.githubOwner) || state.githubOwner;
         const githubInstallationId = (manual && event.githubInstallationId) || state.githubInstallationId;
         const convexTeamId = (manual && event.convexTeamId) || state.convexTeamId;
-        if (!state.customPackageName && githubOwner !== state.githubOwner) {
-          await ctx.db.patch("v2Apps", id, { packageName: defaultPackageName(githubOwner, state.slug) });
-        }
         return {
           kind: "creating_github",
           slug: state.slug,
           slugAttempt: state.slugAttempt,
-          customPackageName: state.customPackageName,
           githubOwner,
           githubInstallationId,
           convexTeamId,

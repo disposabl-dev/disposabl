@@ -10,7 +10,6 @@ import {
   ensure,
   MAX_APP_ICON_BYTES,
   MAX_DNS_LABEL,
-  normalizePackageName,
   sanitizeSvgIcon,
 } from "../../lib/core";
 import { v2App } from "../../machines";
@@ -25,7 +24,6 @@ export const createAppFields = {
   name: v.string(),
   platforms: v.optional(v.array(platformValidator)),
   features: v.optional(v.array(appFeature)),
-  packageName: v.optional(v.string()),
   iconStorageId: v.optional(v.id("_storage")),
   idempotencyKey: v.optional(v.string()),
 };
@@ -91,6 +89,7 @@ export async function presentV2App(ctx: Pick<QueryCtx, "storage">, app: Doc<"v2A
   const iconUrl = app.iconStorageId ? ((await ctx.storage.getUrl(app.iconStorageId)) ?? undefined) : undefined;
   const github = appGithub(app);
   const convex = appConvex(app);
+  const githubOwner = "githubOwner" in app.state ? app.state.githubOwner : app.state.github.owner;
   const error =
     app.state.kind === "retry_wait"
       ? {
@@ -106,7 +105,7 @@ export async function presentV2App(ctx: Pick<QueryCtx, "storage">, app: Doc<"v2A
     appId: app._id,
     name: app.name,
     slug: app.state.slug,
-    packageName: app.packageName,
+    packageName: defaultPackageName(githubOwner, app.state.slug),
     platforms: app.platforms,
     features: app.features,
     status: app.state.kind,
@@ -240,7 +239,6 @@ export const startCreate = platform.internalMutation({
       400,
     );
 
-    const explicitPackageName = input.packageName !== undefined ? normalizePackageName(input.packageName) : undefined;
     if (input.iconStorageId) await validateIcon(ctx, input.iconStorageId);
 
     const allocated = await allocateSlug(ctx, name, 1);
@@ -248,7 +246,6 @@ export const startCreate = platform.internalMutation({
 
     const platforms = [...new Set(["web" as const, ...(input.platforms ?? [])])];
     const features = normalizeFeatures(input.features);
-    const packageName = explicitPackageName ?? defaultPackageName(account.github.owner, allocated.slug);
 
     const created = await v2App.create(
       ctx,
@@ -256,7 +253,6 @@ export const startCreate = platform.internalMutation({
         userId: input.userId,
         idempotencyKey,
         name,
-        packageName,
         ...(input.iconStorageId ? { iconStorageId: input.iconStorageId } : {}),
         platforms,
         features,
@@ -264,7 +260,6 @@ export const startCreate = platform.internalMutation({
       {
         type: "START",
         slug: allocated.slug,
-        customPackageName: explicitPackageName !== undefined,
         githubOwner: account.github.owner,
         githubInstallationId: account.github.installationId,
         convexTeamId: account.convex.teamId,

@@ -454,7 +454,7 @@ Resumable v2 app creation lifecycle: provisions GitHub, Convex, and write-ahead 
 stateDiagram-v2
   direction LR
   state "creating_github" as creating_github
-  creating_github : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, retryCount, opSeq, deadlineAt
+  creating_github : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, retryCount, opSeq, deadlineAt
   note right of creating_github
 Slug is reserved; verifying GitHub and
 Convex access and creating the private
@@ -475,14 +475,14 @@ OTA/Android keys write-ahead, and
 syncing all secrets.
   end note
   state "retry_wait" as retry_wait
-  retry_wait : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, retryCount, opSeq, errorCode, errorMessage, nextRetryAt
+  retry_wait : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, retryCount, opSeq, errorCode, errorMessage, nextRetryAt
   note right of retry_wait
 Waiting on an automatic exponential
 backoff timer before resuming the exact
 failed provisioning step.
   end note
   state "needs_attention" as needs_attention
-  needs_attention : slug, slugAttempt, customPackageName, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, opSeq, errorCode, errorMessage, pausedAt
+  needs_attention : slug, slugAttempt, githubOwner, githubInstallationId, convexTeamId, resumeStage, github?, convex?, opSeq, errorCode, errorMessage, pausedAt
   note right of needs_attention
 Paused on an actionable provider error
 (e.g. revoked OAuth, permissions, or
@@ -496,7 +496,7 @@ App is fully provisioned with its GitHub
 repository, Convex project, and synced
 secrets.
   end note
-  [*] --> creating_github : START(slug, customPackageName, githubOwner, githubInstallationId, convexTeamId) (server) / start, starts job enqueueStep
+  [*] --> creating_github : START(slug, githubOwner, githubInstallationId, convexTeamId) (server) / start, starts job enqueueStep
   creating_github --> creating_github : GITHUB_SLUG_TAKEN(opSeq, nextSlug, nextAttempt) (server) [matchesOp] / bumpSlug, starts job enqueueStep
   creating_github --> creating_convex : GITHUB_CREATED(opSeq, repositoryId) (server) [matchesOp] / enterConvex, starts job enqueueStep
   creating_github --> retry_wait : STEP_FAILED(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / enterRetryWait
@@ -528,7 +528,7 @@ secrets.
 
 How a row is born:
 
-- `START(slug, customPackageName, githubOwner, githubInstallationId, convexTeamId) (server)` → `creating_github`. Reserves a unique slug and starts GitHub repository provisioning.
+- `START(slug, githubOwner, githubInstallationId, convexTeamId) (server)` → `creating_github`. Reserves a unique slug and starts GitHub repository provisioning.
 
 From `creating_github`:
 

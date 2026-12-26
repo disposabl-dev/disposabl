@@ -192,7 +192,6 @@ export default defineSchema({
     userId: v.id("users"),
     idempotencyKey: v.string(),
     name: v.string(),
-    packageName: v.string(),
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- custom app icon is optional in every app state
     iconStorageId: v.optional(v.id("_storage")),
     platforms: v.array(platform),
