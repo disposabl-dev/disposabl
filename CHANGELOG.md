@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Simplified payments, CLI billing links, and payments guide
+Platforms: Web, iOS, Android, Mac, CLI
+
+Streamlined payments across Web, iOS, Android, and the CLI while adding the Payments & Paywalls guide to Disposabl Docs.
+
+- Simplified billing storage and payment verification so mobile in-app purchases run with less backend overhead and cleaner store price loading.
+- Added billing portal links alongside balance checks (now listing available plans and credit packs) and checkout links in the Disposabl CLI.
+- Published the Payments & Paywalls guide in Docs covering Apple App Store, Google Play, Stripe web/CLI checkout, and paywall best practices.
+
 ### New design craft, workflow, and code review documentation
 Platforms: Web, CLI
 

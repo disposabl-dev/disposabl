@@ -7,7 +7,6 @@ import {
   type Store,
 } from '@disposabl/kit/payments'
 import type { BillingConfig } from '@disposabl/kit/server/payments/autumn'
-import type { LegacyRestoreConfig } from '@disposabl/kit/server/payments/legacy'
 import type { StoreConfig } from '@disposabl/kit/server/payments/stores'
 import project from './disposabl.json'
 
@@ -54,29 +53,16 @@ export const catalog = definePaymentsCatalog({
   topups,
 })
 
-// The published $5/month subscription (750 credits/month) preserves its historical
-// App Store and Play Store product ID so existing subscribers renew and restore cleanly.
-export const legacyPlan = plans[0]
-export const subscriptions = plans
 export const products = catalog.products
-
-export type PlanProduct = (typeof plans)[number]
-export type TopupProduct = (typeof topups)[number]
 export type Product = (typeof products)[number]
-export type StoreProduct = Product
 export type { Receipt, Store }
 
 export { creditsFromUsage, isSubscription }
 export const productFor = catalog.productFor
-export const storeProductFor = catalog.storeProductFor
 
 export const billingConfig: BillingConfig = { catalog }
 export const storeConfig: StoreConfig = {
   catalog,
   iosBundleId,
   androidApplicationId,
-}
-export const legacyRestoreConfig: LegacyRestoreConfig = {
-  iosBundleId,
-  appleAppId: 6805446871,
 }

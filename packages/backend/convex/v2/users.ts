@@ -169,14 +169,13 @@ export const purgeAccount = internalMutation({
       }
     }
 
-    // Delete desktop approval links, credentials, store accounts, rate limits, and users doc.
-    const [userDesktopRequests, v2Conns, storeAccounts, rateLimits] = await Promise.all([
+    // Delete desktop approval links, credentials, rate limits, and users doc (which atomically clears storeToken).
+    const [userDesktopRequests, v2Conns, rateLimits] = await Promise.all([
       ctx.db
         .query("desktopRequests")
         .withIndex("by_user", (q) => q.eq("state.userId", userId))
         .collect(),
       ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
-      ctx.db.query("storeAccounts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
       ctx.db.query("domainSearchRateLimits").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
     ]);
     for (const req of userDesktopRequests) {
@@ -184,7 +183,6 @@ export const purgeAccount = internalMutation({
     }
     await Promise.all([
       ...v2Conns.map((r) => ctx.db.delete("v2Connections", r._id)),
-      ...storeAccounts.map((r) => ctx.db.delete("storeAccounts", r._id)),
       ...rateLimits.map((r) => ctx.db.delete("domainSearchRateLimits", r._id)),
     ]);
     if (await ctx.db.get("users", userId)) await ctx.db.delete("users", userId);
