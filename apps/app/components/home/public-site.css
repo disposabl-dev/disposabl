@@ -910,8 +910,9 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: 44px;
+  height: 44px;
+  margin-right: -8px;
   border: 0;
   border-radius: 8px;
   background-color: transparent;
@@ -931,7 +932,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 14px;
   border-radius: 10px;
   border: 1px solid var(--ds-border);
@@ -997,6 +998,30 @@
 .ds-pub-showcase-card.is-skeleton {
   padding: 20px;
   gap: 16px;
+}
+
+.ds-pub-skel-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+
+.ds-pub-skeleton {
+  border-radius: 8px;
+  background-color: var(--ds-surface-2);
+  animation: ds-pub-pulse 1.5s ease-in-out infinite;
+}
+
+@keyframes ds-pub-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
 }
 
 .ds-pub-card-link {
@@ -1078,7 +1103,7 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  min-height: 40px;
+  min-height: 44px;
   text-decoration: none;
   font-size: 13px;
   font-weight: 500;
@@ -1093,8 +1118,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 44px;
+  padding: 0 14px;
   border-radius: 8px;
   background-color: var(--ds-surface-2);
   border: 1px solid var(--ds-border);
@@ -1191,7 +1216,14 @@
   .ds-pub-showcase-tab,
   .ds-pub-store-link,
   .ds-pub-download-row,
-  .ds-pub-menu-btn {
+  .ds-pub-menu-btn,
+  .ds-pub-filter-chip,
+  .ds-pub-showcase-card,
+  .ds-pub-card-open,
+  .ds-pub-card-action {
     transition: none;
+  }
+  .ds-pub-skeleton {
+    animation: none;
   }
 }

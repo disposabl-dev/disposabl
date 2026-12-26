@@ -384,7 +384,78 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
       `https://signed.example/${ownerId}/prev_ios_file`,
     );
 
-    // 8. Removing member revokes access immediately
+    // 8. Pushing newer building/error builds must NOT hide the latest successful release for read-only visitors
+    await t.run(async (ctx) => {
+      await ctx.db.insert("v2Deployments", {
+        appId,
+        platform: "web",
+        commitSha: "ddd444",
+        type: "native",
+        state: { kind: "building", runId: 20, updatedAt: 9000, staleAt: 99_000 },
+      });
+      await ctx.db.insert("v2Deployments", {
+        appId,
+        platform: "ios",
+        commitSha: "ddd444",
+        type: "native",
+        state: { kind: "error", runId: 21, updatedAt: 9100, errorMessage: "Xcode error" },
+      });
+    });
+    const readerAfterPush = await reader.query(api.v2.apps.index.list, {});
+    expect(readerAfterPush[0]!.deployments.map((d) => `${d.platform}:${d.status}`).sort()).toEqual([
+      "ios:success",
+      "web:success",
+    ]);
+    const readerDepsList = await reader.query(api.v2.deployments.index.list, { appId });
+    expect(readerDepsList.map((d) => `${d.platform}:${d.status}`).sort()).toEqual([
+      "ios:success",
+      "web:success",
+    ]);
+
+    // 9. Preview artifact download still works even when >200 production deployment rows exist
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 205; i++) {
+        await ctx.db.insert("v2Deployments", {
+          appId,
+          platform: "web",
+          commitSha: `prod_bulk_${String(i).padStart(4, "0")}`,
+          type: "native",
+          state: { kind: "success", runId: 100 + i, updatedAt: 10_000 + i },
+        });
+      }
+    });
+    expect(await writer.action(api.files.getFile, { fileId: "prev_ios_file", appId })).toBe(
+      `https://signed.example/${ownerId}/prev_ios_file`,
+    );
+
+    // 10. Disabling Google Sign-In on a v2 app persists opt-out even when account default exists
+    await t.run(async (ctx) => {
+      const conn = await ctx.db
+        .query("v2Connections")
+        .withIndex("by_userId", (q) => q.eq("userId", ownerId))
+        .unique();
+      if (conn) {
+        await ctx.db.patch("v2Connections", conn._id, {
+          googleAuth: {
+            clientId: "acct-google-client-id",
+            clientSecret: await sealSecret(ownerId, "account:googleAuth", "acct-secret-value"),
+          },
+        });
+      }
+    });
+    const beforeDisable = await owner.query(api.v2.connections.index.getApp, { appId });
+    expect(beforeDisable?.googleAuth.ready).toBe(true);
+    await owner.action(api.v2.connections.index.setApp, {
+      appId,
+      googleAuth: null,
+      googleAuthDisabled: true,
+      sync: false,
+    });
+    const afterDisable = await owner.query(api.v2.connections.index.getApp, { appId });
+    expect(afterDisable?.googleAuth.ready).toBe(false);
+    expect(afterDisable?.googleAuth.source).toBeNull();
+
+    // 11. Removing member revokes access immediately
     await owner.mutation(api.v2.apps.index.removeMember, { appId, memberId: readerMember.memberId });
     expect(await reader.query(api.v2.apps.index.list, {})).toEqual([]);
     await expect(

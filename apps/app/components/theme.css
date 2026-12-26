@@ -3678,6 +3678,7 @@ button.ds-gate-plan:active:not(:disabled) {
 /* Share & Visibility Modal */
 .ds-share-option {
   width: 100%;
+  min-height: 52px;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -3711,7 +3712,7 @@ button.ds-gate-plan:active:not(:disabled) {
 .ds-share-email-input {
   flex: 1 1 200px;
   min-width: 0;
-  min-height: 40px;
+  min-height: 44px;
   padding: 0 12px;
   border-radius: 8px;
   border: 1px solid var(--ds-border-strong);

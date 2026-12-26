@@ -810,18 +810,20 @@ function AppSettingsContent({
           </div>
 
           <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill ds-pill-sm"
-              onClick={() => {
-                onClose()
-                openDomainsSheet({ app })
-              }}
-            >
-              <Glyph name="globe" size={14} />
-              <span>Custom domains</span>
-            </button>
-            {app.platforms.includes('ios') || app.platforms.includes('android') ? (
+            {!app.isV2 ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                onClick={() => {
+                  onClose()
+                  openDomainsSheet({ app })
+                }}
+              >
+                <Glyph name="globe" size={14} />
+                <span>Custom domains</span>
+              </button>
+            ) : null}
+            {!app.isV2 && (app.platforms.includes('ios') || app.platforms.includes('android')) ? (
               <button
                 type="button"
                 className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -919,6 +921,7 @@ function LiveV2AppSettingsModalBody({
   const v2Conn = useQuery(api.v2.connections.index.getApp, { appId })
   const account = useQuery(api.v2.connections.index.get, {})
   const setAppConn = useAction(api.v2.connections.index.setApp)
+  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
   const setSecret = useAction(api.v2.connections.index.setSecret)
   const removeSecret = useAction(api.v2.connections.index.removeSecret)
   const syncApp = useAction(api.v2.connections.index.syncApp)
@@ -1006,6 +1009,7 @@ function LiveV2AppSettingsModalBody({
                     : null,
                 }
               : {
+                  googleAuthDisabled: !args.enabled,
                   googleAuth:
                     args.enabled && args.googleMode === 'custom'
                       ? {
@@ -1021,12 +1025,7 @@ function LiveV2AppSettingsModalBody({
           })
           return { syncedVars: res.synced?.convexSynced ?? [] }
         },
-        checkLiveAuth: async () => ({
-          ok: true,
-          enabled: v2Conn.appleAuth.ready || v2Conn.googleAuth.ready,
-          google: v2Conn.googleAuth.ready,
-          apple: v2Conn.appleAuth.ready,
-        }),
+        checkLiveAuth: async () => (await checkLiveAuth({ appId })) as LiveAuthCheckResult,
         setSecret: (args) => setSecret({ ...args, appId }),
         removeSecret: (args) => removeSecret({ ...args, appId }),
         syncApp: () => syncApp({ appId }),

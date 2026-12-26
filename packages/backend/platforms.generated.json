@@ -9884,6 +9884,9 @@
               }
             ]
           },
+          "googleAuthDisabled": {
+            "type": "boolean"
+          },
           "androidKeystore": {
             "anyOf": [
               {

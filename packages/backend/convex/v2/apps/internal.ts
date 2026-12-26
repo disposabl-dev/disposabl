@@ -213,7 +213,7 @@ export async function presentV2AppSummary(
   const canSeePreviews = access === "owner" || access === "write";
   const [view, rawDeployments, pendingPreviews, publishedPreviews] = await Promise.all([
     presentV2App(ctx, app, access),
-    latestV2Deployments(ctx, app._id, undefined, app.platforms),
+    latestV2Deployments(ctx, app._id, undefined, app.platforms, { onlySuccess: access === "read" }),
     canSeePreviews
       ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).take(100)
       : Promise.resolve([]),
@@ -222,8 +222,7 @@ export async function presentV2AppSummary(
       : Promise.resolve([]),
   ]);
   const origin = appOrigin(app.state.slug);
-  const filtered = access === "read" ? rawDeployments.filter((d) => d.status === "success") : rawDeployments;
-  const deployments: V2DeploymentView[] = filtered.map((d) => brandDeployment(d, origin));
+  const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));
   return {
     app: view,
     deployments,

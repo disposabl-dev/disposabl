@@ -7,10 +7,10 @@ import { action, query, type ActionCtx, type QueryCtx } from "../_generated/serv
 import { internalMutation, platform } from "../functions";
 import { deploymentNameFromSiteUrl } from "../lib/convex";
 import { appOrigin, convexSiteOrigin, defaultPackageName, ensure } from "../lib/core";
-import { appAuthSettings, secretTarget } from "../schema";
+import { appAuthSettings, secretTarget, v2AppId } from "../schema";
 import { readAccount } from "../v2/lib/account";
 import { resolveAppleAuth, sealAppAppleAuth } from "../v2/lib/apple";
-import { syncConvexEnvVars } from "../v2/lib/convex";
+import { appConvex, syncConvexEnvVars } from "../v2/lib/convex";
 import { SCOPES, unsealOrThrow } from "../v2/lib/crypto";
 import { sealGoogleAuth } from "../v2/lib/google";
 import { getOwnedApp } from "./internal";
@@ -414,10 +414,11 @@ export const configureAuthForUser = platform.internalAction({
   handler: (ctx, { userId, ...input }) => configureAuthImpl(ctx, userId, input),
 });
 
-async function checkLiveAuthImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps">) {
-  const app = await ctx.runQuery(internal.apps.internal.getOwned, { userId, appId });
-  ensure(app, "App not found.", 404);
-  const deployment = deploymentNameFromSiteUrl(app.convexSiteUrl);
+async function checkLiveAuthImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<"apps"> | Id<"v2Apps">) {
+  const appCtx = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId });
+  ensure(appCtx, "App not found.", 404);
+  const siteUrl = "state" in appCtx.app ? appConvex(appCtx.app)?.siteUrl : appCtx.app.convexSiteUrl;
+  const deployment = deploymentNameFromSiteUrl(siteUrl);
   if (!deployment) {
     return {
       ok: false,
@@ -464,7 +465,7 @@ async function checkLiveAuthImpl(ctx: ActionCtx, userId: Id<"users">, appId: Id<
 }
 
 export const checkLiveAuth = action({
-  args: { appId: v.id("apps") },
+  args: { appId: v2AppId },
   returns: liveAuthResult,
   handler: async (ctx, { appId }) => checkLiveAuthImpl(ctx, await requireUserId(ctx), appId),
 });

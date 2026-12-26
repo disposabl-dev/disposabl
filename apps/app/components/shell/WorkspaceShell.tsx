@@ -113,6 +113,7 @@ function GuidesTabIcon({ color, size = 22, focused }: IconProps) {
 
 function SharedOverlays() {
   const {
+    apps,
     activeStoryId,
     newAppSheetOpen,
     plansModalOpen,
@@ -134,6 +135,10 @@ function SharedOverlays() {
     setPreviewSheetOpen,
     toast,
   } = useWorkspace()
+
+  const liveShareApp = shareSheet
+    ? (apps.find((a) => a._id === shareSheet.app._id) ?? shareSheet.app)
+    : null
 
   const handleOpenNearbyFromInstall = () => {
     if (!installSheet) return
@@ -224,13 +229,13 @@ function SharedOverlays() {
         />
       ) : null}
 
-      {shareSheet ? (
+      {liveShareApp ? (
         <ShareAppModal
           open
           onOpenChange={(open) => {
             if (!open) closeShareSheet()
           }}
-          app={shareSheet.app}
+          app={liveShareApp}
         />
       ) : null}
 
@@ -374,6 +379,7 @@ function DesktopSidebarBody() {
     appSection,
     openAppSection,
     apps,
+    isDemo,
     connections,
     watchedGuides,
     isAuthenticated,
@@ -470,7 +476,10 @@ function DesktopSidebarBody() {
 
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const showDetailBack =
-    !duo.isSplit && !isSettingsActive && activeTab === 'apps' && Boolean(selectedApp)
+    !duo.isSplit &&
+    !isSettingsActive &&
+    activeTab === 'apps' &&
+    Boolean(selectedApp || (!isDemo && selectedAppSlug))
   const topTitle = isSettingsActive
     ? 'Settings'
     : duo.isSplit
@@ -744,7 +753,8 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { activeTab, selectedAppSlug, selectApp, appSection, openAppSection, apps } = useWorkspace()
+  const { activeTab, isDemo, selectedAppSlug, selectApp, appSection, openAppSection, apps } =
+    useWorkspace()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -774,7 +784,8 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
         (a) => a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
       ) ?? null)
     : null
-  const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
+  const showDetailBack =
+    !duo.isSplit && tab === 'apps' && Boolean(selectedApp || (!isDemo && selectedAppSlug))
   useAndroidBack(showDetailBack && activeTab === 'apps', () => selectApp(null, false))
   const title = duo.isSplit
     ? 'Disposabl'

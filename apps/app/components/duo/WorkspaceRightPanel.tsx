@@ -5,6 +5,7 @@ import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
 import { PublishingWorkspace } from '../apps/PublishingWorkspace'
 import { LivePreview } from '../apps/LivePreview'
+import { SharedAppView } from '../apps/SharedAppView'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
 import { AppGlyphTile } from '../design/Brand'
 import { Glyph } from '../design/Icons'
@@ -23,7 +24,9 @@ export function WorkspaceRightPanel({
 }) {
   const {
     apps,
+    appsLoading,
     activeApp,
+    selectedAppSlug,
     selectApp,
     appSection,
     openAppSection,
@@ -60,6 +63,74 @@ export function WorkspaceRightPanel({
   useEffect(() => {
     if (!chatActive && canvasMode) setCanvasMode(false)
   }, [chatActive, canvasMode])
+
+  const viewingSharedAppId =
+    !isDemo &&
+    !appsLoading &&
+    selectedAppSlug &&
+    !apps.some(
+      (a) => a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+    )
+      ? selectedAppSlug
+      : null
+
+  if (viewingSharedAppId) {
+    return (
+      <section
+        aria-label="Shared app"
+        style={{
+          flex: 1,
+          minHeight: 0,
+          minWidth: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          backgroundColor: 'var(--ds-bg)',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 8,
+            minHeight: 48,
+            paddingTop: safeTop
+              ? Math.max(6, insets.top)
+              : Math.max(6, insets.top > 0 && isDuoNative ? 8 : 6),
+            paddingBottom: 6,
+            paddingLeft: 14,
+            paddingRight: trailingInset,
+            borderBottom: '1px solid var(--ds-border)',
+            backgroundColor: 'var(--ds-bg)',
+          }}
+        >
+          <span style={{ fontSize: 13.5, fontWeight: 600, color: 'var(--ds-ink)' }}>
+            Shared app
+          </span>
+          {onClose ? (
+            <button
+              type="button"
+              className="ds-btn ds-ghost-icon"
+              aria-label="Close split view"
+              onClick={onClose}
+              style={{ width: 36, height: 36, minWidth: 36, minHeight: 36 }}
+            >
+              <Glyph name="close" size={15} />
+            </button>
+          ) : null}
+        </div>
+        <Scroll
+          style={{ flex: 1, minHeight: 0 }}
+          contentStyle={{
+            paddingRight: isDuoNative ? Math.max(54, insets.right + 44) : 0,
+            boxSizing: 'border-box',
+          }}
+        >
+          <SharedAppView appId={viewingSharedAppId} embedded />
+        </Scroll>
+      </section>
+    )
+  }
 
   if (!activeApp) {
     return (

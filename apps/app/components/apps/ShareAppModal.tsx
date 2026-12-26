@@ -1,6 +1,6 @@
 import { useMutation, useQuery } from 'convex/react'
 import { Dialog, SafeArea, Scroll } from 'one/ui'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../../packages/backend/convex/_generated/dataModel'
 import { copyText, hapticSelection } from '../../lib/native'
@@ -58,12 +58,17 @@ function ShareAppModalContent({
   const [removingId, setRemovingId] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  const currentVisibility = app.visibility ?? visibility
+  useEffect(() => {
+    if (app.visibility) setVisibility(app.visibility)
+  }, [app.visibility])
+
+  const currentVisibility = visibility
   const shareUrl = useMemo(() => appShareUrl(app._id), [app._id])
 
   const handleVisibilitySelect = async (next: AppVisibility) => {
     if (savingVisibility || next === currentVisibility) return
     hapticSelection()
+    const previous = currentVisibility
     setError(null)
     setVisibility(next)
     setSavingVisibility(true)
@@ -78,7 +83,7 @@ function ShareAppModalContent({
         'success',
       )
     } catch (err) {
-      setVisibility(app.visibility ?? 'private')
+      setVisibility(previous)
       setError(errorText(err, 'Could not update visibility.'))
     } finally {
       setSavingVisibility(false)
@@ -209,7 +214,7 @@ function ShareAppModalContent({
                 className="ds-btn ds-secondary-pill"
                 aria-label="Copy app link"
                 onClick={() => void handleCopyLink()}
-                style={{ minHeight: 34, padding: '0 12px', flexShrink: 0 }}
+                style={{ minHeight: 44, padding: '0 14px', flexShrink: 0 }}
               >
                 <Glyph name="copy" size={13} />
                 <span>Copy</span>
@@ -247,7 +252,7 @@ function ShareAppModalContent({
                   type="submit"
                   className="ds-btn ds-primary-pill"
                   disabled={inviting || !email.trim()}
-                  style={{ minHeight: 40, padding: '0 16px' }}
+                  style={{ minHeight: 44, padding: '0 18px' }}
                 >
                   {inviting ? 'Inviting…' : 'Invite'}
                 </button>
@@ -288,6 +293,7 @@ function ShareAppModalContent({
                       aria-label={`Remove ${m.email}`}
                       disabled={removingId === m.memberId}
                       onClick={() => void handleRemove(m)}
+                      style={{ width: 44, height: 44, minWidth: 44, minHeight: 44 }}
                     >
                       <Glyph name="close" size={14} />
                     </button>

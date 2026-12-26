@@ -224,6 +224,7 @@ export default defineSchema({
     appId: v2AppId,
     appleAuth: v.optional(v2AppAppleAuth),
     googleAuth: v.optional(v2GoogleAuth),
+    googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(v2AndroidKeystore),
   }).index("by_appId", ["appId"]),
 

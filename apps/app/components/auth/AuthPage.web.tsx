@@ -41,6 +41,52 @@ export type GetFileAction = FunctionReference<
   string
 >
 
+const RETURN_TO_STORAGE_KEY = 'disposabl.auth.returnTo.v1'
+const RETURN_TO_TTL_MS = 15 * 60 * 1000
+
+export function sanitizeReturnTo(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined
+  if (/^\/connect\?request=[A-Za-z0-9_-]+$/.test(raw)) return raw
+  if (/^\/apps\/[A-Za-z0-9_-]+$/.test(raw)) return raw
+  return undefined
+}
+
+function readStoredReturnTo(): string | undefined {
+  if (typeof window === 'undefined') return undefined
+  try {
+    const raw = window.sessionStorage.getItem(RETURN_TO_STORAGE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as { path?: unknown; ts?: unknown }
+    if (
+      typeof parsed?.path !== 'string' ||
+      typeof parsed?.ts !== 'number' ||
+      Date.now() - parsed.ts > RETURN_TO_TTL_MS
+    ) {
+      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY)
+      return undefined
+    }
+    return sanitizeReturnTo(parsed.path)
+  } catch {
+    return undefined
+  }
+}
+
+function writeStoredReturnTo(value: string | undefined) {
+  if (typeof window === 'undefined') return
+  try {
+    if (value) {
+      window.sessionStorage.setItem(
+        RETURN_TO_STORAGE_KEY,
+        JSON.stringify({ path: value, ts: Date.now() }),
+      )
+    } else {
+      window.sessionStorage.removeItem(RETURN_TO_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage quota / private browsing errors.
+  }
+}
+
 const CODE_LENGTH = 8
 const cleanDeviceCode = (raw: string) =>
   raw
@@ -405,7 +451,10 @@ function ActiveAccountSection({
   }, [showingAccount, onSignedInChange])
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated && returnTo) router.replace(returnTo)
+    if (!isLoading && isAuthenticated && returnTo) {
+      writeStoredReturnTo(undefined)
+      router.replace(returnTo)
+    }
   }, [isLoading, isAuthenticated, returnTo, router])
 
   if (showingAccount) {
@@ -543,6 +592,19 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   const [mode, setMode] = useState<Mode>(initialMode)
   const [showingAccount, setShowingAccount] = useState(false)
 
+  const safeReturnTo = sanitizeReturnTo(returnTo)
+  const effectiveReturnTo = safeReturnTo ?? readStoredReturnTo()
+
+  useEffect(() => {
+    if (safeReturnTo) writeStoredReturnTo(safeReturnTo)
+  }, [safeReturnTo])
+
+  const completeReturn = () => {
+    const dest = effectiveReturnTo || '/'
+    writeStoredReturnTo(undefined)
+    router.replace(dest)
+  }
+
   useEffect(() => {
     setMode(initialMode)
   }, [initialMode])
@@ -619,14 +681,14 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         <ValidateEmailView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onBack={() => router.replace('/sign-in')}
         />
       ) : isResetPassword ? (
         <ResetPasswordView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onRequestNewLink={() => router.replace('/sign-in?mode=forgot-password')}
           onBack={() => router.replace('/sign-in')}
         />
@@ -634,7 +696,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         <ConfirmEmailChangeView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onBack={() => router.replace('/sign-in')}
         />
       ) : isDevice && request && connection?.storage ? (
@@ -650,7 +712,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
           mode={mode}
           onMode={setMode}
           onSignedInChange={setShowingAccount}
-          returnTo={returnTo}
+          returnTo={effectiveReturnTo}
         />
       )}
     </AuthShell>

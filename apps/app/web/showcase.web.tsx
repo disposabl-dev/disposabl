@@ -91,13 +91,16 @@ function ShowcaseGrid({
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="ds-pub-showcase-card is-skeleton" aria-hidden="true">
               <div className="ds-pub-card-head">
-                <div className="ds-skeleton" style={{ width: 48, height: 48, borderRadius: 12 }} />
-                <div className="ds-col" style={{ gap: 8, flex: 1 }}>
-                  <div className="ds-skeleton" style={{ width: '64%', height: 15 }} />
-                  <div className="ds-skeleton" style={{ width: '36%', height: 12 }} />
+                <div
+                  className="ds-pub-skeleton"
+                  style={{ width: 48, height: 48, borderRadius: 12 }}
+                />
+                <div className="ds-pub-skel-lines">
+                  <div className="ds-pub-skeleton" style={{ width: '64%', height: 15 }} />
+                  <div className="ds-pub-skeleton" style={{ width: '36%', height: 12 }} />
                 </div>
               </div>
-              <div className="ds-skeleton" style={{ width: '50%', height: 20 }} />
+              <div className="ds-pub-skeleton" style={{ width: '50%', height: 20 }} />
             </div>
           ))}
         </section>
