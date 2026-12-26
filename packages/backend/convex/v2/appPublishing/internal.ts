@@ -76,11 +76,11 @@ function evaluateStoreCredentials(
 
     const testingReady = hasApiKey && hasIosCert && !certExpired;
     const message = !hasApiKey
-      ? "Connect your Apple App Store Connect API key and iOS Distribution certificate (.p12) via v2/connections/save (apple + apple.iosCert) to enable TestFlight and App Store publishing."
+      ? "Connect your Apple App Store Connect API key and iOS Distribution certificate (.p12) via v2/connections/save (apple + apple.iosCert), then run v2/connections/syncApp to enable TestFlight and App Store publishing."
       : !hasIosCert
-        ? "Upload an iOS Distribution certificate (.p12) via v2/connections/save (apple.iosCert) to enable TestFlight before publishing to the App Store."
+        ? "Upload an iOS Distribution certificate (.p12) via v2/connections/save (apple.iosCert), then run v2/connections/syncApp to enable TestFlight before publishing to the App Store."
         : certExpired
-          ? "Your iOS Distribution certificate has expired. Upload a new .p12 certificate via v2/connections/save (apple.iosCert) to enable TestFlight and App Store publishing."
+          ? "Your iOS Distribution certificate has expired. Upload a new .p12 certificate via v2/connections/save (apple.iosCert) and run v2/connections/syncApp to enable TestFlight and App Store publishing."
           : "Apple App Store Connect and TestFlight credentials are connected.";
 
     return {
@@ -104,11 +104,11 @@ function evaluateStoreCredentials(
   const testingReady = hasServiceAccount && hasKeystore;
   const message =
     !hasServiceAccount && !hasKeystore
-      ? "Connect your Google Play Service Account via v2/connections/save (play) and add an Android upload keystore for this app via v2/connections/setApp (androidKeystore) to enable Play Testing and Google Play publishing."
+      ? "Connect your Google Play Service Account via v2/connections/save (play), add an Android upload keystore for this app via v2/connections/setApp (androidKeystore, sync: true), and run v2/connections/syncApp to enable Play Testing and Google Play publishing."
       : !hasServiceAccount
-        ? "Connect your Google Play Service Account via v2/connections/save (play) to enable Google Play publishing."
+        ? "Connect your Google Play Service Account via v2/connections/save (play) and run v2/connections/syncApp to enable Google Play publishing."
         : !hasKeystore
-          ? "Add an Android upload keystore for this app via v2/connections/setApp (androidKeystore) to enable Google Play Testing before publishing to Google Play."
+          ? "Add an Android upload keystore for this app via v2/connections/setApp (androidKeystore, sync: true) to enable Google Play Testing before publishing to Google Play."
           : "Google Play Service Account and Android upload keystore are connected.";
 
   return {
@@ -158,8 +158,8 @@ function summarizeStores(stores: StorePublishView[]): {
     ready: false,
     missingStores: blocked.map((s) => s.store),
     message: bothNeedStoreConnect
-      ? "Connect Apple App Store and Google Play via v2/connections/save (and configure an Android upload keystore via v2/connections/setApp) to enable TestFlight, Play Testing, and store publishing."
-      : "Complete Apple App Store and Google Play credential setup (v2/connections/save and v2/connections/setApp) before publishing.",
+      ? "Connect Apple App Store and Google Play via v2/connections/save, configure an Android upload keystore via v2/connections/setApp (sync: true), and run v2/connections/syncApp to enable TestFlight, Play Testing, and store publishing."
+      : "Complete Apple App Store and Google Play credential setup (v2/connections/save, v2/connections/setApp with sync: true, and v2/connections/syncApp) before publishing.",
   };
 }
 
