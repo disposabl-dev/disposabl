@@ -77,7 +77,8 @@ function PaymentsPanelContent({
   const storeUnavailable = !!store && !!status && !storeEnabled
   const pricesLoading =
     !!store &&
-    (!status || (storeEnabled && (offersLoading || offers === undefined) && !offersFailed))
+    ((!status && !failed) ||
+      (storeEnabled && (offersLoading || offers === undefined) && !offersFailed))
 
   const priceLabel = (product: Product) => {
     const suffix = isSubscription(product) ? '/mo' : ''
