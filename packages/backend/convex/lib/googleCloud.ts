@@ -19,12 +19,7 @@ const gcScope = (subject: string) => `googleCloud:${subject}`;
 export function googleCloudFlowUrl(state: string) {
   keyBytes();
   const { client_id, redirect_uri } = credentials("googleCloud");
-  return {
-    url: `${AUTH_URL}?${new URLSearchParams({
-      client_id, redirect_uri, response_type: "code", scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "),
-      access_type: "offline", prompt: "consent", include_granted_scopes: "true", state,
-    })}`,
-  };
+  return { url: `${AUTH_URL}?${new URLSearchParams({ client_id, redirect_uri, response_type: "code", scope: GOOGLE_CLOUD_OAUTH_SCOPES.join(" "), access_type: "offline", prompt: "consent", include_granted_scopes: "true", state })}` };
 }
 
 async function postGoogleToken(params: Record<string, string>) {
@@ -68,27 +63,15 @@ export async function verifyGoogleCloudCode(code: string, userId: Id<"users">): 
   return { email, subject, accessToken, refreshToken, ...(tokens.expiresAt !== undefined ? { expiresAt: tokens.expiresAt } : {}), scopes: tokens.scopes, connectedAt: Date.now() };
 }
 
-export async function resolveGoogleCloudAccessToken(
-  userId: Id<"users">,
-  conn: GoogleCloudConn,
-  onRefresh: (update: GoogleCloudTokensUpdate) => Promise<void>,
-  opts?: { forceRefresh?: boolean },
-): Promise<string | null> {
+export async function resolveGoogleCloudAccessToken(userId: Id<"users">, conn: GoogleCloudConn, onRefresh: (update: GoogleCloudTokensUpdate) => Promise<void>, opts?: { forceRefresh?: boolean }): Promise<string | null> {
   const scope = gcScope(conn.subject);
   const needsRefresh = Boolean(opts?.forceRefresh) || (conn.expiresAt !== undefined && conn.expiresAt <= Date.now() + 60_000);
-  if (!needsRefresh) {
-    const plain = await unsealSecret(userId, scope, conn.accessToken);
-    if (plain) return plain;
-  }
+  if (!needsRefresh) { const plain = await unsealSecret(userId, scope, conn.accessToken); if (plain) return plain; }
   const plainRefresh = conn.refreshToken ? await unsealSecret(userId, scope, conn.refreshToken) : null;
   if (!plainRefresh) return needsRefresh ? null : unsealSecret(userId, scope, conn.accessToken);
-
   const refreshed = await postGoogleToken({ grant_type: "refresh_token", refresh_token: plainRefresh });
   if (!refreshed) return null;
-  const [accessToken, refreshToken] = await Promise.all([
-    sealSecret(userId, scope, refreshed.accessToken),
-    refreshed.refreshToken ? sealSecret(userId, scope, refreshed.refreshToken) : Promise.resolve(conn.refreshToken),
-  ]);
+  const [accessToken, refreshToken] = await Promise.all([sealSecret(userId, scope, refreshed.accessToken), refreshed.refreshToken ? sealSecret(userId, scope, refreshed.refreshToken) : Promise.resolve(conn.refreshToken)]);
   await onRefresh({ accessToken, ...(refreshToken ? { refreshToken } : {}), ...(refreshed.expiresAt !== undefined ? { expiresAt: refreshed.expiresAt } : {}) });
   return refreshed.accessToken;
 }

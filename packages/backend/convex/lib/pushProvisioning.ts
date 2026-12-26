@@ -69,9 +69,7 @@ export async function provisionAndroidPush(input: {
     const first = await googleApiRequest<T>(url, token!, init);
     if (!first.ok && first.status === 401) {
       const next = await resolveGoogleCloudAccessToken(input.userId, input.googleCloud, input.onRefreshTokens, { forceRefresh: true });
-      if (!next) return first;
-      token = next;
-      return googleApiRequest<T>(url, token, init);
+      if (next) { token = next; return googleApiRequest<T>(url, token, init); }
     }
     return first;
   };
@@ -79,13 +77,8 @@ export async function provisionAndroidPush(input: {
     const started = await call<GoogleOperation<T>>(url, { method: "POST", body });
     return started.ok ? pollGoogleOperation<T>(origin, started.data, token!) : started;
   };
-
   const reuse = input.existing?.packageName === packageName ? input.existing : undefined;
-  const cp: PushCheckpoint = {
-    projectId: input.checkpoint?.projectId ?? reuse?.projectId,
-    projectNumber: input.checkpoint?.projectNumber ?? reuse?.projectNumber,
-    androidAppId: input.checkpoint?.androidAppId ?? reuse?.androidAppId,
-  };
+  const cp: PushCheckpoint = { projectId: input.checkpoint?.projectId ?? reuse?.projectId, projectNumber: input.checkpoint?.projectNumber ?? reuse?.projectNumber, androidAppId: input.checkpoint?.androidAppId ?? reuse?.androidAppId };
 
   // 1. Recover or create GCP project (checkpointed before downstream APIs so retries never create duplicates).
   if (cp.projectId && !cp.projectNumber) {
@@ -146,11 +139,7 @@ export async function provisionAndroidPush(input: {
   let decoded: string;
   try { decoded = new TextDecoder().decode(Uint8Array.from(atob(cfg.data.configFileContents.replace(/\s+/g, "")), (c) => c.charCodeAt(0))); }
   catch { return fail("android_push_error", "Firebase returned invalid base64 for google-services.json."); }
-  return {
-    ok: true,
-    plainGoogleServicesJson: decoded,
-    androidPush: { projectId: cp.projectId, projectNumber: cp.projectNumber, androidAppId: cp.androidAppId, packageName, googleServicesJson: await sealSecret(input.userId, SCOPES.appAndroidPush(input.appId), decoded) },
-  };
+  return { ok: true, plainGoogleServicesJson: decoded, androidPush: { projectId: cp.projectId, projectNumber: cp.projectNumber, androidAppId: cp.androidAppId, packageName, googleServicesJson: await sealSecret(input.userId, SCOPES.appAndroidPush(input.appId), decoded) } };
 }
 
 function mapAppleError(res: { status: number; message: string }, bundleId: string): ProvisionFailure {

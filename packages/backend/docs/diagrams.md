@@ -586,7 +586,7 @@ Waiting for Google Cloud OAuth, APNs, or
 App Store Connect credentials.
   end note
   state "provisioning" as provisioning
-  provisioning : targetId, opSeq, checkpoint?, retryCount, deadlineAt
+  provisioning : targetId, opSeq, checkpoint?, retryCount, staleWrite?, deadlineAt
   note right of provisioning
 Provisioning remote Firebase/FCM or App
 Store Connect push resources with
@@ -628,7 +628,9 @@ ready for this platform.
   awaiting_connection --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
   awaiting_connection --> disabled : DISABLE (server) / enterDisabled
   provisioning --> provisioning : CHECKPOINT(opSeq, checkpoint) (server) [matchesOp] / saveCheckpoint
-  provisioning --> ready : SUCCEED(opSeq, targetId) (server) [matchesOp] / enterReady
+  provisioning --> provisioning : MARK_STALE_WRITE (server) / markStaleWrite
+  provisioning --> provisioning : CLEAR_STALE_WRITE(opSeq) (server) [matchesOp] / clearStaleWrite
+  provisioning --> ready : SUCCEED(opSeq, targetId) (server) [matchesOp, cleanWrite] / enterReady
   provisioning --> awaiting_connection : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, needsConnection] / failToAwaiting
   provisioning --> retry_wait : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp, canAutoRetry] / enterRetryWait
   provisioning --> needs_attention : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [3. matchesOp] / enterNeedsAttention
@@ -653,6 +655,8 @@ ready for this platform.
   ready --> provisioning : BEGIN_PROVISION(targetId) (server) / enterProvisioning
   ready --> provisioning : SCHEDULE_PROVISION(targetId) (server) / enterProvisioning, starts job enqueueProvision
   ready --> disabled : DISABLE (server) / enterDisabled
+  ready --> retry_wait : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [1. matchesOp, canAutoRetry] / readyFailToRetry
+  ready --> needs_attention : FAIL(opSeq, retryable, errorCode, errorMessage) (server) [2. matchesOp] / enterNeedsAttention
 ```
 
 How a row is born:
@@ -683,7 +687,9 @@ From `provisioning`:
 
 - The clock sends `TIMEOUT` at deadlineAt. Moves stalled provisioning into retry_wait or needs_attention after 2 minutes.
 - `CHECKPOINT(opSeq, checkpoint) (server)` [matchesOp] stays put. Persists created GCP project or Apple bundle IDs for reuse across retries.
-- `SUCCEED(opSeq, targetId) (server)` [matchesOp] → `ready`. Marks the push provider ready once resources are saved in appConnections.
+- `MARK_STALE_WRITE (server)` stays put. Flags an active attempt to re-sync GitHub after a superseded attempt wrote late.
+- `CLEAR_STALE_WRITE(opSeq) (server)` [matchesOp] stays put. Clears the stale-write flag right before re-syncing the authoritative config.
+- `SUCCEED(opSeq, targetId) (server)` [matchesOp, cleanWrite] → `ready`. Marks the push provider ready once resources and secrets are consistent.
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, needsConnection] → `awaiting_connection`. Returns to awaiting_connection when an account prerequisite is missing.
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp, canAutoRetry] → `retry_wait`. Schedules an exponential backoff retry on a transient provider error.
 - `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [3. matchesOp] → `needs_attention`. Pauses with checkpoint preserved on an actionable error or exhausted retries.
@@ -718,3 +724,5 @@ From `ready`:
 - `BEGIN_PROVISION(targetId) (server)` → `provisioning`. Starts foreground push provisioning with a fresh fenced opSeq.
 - `SCHEDULE_PROVISION(targetId) (server)` → `provisioning`. Starts background push provisioning automatically after credentials connect.
 - `DISABLE (server)` → `disabled`. Disables push notifications while keeping any saved cloud checkpoint.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [1. matchesOp, canAutoRetry] → `retry_wait`. Schedules an automatic retry if post-race GitHub secret reconciliation fails transiently.
+- `FAIL(opSeq, retryable, errorCode, errorMessage) (server)` [2. matchesOp] → `needs_attention`. Pauses with attention needed if post-race GitHub secret reconciliation fails permanently.

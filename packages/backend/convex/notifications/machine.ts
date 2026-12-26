@@ -63,6 +63,8 @@ export const notificationProviderMachine = defineMachine(
         BEGIN_PROVISION: { targetId: v.string() },
         SCHEDULE_PROVISION: { targetId: v.string() },
         CHECKPOINT: { opSeq: v.number(), checkpoint: pushCheckpoint },
+        MARK_STALE_WRITE: {},
+        CLEAR_STALE_WRITE: { opSeq: v.number() },
         SUCCEED: { opSeq: v.number(), targetId: v.string() },
         FAIL: { opSeq: v.number(), retryable: v.boolean(), errorCode: pushErrorCode, errorMessage: v.string() },
         DISABLE: {},
@@ -70,6 +72,7 @@ export const notificationProviderMachine = defineMachine(
     },
     guards: {
       matchesOp: "Ignoring stale provisioning callback from an earlier operation.",
+      cleanWrite: "A stale attempt wrote to GitHub while this attempt ran; re-sync before marking ready.",
       needsConnection: "Error does not indicate a missing account connection.",
       canAutoRetry: "Error is not retryable or auto-retry budget is exhausted.",
       hasRetriesLeft: "Auto-retry budget is exhausted.",
@@ -83,7 +86,9 @@ export const notificationProviderMachine = defineMachine(
         timers: { TIMEOUT: { at: "deadlineAt", description: "Moves stalled provisioning into retry_wait or needs_attention after 2 minutes." } },
         on: {
           CHECKPOINT: { guard: "matchesOp", effect: "saveCheckpoint", description: "Persists created GCP project or Apple bundle IDs for reuse across retries." },
-          SUCCEED: { to: "ready", guard: "matchesOp", effect: "enterReady", description: "Marks the push provider ready once resources are saved in appConnections." },
+          MARK_STALE_WRITE: { effect: "markStaleWrite", description: "Flags an active attempt to re-sync GitHub after a superseded attempt wrote late." },
+          CLEAR_STALE_WRITE: { guard: "matchesOp", effect: "clearStaleWrite", description: "Clears the stale-write flag right before re-syncing the authoritative config." },
+          SUCCEED: { to: "ready", guard: ["matchesOp", "cleanWrite"], effect: "enterReady", description: "Marks the push provider ready once resources and secrets are consistent." },
           FAIL: [
             { to: "awaiting_connection", guard: ["matchesOp", "needsConnection"], effect: "failToAwaiting", description: "Returns to awaiting_connection when an account prerequisite is missing." },
             { to: "retry_wait", guard: ["matchesOp", "canAutoRetry"], effect: "enterRetryWait", description: "Schedules an exponential backoff retry on a transient provider error." },
@@ -104,14 +109,25 @@ export const notificationProviderMachine = defineMachine(
         on: { AUTO_RETRY: { to: "provisioning", effect: "resumeAutoRetry", job: "enqueueProvision", description: "Resumes push provisioning from the saved checkpoint." }, ...base },
       },
       needs_attention: { description: "Paused on an actionable provider error (terms, quota, bundle conflict) with checkpoint preserved.", on: base },
-      ready: { description: "Push notifications are provisioned and ready for this platform.", on: { ...base, MARK_READY: { effect: "enterReady", description: base.MARK_READY.description } } },
+      ready: {
+        description: "Push notifications are provisioned and ready for this platform.",
+        on: {
+          ...base,
+          MARK_READY: { effect: "enterReady", description: base.MARK_READY.description },
+          FAIL: [
+            { to: "retry_wait", guard: ["matchesOp", "canAutoRetry"], effect: "readyFailToRetry", description: "Schedules an automatic retry if post-race GitHub secret reconciliation fails transiently." },
+            { to: "needs_attention", guard: "matchesOp", effect: "enterNeedsAttention", description: "Pauses with attention needed if post-race GitHub secret reconciliation fails permanently." },
+          ],
+        },
+      },
     },
   },
   {
     guards: {
       matchesOp: (_ctx, { state, event }) => state.opSeq === event.opSeq,
+      cleanWrite: (_ctx, { state }) => !state.staleWrite,
       needsConnection: (_ctx, { event }) => CONNECTION_ERRORS.has(event.errorCode),
-      canAutoRetry: (_ctx, { state, event }) => event.retryable && state.retryCount < PUSH_RETRY_DELAYS_MS.length,
+      canAutoRetry: (_ctx, { state, event }) => event.retryable && ("retryCount" in state ? state.retryCount : 0) < PUSH_RETRY_DELAYS_MS.length,
       hasRetriesLeft: (_ctx, { state }) => state.retryCount < PUSH_RETRY_DELAYS_MS.length,
     },
     effects: {
@@ -121,9 +137,12 @@ export const notificationProviderMachine = defineMachine(
       enterProvisioning: async (_ctx, { state, event }) => ({ kind: "provisioning", targetId: event.targetId, opSeq: prevOpSeq(state) + 1, retryCount: 0, ...optCp(carryCp(state, event.targetId)), deadlineAt: deadline() }),
       resumeAutoRetry: async (_ctx, { state }) => ({ kind: "provisioning", targetId: state.targetId, opSeq: state.opSeq + 1, retryCount: state.retryCount, ...optCp(state.checkpoint), deadlineAt: deadline() }),
       saveCheckpoint: async (_ctx, { state, event }) => ({ ...state, checkpoint: mergeCp(state.checkpoint, event.checkpoint), deadlineAt: deadline() }),
+      markStaleWrite: async (_ctx, { state }) => ({ ...state, staleWrite: true }),
+      clearStaleWrite: async (_ctx, { state }) => ({ ...state, staleWrite: undefined, deadlineAt: deadline() }),
       enterReady: async (_ctx, { state, event }) => ({ kind: "ready", opSeq: "opSeq" in event ? event.opSeq : prevOpSeq(state), targetId: event.targetId, verifiedAt: Date.now() }),
       enterRetryWait: async (_ctx, { state, event }) => toRetry(state, event.errorCode, event.errorMessage),
-      enterNeedsAttention: async (_ctx, { state, event }) => toPaused(state, event.errorCode, event.errorMessage),
+      readyFailToRetry: async (_ctx, { state, event }) => toRetry({ targetId: state.targetId, opSeq: state.opSeq, retryCount: 0 }, event.errorCode, event.errorMessage),
+      enterNeedsAttention: async (_ctx, { state, event }) => toPaused({ targetId: state.targetId, opSeq: state.opSeq, checkpoint: prevCp(state) }, event.errorCode, event.errorMessage),
       timeoutToRetryWait: async (_ctx, { state }) => toRetry(state, "timeout", "Push provisioning timed out waiting for the provider. Retrying automatically."),
       timeoutToNeedsAttention: async (_ctx, { state }) => toPaused(state, "timeout", "Push provisioning timed out repeatedly. Retry enabling notifications."),
     },

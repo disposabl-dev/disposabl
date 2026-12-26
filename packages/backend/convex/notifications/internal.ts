@@ -6,7 +6,8 @@ import { internalAction, type ActionCtx, type QueryCtx } from "../_generated/ser
 import { androidPushView, presentAndroidPush } from "../connections/internal";
 import { internalMutation, internalQuery, platform } from "../functions";
 import { readAccount } from "../lib/account";
-import { defaultPackageName, ensure, HttpError } from "../lib/core";
+import { defaultPackageName, ensure, HttpError, unsealSecret } from "../lib/core";
+import { SCOPES } from "../lib/crypto";
 import { appGithub, readGithubDisposablManifest, syncGithubSecrets } from "../lib/github";
 import { hasApnsCredentials, normalizePlatforms, parseDisposablManifest, provisionAndroidPush, provisionApplePush, type AppPlatform, type PushCheckpoint, type PushErrorCode } from "../lib/pushProvisioning";
 import { notificationProviderMachine } from "../machines";
@@ -66,12 +67,8 @@ function summarize(required: boolean, row?: ProviderRow): Infer<typeof providerS
 }
 
 function buildError(platform: "android" | "ios", code: PushErrorCode, message: string, extra?: { retryable?: boolean; connectUrl?: string; connectUrlError?: string }): Infer<typeof notificationErrorView> {
-  if (code === "google_cloud_not_connected") {
-    return { code, platform, title: "Google Cloud OAuth required for Android", message, action: "connect_google_cloud", retryable: false, ...(extra?.connectUrl ? { connectUrl: extra.connectUrl } : {}), ...(extra?.connectUrlError ? { connectUrlError: extra.connectUrlError } : {}), cliCommand: "disposabl notifications connect-google" };
-  }
-  if (code === "apns_not_connected") {
-    return { code, platform, title: "Apple Push Notifications (APNs) credentials required for iOS", message, action: "configure_apns", retryable: false, cliCommand: "disposabl notifications connect-apns --team <TEAM_ID> --key <AuthKey_*.p8>", requiredFields: ["teamId", "keyId", "privateKey"] };
-  }
+  if (code === "google_cloud_not_connected") return { code, platform, title: "Google Cloud OAuth required for Android", message, action: "connect_google_cloud", retryable: false, ...(extra?.connectUrl ? { connectUrl: extra.connectUrl } : {}), ...(extra?.connectUrlError ? { connectUrlError: extra.connectUrlError } : {}), cliCommand: "disposabl notifications connect-google" };
+  if (code === "apns_not_connected") return { code, platform, title: "Apple Push Notifications (APNs) credentials required for iOS", message, action: "configure_apns", retryable: false, cliCommand: "disposabl notifications connect-apns --team <TEAM_ID> --key <AuthKey_*.p8>", requiredFields: ["teamId", "keyId", "privateKey"] };
   return { code, platform, title: `${platform === "android" ? "Android" : "Apple"} push provisioning needs attention`, message, action: "retry", retryable: Boolean(extra?.retryable) };
 }
 
@@ -145,16 +142,13 @@ export const prepareEnable = internalMutation({
     if (appConn) await ctx.db.patch("appConnections", appConn._id, { notificationPlatforms: platforms });
     else await ctx.db.insert("appConnections", { appId, notificationPlatforms: platforms });
     const existing = await ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", appId)).collect();
-    for (const r of existing) {
-      if ((r.provider === "androidPush" && !platforms.includes("android")) || (r.provider === "applePush" && !platforms.includes("ios"))) await notificationProviderMachine.trySend(ctx, r._id, { type: "DISABLE" });
-    }
+    for (const r of existing) if ((r.provider === "androidPush" && !platforms.includes("android")) || (r.provider === "applePush" && !platforms.includes("ios"))) await notificationProviderMachine.trySend(ctx, r._id, { type: "DISABLE" });
     if (webOnly) await sendOrCreate(ctx, userId, appId, "web", { type: "MARK_READY", targetId: "web" });
     for (const { provider, ...payload } of waiting) await sendOrCreate(ctx, userId, appId, provider, { type: "AWAIT_CONNECTION", ...payload });
     const byKind = new Map(existing.map((r) => [r.provider, r]));
     const started: Array<{ provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }> = [];
     for (const s of start) {
-      const cur = byKind.get(s.provider);
-      if (cur?.state.kind === "provisioning" && cur.state.targetId === s.targetId) continue;
+      if (byKind.get(s.provider)?.state.kind === "provisioning" && byKind.get(s.provider)!.state.targetId === s.targetId) continue;
       const providerId = await sendOrCreate(ctx, userId, appId, s.provider, { type: "BEGIN_PROVISION", targetId: s.targetId });
       const row = await ctx.db.get("notificationProviders", providerId);
       ensure(row?.state.kind === "provisioning", "Failed to start push provisioning.", 500);
@@ -173,26 +167,37 @@ export const checkpointProvision = internalMutation({
 export const finishProvision = internalMutation({
   args: {
     providerId: v.id("notificationProviders"), opSeq: v.number(),
-    result: v.union(v.object({ ok: v.literal(true), targetId: v.string(), androidPush: v.optional(androidPushConnection), applePush: v.optional(applePushConnection) }), v.object({ ok: v.literal(false), retryable: v.boolean(), errorCode: pushErrorCode, errorMessage: v.string() })),
+    result: v.union(
+      v.object({ ok: v.literal(true), targetId: v.string(), syncedGithub: v.optional(v.boolean()), androidPush: v.optional(androidPushConnection), applePush: v.optional(applePushConnection) }),
+      v.object({ ok: v.literal(false), retryable: v.boolean(), errorCode: pushErrorCode, errorMessage: v.string() }),
+    ),
   },
-  returns: v.boolean(),
+  returns: v.union(v.literal("done"), v.literal("resync"), v.literal("stale")),
   handler: async (ctx, { providerId, opSeq, result }) => {
     const row = await ctx.db.get("notificationProviders", providerId);
-    if (!row) return false;
+    if (!row) return "stale";
+    if (result.ok && row.state.kind === "provisioning" && row.state.opSeq === opSeq && row.state.staleWrite) {
+      await notificationProviderMachine.trySend(ctx, providerId, { type: "CLEAR_STALE_WRITE", opSeq });
+      return "resync";
+    }
     const res = await notificationProviderMachine.trySend(ctx, providerId, result.ok ? { type: "SUCCEED", opSeq, targetId: result.targetId } : { type: "FAIL", opSeq, retryable: result.retryable, errorCode: result.errorCode, errorMessage: result.errorMessage });
-    if (result.ok && res.status === "done") {
+    if (res.status !== "done") {
+      if (result.ok && result.syncedGithub && row.provider === "androidPush") {
+        if (row.state.kind === "provisioning") await notificationProviderMachine.trySend(ctx, providerId, { type: "MARK_STALE_WRITE" });
+        else if (row.state.kind === "ready") await ctx.scheduler.runAfter(0, internal.notifications.internal.reconcileAndroidSecret, { providerId, opSeq: row.state.opSeq });
+      }
+      return "stale";
+    }
+    if (result.ok) {
       const [app, appConn, siblings] = await Promise.all([ctx.db.get("apps", row.appId), ctx.db.query("appConnections").withIndex("by_appId", (q) => q.eq("appId", row.appId)).unique(), ctx.db.query("notificationProviders").withIndex("by_app_and_provider", (q) => q.eq("appId", row.appId)).collect()]);
       const connPatch = { ...(result.androidPush ? { androidPush: result.androidPush } : {}), ...(result.applePush ? { applePush: result.applePush } : {}) };
-      if (Object.keys(connPatch).length) {
-        if (appConn) await ctx.db.patch("appConnections", appConn._id, connPatch);
-        else await ctx.db.insert("appConnections", { appId: row.appId, ...connPatch });
-      }
+      if (Object.keys(connPatch).length) await (appConn ? ctx.db.patch("appConnections", appConn._id, connPatch) : ctx.db.insert("appConnections", { appId: row.appId, ...connPatch }));
       const eff = appConn?.notificationPlatforms ?? app?.platforms ?? [];
       const states = new Map(siblings.map((s) => [s.provider, s.state.kind]));
       const req = new Set<MobileProvider>([...(eff.includes("android") ? (["androidPush"] as const) : []), ...(eff.includes("ios") ? (["applePush"] as const) : []), ...(!appConn?.notificationPlatforms ? siblings.filter((s): s is ProviderRow & { provider: MobileProvider } => s.provider !== "web" && s.state.kind !== "disabled").map((s) => s.provider) : [])]);
       if ([...req].every((p) => states.get(p) === "ready")) await sendOrCreate(ctx, row.userId, row.appId, "web", { type: "MARK_READY", targetId: "web" });
     }
-    return res.status === "done";
+    return "done";
   },
 });
 
@@ -215,7 +220,7 @@ export const resumeAwaiting = internalMutation({
 
 async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: Doc<"apps">; account: Doc<"connections"> | null; appConn: Doc<"appConnections"> | null; provider: MobileProvider; providerId: Id<"notificationProviders">; opSeq: number; targetId: string; checkpoint?: PushCheckpoint }) {
   const onCheckpoint = (checkpoint: PushCheckpoint) => ctx.runMutation(internal.notifications.internal.checkpointProvision, { providerId: j.providerId, opSeq: j.opSeq, checkpoint });
-  const finish = (result: { ok: true; targetId: string; androidPush?: NonNullable<Doc<"appConnections">["androidPush"]>; applePush?: NonNullable<Doc<"appConnections">["applePush"]> } | { ok: false; retryable: boolean; errorCode: PushErrorCode; errorMessage: string }) =>
+  const finish = (result: { ok: true; targetId: string; syncedGithub?: boolean; androidPush?: NonNullable<Doc<"appConnections">["androidPush"]>; applePush?: NonNullable<Doc<"appConnections">["applePush"]> } | { ok: false; retryable: boolean; errorCode: PushErrorCode; errorMessage: string }) =>
     ctx.runMutation(internal.notifications.internal.finishProvision, { providerId: j.providerId, opSeq: j.opSeq, result });
   try {
     if (j.provider === "androidPush") {
@@ -227,11 +232,14 @@ async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: D
         onRefreshTokens: async (upd) => { if (await ctx.runMutation(internal.connections.internal.updateGoogleCloudTokens, { userId: j.userId, subject: gc!.subject, expectedAccessToken: gc!.accessToken, ...upd })) gc = { ...gc!, ...upd }; },
       });
       if (!res.ok) return void (await finish({ ok: false, retryable: res.retryable, errorCode: res.code, errorMessage: res.message }));
-      if (j.app.state.kind === "ready") {
-        if (!(await onCheckpoint({ projectId: res.androidPush.projectId, projectNumber: res.androidPush.projectNumber, androidAppId: res.androidPush.androidAppId }))) return;
-        await syncGithubSecrets(ctx, j.app, j.account, [{ name: "GOOGLE_SERVICES_JSON", value: res.plainGoogleServicesJson }]);
+      for (let pass = 0; pass < 3; pass++) {
+        if (j.app.state.kind === "ready") {
+          if (!(await onCheckpoint({ projectId: res.androidPush.projectId, projectNumber: res.androidPush.projectNumber, androidAppId: res.androidPush.androidAppId }))) return;
+          await syncGithubSecrets(ctx, j.app, j.account, [{ name: "GOOGLE_SERVICES_JSON", value: res.plainGoogleServicesJson }]);
+        }
+        if ((await finish({ ok: true, targetId: res.androidPush.packageName, syncedGithub: j.app.state.kind === "ready", androidPush: res.androidPush })) !== "resync") return;
       }
-      return void (await finish({ ok: true, targetId: res.androidPush.packageName, androidPush: res.androidPush }));
+      return void (await finish({ ok: false, retryable: true, errorCode: "android_push_transient", errorMessage: "Concurrent Android secret updates collided. Retrying automatically." }));
     }
     if (!hasApnsCredentials(j.account?.apns)) return void (await finish({ ok: false, retryable: false, errorCode: "apns_not_connected", errorMessage: APNS_MISSING_MSG }));
     const res = await provisionApplePush({ userId: j.userId, appName: j.app.name, bundleId: j.targetId, apns: j.account!.apns!, apple: j.account?.apple, existing: j.appConn?.applePush, checkpoint: j.checkpoint, onCheckpoint: async (cp) => { await onCheckpoint(cp); } });
@@ -243,6 +251,22 @@ async function executeProvision(ctx: ActionCtx, j: { userId: Id<"users">; app: D
     await finish({ ok: false, retryable, errorCode, errorMessage: err instanceof ConvexError && typeof err.data === "string" ? err.data : err instanceof Error ? err.message : "Push provisioning failed unexpectedly." });
   }
 }
+
+export const reconcileAndroidSecret = internalAction({
+  args: { providerId: v.id("notificationProviders"), opSeq: v.number() }, returns: v.null(),
+  handler: async (ctx, { providerId, opSeq }) => {
+    const job = await ctx.runQuery(internal.notifications.internal.getJobContext, { providerId });
+    const sealed = job?.row.state.kind === "ready" && job.row.state.opSeq === opSeq && job.app.state.kind === "ready" ? job.appConn?.androidPush?.googleServicesJson : undefined;
+    const plain = sealed && job ? await unsealSecret(job.row.userId, SCOPES.appAndroidPush(job.app._id), sealed) : null;
+    if (!plain || !job) return null;
+    try { await syncGithubSecrets(ctx, job.app, job.account, [{ name: "GOOGLE_SERVICES_JSON", value: plain }]); }
+    catch (err) {
+      const retryable = err instanceof HttpError && (err.status === 429 || err.status >= 500);
+      await ctx.runMutation(internal.notifications.internal.finishProvision, { providerId, opSeq, result: { ok: false, retryable, errorCode: retryable ? "android_push_transient" : "android_push_error", errorMessage: err instanceof ConvexError && typeof err.data === "string" ? err.data : "Could not reconcile GOOGLE_SERVICES_JSON in GitHub." } });
+    }
+    return null;
+  },
+});
 
 export const runProvisionJob = internalAction({
   args: { providerId: v.id("notificationProviders"), opSeq: v.number() },

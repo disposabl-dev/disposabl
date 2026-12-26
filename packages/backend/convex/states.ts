@@ -270,7 +270,7 @@ const pushErrMeta = { errorCode: pushErrorCode, errorMessage: v.string() };
 export const notificationProviderState = v.union(
   v.object({ kind: v.literal("disabled"), opSeq: v.number(), targetId: v.optional(v.string()), checkpoint: v.optional(pushCheckpoint) }),
   v.object({ kind: v.literal("awaiting_connection"), opSeq: v.number(), targetId: v.optional(v.string()), checkpoint: v.optional(pushCheckpoint), ...pushErrMeta, updatedAt: v.number() }),
-  v.object({ kind: v.literal("provisioning"), ...pushOpMeta, retryCount: v.number(), deadlineAt: v.number() }),
+  v.object({ kind: v.literal("provisioning"), ...pushOpMeta, retryCount: v.number(), staleWrite: v.optional(v.boolean()), deadlineAt: v.number() }),
   v.object({ kind: v.literal("retry_wait"), ...pushOpMeta, retryCount: v.number(), ...pushErrMeta, nextRetryAt: v.number() }),
   v.object({ kind: v.literal("needs_attention"), ...pushOpMeta, ...pushErrMeta, pausedAt: v.number() }),
   v.object({ kind: v.literal("ready"), opSeq: v.number(), targetId: v.string(), verifiedAt: v.number() }),

@@ -607,7 +607,8 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       expect(job2.opSeq).toBeGreaterThan(androidJob.opSeq);
       expect(job2.checkpoint).toEqual({ projectId: "disposabl-keep-1", projectNumber: "42" });
 
-      // Stale opSeq from job1 must NOT succeed or overwrite appConnections.androidPush!
+      // Stale opSeq from job1 must NOT succeed or overwrite appConnections.androidPush,
+      // AND when syncedGithub=true, it must mark job2 staleWrite so job2 is forced to resync before marking ready!
       expect(
         await t.mutation(internal.notifications.internal.finishProvision, {
           providerId: job2.providerId,
@@ -615,11 +616,25 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
           result: {
             ok: true,
             targetId: "com.acme.pulseapp",
+            syncedGithub: true,
             androidPush: { projectId: "stale", projectNumber: "1", androidAppId: "stale", packageName: "com.acme.pulseapp" },
           },
         }),
-      ).toBe(false);
+      ).toBe("stale");
       expect((await authed.query(api.notifications.index.status, { appId }))?.androidPush).toBeNull();
+      // First job2 completion returns "resync" so executeProvision re-writes authoritative GOOGLE_SERVICES_JSON!
+      expect(
+        await t.mutation(internal.notifications.internal.finishProvision, {
+          providerId: job2.providerId,
+          opSeq: job2.opSeq,
+          result: {
+            ok: true,
+            targetId: "com.acme.renamed",
+            syncedGithub: true,
+            androidPush: { projectId: "disposabl-keep-1", projectNumber: "42", androidAppId: "1:42:android:NEW", packageName: "com.acme.renamed" },
+          },
+        }),
+      ).toBe("resync");
 
       expect(
         await t.mutation(internal.notifications.internal.finishProvision, {
@@ -627,7 +642,7 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
           opSeq: job2.opSeq,
           result: { ok: false, retryable: true, errorCode: "android_push_transient", errorMessage: "503 upstream" },
         }),
-      ).toBe(true);
+      ).toBe("done");
       const retrying = await authed.query(api.notifications.index.status, { appId });
       expect(retrying?.providers.androidPush.state).toBe("retry_wait");
       expect(typeof retrying?.providers.androidPush.nextRetryAt).toBe("number");
@@ -677,6 +692,64 @@ describe("notifications, Google Cloud OAuth, APNs, and state-machine push provis
       expect(persistedStatus?.status).toBe("enabled");
       expect(persistedStatus?.platforms).toEqual(["web"]);
       expect(persistedStatus?.errors).toEqual([]);
+
+      // 5. Late stale Android finish AFTER a newer Android attempt already reached ready schedules reconcileAndroidSecret
+      // and restores the authoritative GOOGLE_SERVICES_JSON to GitHub!
+      const sealedAuth = await sealSecret(userId, SCOPES.appAndroidPush(appId), JSON.stringify({ authoritative: true }));
+      const readyJob = (
+        await t.mutation(internal.notifications.internal.prepareEnable, {
+          userId,
+          appId,
+          platforms: ["web", "android"],
+          webOnly: false,
+          waiting: [],
+          start: [{ provider: "androidPush", targetId: "com.acme.final" }],
+        })
+      )[0]!;
+      expect(
+        await t.mutation(internal.notifications.internal.finishProvision, {
+          providerId: readyJob.providerId,
+          opSeq: readyJob.opSeq,
+          result: {
+            ok: true,
+            targetId: "com.acme.final",
+            syncedGithub: true,
+            androidPush: {
+              projectId: "disposabl-final",
+              projectNumber: "77",
+              androidAppId: "1:77:android:final",
+              packageName: "com.acme.final",
+              googleServicesJson: sealedAuth,
+            },
+          },
+        }),
+      ).toBe("done");
+
+      let reconciledSecret = false;
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (url.endsWith("/app/installations/123") && method === "GET") {
+          return jsonRes({ id: 123, app_slug: GITHUB_APP_NAME, suspended_at: null, account: { login: "acme", type: "Organization" } });
+        }
+        if (url.includes("/app/installations/123/access_tokens") && method === "POST") return jsonRes({ token: "ghs_rec" }, 201);
+        if (url.includes("/actions/secrets/public-key")) return jsonRes({ key_id: "pk_rec", key: ghPublicKeyBase64 });
+        if (url.includes("/actions/secrets/GOOGLE_SERVICES_JSON") && method === "PUT") {
+          reconciledSecret = true;
+          return new Response(null, { status: 204 });
+        }
+        throw new Error(`Unexpected fetch: ${method} ${url}`);
+      }) as typeof fetch;
+
+      expect(
+        await t.mutation(internal.notifications.internal.finishProvision, {
+          providerId: readyJob.providerId,
+          opSeq: readyJob.opSeq - 1,
+          result: { ok: true, targetId: "com.acme.stale", syncedGithub: true },
+        }),
+      ).toBe("stale");
+      await flush();
+      expect(reconciledSecret).toBe(true);
     } finally {
       vi.useRealTimers();
     }
