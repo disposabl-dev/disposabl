@@ -19,6 +19,7 @@ export const v2Preview = defineMachine(
         CREATE: {},
         PUBLISH: { siteUrl: v.string() },
         ARCHIVE: {},
+        ARCHIVE_STALE_PUBLISH: { siteUrl: v.string() },
         RESUME: {},
         PAUSE_SUCCEEDED: { archivedAt: v.number() },
         PAUSE_FAILED: { archivedAt: v.number(), attempt: v.number() },
@@ -28,6 +29,7 @@ export const v2Preview = defineMachine(
       matchesArchival: "Ignoring stale pause completion from an earlier archival.",
       matchesPauseAttempt: "Ignoring stale pause failure from an earlier or superseded attempt.",
       hasPauseRetriesLeft: "Pause retry budget is exhausted.",
+      siteUrlChanged: "Preview deployment URL is already being paused or archived.",
     },
     states: {
       start: {
@@ -45,6 +47,12 @@ export const v2Preview = defineMachine(
             to: "published",
             effect: "publish",
             description: "Marks the preview published, records its live Convex site origin, and schedules 14-day archival.",
+          },
+          ARCHIVE_STALE_PUBLISH: {
+            to: "archiving",
+            effect: "archiveStalePublish",
+            job: "pauseRemote",
+            description: "Immediately archives and pauses a preview deployment from a build started before the PR closed or branch was deleted.",
           },
         },
       },
@@ -126,6 +134,12 @@ export const v2Preview = defineMachine(
             effect: "publish",
             description: "Republishes the preview when a new web build succeeds.",
           },
+          ARCHIVE_STALE_PUBLISH: {
+            guard: "siteUrlChanged",
+            effect: "archiveStalePublish",
+            job: "pauseRemote",
+            description: "Pauses a different Convex deployment URL if a stale pre-close build finished with a new origin.",
+          },
         },
       },
       archived: {
@@ -141,6 +155,13 @@ export const v2Preview = defineMachine(
             effect: "publish",
             description: "Republishes the archived preview when a new web build succeeds.",
           },
+          ARCHIVE_STALE_PUBLISH: {
+            to: "archiving",
+            guard: "siteUrlChanged",
+            effect: "archiveStalePublish",
+            job: "pauseRemote",
+            description: "Pauses a different Convex deployment URL if a stale pre-close build finished with a new origin.",
+          },
         },
       },
     },
@@ -150,6 +171,7 @@ export const v2Preview = defineMachine(
       matchesArchival: (_ctx, { state, event }) => state.archivedAt === event.archivedAt,
       matchesPauseAttempt: (_ctx, { state, event }) => state.archivedAt === event.archivedAt && state.pauseAttempts === event.attempt,
       hasPauseRetriesLeft: (_ctx, { state }) => state.pauseAttempts <= V2_PREVIEW_PAUSE_RETRY_DELAYS_MS.length,
+      siteUrlChanged: (_ctx, { state, event }) => state.siteUrl !== event.siteUrl,
     },
     effects: {
       publish: async (_ctx, { event }) => {
@@ -166,6 +188,16 @@ export const v2Preview = defineMachine(
         return {
           kind: "archiving",
           siteUrl: state.siteUrl,
+          archivedAt: now,
+          pauseAttempts: 1,
+          pauseRetryAt: now + V2_PREVIEW_PAUSE_WATCHDOG_MS,
+        };
+      },
+      archiveStalePublish: async (_ctx, { event }) => {
+        const now = Date.now();
+        return {
+          kind: "archiving",
+          siteUrl: event.siteUrl,
           archivedAt: now,
           pauseAttempts: 1,
           pauseRetryAt: now + V2_PREVIEW_PAUSE_WATCHDOG_MS,

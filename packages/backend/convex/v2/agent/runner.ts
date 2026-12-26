@@ -13,8 +13,9 @@ import {
 import { components } from "../../_generated/api";
 import { internalAction, type ActionCtx } from "../../_generated/server";
 import { BASE_INSTRUCTIONS, FAIL_TEXT, STOPPED_TEXT } from "../components/agent/constants";
+import { createImageGenerationTool } from "./imageGen";
 import { createOpenRouterRuntime, MODEL_ID, type StepUsage } from "./openRouter";
-import { createSandboxTools, detectImageMime, prepareTurn } from "./sandbox";
+import { createSandboxRuntime, detectImageMime, prepareTurn } from "./sandbox";
 import { createParallelWebSearchTool, getParallelApiKey, shouldUseDirectParallelSearch } from "./webSearch";
 
 const INLINE_MAX = 32 * 1024;
@@ -279,9 +280,20 @@ export const runStep = internalAction({
       checkStopped: async () => { if (await stopped()) throw new ConvexError(STOPPED_TEXT); },
     });
     const isHalted = async () => { await openRouter.drain(); return stopped(); };
+    const sandbox = createSandboxRuntime({ ctx, userId, login, isHalted });
     const parallelApiKey = getParallelApiKey();
     const tools = [
-      ...createSandboxTools({ ctx, userId, login, isHalted }),
+      ...sandbox.tools,
+      createImageGenerationTool({
+        ctx,
+        userId,
+        threadId,
+        runId,
+        appId,
+        apiKey: openRouter.apiKey,
+        isHalted,
+        files: sandbox.files,
+      }),
       ...(shouldUseDirectParallelSearch(MODEL_ID, parallelApiKey)
         ? [createParallelWebSearchTool({ ctx, userId, threadId, runId, appId, apiKey: parallelApiKey, isHalted })]
         : []),

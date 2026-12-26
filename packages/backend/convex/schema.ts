@@ -136,6 +136,13 @@ export default defineSchema({
     .index("by_state_archiveAt", ["state.kind", "state.archiveAt"])
     .index("by_state_pauseRetryAt", ["state.kind", "state.pauseRetryAt"]),
 
+  v2PreviewClosures: defineTable({
+    appId: v.id("v2Apps"),
+    branch: v.string(),
+    closedAt: v.number(),
+    reopenedAt: v.optional(v.number()),
+  }).index("by_appId_and_branch", ["appId", "branch"]),
+
   v2Deployments: defineTable({
     appId: v.id("v2Apps"),
     // eslint-disable-next-line machines/no-optional-on-machine-tables -- production deployments have no preview row in any state

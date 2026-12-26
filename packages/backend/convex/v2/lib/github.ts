@@ -369,6 +369,38 @@ export async function verifyGithubAccess(
   return { ok: true, personal, repositorySelection: current.repository_selection, repoClient };
 }
 
+export async function verifyGithubBranchDeleted(
+  installationId: number,
+  owner: string,
+  repo: string,
+  branch: string,
+): Promise<{ deleted: true; checkedAt: number } | { deleted: false }> {
+  const apps = await createGithubAppAppsClient();
+  let token: string | undefined;
+  try {
+    token = (await apps.createInstallationAccessToken({ installation_id: installationId, permissions: { contents: "read" } })).data?.token;
+  } catch (err) {
+    if (err instanceof RequestError && !isRateLimited(err) && [401, 403, 404, 422].includes(err.status)) return { deleted: false };
+    throw new HttpError(err instanceof RequestError ? `GitHub token failed (HTTP ${err.status}): ${formatGithubMessage(err)}` : "GitHub token unavailable.", 502);
+  }
+  if (!token) throw new HttpError("GitHub did not grant contents read access.", 502);
+  try {
+    await new GitHub({ auth: token }).rest.repos.getBranch({ owner, repo, branch });
+    return { deleted: false };
+  } catch (err) {
+    if (err instanceof RequestError) {
+      if (err.status === 404) {
+        if ((err.response?.data as { message?: unknown } | undefined)?.message !== "Branch not found") return { deleted: false };
+        const parsed = typeof err.response?.headers?.date === "string" ? Date.parse(err.response.headers.date) : NaN;
+        return { deleted: true, checkedAt: Number.isFinite(parsed) ? parsed : Date.now() };
+      }
+      if (!isRateLimited(err) && [401, 403, 422].includes(err.status)) return { deleted: false };
+      throw new HttpError(`GitHub branch check failed (HTTP ${err.status}): ${formatGithubMessage(err)}`, 502);
+    }
+    throw new HttpError("GitHub branch check unavailable.", 502);
+  }
+}
+
 export async function checkGithubRepoExists(
   repoClient: Octokit,
   owner: string,

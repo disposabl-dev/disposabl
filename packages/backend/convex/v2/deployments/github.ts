@@ -5,6 +5,18 @@ import { env, httpAction } from "../../_generated/server";
 import { positiveId } from "../lib/core";
 
 const ref = z.object({ id: positiveId });
+const pullRequestClosedSchema = z.object({
+  installation: ref,
+  repository: ref,
+  action: z.literal("closed"),
+  pull_request: z.object({ number: positiveId, closed_at: z.nullish(z.string()) }),
+});
+const branchDeleteSchema = z.object({
+  installation: ref,
+  repository: z.object({ id: positiveId, default_branch: z.nullish(z.string()), name: z.nullish(z.string()), owner: z.optional(z.object({ login: z.nullish(z.string()) })) }),
+  ref_type: z.literal("branch"),
+  ref: z.string().check(z.minLength(1)),
+});
 const jobSchema = z.object({
   installation: ref,
   repository: ref,
@@ -76,13 +88,44 @@ export const workflowEvent = httpAction(async (ctx, request) => {
   const body = sig && /^sha256=[0-9a-f]{64}$/.test(sig) ? await request.text() : "";
   if (!body || !(await verify(secret, body, sig!))) return new Response(null, { status: 401 });
   const ignored = new Response(null, { status: 204 });
-  if (request.headers.get("X-GitHub-Event") !== "workflow_job") return ignored;
+  const eventName = request.headers.get("X-GitHub-Event");
+  if (eventName !== "workflow_job" && eventName !== "pull_request" && eventName !== "delete") return ignored;
 
   let data: unknown;
   try {
     data = JSON.parse(body);
   } catch {
     return new Response(null, { status: 400 });
+  }
+
+  if (eventName === "pull_request") {
+    const parsed = pullRequestClosedSchema.safeParse(data).data;
+    if (parsed) {
+      await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
+        repositoryId: parsed.repository.id,
+        installationId: String(parsed.installation.id),
+        branch: `refs/pull/${parsed.pull_request.number}/merge`,
+        closedAt: ts(parsed.pull_request.closed_at) ?? Date.now(),
+      });
+    }
+    return ignored;
+  }
+  if (eventName === "delete") {
+    const parsed = branchDeleteSchema.safeParse(data).data;
+    const branchName = parsed?.ref.replace(/^refs\/heads\//, "").trim();
+    const defaultBranch = parsed?.repository.default_branch?.trim();
+    if (parsed && branchName && branchName !== "main" && (!defaultBranch || branchName !== defaultBranch)) {
+      const repoName = parsed.repository.name?.trim();
+      const repoOwner = parsed.repository.owner?.login?.trim();
+      await ctx.runMutation(internal.v2.previews.internal.enqueueBranchDeleteArchive, {
+        repositoryId: parsed.repository.id,
+        installationId: String(parsed.installation.id),
+        branchName,
+        ...(repoName && /^[A-Za-z0-9._-]+$/.test(repoName) ? { repoName } : {}),
+        ...(repoOwner && /^[A-Za-z0-9._-]+$/.test(repoOwner) ? { repoOwner } : {}),
+      });
+    }
+    return ignored;
   }
 
   const parsed = jobSchema.safeParse(data).data;

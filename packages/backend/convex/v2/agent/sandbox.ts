@@ -50,6 +50,11 @@ export { getSandboxProvider, type SandboxProvider };
 export type SandboxExecResult = { exitCode: number; timedOut: boolean; stdout: string; stderr: string };
 export type BashToolInput = { command: string; cwd?: string; timeoutSeconds?: number; pty?: boolean; transport?: "exec" | "ssh" };
 export type ViewImageToolInput = { path: string };
+export type SandboxFileBridge = {
+  prepare: (signal: AbortSignal) => Promise<void>;
+  readImage: (path: string, signal: AbortSignal) => Promise<{ resolvedPath: string; mimeType: string; bytes: Uint8Array }>;
+  writeFile: (path: string, bytes: Uint8Array, signal: AbortSignal, opts?: { skipCreditCheck?: boolean }) => Promise<{ resolvedPath: string }>;
+};
 export type ShellOptions = {
   ctx: ActionCtx;
   userId: Id<"users">;
@@ -62,6 +67,7 @@ const SLOT_MS = SLOT_MINUTES * 60_000;
 const BOAT_OPTS = { type: "default", noEnv: true, ttlSeconds: 3600 } as const;
 const WARM_SYNC_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const MAX_VIEW_IMAGE_BYTES = 10 * 1024 * 1024;
+const MAX_BOAT_WRITE_BYTES = 5 * 1024 * 1024;
 const READY_STATES = READY_SANDBOX_STATES;
 const BROKEN_STATES = BROKEN_SANDBOX_STATES;
 const CUBICLE_RUNNING = new Set<CubicleBoxState>(["running"]);
@@ -469,14 +475,18 @@ function createSessionManager({ ctx, userId, login, isHalted }: ShellOptions) {
     }
   }
   let session: ReturnType<typeof prepare> | undefined;
-  const guard = async (signal: AbortSignal) => {
+  const guardHalted = async (signal: AbortSignal) => {
     signal.throwIfAborted();
     if (await isHalted()) throw new ConvexError("Stopped before tool started.");
+  };
+  const guard = async (signal: AbortSignal) => {
+    await guardHalted(signal);
     await checkCredits(ctx, userId);
   };
   return {
     ref,
     provider,
+    guardHalted,
     guard,
     ensure: () => (session ??= prepare()),
   };
@@ -1512,8 +1522,87 @@ export const canvasStop = internalAction({
     stopCanvasSandbox(ctx, userId, { force, port, keepSlots }),
 });
 
-export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolInput>, FxHostTool<ViewImageToolInput>] {
+export function createSandboxRuntime(options: ShellOptions): {
+  tools: [FxHostTool<BashToolInput>, FxHostTool<ViewImageToolInput>];
+  files: SandboxFileBridge;
+} {
   const mgr = createSessionManager(options);
+
+  const prepare: SandboxFileBridge["prepare"] = async (signal) => {
+    await mgr.guard(signal);
+    await mgr.ensure();
+    await mgr.guardHalted(signal);
+    signal.throwIfAborted();
+  };
+
+  const readImage: SandboxFileBridge["readImage"] = async (path, signal) => {
+    await mgr.guard(signal);
+    const resolvedPath = resolveSandboxPath(path, mgr.provider);
+    const { box } = await mgr.ensure();
+    await mgr.guard(signal);
+    signal.throwIfAborted();
+    let bytes: Uint8Array;
+    if (box) {
+      bytes = await getCubicleClient().readFileBytes(box.id, resolvedPath, MAX_VIEW_IMAGE_BYTES);
+    } else {
+      const info = await boat.fileInfo(options.ctx, { ...mgr.ref, path: resolvedPath }).catch(() => null);
+      if (info?.isDir) throw new Error(`Path is a directory, not an image: ${resolvedPath}`);
+      if (typeof info?.size === "number" && info.size > MAX_VIEW_IMAGE_BYTES) {
+        throw new Error(`Image ${resolvedPath} exceeds the 10 MB limit (${Math.round(info.size / 1024)} KB).`);
+      }
+      const b64 = await boat.readFile(options.ctx, { ...mgr.ref, path: resolvedPath, encoding: "base64" });
+      bytes = new Uint8Array(Buffer.from(b64, "base64"));
+    }
+    if (bytes.byteLength === 0) throw new Error(`Image file is empty: ${resolvedPath}`);
+    if (bytes.byteLength > MAX_VIEW_IMAGE_BYTES) {
+      throw new Error(`Image ${resolvedPath} exceeds the 10 MB limit (${Math.round(bytes.byteLength / 1024)} KB).`);
+    }
+    const mimeType = detectImageMime(bytes);
+    if (!mimeType) throw new Error(`Unsupported or corrupted image file at ${resolvedPath} (expected PNG, JPEG, WebP, or GIF).`);
+    return { resolvedPath, mimeType, bytes };
+  };
+
+  const writeFile: SandboxFileBridge["writeFile"] = async (path, bytes, signal, opts) => {
+    const check = opts?.skipCreditCheck ? mgr.guardHalted : mgr.guard;
+    await check(signal);
+    const trimmed = path.trim();
+    if (!trimmed || trimmed.endsWith("/") || /(?:^|\/)\.\.?$/.test(trimmed) || trimmed === "~") throw new ConvexError("Invalid output file path.");
+    const resolvedPath = resolveSandboxPath(trimmed, mgr.provider);
+    const home = mgr.provider === "cubicle" ? "/home/cubicle" : "/home/user";
+    if (resolvedPath === "/" || resolvedPath === home) throw new ConvexError("Invalid output file path.");
+    const dir = posix.dirname(resolvedPath);
+    const { box } = await mgr.ensure();
+    await check(signal);
+    signal.throwIfAborted();
+    if (box) {
+      const client = getCubicleClient();
+      if (dir && dir !== "/") {
+        const mk = await client.execCommand(box.id, { argv: ["mkdir", "-p", "--", dir], timeoutSeconds: 15, signal });
+        if (mk.exitCode !== 0) throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
+      }
+      await client.writeFile(box.id, resolvedPath, bytes);
+    } else {
+      if (dir && dir !== "/") {
+        const mk = await boat.exec(options.ctx, { ...mgr.ref, command: `mkdir -p -- ${quote(dir)}`, timeoutSeconds: 15 });
+        if ((mk.exitCode ?? 1) !== 0) throw new Error(`Failed creating directory ${dir}: ${(mk.stderr || mk.stdout).trim() || `exit ${mk.exitCode}`}`);
+      }
+      if (bytes.byteLength > MAX_BOAT_WRITE_BYTES) {
+        const signed = (await boat.uploadUrl(options.ctx, { ...mgr.ref, path: resolvedPath, ttlSeconds: 120 })) as { url?: unknown } | null;
+        if (typeof signed?.url !== "string" || !signed.url) throw new Error(`Failed obtaining Boat upload URL for ${resolvedPath}.`);
+        const putRes = await fetch(signed.url, {
+          method: "PUT",
+          headers: { "Content-Type": "application/octet-stream" },
+          body: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer,
+          redirect: "manual",
+          signal,
+        });
+        if (!putRes.ok) throw new Error(`Boat file upload failed for ${resolvedPath} (HTTP ${putRes.status}).`);
+      } else {
+        await boat.writeFile(options.ctx, { ...mgr.ref, path: resolvedPath, content: Buffer.from(bytes).toString("base64"), encoding: "base64" });
+      }
+    }
+    return { resolvedPath };
+  };
 
   const bashTool: FxHostTool<BashToolInput> = {
     name: "bash",
@@ -1557,29 +1646,7 @@ export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolI
       required: ["path"],
     },
     execute: async ({ path }, { signal }): Promise<FxToolResult> => {
-      await mgr.guard(signal);
-      const resolvedPath = resolveSandboxPath(path, mgr.provider);
-      const { box } = await mgr.ensure();
-      await mgr.guard(signal);
-      signal.throwIfAborted();
-      let bytes: Uint8Array;
-      if (box) {
-        bytes = await getCubicleClient().readFileBytes(box.id, resolvedPath, MAX_VIEW_IMAGE_BYTES);
-      } else {
-        const info = await boat.fileInfo(options.ctx, { ...mgr.ref, path: resolvedPath }).catch(() => null);
-        if (info?.isDir) throw new Error(`Path is a directory, not an image: ${resolvedPath}`);
-        if (typeof info?.size === "number" && info.size > MAX_VIEW_IMAGE_BYTES) {
-          throw new Error(`Image ${resolvedPath} exceeds the 10 MB limit (${Math.round(info.size / 1024)} KB).`);
-        }
-        const b64 = await boat.readFile(options.ctx, { ...mgr.ref, path: resolvedPath, encoding: "base64" });
-        bytes = new Uint8Array(Buffer.from(b64, "base64"));
-      }
-      if (bytes.byteLength === 0) throw new Error(`Image file is empty: ${resolvedPath}`);
-      if (bytes.byteLength > MAX_VIEW_IMAGE_BYTES) {
-        throw new Error(`Image ${resolvedPath} exceeds the 10 MB limit (${Math.round(bytes.byteLength / 1024)} KB).`);
-      }
-      const mimeType = detectImageMime(bytes);
-      if (!mimeType) throw new Error(`Unsupported or corrupted image file at ${resolvedPath} (expected PNG, JPEG, WebP, or GIF).`);
+      const { resolvedPath, mimeType, bytes } = await readImage(path, signal);
       return {
         type: "libfx.tool-result",
         text: `Viewed ${resolvedPath} (${mimeType}, ${Math.max(1, Math.round(bytes.byteLength / 1024))} KB)`,
@@ -1588,7 +1655,11 @@ export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolI
     },
   };
 
-  return [bashTool, viewImageTool];
+  return { tools: [bashTool, viewImageTool], files: { prepare, readImage, writeFile } };
+}
+
+export function createSandboxTools(options: ShellOptions): [FxHostTool<BashToolInput>, FxHostTool<ViewImageToolInput>] {
+  return createSandboxRuntime(options).tools;
 }
 
 export function createBashTool(options: ShellOptions): FxHostTool<BashToolInput> {

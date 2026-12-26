@@ -223,21 +223,28 @@ export const reportJob = internalMutation({
     }
 
     let previewId: Id<"v2Previews"> | undefined;
+    let staleClosure = false;
     if (event.preview) {
       const { slug, branch } = event.preview;
-      const existing = await ctx.db
-        .query("v2Previews")
-        .withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id).eq("slug", slug))
-        .unique();
+      const closure = await ctx.db.query("v2PreviewClosures").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).unique();
+      if (closure && event.createdAt > closure.closedAt) {
+        if (closure.reopenedAt === undefined || event.createdAt > closure.reopenedAt) {
+          await ctx.db.patch("v2PreviewClosures", closure._id, { reopenedAt: event.createdAt });
+        }
+      } else if (closure) {
+        staleClosure = true;
+      }
+      const existing =
+        (await ctx.db.query("v2Previews").withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch)).first()) ??
+        (await ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id).eq("slug", slug)).unique());
       if (existing) {
         previewId = existing._id;
       } else {
-        const created = await v2Preview.create(
-          ctx,
-          { appId: app._id, slug, branch, hostname: previewHostname(app.state.slug, slug) },
-          { type: "CREATE" },
-        );
-        previewId = created.id;
+        if (staleClosure) {
+          const origin = event.status === "success" ? convexSiteOrigin(event.url) : undefined;
+          if (!origin || origin.toLowerCase() === appConvex(app)?.siteUrl.toLowerCase()) return true;
+        }
+        previewId = (await v2Preview.create(ctx, { appId: app._id, slug, branch, hostname: previewHostname(app.state.slug, slug) }, { type: "CREATE" })).id;
       }
     }
 
@@ -293,7 +300,7 @@ export const reportJob = internalMutation({
         if (origin && origin.toLowerCase() !== prodOrigin) {
           const latestSuccessfulWeb = await latestSuccessfulNative(ctx, app._id, previewId, "web");
           if (latestSuccessfulWeb?._id === depId) {
-            await v2Preview.trySend(ctx, previewId, { type: "PUBLISH", siteUrl: origin });
+            await v2Preview.trySend(ctx, previewId, { type: staleClosure ? "ARCHIVE_STALE_PUBLISH" : "PUBLISH", siteUrl: origin });
           }
         }
       }
