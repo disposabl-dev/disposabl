@@ -73,15 +73,11 @@ type Env = {
   readonly OPENROUTER_API_KEY: string;
   readonly PARALLEL_API_KEY: string | undefined;
   readonly PEACH_API_KEY: string | undefined;
-  readonly PUBLISHING_WEBHOOK_ORIGIN: string | undefined;
   readonly R2_ACCESS_KEY_ID: string | undefined;
   readonly R2_BUCKET: string | undefined;
   readonly R2_ENDPOINT: string | undefined;
   readonly R2_SECRET_ACCESS_KEY: string | undefined;
   readonly RESEND_API_KEY: string | undefined;
-  readonly RESEND_INBOUND_DOMAIN: string | undefined;
-  readonly RESEND_WEBHOOK_SECRET: string | undefined;
-  readonly REVYL_API_KEY: string | undefined;
   readonly STORE_WEBHOOK_SECRET: string | undefined;
 };
 

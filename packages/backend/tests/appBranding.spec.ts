@@ -5,7 +5,7 @@ import { v } from "convex/values";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import { GITHUB_ACTIONS_ISSUER } from "../convex/constants";
-import { BASE_INSTRUCTIONS } from "../convex/v2/components/agent/constants";
+import { BASE_INSTRUCTIONS } from "../convex/components/agent/constants";
 import {
   artifactFilename,
   contentDispositionAttachment,
@@ -13,7 +13,7 @@ import {
   parseIconDataUrl,
   sanitizeArtifactBaseName,
   sanitizeSvgIcon,
-} from "../convex/v2/lib/core";
+} from "../convex/lib/core";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob("../convex/**/*.{ts,js}");
@@ -59,15 +59,6 @@ function createTestEnv() {
       deleteFiles: mutationGeneric({
         args: { userId: v.string(), fileIds: v.array(v.string()) },
         handler: async (_ctx, { fileIds }) => fileIds.length,
-      }),
-    }),
-  });
-  t.registerComponent("publishing", defineSchema({}), {
-    "./_generated/api.js": async () => ({}),
-    "./lib.ts": async () => ({
-      purgeApp: mutationGeneric({
-        args: { appId: v.string() },
-        handler: async () => null,
       }),
     }),
   });
@@ -135,28 +126,28 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     ).toThrow(/cannot contain scripts/i);
   });
 
-  test("v2 apps support icon upload URL, iconDataUrl (PNG/WebP/JPEG/SVG), blob cleanup, spaced APK names, and purge", async () => {
+  test("apps support icon upload URL, iconDataUrl (PNG/WebP/JPEG/SVG), blob cleanup, spaced APK names, and purge", async () => {
     const t = createTestEnv();
     const userId = await t.run(async (ctx) => ctx.db.insert("users", {}));
     const authed = t.withIdentity({ subject: userId });
 
     // 1. createIconUploadUrl exposes a storage upload URL + 5 MB cap
-    const upload = await authed.mutation(api.v2.apps.index.createIconUploadUrl, {});
+    const upload = await authed.mutation(api.apps.index.createIconUploadUrl, {});
     expect(upload.uploadUrl).toBeTruthy();
     expect(upload.maxBytes).toBe(5 * 1024 * 1024);
-    const platformUpload = await t.mutation(internal.v2.apps.internal.createIconUploadUrl, { userId });
+    const platformUpload = await t.mutation(internal.apps.internal.createIconUploadUrl, { userId });
     expect(platformUpload.uploadUrl).toBeTruthy();
 
     const initialIconId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob(["<svg viewBox='0 0 64 64'></svg>"], { type: "image/svg+xml" })),
     );
     const appId = await t.run(async (ctx) => {
-      await ctx.db.insert("v2Connections", {
+      await ctx.db.insert("connections", {
         userId,
         github: { owner: "acme", installationId: "123", member: { id: 1, login: "acme" } },
         convex: { teamId: 42, teamSlug: "acme", accessToken: "sealed" },
       });
-      const id = await ctx.db.insert("v2Apps", {
+      const id = await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "branding-test-1",
         name: "SnowGlobe 3D",
@@ -172,29 +163,29 @@ describe("app branding, icons, package names, and artifact filenames", () => {
           readyAt: Date.now(),
         },
       });
-      await ctx.db.insert("v2AppConnections", {
+      await ctx.db.insert("appConnections", {
         appId: id,
         androidKeystore: { alias: "upload", keystore: "sealed" },
       });
       return id;
     });
 
-    const initial = await authed.query(api.v2.apps.index.get, { appId });
+    const initial = await authed.query(api.apps.index.get, { appId });
     expect(initial?.packageName).toBe("com.acme.snowglobe3d");
     expect(initial?.iconUrl).toBeTruthy();
 
     // 2. Update icon via single-call PNG iconDataUrl -> replaces & deletes old icon blob
-    const afterPng = await authed.action(api.v2.apps.index.update, {
+    const afterPng = await authed.action(api.apps.index.update, {
       appId,
       iconDataUrl: toDataUrl("image/png", PNG_1X1_BYTES),
     });
     expect(afterPng.iconUrl).toBeTruthy();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", initialIconId))).toBeNull();
-    const pngIconId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    const pngIconId = (await t.run((ctx) => ctx.db.get("apps", appId)))!.iconStorageId!;
     expect(pngIconId).toBeTruthy();
 
     // 3. Update icon via WebP iconDataUrl -> replaces & deletes PNG blob
-    const afterWebp = await authed.action(api.v2.apps.index.update, {
+    const afterWebp = await authed.action(api.apps.index.update, {
       appId,
       iconDataUrl: toDataUrl("image/webp", WEBP_BYTES),
     });
@@ -209,26 +200,26 @@ describe("app branding, icons, package names, and artifact filenames", () => {
         }),
       ),
     );
-    await authed.action(api.v2.apps.index.update, { appId, iconStorageId: cleanSvgId });
-    const liveSvgId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    await authed.action(api.apps.index.update, { appId, iconStorageId: cleanSvgId });
+    const liveSvgId = (await t.run((ctx) => ctx.db.get("apps", appId)))!.iconStorageId!;
     expect(liveSvgId).not.toBe(cleanSvgId);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", cleanSvgId))).not.toBeNull();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).not.toBeNull();
     // Resubmitting current live SVG icon with an invalid name must NOT delete the live icon
     await expect(
-      authed.action(api.v2.apps.index.update, { appId, name: "   ", iconStorageId: liveSvgId }),
+      authed.action(api.apps.index.update, { appId, name: "   ", iconStorageId: liveSvgId }),
     ).rejects.toThrow();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).not.toBeNull();
 
     const uploadedIconId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob([JPEG_BYTES], { type: "image/jpeg" })),
     );
-    const afterUpload = await authed.action(api.v2.apps.index.update, {
+    const afterUpload = await authed.action(api.apps.index.update, {
       appId,
       iconStorageId: uploadedIconId,
     });
     expect(afterUpload.iconUrl).toBeTruthy();
-    const clonedJpegId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    const clonedJpegId = (await t.run((ctx) => ctx.db.get("apps", appId)))!.iconStorageId!;
     expect(clonedJpegId).not.toBe(uploadedIconId);
     // Previous app-owned SVG blob was cleaned up, while caller-supplied JPEG blob remains untouched
     expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).toBeNull();
@@ -241,7 +232,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       ),
     );
     await expect(
-      authed.action(api.v2.apps.index.update, { appId, iconStorageId: unsafeSvgId }),
+      authed.action(api.apps.index.update, { appId, iconStorageId: unsafeSvgId }),
     ).rejects.toThrow(/cannot contain scripts/i);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", unsafeSvgId))).not.toBeNull();
 
@@ -249,18 +240,18 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       ctx.storage.store(new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" })),
     );
     await expect(
-      authed.action(api.v2.apps.index.update, { appId, iconStorageId: otherUsersFileId }),
+      authed.action(api.apps.index.update, { appId, iconStorageId: otherUsersFileId }),
     ).rejects.toThrow(/valid PNG, JPEG, WebP, or SVG/i);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", otherUsersFileId))).not.toBeNull();
 
-    // Gateway alias keeps gateway/index:resolve working alongside v2/gateway:resolve
+    // Gateway resolves branded app hostnames to the app's Convex site origin
     expect(await t.query(api.gateway.index.resolve, { hostname: "snowglobe-3d.disposabl.xyz" })).toEqual({
       origin: "https://snowglobe-prod.convex.site",
     });
 
     // 5. Android native build upload URL uses real app name with spaces: "SnowGlobe 3D.apk"
     const now = Date.now();
-    await t.mutation(internal.v2.deployments.internal.reportJob, {
+    await t.mutation(internal.deployments.internal.reportJob, {
       event: {
         repositoryId: 901,
         installationId: "123",
@@ -285,7 +276,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       sha: "sha-apk-1",
     } as never);
 
-    const uploads = await oidc.mutation(api.v2.deployments.index.generateUploadUrls, {
+    const uploads = await oidc.mutation(api.deployments.index.generateUploadUrls, {
       platform: "android",
     });
     expect(uploads).toHaveLength(1);
@@ -294,7 +285,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       'attachment; filename="SnowGlobe 3D.apk"; filename*=UTF-8\'\'SnowGlobe%203D.apk',
     );
 
-    await t.mutation(internal.v2.deployments.internal.reportJob, {
+    await t.mutation(internal.deployments.internal.reportJob, {
       event: {
         repositoryId: 901,
         installationId: "123",
@@ -308,13 +299,13 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       },
     });
 
-    const withBuild = await authed.query(api.v2.apps.index.getBySlug, { slug: "snowglobe-3d" });
+    const withBuild = await authed.query(api.apps.index.getBySlug, { slug: "snowglobe-3d" });
     const androidDep = withBuild?.deployments.find((d) => d.platform === "android");
     expect(androidDep?.artifacts?.[0]?.name).toBe("SnowGlobe 3D.apk");
 
     // 6. Purge cleans up the app's own cloned icon blob without touching the original caller-supplied blob
-    const { deleteSeq } = await t.mutation(internal.v2.apps.internal.beginDelete, { userId, appId });
-    const purged = await t.mutation(internal.v2.apps.internal.purgeRecords, { userId, appId, deleteSeq });
+    const { deleteSeq } = await t.mutation(internal.apps.internal.beginDelete, { userId, appId });
+    const purged = await t.mutation(internal.apps.internal.purgeRecords, { userId, appId, deleteSeq });
     expect(purged.done).toBe(true);
     expect(purged.deletedFiles).toBe(1);
     expect(await t.run((ctx) => ctx.db.system.get("_storage", clonedJpegId))).toBeNull();
@@ -327,7 +318,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     expect(BASE_INSTRUCTIONS).toContain("node_modules/@disposabl/kit/docs/what-to-use-when.md");
     expect(BASE_INSTRUCTIONS).toContain("apps/app/.one/docs/README.md");
     expect(BASE_INSTRUCTIONS).toContain("packages/backend/node_modules/convex/docs/what-to-use-when.md");
-    expect(BASE_INSTRUCTIONS).toContain("disposabl v2 apps update");
+    expect(BASE_INSTRUCTIONS).toContain("disposabl apps update");
     expect(BASE_INSTRUCTIONS).toContain("icon-data-url");
   });
 });

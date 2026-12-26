@@ -409,27 +409,27 @@ export function useLiveWorkspaceData(
     threadId: string | null
   } | null>(null)
 
-  const liveApps = useQuery(api.v2.apps.index.list, {})
+  const liveApps = useQuery(api.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
   const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(
     null,
   )
-  const createAction = useAction(api.v2.apps.index.create)
-  const updateAction = useAction(api.v2.apps.index.update)
-  const deleteAction = useAction(api.v2.apps.index.delete)
-  const resumePreviewAction = useAction(api.v2.previews.index.resume)
-  const liveConnections = useQuery(api.v2.connections.index.get, {})
-  const startFlow = useAction(api.v2.connections.index.startFlow)
+  const createAction = useAction(api.apps.index.create)
+  const updateAction = useAction(api.apps.index.update)
+  const deleteAction = useAction(api.apps.index.delete)
+  const resumePreviewAction = useAction(api.previews.index.resume)
+  const liveConnections = useQuery(api.connections.index.get, {})
+  const startFlow = useAction(api.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
   const fetchPaymentStatus = useAction(api.payments.current)
   const submitFeedback = useMutation(api.feedback.submit)
-  const liveStatus = useQuery(api.v2.agent.index.getStatus, chatVisible ? {} : 'skip')
+  const liveStatus = useQuery(api.agent.index.getStatus, chatVisible ? {} : 'skip')
   const {
     results: paginatedMessages,
     status: paginationStatus,
     loadMore,
   } = usePaginatedQuery(
-    api.v2.agent.index.getMessages,
+    api.agent.index.getMessages,
     chatVisible ? { streamArgs: { kind: 'deltas', cursors: [] } } : 'skip',
     { initialNumItems: HISTORY_PAGE_SIZE },
   )
@@ -516,9 +516,9 @@ export function useLiveWorkspaceData(
       ? effectiveHistory.threadId
       : null
 
-  // O(1) incremental stream sync via v2/agent getMessages streamArgs.
+  // O(1) incremental stream sync via agent getMessages streamArgs.
   const streamListPage = useQuery(
-    api.v2.agent.index.getMessages,
+    api.agent.index.getMessages,
     activeThreadId
       ? {
           threadId: activeThreadId,
@@ -578,7 +578,7 @@ export function useLiveWorkspaceData(
   }, [activeThreadId, streamMeta])
 
   const deltaPage = useQuery(
-    api.v2.agent.index.getMessages,
+    api.agent.index.getMessages,
     activeThreadId && streamCursors.length > 0
       ? {
           threadId: activeThreadId,
@@ -630,8 +630,8 @@ export function useLiveWorkspaceData(
     setStreamCursors(nextCursors)
   }, [activeThreadId, deltaBatch])
 
-  const sendMutation = useMutation(api.v2.agent.index.sendMessage)
-  const stopMutation = useMutation(api.v2.agent.index.stopMessage)
+  const sendMutation = useMutation(api.agent.index.sendMessage)
+  const stopMutation = useMutation(api.agent.index.stopMessage)
   const uploadUrlMutation = useMutation(api.files.generateUploadUrl)
 
   const apps: AppItem[] = useMemo(() => {
@@ -677,12 +677,12 @@ export function useLiveWorkspaceData(
     return app
   }, [apps, selectedAppKey])
 
-  const activeLiveAppId = activeLiveApp ? (activeLiveApp._id as Id<'v2Apps'>) : null
+  const activeLiveAppId = activeLiveApp ? (activeLiveApp._id as Id<'apps'>) : null
   const canViewActivePreviews =
     activeLiveApp !== null && (activeLiveApp.access === 'owner' || activeLiveApp.access === 'write')
 
   const livePreviews = useQuery(
-    api.v2.previews.index.list,
+    api.previews.index.list,
     activeLiveAppId && canViewActivePreviews && previewsVisible
       ? { appId: activeLiveAppId }
       : 'skip',
@@ -737,21 +737,21 @@ export function useLiveWorkspaceData(
 
   const deleteApp = useCallback(
     async (appId: string) => {
-      await deleteAction({ appId: appId as Id<'v2Apps'> })
+      await deleteAction({ appId: appId as Id<'apps'> })
     },
     [deleteAction],
   )
 
   const updateAppVisibility = useCallback(
     async (appId: string, visibility: AppVisibility) => {
-      await updateAction({ appId: appId as Id<'v2Apps'>, visibility })
+      await updateAction({ appId: appId as Id<'apps'>, visibility })
     },
     [updateAction],
   )
 
   const resumePreview = useCallback(
     async (previewId: string) => {
-      await resumePreviewAction({ previewId: previewId as Id<'v2Previews'> })
+      await resumePreviewAction({ previewId: previewId as Id<'previews'> })
     },
     [resumePreviewAction],
   )

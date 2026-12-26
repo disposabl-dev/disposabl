@@ -131,9 +131,9 @@ export const GUIDE_STORIES: readonly GuideStory[] = [
     slides: [
       {
         id: 'stores-1',
-        category: 'Store publishing',
+        category: 'Native releases',
         headline: 'TestFlight & Google Play',
-        caption: 'Connect your store account once to track builds, reviews, and phased rollouts.',
+        caption: 'Connect your developer accounts once for signed builds and fast updates.',
         art: 'stores',
       },
       {

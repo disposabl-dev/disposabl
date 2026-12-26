@@ -3,19 +3,19 @@ import { createDesktopRequestMachine } from "@disposabl/kit/server/auth/desktop"
 import { v } from "convex/values";
 import { components, internal } from "./_generated/api";
 import { internalMutation } from "./_generated/server";
+import { appMachine } from "./apps/machine";
+import { connectionFlowMachine } from "./connections/machine";
+import { deploymentMachine } from "./deployments/machine";
+import { domainMachine } from "./domains/machine";
+import { previewMachine } from "./previews/machine";
 import schema from "./schema";
-import { v2App } from "./v2/apps/machine";
-import { v2ConnectionFlow } from "./v2/connections/machine";
-import { v2Deployment } from "./v2/deployments/machine";
-import { v2Domain } from "./v2/domains/machine";
-import { v2Preview } from "./v2/previews/machine";
 
 export const desktopRequest = createDesktopRequestMachine();
-export { v2App, v2ConnectionFlow, v2Deployment, v2Domain, v2Preview };
+export { appMachine, connectionFlowMachine, deploymentMachine, domainMachine, previewMachine };
 
 export const machines: Machines<typeof schema> = defineMachines(
   schema,
-  [desktopRequest, v2ConnectionFlow, v2App, v2Preview, v2Deployment, v2Domain],
+  [desktopRequest, connectionFlowMachine, appMachine, previewMachine, deploymentMachine, domainMachine],
   {
     component: components.stateMachines,
     functions: internal.machines,

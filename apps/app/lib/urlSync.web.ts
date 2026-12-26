@@ -14,7 +14,7 @@ export function appShareUrl(appId: string): string {
 
 export function extractAppIdFromPath(pathname: string): string | null {
   const clean = pathname.replace(/\/+$/, '') || '/'
-  const match = /^\/apps\/([^/]+)(?:\/(?:publish|settings))?$/i.exec(clean)
+  const match = /^\/apps\/([^/]+)(?:\/settings)?$/i.exec(clean)
   if (!match?.[1]) return null
   try {
     return decodeURIComponent(match[1])
@@ -38,7 +38,6 @@ export function readInitialRoute(): {
   appSlug: string | null
   appSection: AppSection
   installTarget: InstallQueryTarget | null
-  publishView: boolean
   demoRequested: boolean
 } {
   if (typeof window === 'undefined') {
@@ -48,7 +47,6 @@ export function readInitialRoute(): {
       appSlug: null,
       appSection: 'details',
       installTarget: null,
-      publishView: false,
       demoRequested: false,
     }
   }
@@ -56,19 +54,6 @@ export function readInitialRoute(): {
     const pathname = window.location.pathname.replace(/\/+$/, '') || '/'
     const params = new URLSearchParams(window.location.search)
     const demoRequested = params.get('demo') === '1' || params.get('demo') === 'true'
-
-    const publishMatch = /^\/apps\/([^/]+)\/publish$/i.exec(pathname)
-    if (publishMatch?.[1]) {
-      return {
-        tab: 'apps',
-        hasExplicitTab: true,
-        appSlug: decodeURIComponent(publishMatch[1]),
-        appSection: 'publish',
-        installTarget: null,
-        publishView: true,
-        demoRequested,
-      }
-    }
 
     const settingsMatch = /^\/apps\/([^/]+)\/settings$/i.exec(pathname)
     if (settingsMatch?.[1]) {
@@ -78,7 +63,6 @@ export function readInitialRoute(): {
         appSlug: decodeURIComponent(settingsMatch[1]),
         appSection: 'settings',
         installTarget: null,
-        publishView: false,
         demoRequested,
       }
     }
@@ -91,7 +75,6 @@ export function readInitialRoute(): {
         appSlug: decodeURIComponent(detailMatch[1]),
         appSection: 'details',
         installTarget: null,
-        publishView: false,
         demoRequested,
       }
     }
@@ -104,20 +87,13 @@ export function readInitialRoute(): {
     const installTarget: InstallQueryTarget | null =
       rawInstall === 'ios' || rawInstall === 'android' ? rawInstall : null
     const rawView = params.get('view')
-    const appSection: AppSection =
-      appSlug && rawView === 'publish'
-        ? 'publish'
-        : appSlug && rawView === 'settings'
-          ? 'settings'
-          : 'details'
-    const publishView = appSection === 'publish'
+    const appSection: AppSection = appSlug && rawView === 'settings' ? 'settings' : 'details'
     return {
       tab,
       hasExplicitTab: hasExplicitTab || pathname === '/apps',
       appSlug,
       appSection,
       installTarget,
-      publishView,
       demoRequested,
     }
   } catch {
@@ -127,36 +103,20 @@ export function readInitialRoute(): {
       appSlug: null,
       appSection: 'details',
       installTarget: null,
-      publishView: false,
       demoRequested: false,
     }
   }
 }
 
-export function syncRouteUrl(
-  tab: TabId,
-  appSlug: string | null,
-  sectionOrPublish: AppSection | boolean = 'details',
-) {
+export function syncRouteUrl(tab: TabId, appSlug: string | null, section: AppSection = 'details') {
   if (typeof window === 'undefined') return
   try {
     const url = new URL(window.location.href)
     const preserveDemo = url.searchParams.get('demo') === '1'
-    const section: AppSection =
-      typeof sectionOrPublish === 'boolean'
-        ? sectionOrPublish
-          ? 'publish'
-          : 'details'
-        : sectionOrPublish
 
     if (tab === 'apps' && appSlug) {
       const encoded = encodeURIComponent(appSlug)
-      const targetPath =
-        section === 'publish'
-          ? `/apps/${encoded}/publish`
-          : section === 'settings'
-            ? `/apps/${encoded}/settings`
-            : `/apps/${encoded}`
+      const targetPath = section === 'settings' ? `/apps/${encoded}/settings` : `/apps/${encoded}`
       const next = new URL(targetPath, url.origin)
       if (preserveDemo) next.searchParams.set('demo', '1')
       const targetHref = next.pathname + next.search
@@ -170,7 +130,7 @@ export function syncRouteUrl(
       url.pathname === '/' ||
       url.pathname === '/apps' ||
       url.pathname === '/guides' ||
-      /^\/apps\/[^/]+(?:\/(?:publish|settings))?$/i.test(url.pathname)
+      /^\/apps\/[^/]+(?:\/settings)?$/i.test(url.pathname)
     if (!isManagedPath) return
 
     const nextPath = tab === 'apps' ? '/apps' : tab === 'guides' ? '/guides' : '/'

@@ -260,7 +260,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     APP_STORE_KEY_ID: process.env.APP_STORE_KEY_ID,
     APP_STORE_PRIVATE_KEY: process.env.APP_STORE_PRIVATE_KEY,
     GOOGLE_PLAY_SERVICE_ACCOUNT: process.env.GOOGLE_PLAY_SERVICE_ACCOUNT,
-    PUBLISHING_WEBHOOK_ORIGIN: process.env.PUBLISHING_WEBHOOK_ORIGIN,
+    DISPOSABL_SITE_URL: process.env.DISPOSABL_SITE_URL,
     CONVEX_SITE_URL: process.env.CONVEX_SITE_URL,
   };
 
@@ -309,7 +309,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
 
   it("runs Convex web, CLI, storeToken, and V8 credit metering actions end-to-end against Autumn", async () => {
     process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_local";
-    process.env.PUBLISHING_WEBHOOK_ORIGIN = "https://www.disposabl.dev";
+    process.env.DISPOSABL_SITE_URL = "https://www.disposabl.dev";
     delete process.env.APP_STORE_ISSUER_ID;
     delete process.env.APP_STORE_KEY_ID;
     delete process.env.APP_STORE_PRIVATE_KEY;

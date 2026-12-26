@@ -5,7 +5,7 @@ import modules from "../platforms.generated";
 import { components, internal } from "./_generated/api";
 import { env, internalAction, internalMutation } from "./_generated/server";
 
-const publicOrigin = env.PUBLISHING_WEBHOOK_ORIGIN?.trim() || env.CONVEX_SITE_URL;
+const publicOrigin = env.DISPOSABL_SITE_URL?.trim() || env.CONVEX_SITE_URL;
 const platforms = createPlatforms(components.mcp, modules, {
   name: project.name,
   version: "0.1.0",
@@ -19,25 +19,30 @@ export const { registerRoutes } = platforms;
 export const { createApiKey, listConnections, revokeConnection, getAuthRequest, authorize } = platforms.api;
 export const { createApiKeyForUser } = platforms.internalApi;
 
-const V2_KEY = "Disposabl v2 sandbox (managed)";
-export const revokeV2 = internalMutation({
+const SANDBOX_KEY = "Disposabl sandbox (managed)";
+const LEGACY_SANDBOX_KEY = "Disposabl v2 sandbox (managed)";
+export const revokeSandboxKey = internalMutation({
   args: { userId: v.id("users"), grantId: v.optional(v.string()) },
   handler: async (ctx, { userId, grantId }) => {
     if (grantId !== undefined) {
       await ctx.runMutation(components.mcp.grants.revoke, { userId, grantId });
       return 1;
     }
-    return platforms.revokeUserApiKeysByName(ctx, { userId, name: V2_KEY });
+    const [current, legacy] = await Promise.all([
+      platforms.revokeUserApiKeysByName(ctx, { userId, name: SANDBOX_KEY }),
+      platforms.revokeUserApiKeysByName(ctx, { userId, name: LEGACY_SANDBOX_KEY }),
+    ]);
+    return current + legacy;
   },
 });
 
-export const issueV2 = internalAction({
+export const issueSandboxKey = internalAction({
   args: { userId: v.id("users") },
   handler: async (ctx, { userId }): Promise<{ id: string; apiKey: string; origin: string }> => {
-    await ctx.runMutation(internal.platformKeys.revokeV2, { userId });
+    await ctx.runMutation(internal.platformKeys.revokeSandboxKey, { userId });
     const { id, apiKey } = await ctx.runAction(internal.platformKeys.createApiKeyForUser, {
       userId,
-      name: V2_KEY,
+      name: SANDBOX_KEY,
     });
     return { id, apiKey, origin: new URL(publicOrigin).origin };
   },

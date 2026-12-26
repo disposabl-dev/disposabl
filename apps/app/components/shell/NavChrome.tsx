@@ -168,10 +168,7 @@ export function DesktopRail({
   }> = [
     { id: 'details', label: 'Details', icon: 'apps' },
     ...(activeIsOwner
-      ? [
-          { id: 'settings' as const, label: 'Secrets & Settings', icon: 'lock' as const },
-          { id: 'publish' as const, label: 'Publishing', icon: 'share' as const },
-        ]
+      ? [{ id: 'settings' as const, label: 'Secrets & Settings', icon: 'lock' as const }]
       : []),
   ]
 
@@ -645,7 +642,6 @@ export function AppSectionBar({
   const options: Array<{ value: AppSection; label: string }> = [
     { value: 'details', label: 'Details' },
     { value: 'settings', label: 'Secrets' },
-    { value: 'publish', label: 'Publishing' },
   ]
   return (
     <div className="ds-app-section-bar">

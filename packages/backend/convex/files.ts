@@ -26,7 +26,7 @@ export const getFile = action({
       }
     }
     if (!appId) throw new ConvexError("Sign in to download this build.");
-    const resolved = await ctx.runQuery(internal.v2.deployments.internal.resolveDownloadOwner, {
+    const resolved = await ctx.runQuery(internal.deployments.internal.resolveDownloadOwner, {
       fileId,
       appId,
       userId,

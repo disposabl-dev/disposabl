@@ -119,7 +119,6 @@ function SharedOverlays() {
     plansModalOpen,
     installSheet,
     closeInstallSheet,
-    openPublishSheet,
     domainsSheet,
     closeDomainsSheet,
     appSettingsSheet,
@@ -175,7 +174,6 @@ function SharedOverlays() {
           downloadUrl={installSheet.downloadUrl}
           previewMode={installSheet.preview}
           onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-          onOpenPublish={(store) => openPublishSheet({ app: installSheet.app, store })}
         />
       ) : null}
 
@@ -189,7 +187,6 @@ function SharedOverlays() {
           downloadUrl={installSheet.downloadUrl}
           previewMode={installSheet.preview}
           onOpenNearby={platform === 'macos' ? handleOpenNearbyFromInstall : undefined}
-          onOpenPublish={(store) => openPublishSheet({ app: installSheet.app, store })}
         />
       ) : null}
 

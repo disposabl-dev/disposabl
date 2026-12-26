@@ -79,7 +79,6 @@ export function AppDetailView({
     selectApp,
     launchPromptInChat,
     openInstallSheet,
-    openPublishSheet,
     openDomainsSheet,
     openAppSettingsSheet,
     openShareSheet,
@@ -108,8 +107,6 @@ export function AppDetailView({
   const devSurfaces = isOwner ? DEV_PLATFORMS.filter((d) => app.platforms.includes(d.key)) : []
   const canInstallNearby =
     IS_MACOS && (app.platforms.includes('ios') || app.platforms.includes('android'))
-  const hasMobileStores =
-    isOwner && (app.platforms.includes('ios') || app.platforms.includes('android'))
   const visiblePreviews = canWrite ? activeAppPreviews : []
   const showPreviewControls = canWrite && (visiblePreviews.length > 5 || Boolean(previewSearch))
 
@@ -178,8 +175,6 @@ export function AppDetailView({
         const officialUrl = resolveStoreUrl(app, target, dep?.url)
         if (officialUrl) {
           void openExternalUrl(officialUrl)
-        } else if (hasMobileStores) {
-          openPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
         } else {
           showToast('Store listing not available yet')
         }
@@ -350,23 +345,6 @@ export function AppDetailView({
                       </Menu.ItemIcon>
                       <span>Custom domains</span>
                     </Menu.Item>
-                    {hasMobileStores ? (
-                      <Menu.Item
-                        className="ds-menu-item"
-                        onClick={() => {
-                          hapticSelection()
-                          openPublishSheet({
-                            app,
-                            store: app.platforms.includes('ios') ? 'apple' : 'play',
-                          })
-                        }}
-                      >
-                        <Menu.ItemIcon ios={{ name: 'square.and.arrow.up' }}>
-                          <Glyph name="share" size={14} color="var(--ds-ink-secondary)" />
-                        </Menu.ItemIcon>
-                        <span>Publish to stores</span>
-                      </Menu.Item>
-                    ) : null}
                     {canInstallNearby ? (
                       <Menu.Item
                         className="ds-menu-item"
@@ -513,25 +491,6 @@ export function AppDetailView({
               <Glyph name="share" size={13} />
               <span>Share</span>
             </button>
-
-            {hasMobileStores ? (
-              <button
-                type="button"
-                className="ds-btn ds-secondary-pill"
-                aria-label={`Publish ${app.name} to app stores`}
-                onClick={() => {
-                  hapticSelection()
-                  openPublishSheet({
-                    app,
-                    store: app.platforms.includes('ios') ? 'apple' : 'play',
-                  })
-                }}
-                style={{ minHeight: 32, padding: '0 10px', fontSize: 12.5, borderRadius: 9 }}
-              >
-                <Glyph name="share" size={13} />
-                <span>Publish</span>
-              </button>
-            ) : null}
 
             {activeTab !== 'chat' ? (
               <button

@@ -1,0 +1,71 @@
+import { type Infer, v } from "convex/values";
+import { internal } from "./_generated/api";
+import { platform } from "./functions";
+
+const userArgs = { userId: v.id("users") };
+const providerV = v.union(v.literal("boat"), v.literal("cubicle"));
+
+const startReturns = v.object({
+  canvasUrl: v.string(),
+  browserUrl: v.optional(v.string()),
+  previewToken: v.optional(v.string()),
+  authMode: v.union(v.literal("boat_cookie"), v.literal("cubicle_token")),
+  provider: providerV,
+  sandboxId: v.string(),
+  snapshot: v.string(),
+  ttlSeconds: v.number(),
+});
+
+const statusReturns = v.object({
+  running: v.boolean(),
+  canvasReady: v.boolean(),
+  state: v.string(),
+  provider: providerV,
+  sandboxId: v.optional(v.string()),
+  activeAgent: v.boolean(),
+  tunnels: v.array(v.number()),
+  slots: v.array(v.object({
+    id: v.string(), name: v.string(), platform: v.string(), status: v.string(),
+    appLabel: v.union(v.string(), v.null()), posture: v.union(v.string(), v.null()),
+  })),
+});
+
+const heartbeatReturns = v.object({ ok: v.boolean(), ttlSeconds: v.number() });
+const stopReturns = v.object({
+  ok: v.boolean(), stopped: v.boolean(), disconnected: v.optional(v.boolean()),
+  port: v.optional(v.number()), clearedSlots: v.optional(v.array(v.string())),
+  reason: v.optional(v.string()), activeTunnels: v.optional(v.array(v.number())),
+  activeAgent: v.optional(v.boolean()),
+});
+
+export const start = platform.internalAction({
+  platforms: true,
+  description: "Start or resume your 10-device Disposabl Canvas sandbox and return its private hosted URL.",
+  args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
+  returns: startReturns,
+  handler: (ctx, args): Promise<Infer<typeof startReturns>> => ctx.runAction(internal.agent.sandbox.canvasStart, args),
+});
+
+export const status = platform.internalAction({
+  platforms: true,
+  description: "Inspect your Disposabl Canvas sandbox status without starting a stopped sandbox.",
+  args: userArgs,
+  returns: statusReturns,
+  handler: (ctx, args): Promise<Infer<typeof statusReturns>> => ctx.runAction(internal.agent.sandbox.canvasStatus, args),
+});
+
+export const heartbeat = platform.internalAction({
+  platforms: true,
+  description: "Extend the active idle TTL for your running Disposabl Canvas sandbox.",
+  args: { ...userArgs, ttlSeconds: v.optional(v.number()) },
+  returns: heartbeatReturns,
+  handler: (ctx, args): Promise<Infer<typeof heartbeatReturns>> => ctx.runAction(internal.agent.sandbox.canvasHeartbeat, args),
+});
+
+export const stop = platform.internalAction({
+  platforms: true,
+  description: "Stop or pause your Disposabl Canvas sandbox, or disconnect one reverse tunnel when port is provided.",
+  args: { ...userArgs, force: v.optional(v.boolean()), port: v.optional(v.number()), keepSlots: v.optional(v.boolean()) },
+  returns: stopReturns,
+  handler: (ctx, args): Promise<Infer<typeof stopReturns>> => ctx.runAction(internal.agent.sandbox.canvasStop, args),
+});

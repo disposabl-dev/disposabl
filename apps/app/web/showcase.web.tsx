@@ -197,7 +197,7 @@ function ShowcaseGrid({
 function LiveShowcaseContent() {
   const router = useRouter()
   const { isAuthenticated } = useConvexAuth()
-  const raw = useQuery(api.v2.apps.index.showcase, {})
+  const raw = useQuery(api.apps.index.showcase, {})
 
   const entries = useMemo<ShowcaseEntry[]>(
     () =>

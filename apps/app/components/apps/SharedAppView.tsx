@@ -12,7 +12,7 @@ import { AppDetailView } from './AppDetailView'
 
 function LiveSharedAppBody({ appId, embedded = false }: { appId: string; embedded?: boolean }) {
   const { selectApp } = useWorkspace()
-  const result = useQuery(api.v2.apps.index.getPublic, { appId })
+  const result = useQuery(api.apps.index.getPublic, { appId })
 
   const mappedApp = useMemo<AppItem | null>(() => {
     if (!result || result.kind !== 'app') return null

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-12-27
+
+### Streamlined app workspace
+Platforms: Web, iOS, Android, Mac
+
+Simplified app navigation so each app stays focused on Details and Secrets & Settings.
+
+- Removed unused store-publishing screens and menu shortcuts from app views and account settings.
+
+### Shorter top-level commands for apps, previews, domains, and connections
+Platforms: CLI, MCP, API
+
+Promoted core app, preview, deployment, domain, connection, agent, and canvas operations to canonical top-level endpoints and CLI commands.
+
+- Use direct top-level commands (`disposabl apps`, `disposabl previews`, `disposabl domains`, `disposabl connections`) and matching API/MCP tool names without versioned prefixes.
+
 ## 2026-12-26
 
 ### Built-in image generation, automatic preview archival, and CLI account checks
