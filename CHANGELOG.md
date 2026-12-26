@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Multi-device simulator selection fix and tactile button feedback
+Platforms: Web, iOS, Android, Mac
+
+Fixed selecting specific combinations of simulator devices in Disposabl Canvas, added gentle tactile press feedback across buttons, fixed spacing around rolling number labels, and updated the agent documentation.
+
+- Selecting comma-separated device lists in Disposabl Canvas now targets every named iPhone, iPad, Android, and foldable simulator reliably.
+- Buttons now respond with hit-test-safe tactile press feedback while honoring reduced-motion preferences, and rolling counters preserve spaces around prefix and suffix units.
+
 ### Streamlined app workspace
 Platforms: Web, iOS, Android, Mac
 

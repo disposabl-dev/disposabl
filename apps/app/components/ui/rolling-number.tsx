@@ -76,7 +76,7 @@ export function RollingNumber({
       )}
       {...props}
     >
-      {prefix ? <span>{prefix}</span> : null}
+      {prefix ? <span className="whitespace-pre">{prefix}</span> : null}
       <span
         key={activeRoll.tick}
         className={cn(
@@ -87,7 +87,7 @@ export function RollingNumber({
       >
         {formatted}
       </span>
-      {suffix ? <span>{suffix}</span> : null}
+      {suffix ? <span className="whitespace-pre">{suffix}</span> : null}
     </span>
   )
 }

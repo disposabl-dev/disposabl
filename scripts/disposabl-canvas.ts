@@ -26,6 +26,38 @@ export const SLOTS: DeviceSlot[] = [
 
 export const SLOT_IDS = new Set(SLOTS.map((s) => s.id))
 export const POSTURES = new Set<Posture>(['closed', 'book', 'open', 'laptop', 'tent'])
+
+export function resolveSlotSelection<T extends { id: string; platform: Platform }>(
+  items: readonly T[],
+  sel: string | string[] | undefined,
+): T[] {
+  if (!sel || sel === 'all') return [...items]
+  const rawParts = Array.isArray(sel) ? sel.flatMap((s) => s.split(',')) : sel.split(',')
+  const parts = rawParts.map((s) => s.trim()).filter(Boolean)
+  if (!parts.length) return []
+  const byId = new Map(items.map((item) => [item.id, item]))
+  const out: T[] = []
+  const seen = new Set<string>()
+  const add = (item: T) => {
+    if (!seen.has(item.id)) {
+      seen.add(item.id)
+      out.push(item)
+    }
+  }
+  for (const tok of parts) {
+    if (tok === 'all') {
+      for (const item of items) add(item)
+    } else if (tok === 'ios' || tok === 'android' || tok === 'duo') {
+      for (const item of items) {
+        if (item.platform === tok) add(item)
+      }
+    } else {
+      const match = byId.get(tok)
+      if (match) add(match)
+    }
+  }
+  return out
+}
 export const SIM_VERBS = new Set([
   'describe', 'do', 'find', 'assert', 'get', 'device', 'settings', 'permissions',
   'location', 'push', 'state', 'defaults', 'reset', 'camera', 'perf', 'shell', 'mode', 'wait', 'storage', 'test',
@@ -182,18 +214,8 @@ function startCanvasServer(rawArgv: string[]) {
     let i = 0; const ordered = orderForPool(slots)
     await Promise.all(Array.from({ length: Math.min(poolConcurrency(), ordered.length) }, async () => { while (i < ordered.length) await worker(ordered[i++]!) }))
   }
-  const resolveSlots = (sel: string | string[] | undefined): SlotState[] => {
-    if (!sel || sel === 'all') return [...slotStates.values()]
-    const parts = Array.isArray(sel) ? sel : sel.split(',').map((s) => s.trim()).filter(Boolean)
-    const out: SlotState[] = [], seen = new Set<string>()
-    const add = (st: SlotState) => { if (!seen.has(st.slot.id)) { seen.add(st.slot.id); out.push(st) } }
-    for (const tok of parts) {
-      if (tok === 'all') for (const st of slotStates.values()) add(st)
-      else if (tok === 'ios' || tok === 'android' || tok === 'duo') for (const st of slotStates.values()) if (st.slot.platform === tok) add(st)
-      else if (slotStates.has(tok)) add(slotStates.get(tok)!)
-    }
-    return out
-  }
+  const resolveSlots = (sel: string | string[] | undefined): SlotState[] =>
+    resolveSlotSelection(SLOTS, sel).map((slot) => slotStates.get(slot.id)!)
   const serializeSlot = (st: SlotState, includeFrame = false) => ({
     id: st.slot.id, name: st.slot.name, platform: st.slot.platform, device: st.slot.device,
     simId: st.simId, status: st.status, appTarget: st.appTarget, appLabel: st.appLabel,

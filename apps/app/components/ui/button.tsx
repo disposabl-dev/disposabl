@@ -32,7 +32,9 @@ export function buttonVariants({
   className?: string
 } = {}) {
   return cn(
-    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium whitespace-nowrap transition-opacity select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg border font-medium whitespace-nowrap transition-opacity duration-150 ease-out motion-reduce:transition-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50 data-[disabled]:opacity-50',
+    variant !== 'link' &&
+      'active:opacity-80 disabled:active:opacity-50 data-[disabled]:active:opacity-50',
     VARIANT_CLASSES[variant],
     SIZE_CLASSES[size],
     className,
