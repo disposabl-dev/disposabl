@@ -16,6 +16,17 @@ export const SLOT_IDS = new Set([
 ]);
 const SLOT_GROUPS = new Set(["all", "ios", "android", "duo"]);
 
+function parseSlotsFlag(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--slots") {
+      const next = args[i + 1];
+      return next === undefined || next.startsWith("--") ? "" : next;
+    }
+    if (args[i].startsWith("--slots=")) return args[i].slice(8);
+  }
+  return undefined;
+}
+
 export function validateSlotSelector(sel) {
   if (sel == null) return "all";
   const tokens = String(sel).split(",").map((s) => s.trim()).filter(Boolean);
@@ -66,12 +77,16 @@ export function parseSimPassthroughArgs(tokens) {
     const t = tokens[i];
     if (!args.length && t === "--slot" && tokens[i + 1]) { id = tokens[++i]; continue; }
     if (!args.length && t.startsWith("--slot=")) { id = t.slice(7); continue; }
-    if (!args.length && t === "--slots" && tokens[i + 1]) { slots = tokens[++i]; continue; }
+    if (!args.length && t === "--slots") {
+      const next = tokens[i + 1];
+      slots = next === undefined || next.startsWith("--") ? "" : tokens[++i];
+      continue;
+    }
     if (!args.length && t.startsWith("--slots=")) { slots = t.slice(8); continue; }
     if (!args.length && !id && !slots && SLOT_IDS.has(t)) { id = t; continue; }
     args.push(t);
   }
-  return slots ? { slots, args } : { id: id || "ios-17-pro", args };
+  return slots !== undefined ? { slots, args } : { id: id || "ios-17-pro", args };
 }
 
 function openInBrowser(url) {
@@ -221,10 +236,16 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     return console.log(res.stopped ? "Disposabl Canvas sandbox stopped (compute billing paused)." : "Disposabl Canvas sandbox was already stopped.");
   }
 
+  const isKnownSessionSub = sub === "load" || sub === "clear" || sub === "capture" || sub === "record";
   const validatedSlots =
     sub === "load" || sub === "clear" || sub === "capture"
-      ? validateSlotSelector(parseFlag(args, "--slots"))
+      ? validateSlotSelector(parseSlotsFlag(args))
       : undefined;
+  const parsedSim = !isKnownSessionSub ? parseSimPassthroughArgs(tail) : undefined;
+  if (parsedSim) {
+    if (parsedSim.slots !== undefined) parsedSim.slots = validateSlotSelector(parsedSim.slots);
+    if (!parsedSim.args.length) return console.log(CANVAS_HELP(bin));
+  }
 
   const session = await resolveCanvasSession(callCanvasApi, ttlSeconds);
 
@@ -288,9 +309,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     return console.log(`${res.id}\t${output}\t(${Math.round((res.bytes || 0) / 1024)} KB)`);
   }
 
-  const parsed = parseSimPassthroughArgs(tail);
-  if (!parsed.args.length) return console.log(CANVAS_HELP(bin));
-  const res = await canvasFetch(session, "/api/sim", parsed, 120_000);
+  const res = await canvasFetch(session, "/api/sim", parsedSim, 120_000);
   if (res.results?.length === 1) { const out = (res.results[0].output || "").trim(); if (out) console.log(out); }
   else for (const r of res.results || []) console.log(`=== ${r.id} ===\n${(r.output || "").trim() || "(no output)"}`);
   if (!res.ok) process.exitCode = 1;

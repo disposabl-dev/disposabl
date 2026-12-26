@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { validateSlotSelector } from '../packages/cli/canvas.mjs'
+import { runCanvasCommand, validateSlotSelector } from '../packages/cli/canvas.mjs'
 import { resolveSlotSelection, SLOTS, validateSimArgs } from '../scripts/disposabl-canvas'
 
 describe('Disposabl Canvas slot selection & sim args', () => {
@@ -73,5 +73,34 @@ describe('Disposabl Canvas slot selection & sim args', () => {
     expect(() => validateSlotSelector('   ')).toThrow(/Invalid --slots selector/)
     expect(() => validateSlotSelector(',')).toThrow(/Invalid --slots selector/)
     expect(() => validateSlotSelector('bogus')).toThrow(/Invalid --slots selector/)
+  })
+
+  test('runCanvasCommand rejects explicit empty or invalid --slots in all flag forms before starting session', async () => {
+    const invalidTails = [
+      ['clear', '--slots='],
+      ['clear', '--slots', ''],
+      ['clear', '--slots'],
+      ['capture', '--slots', '--fresh'],
+      ['load', '3100', '--slots', ''],
+      ['load', '3100', '--slots', 'bogus'],
+      ['--slots', '', 'get', 'errors', '5'],
+      ['--slots=', 'get', 'errors', '5'],
+      ['--slots'],
+    ]
+    for (const tail of invalidTails) {
+      let apiCalls = 0
+      await expect(
+        runCanvasCommand({
+          bin: 'disposabl',
+          tail,
+          showHelp: false,
+          callCanvasApi: async () => {
+            apiCalls++
+            return {}
+          },
+        }),
+      ).rejects.toThrow(/Invalid --slots selector/)
+      expect(apiCalls).toBe(0)
+    }
   })
 })
