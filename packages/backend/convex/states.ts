@@ -242,3 +242,27 @@ export const v2DeploymentState = v.union(
   v.object({ kind: v.literal("error"), ...v2RunMeta, errorMessage: v.string() }),
   v.object({ kind: v.literal("skipped"), ...v2RunMeta }),
 );
+
+// === V2 App Publishing ===
+export const v2PublishStore = v.union(v.literal("apple"), v.literal("play"));
+
+export const v2PublishMissingRequirement = v.union(
+  v.literal("apple_api_key"),
+  v.literal("apple_ios_cert"),
+  v.literal("apple_ios_cert_expired"),
+  v.literal("play_service_account"),
+  v.literal("android_keystore"),
+);
+
+export const v2AppPublishState = v.union(
+  v.object({
+    kind: v.literal("missing_credentials"),
+    missing: v.array(v2PublishMissingRequirement),
+    message: v.string(),
+    checkedAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("ready"),
+    checkedAt: v.number(),
+  }),
+);

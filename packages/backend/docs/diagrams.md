@@ -12,6 +12,7 @@ flowchart LR
   v2Preview["v2Preview<br/>v2Previews.state"]
   v2Deployment["v2Deployment<br/>v2Deployments.state"]
   v2Domain["v2Domain<br/>v2Domains.state"]
+  v2AppPublish["v2AppPublish<br/>v2AppPublishes.state"]
 ```
 
 ## desktopRequest
@@ -558,3 +559,48 @@ From `unverified`:
 - `SYNC_UNVERIFIED (server)` stays put. Records a live verification check that is still unverified and resets the recheck schedule.
 - `MARK_VERIFIED(verifiedAt) (server)` → `verified`. Marks the domain verified once Convex confirms DNS ownership and routing.
 - `RECHECK at nextCheckAt` stays put. Advances the backoff recheck deadline and schedules a background Convex verification check.
+
+## v2AppPublish
+
+Per-store mobile publishing readiness and lifecycle for a v2 app, gating on required App Store Connect / TestFlight and Google Play / Play Testing credentials.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "missing_credentials" as missing_credentials
+  missing_credentials : missing, message, checkedAt
+  note right of missing_credentials
+Publishing cannot proceed until the user
+connects the required App Store Connect
+/ TestFlight or Google Play / Play
+Testing credentials.
+  end note
+  state "ready" as ready
+  ready : checkedAt
+  note right of ready
+Required store credentials and
+TestFlight / Play Testing signing keys
+are connected and valid.
+  end note
+  [*] --> missing_credentials : BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server) / enterMissingCredentials
+  [*] --> ready : MARK_READY(checkedAt) (server) / enterReady
+  missing_credentials --> missing_credentials : BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server) / enterMissingCredentials
+  missing_credentials --> ready : MARK_READY(checkedAt) (server) / enterReady
+  ready --> ready : MARK_READY(checkedAt) (server) / enterReady
+  ready --> missing_credentials : BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server) / enterMissingCredentials
+```
+
+How a row is born:
+
+- `BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server)` → `missing_credentials`. Creates a publishing record blocked on missing store credentials or TestFlight / Play Testing signing keys.
+- `MARK_READY(checkedAt) (server)` → `ready`. Creates a publishing record marked ready once required store and testing credentials are present.
+
+From `missing_credentials`:
+
+- `BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server)` stays put. Refreshes the list of missing store credentials and user guidance after another readiness check.
+- `MARK_READY(checkedAt) (server)` → `ready`. Marks the store ready for publishing once all required store and testing credentials are connected.
+
+From `ready`:
+
+- `MARK_READY(checkedAt) (server)` stays put. Records a fresh credential check while remaining ready to publish.
+- `BLOCK_MISSING_CREDENTIALS(missing, message, checkedAt) (server)` → `missing_credentials`. Moves back to missing_credentials if store credentials were disconnected or the iOS signing certificate expired.
