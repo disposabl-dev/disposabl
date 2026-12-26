@@ -554,6 +554,7 @@ buildWorld(true);fitAll();connectWs();
         const target = isLoad ? body.target?.trim() : null
         if (isLoad && !target) return Response.json({ error: 'target port or URL is required' }, { status: 400 })
         const chosen = resolveSlots(body.slots)
+        if (!chosen.length) return Response.json({ error: `slot '${String(body.slots)}' not found` }, { status: 404 })
         for (const st of chosen) { st.touched = true; st.loadGen++ }
         await runPool(chosen, (st) => enqueueSlot(st.slot.id, (s) => navigateSlot(s, target ?? null, isLoad ? body.appName : null)))
         const items = chosen.map((s) => serializeSlot(s, false))
@@ -561,10 +562,12 @@ buildWorld(true);fitAll();connectWs();
       }
       if (url.pathname === '/api/capture' && req.method === 'POST') {
         const body = (await req.json().catch(() => ({}))) as { dir?: string; outDir?: string; slots?: string | string[]; fresh?: boolean; includeData?: boolean }
+        const chosen = resolveSlots(body.slots)
+        if (!chosen.length) return Response.json({ error: `slot '${String(body.slots)}' not found` }, { status: 404 })
         const dir = body.dir || body.outDir || '/tmp/disposabl-canvas-shots'
         if (!body.includeData) mkdirSync(dir, { recursive: true })
         const files: Array<{ id: string; name: string; path: string; bytes: number; dataBase64?: string }> = []
-        await runPool(resolveSlots(body.slots), (st) => enqueueSlot(st.slot.id, async (s) => {
+        await runPool(chosen, (st) => enqueueSlot(st.slot.id, async (s) => {
           const bytes = s.context && s.simId ? await captureSlotFrame(s) : body.fresh || !s.frameBase64 ? ((await ensureSlotActive(s)) ? await captureSlotFrame(s) : null) : Buffer.from(s.frameBase64, 'base64')
           if (!bytes) return
           const out = path.join(dir, `${s.slot.id}.png`)
