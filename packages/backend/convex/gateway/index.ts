@@ -34,20 +34,47 @@ export const resolve = query({
       }
       const indexed = await ctx.db.query("previews").withIndex("by_hostname", (q) => q.eq("hostname", appHostname(label))).unique();
       if (indexed) return previewOrigin(ctx, indexed);
+      const v2Indexed = await ctx.db.query("v2Previews").withIndex("by_hostname", (q) => q.eq("hostname", appHostname(label))).unique();
+      if (v2Indexed) {
+        const origin = v2Indexed.state.kind === "published" ? convexSiteOrigin(v2Indexed.state.siteUrl) : undefined;
+        return origin ? { origin } : null;
+      }
       const sep = label.indexOf("--");
       if (sep <= 0) return null;
-      const [slug, rest] = [label.slice(0, sep), label.slice(sep + 2)], app = appSlugPattern.test(slug) && rest ? await bySlug(ctx, slug) : null;
-      if (!app) return null;
-      const direct = await findPreview(ctx, app._id, rest);
-      if (direct && previewLabel(app.slug, direct.previewSlug) === label) return previewOrigin(ctx, direct, true);
+      const [slug, rest] = [label.slice(0, sep), label.slice(sep + 2)];
+      if (!appSlugPattern.test(slug) || !rest) return null;
+      const app = await bySlug(ctx, slug);
+      if (app) {
+        const direct = await findPreview(ctx, app._id, rest);
+        if (direct && previewLabel(app.slug, direct.previewSlug) === label) return previewOrigin(ctx, direct, true);
+        const pr = /^pr-([1-9]\d*)$/.exec(rest);
+        const match = pr
+          ? await ctx.db
+              .query("previews")
+              .withIndex("by_appId_and_branchId", (q) => q.eq("appId", app._id).eq("branchId", `refs/pull/${pr[1]}/merge`))
+              .first()
+          : null;
+        return match ? previewOrigin(ctx, match, true) : null;
+      }
+      const v2App = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
+      if (!v2App) return null;
+      const v2Direct = await ctx.db
+        .query("v2Previews")
+        .withIndex("by_appId_and_slug", (q) => q.eq("appId", v2App._id).eq("slug", rest))
+        .unique();
+      if (v2Direct && previewLabel(v2App.state.slug, v2Direct.slug) === label) {
+        const origin = v2Direct.state.kind === "published" ? convexSiteOrigin(v2Direct.state.siteUrl) : undefined;
+        return origin ? { origin } : null;
+      }
       const pr = /^pr-([1-9]\d*)$/.exec(rest);
-      const match = pr
+      const v2Match = pr
         ? await ctx.db
-            .query("previews")
-            .withIndex("by_appId_and_branchId", (q) => q.eq("appId", app._id).eq("branchId", `refs/pull/${pr[1]}/merge`))
+            .query("v2Previews")
+            .withIndex("by_appId_and_branch", (q) => q.eq("appId", v2App._id).eq("branch", `refs/pull/${pr[1]}/merge`))
             .first()
         : null;
-      return match ? previewOrigin(ctx, match, true) : null;
+      const origin = v2Match?.state.kind === "published" ? convexSiteOrigin(v2Match.state.siteUrl) : undefined;
+      return origin ? { origin } : null;
     }
 
     // Free Disposabl Edge Routing for verified custom domains (zero Convex Pro gating)

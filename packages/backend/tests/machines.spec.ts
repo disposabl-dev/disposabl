@@ -441,7 +441,7 @@ describe("disposabl native state machines end-to-end", () => {
     expect(purged.deletedFiles).toBe(1);
   });
 
-  test("internal-only viewer exposes the 6 root state machines", async () => {
+  test("internal-only viewer exposes the 8 root state machines", async () => {
     const { t } = setupTest();
     expect("viewer" in api).toBe(false);
     const overview = await t.query(internal.viewer.getOverview, {});
@@ -452,6 +452,8 @@ describe("disposabl native state machines end-to-end", () => {
       "preview",
       "v2App",
       "v2ConnectionFlow",
+      "v2Deployment",
+      "v2Preview",
     ]);
   });
 

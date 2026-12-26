@@ -6,6 +6,7 @@ import { GITHUB_ACTIONS_ISSUER } from "../constants";
 import { mutation } from "../functions";
 import { artifactFilename, contentDispositionAttachment, ensure } from "../lib/core";
 import { deployment } from "../machines";
+import { generateV2UploadUrls } from "../v2/deployments/internal";
 import { findApp } from "./internal";
 
 const id = z.string().check(z.regex(/^[1-9]\d*$/));
@@ -35,6 +36,8 @@ export const generateUploadUrls = mutation({
   },
   returns: v.array(v.object({ extension: v.string(), contentType: v.string(), disposition: v.string(), url: v.string() })),
   handler: async (ctx, { platform, includeBundle, includeSimulator }) => {
+    const v2Result = await generateV2UploadUrls(ctx, { platform, includeBundle, includeSimulator });
+    if (v2Result) return v2Result;
     const job = githubJob.safeParse(await ctx.auth.getUserIdentity()).data;
     ensure(job && job.workflow_ref === `${job.repository}/.github/workflows/pipeline.yml@${job.ref}`, "A production Pipeline job is required.");
     ensure(!includeBundle || platform === "android", "Only Android publishes a bundle.");

@@ -384,3 +384,37 @@ export const v2AppState = v.union(
     readyAt: v.number(),
   }),
 );
+
+// === V2 Previews & Deployments ===
+export const v2PreviewState = v.union(
+  v.object({ kind: v.literal("pending") }),
+  v.object({ kind: v.literal("published"), siteUrl: v.string(), publishedAt: v.number() }),
+);
+
+export const v2DeploymentArtifact = v.object({
+  fileId: v.string(),
+  name: v.string(),
+});
+
+const v2RunMeta = {
+  runId: v.number(),
+  updatedAt: v.number(),
+};
+
+export const v2DeploymentState = v.union(
+  v.object({ kind: v.literal("pending"), ...v2RunMeta, staleAt: v.number() }),
+  v.object({
+    kind: v.literal("building"),
+    ...v2RunMeta,
+    artifacts: v.optional(v.array(v2DeploymentArtifact)),
+    staleAt: v.number(),
+  }),
+  v.object({
+    kind: v.literal("success"),
+    ...v2RunMeta,
+    url: v.optional(v.string()),
+    artifacts: v.optional(v.array(v2DeploymentArtifact)),
+  }),
+  v.object({ kind: v.literal("error"), ...v2RunMeta, errorMessage: v.string() }),
+  v.object({ kind: v.literal("skipped"), ...v2RunMeta }),
+);

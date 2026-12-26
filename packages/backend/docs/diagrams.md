@@ -12,6 +12,8 @@ flowchart LR
   appDomain["appDomain<br/>appDomains.state"]
   v2ConnectionFlow["v2ConnectionFlow<br/>v2ConnectionFlows.state"]
   v2App["v2App<br/>v2Apps.state"]
+  v2Preview["v2Preview<br/>v2Previews.state"]
+  v2Deployment["v2Deployment<br/>v2Deployments.state"]
   deployment -.->|"WEB_PENDING (ignore)"| preview
   deployment -.->|"WEB_PUBLISHED (ignore)"| preview
 ```
@@ -576,3 +578,155 @@ From `needs_attention`:
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [1. resumeGithub] → `creating_github`. Resumes from GitHub repository provisioning.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [2. resumeConvex] → `creating_convex`. Resumes from Convex project provisioning using the saved GitHub repo.
 - `RETRY(githubOwner?, githubInstallationId?, convexTeamId?) (server)` [3. resumeSecrets] → `syncing_secrets`. Resumes from key generation and secret sync using saved resources.
+
+## v2Preview
+
+A branch or pull request preview environment for a v2 app, moving from pending to published once its web build succeeds.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "pending" as pending
+  note right of pending
+Preview is registered and waiting for
+its first successful web deployment.
+  end note
+  state "published" as published
+  published : siteUrl, publishedAt
+  note right of published
+Preview has a live web deployment and
+retains its site origin while newer
+commits build.
+  end note
+  [*] --> pending : CREATE (server)
+  pending --> published : PUBLISH(siteUrl) (server) / publish
+  published --> published : PUBLISH(siteUrl) (server) / publish
+```
+
+How a row is born:
+
+- `CREATE (server)` → `pending`. Registers a preview environment waiting for its first successful web build.
+
+From `pending`:
+
+- `PUBLISH(siteUrl) (server)` → `published`. Marks the preview published and records its live Convex site origin.
+
+From `published`:
+
+- `PUBLISH(siteUrl) (server)` stays put. Refreshes the live site origin and publish timestamp when a newer web build succeeds.
+
+## v2Deployment
+
+A platform build or OTA deployment for a v2 app commit, tracking GitHub Actions job webhooks, native artifact uploads, and build timeouts.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  state "pending" as pending
+  pending : runId, updatedAt, staleAt
+  note right of pending
+Queued for a GitHub Actions runner;
+auto-errors if no progress arrives
+within 2 hours.
+  end note
+  state "building" as building
+  building : runId, updatedAt, artifacts?, staleAt
+  note right of building
+Actively running in GitHub Actions;
+native builds may attach Backblaze B2
+upload artifacts before completion.
+  end note
+  state "success" as success
+  success : runId, updatedAt, url?, artifacts?
+  note right of success
+Deployment succeeded and is ready for
+users.
+  end note
+  state "error" as error
+  error : runId, updatedAt, errorMessage
+  note right of error
+CI job failed or timed out; still
+accepts a late result from the same run
+or a newer re-run.
+  end note
+  state "skipped" as skipped
+  skipped : runId, updatedAt
+  note right of skipped
+Skipped or cancelled in CI; accepts a
+late terminal result or a newer job.
+  end note
+  [*] --> pending : START_PENDING(runId, updatedAt) (server) / enterPending
+  [*] --> building : START_BUILDING(runId, updatedAt) (server) / enterBuilding
+  [*] --> success : START_SUCCEEDED(runId, updatedAt, url?) (server) / enterSuccess
+  [*] --> error : START_ERRORED(runId, updatedAt, errorMessage) (server) / enterError
+  [*] --> skipped : START_SKIPPED(runId, updatedAt) (server) / enterSkipped
+  pending --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
+  pending --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  pending --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  pending --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  pending --> error : TIMEOUT at staleAt / timeoutPending
+  building --> building : REGISTER_ARTIFACTS(runId, artifacts) (githubActions) [matchesActiveRun, noArtifactsYet] / registerArtifacts
+  building --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  building --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / succeedFromBuilding
+  building --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  building --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  building --> error : TIMEOUT at staleAt / timeoutBuilding
+  success --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  success --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isNewerJob] / enterSuccess
+  success --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isNewerJob] / enterError
+  success --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isNewerJob] / enterSkipped
+  error --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterBuilding
+  error --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  error --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+  error --> skipped : JOB_SKIPPED(runId, createdAt, updatedAt) (server) [isFreshOrNewer] / enterSkipped
+  skipped --> building : JOB_PROGRESS(runId, createdAt, updatedAt) (server) [isNewerJob] / enterBuilding
+  skipped --> success : JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server) [isFreshOrNewer] / enterSuccess
+  skipped --> error : JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server) [isFreshOrNewer] / enterError
+```
+
+How a row is born:
+
+- `START_PENDING(runId, updatedAt) (server)` → `pending`. Creates a pending deployment when a GitHub Actions job queues.
+- `START_BUILDING(runId, updatedAt) (server)` → `building`. Creates a building deployment when an active CI job starts.
+- `START_SUCCEEDED(runId, updatedAt, url?) (server)` → `success`. Creates a succeeded deployment when a completed success webhook arrives first.
+- `START_ERRORED(runId, updatedAt, errorMessage) (server)` → `error`. Creates an errored deployment when a failed webhook arrives first.
+- `START_SKIPPED(runId, updatedAt) (server)` → `skipped`. Creates a skipped deployment when a skipped webhook arrives first.
+
+From `pending`:
+
+- The clock sends `TIMEOUT` at staleAt. Marks a queued deployment errored if GitHub Actions never reports progress within 2 hours.
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `building`. Moves into building when its CI job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Completes directly when the CI job succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Records a CI job error directly from pending.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks skipped when the CI job is skipped or cancelled.
+- `TIMEOUT at staleAt` → `error`. Marks errored after waiting 2 hours with no CI update.
+
+From `building`:
+
+- The clock sends `TIMEOUT` at staleAt. Marks a building deployment errored if CI never reports completion within 2 hours.
+- `REGISTER_ARTIFACTS(runId, artifacts) (githubActions)` [matchesActiveRun, noArtifactsYet] stays put. Attaches Backblaze B2 artifact metadata for native builds.
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] stays put. Resets artifacts and deadline when a re-run job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Publishes the build with its uploaded artifacts or live web URL.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Records the failed step and drops incomplete artifacts.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks an interrupted build skipped and drops incomplete artifacts.
+- `TIMEOUT at staleAt` → `error`. Marks errored when a build is stuck in progress for over 2 hours.
+
+From `success`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] → `building`. Re-enters building for a re-run or newer CI job.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isNewerJob] stays put. Updates the deployment when a newer CI job succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isNewerJob] → `error`. Records an error from a newer CI job.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isNewerJob] → `skipped`. Marks skipped for a newer CI job.
+
+From `error`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `building`. Moves into building when a delayed or re-run job starts.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Recovers to success if a late completion or re-run succeeds.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] stays put. Updates the error message from a newer or late CI webhook.
+- `JOB_SKIPPED(runId, createdAt, updatedAt) (server)` [isFreshOrNewer] → `skipped`. Marks skipped if CI reports skipped after timeout or re-run.
+
+From `skipped`:
+
+- `JOB_PROGRESS(runId, createdAt, updatedAt) (server)` [isNewerJob] → `building`. Moves into building when a newer CI job runs.
+- `JOB_SUCCEEDED(runId, createdAt, updatedAt, url?) (server)` [isFreshOrNewer] → `success`. Accepts a late success result or a newer successful job.
+- `JOB_ERRORED(runId, createdAt, updatedAt, errorMessage) (server)` [isFreshOrNewer] → `error`. Accepts a late error result or a newer failed job.

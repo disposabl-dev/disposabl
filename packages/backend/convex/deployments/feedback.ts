@@ -22,6 +22,7 @@ import { internal } from "../_generated/api";
 import type { Doc } from "../_generated/dataModel";
 import { env, httpAction, internalQuery, type ActionCtx, type QueryCtx } from "../_generated/server";
 import { readAccount } from "../v2/lib/account";
+import { appGithub } from "../v2/lib/github";
 import { appOrigin } from "../lib/core";
 
 export const DISPOSABL_SITE_URL = "https://www.disposabl.dev";
@@ -132,17 +133,59 @@ export const resolveTarget = internalQuery({
       .query("previews")
       .withIndex("by_convexSiteUrl", (q) => q.eq("convexSiteUrl", convexSiteUrl))
       .take(2);
-    if (previewMatches.length !== 1) return null;
-    const preview = previewMatches[0];
-    const app = await ctx.db.get("apps", preview.appId);
-    if (!app) return null;
-    const installationId = await resolveAppInstallationId(ctx, app);
+    if (previewMatches.length > 1) return null;
+    if (previewMatches.length === 1) {
+      const preview = previewMatches[0];
+      const app = await ctx.db.get("apps", preview.appId);
+      if (!app) return null;
+      const installationId = await resolveAppInstallationId(ctx, app);
+      return {
+        githubOwner: app.githubOwner,
+        githubRepoName: app.githubRepoName,
+        githubRepositoryId: app.githubRepositoryId,
+        ...(installationId ? { installationId } : {}),
+        expectedAudiences: audienceUrls([convexSiteUrl, `https://${preview.hostname}`]),
+      };
+    }
+
+    const v2AppMatches = await ctx.db
+      .query("v2Apps")
+      .withIndex("by_convexSiteUrl", (q) => q.eq("state.convex.siteUrl", convexSiteUrl))
+      .take(2);
+    if (v2AppMatches.length > 1) return null;
+    if (v2AppMatches.length === 1) {
+      const v2App = v2AppMatches[0];
+      if (v2App.state.kind !== "ready") return null;
+      const gh = v2App.state.github;
+      const selfSite = normalizeIssuerOrigin(env.CONVEX_SITE_URL);
+      return {
+        githubOwner: gh.owner,
+        githubRepoName: gh.repoName,
+        githubRepositoryId: gh.repositoryId,
+        installationId: gh.installationId,
+        expectedAudiences: audienceUrls([
+          convexSiteUrl,
+          appOrigin(v2App.state.slug),
+          ...(selfSite && convexSiteUrl === selfSite ? [DISPOSABL_SITE_URL] : []),
+        ]),
+      };
+    }
+
+    const v2PreviewMatches = await ctx.db
+      .query("v2Previews")
+      .withIndex("by_siteUrl", (q) => q.eq("state.siteUrl", convexSiteUrl))
+      .take(2);
+    if (v2PreviewMatches.length !== 1) return null;
+    const v2Preview = v2PreviewMatches[0];
+    const v2App = await ctx.db.get("v2Apps", v2Preview.appId);
+    const gh = v2App ? appGithub(v2App) : undefined;
+    if (!v2App || !gh) return null;
     return {
-      githubOwner: app.githubOwner,
-      githubRepoName: app.githubRepoName,
-      githubRepositoryId: app.githubRepositoryId,
-      ...(installationId ? { installationId } : {}),
-      expectedAudiences: audienceUrls([convexSiteUrl, `https://${preview.hostname}`]),
+      githubOwner: gh.owner,
+      githubRepoName: gh.repoName,
+      githubRepositoryId: gh.repositoryId,
+      installationId: gh.installationId,
+      expectedAudiences: audienceUrls([convexSiteUrl, `https://${v2Preview.hostname}`]),
     };
   },
 });

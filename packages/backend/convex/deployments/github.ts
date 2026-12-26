@@ -77,7 +77,36 @@ export const workflowEvent = httpAction(async (ctx, request) => {
   const queueWaitMs = startedAt ? Math.max(0, startedAt - createdAt) : undefined, execMs = startedAt && completedAt ? Math.max(0, completedAt - startedAt) : undefined;
   await Promise.all([
     ctx.runMutation(internal.telemetry.logEvent, { category: "ci", event: `workflow_job_${job.status}`, runId: job.run_id, durationMs: job.status === "completed" ? execMs : queueWaitMs, data: { repositoryId: repository.id, jobName: job.name, platforms: target.platforms, status: job.status, conclusion: job.conclusion ?? null, runnerName: job.runner_name ?? null, labels: job.labels ?? [], queueWaitMs: queueWaitMs ?? null, execMs: execMs ?? null } }).catch(() => {}),
-    ctx.runMutation(internal.deployments.internal.report, { event: { repositoryId: repository.id, installationId: String(installation.id), commitSha: job.head_sha, runId: job.run_id, updatedAt, preview: "preview" in target ? target.preview : undefined, finished: target.platforms[0] === "web" && (result.status === "error" || result.status === "skipped"), job: { ...result, type: target.type, platforms: [...target.platforms], createdAt } } }),
+    (async () => {
+      const handledV2 = await ctx.runMutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repository.id,
+          installationId: String(installation.id),
+          commitSha: job.head_sha,
+          runId: job.run_id,
+          createdAt,
+          updatedAt,
+          preview: "preview" in target && target.preview ? { branch: target.preview.branchId, slug: target.preview.previewSlug } : undefined,
+          platforms: [...target.platforms],
+          type: target.type,
+          ...result,
+        },
+      });
+      if (!handledV2) {
+        await ctx.runMutation(internal.deployments.internal.report, {
+          event: {
+            repositoryId: repository.id,
+            installationId: String(installation.id),
+            commitSha: job.head_sha,
+            runId: job.run_id,
+            updatedAt,
+            preview: "preview" in target ? target.preview : undefined,
+            finished: target.platforms[0] === "web" && (result.status === "error" || result.status === "skipped"),
+            job: { ...result, type: target.type, platforms: [...target.platforms], createdAt },
+          },
+        });
+      }
+    })(),
   ]);
   return ignored;
 });

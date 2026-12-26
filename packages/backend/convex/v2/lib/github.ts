@@ -1,3 +1,4 @@
+import { ConvexError } from "convex/values";
 import { createAppAuth } from "@octokit/auth-app";
 import { Octokit, RequestError } from "octokit";
 import { z } from "zod/mini";
@@ -274,6 +275,91 @@ export async function createGithubRepo(
       }
     }
     return mapGithubFailure(err, `creating repository ${conn.owner}/${slug}`);
+  }
+}
+
+export async function deleteGithubRepo(
+  userId: Id<"users">,
+  conn: V2Github,
+  repoName: string,
+  repositoryId: number,
+  saveTokens: SaveTokens,
+): Promise<boolean> {
+  const { GITHUB_CLIENT_ID: appId, GITHUB_APP_PRIVATE_KEY: key } = env;
+  ensure(appId && key, "GitHub App credentials are missing.", 503);
+  const jwt = await createAppAuth({ appId, privateKey: `-----BEGIN PRIVATE KEY-----\n${key}\n-----END PRIVATE KEY-----` })({ type: "app" }).catch(() => null);
+  ensure(jwt, "Invalid GitHub App private key.", 503);
+
+  const { apps } = new GitHub({ auth: jwt.token }).rest;
+  const installation_id = Number(conn.installationId);
+  let instData: unknown;
+  try {
+    instData = (await apps.getInstallation({ installation_id })).data;
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) {
+      throw new ConvexError(`GitHub App installation for ${conn.owner} was removed or suspended. Reconnect GitHub via v2/connections/startFlow.`);
+    }
+    const mapped = mapGithubFailure(err, "checking GitHub installation");
+    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
+  }
+  const current = installation.safeParse(instData).data;
+  ensure(current && String(current.id) === conn.installationId && current.account.login === conn.owner, `Reconnect GitHub for ${conn.owner} via v2/connections/startFlow.`);
+  const personal = current.account.type === "User";
+  if (current.account.type === "User" && (current.account.id !== conn.member.id || conn.owner !== conn.member.login)) {
+    throw new ConvexError(`GitHub account ${conn.owner} no longer matches installation owner. Reconnect GitHub via v2/connections/startFlow.`);
+  }
+
+  let installToken: string | undefined;
+  try {
+    installToken = (await apps.createInstallationAccessToken({ installation_id, permissions: repoPermissions[current.account.type] })).data?.token;
+  } catch (err) {
+    const mapped = mapGithubFailure(err, "minting GitHub installation token");
+    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
+  }
+  if (!installToken) throw new HttpError("GitHub did not issue an installation access token.", 502);
+
+  const installClient = new GitHub({ auth: installToken });
+  if (personal) {
+    const token = await resolvePersonalToken(userId, conn, saveTokens);
+    ensure(token, `GitHub user authorization for ${conn.owner} expired. Reconnect GitHub via v2/connections/startFlow.`);
+  } else {
+    try {
+      const member = await installClient.rest.orgs.getMembershipForUser({ org: conn.owner, username: conn.member.login });
+      ensure(membership.safeParse(member.data).data?.user.id === conn.member.id, `GitHub user ${conn.member.login} is no longer an active admin of ${conn.owner}.`);
+    } catch (err) {
+      if (err instanceof ConvexError) throw err;
+      const mapped = mapGithubFailure(err, `verifying admin membership in ${conn.owner}`);
+      throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
+    }
+  }
+
+  let lookup: { id?: number; name?: string; owner?: { login?: string } } | null;
+  try {
+    lookup = (await installClient.request("GET /repositories/{repository_id}", { repository_id: repositoryId })).data as {
+      id?: number;
+      name?: string;
+      owner?: { login?: string };
+    };
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) return false;
+    const mapped = mapGithubFailure(err, `looking up repository ${conn.owner}/${repoName}`);
+    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
+  }
+  if (!lookup?.id || lookup.id !== repositoryId || !lookup.name || !lookup.owner?.login) {
+    throw new HttpError(`Could not verify GitHub repository ${conn.owner}/${repoName}.`, 502);
+  }
+  ensure(
+    lookup.owner.login.toLowerCase() === conn.owner.toLowerCase(),
+    `${conn.owner}/${repoName} is now owned by ${lookup.owner.login}.`,
+  );
+
+  try {
+    await installClient.rest.repos.delete({ owner: lookup.owner.login, repo: lookup.name });
+    return true;
+  } catch (err) {
+    if (err instanceof RequestError && err.status === 404) return false;
+    const mapped = mapGithubFailure(err, `deleting repository ${lookup.owner.login}/${lookup.name}`);
+    throw new ConvexError(`[${mapped.errorCode}] ${mapped.message}`);
   }
 }
 

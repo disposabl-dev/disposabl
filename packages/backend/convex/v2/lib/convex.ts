@@ -234,6 +234,36 @@ export async function mintConvexDeployKeys(
   return { ok: true, data: { deployKey, previewDeployKey } };
 }
 
+export async function deleteConvexProject(
+  userId: Id<"users">,
+  conn: NonNullable<Doc<"v2Connections">["convex"]>,
+  projectId: number,
+): Promise<boolean> {
+  const tokenRes = await verifyConvexToken(userId, conn);
+  if (!tokenRes.ok) throw new ConvexError(`[${tokenRes.errorCode}] ${tokenRes.message}`);
+  const res = await fetch(`${API}/v1/projects/${projectId}/delete`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${tokenRes.data}` },
+    redirect: "error",
+  }).catch(() => null);
+  if (!res) throw new HttpError("Convex Management API unavailable.", 502);
+  if (res.status === 404) return false;
+  if (res.status === 429 || res.status >= 500) {
+    const err = parseConvexError(await res.text().catch(() => ""), res.status);
+    throw new HttpError(`Convex Management API failed (HTTP ${res.status}): ${err.message}`, 502);
+  }
+  if (!res.ok) {
+    const { code, message } = parseConvexError(await res.text().catch(() => ""), res.status);
+    const tagged = code ? `${code}: ${message}` : message;
+    if (res.status === 400 && /not\s*found|already\s+deleted/i.test(tagged)) return false;
+    if (res.status === 401) {
+      throw new ConvexError(`Convex authorization expired (${tagged}). Reconnect Convex via v2/connections/startFlow.`);
+    }
+    throw new ConvexError(`Convex rejected deleting project ${projectId} (HTTP ${res.status}): ${tagged}`);
+  }
+  return true;
+}
+
 export async function resolveDeployKey(
   userId: Id<"users">,
   app: Doc<"apps"> | Doc<"v2Apps">,

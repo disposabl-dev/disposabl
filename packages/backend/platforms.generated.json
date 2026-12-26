@@ -6681,6 +6681,64 @@
       }
     },
     {
+      "path": "v2/apps/delete",
+      "name": "v2_apps_delete",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Permanently delete a v2 app along with its GitHub repository, Convex project, previews, deployments, and secrets.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "deletedGithubRepo": {
+            "type": "boolean"
+          },
+          "deletedConvexProject": {
+            "type": "boolean"
+          },
+          "deletedPreviews": {
+            "type": "number"
+          },
+          "deletedDeployments": {
+            "type": "number"
+          },
+          "deletedFiles": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "deletedGithubRepo",
+          "deletedConvexProject",
+          "deletedPreviews",
+          "deletedDeployments",
+          "deletedFiles"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/get",
       "name": "v2_apps_get",
       "kind": "query",
@@ -6871,6 +6929,619 @@
             "type": "null"
           }
         ]
+      }
+    },
+    {
+      "path": "v2/apps/getBySlug",
+      "name": "v2_apps_getBySlug",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "Look up one of your v2 apps by slug along with its latest production deployments.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "app": {
+                "type": "object",
+                "properties": {
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Apps\""
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "platforms": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    }
+                  },
+                  "features": {
+                    "type": "array",
+                    "items": {
+                      "enum": [
+                        "authentication",
+                        "payments"
+                      ]
+                    }
+                  },
+                  "status": {
+                    "enum": [
+                      "creating_github",
+                      "creating_convex",
+                      "syncing_secrets",
+                      "retry_wait",
+                      "needs_attention",
+                      "ready"
+                    ]
+                  },
+                  "github": {
+                    "type": "object",
+                    "properties": {
+                      "owner": {
+                        "type": "string"
+                      },
+                      "installationId": {
+                        "type": "string"
+                      },
+                      "repoName": {
+                        "type": "string"
+                      },
+                      "repositoryId": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "owner",
+                      "installationId",
+                      "repoName",
+                      "repositoryId"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "convex": {
+                    "type": "object",
+                    "properties": {
+                      "teamId": {
+                        "type": "number"
+                      },
+                      "projectId": {
+                        "type": "number"
+                      },
+                      "deploymentName": {
+                        "type": "string"
+                      },
+                      "siteUrl": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "teamId",
+                      "projectId",
+                      "deploymentName",
+                      "siteUrl"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "iconUrl": {
+                    "type": "string"
+                  },
+                  "error": {
+                    "type": "object",
+                    "properties": {
+                      "stage": {
+                        "enum": [
+                          "creating_github",
+                          "creating_convex",
+                          "syncing_secrets"
+                        ]
+                      },
+                      "code": {
+                        "enum": [
+                          "github_auth_revoked",
+                          "github_permission_denied",
+                          "github_rate_limited",
+                          "github_error",
+                          "slug_exhausted",
+                          "convex_auth_revoked",
+                          "convex_project_limit",
+                          "convex_permission_denied",
+                          "convex_error",
+                          "secrets_sync_error",
+                          "timeout"
+                        ]
+                      },
+                      "message": {
+                        "type": "string"
+                      },
+                      "nextRetryAt": {
+                        "type": "number"
+                      }
+                    },
+                    "required": [
+                      "stage",
+                      "code",
+                      "message"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "createdAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "appId",
+                  "name",
+                  "slug",
+                  "packageName",
+                  "platforms",
+                  "features",
+                  "status",
+                  "createdAt"
+                ],
+                "additionalProperties": false
+              },
+              "deployments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Deployments\""
+                    },
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Apps\""
+                    },
+                    "previewId": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Previews\""
+                    },
+                    "platform": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "ota",
+                        "native"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped"
+                      ]
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "fileId",
+                          "name",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "appId",
+                    "platform",
+                    "commitSha",
+                    "type",
+                    "status",
+                    "runId",
+                    "updatedAt",
+                    "createdAt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "previewCount": {
+                "type": "number"
+              },
+              "lastActivityAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "app",
+              "deployments",
+              "previewCount",
+              "lastActivityAt"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "v2/apps/list",
+      "name": "v2_apps_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "List your v2 apps with their latest production deployments and preview counts.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "app": {
+              "type": "object",
+              "properties": {
+                "appId": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Apps\""
+                },
+                "name": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "packageName": {
+                  "type": "string"
+                },
+                "platforms": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "web",
+                      "android",
+                      "ios",
+                      "macos",
+                      "api",
+                      "mcp",
+                      "cli",
+                      "sdk",
+                      "claude-plugin",
+                      "codex-plugin"
+                    ]
+                  }
+                },
+                "features": {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "authentication",
+                      "payments"
+                    ]
+                  }
+                },
+                "status": {
+                  "enum": [
+                    "creating_github",
+                    "creating_convex",
+                    "syncing_secrets",
+                    "retry_wait",
+                    "needs_attention",
+                    "ready"
+                  ]
+                },
+                "github": {
+                  "type": "object",
+                  "properties": {
+                    "owner": {
+                      "type": "string"
+                    },
+                    "installationId": {
+                      "type": "string"
+                    },
+                    "repoName": {
+                      "type": "string"
+                    },
+                    "repositoryId": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "installationId",
+                    "repoName",
+                    "repositoryId"
+                  ],
+                  "additionalProperties": false
+                },
+                "convex": {
+                  "type": "object",
+                  "properties": {
+                    "teamId": {
+                      "type": "number"
+                    },
+                    "projectId": {
+                      "type": "number"
+                    },
+                    "deploymentName": {
+                      "type": "string"
+                    },
+                    "siteUrl": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "teamId",
+                    "projectId",
+                    "deploymentName",
+                    "siteUrl"
+                  ],
+                  "additionalProperties": false
+                },
+                "url": {
+                  "type": "string"
+                },
+                "iconUrl": {
+                  "type": "string"
+                },
+                "error": {
+                  "type": "object",
+                  "properties": {
+                    "stage": {
+                      "enum": [
+                        "creating_github",
+                        "creating_convex",
+                        "syncing_secrets"
+                      ]
+                    },
+                    "code": {
+                      "enum": [
+                        "github_auth_revoked",
+                        "github_permission_denied",
+                        "github_rate_limited",
+                        "github_error",
+                        "slug_exhausted",
+                        "convex_auth_revoked",
+                        "convex_project_limit",
+                        "convex_permission_denied",
+                        "convex_error",
+                        "secrets_sync_error",
+                        "timeout"
+                      ]
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "nextRetryAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "stage",
+                    "code",
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "createdAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "appId",
+                "name",
+                "slug",
+                "packageName",
+                "platforms",
+                "features",
+                "status",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            },
+            "deployments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Deployments\""
+                  },
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Apps\""
+                  },
+                  "previewId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Previews\""
+                  },
+                  "platform": {
+                    "enum": [
+                      "web",
+                      "android",
+                      "ios",
+                      "macos",
+                      "api",
+                      "mcp",
+                      "cli",
+                      "sdk",
+                      "claude-plugin",
+                      "codex-plugin"
+                    ]
+                  },
+                  "commitSha": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "ota",
+                      "native"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "building",
+                      "success",
+                      "error",
+                      "skipped"
+                    ]
+                  },
+                  "runId": {
+                    "type": "number"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "artifacts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fileId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fileId",
+                        "name",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "errorMessage": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  },
+                  "createdAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "_id",
+                  "appId",
+                  "platform",
+                  "commitSha",
+                  "type",
+                  "status",
+                  "runId",
+                  "updatedAt",
+                  "createdAt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "previewCount": {
+              "type": "number"
+            },
+            "lastActivityAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "app",
+            "deployments",
+            "previewCount",
+            "lastActivityAt"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     {
@@ -7112,6 +7783,231 @@
         },
         "required": [
           "name"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "status": {
+            "enum": [
+              "creating_github",
+              "creating_convex",
+              "syncing_secrets",
+              "retry_wait",
+              "needs_attention",
+              "ready"
+            ]
+          },
+          "github": {
+            "type": "object",
+            "properties": {
+              "owner": {
+                "type": "string"
+              },
+              "installationId": {
+                "type": "string"
+              },
+              "repoName": {
+                "type": "string"
+              },
+              "repositoryId": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "owner",
+              "installationId",
+              "repoName",
+              "repositoryId"
+            ],
+            "additionalProperties": false
+          },
+          "convex": {
+            "type": "object",
+            "properties": {
+              "teamId": {
+                "type": "number"
+              },
+              "projectId": {
+                "type": "number"
+              },
+              "deploymentName": {
+                "type": "string"
+              },
+              "siteUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "teamId",
+              "projectId",
+              "deploymentName",
+              "siteUrl"
+            ],
+            "additionalProperties": false
+          },
+          "url": {
+            "type": "string"
+          },
+          "iconUrl": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "stage": {
+                "enum": [
+                  "creating_github",
+                  "creating_convex",
+                  "syncing_secrets"
+                ]
+              },
+              "code": {
+                "enum": [
+                  "github_auth_revoked",
+                  "github_permission_denied",
+                  "github_rate_limited",
+                  "github_error",
+                  "slug_exhausted",
+                  "convex_auth_revoked",
+                  "convex_project_limit",
+                  "convex_permission_denied",
+                  "convex_error",
+                  "secrets_sync_error",
+                  "timeout"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "nextRetryAt": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "stage",
+              "code",
+              "message"
+            ],
+            "additionalProperties": false
+          },
+          "createdAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "appId",
+          "name",
+          "slug",
+          "packageName",
+          "platforms",
+          "features",
+          "status",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/apps/update",
+      "name": "v2_apps_update",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Update a v2 app's name, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "name": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          },
+          "features": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "authentication",
+                "payments"
+              ]
+            }
+          },
+          "iconStorageId": {
+            "type": "string",
+            "description": "ID of a document in \"_storage\""
+          },
+          "iconSvg": {
+            "type": "string"
+          },
+          "clearIcon": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "appId"
         ],
         "additionalProperties": false
       },
@@ -8694,6 +9590,523 @@
           "customSynced"
         ],
         "additionalProperties": false
+      }
+    },
+    {
+      "path": "v2/deployments/list",
+      "name": "v2_deployments_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "View the latest deployments for a v2 app or preview.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Previews\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "_id": {
+              "type": "string",
+              "description": "ID of a document in \"v2Deployments\""
+            },
+            "appId": {
+              "type": "string",
+              "description": "ID of a document in \"v2Apps\""
+            },
+            "previewId": {
+              "type": "string",
+              "description": "ID of a document in \"v2Previews\""
+            },
+            "platform": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            },
+            "commitSha": {
+              "type": "string"
+            },
+            "type": {
+              "enum": [
+                "ota",
+                "native"
+              ]
+            },
+            "status": {
+              "enum": [
+                "pending",
+                "building",
+                "success",
+                "error",
+                "skipped"
+              ]
+            },
+            "runId": {
+              "type": "number"
+            },
+            "url": {
+              "type": "string"
+            },
+            "artifacts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "fileId": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "fileId",
+                  "name",
+                  "url"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "errorMessage": {
+              "type": "string"
+            },
+            "updatedAt": {
+              "type": "number"
+            },
+            "createdAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "_id",
+            "appId",
+            "platform",
+            "commitSha",
+            "type",
+            "status",
+            "runId",
+            "updatedAt",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "path": "v2/previews/get",
+      "name": "v2_previews_get",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "View a v2 app preview and its latest web deployment.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "previewId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Previews\""
+          }
+        },
+        "required": [
+          "previewId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "preview": {
+                "type": "object",
+                "properties": {
+                  "previewId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Previews\""
+                  },
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Apps\""
+                  },
+                  "slug": {
+                    "type": "string"
+                  },
+                  "branch": {
+                    "type": "string"
+                  },
+                  "hostname": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "published"
+                    ]
+                  },
+                  "siteUrl": {
+                    "type": "string"
+                  },
+                  "publishedAt": {
+                    "type": "number"
+                  },
+                  "createdAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "previewId",
+                  "appId",
+                  "slug",
+                  "branch",
+                  "hostname",
+                  "url",
+                  "status",
+                  "createdAt"
+                ],
+                "additionalProperties": false
+              },
+              "deployments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "_id": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Deployments\""
+                    },
+                    "appId": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Apps\""
+                    },
+                    "previewId": {
+                      "type": "string",
+                      "description": "ID of a document in \"v2Previews\""
+                    },
+                    "platform": {
+                      "enum": [
+                        "web",
+                        "android",
+                        "ios",
+                        "macos",
+                        "api",
+                        "mcp",
+                        "cli",
+                        "sdk",
+                        "claude-plugin",
+                        "codex-plugin"
+                      ]
+                    },
+                    "commitSha": {
+                      "type": "string"
+                    },
+                    "type": {
+                      "enum": [
+                        "ota",
+                        "native"
+                      ]
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "building",
+                        "success",
+                        "error",
+                        "skipped"
+                      ]
+                    },
+                    "runId": {
+                      "type": "number"
+                    },
+                    "url": {
+                      "type": "string"
+                    },
+                    "artifacts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "fileId": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "url": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "fileId",
+                          "name",
+                          "url"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "errorMessage": {
+                      "type": "string"
+                    },
+                    "updatedAt": {
+                      "type": "number"
+                    },
+                    "createdAt": {
+                      "type": "number"
+                    }
+                  },
+                  "required": [
+                    "_id",
+                    "appId",
+                    "platform",
+                    "commitSha",
+                    "type",
+                    "status",
+                    "runId",
+                    "updatedAt",
+                    "createdAt"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "preview",
+              "deployments"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    {
+      "path": "v2/previews/list",
+      "name": "v2_previews_list",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "List previews for a v2 app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "preview": {
+              "type": "object",
+              "properties": {
+                "previewId": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Previews\""
+                },
+                "appId": {
+                  "type": "string",
+                  "description": "ID of a document in \"v2Apps\""
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": "string"
+                },
+                "hostname": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "status": {
+                  "enum": [
+                    "pending",
+                    "published"
+                  ]
+                },
+                "siteUrl": {
+                  "type": "string"
+                },
+                "publishedAt": {
+                  "type": "number"
+                },
+                "createdAt": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "previewId",
+                "appId",
+                "slug",
+                "branch",
+                "hostname",
+                "url",
+                "status",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            },
+            "deployments": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "_id": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Deployments\""
+                  },
+                  "appId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Apps\""
+                  },
+                  "previewId": {
+                    "type": "string",
+                    "description": "ID of a document in \"v2Previews\""
+                  },
+                  "platform": {
+                    "enum": [
+                      "web",
+                      "android",
+                      "ios",
+                      "macos",
+                      "api",
+                      "mcp",
+                      "cli",
+                      "sdk",
+                      "claude-plugin",
+                      "codex-plugin"
+                    ]
+                  },
+                  "commitSha": {
+                    "type": "string"
+                  },
+                  "type": {
+                    "enum": [
+                      "ota",
+                      "native"
+                    ]
+                  },
+                  "status": {
+                    "enum": [
+                      "pending",
+                      "building",
+                      "success",
+                      "error",
+                      "skipped"
+                    ]
+                  },
+                  "runId": {
+                    "type": "number"
+                  },
+                  "url": {
+                    "type": "string"
+                  },
+                  "artifacts": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "fileId": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "fileId",
+                        "name",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "errorMessage": {
+                    "type": "string"
+                  },
+                  "updatedAt": {
+                    "type": "number"
+                  },
+                  "createdAt": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "_id",
+                  "appId",
+                  "platform",
+                  "commitSha",
+                  "type",
+                  "status",
+                  "runId",
+                  "updatedAt",
+                  "createdAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "preview",
+            "deployments"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     {
