@@ -45,6 +45,7 @@ export const SEARCH_USER_PERIOD_MS = 10 * MINUTE;
 export const SEARCH_GLOBAL_LIMIT = 1000;
 export const SEARCH_GLOBAL_PERIOD_MS = 5 * MINUTE;
 export const DEFAULT_MAX_BUY_PRICE_CENTS = 2500;
+export const VALIDATE_COOLDOWN_MS = MINUTE;
 
 export const domainRateLimiter = new RateLimiter(components.rateLimiter, {
   domainSearchUser: {
@@ -459,14 +460,31 @@ export const verifyScheduled = internalAction({
     if (!data || !data.account?.convex) return null;
     const tokenRes = await verifyConvexToken(data.domain.userId, data.account.convex).catch(() => null);
     if (!tokenRes?.ok) return null;
-    await validateConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
-    const listed = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
-    if (!listed?.ok) return null;
-    const match = listed.data.find(
+
+    // Check read-only custom domains first so we skip Convex's tightly rate-limited
+    // validate_custom_domains endpoint whenever Convex has already verified the domain.
+    const initialList = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(
+      () => null,
+    );
+    if (!initialList?.ok) return null;
+    let match = initialList.data.find(
       (d) =>
         d.domain.toLowerCase() === data.domain.hostname &&
         d.requestDestination === "convexSite",
     );
+    if (!match) return null;
+    if (match.verificationTime === null || match.verificationTime === undefined) {
+      await validateConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
+      const listed = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(
+        () => null,
+      );
+      if (!listed?.ok) return null;
+      match = listed.data.find(
+        (d) =>
+          d.domain.toLowerCase() === data.domain.hostname &&
+          d.requestDestination === "convexSite",
+      );
+    }
     if (match?.verificationTime !== null && match?.verificationTime !== undefined) {
       const { effectiveVerifiedAt, shouldUpdateCanonical } = resolveCanonicalTarget(
         match.verificationTime,
@@ -711,9 +729,12 @@ export async function linkDomainImpl(
   // Check read-only custom domains first (surfaces auth or Pro-plan blocks before creating).
   const preList = await listConvexCustomDomains(token, deploymentName);
   if (!preList.ok) throw formatConvexDomainError(preList);
-  const alreadyOnConvex = preList.data.some(
+  const preMatch = preList.data.find(
     (d) => d.domain.toLowerCase() === hostname && d.requestDestination === "convexSite",
   );
+  const alreadyOnConvex = Boolean(preMatch);
+  const alreadyVerifiedOnConvex =
+    preMatch?.verificationTime !== null && preMatch?.verificationTime !== undefined;
 
   if (!alreadyOnConvex) {
     const created = await createConvexCustomDomain(token, deploymentName, hostname, "convexSite");
@@ -722,7 +743,8 @@ export async function linkDomainImpl(
 
   // If the user connected Cloudflare OAuth and owns the apex zone, auto-upsert the Convex DNS records.
   let dnsAutoConfigured: boolean | undefined;
-  if (linkCtx.account?.cloudflare) {
+  let dnsChanged = false;
+  if (!alreadyVerifiedOnConvex && linkCtx.account?.cloudflare) {
     const cfSession = await resolveCloudflareSession(ctx, userId, linkCtx.account, {
       allowApiTokenFallback: false,
     });
@@ -734,24 +756,50 @@ export async function linkDomainImpl(
         parts.apexDomain,
         records,
         cfSession.refresh,
-      ).catch(() => ({ configured: false }));
+      ).catch(() => ({ configured: false, changed: false }));
       if (upserted.configured) dnsAutoConfigured = true;
+      if (upserted.changed) dnsChanged = true;
     }
   }
 
-  const validated = await validateConvexCustomDomains(token, deploymentName);
-  if (!validated.ok && (validated.proPlanRequired || validated.authRevoked)) {
-    throw formatConvexDomainError(validated);
+  // Convex rate-limits POST /validate_custom_domains (~1 req / 4 min). Skip it when Convex
+  // already reports verified or when this unverified domain was already validated within VALIDATE_COOLDOWN_MS.
+  let match = preMatch;
+  let ranValidate = false;
+  if (!alreadyVerifiedOnConvex) {
+    const withinCooldown =
+      alreadyOnConvex &&
+      !dnsChanged &&
+      linkCtx.existing?.state.kind === "unverified" &&
+      Date.now() - linkCtx.existing.state.lastCheckedAt < VALIDATE_COOLDOWN_MS;
+    if (!withinCooldown) {
+      ranValidate = true;
+      const validated = await validateConvexCustomDomains(token, deploymentName);
+      if (!validated.ok && (validated.proPlanRequired || validated.authRevoked)) {
+        throw formatConvexDomainError(validated);
+      }
+
+      const listed = await listConvexCustomDomains(token, deploymentName);
+      if (!listed.ok) throw formatConvexDomainError(listed);
+
+      match = listed.data.find(
+        (d) => d.domain.toLowerCase() === hostname && d.requestDestination === "convexSite",
+      );
+    }
   }
 
-  const listed = await listConvexCustomDomains(token, deploymentName);
-  if (!listed.ok) throw formatConvexDomainError(listed);
-
-  const match = listed.data.find(
-    (d) => d.domain.toLowerCase() === hostname && d.requestDestination === "convexSite",
-  );
-
   const rawVerifiedAt = match?.verificationTime ?? undefined;
+  if (
+    rawVerifiedAt === undefined &&
+    !ranValidate &&
+    linkCtx.existing?.state.kind === "unverified"
+  ) {
+    const liveRecords = await verifyConvexDnsRecords(
+      buildConvexDnsRecords(hostname, deploymentName, false),
+    );
+    return presentDomain(linkCtx.existing, liveRecords, dnsAutoConfigured);
+  }
+
   let verifiedAt: number | undefined;
   let canonicalFailure: { proPlanRequired: boolean; authRevoked: boolean; reason: string } | null = null;
   if (rawVerifiedAt !== undefined) {

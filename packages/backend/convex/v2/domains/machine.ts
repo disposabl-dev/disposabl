@@ -4,10 +4,10 @@ import { internal } from "../../_generated/api";
 import schema from "../../schema";
 
 export const V2_DOMAIN_RECHECK_DELAYS_MS = [
-  30_000,
-  60_000,
   2 * 60_000,
+  4 * 60_000,
   5 * 60_000,
+  10 * 60_000,
   15 * 60_000,
   30 * 60_000,
   60 * 60_000,

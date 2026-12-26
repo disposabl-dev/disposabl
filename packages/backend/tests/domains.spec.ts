@@ -8,9 +8,9 @@ import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import publishingSchema from "../convex/components/publishing/schema";
 import { sealSecret } from "../convex/v2/lib/core";
-import { SEARCH_USER_LIMIT } from "../convex/v2/domains/internal";
+import { SEARCH_USER_LIMIT, VALIDATE_COOLDOWN_MS } from "../convex/v2/domains/internal";
 import { V2_DOMAIN_RECHECK_DELAYS_MS } from "../convex/v2/domains/machine";
-import { CLOUDFLARE_REGISTER_URL } from "../convex/v2/lib/cloudflare";
+import { basicAuthHeader, CLOUDFLARE_REGISTER_URL } from "../convex/v2/lib/cloudflare";
 import {
   buildConvexDnsRecords,
   buildSearchCandidates,
@@ -188,6 +188,13 @@ describe("v2 domain utilities", () => {
     expect(cands.length).toBeGreaterThanOrEqual(6);
   });
 
+  test("basicAuthHeader encodes OAuth client credentials per RFC 6749 §2.3.1", () => {
+    const header = basicAuthHeader("client+id%1", "sec+ret%2/=: ");
+    expect(header.startsWith("Basic ")).toBe(true);
+    const decoded = atob(header.slice("Basic ".length));
+    expect(decoded).toBe("client%2Bid%251:sec%2Bret%252%2F%3D%3A+");
+  });
+
   test("builds exact deterministic Convex DNS records for apex and subdomain", () => {
     expect(buildConvexDnsRecords("app.chef.com", "vivid-otter-456")).toEqual([
       {
@@ -237,6 +244,8 @@ describe("v2 domains backend workflows", () => {
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
     savedEnv = Object.fromEntries(ENV_KEYS.map((k) => [k, process.env[k]]));
     process.env.CONNECTIONS_ENCRYPTION_KEY = TEST_ENC_KEY;
     process.env.CLOUDFLARE_OAUTH_CLIENT_ID = "cf-client-id";
@@ -247,6 +256,7 @@ describe("v2 domains backend workflows", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    vi.clearAllTimers();
     vi.restoreAllMocks();
     vi.useRealTimers();
     for (const key of ENV_KEYS) {
@@ -617,7 +627,7 @@ describe("v2 domains backend workflows", () => {
       domain: "app.orbitv2.dev",
     });
     expect(fourth.status).toBe("verified");
-    expect(validateCalls).toBe(3);
+    expect(validateCalls).toBe(2);
 
     // 6. v2/connections/getApp reflects the verified custom domain in OAuth callback URLs
     const appConnView = await t.query(internal.v2.connections.internal.getApp, {
@@ -1273,5 +1283,226 @@ describe("v2 domains backend workflows", () => {
     expect(validUpdated).toBe(true);
     const afterValid = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
     expect(afterValid?.cloudflare?.accessToken).toBe("valid_refreshed_sealed_token");
+  });
+
+  test("link skips validate_custom_domains within cooldown or when Convex already verified, and verifyScheduled checks read-only first", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T15:00:00Z"));
+
+    const t = setupTest();
+    const { userId, v2AppId } = await seedUserAndApps(t, { withConvex: true });
+
+    let convexVerified = false;
+    let validateCalls = 0;
+    let canonicalUpdatedTo: string | null = null;
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/token_details")) {
+        return Response.json({ type: "teamToken", teamId: 77 });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/create_custom_domain")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/validate_custom_domains")) {
+        validateCalls++;
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/custom_domains")) {
+        return Response.json({
+          domains: [
+            {
+              creationTime: Date.now(),
+              deploymentName: "vivid-otter-456",
+              requestDestination: "convexSite",
+              domain: "cool.orbitv2.dev",
+              verificationTime: convexVerified ? Date.now() : null,
+            },
+          ],
+        });
+      }
+      if (url === "https://vivid-otter-456.convex.cloud/api/v1/update_canonical_url") {
+        const body = JSON.parse(String(init?.body ?? "{}")) as { url?: string };
+        canonicalUpdatedTo = body.url ?? null;
+        return Response.json({});
+      }
+      return Response.json({ Answer: [] });
+    }) as typeof fetch;
+
+    // 1. Initial link runs validate_custom_domains once
+    const first = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cool.orbitv2.dev",
+    });
+    expect(first.status).toBe("unverified");
+    expect(validateCalls).toBe(1);
+
+    // 2. Rapid poll 15s later (inside VALIDATE_COOLDOWN_MS) skips validate_custom_domains and preserves lastCheckedAt
+    vi.setSystemTime(Date.now() + 15_000);
+    const second = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cool.orbitv2.dev",
+    });
+    expect(second.status).toBe("unverified");
+    expect(second.lastCheckedAt).toBe(first.lastCheckedAt);
+    expect(validateCalls).toBe(1);
+
+    // 3. Poll after VALIDATE_COOLDOWN_MS elapses runs validate_custom_domains again
+    vi.setSystemTime(first.lastCheckedAt + VALIDATE_COOLDOWN_MS + 1_000);
+    const third = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cool.orbitv2.dev",
+    });
+    expect(third.status).toBe("unverified");
+    expect(third.lastCheckedAt).toBeGreaterThan(first.lastCheckedAt);
+    expect(validateCalls).toBe(2);
+
+    // 4. Convex finishes verification asynchronously -> verifyScheduled sees verificationTime on initial list and skips validate_custom_domains!
+    convexVerified = true;
+    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(validateCalls).toBe(2);
+    expect(canonicalUpdatedTo).toBe("https://cool.orbitv2.dev");
+    const row = await t.run((ctx) => ctx.db.get("v2Domains", first.domainId));
+    expect(row?.state.kind).toBe("verified");
+  });
+
+  test("Cloudflare auto-DNS unchanged records respect cooldown while changed records trigger validation, and verifyScheduled skips missing Convex domains", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T16:00:00Z"));
+
+    const t = setupTest();
+    const { userId, v2AppId } = await seedUserAndApps(t, {
+      withConvex: true,
+      withCloudflare: {
+        accountId: "cf_cd_acct",
+        accessToken: "cf_cd_tok",
+        expiresAt: Date.now() + 3_600_000,
+      },
+    });
+
+    let validateCalls = 0;
+    let domainExistsOnConvex = false;
+    let cfRecords: Array<{ id: string; type: string; name: string; content: string; proxied?: boolean }> =
+      [];
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/token_details")) {
+        return Response.json({ type: "teamToken", teamId: 77 });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/create_custom_domain")) {
+        domainExistsOnConvex = true;
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/validate_custom_domains")) {
+        validateCalls++;
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/custom_domains")) {
+        return Response.json({
+          domains: domainExistsOnConvex
+            ? [
+                {
+                  creationTime: Date.now(),
+                  deploymentName: "vivid-otter-456",
+                  requestDestination: "convexSite",
+                  domain: "cfcool.orbitv2.dev",
+                  verificationTime: null,
+                },
+              ]
+            : [],
+        });
+      }
+      if (url.startsWith("https://api.cloudflare.com/client/v4/zones?")) {
+        return Response.json({
+          success: true,
+          errors: [],
+          messages: [],
+          result: [{ id: "zone_cfcool", name: "orbitv2.dev" }],
+        });
+      }
+      if (url.startsWith("https://api.cloudflare.com/client/v4/zones/zone_cfcool/dns_records?")) {
+        const parsed = new URL(url);
+        const typeFilter = parsed.searchParams.get("type");
+        const nameFilter = parsed.searchParams.get("name.exact") ?? parsed.searchParams.get("name");
+        const filtered = cfRecords.filter(
+          (r) => (!typeFilter || r.type === typeFilter) && (!nameFilter || r.name === nameFilter),
+        );
+        return Response.json({ success: true, errors: [], messages: [], result: filtered });
+      }
+      if (
+        url === "https://api.cloudflare.com/client/v4/zones/zone_cfcool/dns_records" &&
+        init?.method === "POST"
+      ) {
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          type: string;
+          name: string;
+          content: string;
+          proxied?: boolean;
+        };
+        const created = { id: `rec_${cfRecords.length + 1}`, ...body };
+        cfRecords.push(created);
+        return Response.json({ success: true, errors: [], messages: [], result: created });
+      }
+      if (
+        url.startsWith("https://api.cloudflare.com/client/v4/zones/zone_cfcool/dns_records/") &&
+        init?.method === "PUT"
+      ) {
+        const id = url.split("/").pop()!;
+        const body = JSON.parse(String(init.body ?? "{}")) as {
+          type: string;
+          name: string;
+          content: string;
+          proxied?: boolean;
+        };
+        cfRecords = cfRecords.map((r) => (r.id === id ? { id, ...body } : r));
+        return Response.json({ success: true, errors: [], messages: [], result: { id, ...body } });
+      }
+      return Response.json({ Answer: [] });
+    }) as typeof fetch;
+
+    // 1. First link creates DNS records in Cloudflare and calls validate_custom_domains once
+    const first = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cfcool.orbitv2.dev",
+    });
+    expect(first.dnsAutoConfigured).toBe(true);
+    expect(validateCalls).toBe(1);
+    expect(cfRecords).toHaveLength(2);
+
+    // 2. Rapid poll 15s later with matching Cloudflare records (changed: false) skips validation & preserves lastCheckedAt
+    vi.setSystemTime(Date.now() + 15_000);
+    const second = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cfcool.orbitv2.dev",
+    });
+    expect(second.dnsAutoConfigured).toBe(true);
+    expect(second.lastCheckedAt).toBe(first.lastCheckedAt);
+    expect(validateCalls).toBe(1);
+
+    // 3. If a Cloudflare DNS record drifted (e.g. flipped to proxied: true), upsert updates it (changed: true) and bypasses cooldown!
+    cfRecords = cfRecords.map((r) => (r.type === "CNAME" ? { ...r, proxied: true } : r));
+    vi.setSystemTime(Date.now() + 10_000);
+    const third = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "cfcool.orbitv2.dev",
+    });
+    expect(third.dnsAutoConfigured).toBe(true);
+    expect(third.lastCheckedAt).toBeGreaterThan(first.lastCheckedAt);
+    expect(validateCalls).toBe(2);
+    expect(cfRecords.find((r) => r.type === "CNAME")?.proxied).toBe(false);
+
+    // 4. If domain was externally deleted from Convex, verifyScheduled returns early without calling validate_custom_domains
+    domainExistsOnConvex = false;
+    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(validateCalls).toBe(2);
   });
 });
