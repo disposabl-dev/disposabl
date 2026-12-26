@@ -1,5 +1,5 @@
 import type { InternalCtx, JobCtx } from "@convex-dev/state-machines";
-import { v, type Infer } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import { internal } from "../../_generated/api";
 import type { DataModel, Doc, Id } from "../../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../../_generated/server";
@@ -131,6 +131,36 @@ async function findPendingFlow(ctx: QueryCtx, stateHash: string, provider: OAuth
   return flow && flow.provider === provider && flow.state.kind === "pending" ? flow : null;
 }
 
+const errMsg = (err: unknown) =>
+  err instanceof ConvexError && typeof err.data === "string" ? err.data : err instanceof Error ? err.message : String(err);
+
+async function pushIndependent(
+  ctx: ActionCtx,
+  userId: Id<"users">,
+  appCtx: AppContext,
+  ghChanges: SecretChange[],
+  cxChanges: SecretChange[],
+) {
+  const [ghRes, cxRes] = await Promise.allSettled([
+    syncGithubSecrets(ctx, appCtx.app, appCtx.account, ghChanges),
+    syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, cxChanges),
+  ]);
+  const errors: string[] = [];
+  if (ghRes.status === "rejected") errors.push(`GitHub sync failed: ${errMsg(ghRes.reason)}`);
+  if (cxRes.status === "rejected") errors.push(`Convex sync failed: ${errMsg(cxRes.reason)}`);
+  if (errors.length) {
+    const succeeded = [
+      ...(ghRes.status === "fulfilled" && ghRes.value.length ? [`GitHub (${ghRes.value.length})`] : []),
+      ...(cxRes.status === "fulfilled" && cxRes.value.length ? [`Convex (${cxRes.value.length})`] : []),
+    ];
+    throw new ConvexError(succeeded.length ? `${errors.join(" ")} (Succeeded: ${succeeded.join(", ")}.)` : errors.join(" "));
+  }
+  return {
+    githubSynced: ghRes.status === "fulfilled" ? ghRes.value : [],
+    convexSynced: cxRes.status === "fulfilled" ? cxRes.value : [],
+  };
+}
+
 async function runAppSync(
   ctx: ActionCtx,
   userId: Id<"users">,
@@ -164,8 +194,7 @@ async function runAppSync(
 
   const ghChanges: SecretChange[] = Array.from(gh, ([name, value]) => ({ name, value }));
   const cxChanges: SecretChange[] = Array.from(cx, ([name, value]) => ({ name, value }));
-  const githubSynced = await syncGithubSecrets(ctx, app, account, ghChanges);
-  const convexSynced = await syncConvexEnvVars(userId, app, account, secrets, cxChanges);
+  const { githubSynced, convexSynced } = await pushIndependent(ctx, userId, appCtx, ghChanges, cxChanges);
   const synced = new Set([...githubSynced, ...convexSynced]);
   return {
     githubSynced,
@@ -462,9 +491,14 @@ export const setSecret = platform.internalAction({
     if (!(sync ?? true)) return { name, target, syncedGithub: false, syncedConvex: false };
     const appCtx: AppContext | null = await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId });
     ensure(appCtx, "App not found.", 404);
-    const ghSynced = await syncGithubSecrets(ctx, appCtx.app, appCtx.account, target !== "convex" ? [{ name, value }] : []);
-    const cxSynced = await syncConvexEnvVars(userId, appCtx.app, appCtx.account, appCtx.secrets, target !== "github" ? [{ name, value }] : []);
-    return { name, target, syncedGithub: ghSynced.includes(name), syncedConvex: cxSynced.includes(name) };
+    const { githubSynced, convexSynced } = await pushIndependent(
+      ctx,
+      userId,
+      appCtx,
+      target !== "convex" ? [{ name, value }] : [],
+      target !== "github" ? [{ name, value }] : [],
+    );
+    return { name, target, syncedGithub: githubSynced.includes(name), syncedConvex: convexSynced.includes(name) };
   },
 });
 
