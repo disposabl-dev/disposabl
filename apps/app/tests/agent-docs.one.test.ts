@@ -5,10 +5,14 @@ test(
   async () => {
     const landing = await open('/docs')
     await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Documentation')
-    await landing.getByRole('link', { name: 'Workflow' }).tap()
-    await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Workflow')
-    await landing.getByRole('link', { name: 'code-review.md' }).tap()
-    await expect(landing.getByTestId('docs-heading')).toHaveText('Disposabl Code Review')
+    await landing.getByRole('link', { name: 'Payments & paywalls' }).tap()
+    await expect(landing.getByTestId('docs-heading')).toHaveText('Payments & Paywall Guide')
+
+    const workflowLanding = await open('/docs')
+    await workflowLanding.getByRole('link', { name: 'Workflow' }).tap()
+    await expect(workflowLanding.getByTestId('docs-heading')).toHaveText('Disposabl Workflow')
+    await workflowLanding.getByRole('link', { name: 'code-review.md' }).tap()
+    await expect(workflowLanding.getByTestId('docs-heading')).toHaveText('Disposabl Code Review')
 
     const app = await open('/docs/agent')
     const heading = app.getByTestId('docs-heading')

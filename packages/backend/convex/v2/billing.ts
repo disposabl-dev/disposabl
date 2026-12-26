@@ -11,7 +11,7 @@ export const toCredits = (nanos: number) =>
   nanos > 0 ? Math.max(1e-6, Math.round((nanos / CREDIT) * 1e6) / 1e6) : 0;
 
 export async function checkCredits(ctx: ActionCtx, userId: Id<"users">) {
-  const balance = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1e-6 });
+  const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
   if (balance.enabled && !balance.allowed && balance.balance <= 0)
     throw new ConvexError("Out of credits. Add credits to continue.");
   return balance;
@@ -27,7 +27,7 @@ export const retryDeduct = internalAction({
   },
   handler: async (ctx, { userId, credits, key, kind, attempt = 0 }): Promise<void> => {
     try {
-      await ctx.runAction(internal.stores.deductCredits, {
+      await ctx.runAction(internal.payments.deductCredits, {
         userId,
         credits,
         idempotencyKey: `v2:${userId}:${key}`,
@@ -120,7 +120,7 @@ export async function reserve(ctx: ActionCtx, args: Admission & { userId: string
       const credits = toCredits(costNanos);
       if (!credits) return;
       try {
-        await ctx.runAction(internal.stores.deductCredits, {
+        await ctx.runAction(internal.payments.deductCredits, {
           userId,
           credits,
           idempotencyKey: `v2:${userId}:${admission.requestId}`,

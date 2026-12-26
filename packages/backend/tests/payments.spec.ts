@@ -1,7 +1,6 @@
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import { autumnPlanId, billing } from "@disposabl/kit/server/payments/autumn";
-import { storeReady, testStoreEnabled } from "@disposabl/kit/server/payments/config";
-import { verifyLegacyRestore } from "@disposabl/kit/server/payments/legacy";
+import { storeReady } from "@disposabl/kit/server/payments/config";
 import { applePurchase, googlePurchase, notification, verify } from "@disposabl/kit/server/payments/stores";
 import { androidApplicationId, iosBundleId, paymentsEnabled } from "../convex/features";
 import {
@@ -9,7 +8,6 @@ import {
   catalog,
   creditsFromUsage,
   isSubscription,
-  legacyRestoreConfig,
   plans,
   productFor,
   products,
@@ -257,7 +255,6 @@ function setupConvexPaymentsTest() {
 describe("Disposabl production payments wiring with @disposabl/kit", () => {
   const savedEnv = {
     AUTUMN_SECRET_KEY: process.env.AUTUMN_SECRET_KEY,
-    STORE_TEST_MODE: process.env.STORE_TEST_MODE,
     STORE_WEBHOOK_SECRET: process.env.STORE_WEBHOOK_SECRET,
     APP_STORE_ISSUER_ID: process.env.APP_STORE_ISSUER_ID,
     APP_STORE_KEY_ID: process.env.APP_STORE_KEY_ID,
@@ -274,7 +271,11 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     }
   });
 
-  it("preserves Disposabl catalog SKUs, credit feature, bundle IDs, and Apple App ID", () => {
+  it("removes all three legacy payment tables while preserving SKUs, credit feature, and bundle IDs", () => {
+    expect(schema.tables).not.toHaveProperty("testOrders");
+    expect(schema.tables).not.toHaveProperty("legacySubscriptions");
+    expect(schema.tables).not.toHaveProperty("storeAccounts");
+
     expect(paymentsEnabled).toBe(true);
     expect(catalog.creditFeature).toBe("disposabl_credits");
     expect(plans).toHaveLength(2);
@@ -284,10 +285,6 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     expect(androidApplicationId).toBe("com.yastai.disposabl");
     expect(storeConfig.iosBundleId).toBe("dev.disposabl.mobile");
     expect(storeConfig.androidApplicationId).toBe("com.yastai.disposabl");
-    expect(legacyRestoreConfig).toEqual({
-      iosBundleId: "dev.disposabl.mobile",
-      appleAppId: 6805446871,
-    });
 
     const lite = productFor("credits_500_monthly")!;
     expect(lite.dollars).toBe(5);
@@ -310,9 +307,8 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     expect(creditsFromUsage({ costUsd: 0.125 })).toBe(13);
   });
 
-  it("runs Convex payments actions (current, checkout, portal, testStore) end-to-end against Autumn", async () => {
+  it("runs Convex web, CLI, storeToken, and V8 credit metering actions end-to-end against Autumn", async () => {
     process.env.AUTUMN_SECRET_KEY = "am_sk_test_disposabl_local";
-    process.env.STORE_TEST_MODE = "simulate";
     process.env.PUBLISHING_WEBHOOK_ORIGIN = "https://www.disposabl.dev";
     delete process.env.APP_STORE_ISSUER_ID;
     delete process.env.APP_STORE_KEY_ID;
@@ -321,8 +317,10 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
 
     const calls: Array<{ endpoint: string; body: Record<string, unknown> }> = [];
     const state = {
-      subscriptions: [] as Array<{ id: string; plan_id: string; status: string; past_due: boolean; expires_at: number | null }>,
-      credits: 0,
+      subscriptions: [
+        { id: "web_sub_1", plan_id: "disposabl_monthly", status: "active", past_due: false, expires_at: null },
+      ],
+      credits: 750,
       calls,
     };
     const restoreFetch = mockAutumn(state);
@@ -331,56 +329,64 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       const userId = await t.run((ctx) => ctx.db.insert("users", {}));
       const authed = t.withIdentity({ subject: userId });
 
-      // 1. Initial status shows 0 credits, sandbox=true, testStores=['apple','google']
+      // 1. Client current status + CLI balance (includes catalog products)
       const initial = await authed.action(api.payments.current, {});
       expect(initial).toEqual({
-        credits: 0,
-        plan: null,
-        source: null,
+        credits: 750,
+        plan: "credits_500_monthly",
+        source: "web",
         sandbox: true,
         apple: false,
         google: false,
-        testStores: ["apple", "google"],
       });
 
-      // 2. Web checkout creates a Stripe checkout URL for top-up and subscription
+      const cliBalance = await t.action(internal.payments.balance, { userId });
+      expect(cliBalance).toMatchObject({
+        credits: 750,
+        plan: "credits_500_monthly",
+        source: "web",
+        sandbox: true,
+      });
+      expect(cliBalance.products).toHaveLength(3);
+
+      // 2. Web & CLI Stripe checkout and billing portal links via Autumn
       const topupCheckout = await authed.action(api.payments.open, { productId: "credits_500_topup" });
       expect(topupCheckout.url).toBe("https://checkout.stripe.com/pay/cs_disposabl_test");
-      const subCheckout = await authed.action(api.payments.open, { productId: "credits_500_monthly" });
-      expect(subCheckout.url).toBe("https://checkout.stripe.com/pay/cs_disposabl_test");
+      const webPortal = await authed.action(api.payments.open, {});
+      expect(webPortal.url).toBe("https://billing.stripe.com/p/session/disposabl_test");
 
-      // 3. Simulated mobile Test Store purchase flow (begin -> confirm -> status -> endSubscription)
-      const orderId = await authed.mutation(api.testStore.begin, {
-        store: "apple",
-        productId: "credits_500_monthly",
+      const cliCheckout = await t.action(internal.payments.checkout, {
+        userId,
+        productId: "disposabl_factory",
       });
-      await authed.action(api.testStore.confirm, { id: orderId });
-      const afterTestSub = await authed.action(api.payments.current, {});
-      expect(afterTestSub.credits).toBe(750);
-      expect(afterTestSub.plan).toBe("credits_500_monthly");
-      expect(afterTestSub.source).toBe("test");
+      expect(cliCheckout).toEqual({
+        url: "https://checkout.stripe.com/pay/cs_disposabl_test",
+        productId: "disposabl_factory",
+      });
+      const cliPortal = await t.action(internal.payments.portal, { userId });
+      expect(cliPortal.url).toBe("https://billing.stripe.com/p/session/disposabl_test");
 
-      // 4. Credit check & deduction via internal.stores.*
-      const allowed = await t.action(internal.stores.checkCredits, { userId, required: 10 });
+      // 3. Opaque storeToken lives directly on users and resolves case-insensitively
+      const token = await t.mutation(internal.payments.storeAccount, { userId });
+      expect(token).toMatch(/^[0-9a-f-]{36}$/);
+      expect(await t.mutation(internal.payments.storeAccount, { userId })).toBe(token);
+      expect(await t.query(internal.payments.owner, { token: token.toUpperCase() })).toBe(userId);
+
+      // 4. Pure V8 credit check & deduction via internal.payments.*
+      const allowed = await t.action(internal.payments.checkCredits, { userId, required: 10 });
       expect(allowed).toEqual({ enabled: true, allowed: true, balance: 750, plan: null });
-      const deducted = await t.action(internal.stores.deductCredits, {
+      const deducted = await t.action(internal.payments.deductCredits, {
         userId,
         credits: 25,
         idempotencyKey: "test:deduct:1",
       });
       expect(deducted).toEqual({ enabled: true, balance: 725, duplicate: false });
-      const fractional = await t.action(internal.stores.deductCredits, {
+      const fractional = await t.action(internal.payments.deductCredits, {
         userId,
         credits: 0.25,
         idempotencyKey: "test:deduct:2",
       });
       expect(fractional).toEqual({ enabled: true, balance: 724.75, duplicate: false });
-
-      // 5. End simulated test subscription cleanly
-      await authed.action(api.testStore.endSubscription, {});
-      const afterEnd = await authed.action(api.payments.current, {});
-      expect(afterEnd.plan).toBeNull();
-      expect(afterEnd.source).toBeNull();
     } finally {
       restoreFetch();
     }
@@ -406,7 +412,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       storeConfig,
     );
     expect(appleSub.product.credits).toBe(750);
-    expect(appleSub.legacyOwnership).toBe(false);
+    expect(appleSub.account).toBe("550e8400-e29b-41d4-a716-446655440000");
 
     const googleFactory = googlePurchase(
       {
@@ -464,25 +470,6 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
       ),
     ).toBeNull();
 
-    // Legacy Google restore passes cleanly with Disposabl legacyRestoreConfig
-    await expect(
-      verifyLegacyRestore(
-        { store: "google", token: "tok_legacy_1234567890", subscription: true, restore: true },
-        {
-          store: "google",
-          account: "hash-legacy",
-          legacyOwnership: true,
-          sandbox: false,
-          product: productFor("credits_500_monthly")!,
-          order: "GPA.LEG.1",
-          expires,
-          revoked: false,
-        },
-        false,
-        legacyRestoreConfig,
-      ),
-    ).resolves.toBeUndefined();
-
     // Apple Production -> Sandbox 404 fallback + apple_sandbox_ isolation in Autumn
     const { generateKeyPairSync } = await import("node:crypto");
     const { privateKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
@@ -495,7 +482,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
         bundleId: "dev.disposabl.mobile",
         environment: "Sandbox",
         quantity: 1,
-        inAppOwnershipType: "PURCHASED",
+        appAccountToken: "550e8400-e29b-41d4-a716-446655440000",
         type: "Auto-Renewable Subscription",
         expiresDate: expires,
       }),
@@ -521,7 +508,7 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
           APP_STORE_KEY_ID: "KEY1234567",
           APP_STORE_PRIVATE_KEY: pem,
         },
-        { store: "apple", token: "2000000999", subscription: true, signedTransaction: fakeJws },
+        { store: "apple", token: "2000000999", subscription: true },
         false,
         storeConfig,
       );
@@ -544,10 +531,9 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     }
 
     expect(storeReady({ GOOGLE_PLAY_SERVICE_ACCOUNT: "{}" }, "google")).toBe(true);
-    expect(testStoreEnabled({ AUTUMN_SECRET_KEY: "am_sk_live_123", STORE_TEST_MODE: "simulate" }, "apple")).toBe(false);
   });
 
-  it("guards /payments/store webhook endpoint with STORE_WEBHOOK_SECRET", async () => {
+  it("guards /payments/store webhook endpoint with STORE_WEBHOOK_SECRET via ?key= and ?token=", async () => {
     process.env.CONVEX_SITE_URL = "https://some.convex.site";
     process.env.STORE_WEBHOOK_SECRET = "webhook_secret_42";
     const t = setupConvexPaymentsTest();
@@ -566,11 +552,18 @@ describe("Disposabl production payments wiring with @disposabl/kit", () => {
     });
     expect(wrongSecret.status).toBe(401);
 
-    const ignoredPayload = await t.fetch("/payments/store?key=webhook_secret_42", {
+    const keyIgnored = await t.fetch("/payments/store?key=webhook_secret_42", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
     });
-    expect(ignoredPayload.status).toBe(204);
+    expect(keyIgnored.status).toBe(204);
+
+    const tokenIgnored = await t.fetch("/payments/store?token=webhook_secret_42", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    });
+    expect(tokenIgnored.status).toBe(204);
   });
 });

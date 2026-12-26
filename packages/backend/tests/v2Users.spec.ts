@@ -244,7 +244,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         convexProjectId: 203,
       });
       await ctx.db.insert("v2Connections", { userId });
-      await ctx.db.insert("storeAccounts", { userId, token: "tok-1" });
+      await ctx.db.patch("users", userId, { storeToken: "tok-1" });
       await ctx.db.insert("domainSearchRateLimits", {
         userId,
         windowTimestamps: [Date.now()],
@@ -307,11 +307,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", userId)).collect(),
       ),
     ).toEqual([]);
-    expect(
-      await t.run((ctx) =>
-        ctx.db.query("storeAccounts").withIndex("by_user", (q) => q.eq("userId", userId)).collect(),
-      ),
-    ).toEqual([]);
+    expect(await t.query(internal.payments.owner, { token: "tok-1" })).toBeNull();
     expect(
       await t.run((ctx) =>
         ctx.db

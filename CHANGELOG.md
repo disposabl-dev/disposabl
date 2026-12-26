@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### Simplified payments, CLI billing portal links, and payments guide
+Platforms: Web, iOS, Android, Mac, CLI
+
+Streamlined payments across Web, iOS, Android, and the CLI on `@disposabl/kit@1.13.0` while publishing the new Payments & Paywalls guide in Disposabl Docs.
+
+- Removed the separate `testOrders`, `legacySubscriptions`, and `storeAccounts` tables by storing mobile store bindings directly on user accounts, eliminating the Node runtime dependency from payment verification.
+- Added `disposabl payments portal` alongside `disposabl payments balance` (now listing available plans and credit packs) and `disposabl payments checkout` for hosted Stripe checkout and billing management links.
+- Added the Payments & Paywalls guide to `/docs/agent/payments` covering Apple App Store IAP, Google Play Billing, Autumn Stripe links, and paywall design best practices.
+
 ### New design craft, workflow, and code review documentation
 Platforms: Web, CLI
 

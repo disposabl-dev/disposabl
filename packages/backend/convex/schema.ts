@@ -1,6 +1,5 @@
 import { authTables } from "@disposabl/kit/server/auth/schema";
 import { feedbackTables } from "@disposabl/kit/server/feedback";
-import { mobileStore } from "@disposabl/kit/server/payments/config";
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import {
@@ -58,18 +57,6 @@ export const v2AndroidKeystore = v.object({ alias: v.string(), keystore: sealed 
 export default defineSchema({
   ...authTables,
   ...feedbackTables,
-
-  testOrders: defineTable({
-    userId: v.id("users"),
-    productId: v.string(),
-    store: mobileStore,
-  }),
-  legacySubscriptions: defineTable({ userId: v.id("users"), reference: v.string() }).index("by_reference", [
-    "reference",
-  ]),
-  storeAccounts: defineTable({ userId: v.id("users"), token: v.string() })
-    .index("by_user", ["userId"])
-    .index("by_token", ["token"]),
 
   apps: defineTable({
     userId: v.id("users"),

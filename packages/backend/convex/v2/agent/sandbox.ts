@@ -628,7 +628,7 @@ export const tick = internalAction({
           outOfCredits = true;
         } else {
           await budget.settle(ctx, { requestId: admission.requestId, costNanos });
-          const deducted = await ctx.runAction(internal.stores.deductCredits, {
+          const deducted = await ctx.runAction(internal.payments.deductCredits, {
             userId,
             credits: toCredits(costNanos),
             idempotencyKey: `v2:${userId}:${key}`,
@@ -647,7 +647,7 @@ export const tick = internalAction({
       }
 
       if (!outOfCredits && !checkedBalance) {
-        const balance = await ctx.runAction(internal.stores.checkCredits, { userId, required: 1e-6 });
+        const balance = await ctx.runAction(internal.payments.checkCredits, { userId, required: 1e-6 });
         if (balance.enabled && !balance.allowed && balance.balance <= 0) outOfCredits = true;
       }
 
