@@ -221,7 +221,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
     const iconBlobId = await t.run((ctx) =>
       ctx.storage.store(new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" })),
     );
-    await t.run(async (ctx) => {
+    const { victimV2AppId, otherV2AppId } = await t.run(async (ctx) => {
       await ctx.db.insert("apps", {
         userId,
         name: "My App",
@@ -243,6 +243,57 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         githubRepositoryId: 102,
         convexProjectId: 203,
       });
+      const vApp = await ctx.db.insert("v2Apps", {
+        userId,
+        idempotencyKey: "k-victim",
+        name: "Victim V2",
+        platforms: ["web"],
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "victim-v2",
+          github: { owner: "acme", repoName: "victim-v2", repositoryId: 111, installationId: "1" },
+          convex: { teamId: 1, projectId: 211, deploymentName: "prod-v2", siteUrl: "https://prod-v2.convex.site" },
+          readyAt: Date.now(),
+        },
+      });
+      await ctx.db.insert("v2AppMembers", {
+        appId: vApp,
+        email: "guest@example.com",
+        role: "read",
+        invitedBy: userId,
+        invitedAt: Date.now(),
+      });
+      const oApp = await ctx.db.insert("v2Apps", {
+        userId: otherUserId,
+        idempotencyKey: "k-other",
+        name: "Other V2",
+        platforms: ["web"],
+        features: [],
+        visibility: "private",
+        state: {
+          kind: "ready",
+          slug: "other-v2",
+          github: { owner: "acme", repoName: "other-v2", repositoryId: 112, installationId: "2" },
+          convex: { teamId: 2, projectId: 212, deploymentName: "prod-o2", siteUrl: "https://prod-o2.convex.site" },
+          readyAt: Date.now(),
+        },
+      });
+      await ctx.db.insert("v2AppMembers", {
+        appId: oApp,
+        email: "victim@example.com",
+        role: "read",
+        invitedBy: otherUserId,
+        invitedAt: Date.now(),
+      });
+      await ctx.db.insert("v2AppMembers", {
+        appId: oApp,
+        email: "keep@example.com",
+        role: "write",
+        invitedBy: otherUserId,
+        invitedAt: Date.now(),
+      });
       await ctx.db.insert("v2Connections", { userId });
       await ctx.db.patch("users", userId, { storeToken: "tok-1" });
       await ctx.db.insert("domainSearchRateLimits", {
@@ -252,6 +303,7 @@ describe("v2/users & agentV2 GDPR erasure", () => {
         dayCount: 1,
         updatedAt: Date.now(),
       });
+      return { victimV2AppId: vApp, otherV2AppId: oApp };
     });
 
     // Seed an agentV2 thread with checkpoint + journal blobs for userId and another thread for otherUserId
@@ -316,6 +368,31 @@ describe("v2/users & agentV2 GDPR erasure", () => {
           .collect(),
       ),
     ).toEqual([]);
+    expect(await t.run((ctx) => ctx.db.get("v2Apps", victimV2AppId))).toBeNull();
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("v2AppMembers")
+          .withIndex("by_appId_and_email", (q) => q.eq("appId", victimV2AppId))
+          .collect(),
+      ),
+    ).toEqual([]);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("v2AppMembers")
+          .withIndex("by_email", (q) => q.eq("email", "victim@example.com"))
+          .collect(),
+      ),
+    ).toEqual([]);
+    expect(
+      await t.run((ctx) =>
+        ctx.db
+          .query("v2AppMembers")
+          .withIndex("by_appId_and_email", (q) => q.eq("appId", otherV2AppId))
+          .collect(),
+      ),
+    ).toHaveLength(1);
 
     // Verify agentV2 thread status, persistence records, and component storage blobs were purged
     expect(await t.query(components.agentV2.messages.getStatus, { userId })).toEqual({

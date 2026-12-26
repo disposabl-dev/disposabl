@@ -561,13 +561,13 @@ export function sourceLabel(source: EventSource): string {
 
 export function defaultIdentifierForApp(
   slug: string,
-  githubOwner: string,
+  githubOwner: string | undefined,
   store: StoreKind,
 ): string {
   if (slug === 'disposabl') {
     return store === 'apple' ? 'dev.disposabl.mobile' : 'com.yastai.disposabl'
   }
-  const cleanOwner = githubOwner.toLowerCase().replace(/[^a-z0-9]/g, '') || 'app'
+  const cleanOwner = (githubOwner ?? '').toLowerCase().replace(/[^a-z0-9]/g, '') || 'app'
   const cleanSlug = slug.toLowerCase().replace(/[^a-z0-9]/g, '') || 'mobile'
   return `com.${cleanOwner}.${cleanSlug}`
 }

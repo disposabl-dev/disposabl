@@ -706,7 +706,7 @@ export function ChatScreen({ compact = false }: { compact?: boolean; onOpenSplit
               aria-label={`Open ${mentionedApp.name}`}
               onClick={() => {
                 hapticSelection()
-                selectApp(mentionedApp.slug, true)
+                selectApp(mentionedApp._id, true)
               }}
             >
               <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>

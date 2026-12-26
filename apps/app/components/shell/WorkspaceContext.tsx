@@ -31,6 +31,7 @@ import type {
   AppDeployment,
   AppItem,
   AppPreviewItem,
+  AppVisibility,
   ConnectionsState,
   PlatformKey,
   TabId,
@@ -78,6 +79,20 @@ export type AppSettingsSheetRequest = {
   app: AppItem
 }
 
+export type ShareSheetRequest = {
+  app: AppItem
+}
+
+function findAppByKey(apps: readonly AppItem[], key: string | null | undefined): AppItem | null {
+  if (!key) return null
+  const lower = key.toLowerCase()
+  return apps.find((a) => a._id === key || a.slug.toLowerCase() === lower) ?? null
+}
+
+function appRouteKey(app: AppItem): string {
+  return app._id
+}
+
 export type NearbySheetRequest = {
   app: AppItem
   platform: 'ios' | 'android'
@@ -111,6 +126,7 @@ export type WorkspaceContextValue = {
   appsLoading: boolean
   isDemo: boolean
   isAuthenticated: boolean
+  authLoading: boolean
   userLabel: string | null
   credits: number | null
   activePlan: string | null
@@ -120,6 +136,8 @@ export type WorkspaceContextValue = {
     features: Array<'authentication'>
   }) => Promise<string>
   deleteApp: (appId: string) => Promise<void>
+  updateAppVisibility: (appId: string, visibility: AppVisibility) => Promise<void>
+  resumePreview: (previewId: string) => Promise<void>
   connections: ConnectionsState
   connectionsLoaded: boolean
   connectProvider: (
@@ -168,6 +186,9 @@ export type WorkspaceContextValue = {
   appSettingsSheet: AppSettingsSheetRequest | null
   openAppSettingsSheet: (req: AppSettingsSheetRequest) => void
   closeAppSettingsSheet: () => void
+  shareSheet: ShareSheetRequest | null
+  openShareSheet: (req: ShareSheetRequest) => void
+  closeShareSheet: () => void
   connectionsModal: { open: boolean; section: SettingsFocusSection }
   openConnectionsModal: (section?: SettingsFocusSection) => void
   closeConnectionsModal: () => void
@@ -210,6 +231,7 @@ type ProviderShellProps = {
 
 function WorkspaceProviderInner({
   backend,
+  authLoading = false,
   activeTab,
   setActiveTabState,
   selectedAppSlug,
@@ -227,6 +249,7 @@ function WorkspaceProviderInner({
   onNavigateTab,
 }: ProviderShellProps & {
   backend: WorkspaceBackendData
+  authLoading?: boolean
   activeTab: TabId
   setActiveTabState: (tab: TabId) => void
   selectedAppSlug: string | null
@@ -257,6 +280,7 @@ function WorkspaceProviderInner({
   const [publishSheet, setPublishSheet] = useState<PublishSheetRequest | null>(null)
   const [domainsSheet, setDomainsSheet] = useState<DomainsSheetRequest | null>(null)
   const [appSettingsSheet, setAppSettingsSheet] = useState<AppSettingsSheetRequest | null>(null)
+  const [shareSheet, setShareSheet] = useState<ShareSheetRequest | null>(null)
   const [connectionsModal, setConnectionsModal] = useState<{
     open: boolean
     section: SettingsFocusSection
@@ -346,26 +370,27 @@ function WorkspaceProviderInner({
   )
 
   const selectApp = useCallback(
-    (slug: string | null, openAppsTab = false) => {
+    (slugOrId: string | null, openAppsTab = false) => {
+      const resolvedKey = slugOrId ? (findAppByKey(backend.apps, slugOrId)?._id ?? slugOrId) : null
       setSettingsPageOpen(false)
       setWebLandingOpen(false)
-      setSelectedAppSlug(slug)
-      if (!slug) {
+      setSelectedAppSlug(resolvedKey)
+      if (!resolvedKey) {
         setAppSection('details')
         setPublishSheet(null)
       }
       if (openAppsTab) {
-        const nextSection: AppSection = slug ? 'details' : 'details'
+        const nextSection: AppSection = 'details'
         setAppSection(nextSection)
         setPublishSheet(null)
         setActiveTabState('apps')
         if (onNavigateTab) onNavigateTab('apps')
-        queueMicrotask(() => syncRouteUrl('apps', slug, nextSection))
+        queueMicrotask(() => syncRouteUrl('apps', resolvedKey, nextSection))
       } else {
-        queueMicrotask(() => syncRouteUrl(effectiveTab, slug, appSection))
+        queueMicrotask(() => syncRouteUrl(effectiveTab, resolvedKey, appSection))
       }
     },
-    [appSection, effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
+    [appSection, backend.apps, effectiveTab, onNavigateTab, setActiveTabState, setSelectedAppSlug],
   )
 
   const focusAppsSearch = useCallback(() => {
@@ -397,6 +422,8 @@ function WorkspaceProviderInner({
     activePlan,
     createApp,
     deleteApp,
+    updateAppVisibility,
+    resumePreview,
     connections,
     connectionsLoaded,
     connectProvider,
@@ -459,31 +486,35 @@ function WorkspaceProviderInner({
   }, [])
 
   const activeApp = useMemo(() => {
-    if (selectedAppSlug) {
-      const found = apps.find((a) => a.slug === selectedAppSlug)
-      if (found) return found
-    }
+    const found = findAppByKey(apps, selectedAppSlug)
+    if (found) return found
     return apps[0] ?? null
   }, [apps, selectedAppSlug])
 
   const openAppSection = useCallback(
     (appOrSlug: AppItem | string, section: AppSection) => {
-      const targetApp =
-        typeof appOrSlug === 'string'
-          ? (apps.find(
-              (a) => a.slug.toLowerCase() === appOrSlug.toLowerCase() || a._id === appOrSlug,
-            ) ?? null)
-          : appOrSlug
-      const slug = targetApp?.slug ?? (typeof appOrSlug === 'string' ? appOrSlug : null)
-      if (!slug) return
+      const targetApp = typeof appOrSlug === 'string' ? findAppByKey(apps, appOrSlug) : appOrSlug
+      const routeKey = targetApp
+        ? appRouteKey(targetApp)
+        : typeof appOrSlug === 'string'
+          ? appOrSlug
+          : null
+      if (!routeKey) return
+      const isOwner = (targetApp?.access ?? 'owner') === 'owner'
+      const allowedSection: AppSection = !isOwner
+        ? 'details'
+        : section === 'publish' && targetApp?.isV2
+          ? 'details'
+          : section
       setSettingsPageOpen(false)
       setWebLandingOpen(false)
       setAppSettingsSheet(null)
+      setShareSheet(null)
       setInstallSheet(null)
       setDomainsSheet(null)
-      setSelectedAppSlug(slug)
-      setAppSection(section)
-      if (section === 'publish' && targetApp) {
+      setSelectedAppSlug(routeKey)
+      setAppSection(allowedSection)
+      if (allowedSection === 'publish' && targetApp) {
         setPublishSheet({
           app: targetApp,
           store: targetApp.platforms.includes('ios') ? 'apple' : 'play',
@@ -495,7 +526,7 @@ function WorkspaceProviderInner({
         setActiveTabState('apps')
         if (onNavigateTab) onNavigateTab('apps')
       }
-      queueMicrotask(() => syncRouteUrl('apps', slug, section))
+      queueMicrotask(() => syncRouteUrl('apps', routeKey, allowedSection))
     },
     [apps, isSplit, onNavigateTab, setActiveTabState, setSelectedAppSlug],
   )
@@ -522,15 +553,19 @@ function WorkspaceProviderInner({
   useEffect(() => {
     return subscribeRoutePop((route) => {
       if (route.appSlug) {
-        const match = apps.find(
-          (a) => a.slug.toLowerCase() === route.appSlug!.toLowerCase() || a._id === route.appSlug,
-        )
+        const match = findAppByKey(apps, route.appSlug)
         if (match) {
-          setSelectedAppSlug(match.slug)
+          const isOwner = (match.access ?? 'owner') === 'owner'
+          const safeSection: AppSection = !isOwner
+            ? 'details'
+            : route.appSection === 'publish' && match.isV2
+              ? 'details'
+              : route.appSection
+          setSelectedAppSlug(appRouteKey(match))
           setActiveTabState('apps')
-          setAppSection(route.appSection)
+          setAppSection(safeSection)
           setPublishSheet(
-            route.appSection === 'publish'
+            safeSection === 'publish'
               ? { app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' }
               : null,
           )
@@ -546,6 +581,7 @@ function WorkspaceProviderInner({
   }, [apps, setActiveTabState, setSelectedAppSlug])
   const closeDomainsSheet = useCallback(() => setDomainsSheet(null), [])
   const closeAppSettingsSheet = useCallback(() => setAppSettingsSheet(null), [])
+  const closeShareSheet = useCallback(() => setShareSheet(null), [])
   const openConnectionsModal = useCallback((section: SettingsFocusSection = 'overview') => {
     hapticSelection()
     setConnectionsModal({ open: true, section })
@@ -618,30 +654,32 @@ function WorkspaceProviderInner({
 
   useEffect(() => {
     if (!pendingAppRoute || !apps.length) return
-    const match = apps.find(
-      (a) =>
-        a.slug.toLowerCase() === pendingAppRoute.slug.toLowerCase() ||
-        a._id === pendingAppRoute.slug,
-    )
+    const match = findAppByKey(apps, pendingAppRoute.slug)
     if (!match) return
     setPendingAppRoute(null)
-    setSelectedAppSlug(match.slug)
-    setAppSection(pendingAppRoute.section)
-    if (pendingAppRoute.section === 'publish') {
+    const isOwner = (match.access ?? 'owner') === 'owner'
+    const safeSection: AppSection = !isOwner
+      ? 'details'
+      : pendingAppRoute.section === 'publish' && match.isV2
+        ? 'details'
+        : pendingAppRoute.section
+    setSelectedAppSlug(appRouteKey(match))
+    setAppSection(safeSection)
+    if (safeSection === 'publish') {
       setPublishSheet({ app: match, store: match.platforms.includes('ios') ? 'apple' : 'play' })
     }
   }, [apps, pendingAppRoute, setSelectedAppSlug])
 
   useEffect(() => {
     if (!pendingInstallTarget || !apps.length) return
-    const match = apps.find((a) => a.slug === pendingInstallTarget.slug)
+    const match = findAppByKey(apps, pendingInstallTarget.slug)
     if (!match) return
     const target = pendingInstallTarget.target
     setPendingInstallTarget(null)
     if (runtimePlatform !== 'ios' && runtimePlatform !== 'android') {
       const dep = findPlatformDeployment(match.deployments, target)
       setInstallSheet({ app: match, platform: target, downloadUrl: dep?.url })
-      syncRouteUrl('apps', match.slug)
+      syncRouteUrl('apps', appRouteKey(match))
     }
   }, [apps, pendingInstallTarget])
 
@@ -667,11 +705,14 @@ function WorkspaceProviderInner({
       appsLoading,
       isDemo,
       isAuthenticated,
+      authLoading,
       userLabel,
       credits,
       activePlan,
       createApp,
       deleteApp,
+      updateAppVisibility,
+      resumePreview,
       connections,
       connectionsLoaded,
       connectProvider,
@@ -710,6 +751,9 @@ function WorkspaceProviderInner({
       appSettingsSheet,
       openAppSettingsSheet,
       closeAppSettingsSheet,
+      shareSheet,
+      openShareSheet: setShareSheet,
+      closeShareSheet,
       connectionsModal,
       openConnectionsModal,
       closeConnectionsModal,
@@ -735,7 +779,10 @@ function WorkspaceProviderInner({
       appSettingsSheet,
       apps,
       appsLoading,
+      authLoading,
       closeAppSettingsSheet,
+      closeShareSheet,
+      shareSheet,
       closeConnectionsModal,
       connectionsModal,
       demoWorkspaceOpen,
@@ -755,6 +802,8 @@ function WorkspaceProviderInner({
       createApp,
       credits,
       deleteApp,
+      updateAppVisibility,
+      resumePreview,
       effectiveTab,
       focusAppsSearch,
       generateUploadUrl,
@@ -831,7 +880,10 @@ function LiveWorkspaceHost({
   )
 }
 
-function OfflineWorkspaceHost(props: ProviderShellProps) {
+function OfflineWorkspaceHost({
+  authLoading = false,
+  ...props
+}: ProviderShellProps & { authLoading?: boolean }) {
   const [activeTab, setActiveTabState] = useState<TabId>('chat')
   const [selectedAppSlug, setSelectedAppSlug] = useState<string | null>(null)
   const [previewSheetOpen, setPreviewSheetOpen] = useState(false)
@@ -841,6 +893,7 @@ function OfflineWorkspaceHost(props: ProviderShellProps) {
   return (
     <WorkspaceProviderInner
       {...props}
+      authLoading={authLoading}
       backend={backend}
       activeTab={activeTab}
       setActiveTabState={setActiveTabState}
@@ -924,7 +977,7 @@ function AuthAwareWorkspaceHost(props: ProviderShellProps) {
 
   // OfflineWorkspaceHost is completely empty (no dummy data) and renders the
   // public web LandingPage immediately without blocking on auth WebSocket startup.
-  return <OfflineWorkspaceHost {...props} />
+  return <OfflineWorkspaceHost {...props} authLoading={isLoading} />
 }
 
 export function WorkspaceProvider(props: ProviderShellProps) {

@@ -110,6 +110,9 @@ export function DomainsSummaryRow({
   isAuthenticated: boolean
   onOpenDomains: () => void
 }) {
+  if (app.isV2 || (app.access ?? 'owner') !== 'owner') {
+    return null
+  }
   if (
     !isDemo &&
     isAuthenticated &&

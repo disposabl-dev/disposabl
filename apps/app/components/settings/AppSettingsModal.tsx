@@ -68,7 +68,7 @@ function CopyRow({
 
 type AppSettingsActions = {
   configureAuth: (args: {
-    appId: Id<'apps'>
+    appId: Id<'apps'> | Id<'v2Apps'>
     provider: 'apple' | 'google'
     enabled: boolean
     servicesId?: string
@@ -77,16 +77,20 @@ type AppSettingsActions = {
     clientSecret?: string
     clientSecretJson?: string
   }) => Promise<{ syncedVars: string[] }>
-  checkLiveAuth: (args: { appId: Id<'apps'> }) => Promise<LiveAuthCheckResult>
+  checkLiveAuth: (args: { appId: Id<'apps'> | Id<'v2Apps'> }) => Promise<LiveAuthCheckResult>
   setSecret: (args: {
-    appId: Id<'apps'>
+    appId: Id<'apps'> | Id<'v2Apps'>
     name: string
     value: string
     target: SecretTarget
     sync: boolean
   }) => Promise<unknown>
-  removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
-  syncApp: (args: { appId: Id<'apps'> }) => Promise<{
+  removeSecret: (args: {
+    appId: Id<'apps'> | Id<'v2Apps'>
+    name: string
+    syncRemote: boolean
+  }) => Promise<unknown>
+  syncApp: (args: { appId: Id<'apps'> | Id<'v2Apps'> }) => Promise<{
     githubSynced: string[]
     convexSynced: string[]
     derivedSynced: string[]
@@ -806,18 +810,20 @@ function AppSettingsContent({
           </div>
 
           <div className="ds-row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="ds-btn ds-secondary-pill ds-pill-sm"
-              onClick={() => {
-                onClose()
-                openDomainsSheet({ app })
-              }}
-            >
-              <Glyph name="globe" size={14} />
-              <span>Custom domains</span>
-            </button>
-            {app.platforms.includes('ios') || app.platforms.includes('android') ? (
+            {!app.isV2 ? (
+              <button
+                type="button"
+                className="ds-btn ds-secondary-pill ds-pill-sm"
+                onClick={() => {
+                  onClose()
+                  openDomainsSheet({ app })
+                }}
+              >
+                <Glyph name="globe" size={14} />
+                <span>Custom domains</span>
+              </button>
+            ) : null}
+            {!app.isV2 && (app.platforms.includes('ios') || app.platforms.includes('android')) ? (
               <button
                 type="button"
                 className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -902,7 +908,196 @@ function AppSettingsContent({
   )
 }
 
+function LiveV2AppSettingsModalBody({
+  app,
+  onClose,
+  showDangerZone = false,
+}: {
+  app: AppItem
+  onClose: () => void
+  showDangerZone?: boolean
+}) {
+  const appId = app._id as Id<'v2Apps'>
+  const v2Conn = useQuery(api.v2.connections.index.getApp, { appId })
+  const account = useQuery(api.v2.connections.index.get, {})
+  const setAppConn = useAction(api.v2.connections.index.setApp)
+  const checkLiveAuth = useAction(api.apps.settings.checkLiveAuth)
+  const setSecret = useAction(api.v2.connections.index.setSecret)
+  const removeSecret = useAction(api.v2.connections.index.removeSecret)
+  const syncApp = useAction(api.v2.connections.index.syncApp)
+
+  if (v2Conn === undefined || account === undefined) {
+    return (
+      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
+        Loading settings…
+      </span>
+    )
+  }
+  if (!v2Conn) {
+    return (
+      <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
+        App settings are unavailable.
+      </span>
+    )
+  }
+
+  const origin = app.url ?? `https://${app.slug}.disposabl.xyz`
+  const payload: AppSettingsPayload = {
+    app: {
+      _id: app._id,
+      name: app.name,
+      slug: app.slug,
+      packageName: app.packageName ?? `com.app.${app.slug.replace(/[^a-z0-9]/gi, '')}`,
+      githubOwner: app.githubOwner ?? '',
+      githubRepoName: app.githubRepoName ?? app.slug,
+      platforms: app.platforms,
+      hasAuthentication: Boolean(app.features?.includes('authentication')),
+      oauthOrigin: origin,
+      usesConvexSiteCallback: v2Conn.callbacks.appleDomain.endsWith('.convex.site'),
+    },
+    callbacks: v2Conn.callbacks,
+    accountConnections: {
+      apple: account.appleAuth
+        ? { teamId: account.appleAuth.teamId, keyId: account.appleAuth.keyId }
+        : null,
+      google: account.googleAuth ? { clientId: account.googleAuth.clientId } : null,
+      appleStore: Boolean(account.apple),
+      playStore: Boolean(account.play),
+    },
+    auth: {
+      apple: {
+        enabled: v2Conn.appleAuth.ready,
+        ...(v2Conn.appleAuth.servicesId ? { servicesId: v2Conn.appleAuth.servicesId } : {}),
+        usesAccountDefault: false,
+        ready: v2Conn.appleAuth.ready,
+        ...(!v2Conn.appleAuth.ready
+          ? { missingReason: 'Configure Apple sign-in credentials to enable.' }
+          : {}),
+      },
+      google: {
+        enabled: v2Conn.googleAuth.ready,
+        mode: v2Conn.googleAuth.source === 'app' ? 'custom' : 'account',
+        ...(v2Conn.googleAuth.clientId ? { clientId: v2Conn.googleAuth.clientId } : {}),
+        hasSecret: v2Conn.googleAuth.ready,
+        ready: v2Conn.googleAuth.ready,
+        ...(!v2Conn.googleAuth.ready
+          ? { missingReason: 'Configure Google OAuth credentials to enable.' }
+          : {}),
+      },
+    },
+    secrets: v2Conn.secrets.map((s) => ({
+      _id: String(s._id),
+      name: s.name,
+      target: s.target,
+      category: 'custom' as const,
+    })),
+  }
+
+  return (
+    <AppSettingsContent
+      app={app}
+      payload={payload}
+      liveMode
+      actions={{
+        configureAuth: async (args) => {
+          if (args.provider === 'apple') {
+            const res = await setAppConn({
+              appId,
+              appleAuth: args.enabled
+                ? { ...(args.servicesId ? { servicesId: args.servicesId } : {}) }
+                : null,
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (!args.enabled) {
+            const res = await setAppConn({
+              appId,
+              googleAuthDisabled: true,
+              googleAuth: null,
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (args.googleMode === 'custom') {
+            const clientId = args.clientId?.trim() || undefined
+            const clientSecret = args.clientSecret?.trim() || undefined
+            const clientSecretJson = args.clientSecretJson?.trim() || undefined
+            const hasSavedCustom = v2Conn.googleAuth.source === 'app'
+            const unchangedSavedCustom =
+              hasSavedCustom &&
+              !clientSecret &&
+              !clientSecretJson &&
+              (!clientId || clientId === v2Conn.googleAuth.clientId)
+
+            if (unchangedSavedCustom) {
+              const res = await setAppConn({ appId, googleAuthDisabled: false, sync: true })
+              return { syncedVars: res.synced?.convexSynced ?? [] }
+            }
+            if (!clientSecretJson && (!clientId || !clientSecret)) {
+              throw new Error(
+                'Enter both a Google OAuth Client ID and Client Secret (or upload client_secret.json).',
+              )
+            }
+            const res = await setAppConn({
+              appId,
+              googleAuthDisabled: false,
+              googleAuth: {
+                ...(clientId ? { clientId } : {}),
+                ...(clientSecret ? { clientSecret } : {}),
+                ...(clientSecretJson ? { clientSecretJson } : {}),
+              },
+              sync: true,
+            })
+            return { syncedVars: res.synced?.convexSynced ?? [] }
+          }
+
+          if (!account.googleAuth) {
+            throw new Error(
+              'Save Google OAuth defaults in Account Connections or switch to app-specific credentials.',
+            )
+          }
+          const res = await setAppConn({
+            appId,
+            googleAuthDisabled: false,
+            googleAuth: null,
+            sync: true,
+          })
+          return { syncedVars: res.synced?.convexSynced ?? [] }
+        },
+        checkLiveAuth: async () => (await checkLiveAuth({ appId })) as LiveAuthCheckResult,
+        setSecret: (args) => setSecret({ ...args, appId }),
+        removeSecret: (args) => removeSecret({ ...args, appId }),
+        syncApp: () => syncApp({ appId }),
+      }}
+      onClose={onClose}
+      showDangerZone={showDangerZone}
+    />
+  )
+}
+
 function LiveAppSettingsModalBody({
+  app,
+  onClose,
+  showDangerZone = false,
+}: {
+  app: AppItem
+  onClose: () => void
+  showDangerZone?: boolean
+}) {
+  if (app.isV2) {
+    return (
+      <LiveV2AppSettingsModalBody app={app} onClose={onClose} showDangerZone={showDangerZone} />
+    )
+  }
+  return (
+    <LiveLegacyAppSettingsModalBody app={app} onClose={onClose} showDangerZone={showDangerZone} />
+  )
+}
+
+function LiveLegacyAppSettingsModalBody({
   app,
   onClose,
   showDangerZone = false,
@@ -939,8 +1134,9 @@ function LiveAppSettingsModalBody({
       payload={payload}
       liveMode
       actions={{
-        configureAuth,
-        checkLiveAuth: async (args) => (await checkLiveAuth(args)) as LiveAuthCheckResult,
+        configureAuth: (args) => configureAuth({ ...args, appId: app._id as Id<'apps'> }),
+        checkLiveAuth: async () =>
+          (await checkLiveAuth({ appId: app._id as Id<'apps'> })) as LiveAuthCheckResult,
         setSecret,
         removeSecret,
         syncApp,

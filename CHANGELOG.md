@@ -2,6 +2,15 @@
 
 ## 2026-12-26
 
+### App visibility, private invites, and public Showcase
+Platforms: Web, iOS, Android, Mac, CLI, MCP, API
+
+Control who can view or collaborate on every app with Private, Unlisted, and Public visibility, permanent `/apps/:appId` links, email-based sharing, and a new web Showcase.
+
+- Set any app to **Private** (owner & invited emails only), **Unlisted** (anyone with the permanent link), or **Public** (featured on `/showcase`).
+- Invite collaborators by email as **Read only** (app overview & production downloads with zero GitHub/Convex details) or **Write** (adds previews, preview resume, and deployments).
+- Logged-out invitees see a minimal app invite screen with an **Accept Invite** flow that returns straight to the app after sign-up or sign-in; signed-in invitees see shared apps automatically in their Apps list with a **Read only** or **Collaborator** badge.
+
 ### Simplified payments, CLI billing links, and payments guide
 Platforms: Web, iOS, Android, Mac, CLI
 

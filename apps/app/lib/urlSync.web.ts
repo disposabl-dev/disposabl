@@ -4,6 +4,25 @@ import type { AppSection, InstallQueryTarget } from './urlSync'
 const VALID_TABS = new Set<TabId>(['chat', 'apps', 'guides'])
 const DRAFT_KEY = 'disposabl.pending_prompt.v1'
 
+export function appShareUrl(appId: string): string {
+  const origin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://www.disposabl.dev'
+  return `${origin}/apps/${encodeURIComponent(appId)}`
+}
+
+export function extractAppIdFromPath(pathname: string): string | null {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  const match = /^\/apps\/([^/]+)(?:\/(?:publish|settings))?$/i.exec(clean)
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
 export function isEmbeddedFrame(): boolean {
   if (typeof window === 'undefined') return false
   try {

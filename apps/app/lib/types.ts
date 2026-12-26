@@ -28,16 +28,32 @@ export type AppDeployment = {
   artifacts?: Array<{ fileId: string; name: string; url?: string }>
 }
 
+export type AppVisibility = 'private' | 'unlisted' | 'public'
+export type AppMemberRole = 'read' | 'write'
+export type AppAccessLevel = 'owner' | 'write' | 'read'
+
+export type AppMemberItem = {
+  memberId: string
+  appId: string
+  email: string
+  role: AppMemberRole
+  invitedAt: number
+}
+
 export type AppItem = {
   _id: string
   name: string
   slug: string
   packageName?: string
   iconUrl?: string
+  url?: string
   platforms: PlatformKey[]
   features?: Array<'authentication'>
-  githubOwner: string
-  githubRepoName: string
+  githubOwner?: string
+  githubRepoName?: string
+  visibility?: AppVisibility
+  access?: AppAccessLevel
+  isV2?: boolean
   _creationTime: number
   deployments: AppDeployment[]
   activePreviewCount: number
@@ -84,7 +100,9 @@ export type AppPreviewItem = {
   _id: string
   previewSlug: string
   branchId?: string
+  url?: string
   status: 'pending' | 'published' | 'archived'
+  archivedAt?: number
   _creationTime: number
   deployments: AppDeployment[]
   proofUrls: AppPreviewProof[]

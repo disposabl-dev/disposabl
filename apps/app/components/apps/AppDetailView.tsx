@@ -7,6 +7,7 @@ import {
   resolveStoreUrl,
 } from '../../lib/appDistribution'
 import { copyText, hapticNotification, hapticSelection, openExternalUrl } from '../../lib/native'
+import { appShareUrl as buildAppShareUrl } from '../../lib/urlSync'
 import {
   formatRelativeTime,
   humanizePreviewSlug,
@@ -74,12 +75,14 @@ export function AppDetailView({
     isDemo,
     isAuthenticated,
     deleteApp,
+    resumePreview,
     selectApp,
     launchPromptInChat,
     openInstallSheet,
     openPublishSheet,
     openDomainsSheet,
     openAppSettingsSheet,
+    openShareSheet,
     openNearbySheet,
     showToast,
   } = useWorkspace()
@@ -91,19 +94,29 @@ export function AppDetailView({
   const [errorInspect, setErrorInspect] = useState<AppDeployment | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const [resumingPreviewId, setResumingPreviewId] = useState<string | null>(null)
+
+  const access = app.access ?? 'owner'
+  const isOwner = access === 'owner'
+  const canWrite = access === 'owner' || access === 'write'
+  const visibility = app.visibility ?? 'private'
+  const appShareUrl = buildAppShareUrl(app._id)
 
   const webDep = app.deployments.find((d) => d.platform === 'web')
   const iosDep = app.deployments.find((d) => d.platform === 'ios')
   const androidDep = app.deployments.find((d) => d.platform === 'android')
-  const devSurfaces = DEV_PLATFORMS.filter((d) => app.platforms.includes(d.key))
+  const devSurfaces = isOwner ? DEV_PLATFORMS.filter((d) => app.platforms.includes(d.key)) : []
   const canInstallNearby =
     IS_MACOS && (app.platforms.includes('ios') || app.platforms.includes('android'))
-  const hasMobileStores = app.platforms.includes('ios') || app.platforms.includes('android')
-  const showPreviewControls = activeAppPreviews.length > 5 || Boolean(previewSearch)
+  const hasMobileStores =
+    isOwner && !app.isV2 && (app.platforms.includes('ios') || app.platforms.includes('android'))
+  const visiblePreviews = canWrite ? activeAppPreviews : []
+  const showPreviewControls = canWrite && (visiblePreviews.length > 5 || Boolean(previewSearch))
 
   const filteredPreviews = useMemo(() => {
+    if (!canWrite) return []
     const q = previewSearch.trim().toLowerCase()
-    return activeAppPreviews.filter((p) => {
+    return visiblePreviews.filter((p) => {
       if (previewFilter === 'open' && p.status === 'archived') return false
       if (previewFilter === 'archived' && p.status !== 'archived') return false
       return (
@@ -113,7 +126,25 @@ export function AppDetailView({
         (p.branchId ?? '').toLowerCase().includes(q)
       )
     })
-  }, [activeAppPreviews, previewFilter, previewSearch])
+  }, [canWrite, previewFilter, previewSearch, visiblePreviews])
+
+  const handleResumePreview = async (prev: AppPreviewItem) => {
+    if (resumingPreviewId) return
+    hapticSelection()
+    setResumingPreviewId(prev._id)
+    try {
+      await resumePreview(prev._id)
+      showToast(`Resumed ${humanizePreviewSlug(prev.previewSlug)}`, 'success')
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'data' in err && typeof err.data === 'string'
+          ? err.data
+          : 'Could not resume preview'
+      showToast(msg, 'error')
+    } finally {
+      setResumingPreviewId(null)
+    }
+  }
 
   const handlePlatformClick = (
     target: PlatformKey,
@@ -123,9 +154,15 @@ export function AppDetailView({
     siblings?: AppDeployment[],
   ) => {
     hapticSelection()
-    if (dep && (dep.status === 'error' || dep.status === 'failed')) return setErrorInspect(dep)
-    if (!app.platforms.includes(target) && !isPreview)
-      return launchPromptInChat(`Enable ${target} builds for ${app.name}`, { autoSend: false })
+    if (dep && (dep.status === 'error' || dep.status === 'failed')) {
+      if (canWrite) setErrorInspect(dep)
+      return
+    }
+    if (!app.platforms.includes(target) && !isPreview) {
+      if (isOwner)
+        launchPromptInChat(`Enable ${target} builds for ${app.name}`, { autoSend: false })
+      return
+    }
     if (target === 'web') {
       if (dep?.url && embeddedInSplit && onSelectPreviewUrl) {
         if (selectedPreviewUrl === dep.url) void openExternalUrl(dep.url)
@@ -141,8 +178,10 @@ export function AppDetailView({
         const officialUrl = resolveStoreUrl(app, target, dep?.url)
         if (officialUrl) {
           void openExternalUrl(officialUrl)
-        } else {
+        } else if (hasMobileStores) {
           openPublishSheet({ app, store: target === 'ios' ? 'apple' : 'play' })
+        } else {
+          showToast('Store listing not available yet')
         }
         return
       }
@@ -192,7 +231,7 @@ export function AppDetailView({
   const prodSelected = Boolean(
     embeddedInSplit && (!selectedPreviewUrl || (webDep?.url && selectedPreviewUrl === webDep.url)),
   )
-  const primaryLiveUrl = webDep?.status === 'success' ? webDep.url : undefined
+  const primaryLiveUrl = (webDep?.status === 'success' ? webDep.url : undefined) ?? app.url
   const platformSummary = visibleProdPlatforms
     .map((k) => PLATFORM_DISPLAY_NAMES[k] ?? k)
     .join(' · ')
@@ -208,8 +247,19 @@ export function AppDetailView({
             style={{ gap: 14, flex: '1 1 240px', minWidth: 'min(100%, 220px)' }}
           >
             <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={56} />
-            <div className="ds-col" style={{ flex: 1, minWidth: 0, gap: 3 }}>
-              <h2 className="ds-detail-hero-title ds-truncate">{app.name}</h2>
+            <div className="ds-col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
+              <div className="ds-row" style={{ gap: 8, minWidth: 0, flexWrap: 'wrap' }}>
+                <h2 className="ds-detail-hero-title ds-truncate">{app.name}</h2>
+                {access === 'read' ? (
+                  <span className="ds-access-badge">Read only</span>
+                ) : access === 'write' ? (
+                  <span className="ds-access-badge is-write">Collaborator</span>
+                ) : visibility === 'public' ? (
+                  <span className="ds-access-badge is-public">Public</span>
+                ) : visibility === 'unlisted' ? (
+                  <span className="ds-access-badge">Unlisted</span>
+                ) : null}
+              </div>
               <span className="ds-detail-hero-meta ds-truncate">
                 {platformSummary ? `${platformSummary} · ` : ''}
                 {formatRelativeTime(app.lastActivityAt)}
@@ -231,140 +281,199 @@ export function AppDetailView({
                 <Glyph name="external" size={13.5} />
               </button>
             ) : null}
-            <button
-              type="button"
-              className={`ds-btn ${primaryLiveUrl ? 'ds-secondary-pill' : 'ds-coral-pill'}`}
-              aria-label={`Edit ${app.name} in Chat`}
-              onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
-              style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
-            >
-              <Glyph name="chat" size={14} />
-              <span>Edit in Chat</span>
-            </button>
-            <Menu.Root>
-              <Menu.Trigger
-                className="ds-btn ds-icon-circle-sm"
-                aria-label={`More actions for ${app.name}`}
-              >
-                <Glyph name="more" size={16} />
-              </Menu.Trigger>
-              <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
-                <Menu.Item
-                  className="ds-menu-item"
+            {isOwner ? (
+              <>
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill"
+                  aria-label={`Share ${app.name}`}
                   onClick={() => {
                     hapticSelection()
-                    openAppSettingsSheet({ app })
+                    openShareSheet({ app })
                   }}
+                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
                 >
-                  <Menu.ItemIcon ios={{ name: 'gearshape' }}>
-                    <Glyph name="settings" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>App settings</span>
-                </Menu.Item>
-                <Menu.Item
-                  className="ds-menu-item"
-                  onClick={() => {
-                    hapticSelection()
-                    openDomainsSheet({ app })
-                  }}
+                  <Glyph name="share" size={14} />
+                  <span>Share</span>
+                </button>
+                <button
+                  type="button"
+                  className={`ds-btn ${primaryLiveUrl ? 'ds-secondary-pill' : 'ds-coral-pill'}`}
+                  aria-label={`Edit ${app.name} in Chat`}
+                  onClick={() => launchPromptInChat(`Update ${app.name}: `, { autoSend: false })}
+                  style={{ minHeight: 38, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
                 >
-                  <Menu.ItemIcon ios={{ name: 'globe' }}>
-                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>Custom domains</span>
-                </Menu.Item>
-                {hasMobileStores ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => {
-                      hapticSelection()
-                      openPublishSheet({
-                        app,
-                        store: app.platforms.includes('ios') ? 'apple' : 'play',
-                      })
-                    }}
+                  <Glyph name="chat" size={14} />
+                  <span>Edit in Chat</span>
+                </button>
+                <Menu.Root>
+                  <Menu.Trigger
+                    className="ds-btn ds-icon-circle-sm"
+                    aria-label={`More actions for ${app.name}`}
                   >
-                    <Menu.ItemIcon ios={{ name: 'square.and.arrow.up' }}>
-                      <Glyph name="share" size={14} color="var(--ds-ink-secondary)" />
-                    </Menu.ItemIcon>
-                    <span>Publish to stores</span>
-                  </Menu.Item>
-                ) : null}
-                {canInstallNearby ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => {
-                      hapticSelection()
-                      openNearbySheet({
-                        app,
-                        iosUrl: iosDep?.url,
-                        androidUrl: androidDep?.url,
-                        platform: app.platforms.includes('ios') ? 'ios' : 'android',
-                      })
-                    }}
-                  >
-                    <Menu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
-                      <Glyph name="device-install" size={14} color="var(--ds-ink-secondary)" />
-                    </Menu.ItemIcon>
-                    <span>Install nearby</span>
-                  </Menu.Item>
-                ) : null}
-                <Menu.Item
-                  className="ds-menu-item"
+                    <Glyph name="more" size={16} />
+                  </Menu.Trigger>
+                  <Menu.Popup sideOffset={6} align="end" className="ds-menu-popup">
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        hapticSelection()
+                        openShareSheet({ app })
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'person.2' }}>
+                        <Glyph name="share" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>Share &amp; visibility</span>
+                    </Menu.Item>
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        hapticSelection()
+                        openAppSettingsSheet({ app })
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'gearshape' }}>
+                        <Glyph name="settings" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>App settings</span>
+                    </Menu.Item>
+                    {!app.isV2 ? (
+                      <Menu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          openDomainsSheet({ app })
+                        }}
+                      >
+                        <Menu.ItemIcon ios={{ name: 'globe' }}>
+                          <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                        </Menu.ItemIcon>
+                        <span>Custom domains</span>
+                      </Menu.Item>
+                    ) : null}
+                    {hasMobileStores ? (
+                      <Menu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          openPublishSheet({
+                            app,
+                            store: app.platforms.includes('ios') ? 'apple' : 'play',
+                          })
+                        }}
+                      >
+                        <Menu.ItemIcon ios={{ name: 'square.and.arrow.up' }}>
+                          <Glyph name="share" size={14} color="var(--ds-ink-secondary)" />
+                        </Menu.ItemIcon>
+                        <span>Publish to stores</span>
+                      </Menu.Item>
+                    ) : null}
+                    {canInstallNearby ? (
+                      <Menu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          openNearbySheet({
+                            app,
+                            iosUrl: iosDep?.url,
+                            androidUrl: androidDep?.url,
+                            platform: app.platforms.includes('ios') ? 'ios' : 'android',
+                          })
+                        }}
+                      >
+                        <Menu.ItemIcon ios={{ name: 'iphone.and.arrow.forward' }}>
+                          <Glyph name="device-install" size={14} color="var(--ds-ink-secondary)" />
+                        </Menu.ItemIcon>
+                        <span>Install nearby</span>
+                      </Menu.Item>
+                    ) : null}
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        void copyText(appShareUrl)
+                        hapticSelection()
+                        showToast('Link copied', 'success')
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'doc.on.doc' }}>
+                        <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>Copy link</span>
+                    </Menu.Item>
+                    <Menu.Item
+                      className="ds-menu-item"
+                      onClick={() => {
+                        hapticSelection()
+                        setQrOpen(true)
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'qrcode' }}>
+                        <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
+                      </Menu.ItemIcon>
+                      <span>Share QR code</span>
+                    </Menu.Item>
+                    {devSurfaces.length > 0 ? (
+                      <Menu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          setDevOpen((v) => !v)
+                        }}
+                      >
+                        <Menu.ItemIcon ios={{ name: 'terminal' }}>
+                          <PlatformIcon platform="mcp" size={14} />
+                        </Menu.ItemIcon>
+                        <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
+                      </Menu.Item>
+                    ) : null}
+                    <Menu.Separator
+                      style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
+                    />
+                    <Menu.Item
+                      className="ds-menu-item is-danger"
+                      onClick={() => {
+                        hapticNotification('warning')
+                        setDeleteOpen(true)
+                      }}
+                    >
+                      <Menu.ItemIcon ios={{ name: 'trash' }}>
+                        <Glyph name="trash" size={14} color="var(--ds-error)" />
+                      </Menu.ItemIcon>
+                      <span>Delete app</span>
+                    </Menu.Item>
+                  </Menu.Popup>
+                </Menu.Root>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="ds-btn ds-secondary-pill"
+                  aria-label={`Copy link for ${app.name}`}
                   onClick={() => {
-                    void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
+                    void copyText(appShareUrl)
                     hapticSelection()
                     showToast('Link copied', 'success')
                   }}
+                  style={{ minHeight: 44, padding: '0 14px', borderRadius: 8, fontSize: 13.5 }}
                 >
-                  <Menu.ItemIcon ios={{ name: 'doc.on.doc' }}>
-                    <Glyph name="copy" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
+                  <Glyph name="copy" size={14} />
                   <span>Copy link</span>
-                </Menu.Item>
-                <Menu.Item
-                  className="ds-menu-item"
+                </button>
+                <button
+                  type="button"
+                  className="ds-btn ds-icon-circle-sm"
+                  aria-label={`Share QR code for ${app.name}`}
                   onClick={() => {
                     hapticSelection()
                     setQrOpen(true)
                   }}
                 >
-                  <Menu.ItemIcon ios={{ name: 'qrcode' }}>
-                    <Glyph name="qr" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>Share QR code</span>
-                </Menu.Item>
-                {devSurfaces.length > 0 ? (
-                  <Menu.Item
-                    className="ds-menu-item"
-                    onClick={() => {
-                      hapticSelection()
-                      setDevOpen((v) => !v)
-                    }}
-                  >
-                    <Menu.ItemIcon ios={{ name: 'terminal' }}>
-                      <PlatformIcon platform="mcp" size={14} />
-                    </Menu.ItemIcon>
-                    <span>{devOpen ? 'Hide agent endpoints' : 'Agent & API endpoints'}</span>
-                  </Menu.Item>
-                ) : null}
-                <Menu.Separator
-                  style={{ height: 1, margin: '4px 6px', backgroundColor: 'var(--ds-border)' }}
-                />
-                <Menu.Item
-                  className="ds-menu-item is-danger"
-                  onClick={() => {
-                    hapticNotification('warning')
-                    setDeleteOpen(true)
-                  }}
-                >
-                  <Menu.ItemIcon ios={{ name: 'trash' }}>
-                    <Glyph name="trash" size={14} color="var(--ds-error)" />
-                  </Menu.ItemIcon>
-                  <span>Delete app</span>
-                </Menu.Item>
-              </Menu.Popup>
-            </Menu.Root>
+                  <Glyph name="qr" size={15} />
+                </button>
+              </>
+            )}
           </div>
         </header>
       ) : null}
@@ -380,19 +489,33 @@ export function AppDetailView({
 
       <div className="ds-row-between" style={{ flexWrap: 'wrap' }}>
         <div className="ds-row" style={{ gap: 6, minWidth: 0 }}>
-          <span className="ds-eyebrow">Releases</span>
-          {activeAppPreviews.length > 0 ? (
+          <span className="ds-eyebrow">{canWrite ? 'Releases' : 'Downloads'}</span>
+          {canWrite && visiblePreviews.length > 0 ? (
             <span
               className="ds-tabular"
               style={{ fontSize: 12, fontWeight: 600, color: 'var(--ds-ink-muted)' }}
             >
-              · {1 + activeAppPreviews.length}
+              · {1 + visiblePreviews.length}
             </span>
           ) : null}
         </div>
 
-        {embeddedInSplit ? (
+        {embeddedInSplit && isOwner ? (
           <div className="ds-row" style={{ gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="ds-btn ds-secondary-pill"
+              aria-label={`Share ${app.name}`}
+              onClick={() => {
+                hapticSelection()
+                openShareSheet({ app })
+              }}
+              style={{ minHeight: 44, padding: '0 12px', fontSize: 12.5, borderRadius: 9 }}
+            >
+              <Glyph name="share" size={13} />
+              <span>Share</span>
+            </button>
+
             {hasMobileStores ? (
               <button
                 type="button"
@@ -446,18 +569,20 @@ export function AppDetailView({
                   </Menu.ItemIcon>
                   <span>App settings</span>
                 </Menu.Item>
-                <Menu.Item
-                  className="ds-menu-item"
-                  onClick={() => {
-                    hapticSelection()
-                    openDomainsSheet({ app })
-                  }}
-                >
-                  <Menu.ItemIcon ios={{ name: 'globe' }}>
-                    <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
-                  </Menu.ItemIcon>
-                  <span>Custom domains</span>
-                </Menu.Item>
+                {!app.isV2 ? (
+                  <Menu.Item
+                    className="ds-menu-item"
+                    onClick={() => {
+                      hapticSelection()
+                      openDomainsSheet({ app })
+                    }}
+                  >
+                    <Menu.ItemIcon ios={{ name: 'globe' }}>
+                      <Glyph name="globe" size={14} color="var(--ds-ink-secondary)" />
+                    </Menu.ItemIcon>
+                    <span>Custom domains</span>
+                  </Menu.Item>
+                ) : null}
                 {canInstallNearby ? (
                   <Menu.Item
                     className="ds-menu-item"
@@ -479,7 +604,7 @@ export function AppDetailView({
                 <Menu.Item
                   className="ds-menu-item"
                   onClick={() => {
-                    void copyText(webDep?.url || `https://${app.slug}.disposabl.dev`)
+                    void copyText(appShareUrl)
                     hapticSelection()
                     showToast('Link copied', 'success')
                   }}
@@ -592,17 +717,19 @@ export function AppDetailView({
             </div>
           </div>
           <div className="ds-row" style={{ gap: 6 }}>
-            <button
-              type="button"
-              className="ds-btn ds-primary-pill ds-pill-sm"
-              onClick={() => {
-                const p = errorInspect.platform
-                setErrorInspect(null)
-                launchPromptInChat(`Fix the ${p} build error for ${app.name}`, { autoSend: true })
-              }}
-            >
-              Fix in Chat
-            </button>
+            {isOwner ? (
+              <button
+                type="button"
+                className="ds-btn ds-primary-pill ds-pill-sm"
+                onClick={() => {
+                  const p = errorInspect.platform
+                  setErrorInspect(null)
+                  launchPromptInChat(`Fix the ${p} build error for ${app.name}`, { autoSend: true })
+                }}
+              >
+                Fix in Chat
+              </button>
+            ) : null}
             <button
               type="button"
               className="ds-btn ds-ghost-icon"
@@ -702,10 +829,16 @@ export function AppDetailView({
                     onReadyPress={() =>
                       handlePlatformClick(plat, dep, false, 'Production', app.deployments)
                     }
-                    onFixError={(failed) =>
-                      launchPromptInChat(`Fix the ${failed.platform} build error for ${app.name}`, {
-                        autoSend: true,
-                      })
+                    onFixError={
+                      isOwner
+                        ? (failed) =>
+                            launchPromptInChat(
+                              `Fix the ${failed.platform} build error for ${app.name}`,
+                              {
+                                autoSend: true,
+                              },
+                            )
+                        : undefined
                     }
                   />
                 )
@@ -780,6 +913,17 @@ export function AppDetailView({
                 </button>
 
                 <div className="ds-row" style={{ gap: 2, flexShrink: 0 }}>
+                  {prev.status === 'archived' && app.isV2 ? (
+                    <button
+                      type="button"
+                      className="ds-btn ds-secondary-pill"
+                      disabled={resumingPreviewId === prev._id}
+                      onClick={() => void handleResumePreview(prev)}
+                      style={{ minHeight: 44, padding: '0 12px', fontSize: 12, borderRadius: 8 }}
+                    >
+                      {resumingPreviewId === prev._id ? 'Resuming…' : 'Resume'}
+                    </button>
+                  ) : null}
                   {visiblePrevDeps.map((dep) => (
                     <PlatformStatusChip
                       key={dep._id}
@@ -789,11 +933,14 @@ export function AppDetailView({
                       onReadyPress={() =>
                         handlePlatformClick(dep.platform, dep, true, title, prev.deployments)
                       }
-                      onFixError={(failed) =>
-                        launchPromptInChat(
-                          `Fix the ${failed.platform} build error on preview ${prev.previewSlug} for ${app.name}`,
-                          { autoSend: true },
-                        )
+                      onFixError={
+                        isOwner
+                          ? (failed) =>
+                              launchPromptInChat(
+                                `Fix the ${failed.platform} build error on preview ${prev.previewSlug} for ${app.name}`,
+                                { autoSend: true },
+                              )
+                          : undefined
                       }
                     />
                   ))}

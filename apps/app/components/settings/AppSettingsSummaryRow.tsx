@@ -92,6 +92,9 @@ export function AppSettingsSummaryRow({
   isAuthenticated: boolean
   onOpenSettings: () => void
 }) {
+  if (app.isV2 || (app.access ?? 'owner') !== 'owner') {
+    return null
+  }
   if (
     !isDemo &&
     isAuthenticated &&

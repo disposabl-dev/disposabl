@@ -201,7 +201,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     const iosDep = summary?.deployments.find((d) => d.platform === "ios");
     expect(webDep?.url).toBe("https://nova.disposabl.xyz");
     expect(iosDep?.type).toBe("ota");
-    expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1`);
+    expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1&app=${appId}`);
     expect(iosDep?.artifacts).toHaveLength(2);
 
     // 4. Preview job creates v2Preview lazily, publishes on web success, and resolves via gateway + feedback relay
@@ -485,7 +485,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     });
     const iosDep = (await authed.query(api.v2.deployments.index.list, { appId })).find((d) => d.platform === "ios");
     expect(iosDep?.type).toBe("ota");
-    expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1`);
+    expect(iosDep?.url).toBe(`${TEST_SITE_URL}/download?file=b2_file_1&app=${appId}`);
 
     // 3. Removing Android mid-build must STILL complete the already-in-flight build row
     await t.mutation(internal.v2.deployments.internal.reportJob, {

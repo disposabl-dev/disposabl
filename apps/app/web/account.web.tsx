@@ -1,7 +1,7 @@
 import { usePageParams } from '@disposabl/kit/client/auth/web'
 import { Head, usePathname } from 'one'
 import { api } from '../../../packages/backend/convex/_generated/api'
-import { AuthPage } from '../components/auth/AuthPage.web'
+import { AuthPage, sanitizeReturnTo } from '../components/auth/AuthPage.web'
 import { McpConsentPage } from '../components/auth/McpConsentPage.web'
 import { authenticationEnabled, project } from '../lib/features'
 
@@ -17,8 +17,7 @@ export default function AccountRoute() {
 
   const label = pageTitles[path]
   const title = label ? `${label} · ${project.name}` : project.name
-  const returnTo =
-    redirect && /^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ? redirect : undefined
+  const returnTo = sanitizeReturnTo(redirect)
 
   return (
     <>

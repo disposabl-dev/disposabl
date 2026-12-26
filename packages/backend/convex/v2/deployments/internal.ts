@@ -4,7 +4,7 @@ import { components } from "../../_generated/api";
 import type { Doc, Id } from "../../_generated/dataModel";
 import { env, type MutationCtx, type QueryCtx } from "../../_generated/server";
 import { GITHUB_ACTIONS_ISSUER } from "../../constants";
-import { internalMutation, platform } from "../../functions";
+import { internalMutation, internalQuery, platform } from "../../functions";
 import {
   appOrigin,
   artifactFilename,
@@ -16,6 +16,7 @@ import {
 } from "../../lib/core";
 import { v2Deployment, v2Preview } from "../../machines";
 import { deploymentType, platform as platformValidator } from "../../states";
+import { resolveAppAccess } from "../apps/access";
 import { readAccount } from "../lib/account";
 import { appConvex } from "../lib/convex";
 import { appGithub } from "../lib/github";
@@ -46,13 +47,14 @@ export const v2DeploymentView = v.object({
 });
 export type V2DeploymentView = Infer<typeof v2DeploymentView>;
 
-const artifactUrl = (fileId: string) => `${env.CONVEX_SITE_URL}/download?file=${fileId}`;
+const artifactUrl = (fileId: string, appId: Id<"v2Apps">) =>
+  `${env.CONVEX_SITE_URL}/download?file=${encodeURIComponent(fileId)}&app=${encodeURIComponent(String(appId))}`;
 
 export function presentV2Deployment(d: Doc<"v2Deployments">): V2DeploymentView {
   const { state, _id, _creationTime, appId, previewId, platform, commitSha, type } = d;
   const artifacts =
     state.kind === "success" && state.artifacts?.length
-      ? state.artifacts.map((a) => ({ fileId: a.fileId, name: a.name, url: artifactUrl(a.fileId) }))
+      ? state.artifacts.map((a) => ({ fileId: a.fileId, name: a.name, url: artifactUrl(a.fileId, appId) }))
       : undefined;
   const url = state.kind === "success" ? (state.url ?? artifacts?.[0]?.url) : undefined;
   return {
@@ -110,19 +112,47 @@ export async function latestV2Deployments(
   appId: Id<"v2Apps">,
   previewId?: Id<"v2Previews">,
   platforms?: ReadonlyArray<Doc<"v2Deployments">["platform"]>,
+  opts?: { onlySuccess?: boolean },
 ): Promise<V2DeploymentView[]> {
   const targets = previewId
     ? (["web"] as const)
     : platforms
       ? PLATFORMS.filter((p) => p === "web" || platforms.includes(p))
       : PLATFORMS;
+  const onlySuccess = Boolean(opts?.onlySuccess);
   const rows = await Promise.all(
     targets.map(async (plat) => {
-      const latest = await ctx.db
-        .query("v2Deployments")
-        .withIndex("by_target", (q) => q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat))
-        .order("desc")
-        .first();
+      let latest: Doc<"v2Deployments"> | null;
+      if (onlySuccess) {
+        const [latestNative, latestOta] = await Promise.all([
+          ctx.db
+            .query("v2Deployments")
+            .withIndex("by_target_and_status", (q) =>
+              q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat).eq("type", "native").eq("state.kind", "success"),
+            )
+            .order("desc")
+            .first(),
+          ctx.db
+            .query("v2Deployments")
+            .withIndex("by_target_and_status", (q) =>
+              q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat).eq("type", "ota").eq("state.kind", "success"),
+            )
+            .order("desc")
+            .first(),
+        ]);
+        latest =
+          latestNative && latestOta
+            ? latestOta.state.runId >= latestNative.state.runId
+              ? latestOta
+              : latestNative
+            : (latestNative ?? latestOta);
+      } else {
+        latest = await ctx.db
+          .query("v2Deployments")
+          .withIndex("by_target", (q) => q.eq("appId", appId).eq("previewId", previewId).eq("platform", plat))
+          .order("desc")
+          .first();
+      }
       if (!latest) return null;
       const presented = presentV2Deployment(latest);
       if (latest.type === "ota" && !presented.url && (plat === "ios" || plat === "android")) {
@@ -261,15 +291,71 @@ export const list = platform.internalQuery({
   returns: v.array(v2DeploymentView),
   handler: async (ctx, { userId, appId, previewId }) => {
     const app = await ctx.db.get("v2Apps", appId);
-    if (!app || app.userId !== userId) return [];
+    if (!app) return [];
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind !== "owner" && access.kind !== "write" && access.kind !== "read") return [];
+    if (previewId && access.kind === "read") return [];
     let origin = appOrigin(app.state.slug);
     if (previewId) {
       const preview = await ctx.db.get("v2Previews", previewId);
       if (!preview || preview.appId !== appId) return [];
       origin = `https://${preview.hostname}`;
     }
-    const deps = await latestV2Deployments(ctx, appId, previewId, app.platforms);
+    const deps = await latestV2Deployments(ctx, appId, previewId, app.platforms, {
+      onlySuccess: access.kind === "read",
+    });
     return deps.map((d) => brandDeployment(d, origin));
+  },
+});
+
+export const resolveDownloadOwner = internalQuery({
+  args: { fileId: v.string(), appId: v.string(), userId: v.union(v.id("users"), v.null()) },
+  returns: v.union(
+    v.object({ kind: v.literal("ok"), ownerId: v.id("users") }),
+    v.object({ kind: v.literal("auth_required") }),
+    v.null(),
+  ),
+  handler: async (ctx, { fileId, appId, userId }) => {
+    const normalizedId = ctx.db.normalizeId("v2Apps", appId);
+    if (!normalizedId) return null;
+    const app = await ctx.db.get("v2Apps", normalizedId);
+    if (!app) return null;
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind === "invite_gate" || (access.kind === "none" && !userId)) {
+      return { kind: "auth_required" as const };
+    }
+    if (access.kind === "none") return null;
+
+    const allowPreviews = access.kind === "owner" || access.kind === "write";
+    for (const plat of ["ios", "android", "macos"] as const) {
+      const prodRows = await ctx.db
+        .query("v2Deployments")
+        .withIndex("by_target_and_status", (q) =>
+          q.eq("appId", app._id).eq("previewId", undefined).eq("platform", plat).eq("type", "native").eq("state.kind", "success"),
+        )
+        .order("desc")
+        .take(20);
+      if (prodRows.some((d) => d.state.kind === "success" && d.state.artifacts?.some((a) => a.fileId === fileId))) {
+        return { kind: "ok" as const, ownerId: app.userId };
+      }
+    }
+    if (allowPreviews) {
+      // Descending order on by_commit (["appId", "previewId", ...]) visits non-undefined previewIds first,
+      // so production rows never crowd out preview deployments.
+      const previewRows = await ctx.db
+        .query("v2Deployments")
+        .withIndex("by_commit", (q) => q.eq("appId", app._id))
+        .order("desc")
+        .take(200);
+      if (
+        previewRows.some(
+          (d) => d.previewId !== undefined && d.state.kind === "success" && d.state.artifacts?.some((a) => a.fileId === fileId),
+        )
+      ) {
+        return { kind: "ok" as const, ownerId: app.userId };
+      }
+    }
+    return null;
   },
 });
 

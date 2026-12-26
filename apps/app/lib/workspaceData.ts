@@ -4,8 +4,10 @@ import { api } from '../../../packages/backend/convex/_generated/api'
 import type { Id } from '../../../packages/backend/convex/_generated/dataModel'
 import { isEmbeddedFrame } from './urlSync'
 import type {
+  AppAccessLevel,
   AppItem,
   AppPreviewItem,
+  AppVisibility,
   ChatMessageItem,
   ConnectionsState,
   PlatformKey,
@@ -22,6 +24,8 @@ export const SAMPLE_APPS: AppItem[] = [
     features: ['authentication'],
     githubOwner: 'disposabl',
     githubRepoName: 'snowglobe-3d',
+    visibility: 'private',
+    access: 'owner',
     _creationTime: NOW - 86_400_000 * 4,
     activePreviewCount: 2,
     lastActivityAt: NOW - 120_000,
@@ -76,6 +80,8 @@ export const SAMPLE_APPS: AppItem[] = [
     features: [],
     githubOwner: 'disposabl',
     githubRepoName: 'neon-drift',
+    visibility: 'unlisted',
+    access: 'owner',
     _creationTime: NOW - 86_400_000 * 9,
     activePreviewCount: 1,
     lastActivityAt: NOW - 3_900_000,
@@ -110,6 +116,8 @@ export const SAMPLE_APPS: AppItem[] = [
     features: ['authentication'],
     githubOwner: 'disposabl',
     githubRepoName: 'inbox-zero',
+    visibility: 'public',
+    access: 'owner',
     _creationTime: NOW - 86_400_000 * 14,
     activePreviewCount: 0,
     lastActivityAt: NOW - 86_400_000,
@@ -182,6 +190,8 @@ export type WorkspaceBackendData = {
     features: Array<'authentication'>
   }) => Promise<string>
   deleteApp: (appId: string) => Promise<void>
+  updateAppVisibility: (appId: string, visibility: AppVisibility) => Promise<void>
+  resumePreview: (previewId: string) => Promise<void>
   activeAppPreviews: AppPreviewItem[]
   connections: ConnectionsState
   connectionsLoaded: boolean
@@ -316,6 +326,8 @@ export function createOfflineWorkspaceActions(options?: {
   return {
     createApp: fail,
     deleteApp: fail,
+    updateAppVisibility: fail,
+    resumePreview: fail,
     sendChatMessage: fail,
   }
 }
@@ -352,6 +364,8 @@ export function useOfflineWorkspaceData(
       appsLoading: false,
       createApp: actions.createApp,
       deleteApp: actions.deleteApp,
+      updateAppVisibility: actions.updateAppVisibility,
+      resumePreview: actions.resumePreview,
       activeAppPreviews: [],
       connections: EMPTY_CONNECTIONS,
       connectionsLoaded: true,
@@ -383,7 +397,7 @@ export function useOfflineWorkspaceData(
  * Live Convex backend hook (ONLY mount when inside a confirmed ConvexProvider!).
  */
 export function useLiveWorkspaceData(
-  selectedAppSlug: string | null,
+  selectedAppKey: string | null,
   options: { chatVisible?: boolean; previewsVisible?: boolean; authReady?: boolean } = {},
 ): WorkspaceBackendData {
   const { chatVisible = true, previewsVisible = true, authReady = true } = options
@@ -395,13 +409,15 @@ export function useLiveWorkspaceData(
     threadId: string | null
   } | null>(null)
 
-  const liveApps = useQuery(api.apps.index.list, {})
+  const liveApps = useQuery(api.v2.apps.index.list, {})
   const liveAccount = useQuery(api.auth.account, {})
   const [liveBalance, setLiveBalance] = useState<{ credits: number; plan: string | null } | null>(
     null,
   )
-  const createAction = useAction(api.apps.index.create)
-  const deleteAction = useAction(api.apps.index.delete)
+  const createAction = useAction(api.v2.apps.index.create)
+  const updateAction = useAction(api.v2.apps.index.update)
+  const deleteAction = useAction(api.v2.apps.index.delete)
+  const resumePreviewAction = useAction(api.v2.previews.index.resume)
   const liveConnections = useQuery(api.v2.connections.index.get, {})
   const startFlow = useAction(api.v2.connections.index.startFlow)
   const openPaymentCheckout = useAction(api.payments.open)
@@ -621,24 +637,56 @@ export function useLiveWorkspaceData(
   const apps: AppItem[] = useMemo(() => {
     if (!liveApps) return []
     return liveApps.map((entry) => ({
-      ...entry.app,
-      _id: String(entry.app._id),
-      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
-      activePreviewCount: entry.activePreviewCount,
+      _id: String(entry.app.appId),
+      name: entry.app.name,
+      slug: entry.app.slug,
+      ...(entry.app.packageName ? { packageName: entry.app.packageName } : {}),
+      ...(entry.app.iconUrl ? { iconUrl: entry.app.iconUrl } : {}),
+      ...(entry.app.url ? { url: entry.app.url } : {}),
+      platforms: entry.app.platforms as PlatformKey[],
+      features: entry.app.features.filter((f): f is 'authentication' => f === 'authentication'),
+      ...(entry.app.github
+        ? { githubOwner: entry.app.github.owner, githubRepoName: entry.app.github.repoName }
+        : {}),
+      visibility: entry.app.visibility as AppVisibility,
+      access: entry.app.access as AppAccessLevel,
+      isV2: true,
+      _creationTime: entry.app.createdAt,
+      deployments: entry.deployments.map((d) => ({
+        _id: String(d._id),
+        platform: d.platform as PlatformKey,
+        environment: (d.previewId ? 'preview' : 'production') as 'preview' | 'production',
+        status: d.status,
+        type: d.type,
+        commitSha: d.commitSha,
+        ...(d.url ? { url: d.url } : {}),
+        ...(d.errorMessage ? { errorMessage: d.errorMessage } : {}),
+        updatedAt: d.updatedAt,
+        ...(d.artifacts ? { artifacts: d.artifacts } : {}),
+      })),
+      activePreviewCount: entry.previewCount,
       lastActivityAt: entry.lastActivityAt,
     }))
   }, [liveApps])
 
-  const activeLiveAppId = useMemo(() => {
-    const found = selectedAppSlug ? apps.find((a) => a.slug === selectedAppSlug) : null
-    const id = (found ?? apps[0])?._id ?? null
-    if (!id || id.startsWith('sample_') || id.startsWith('local_')) return null
-    return id as Id<'apps'>
-  }, [apps, selectedAppSlug])
+  const activeLiveApp = useMemo(() => {
+    const found = selectedAppKey
+      ? apps.find((a) => a._id === selectedAppKey || a.slug === selectedAppKey)
+      : null
+    const app = found ?? apps[0] ?? null
+    if (!app || app._id.startsWith('sample_') || app._id.startsWith('local_')) return null
+    return app
+  }, [apps, selectedAppKey])
+
+  const activeLiveAppId = activeLiveApp ? (activeLiveApp._id as Id<'v2Apps'>) : null
+  const canViewActivePreviews =
+    activeLiveApp !== null && (activeLiveApp.access === 'owner' || activeLiveApp.access === 'write')
 
   const livePreviews = useQuery(
-    api.previews.index.list,
-    activeLiveAppId && previewsVisible ? { appId: activeLiveAppId } : 'skip',
+    api.v2.previews.index.list,
+    activeLiveAppId && canViewActivePreviews && previewsVisible
+      ? { appId: activeLiveAppId }
+      : 'skip',
   )
 
   const liveMessages = useMemo(() => {
@@ -659,35 +707,54 @@ export function useLiveWorkspaceData(
   const activeAppPreviews = useMemo<AppPreviewItem[]>(() => {
     if (!livePreviews) return []
     return livePreviews.map((entry) => ({
-      _id: String(entry.preview._id),
-      previewSlug: entry.preview.previewSlug,
-      branchId: entry.preview.branchId,
+      _id: String(entry.preview.previewId),
+      previewSlug: entry.preview.slug,
+      branchId: entry.preview.branch,
+      url: entry.preview.url,
       status: entry.preview.status,
-      _creationTime: entry.preview._creationTime,
-      deployments: entry.deployments.map((d) => ({ ...d, _id: String(d._id) })),
-      proofUrls: entry.proofUrls.map((p) => ({
-        storageId: String(p.storageId),
-        url: p.url,
-        ...(p.contentType ? { contentType: p.contentType } : {}),
-        ...(p.label ? { label: p.label } : {}),
-        ...(p.device ? { device: p.device } : {}),
-        ...(p.stage ? { stage: p.stage } : {}),
+      ...(entry.preview.archivedAt !== undefined ? { archivedAt: entry.preview.archivedAt } : {}),
+      _creationTime: entry.preview.createdAt,
+      deployments: entry.deployments.map((d) => ({
+        _id: String(d._id),
+        platform: d.platform as PlatformKey,
+        environment: (d.previewId ? 'preview' : 'production') as 'preview' | 'production',
+        status: d.status,
+        type: d.type,
+        commitSha: d.commitSha,
+        ...(d.url ? { url: d.url } : {}),
+        ...(d.errorMessage ? { errorMessage: d.errorMessage } : {}),
+        updatedAt: d.updatedAt,
+        ...(d.artifacts ? { artifacts: d.artifacts } : {}),
       })),
-      ...(entry.preview.verification ? { verification: entry.preview.verification } : {}),
+      proofUrls: [],
     }))
   }, [livePreviews])
 
   const createApp = useCallback(
     async (input: { name: string; platforms: PlatformKey[]; features: Array<'authentication'> }) =>
-      String(await createAction(input)),
+      String((await createAction(input)).appId),
     [createAction],
   )
 
   const deleteApp = useCallback(
     async (appId: string) => {
-      await deleteAction({ appId: appId as Id<'apps'> })
+      await deleteAction({ appId: appId as Id<'v2Apps'> })
     },
     [deleteAction],
+  )
+
+  const updateAppVisibility = useCallback(
+    async (appId: string, visibility: AppVisibility) => {
+      await updateAction({ appId: appId as Id<'v2Apps'>, visibility })
+    },
+    [updateAction],
+  )
+
+  const resumePreview = useCallback(
+    async (previewId: string) => {
+      await resumePreviewAction({ previewId: previewId as Id<'v2Previews'> })
+    },
+    [resumePreviewAction],
   )
 
   const connections = useMemo<ConnectionsState>(
@@ -821,6 +888,8 @@ export function useLiveWorkspaceData(
       appsLoading,
       createApp,
       deleteApp,
+      updateAppVisibility,
+      resumePreview,
       activeAppPreviews,
       connections,
       connectionsLoaded,
@@ -847,6 +916,8 @@ export function useLiveWorkspaceData(
       connectionsLoaded,
       createApp,
       deleteApp,
+      updateAppVisibility,
+      resumePreview,
       generateUploadUrl,
       liveAccount?.label,
       liveBalance?.credits,

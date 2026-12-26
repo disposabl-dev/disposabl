@@ -14,11 +14,16 @@ import {
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
 import { uploadPendingAttachments } from '../../lib/attachments'
+import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
+import { ShareAppModal } from '../apps/ShareAppModal'
+import { SharedAppPage } from '../apps/SharedAppView'
+import { DisposablLoader } from '../design/Brand'
+import { PublicPageShell } from '../home/PublicPageShell'
 import { DomainsModal } from '../domains/DomainsModal'
 import { AccountConnectionsModal } from '../settings/AccountConnectionsModal'
 import { AppSettingsModal } from '../settings/AppSettingsModal'
@@ -108,6 +113,7 @@ function GuidesTabIcon({ color, size = 22, focused }: IconProps) {
 
 function SharedOverlays() {
   const {
+    apps,
     activeStoryId,
     newAppSheetOpen,
     plansModalOpen,
@@ -118,6 +124,8 @@ function SharedOverlays() {
     closeDomainsSheet,
     appSettingsSheet,
     closeAppSettingsSheet,
+    shareSheet,
+    closeShareSheet,
     connectionsModal,
     closeConnectionsModal,
     nearbySheet,
@@ -127,6 +135,10 @@ function SharedOverlays() {
     setPreviewSheetOpen,
     toast,
   } = useWorkspace()
+
+  const liveShareApp = shareSheet
+    ? (apps.find((a) => a._id === shareSheet.app._id) ?? shareSheet.app)
+    : null
 
   const handleOpenNearbyFromInstall = () => {
     if (!installSheet) return
@@ -214,6 +226,16 @@ function SharedOverlays() {
             if (!open) closeAppSettingsSheet()
           }}
           app={appSettingsSheet.app}
+        />
+      ) : null}
+
+      {liveShareApp ? (
+        <ShareAppModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeShareSheet()
+          }}
+          app={liveShareApp}
         />
       ) : null}
 
@@ -357,9 +379,11 @@ function DesktopSidebarBody() {
     appSection,
     openAppSection,
     apps,
+    isDemo,
     connections,
     watchedGuides,
     isAuthenticated,
+    authLoading,
     demoWorkspaceOpen,
     webLandingOpen,
     setWebLandingOpen,
@@ -382,9 +406,40 @@ function DesktopSidebarBody() {
   )
 
   const selectedApp = useMemo(
-    () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
+    () =>
+      selectedAppSlug
+        ? (apps.find(
+            (a) =>
+              a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+          ) ?? null)
+        : null,
     [apps, selectedAppSlug],
   )
+
+  const routeAppId = platform === 'web' ? extractAppIdFromPath(pathname) : null
+
+  if (
+    platform === 'web' &&
+    !isAuthenticated &&
+    !demoWorkspaceOpen &&
+    !webLandingOpen &&
+    routeAppId
+  ) {
+    return (
+      <>
+        {authLoading ? (
+          <PublicPageShell activePage="showcase">
+            <div className="ds-shared-state">
+              <DisposablLoader label="Loading app" />
+            </div>
+          </PublicPageShell>
+        ) : (
+          <SharedAppPage appId={routeAppId} />
+        )}
+        <SharedOverlays />
+      </>
+    )
+  }
 
   if (platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)) {
     const canSignIn = canUseLiveConvex()
@@ -421,7 +476,10 @@ function DesktopSidebarBody() {
 
   const isSettingsActive = settingsPageOpen || pathname === '/settings'
   const showDetailBack =
-    !duo.isSplit && !isSettingsActive && activeTab === 'apps' && Boolean(selectedApp)
+    !duo.isSplit &&
+    !isSettingsActive &&
+    activeTab === 'apps' &&
+    Boolean(selectedApp || (!isDemo && selectedAppSlug))
   const topTitle = isSettingsActive
     ? 'Settings'
     : duo.isSplit
@@ -695,7 +753,8 @@ export function DesktopSidebarLayoutShell(props: {
  */
 export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) {
   const duo = useDuoState()
-  const { activeTab, selectedAppSlug, selectApp, appSection, openAppSection, apps } = useWorkspace()
+  const { activeTab, isDemo, selectedAppSlug, selectApp, appSection, openAppSection, apps } =
+    useWorkspace()
   const isNativeTabs = platform === 'ios' || platform === 'android'
 
   const screenNode =
@@ -721,9 +780,12 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
   }
 
   const selectedApp = selectedAppSlug
-    ? (apps.find((a) => a.slug === selectedAppSlug) ?? null)
+    ? (apps.find(
+        (a) => a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+      ) ?? null)
     : null
-  const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
+  const showDetailBack =
+    !duo.isSplit && tab === 'apps' && Boolean(selectedApp || (!isDemo && selectedAppSlug))
   useAndroidBack(showDetailBack && activeTab === 'apps', () => selectApp(null, false))
   const title = duo.isSplit
     ? 'Disposabl'

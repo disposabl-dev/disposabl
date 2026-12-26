@@ -6,6 +6,7 @@ import { components, internal } from "../_generated/api";
 import { query } from "../_generated/server";
 import { internalMutation, mutation, platform } from "../functions";
 import { appDomain, deployment, desktopRequest, preview, v2App, v2ConnectionFlow, v2Deployment, v2Preview } from "../machines";
+import { resolveVerifiedUserEmail } from "./apps/access";
 
 export const me = query({
   args: {},
@@ -74,6 +75,8 @@ export const purgeAccount = internalMutation({
         ).length
       : 0;
 
+    const verifiedEmail = await resolveVerifiedUserEmail(ctx, userId);
+
     // @convex-dev/auth@2.1.0 authPassword lacks deleteUser; once sessions, identities, and the
     // users doc are erased, the password hash is unreachable and holds no PII.
     await Promise.all([
@@ -131,11 +134,12 @@ export const purgeAccount = internalMutation({
       await ctx.db.delete("apps", app._id);
     }
     for (const app of v2Apps) {
-      const [v2Deployments, v2Previews, v2AppConns, v2Secrets] = await Promise.all([
+      const [v2Deployments, v2Previews, v2AppConns, v2Secrets, v2Members] = await Promise.all([
         ctx.db.query("v2Deployments").withIndex("by_commit", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2Previews").withIndex("by_appId_and_slug", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", app._id)).collect(),
         ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", app._id)).collect(),
+        ctx.db.query("v2AppMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", app._id)).collect(),
       ]);
       for (const dep of v2Deployments) {
         await v2Deployment.purge(ctx, dep._id, { force: true });
@@ -146,12 +150,20 @@ export const purgeAccount = internalMutation({
       await Promise.all([
         ...v2AppConns.map((c) => ctx.db.delete("v2AppConnections", c._id)),
         ...v2Secrets.map((s) => ctx.db.delete("v2AppSecrets", s._id)),
+        ...v2Members.map((m) => ctx.db.delete("v2AppMembers", m._id)),
       ]);
       if (app.iconStorageId && (await ctx.db.system.get("_storage", app.iconStorageId))) {
         await ctx.storage.delete(app.iconStorageId);
       }
       await ctx.runMutation(components.publishing.lib.purgeApp, { appId: String(app._id) });
       await v2App.purge(ctx, app._id, { force: true });
+    }
+    if (verifiedEmail) {
+      const memberships = await ctx.db
+        .query("v2AppMembers")
+        .withIndex("by_email", (q) => q.eq("email", verifiedEmail))
+        .collect();
+      await Promise.all(memberships.map((m) => ctx.db.delete("v2AppMembers", m._id)));
     }
 
     // Purge all pending/claimed/completed OAuth connection flows so in-flight callbacks cannot recreate credentials.

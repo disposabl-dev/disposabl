@@ -278,6 +278,9 @@ export const presentedAppDomain = v.object({
 
 // === V2 Apps ===
 export const appFeature = v.union(v.literal("authentication"), v.literal("payments"));
+export const appVisibility = v.union(v.literal("private"), v.literal("unlisted"), v.literal("public"));
+export const appMemberRole = v.union(v.literal("read"), v.literal("write"));
+export const appAccessLevel = v.union(v.literal("owner"), v.literal("write"), v.literal("read"));
 
 export const v2AppGithub = v.object({
   owner: v.string(),

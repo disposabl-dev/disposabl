@@ -16,19 +16,38 @@ import {
 } from "../../lib/core";
 import { v2App, v2Deployment, v2Preview } from "../../machines";
 import schema, { secretTarget, v2AndroidKeystore } from "../../schema";
-import { appFeature, platform as platformValidator, v2AppConvex, v2AppErrorCode, v2AppGithub, v2AppStage } from "../../states";
+import {
+  appAccessLevel,
+  appFeature,
+  appMemberRole,
+  appVisibility,
+  platform as platformValidator,
+  v2AppConvex,
+  v2AppErrorCode,
+  v2AppGithub,
+  v2AppStage,
+} from "../../states";
 import { runAppSync } from "../connections/internal";
 import { latestV2Deployments, v2DeploymentView, type V2DeploymentView } from "../deployments/internal";
 import { appConvex, CONVEX_FREE_PROJECT_LIMIT, countConvexTeamProjects, deleteConvexProject, verifyConvexToken } from "../lib/convex";
 import { appGithub, checkGithubRepoExists, deleteGithubRepo, verifyGithubAccess } from "../lib/github";
 import { sealAndroidKeystore } from "../lib/google";
+import {
+  appVisibilityOf,
+  normalizeInviteEmail,
+  resolveAppAccess,
+  resolveVerifiedUserEmail,
+  type AppAccessLevel,
+} from "./access";
 
 const WAIT_TIMEOUT_MS = 25_000;
+const MAX_APP_MEMBERS = 50;
 
 export const createAppFields = {
   name: v.string(),
   platforms: v.optional(v.array(platformValidator)),
   features: v.optional(v.array(appFeature)),
+  visibility: v.optional(appVisibility),
   iconStorageId: v.optional(v.id("_storage")),
   idempotencyKey: v.optional(v.string()),
 };
@@ -92,10 +111,20 @@ export const updateAppFields = {
   name: v.optional(v.string()),
   platforms: v.optional(v.array(platformValidator)),
   features: v.optional(v.array(appFeature)),
+  visibility: v.optional(appVisibility),
   iconStorageId: v.optional(v.id("_storage")),
   iconSvg: v.optional(v.string()),
   clearIcon: v.optional(v.boolean()),
 };
+
+export const v2AppMemberView = v.object({
+  memberId: v.id("v2AppMembers"),
+  appId: v.id("v2Apps"),
+  email: v.string(),
+  role: appMemberRole,
+  invitedAt: v.number(),
+});
+export type V2AppMemberView = Infer<typeof v2AppMemberView>;
 
 export const deleteAppResult = v.object({
   appId: v.id("v2Apps"),
@@ -111,9 +140,11 @@ export const v2AppView = v.object({
   appId: v.id("v2Apps"),
   name: v.string(),
   slug: v.string(),
-  packageName: v.string(),
+  packageName: v.optional(v.string()),
   platforms: v.array(platformValidator),
   features: v.array(appFeature),
+  visibility: appVisibility,
+  access: appAccessLevel,
   status: v.union(
     v.literal("creating_github"),
     v.literal("creating_convex"),
@@ -147,6 +178,22 @@ export const v2AppSummary = v.object({
 });
 export type V2AppSummary = Infer<typeof v2AppSummary>;
 
+export const v2PublicAppResult = v.union(
+  v.null(),
+  v.object({
+    kind: v.literal("invite_gate"),
+    appId: v.id("v2Apps"),
+    name: v.string(),
+    iconUrl: v.optional(v.string()),
+    visibility: v.literal("private"),
+  }),
+  v.object({
+    kind: v.literal("app"),
+    summary: v2AppSummary,
+  }),
+);
+export type V2PublicAppResult = Infer<typeof v2PublicAppResult>;
+
 function validateAppName(raw: string): string {
   const name = raw.trim();
   const len = [...name].length;
@@ -158,19 +205,28 @@ function validateAppName(raw: string): string {
   return name;
 }
 
-export async function presentV2AppSummary(ctx: QueryCtx, app: Doc<"v2Apps">): Promise<V2AppSummary> {
+export async function presentV2AppSummary(
+  ctx: QueryCtx,
+  app: Doc<"v2Apps">,
+  access: AppAccessLevel = "owner",
+): Promise<V2AppSummary> {
+  const canSeePreviews = access === "owner" || access === "write";
   const [view, rawDeployments, pendingPreviews, publishedPreviews] = await Promise.all([
-    presentV2App(ctx, app),
-    latestV2Deployments(ctx, app._id, undefined, app.platforms),
-    ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).take(100),
-    ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).take(100),
+    presentV2App(ctx, app, access),
+    latestV2Deployments(ctx, app._id, undefined, app.platforms, { onlySuccess: access === "read" }),
+    canSeePreviews
+      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "pending")).take(100)
+      : Promise.resolve([]),
+    canSeePreviews
+      ? ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", app._id).eq("state.kind", "published")).take(100)
+      : Promise.resolve([]),
   ]);
   const origin = appOrigin(app.state.slug);
   const deployments: V2DeploymentView[] = rawDeployments.map((d) => brandDeployment(d, origin));
   return {
     app: view,
     deployments,
-    previewCount: pendingPreviews.length + publishedPreviews.length,
+    previewCount: canSeePreviews ? pendingPreviews.length + publishedPreviews.length : 0,
     lastActivityAt: Math.max(app._creationTime, ...deployments.map((d) => d.updatedAt)),
   };
 }
@@ -199,29 +255,36 @@ export async function allocateSlug(ctx: QueryCtx, name: string, from = 1): Promi
   return null;
 }
 
-export async function presentV2App(ctx: Pick<QueryCtx, "storage">, app: Doc<"v2Apps">): Promise<V2AppView> {
+export async function presentV2App(
+  ctx: Pick<QueryCtx, "storage">,
+  app: Doc<"v2Apps">,
+  access: AppAccessLevel = "owner",
+): Promise<V2AppView> {
   const iconUrl = app.iconStorageId ? ((await ctx.storage.getUrl(app.iconStorageId)) ?? undefined) : undefined;
-  const github = appGithub(app);
-  const convex = appConvex(app);
+  const isOwner = access === "owner";
+  const github = isOwner ? appGithub(app) : undefined;
+  const convex = isOwner ? appConvex(app) : undefined;
   const githubOwner = "githubOwner" in app.state ? app.state.githubOwner : app.state.github.owner;
   const error =
-    app.state.kind === "retry_wait"
+    isOwner && app.state.kind === "retry_wait"
       ? {
           stage: app.state.resumeStage,
           code: app.state.errorCode,
           message: app.state.errorMessage,
           nextRetryAt: app.state.nextRetryAt,
         }
-      : app.state.kind === "needs_attention"
+      : isOwner && app.state.kind === "needs_attention"
         ? { stage: app.state.resumeStage, code: app.state.errorCode, message: app.state.errorMessage }
         : undefined;
   return {
     appId: app._id,
     name: app.name,
     slug: app.state.slug,
-    packageName: defaultPackageName(githubOwner, app.state.slug),
+    ...(isOwner ? { packageName: defaultPackageName(githubOwner, app.state.slug) } : {}),
     platforms: app.platforms,
     features: app.features,
+    visibility: appVisibilityOf(app),
+    access,
     status: app.state.kind,
     ...(github ? { github } : {}),
     ...(convex ? { convex } : {}),
@@ -387,6 +450,7 @@ export const applyUpdate = internalMutation({
     name: v.optional(v.string()),
     platforms: v.optional(v.array(platformValidator)),
     features: v.optional(v.array(appFeature)),
+    visibility: v.optional(appVisibility),
     iconStorageId: v.optional(v.id("_storage")),
     clearIcon: v.optional(v.boolean()),
   },
@@ -394,13 +458,14 @@ export const applyUpdate = internalMutation({
     ready: v.boolean(),
     needAndroidKeystore: v.boolean(),
   }),
-  handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, clearIcon }) => {
+  handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, clearIcon }) => {
     const app = await ctx.db.get("v2Apps", appId);
     ensure(app && app.userId === userId, "App not found.", 404);
     ensure(app.state.kind !== "deleting", "Cannot update an app that is being deleted.", 409);
 
-    const patch: Partial<Pick<Doc<"v2Apps">, "name" | "platforms" | "features" | "iconStorageId">> = {};
+    const patch: Partial<Pick<Doc<"v2Apps">, "name" | "platforms" | "features" | "visibility" | "iconStorageId">> = {};
     if (name !== undefined) patch.name = validateAppName(name);
+    if (visibility !== undefined && visibility !== appVisibilityOf(app)) patch.visibility = visibility;
 
     let nextPlatforms = app.platforms;
     if (platforms !== undefined) {
@@ -598,6 +663,10 @@ export const purgeRecords = internalMutation({
     for (const s of secrets) await ctx.db.delete("v2AppSecrets", s._id);
     if (secrets.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
 
+    const members = await ctx.db.query("v2AppMembers").withIndex("by_appId_and_email", (q) => q.eq("appId", appId)).take(50);
+    for (const m of members) await ctx.db.delete("v2AppMembers", m._id);
+    if (members.length === 50) return { done: false, deletedDeployments: deployments.length, deletedPreviews: previews.length, deletedFiles };
+
     const appConns = await ctx.db.query("v2AppConnections").withIndex("by_appId", (q) => q.eq("appId", appId)).collect();
     for (const c of appConns) await ctx.db.delete("v2AppConnections", c._id);
 
@@ -614,35 +683,138 @@ export const purgeRecords = internalMutation({
 
 export const get = platform.internalQuery({
   platforms: true,
-  description: "Inspect a v2 app's provisioning status, endpoints, and any actionable creation error.",
+  description: "Inspect a v2 app's status, endpoints, and (for owners) provisioning details.",
   args: { userId: v.id("users"), appId: v.id("v2Apps") },
   returns: v.union(v2AppView, v.null()),
   handler: async (ctx, { userId, appId }) => {
     const app = await ctx.db.get("v2Apps", appId);
-    return app?.userId === userId ? presentV2App(ctx, app) : null;
+    if (!app) return null;
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind !== "owner" && access.kind !== "write" && access.kind !== "read") return null;
+    return presentV2App(ctx, app, access.kind);
   },
 });
 
 export const getBySlug = platform.internalQuery({
   platforms: true,
-  description: "Look up one of your v2 apps by slug along with its latest production deployments.",
+  description: "Look up one of your owned v2 apps by slug along with its latest production deployments.",
   args: { userId: v.id("users"), slug: v.string() },
   returns: v.union(v2AppSummary, v.null()),
   handler: async (ctx, { userId, slug }) => {
     const app = await ctx.db.query("v2Apps").withIndex("by_slug", (q) => q.eq("state.slug", slug)).first();
-    return app?.userId === userId ? presentV2AppSummary(ctx, app) : null;
+    return app?.userId === userId ? presentV2AppSummary(ctx, app, "owner") : null;
   },
 });
 
 export const list = platform.internalQuery({
   platforms: true,
-  description: "List your v2 apps with their latest production deployments and preview counts.",
+  description: "List your v2 apps (owned and invited) with their latest production deployments and preview counts.",
   args: { userId: v.id("users") },
   returns: v.array(v2AppSummary),
   handler: async (ctx, { userId }) => {
-    const apps = await ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect();
-    const summaries = await Promise.all(apps.map((app) => presentV2AppSummary(ctx, app)));
+    const [ownedApps, verifiedEmail] = await Promise.all([
+      ctx.db.query("v2Apps").withIndex("by_userId_and_state", (q) => q.eq("userId", userId)).collect(),
+      resolveVerifiedUserEmail(ctx, userId),
+    ]);
+    const ownedIds = new Set(ownedApps.map((a) => a._id));
+    const invitedEntries: Array<{ app: Doc<"v2Apps">; access: AppAccessLevel }> = [];
+    if (verifiedEmail) {
+      const memberships = await ctx.db
+        .query("v2AppMembers")
+        .withIndex("by_email", (q) => q.eq("email", verifiedEmail))
+        .take(100);
+      const invitedApps = await Promise.all(memberships.map((m) => ctx.db.get("v2Apps", m.appId)));
+      for (let i = 0; i < memberships.length; i++) {
+        const app = invitedApps[i];
+        const m = memberships[i];
+        if (!app || ownedIds.has(app._id) || app.state.kind === "deleting") continue;
+        invitedEntries.push({ app, access: m.role });
+      }
+    }
+    const summaries = await Promise.all([
+      ...ownedApps.map((app) => presentV2AppSummary(ctx, app, "owner")),
+      ...invitedEntries.map(({ app, access }) => presentV2AppSummary(ctx, app, access)),
+    ]);
     return summaries.sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  },
+});
+
+export const listMembers = platform.internalQuery({
+  platforms: true,
+  description: "List people invited to a v2 app along with their read or write role.",
+  args: { userId: v.id("users"), appId: v.id("v2Apps") },
+  returns: v.array(v2AppMemberView),
+  handler: async (ctx, { userId, appId }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    if (!app || app.userId !== userId) return [];
+    const rows = await ctx.db
+      .query("v2AppMembers")
+      .withIndex("by_appId_and_email", (q) => q.eq("appId", appId))
+      .collect();
+    return rows
+      .map((m) => ({ memberId: m._id, appId: m.appId, email: m.email, role: m.role, invitedAt: m.invitedAt }))
+      .sort((a, b) => b.invitedAt - a.invitedAt);
+  },
+});
+
+export const inviteMember = platform.internalMutation({
+  platforms: true,
+  description: "Invite an email address to a v2 app with read-only or write (previews & deployments) access.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("v2Apps"),
+    email: v.string(),
+    role: appMemberRole,
+  },
+  returns: v2AppMemberView,
+  handler: async (ctx, { userId, appId, email: rawEmail, role }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    ensure(app && app.userId === userId, "App not found.", 404);
+    ensure(app.state.kind !== "deleting", "Cannot invite members while an app is being deleted.", 409);
+
+    const email = normalizeInviteEmail(rawEmail);
+    const ownerEmail = await resolveVerifiedUserEmail(ctx, userId);
+    ensure(email !== ownerEmail, "You already own this app.", 400);
+
+    const existing = await ctx.db
+      .query("v2AppMembers")
+      .withIndex("by_appId_and_email", (q) => q.eq("appId", appId).eq("email", email))
+      .unique();
+    const now = Date.now();
+    if (existing) {
+      await ctx.db.patch("v2AppMembers", existing._id, { role, invitedBy: userId, invitedAt: now });
+      return { memberId: existing._id, appId, email, role, invitedAt: now };
+    }
+
+    const current = await ctx.db
+      .query("v2AppMembers")
+      .withIndex("by_appId_and_email", (q) => q.eq("appId", appId))
+      .take(MAX_APP_MEMBERS);
+    ensure(current.length < MAX_APP_MEMBERS, `An app can have at most ${MAX_APP_MEMBERS} invited members.`, 400);
+
+    const memberId = await ctx.db.insert("v2AppMembers", {
+      appId,
+      email,
+      role,
+      invitedBy: userId,
+      invitedAt: now,
+    });
+    return { memberId, appId, email, role, invitedAt: now };
+  },
+});
+
+export const removeMember = platform.internalMutation({
+  platforms: true,
+  description: "Revoke an invited member's access to a v2 app.",
+  args: { userId: v.id("users"), appId: v.id("v2Apps"), memberId: v.id("v2AppMembers") },
+  returns: v.object({ removed: v.boolean() }),
+  handler: async (ctx, { userId, appId, memberId }) => {
+    const app = await ctx.db.get("v2Apps", appId);
+    ensure(app && app.userId === userId, "App not found.", 404);
+    const member = await ctx.db.get("v2AppMembers", memberId);
+    if (!member || member.appId !== appId) return { removed: false };
+    await ctx.db.delete("v2AppMembers", memberId);
+    return { removed: true };
   },
 });
 
@@ -693,6 +865,7 @@ export const startCreate = platform.internalMutation({
         ...(input.iconStorageId ? { iconStorageId: input.iconStorageId } : {}),
         platforms,
         features,
+        visibility: input.visibility ?? "private",
       },
       {
         type: "START",
@@ -1116,10 +1289,10 @@ export const create = platform.internalAction({
 
 export const update = platform.internalAction({
   platforms: true,
-  description: "Update a v2 app's name, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+  description: "Update a v2 app's name, visibility, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
   args: { userId: v.id("users"), ...updateAppFields },
   returns: v2AppView,
-  handler: async (ctx, { userId, appId, name, platforms, features, iconStorageId, iconSvg, clearIcon }): Promise<V2AppView> => {
+  handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, iconSvg, clearIcon }): Promise<V2AppView> => {
     let nextIconId = iconStorageId;
     let uploadedSvgId: Id<"_storage"> | undefined;
     if (!clearIcon && !nextIconId && iconSvg !== undefined) {
@@ -1136,6 +1309,7 @@ export const update = platform.internalAction({
         ...(name !== undefined ? { name } : {}),
         ...(platforms !== undefined ? { platforms } : {}),
         ...(features !== undefined ? { features } : {}),
+        ...(visibility !== undefined ? { visibility } : {}),
         ...(nextIconId !== undefined ? { iconStorageId: nextIconId } : {}),
         ...(clearIcon !== undefined ? { clearIcon } : {}),
       });

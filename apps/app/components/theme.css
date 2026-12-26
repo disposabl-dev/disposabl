@@ -3646,3 +3646,163 @@ button.ds-gate-plan:active:not(:disabled) {
   background-color: var(--ds-surface);
   border: 1px solid var(--ds-border);
 }
+
+/* Access & Visibility Badges */
+.ds-access-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+  color: var(--ds-ink-secondary);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.ds-access-badge.is-write {
+  background-color: var(--ds-blue-soft);
+  border-color: transparent;
+  color: var(--ds-blue);
+}
+
+.ds-access-badge.is-public {
+  background-color: var(--ds-emerald-soft);
+  border-color: transparent;
+  color: var(--ds-emerald);
+}
+
+/* Share & Visibility Modal */
+.ds-share-option {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 12px;
+  padding: 12px 8px;
+  border-bottom: 1px solid var(--ds-border);
+  text-align: left;
+}
+
+.ds-share-option:hover {
+  background-color: var(--ds-hover);
+}
+
+.ds-share-option[data-selected='true'] {
+  background-color: var(--ds-selected);
+}
+
+.ds-share-link-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 12px;
+  border-radius: 10px;
+  background-color: var(--ds-surface-2);
+  border: 1px solid var(--ds-border);
+}
+
+.ds-share-email-input {
+  flex: 1 1 200px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--ds-border-strong);
+  background-color: var(--ds-surface);
+  color: var(--ds-ink);
+  font-family: var(--app-font);
+  font-size: 13.5px;
+}
+
+.ds-share-email-input:focus {
+  border-color: var(--ds-ink);
+}
+
+.ds-share-member-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--ds-border);
+}
+
+/* Shared App & Invite Gate States */
+.ds-shared-state {
+  flex: 1;
+  width: 100%;
+  min-height: 360px;
+  padding: 48px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.ds-shared-state-title {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--ds-ink);
+}
+
+.ds-shared-state-sub {
+  margin: 0;
+  max-width: 40ch;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ds-ink-secondary);
+}
+
+.ds-invite-gate {
+  flex: 1;
+  width: 100%;
+  padding: 48px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ds-invite-card {
+  width: 100%;
+  max-width: 400px;
+  padding: 32px 24px;
+  border-radius: 16px;
+  background-color: var(--ds-surface);
+  border: 1px solid var(--ds-border);
+  box-shadow: var(--ds-shadow-md);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 20px;
+}
+
+.ds-invite-title {
+  margin: 0;
+  font-family: var(--app-font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--ds-ink);
+}
+
+.ds-invite-sub {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ds-ink-secondary);
+}

@@ -276,6 +276,9 @@ export function DomainsModal({
   app: AppItem
 }) {
   const { isDemo, isAuthenticated } = useWorkspace()
+  if (!isDemo && app.isV2) {
+    return null
+  }
   if (
     !isDemo &&
     isAuthenticated &&

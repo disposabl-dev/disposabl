@@ -34,7 +34,58 @@ import {
   ValidateEmailView,
 } from './AuthForm'
 
-export type GetFileAction = FunctionReference<'action', 'public', { fileId: string }, string>
+export type GetFileAction = FunctionReference<
+  'action',
+  'public',
+  { fileId: string; appId?: string },
+  string
+>
+
+const RETURN_TO_STORAGE_KEY = 'disposabl.auth.returnTo.v1'
+const RETURN_TO_TTL_MS = 15 * 60 * 1000
+
+export function sanitizeReturnTo(raw: string | null | undefined): string | undefined {
+  if (!raw) return undefined
+  if (/^\/connect\?request=[A-Za-z0-9_-]+$/.test(raw)) return raw
+  if (/^\/apps\/[A-Za-z0-9_-]+$/.test(raw)) return raw
+  return undefined
+}
+
+function readStoredReturnTo(): string | undefined {
+  if (typeof window === 'undefined') return undefined
+  try {
+    const raw = window.localStorage.getItem(RETURN_TO_STORAGE_KEY)
+    if (!raw) return undefined
+    const parsed = JSON.parse(raw) as { path?: unknown; ts?: unknown }
+    if (
+      typeof parsed?.path !== 'string' ||
+      typeof parsed?.ts !== 'number' ||
+      Date.now() - parsed.ts > RETURN_TO_TTL_MS
+    ) {
+      window.localStorage.removeItem(RETURN_TO_STORAGE_KEY)
+      return undefined
+    }
+    return sanitizeReturnTo(parsed.path)
+  } catch {
+    return undefined
+  }
+}
+
+function writeStoredReturnTo(value: string | undefined) {
+  if (typeof window === 'undefined') return
+  try {
+    if (value) {
+      window.localStorage.setItem(
+        RETURN_TO_STORAGE_KEY,
+        JSON.stringify({ path: value, ts: Date.now() }),
+      )
+    } else {
+      window.localStorage.removeItem(RETURN_TO_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage quota / private browsing errors.
+  }
+}
 
 const CODE_LENGTH = 8
 const cleanDeviceCode = (raw: string) =>
@@ -400,7 +451,10 @@ function ActiveAccountSection({
   }, [showingAccount, onSignedInChange])
 
   useEffect(() => {
-    if (!isLoading && isAuthenticated && returnTo) router.replace(returnTo)
+    if (!isLoading && isAuthenticated && returnTo) {
+      writeStoredReturnTo(undefined)
+      router.replace(returnTo)
+    }
   }, [isLoading, isAuthenticated, returnTo, router])
 
   if (showingAccount) {
@@ -421,35 +475,53 @@ function DownloadSection({
   api,
   getFile,
   fileId,
+  appId,
 }: {
   api: EmailAuthApi
   getFile: GetFileAction
   fileId: string
+  appId?: string
 }) {
   const resolve = useAction(getFile)
   const { isAuthenticated, isLoading } = useConvexAuth()
   const [mode, setMode] = useState<Mode>('sign-in')
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [state, setState] = useState<'loading' | 'ready' | 'auth_required' | 'failed'>('loading')
 
   useEffect(() => {
-    if (!isAuthenticated) return
+    if (isLoading) return
+    if (!isAuthenticated && !appId) {
+      setState('auth_required')
+      return
+    }
     let active = true
-    resolve({ fileId }).then(
+    setState('loading')
+    resolve({ fileId, ...(appId ? { appId } : {}) }).then(
       (url) => {
         if (!active) return
         setState('ready')
         window.location.replace(url)
       },
-      () => {
-        if (active) setState('failed')
+      (err: unknown) => {
+        if (!active) return
+        const msg =
+          err && typeof err === 'object' && 'data' in err && typeof err.data === 'string'
+            ? err.data
+            : err instanceof Error
+              ? err.message
+              : ''
+        if (!isAuthenticated && /sign in/i.test(msg)) {
+          setState('auth_required')
+        } else {
+          setState('failed')
+        }
       },
     )
     return () => {
       active = false
     }
-  }, [fileId, isAuthenticated, resolve])
+  }, [appId, fileId, isAuthenticated, isLoading, resolve])
 
-  if (!isLoading && !isAuthenticated) {
+  if (state === 'auth_required' && !isLoading && !isAuthenticated) {
     return (
       <div className="flex flex-col gap-4">
         <p className="m-0 text-center text-sm leading-relaxed text-muted-foreground">
@@ -474,18 +546,19 @@ function DownloadSection({
         role="status"
         className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-center text-sm text-destructive"
       >
-        Build unavailable. Sign in as the app owner and try again.
+        Build unavailable. Check your access or try again.
       </p>
     )
   }
 
+  const retryHref = appId
+    ? `/download?file=${encodeURIComponent(fileId)}&app=${encodeURIComponent(appId)}`
+    : `/download?file=${encodeURIComponent(fileId)}`
+
   return (
     <p role="status" className="m-0 text-center text-sm text-muted-foreground">
       Download started.{' '}
-      <a
-        href={`/download?file=${encodeURIComponent(fileId)}`}
-        className="font-medium text-foreground underline underline-offset-2"
-      >
+      <a href={retryHref} className="font-medium text-foreground underline underline-offset-2">
         Try again
       </a>
     </p>
@@ -505,6 +578,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   const isEmailFlow = isValidateEmail || isResetPassword || isConfirmEmailChange
   const request = params?.get('request')
   const fileId = params?.get('file')
+  const downloadAppId = params?.get('app') ?? undefined
   const emailCode = params?.get('code')?.trim() ?? ''
   const isCli = params?.get('client') === 'cli'
   const isSignupPath = signupPaths.includes(path)
@@ -512,11 +586,24 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   const initialMode: Mode =
     modeParam === 'forgot-password'
       ? 'forgot-password'
-      : isSignupPath && !returnTo && modeParam !== 'sign-in'
+      : isSignupPath && modeParam !== 'sign-in'
         ? 'sign-up'
         : 'sign-in'
   const [mode, setMode] = useState<Mode>(initialMode)
   const [showingAccount, setShowingAccount] = useState(false)
+
+  const safeReturnTo = sanitizeReturnTo(returnTo)
+  const effectiveReturnTo = safeReturnTo ?? readStoredReturnTo()
+
+  useEffect(() => {
+    if (safeReturnTo) writeStoredReturnTo(safeReturnTo)
+  }, [safeReturnTo])
+
+  const completeReturn = () => {
+    const dest = effectiveReturnTo || '/'
+    writeStoredReturnTo(undefined)
+    router.replace(dest)
+  }
 
   useEffect(() => {
     setMode(initialMode)
@@ -538,7 +625,13 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
             Download unavailable.
           </p>
         ) : (
-          <DownloadSection key={fileId} api={emailApi} getFile={getFile} fileId={fileId} />
+          <DownloadSection
+            key={`${fileId}-${downloadAppId ?? ''}`}
+            api={emailApi}
+            getFile={getFile}
+            fileId={fileId}
+            appId={downloadAppId}
+          />
         )}
       </AuthShell>
     )
@@ -588,14 +681,14 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         <ValidateEmailView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onBack={() => router.replace('/sign-in')}
         />
       ) : isResetPassword ? (
         <ResetPasswordView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onRequestNewLink={() => router.replace('/sign-in?mode=forgot-password')}
           onBack={() => router.replace('/sign-in')}
         />
@@ -603,7 +696,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
         <ConfirmEmailChangeView
           api={emailApi}
           emailCode={emailCode}
-          onComplete={() => router.replace(returnTo || '/')}
+          onComplete={completeReturn}
           onBack={() => router.replace('/sign-in')}
         />
       ) : isDevice && request && connection?.storage ? (
@@ -619,7 +712,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
           mode={mode}
           onMode={setMode}
           onSignedInChange={setShowingAccount}
-          returnTo={returnTo}
+          returnTo={effectiveReturnTo}
         />
       )}
     </AuthShell>
