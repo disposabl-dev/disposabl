@@ -287,7 +287,7 @@ export function AppsListView<T extends AppsListViewItem>({
       if (needsHydrate) {
         hydratedSlugRef.current = app.slug
         void mcp
-          .callTool('v2_apps_getBySlug', { slug: app.slug })
+          .callTool('apps_getBySlug', { slug: app.slug })
           .then((res) => {
             if (!isV2Summary(res)) {
               setMcpDetail((prev) =>
@@ -311,7 +311,7 @@ export function AppsListView<T extends AppsListViewItem>({
     onSelectApp ??
     (mcp
       ? (app: T) => {
-          void mcp.callTool('v2_apps_getBySlug', { slug: app.slug })
+          void mcp.callTool('apps_getBySlug', { slug: app.slug })
         }
       : undefined)
 
@@ -336,8 +336,8 @@ export function AppsListView<T extends AppsListViewItem>({
       <InlineAppDetail
         detail={mcpDetail}
         busy={mcp.busy}
-        onBack={() => (mcpApps ? setMcpDetail(null) : void mcp.callTool('v2_apps_list', {}))}
-        onRefresh={() => void mcp.callTool('v2_apps_getBySlug', { slug: mcpDetail.app.slug })}
+        onBack={() => (mcpApps ? setMcpDetail(null) : void mcp.callTool('apps_list', {}))}
+        onRefresh={() => void mcp.callTool('apps_getBySlug', { slug: mcpDetail.app.slug })}
         onOpenUrl={mcp.openLink}
       />
     )

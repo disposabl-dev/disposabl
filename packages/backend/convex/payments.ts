@@ -19,8 +19,5 @@ export const {
   env,
   features,
   catalog,
-  origin: () =>
-    env.PUBLISHING_WEBHOOK_ORIGIN?.trim() ||
-    env.DISPOSABL_SITE_URL?.trim() ||
-    env.CONVEX_SITE_URL,
+  origin: () => env.DISPOSABL_SITE_URL?.trim() || env.CONVEX_SITE_URL,
 });

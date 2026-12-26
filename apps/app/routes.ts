@@ -42,12 +42,6 @@ export default [
                 file: './routes/(tabs)/apps.tsx',
                 options: { mode: 'spa' as const },
               },
-              {
-                kind: 'route' as const,
-                path: 'apps/:appId/publish',
-                file: './routes/(tabs)/apps.tsx',
-                options: { mode: 'spa' as const },
-              },
             ],
           },
           { kind: 'route' as const, path: 'showcase', file: './web/showcase.web.tsx' },

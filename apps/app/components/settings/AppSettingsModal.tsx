@@ -68,7 +68,7 @@ function CopyRow({
 
 type AppSettingsActions = {
   configureAuth: (args: {
-    appId: Id<'v2Apps'>
+    appId: Id<'apps'>
     provider: 'apple' | 'google'
     enabled: boolean
     servicesId?: string
@@ -78,18 +78,14 @@ type AppSettingsActions = {
     clientSecretJson?: string
   }) => Promise<{ syncedVars: string[] }>
   setSecret: (args: {
-    appId: Id<'v2Apps'>
+    appId: Id<'apps'>
     name: string
     value: string
     target: SecretTarget
     sync: boolean
   }) => Promise<unknown>
-  removeSecret: (args: {
-    appId: Id<'v2Apps'>
-    name: string
-    syncRemote: boolean
-  }) => Promise<unknown>
-  syncApp: (args: { appId: Id<'v2Apps'> }) => Promise<{
+  removeSecret: (args: { appId: Id<'apps'>; name: string; syncRemote: boolean }) => Promise<unknown>
+  syncApp: (args: { appId: Id<'apps'> }) => Promise<{
     githubSynced: string[]
     convexSynced: string[]
     derivedSynced: string[]
@@ -112,14 +108,7 @@ function AppSettingsContent({
   onClose: () => void
   showDangerZone?: boolean
 }) {
-  const {
-    openConnectionsModal,
-    openDomainsSheet,
-    openPublishSheet,
-    deleteApp,
-    selectApp,
-    showToast,
-  } = useWorkspace()
+  const { openConnectionsModal, openDomainsSheet, deleteApp, selectApp, showToast } = useWorkspace()
 
   const [tab, setTab] = useState<SettingsTab>('secrets')
   const [deleteOpen, setDeleteOpen] = useState(false)
@@ -151,7 +140,7 @@ function AppSettingsContent({
   const [syncingAll, setSyncingAll] = useState(false)
   const [showSystemSecrets, setShowSystemSecrets] = useState(false)
 
-  const appId = app._id as Id<'v2Apps'>
+  const appId = app._id as Id<'apps'>
   const customSecrets = payload.secrets.filter((s) => s.category === 'custom')
   const managedSecrets = payload.secrets.filter((s) => s.category !== 'custom')
 
@@ -745,7 +734,7 @@ function AppSettingsContent({
                           {item.target}
                         </span>
                       </div>
-                      <span className="ds-publish-pill is-neutral">{item.category}</span>
+                      <span className="ds-status-pill is-neutral">{item.category}</span>
                     </div>
                   ))}
                 </div>
@@ -781,22 +770,6 @@ function AppSettingsContent({
               <Glyph name="globe" size={14} />
               <span>Custom domains</span>
             </button>
-            {app.platforms.includes('ios') || app.platforms.includes('android') ? (
-              <button
-                type="button"
-                className="ds-btn ds-secondary-pill ds-pill-sm"
-                onClick={() => {
-                  onClose()
-                  openPublishSheet({
-                    app,
-                    store: app.platforms.includes('ios') ? 'apple' : 'play',
-                  })
-                }}
-              >
-                <Glyph name="share" size={14} />
-                <span>Store publishing</span>
-              </button>
-            ) : null}
             <button
               type="button"
               className="ds-btn ds-secondary-pill ds-pill-sm"
@@ -875,22 +848,22 @@ function LiveAppSettingsModalBody({
   onClose: () => void
   showDangerZone?: boolean
 }) {
-  const appId = app._id as Id<'v2Apps'>
-  const v2Conn = useQuery(api.v2.connections.index.getApp, { appId })
-  const account = useQuery(api.v2.connections.index.get, {})
-  const setAppConn = useAction(api.v2.connections.index.setApp)
-  const setSecret = useAction(api.v2.connections.index.setSecret)
-  const removeSecret = useAction(api.v2.connections.index.removeSecret)
-  const syncApp = useAction(api.v2.connections.index.syncApp)
+  const appId = app._id as Id<'apps'>
+  const appConn = useQuery(api.connections.index.getApp, { appId })
+  const account = useQuery(api.connections.index.get, {})
+  const setAppConn = useAction(api.connections.index.setApp)
+  const setSecret = useAction(api.connections.index.setSecret)
+  const removeSecret = useAction(api.connections.index.removeSecret)
+  const syncApp = useAction(api.connections.index.syncApp)
 
-  if (v2Conn === undefined || account === undefined) {
+  if (appConn === undefined || account === undefined) {
     return (
       <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
         Loading settings…
       </span>
     )
   }
-  if (!v2Conn) {
+  if (!appConn) {
     return (
       <span style={{ fontSize: 13, color: 'var(--ds-ink-muted)', padding: '12px 0' }}>
         App settings are unavailable.
@@ -900,7 +873,7 @@ function LiveAppSettingsModalBody({
 
   let oauthOrigin = app.url ?? `https://${app.slug}.disposabl.xyz`
   try {
-    oauthOrigin = new URL(v2Conn.callbacks.appleReturnUrl).origin
+    oauthOrigin = new URL(appConn.callbacks.appleReturnUrl).origin
   } catch {
     // fall back to app origin
   }
@@ -915,9 +888,9 @@ function LiveAppSettingsModalBody({
       platforms: app.platforms,
       hasAuthentication: Boolean(app.features?.includes('authentication')),
       oauthOrigin,
-      usesConvexSiteCallback: v2Conn.callbacks.appleDomain.endsWith('.convex.site'),
+      usesConvexSiteCallback: appConn.callbacks.appleDomain.endsWith('.convex.site'),
     },
-    callbacks: v2Conn.callbacks,
+    callbacks: appConn.callbacks,
     accountConnections: {
       apple: account.appleAuth
         ? { teamId: account.appleAuth.teamId, keyId: account.appleAuth.keyId }
@@ -928,27 +901,27 @@ function LiveAppSettingsModalBody({
     },
     auth: {
       apple: {
-        enabled: v2Conn.appleAuth.ready,
-        ...(v2Conn.appleAuth.servicesId ? { servicesId: v2Conn.appleAuth.servicesId } : {}),
+        enabled: appConn.appleAuth.ready,
+        ...(appConn.appleAuth.servicesId ? { servicesId: appConn.appleAuth.servicesId } : {}),
         usesAccountDefault: false,
-        hasAppKey: v2Conn.appleAuth.source === 'app',
-        ready: v2Conn.appleAuth.ready,
-        ...(!v2Conn.appleAuth.ready
+        hasAppKey: appConn.appleAuth.source === 'app',
+        ready: appConn.appleAuth.ready,
+        ...(!appConn.appleAuth.ready
           ? { missingReason: 'Configure Apple sign-in credentials to enable.' }
           : {}),
       },
       google: {
-        enabled: v2Conn.googleAuth.ready,
-        mode: v2Conn.googleAuth.source === 'app' ? 'custom' : 'account',
-        ...(v2Conn.googleAuth.clientId ? { clientId: v2Conn.googleAuth.clientId } : {}),
-        hasSecret: v2Conn.googleAuth.source === 'app',
-        ready: v2Conn.googleAuth.ready,
-        ...(!v2Conn.googleAuth.ready
+        enabled: appConn.googleAuth.ready,
+        mode: appConn.googleAuth.source === 'app' ? 'custom' : 'account',
+        ...(appConn.googleAuth.clientId ? { clientId: appConn.googleAuth.clientId } : {}),
+        hasSecret: appConn.googleAuth.source === 'app',
+        ready: appConn.googleAuth.ready,
+        ...(!appConn.googleAuth.ready
           ? { missingReason: 'Configure Google OAuth credentials to enable.' }
           : {}),
       },
     },
-    secrets: v2Conn.secrets.map((s) => ({
+    secrets: appConn.secrets.map((s) => ({
       _id: String(s._id),
       name: s.name,
       target: s.target,
@@ -968,13 +941,13 @@ function LiveAppSettingsModalBody({
               const res = await setAppConn({ appId, appleAuthDisabled: true, sync: true })
               return { syncedVars: res.synced?.convexSynced ?? [] }
             }
-            if (!args.servicesId && !v2Conn.appleAuth.servicesId) {
+            if (!args.servicesId && !appConn.appleAuth.servicesId) {
               throw new Error('Apple Services ID is required.')
             }
             const res = await setAppConn({
               appId,
               appleAuthDisabled: false,
-              ...(args.servicesId && args.servicesId !== v2Conn.appleAuth.servicesId
+              ...(args.servicesId && args.servicesId !== appConn.appleAuth.servicesId
                 ? { appleAuth: { servicesId: args.servicesId } }
                 : {}),
               sync: true,
@@ -995,12 +968,12 @@ function LiveAppSettingsModalBody({
             const clientId = args.clientId?.trim() || undefined
             const clientSecret = args.clientSecret?.trim() || undefined
             const clientSecretJson = args.clientSecretJson?.trim() || undefined
-            const hasSavedCustom = v2Conn.googleAuth.source === 'app'
+            const hasSavedCustom = appConn.googleAuth.source === 'app'
             const unchangedSavedCustom =
               hasSavedCustom &&
               !clientSecret &&
               !clientSecretJson &&
-              (!clientId || clientId === v2Conn.googleAuth.clientId)
+              (!clientId || clientId === appConn.googleAuth.clientId)
 
             if (unchangedSavedCustom) {
               const res = await setAppConn({ appId, googleAuthDisabled: false, sync: true })
@@ -1068,7 +1041,7 @@ export function AppSettingsWorkspace({
   return (
     <div className="ds-app-settings-shell">
       {!hideHeader ? (
-        <header className="ds-pubpage-header">
+        <header className="ds-page-subbar">
           <div className="ds-row" style={{ gap: 10, minWidth: 0 }}>
             <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={32} />
             <div className="ds-col" style={{ gap: 1, minWidth: 0 }}>

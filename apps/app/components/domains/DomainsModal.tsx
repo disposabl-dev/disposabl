@@ -93,19 +93,19 @@ function LiveDomainsModal({
   app: AppItem
 }) {
   const { showToast } = useWorkspace()
-  const appId = app._id as Id<'v2Apps'>
-  const payload = useQuery(api.v2.domains.index.list, { appId }) as
+  const appId = app._id as Id<'apps'>
+  const payload = useQuery(api.domains.index.list, { appId }) as
     AppDomainsListPayload | null | undefined
-  const searchAction = useAction(api.v2.domains.index.search)
-  const linkAction = useAction(api.v2.domains.index.link)
-  const removeAction = useAction(api.v2.domains.index.remove)
+  const searchAction = useAction(api.domains.index.search)
+  const linkAction = useAction(api.domains.index.link)
+  const removeAction = useAction(api.domains.index.remove)
 
   const actions = useMemo(
     () => ({
       search: (query: string) => searchAction({ query }),
       link: (domain: string) => linkAction({ appId, domain }),
       remove: (domainId: string, domain: string) =>
-        removeAction({ appId, domainId: domainId as Id<'v2Domains'>, domain }),
+        removeAction({ appId, domainId: domainId as Id<'domains'>, domain }),
       copyText: async (text: string) => {
         await copyText(text)
         hapticSelection()

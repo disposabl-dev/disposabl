@@ -310,10 +310,10 @@ function ShareAppModalContent({
 
 function LiveShareAppModalBody({ app, onClose }: { app: AppItem; onClose: () => void }) {
   const { updateAppVisibility } = useWorkspace()
-  const appId = app._id as Id<'v2Apps'>
-  const rawMembers = useQuery(api.v2.apps.index.listMembers, { appId })
-  const inviteMutation = useMutation(api.v2.apps.index.inviteMember)
-  const removeMutation = useMutation(api.v2.apps.index.removeMember)
+  const appId = app._id as Id<'apps'>
+  const rawMembers = useQuery(api.apps.index.listMembers, { appId })
+  const inviteMutation = useMutation(api.apps.index.inviteMember)
+  const removeMutation = useMutation(api.apps.index.removeMember)
 
   const members: AppMemberItem[] = useMemo(
     () =>
@@ -336,7 +336,7 @@ function LiveShareAppModalBody({ app, onClose }: { app: AppItem; onClose: () => 
         await inviteMutation({ appId, email, role })
       }}
       onRemove={async (memberId) => {
-        await removeMutation({ appId, memberId: memberId as Id<'v2AppMembers'> })
+        await removeMutation({ appId, memberId: memberId as Id<'appMembers'> })
       }}
       onChangeVisibility={(visibility) => updateAppVisibility(app._id, visibility)}
       onClose={onClose}

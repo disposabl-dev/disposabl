@@ -6,11 +6,10 @@ import { v } from "convex/values";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
-import publishingSchema from "../convex/components/publishing/schema";
-import { sealSecret } from "../convex/v2/lib/core";
-import { SEARCH_USER_LIMIT, VALIDATE_COOLDOWN_MS } from "../convex/v2/domains/internal";
-import { V2_DOMAIN_RECHECK_DELAYS_MS } from "../convex/v2/domains/machine";
-import { basicAuthHeader, CLOUDFLARE_REGISTER_URL } from "../convex/v2/lib/cloudflare";
+import { sealSecret } from "../convex/lib/core";
+import { SEARCH_USER_LIMIT, VALIDATE_COOLDOWN_MS } from "../convex/domains/internal";
+import { DOMAIN_RECHECK_DELAYS_MS } from "../convex/domains/machine";
+import { basicAuthHeader, CLOUDFLARE_REGISTER_URL } from "../convex/lib/cloudflare";
 import {
   buildConvexDnsRecords,
   buildSearchCandidates,
@@ -18,11 +17,10 @@ import {
   CONVEX_TXT_PREFIX,
   normalizeDomain,
   parseDomainParts,
-} from "../convex/v2/lib/domains";
+} from "../convex/lib/domains";
 import schema from "../convex/schema";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
-const publishingModules = import.meta.glob("../convex/components/publishing/**/*.{ts,js}");
 
 const mockAuthModules = {
   "./_generated/api.js": async () => ({}),
@@ -62,7 +60,6 @@ function setupTest() {
   rateLimiterTest.register(t);
   t.registerComponent("auth", defineSchema({}), mockAuthModules);
   t.registerComponent("files", defineSchema({}), mockFilesModules);
-  t.registerComponent("publishing", publishingSchema, publishingModules);
   return t;
 }
 
@@ -72,10 +69,10 @@ async function seedUserAndApps(
     withConvex?: boolean;
     withCloudflare?: boolean | { accountId: string; accountName?: string; accessToken: string; refreshToken?: string; expiresAt?: number };
   } = {},
-): Promise<{ userId: Id<"users">; v1AppId: Id<"v2Apps">; v2AppId: Id<"v2Apps"> }> {
+): Promise<{ userId: Id<"users">; v1AppId: Id<"apps">; v2AppId: Id<"apps"> }> {
   const userId = await t.run(async (ctx) => ctx.db.insert("users", {}));
   const v1AppId = await t.run(async (ctx) =>
-    ctx.db.insert("v2Apps", {
+    ctx.db.insert("apps", {
       userId,
       idempotencyKey: "domains-test-app",
       name: "SnowGlobe 3D",
@@ -92,7 +89,7 @@ async function seedUserAndApps(
     }),
   );
   const v2AppId = await t.run(async (ctx) =>
-    ctx.db.insert("v2Apps", {
+    ctx.db.insert("apps", {
       userId,
       idempotencyKey: "k-v2-app-1",
       name: "Orbit V2",
@@ -144,7 +141,7 @@ async function seedUserAndApps(
   }
   if (convex || cloudflare) {
     await t.run(async (ctx) => {
-      await ctx.db.insert("v2Connections", {
+      await ctx.db.insert("connections", {
         userId,
         ...(convex ? { convex } : {}),
         ...(cloudflare ? { cloudflare } : {}),
@@ -309,7 +306,7 @@ describe("v2 domains backend workflows", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof fetch;
 
-    const first = await t.action(internal.v2.domains.internal.search, {
+    const first = await t.action(internal.domains.internal.search, {
       userId,
       query: "orbitapp",
       tlds: ["com", "app", "dev"],
@@ -335,7 +332,7 @@ describe("v2 domains backend workflows", () => {
     ]);
 
     for (let i = 1; i < SEARCH_USER_LIMIT; i++) {
-      await t.action(internal.v2.domains.internal.search, {
+      await t.action(internal.domains.internal.search, {
         userId,
         query: `orbit${i}`,
         tlds: ["app"],
@@ -343,7 +340,7 @@ describe("v2 domains backend workflows", () => {
     }
 
     await expect(
-      t.action(internal.v2.domains.internal.search, {
+      t.action(internal.domains.internal.search, {
         userId,
         query: "over-limit",
         tlds: ["app"],
@@ -398,7 +395,7 @@ describe("v2 domains backend workflows", () => {
       throw new Error(`Unexpected fetch: ${url}`);
     }) as typeof fetch;
 
-    const first = await t.action(internal.v2.domains.internal.search, {
+    const first = await t.action(internal.domains.internal.search, {
       userId,
       query: "aliceapp",
       tlds: ["app"],
@@ -409,7 +406,7 @@ describe("v2 domains backend workflows", () => {
     expect(refreshCalls).toBe(1);
 
     // Second search reuses the persisted rotated token without calling /oauth2/token again
-    await t.action(internal.v2.domains.internal.search, {
+    await t.action(internal.domains.internal.search, {
       userId,
       query: "aliceapp",
       tlds: ["app"],
@@ -440,7 +437,7 @@ describe("v2 domains backend workflows", () => {
       return Response.json({ Answer: [] });
     }) as typeof fetch;
 
-    const res = await t.action(internal.v2.domains.internal.search, {
+    const res = await t.action(internal.domains.internal.search, {
       userId,
       query: "takenbrand",
       tlds: ["com", "app"],
@@ -541,7 +538,7 @@ describe("v2 domains backend workflows", () => {
     }) as typeof fetch;
 
     // 1. First link call creates on Convex, auto-upserts Cloudflare CNAME (proxied:false) + TXT, returns unverified
-    const first = await t.action(internal.v2.domains.internal.link, {
+    const first = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "https://App.OrbitV2.dev/",
@@ -574,7 +571,7 @@ describe("v2 domains backend workflows", () => {
 
     // Another app cannot claim the same hostname
     await expect(
-      t.action(internal.v2.domains.internal.link, {
+      t.action(internal.domains.internal.link, {
         userId,
         appId: v1AppId,
         domain: "app.orbitv2.dev",
@@ -582,7 +579,7 @@ describe("v2 domains backend workflows", () => {
     ).rejects.toThrow(/already linked to another app/i);
 
     // 2. Second link call checks live status (still unverified, does NOT call create again)
-    const second = await t.action(internal.v2.domains.internal.link, {
+    const second = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "app.orbitv2.dev",
@@ -594,7 +591,7 @@ describe("v2 domains backend workflows", () => {
 
     // 3. Convex verifies DNS -> third link call transitions to verified & updates CONVEX_SITE_URL!
     convexVerified = true;
-    const third = await t.action(internal.v2.domains.internal.link, {
+    const third = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "app.orbitv2.dev",
@@ -612,7 +609,7 @@ describe("v2 domains backend workflows", () => {
 
     // 4. Verified domain cannot be deleted (and never calls Convex delete_custom_domain)
     await expect(
-      t.action(internal.v2.domains.internal.remove, {
+      t.action(internal.domains.internal.remove, {
         userId,
         appId: v2AppId,
         domain: "app.orbitv2.dev",
@@ -621,7 +618,7 @@ describe("v2 domains backend workflows", () => {
     expect(deleteCalls).toBe(0);
 
     // 5. Idempotent link call on already-verified domain returns verified without calling Convex again
-    const fourth = await t.action(internal.v2.domains.internal.link, {
+    const fourth = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "app.orbitv2.dev",
@@ -629,8 +626,8 @@ describe("v2 domains backend workflows", () => {
     expect(fourth.status).toBe("verified");
     expect(validateCalls).toBe(2);
 
-    // 6. v2/connections/getApp reflects the verified custom domain in OAuth callback URLs
-    const appConnView = await t.query(internal.v2.connections.internal.getApp, {
+    // 6. connections/getApp reflects the verified custom domain in OAuth callback URLs
+    const appConnView = await t.query(internal.connections.internal.getApp, {
       userId,
       appId: v2AppId,
     });
@@ -740,7 +737,7 @@ describe("v2 domains backend workflows", () => {
 
     // 1. maxPriceCents exceeded rejects BEFORE Convex or Cloudflare registration
     await expect(
-      authed.action(api.v2.domains.index.buy, {
+      authed.action(api.domains.index.buy, {
         appId: v2AppId,
         domain: "freshbuy.app",
         maxPriceCents: 1000,
@@ -750,7 +747,7 @@ describe("v2 domains backend workflows", () => {
 
     // 2. Convex Free plan rejects BEFORE Cloudflare registration (zero charge!)
     await expect(
-      authed.action(api.v2.domains.index.buy, {
+      authed.action(api.domains.index.buy, {
         appId: v2AppId,
         domain: "freshbuy.app",
         maxPriceCents: 2000,
@@ -760,7 +757,7 @@ describe("v2 domains backend workflows", () => {
 
     // 3. Convex Pro enabled -> purchases on Cloudflare, links to Convex, auto-configures Cloudflare DNS!
     convexPro = true;
-    const bought = await authed.action(api.v2.domains.index.buy, {
+    const bought = await authed.action(api.domains.index.buy, {
       appId: v2AppId,
       domain: "freshbuy.app",
       maxPriceCents: 2000,
@@ -836,20 +833,20 @@ describe("v2 domains backend workflows", () => {
 
     // Convex Pro required fails cleanly without leaving a DB row
     await expect(
-      authed.action(api.v2.domains.index.link, { appId: v1AppId, domain: "typo.example.com" }),
+      authed.action(api.domains.index.link, { appId: v1AppId, domain: "typo.example.com" }),
     ).rejects.toThrow(/convex pro plan/i);
-    const listBefore = await authed.query(api.v2.domains.index.list, { appId: v1AppId });
+    const listBefore = await authed.query(api.domains.index.list, { appId: v1AppId });
     expect(listBefore?.domains).toEqual([]);
 
     // Enable Pro -> link typo domain -> delete it cleanly
     proPlan = true;
-    const typo = await authed.action(api.v2.domains.index.link, {
+    const typo = await authed.action(api.domains.index.link, {
       appId: v1AppId,
       domain: "typo.example.com",
     });
     expect(typo.status).toBe("unverified");
 
-    const removed = await authed.action(api.v2.domains.index.remove, {
+    const removed = await authed.action(api.domains.index.remove, {
       appId: v1AppId,
       domain: "typo.example.com",
     });
@@ -857,7 +854,7 @@ describe("v2 domains backend workflows", () => {
     expect(deletedDomains).toEqual(["typo.example.com"]);
 
     // Link another domain; if Convex verifies it before remove runs, remove refuses and marks verified!
-    const racing = await authed.action(api.v2.domains.index.link, {
+    const racing = await authed.action(api.domains.index.link, {
       appId: v1AppId,
       domain: "justverified.example.com",
     });
@@ -865,14 +862,14 @@ describe("v2 domains backend workflows", () => {
     verifiedSet.add("justverified.example.com");
 
     await expect(
-      authed.action(api.v2.domains.index.remove, {
+      authed.action(api.domains.index.remove, {
         appId: v1AppId,
         domainId: racing.domainId,
       }),
     ).rejects.toThrow(/verified domains cannot be deleted/i);
     expect(deletedDomains).toEqual(["typo.example.com"]);
 
-    const listAfter = await authed.query(api.v2.domains.index.list, { appId: v1AppId });
+    const listAfter = await authed.query(api.domains.index.list, { appId: v1AppId });
     expect(listAfter?.domains).toHaveLength(1);
     expect(listAfter?.domains[0]?.status).toBe("verified");
   });
@@ -918,7 +915,7 @@ describe("v2 domains backend workflows", () => {
       return Response.json({ Answer: [] });
     }) as typeof fetch;
 
-    const linked = await t.action(internal.v2.domains.internal.link, {
+    const linked = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "auto.orbitv2.dev",
@@ -927,10 +924,10 @@ describe("v2 domains backend workflows", () => {
 
     // Flip Convex to verified and advance past the first 30s RECHECK timer
     convexVerified = true;
-    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await advanceTime(t, DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    const row = await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId));
+    const row = await t.run((ctx) => ctx.db.get("domains", linked.domainId));
     expect(row?.state.kind).toBe("verified");
     expect(canonicalUpdatedTo).toBe("https://auto.orbitv2.dev");
   });
@@ -982,29 +979,29 @@ describe("v2 domains backend workflows", () => {
     // 1. a.example.com verifies on Convex, but update_canonical_url returns 502 -> must stay unverified so timer retries!
     verifiedMap.set("a.example.com", 1700000001000);
     await expect(
-      t.action(internal.v2.domains.internal.link, {
+      t.action(internal.domains.internal.link, {
         userId,
         appId: v1AppId,
         domain: "a.example.com",
       }),
     ).rejects.toThrow(/temporary gateway failure/i);
 
-    const rowsAfterFail = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    const rowsAfterFail = await t.query(internal.domains.internal.list, { userId, appId: v1AppId });
     expect(rowsAfterFail?.domains).toHaveLength(1);
     expect(rowsAfterFail?.domains[0]?.status).toBe("unverified");
 
     // 2. Canonical URL endpoint recovers -> RECHECK timer retries, updates CONVEX_SITE_URL, and marks verified!
     canonicalOk = true;
-    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await advanceTime(t, DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    const rowsAfterRetry = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    const rowsAfterRetry = await t.query(internal.domains.internal.list, { userId, appId: v1AppId });
     expect(rowsAfterRetry?.domains[0]?.status).toBe("verified");
     expect(canonicalUpdates).toEqual(["https://a.example.com"]);
 
     // 3. Verify z.example.com later -> updates CONVEX_SITE_URL and becomes primary across getApp, apps/settings, and list!
     verifiedMap.set("z.example.com", 1700000002000);
-    const zLinked = await t.action(internal.v2.domains.internal.link, {
+    const zLinked = await t.action(internal.domains.internal.link, {
       userId,
       appId: v1AppId,
       domain: "z.example.com",
@@ -1012,15 +1009,15 @@ describe("v2 domains backend workflows", () => {
     expect(zLinked.status).toBe("verified");
     expect(canonicalUpdates).toEqual(["https://a.example.com", "https://z.example.com"]);
 
-    const listFinal = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    const listFinal = await t.query(internal.domains.internal.list, { userId, appId: v1AppId });
     expect(listFinal?.domains[0]?.domain).toBe("z.example.com");
 
-    const connApp = await t.query(internal.v2.connections.internal.getApp, { userId, appId: v1AppId });
+    const connApp = await t.query(internal.connections.internal.getApp, { userId, appId: v1AppId });
     expect(connApp?.callbacks.appleDomain).toBe("z.example.com");
     expect(connApp?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
 
     const authed = t.withIdentity({ subject: userId });
-    const publicConnApp = await authed.query(api.v2.connections.index.getApp, { appId: v1AppId });
+    const publicConnApp = await authed.query(api.connections.index.getApp, { appId: v1AppId });
     expect(publicConnApp?.callbacks.appleDomain).toBe("z.example.com");
     expect(publicConnApp?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
   });
@@ -1070,7 +1067,7 @@ describe("v2 domains backend workflows", () => {
       return Response.json({ Answer: [] });
     }) as typeof fetch;
 
-    const linked = await t.action(internal.v2.domains.internal.link, {
+    const linked = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "safe.orbitv2.dev",
@@ -1079,27 +1076,27 @@ describe("v2 domains backend workflows", () => {
     // Transient lookup failure must fail closed without calling delete or purging the local row
     failLookup = true;
     await expect(
-      t.action(internal.v2.domains.internal.remove, {
+      t.action(internal.domains.internal.remove, {
         userId,
         appId: v2AppId,
         domainId: linked.domainId,
       }),
     ).rejects.toThrow(/convex temporary outage/i);
     expect(deleteCalls).toBe(0);
-    expect(await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId))).not.toBeNull();
+    expect(await t.run((ctx) => ctx.db.get("domains", linked.domainId))).not.toBeNull();
 
     // Remote delete failure must also fail closed without purging the local row
     failLookup = false;
     failDelete = true;
     await expect(
-      t.action(internal.v2.domains.internal.remove, {
+      t.action(internal.domains.internal.remove, {
         userId,
         appId: v2AppId,
         domainId: linked.domainId,
       }),
     ).rejects.toThrow(/delete unavailable/i);
     expect(deleteCalls).toBe(1);
-    expect(await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId))).not.toBeNull();
+    expect(await t.run((ctx) => ctx.db.get("domains", linked.domainId))).not.toBeNull();
   });
 
   test("buy rejects unknown/non-USD prices, skips rollback on ambiguous registration errors, and returns setupPending when post-purchase setup fails", async () => {
@@ -1189,14 +1186,14 @@ describe("v2 domains backend workflows", () => {
 
     // 1. Unknown price fails closed before charging
     await expect(
-      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+      authed.action(api.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
     ).rejects.toThrow(/did not return a registration price/i);
     expect(cfRegisterCalls).toBe(0);
 
     // 2. Non-USD currency fails closed before charging
     pricingMode = "eur";
     await expect(
-      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+      authed.action(api.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
     ).rejects.toThrow(/priced in EUR/i);
     expect(cfRegisterCalls).toBe(0);
 
@@ -1204,14 +1201,14 @@ describe("v2 domains backend workflows", () => {
     pricingMode = "usd";
     regMode = "action_required";
     await expect(
-      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+      authed.action(api.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
     ).rejects.toThrow(/requires account action/i);
     expect(convexDeletes).toBe(0);
 
     // 4. Definitive 400 error DOES roll back Convex custom domain
     regMode = "definitive_400";
     await expect(
-      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+      authed.action(api.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
     ).rejects.toThrow(/Cloudflare registration failed/i);
     expect(convexDeletes).toBe(1);
 
@@ -1232,7 +1229,7 @@ describe("v2 domains backend workflows", () => {
       return origFetch(input, init);
     }) as typeof fetch;
 
-    const partial = await authed.action(api.v2.domains.index.buy, {
+    const partial = await authed.action(api.domains.index.buy, {
       appId: v2AppId,
       domain: "guardbuy.app",
       maxPriceCents: 2000,
@@ -1245,7 +1242,7 @@ describe("v2 domains backend workflows", () => {
     });
     expect(partial.setupError).toMatch(/Post-purchase Convex blip/i);
     expect(partial.domain.status).toBe("unverified");
-    const saved = await t.run((ctx) => ctx.db.get("v2Domains", partial.domain.domainId));
+    const saved = await t.run((ctx) => ctx.db.get("domains", partial.domain.domainId));
     expect(saved?.hostname).toBe("guardbuy.app");
   });
 
@@ -1258,11 +1255,11 @@ describe("v2 domains backend workflows", () => {
         refreshToken: "new_reconnected_refresh",
       },
     });
-    const current = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    const current = await t.query(internal.connections.internal.getAccountRow, { userId });
     const currentSealed = current!.cloudflare!.accessToken;
 
     // Stale refresh using an older expectedAccessToken must be rejected
-    const staleUpdated = await t.mutation(internal.v2.connections.internal.updateCloudflareTokens, {
+    const staleUpdated = await t.mutation(internal.connections.internal.updateCloudflareTokens, {
       userId,
       accountId: "cf_same_acct",
       expectedAccessToken: "old_pre_reconnect_sealed_token",
@@ -1270,18 +1267,18 @@ describe("v2 domains backend workflows", () => {
     });
     expect(staleUpdated).toBe(false);
 
-    const afterStale = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    const afterStale = await t.query(internal.connections.internal.getAccountRow, { userId });
     expect(afterStale?.cloudflare?.accessToken).toBe(currentSealed);
 
     // Matching expectedAccessToken succeeds
-    const validUpdated = await t.mutation(internal.v2.connections.internal.updateCloudflareTokens, {
+    const validUpdated = await t.mutation(internal.connections.internal.updateCloudflareTokens, {
       userId,
       accountId: "cf_same_acct",
       expectedAccessToken: currentSealed,
       accessToken: "valid_refreshed_sealed_token",
     });
     expect(validUpdated).toBe(true);
-    const afterValid = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    const afterValid = await t.query(internal.connections.internal.getAccountRow, { userId });
     expect(afterValid?.cloudflare?.accessToken).toBe("valid_refreshed_sealed_token");
   });
 
@@ -1330,7 +1327,7 @@ describe("v2 domains backend workflows", () => {
     }) as typeof fetch;
 
     // 1. Initial link runs validate_custom_domains once
-    const first = await t.action(internal.v2.domains.internal.link, {
+    const first = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cool.orbitv2.dev",
@@ -1340,7 +1337,7 @@ describe("v2 domains backend workflows", () => {
 
     // 2. Rapid poll 15s later (inside VALIDATE_COOLDOWN_MS) skips validate_custom_domains and preserves lastCheckedAt
     vi.setSystemTime(Date.now() + 15_000);
-    const second = await t.action(internal.v2.domains.internal.link, {
+    const second = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cool.orbitv2.dev",
@@ -1351,7 +1348,7 @@ describe("v2 domains backend workflows", () => {
 
     // 3. Poll after VALIDATE_COOLDOWN_MS elapses runs validate_custom_domains again
     vi.setSystemTime(first.lastCheckedAt + VALIDATE_COOLDOWN_MS + 1_000);
-    const third = await t.action(internal.v2.domains.internal.link, {
+    const third = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cool.orbitv2.dev",
@@ -1362,11 +1359,11 @@ describe("v2 domains backend workflows", () => {
 
     // 4. Convex finishes verification asynchronously -> verifyScheduled sees verificationTime on initial list and skips validate_custom_domains!
     convexVerified = true;
-    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await advanceTime(t, DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(validateCalls).toBe(2);
     expect(canonicalUpdatedTo).toBe("https://cool.orbitv2.dev");
-    const row = await t.run((ctx) => ctx.db.get("v2Domains", first.domainId));
+    const row = await t.run((ctx) => ctx.db.get("domains", first.domainId));
     expect(row?.state.kind).toBe("verified");
   });
 
@@ -1466,7 +1463,7 @@ describe("v2 domains backend workflows", () => {
     }) as typeof fetch;
 
     // 1. First link creates DNS records in Cloudflare and calls validate_custom_domains once
-    const first = await t.action(internal.v2.domains.internal.link, {
+    const first = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cfcool.orbitv2.dev",
@@ -1477,7 +1474,7 @@ describe("v2 domains backend workflows", () => {
 
     // 2. Rapid poll 15s later with matching Cloudflare records (changed: false) skips validation & preserves lastCheckedAt
     vi.setSystemTime(Date.now() + 15_000);
-    const second = await t.action(internal.v2.domains.internal.link, {
+    const second = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cfcool.orbitv2.dev",
@@ -1489,7 +1486,7 @@ describe("v2 domains backend workflows", () => {
     // 3. If a Cloudflare DNS record drifted (e.g. flipped to proxied: true), upsert updates it (changed: true) and bypasses cooldown!
     cfRecords = cfRecords.map((r) => (r.type === "CNAME" ? { ...r, proxied: true } : r));
     vi.setSystemTime(Date.now() + 10_000);
-    const third = await t.action(internal.v2.domains.internal.link, {
+    const third = await t.action(internal.domains.internal.link, {
       userId,
       appId: v2AppId,
       domain: "cfcool.orbitv2.dev",
@@ -1501,7 +1498,7 @@ describe("v2 domains backend workflows", () => {
 
     // 4. If domain was externally deleted from Convex, verifyScheduled returns early without calling validate_custom_domains
     domainExistsOnConvex = false;
-    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await advanceTime(t, DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
     await t.finishInProgressScheduledFunctions();
     expect(validateCalls).toBe(2);
   });

@@ -86,7 +86,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     const { appId, dupAppId } = await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
       const now = Date.now();
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-disposabl",
         name: "Disposabl",
@@ -101,7 +101,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      const appId = await ctx.db.insert("v2Apps", {
+      const appId = await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-orbit",
         name: "Orbit",
@@ -116,7 +116,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      await ctx.db.insert("v2Domains", {
+      await ctx.db.insert("domains", {
         userId,
         appId,
         hostname: "orbit.example.com",
@@ -129,7 +129,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           lastCheckedAt: now,
         },
       });
-      await ctx.db.insert("v2Domains", {
+      await ctx.db.insert("domains", {
         userId,
         appId,
         hostname: "pending.example.com",
@@ -143,7 +143,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           checkCount: 0,
         },
       });
-      await ctx.db.insert("v2Previews", {
+      await ctx.db.insert("previews", {
         appId,
         branch: "refs/pull/42/merge",
         slug: "pr-42",
@@ -155,7 +155,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           archiveAt: now + 60_000,
         },
       });
-      const dupAppId = await ctx.db.insert("v2Apps", {
+      const dupAppId = await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-dup-a",
         name: "DupA",
@@ -170,7 +170,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-dup-b",
         name: "DupB",
@@ -185,7 +185,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      const v2AppId = await ctx.db.insert("v2Apps", {
+      const v2AppId = await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "k-v2-fb-1",
         name: "Orbit V2",
@@ -204,7 +204,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: Date.now(),
         },
       });
-      await ctx.db.insert("v2Domains", {
+      await ctx.db.insert("domains", {
         userId,
         appId: v2AppId,
         hostname: "app.orbitv2.io",
@@ -213,7 +213,7 @@ describe("/api/feedback deployment-JWT relay", () => {
         deploymentName: "v2-orbit-999",
         state: { kind: "verified", verifiedAt: Date.now(), lastCheckedAt: Date.now() },
       });
-      await ctx.db.insert("v2Domains", {
+      await ctx.db.insert("domains", {
         userId,
         appId: v2AppId,
         hostname: "staging.orbitv2.io",
@@ -233,7 +233,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     expect(dupAppId).toBeTruthy();
 
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://disposabl-main.convex.cloud",
       }),
     ).toEqual({
@@ -249,7 +249,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     });
 
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://cool-chef-123.convex.cloud",
       }),
     ).toEqual({
@@ -266,7 +266,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     });
 
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://v2-orbit-999.convex.cloud",
       }),
     ).toEqual({
@@ -282,7 +282,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     });
 
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://brave-otter-456.convex.cloud",
       }),
     ).toEqual({
@@ -298,17 +298,17 @@ describe("/api/feedback deployment-JWT relay", () => {
 
     // Duplicate convexSiteUrl, component sub-issuer, and unknown issuer all fail closed.
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://dup-site-789.convex.cloud",
       }),
     ).toBeNull();
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://cool-chef-123.convex.cloud/components/auth",
       }),
     ).toBeNull();
     expect(
-      await t.query(internal.v2.feedbackRelay.resolveTarget, {
+      await t.query(internal.feedbackRelay.resolveTarget, {
         issuer: "https://unknown-app-999.convex.cloud",
       }),
     ).toBeNull();
@@ -327,7 +327,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
       const now = Date.now();
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-orbit-2",
         name: "Orbit",
@@ -342,7 +342,7 @@ describe("/api/feedback deployment-JWT relay", () => {
           readyAt: now,
         },
       });
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-no-install",
         name: "NoInstall",
@@ -506,7 +506,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-503",
         name: "Orbit",
@@ -552,7 +552,7 @@ describe("/api/feedback deployment-JWT relay", () => {
     const t = setupTest();
     await t.run(async (ctx) => {
       const userId = await ctx.db.insert("users", {});
-      await ctx.db.insert("v2Apps", {
+      await ctx.db.insert("apps", {
         userId,
         idempotencyKey: "fb-roundtrip",
         name: "Disposabl",

@@ -92,7 +92,7 @@ export function buildTunnelWsTarget(session, port, tunnelId) {
 export const pickCanvasOpenUrl = (s) => s.browserUrl || s.canvasUrl;
 
 async function resolveCanvasSession(callCanvasApi, ttlSeconds) {
-  const res = await callCanvasApi("v2/canvas/start", ttlSeconds ? { ttlSeconds } : {}, 240_000);
+  const res = await callCanvasApi("canvas/start", ttlSeconds ? { ttlSeconds } : {}, 240_000);
   const parsed = new URL(res.canvasUrl);
   const base = { ...res, hostOrigin: parsed.origin, query: parsed.search };
   if (res.authMode === "cubicle_token") return base;
@@ -190,7 +190,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
   }
 
   if (sub === "status") {
-    const st = await callCanvasApi("v2/canvas/status", {}, 30_000);
+    const st = await callCanvasApi("canvas/status", {}, 30_000);
     if (asJson) return console.log(JSON.stringify(st, null, 2));
     console.log(`Disposabl Canvas (${st.provider}${st.sandboxId ? ` · ${st.sandboxId}` : ""}) — ${st.state}`);
     console.log(`  Canvas: ${st.canvasReady ? "ready" : "not running"} · Agent: ${st.activeAgent ? "active" : "idle"} · Tunnels: ${st.tunnels.length ? st.tunnels.join(", ") : "none"}`);
@@ -201,7 +201,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
   if (sub === "stop") {
     const portFlag = parseFlag(args, "--port");
     const payload = portFlag ? { port: parsePortArg(portFlag), keepSlots: args.includes("--keep-slots") } : { force: args.includes("--force") };
-    const res = await callCanvasApi("v2/canvas/stop", payload, 60_000);
+    const res = await callCanvasApi("canvas/stop", payload, 60_000);
     if (!res.ok) process.exitCode = 1;
     if (asJson) return console.log(JSON.stringify(res, null, 2));
     if (!res.ok) return console.error(res.reason || "Failed to stop Disposabl Canvas.");
@@ -226,7 +226,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     }
     const sandboxPort = localPort >= 3000 && localPort <= 9999 && localPort !== 7670 && localPort !== 7668 ? localPort : 3100;
     const tunnel = await connectReverseTunnel(session, localPort, sandboxPort);
-    const hb = setInterval(() => { callCanvasApi("v2/canvas/heartbeat", ttlSeconds ? { ttlSeconds } : {}, 30_000).catch(() => {}); }, 5 * 60_000);
+    const hb = setInterval(() => { callCanvasApi("canvas/heartbeat", ttlSeconds ? { ttlSeconds } : {}, 30_000).catch(() => {}); }, 5 * 60_000);
     let cleaned = false;
     const cleanup = async () => {
       if (cleaned) return;

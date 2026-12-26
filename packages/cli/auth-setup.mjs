@@ -28,7 +28,7 @@ function readLocalFile(filePath) {
 async function resolveAppId(appRef, callApi) {
   const clean = appRef?.trim();
   if (!clean) throw new Error("Missing required option --app <slug|id>.");
-  const apps = await callApi("v2/apps/list", "GET", {});
+  const apps = await callApi("apps/list", "GET", {});
   const list = Array.isArray(apps) ? apps : [];
   const match = list.find(
     (entry) =>
@@ -36,7 +36,7 @@ async function resolveAppId(appRef, callApi) {
       (entry.app.appId === clean || entry.app.slug?.toLowerCase() === clean.toLowerCase()),
   );
   if (!match?.app?.appId) {
-    throw new Error(`Could not find app "${clean}". Run \`disposabl v2 apps list\` to view your apps.`);
+    throw new Error(`Could not find app "${clean}". Run \`disposabl apps list\` to view your apps.`);
   }
   return match.app.appId;
 }
@@ -67,7 +67,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
 
   if (sub === "connections") {
     if (rest.length) throw new Error(`Unexpected argument "${rest[0]}".`);
-    return output(await callApi("v2/connections/get", "GET", {}));
+    return output(await callApi("connections/get", "GET", {}));
   }
 
   if (sub === "connect-apple") {
@@ -83,7 +83,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       ...(opts["--key-id"] ? { keyId: opts["--key-id"] } : {}),
       ...(file ? { privateKey: file.content, fileName: file.fileName } : {}),
     };
-    return output(await callApi("v2/connections/save", "POST", { appleAuth }));
+    return output(await callApi("connections/save", "POST", { appleAuth }));
   }
 
   if (sub === "connect-google") {
@@ -98,7 +98,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       ...(opts["--client-id"] ? { clientId: opts["--client-id"] } : {}),
       ...(opts["--client-secret"] ? { clientSecret: opts["--client-secret"] } : {}),
     };
-    return output(await callApi("v2/connections/save", "POST", { googleAuth }));
+    return output(await callApi("connections/save", "POST", { googleAuth }));
   }
 
   if (sub === "enable" || sub === "disable") {
@@ -124,8 +124,8 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
         body = { appId, appleAuthDisabled: true, sync };
       } else {
         // Run sequentially so CLI key rotation never races across parallel requests.
-        const current = await callApi("v2/connections/getApp", "GET", { appId });
-        const account = await callApi("v2/connections/get", "GET", {});
+        const current = await callApi("connections/getApp", "GET", { appId });
+        const account = await callApi("connections/get", "GET", {});
         if (!account?.appleAuth && current?.appleAuth?.source !== "app") {
           throw new Error(
             `No Sign in with Apple key saved for this app or account. Run \`${bin} auth connect-apple --key <AuthKey_*.p8> --team <TEAM_ID>\` first.`,
@@ -160,7 +160,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
           sync,
         };
       } else if (opts["--account"]) {
-        const account = await callApi("v2/connections/get", "GET", {});
+        const account = await callApi("connections/get", "GET", {});
         if (!account?.googleAuth) {
           throw new Error(
             `No account-level Google OAuth client saved. Run \`${bin} auth connect-google\` first, or pass --file / --client-id and --client-secret.`,
@@ -169,8 +169,8 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
         body = { appId, googleAuthDisabled: false, googleAuth: null, sync };
       } else {
         // Run sequentially so CLI key rotation never races across parallel requests.
-        const current = await callApi("v2/connections/getApp", "GET", { appId });
-        const account = await callApi("v2/connections/get", "GET", {});
+        const current = await callApi("connections/getApp", "GET", { appId });
+        const account = await callApi("connections/get", "GET", {});
         if (current?.googleAuth?.source === "app") {
           body = { appId, googleAuthDisabled: false, sync };
         } else if (account?.googleAuth) {
@@ -183,8 +183,8 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
       }
     }
 
-    const result = await callApi("v2/connections/setApp", "POST", body);
-    const settings = await callApi("v2/connections/getApp", "GET", { appId });
+    const result = await callApi("connections/setApp", "POST", body);
+    const settings = await callApi("connections/getApp", "GET", { appId });
     if (sub === "enable") {
       const ready = provider === "apple" ? settings?.appleAuth?.ready : settings?.googleAuth?.ready;
       if (!ready) {
@@ -201,7 +201,7 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
   if (sub === "status") {
     const opts = parseFlags(rest, { "--app": "string" });
     const appId = await resolveAppId(opts["--app"], callApi);
-    return output(await callApi("v2/connections/getApp", "GET", { appId }));
+    return output(await callApi("connections/getApp", "GET", { appId }));
   }
 
   throw new Error(

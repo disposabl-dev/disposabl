@@ -3,7 +3,6 @@ import { Menu, Scroll } from 'one/ui'
 import { useEffect, useState } from 'react'
 import { hapticSelection, openExternalUrl } from '../../lib/native'
 import { AppDetailView } from '../apps/AppDetailView'
-import { PublishingWorkspace } from '../apps/PublishingWorkspace'
 import { LivePreview } from '../apps/LivePreview'
 import { SharedAppView } from '../apps/SharedAppView'
 import type { PreviewAppearance, PreviewViewportPreset } from '../apps/previewAnnotation'
@@ -33,7 +32,6 @@ export function WorkspaceRightPanel({
     isDemo,
     chatActive,
     startNewApp,
-    closePublishSheet,
     launchPromptInChat,
     showToast,
   } = useWorkspace()
@@ -474,16 +472,14 @@ export function WorkspaceRightPanel({
         </div>
       </div>
 
-      {/* Clean Details · Secrets · Publishing section bar inside right pane */}
+      {/* Clean Details · Secrets section bar inside right pane */}
       <AppSectionBar
         app={activeApp}
         value={appSection}
         onChange={(next) => openAppSection(activeApp, next)}
       />
 
-      {appSection === 'publish' && (activeApp.access ?? 'owner') === 'owner' ? (
-        <PublishingWorkspace app={activeApp} hideHeader onBack={closePublishSheet} />
-      ) : appSection === 'settings' && (activeApp.access ?? 'owner') === 'owner' ? (
+      {appSection === 'settings' && (activeApp.access ?? 'owner') === 'owner' ? (
         <Scroll
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{

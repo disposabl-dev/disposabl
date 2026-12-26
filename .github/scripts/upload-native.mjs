@@ -23,7 +23,7 @@ if (!value) throw new Error("GitHub did not issue an identity token.");
 
 const client = new ConvexHttpClient(cloudUrl, { auth: value });
 const artifact = (extension) => Bun.file(`apps/app/artifacts/app.${extension}`);
-const uploads = await client.mutation(disposabl.v2.deployments.index.generateUploadUrls, {
+const uploads = await client.mutation(disposabl.deployments.index.generateUploadUrls, {
   platform,
   includeBundle: false,
 });

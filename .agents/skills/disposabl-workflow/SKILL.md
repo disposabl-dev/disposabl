@@ -63,7 +63,7 @@ bun test ./tests/   # plus any targeted backend / one verify checks
 Every **newly generated app** must replace the default starter `apps/app/public/app-icon.png` (SHA-256 `8f1e324b5a1865f0d56a120696fe2d3fae62802e4f176baa3840fb9693abdbe3`) with its own bespoke square 1024×1024 PNG logo (do **not** change Disposabl's own repo icon). Native iOS/Android/macOS icons, web favicon, OG image, `AppLogo`, Welcome, and Auth screens all load `apps/app/public/app-icon.png` — writing only `app-icon.svg` or setting `disposabl.json` `icon` still leaves the Disposabl logo in place.
 
 1. Generate a bespoke square 1024×1024 PNG icon (use an image-generation tool if available, or create `apps/app/public/app-icon.svg` and rasterize to 1024×1024 `apps/app/public/app-icon.png`), keeping `disposabl.json` `icon` as `"./public/app-icon.png"`.
-2. Upload `apps/app/public/app-icon.png` (or any PNG/JPEG/WebP/SVG) to Disposabl via `disposabl v2 apps update --no-update` with `--icon-data-url "data:image/png;base64,..."` (or `disposabl v2 apps create-icon-upload-url --no-update` → `POST` image → `disposabl v2 apps update --icon-storage-id <id> --no-update`), and confirm `disposabl v2 apps get` returns a non-empty `iconUrl`.
+2. Upload `apps/app/public/app-icon.png` (or any PNG/JPEG/WebP/SVG) to Disposabl via `disposabl apps update --no-update` with `--icon-data-url "data:image/png;base64,..."` (or `disposabl apps create-icon-upload-url --no-update` → `POST` image → `disposabl apps update --icon-storage-id <id> --no-update`), and confirm `disposabl apps get` returns a non-empty `iconUrl`.
 3. Visually inspect `apps/app/public/app-icon.png` via `read_file` and run this portable gate before review and `git push`:
 
 ```sh

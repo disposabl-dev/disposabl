@@ -19,14 +19,12 @@ import { feedbackEnv } from "@disposabl/kit/server/feedback";
 import { paymentEnv } from "@disposabl/kit/server/payments/config";
 import files from "@disposabl/kit/server/files/convex.config.js";
 import { fileEnv } from "@disposabl/kit/server/files/schema.js";
-import publishing from "./components/publishing/convex.config.js";
-import { publishingEnv } from "./components/publishing/schema.js";
-import agentV2 from "./v2/components/agent/convex.config.js";
+import agent from "./components/agent/convex.config.js";
 
 const opt = v.optional(v.string());
 const app = defineApp({
   env: {
-    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv, ...publishingEnv,
+    ...fileEnv, ...authEnv, ...feedbackEnv, ...paymentEnv,
     OPENROUTER_API_KEY: v.string(),
     PARALLEL_API_KEY: opt,
     // Legacy Boat component requires a string env var until Boat is fully removed.
@@ -37,13 +35,12 @@ const app = defineApp({
     CUBICLE_SNAPSHOT_ID: opt, CUBICLE_SANDBOX_SIZE: opt, CUBICLE_BASE_IMAGE: opt,
     CUBICLE_SSH_PRIVATE_KEY: opt,
     GITHUB_CLIENT_ID: opt, GITHUB_CLIENT_SECRET: opt, GITHUB_APP_PRIVATE_KEY: opt, GITHUB_WEBHOOK_SECRET: opt,
-    CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, REVYL_API_KEY: opt, PEACH_API_KEY: opt,
+    CONVEX_OAUTH_CLIENT_ID: opt, CONVEX_OAUTH_CLIENT_SECRET: opt, CONNECTIONS_ENCRYPTION_KEY: opt, PEACH_API_KEY: opt,
     CLOUDFLARE_OAUTH_CLIENT_ID: opt, CLOUDFLARE_OAUTH_CLIENT_SECRET: opt, CLOUDFLARE_API_TOKEN: opt, CLOUDFLARE_ACCOUNT_ID: opt,
-    PUBLISHING_WEBHOOK_ORIGIN: opt,
   },
 });
 installAuth(app, { auth, password, email, resend, username, google, apple });
-app.use(agentV2, { name: "agentV2" });
+app.use(agent);
 app.use(aiBudget);
 app.use(boat, {
   httpPrefix: "/boat/",
@@ -57,13 +54,5 @@ app.use(staticHosting);
 app.use(staticHosting, { name: "macosHosting", httpPrefix: "/updates/macos/" });
 app.use(staticHosting, { name: "otaHosting", httpPrefix: "/ota/" });
 app.use(files, { env: Object.fromEntries((Object.keys(fileEnv) as (keyof typeof fileEnv)[]).map((k) => [k, app.env[k]])) });
-app.use(publishing, {
-  httpPrefix: "/publishing/",
-  env: {
-    RESEND_API_KEY: app.env.RESEND_API_KEY,
-    RESEND_WEBHOOK_SECRET: app.env.RESEND_WEBHOOK_SECRET,
-    RESEND_INBOUND_DOMAIN: app.env.RESEND_INBOUND_DOMAIN,
-  },
-});
 
 export default app;

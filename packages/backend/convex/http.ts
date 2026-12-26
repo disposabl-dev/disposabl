@@ -7,10 +7,10 @@ import { catalog } from "../../../payments";
 import platforms from "../platforms.generated.json";
 import { components } from "./_generated/api";
 import { env, httpAction } from "./_generated/server";
-import { callback } from "./v2/connections/flows";
-import { workflowEvent } from "./v2/deployments/github";
-import { relayFeedback } from "./v2/feedbackRelay";
-import { callbackPath } from "./v2/lib/core";
+import { callback } from "./connections/flows";
+import { workflowEvent } from "./deployments/github";
+import { relayFeedback } from "./feedbackRelay";
+import { callbackPath } from "./lib/core";
 import { registerRoutes } from "./platformKeys";
 
 const http = createHttpRouter(
@@ -27,7 +27,7 @@ const http = createHttpRouter(
   { features, cliConfig: platforms.cli },
 );
 
-// Serve the SPA shell for deep-linked /apps/:slugOrId/publish routes on web refresh.
+// Serve the SPA shell for deep-linked /apps/:slugOrId and /apps/:slugOrId/settings routes on web refresh.
 http.route({
   pathPrefix: "/apps/",
   method: "GET",

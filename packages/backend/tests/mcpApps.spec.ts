@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { register as registerStateMachines } from "@convex-dev/state-machines/test";
 import {
@@ -122,7 +123,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     expect(registry.resources.get(APPS_UI_URI)?.scopes).toEqual(["apps_list", "apps_get"]);
   });
 
-  test("legacy MCP handshake advertises ui extension, binds v2_apps_list & v2_apps_get, and serves ui:// HTML", async () => {
+  test("legacy MCP handshake advertises ui extension, binds apps_list & apps_get, and serves ui:// HTML", async () => {
     const token = "mcp_sk_full_access";
     const tokenHash = await sha256Hex(token);
     const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
@@ -130,12 +131,12 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
     tokensByHash[tokenHash] = {
       userId,
-      scopes: ["v2_apps_list", "v2_apps_get", "v2_apps_getBySlug", "v2_users_profile"],
+      scopes: ["apps_list", "apps_get", "apps_getBySlug", "users_profile"],
       grantId: "grant-1",
     };
 
     const appId = await t.run((ctx) =>
-      ctx.db.insert("v2Apps", {
+      ctx.db.insert("apps", {
         userId,
         idempotencyKey: "mcp-snowglobe",
         name: "SnowGlobe 3D",
@@ -178,24 +179,24 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       mimeTypes: [MCP_APP_MIME_TYPE],
     });
 
-    // 2. tools/list binds v2_apps_list, v2_apps_get, and v2_apps_getBySlug to ui://disposabl/apps-list-view.html
+    // 2. tools/list binds apps_list, apps_get, and apps_getBySlug to ui://disposabl/apps-list-view.html
     const toolsRes = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     expect(toolsRes.status).toBe(200);
     const toolsJson = (await toolsRes.json()) as any;
     const byName = new Map<string, any>(toolsJson.result.tools.map((tool: any) => [tool.name, tool]));
-    expect(byName.get("v2_apps_list")._meta).toMatchObject({
+    expect(byName.get("apps_list")._meta).toMatchObject({
       ui: { resourceUri: APPS_UI_URI },
       [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
     });
-    expect(byName.get("v2_apps_get")._meta).toMatchObject({
+    expect(byName.get("apps_get")._meta).toMatchObject({
       ui: { resourceUri: APPS_UI_URI },
       [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
     });
-    expect(byName.get("v2_apps_getBySlug")._meta).toMatchObject({
+    expect(byName.get("apps_getBySlug")._meta).toMatchObject({
       ui: { resourceUri: APPS_UI_URI },
       [MCP_APP_LEGACY_URI_KEY]: APPS_UI_URI,
     });
-    expect(byName.get("v2_users_profile")._meta).toBeUndefined();
+    expect(byName.get("users_profile")._meta).toBeUndefined();
 
     // 3. resources/list advertises the MCP App resource with text/html;profile=mcp-app
     const listRes = await postMcp({ jsonrpc: "2.0", id: 3, method: "resources/list", params: {} });
@@ -235,12 +236,12 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       },
     ]);
 
-    // 5. tools/call for v2_apps_list, v2_apps_get, and v2_apps_getBySlug return live data
+    // 5. tools/call for apps_list, apps_get, and apps_getBySlug return live data
     const callListRes = await postMcp({
       jsonrpc: "2.0",
       id: 5,
       method: "tools/call",
-      params: { name: "v2_apps_list", arguments: {} },
+      params: { name: "apps_list", arguments: {} },
     });
     const callListJson = (await callListRes.json()) as any;
     const listed = JSON.parse(callListJson.result.content[0].text);
@@ -251,7 +252,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       jsonrpc: "2.0",
       id: 6,
       method: "tools/call",
-      params: { name: "v2_apps_get", arguments: { appId } },
+      params: { name: "apps_get", arguments: { appId } },
     });
     const callGetJson = (await callGetRes.json()) as any;
     expect(callGetJson.result.structuredContent.slug).toBe("snowglobe-3d");
@@ -260,7 +261,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
       jsonrpc: "2.0",
       id: 7,
       method: "tools/call",
-      params: { name: "v2_apps_getBySlug", arguments: { slug: "snowglobe-3d" } },
+      params: { name: "apps_getBySlug", arguments: { slug: "snowglobe-3d" } },
     });
     const callSlugJson = (await callSlugRes.json()) as any;
     expect(callSlugJson.result.structuredContent.app.slug).toBe("snowglobe-3d");
@@ -272,8 +273,8 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
     const t = setupMcpTest(tokensByHash);
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    tokensByHash[await sha256Hex(limitedToken)] = { userId, scopes: ["v2_users_profile"], grantId: "g-limited" };
-    tokensByHash[await sha256Hex(appsToken)] = { userId, scopes: ["v2_apps_get"], grantId: "g-apps" };
+    tokensByHash[await sha256Hex(limitedToken)] = { userId, scopes: ["users_profile"], grantId: "g-limited" };
+    tokensByHash[await sha256Hex(appsToken)] = { userId, scopes: ["apps_get"], grantId: "g-apps" };
 
     const modernMeta = {
       "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -500,7 +501,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     const tokensByHash: Record<string, { userId: string; scopes: string[]; grantId: string }> = {};
     const t = setupMcpTest(tokensByHash);
     const userId = await t.run((ctx) => ctx.db.insert("users", {}));
-    tokensByHash[await sha256Hex(token)] = { userId, scopes: ["v2_apps_list"], grantId: "g-batch" };
+    tokensByHash[await sha256Hex(token)] = { userId, scopes: ["apps_list"], grantId: "g-batch" };
 
     const res = await t.fetch("/mcp", {
       method: "POST",
@@ -525,7 +526,7 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
 
   test("disposabl/valid-mcp-ui ESLint rule validates components deterministically", () => {
     const appDir = resolve(process.cwd(), "../../apps/app");
-    const lintFile = resolve(process.cwd(), "convex/v2/apps/internal.ts");
+    const lintFile = resolve(process.cwd(), "convex/apps/internal.ts");
     const linter = new Linter();
     const lint = (code: string) =>
       linter.verify(
@@ -633,5 +634,33 @@ describe("MCP Apps (io.modelcontextprotocol/ui)", () => {
     `);
     expect(emptyObj).toHaveLength(1);
     expect(emptyObj[0]!.message).toContain("must specify a `component` path");
+  });
+
+  test("every MCP App component callTool() target matches a registered MCP tool in platforms.generated.json", () => {
+    const manifest = JSON.parse(readFileSync(resolve(process.cwd(), "platforms.generated.json"), "utf8")) as {
+      operations: Array<{ path: string; platforms?: { mcp?: boolean }; ui?: { target?: string } }>;
+    };
+    const mcpTools = new Set(
+      manifest.operations
+        .filter((op) => op.platforms?.mcp !== false)
+        .map((op) => op.path.replace(/\//g, "_")),
+    );
+    const uiComponents = new Set(
+      manifest.operations.map((op) => op.ui?.target).filter((c): c is string => Boolean(c)),
+    );
+    expect(uiComponents.size).toBeGreaterThan(0);
+
+    const appDir = resolve(process.cwd(), "../../apps/app");
+    const called: Array<{ component: string; tool: string }> = [];
+    for (const component of uiComponents) {
+      const source = readFileSync(resolve(appDir, `${component}.tsx`), "utf8");
+      for (const match of source.matchAll(/\.callTool\(\s*['"]([^'"]+)['"]/g)) {
+        called.push({ component, tool: match[1]! });
+      }
+    }
+    expect(called.length).toBeGreaterThan(0);
+    for (const { component, tool } of called) {
+      expect(mcpTools.has(tool), `${component} calls unregistered MCP tool "${tool}"`).toBe(true);
+    }
   });
 });

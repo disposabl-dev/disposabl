@@ -21,7 +21,7 @@ export function AccountActions({
   onSignedOut: () => void
 }) {
   const state = useAccount(api as unknown as AuthApi, {
-    deleteAccount: backendApi.v2.users.deleteAccount,
+    deleteAccount: backendApi.users.deleteAccount,
   })
   return (
     <div className="flex flex-col gap-2">

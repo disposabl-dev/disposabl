@@ -128,7 +128,6 @@ function MobileInstallModal({
   downloadUrl,
   previewMode = false,
   onOpenNearby,
-  onOpenPublish,
 }: {
   kind: 'ios' | 'android'
   open: boolean
@@ -137,7 +136,6 @@ function MobileInstallModal({
   downloadUrl?: string
   previewMode?: boolean
   onOpenNearby?: () => void
-  onOpenPublish?: (store: 'apple' | 'play') => void
 }) {
   const { showToast } = useWorkspace()
   const isIos = kind === 'ios'
@@ -147,10 +145,10 @@ function MobileInstallModal({
     IS_MACOS && onOpenNearby ? 'mac' : 'direct',
   )
   const radioRefs = useRef<Partial<Record<InstallChoiceId, HTMLButtonElement | null>>>({})
-  const availableChoices: readonly InstallChoiceId[] = previewMode
-    ? ['direct', 'mac']
-    : ['direct', 'mac', 'store']
-  const effectiveChoice: InstallChoiceId = previewMode && choice === 'store' ? 'direct' : choice
+  const availableChoices: readonly InstallChoiceId[] =
+    previewMode || !storeUrl ? ['direct', 'mac'] : ['direct', 'mac', 'store']
+  const effectiveChoice: InstallChoiceId =
+    (previewMode || !storeUrl) && choice === 'store' ? 'direct' : choice
 
   const handleRadioKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const idx = availableChoices.indexOf(effectiveChoice)
@@ -189,47 +187,24 @@ function MobileInstallModal({
               ? 'Open this release in TestFlight or the App Store.'
               : 'Open this release on Google Play.'
             : isIos
-              ? 'Publish this app to TestFlight or the App Store to install on iPhone.'
-              : 'Publish this app to Google Play to install on Android.'}
+              ? 'No TestFlight or App Store link is available for this build yet.'
+              : 'No Google Play link is available for this build yet.'}
         </p>
-        <button
-          type="button"
-          className="ds-btn ds-coral-pill"
-          style={{ width: '100%', minHeight: 44 }}
-          onClick={() => {
-            onOpenChange(false)
-            if (storeUrl) {
+        {storeUrl ? (
+          <button
+            type="button"
+            className="ds-btn ds-coral-pill"
+            style={{ width: '100%', minHeight: 44 }}
+            onClick={() => {
+              onOpenChange(false)
               void openExternalUrl(storeUrl)
-            } else if (onOpenPublish) {
-              onOpenPublish(isIos ? 'apple' : 'play')
-            }
-          }}
-        >
-          <span>
-            {storeUrl
-              ? isIos
-                ? 'Open TestFlight'
-                : 'Open Google Play'
-              : isIos
-                ? 'Set up App Store'
-                : 'Set up Google Play'}
-          </span>
-          <Glyph name={storeUrl ? 'external' : 'chevron-right'} size={14} />
-        </button>
+            }}
+          >
+            <span>{isIos ? 'Open TestFlight' : 'Open Google Play'}</span>
+            <Glyph name="external" size={14} />
+          </button>
+        ) : null}
       </ModalShell>
-    )
-  }
-
-  const handleStoreSetup = () => {
-    onOpenChange(false)
-    if (onOpenPublish) {
-      onOpenPublish(isIos ? 'apple' : 'play')
-      return
-    }
-    showToast(
-      isIos
-        ? 'Open Publish to connect your Apple Developer account'
-        : 'Open Publish to connect Google Play',
     )
   }
 
@@ -253,7 +228,6 @@ function MobileInstallModal({
       return
     }
     if (storeUrl) void openExternalUrl(storeUrl)
-    else handleStoreSetup()
   }
 
   const primaryLabel =
@@ -265,13 +239,9 @@ function MobileInstallModal({
         ? IS_MACOS && onOpenNearby
           ? 'Install to nearby device'
           : 'Get Disposabl for Mac'
-        : storeUrl
-          ? isIos
-            ? 'Open TestFlight'
-            : 'Open Google Play'
-          : isIos
-            ? 'Set up App Store'
-            : 'Set up Google Play'
+        : isIos
+          ? 'Open TestFlight'
+          : 'Open Google Play'
 
   return (
     <ModalShell
@@ -324,7 +294,7 @@ function MobileInstallModal({
           }
         />
 
-        {!previewMode ? (
+        {!previewMode && storeUrl ? (
           <InstallChoiceCard
             selected={effectiveChoice === 'store'}
             onSelect={() => setChoice('store')}

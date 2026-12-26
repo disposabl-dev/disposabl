@@ -111,17 +111,6 @@ export type AccountAuthDetails = {
   } | null
 }
 
-export type AccountStoreDetails = {
-  apple: {
-    issuerId: string
-    hasMacos: boolean
-    macosExpiresAt?: number
-  } | null
-  play: {
-    clientEmail: string
-  } | null
-}
-
 export function extractAppleKeyIdFromFilename(fileName?: string): string | null {
   if (!fileName) return null
   const base = fileName.trim().split(/[/\\]/).pop() ?? ''

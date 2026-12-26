@@ -9,7 +9,6 @@ import { AppSettingsWorkspace } from '../settings/AppSettingsModal'
 import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
-import { PublishingWorkspace } from './PublishingWorkspace'
 import { SharedAppView } from './SharedAppView'
 
 export function AppsListScreen() {
@@ -26,8 +25,6 @@ export function AppsListScreen() {
     pendingAppsSearchFocus,
     consumeAppsSearchFocus,
     openAppPlatform,
-    openPublishSheet,
-    closePublishSheet,
     openNearbySheet,
     launchPromptInChat,
     startNewApp,
@@ -59,16 +56,6 @@ export function AppsListScreen() {
 
   if (!isSplit && selectedApp) {
     const isOwner = (selectedApp.access ?? 'owner') === 'owner'
-    if (appSection === 'publish' && isOwner) {
-      return (
-        <PublishingWorkspace
-          app={selectedApp}
-          hideHeader={!useDesktopChrome}
-          showBack={false}
-          onBack={closePublishSheet}
-        />
-      )
-    }
     if (appSection === 'settings' && isOwner) {
       return <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
     }
@@ -181,23 +168,6 @@ export function AppsListScreen() {
                           <Glyph name="device-install" size={14} />
                         </ContextMenu.ItemIcon>
                         Install nearby
-                      </ContextMenu.Item>
-                    ) : null}
-                    {hasStores ? (
-                      <ContextMenu.Item
-                        className="ds-menu-item"
-                        onClick={() => {
-                          hapticSelection()
-                          openPublishSheet({
-                            app,
-                            store: app.platforms.includes('ios') ? 'apple' : 'play',
-                          })
-                        }}
-                      >
-                        <ContextMenu.ItemIcon ios={{ name: 'square.and.arrow.up' }}>
-                          <Glyph name="share" size={14} />
-                        </ContextMenu.ItemIcon>
-                        Publish
                       </ContextMenu.Item>
                     ) : null}
                   </ContextMenu.Popup>
