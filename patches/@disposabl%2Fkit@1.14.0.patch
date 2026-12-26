@@ -1,5 +1,5 @@
 diff --git a/docs/code-review.md b/docs/code-review.md
-index 418600529084e6539705588a9147888c85e2c7ba..9959b7d8a36763eb60abf06a21d45267dbfeb9e8 100644
+index 418600529084e6539705588a9147888c85e2c7ba..5f472fd001eab608dbe5f26bac10c8d25e77e7da 100644
 --- a/docs/code-review.md
 +++ b/docs/code-review.md
 @@ -1,11 +1,11 @@
@@ -48,8 +48,8 @@ index 418600529084e6539705588a9147888c85e2c7ba..9959b7d8a36763eb60abf06a21d45267
  
 +### 5. Visual proof, E2E & completeness (UI & new-feature PRs)
 +
-+- **Inspect real evidence for affected surfaces:** When UI or interactive flows changed, verify the matching evidence from [verify-and-ship.md](./verify-and-ship.md) exists and is clean (Before/After or After-only screenshots/video, `one verify --fps --json`, local `e2e` report/trace when configured, and Peach Canvas captures when mobile changed). Do not demand UI videos for docs/backend-only PRs.
-+- **Completeness & originality check:** Flag half-baked 1-screen prototypes, `localStorage`-only mocks where Convex persistence belongs, missing loading/empty/error states, default starter icons on newly generated apps, or obvious visual clipping/overflow/contrast regressions.
++- **Inspect real evidence for affected surfaces:** When UI or interactive flows changed, verify the matching evidence from [verify-and-ship.md](./verify-and-ship.md) exists and is clean (Before/After or After-only screenshots/video, `one verify --fps --json`, local `e2e` report/trace when configured, and **Disposabl Canvas** captures across `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` whenever `ios` or `android` UI changed — checking for iPad top-tab collisions, missing native toolbar actions, detached icons, or clipped `Select` rows). Do not demand UI videos for docs/backend-only PRs.
++- **Completeness, authenticity & "what looks fake?" check:** Inspect rendered screenshots/contact sheets with fresh eyes and list anything that looks fake, generic, or misaligned — flagging half-baked 1-screen prototypes, `localStorage`-only mocks where Convex persistence belongs, missing loading/empty/error states, default starter icons on newly generated apps, blocky primitive 3D geometry without sculpted silhouettes/trails, or obvious visual clipping/overflow/contrast regressions.
 +
  ## Growing this guide
  
@@ -116,15 +116,15 @@ index 0000000000000000000000000000000000000000..5e105f7642692b365cecf9b56a1af9e8
 +- **Hard rule (`disposabl/valid-mcp-ui`):** Never import `convex/react` (directly or transitively) inside the shared `*View.tsx` — keep `useQuery`/`useMutation` in the outer `*Screen.tsx` wrapper so the view works with props in the app and `useMcpApp()` in MCP hosts.
 +- `bun run build` automatically runs `build-mcp-apps.ts`, bundling `/_mcp-apps/<slug>.html` into `apps/app/dist/static/` with host theme sync and `one`/`one/ui` shims.
 diff --git a/docs/design-craft.md b/docs/design-craft.md
-index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba0194ba1052 100644
+index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..9457e201230b5352176f4461af179323d5ed7e69 100644
 --- a/docs/design-craft.md
 +++ b/docs/design-craft.md
-@@ -1,18 +1,28 @@
+@@ -1,52 +1,90 @@
 -# Design Craft & Anti-Slop Rules
 +# Design Craft, Motion & Anti-Slop Standard
  
 -_Keep every app visually distinct, fast to scan, and native on Web, iOS, Android, and macOS._
-+_Separate what is **locked** (usability, nativeness, zero slop) from what is **invented fresh** (visual world, typography, domain visuals, signature motion) so every app feels bespoke and production-grade across Web, iOS, Android, and macOS._
++_Separate what is **locked** (usability, native platform craft, zero slop) from what is **invented fresh** (surface architecture, typography voice, palette, bespoke visuals, signature motion) so every generated app, website, and game reaches Apple Design Award caliber across Web, iOS, Android, and macOS._
  
 -## 1. Upstream visual uniqueness (theme material + icon)
 +## 1. Choose the Surface Mode First
@@ -136,29 +136,35 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba01
 -2. **One cohesive `light-dark()` material in `apps/app/styles/globals.css`** — pick or author one token palette and corner radius below (tokens only; never force a canned layout).
 +| Mode | Examples | Visual & Motion Law |
 +| --- | --- | --- |
-+| **Operate** | Mobile/Mac apps, productivity, finance, dashboards, forms, settings | Clarity, speed, scanability, OS-native chrome (`<Tabs>`, `<Stack>`, `iOS.Form`, M3). Monochrome-first; color reserved for real data & status. Crisp `120–200ms` interruptible springs. |
-+| **Persuade** | Marketing websites, landing pages, pricing, onboarding | Strong editorial typographic contrast, one tactile/3D/live hero visual (not a 3-card icon grid), generous breathing room, crisp CTA, zero AI hype copy, purposeful reveal choreography. |
-+| **Read** | Docs, articles, changelogs, feeds | `60–75ch` reading measure, crisp type hierarchy, zero decorative chrome. |
-+| **Experience** | 3D/2D games, camera AR, medical 3D visualizers, meditation/ASMR, creative tools | The artifact fills `85–100%` of the frame; HUD recedes to `<= 15%`. Real `one/game` PBR/physics or `UI.Shader` / `UI.Canvas` GPU graphics + spatial audio + multi-touch. |
-+
-+## 2. Required Creative Space (Author Fresh Per App — Never Ship Starter Defaults)
-+
-+Before building screens, commit to four deliberate choices (*"Was this chosen, or did it happen?"*):
-+
-+1. **One cohesive `light-dark()` Material in `apps/app/styles/globals.css`** — pick one recipe below or author an original domain-fit palette (tokens, typography, and `--radius` only; never force a canned layout):
++| **Operate** | Mobile/Mac apps, productivity, finance, dashboards, forms, settings | Clarity, speed, scanability, OS-native chrome (`<Tabs>`, `<Stack>`, `iOS.Form`, M3). Restrained surfaces; color reserved for real data & status. Crisp `120–200ms` interruptible springs. |
++| **Persuade** | Marketing websites, landing pages, pricing, onboarding | 3-second hero clarity (concrete headline + immediate proof + 1 unmistakable CTA), asymmetric editorial section cadence (never uniform 3-card icon grids), **one live/bespoke centerpiece visual** (interactive product preview, `UI.Shader`, `one/game` 3D scene, or generated artwork), plain concrete copy (zero AI hype), purposeful reveal choreography. |
++| **Read** | Docs, articles, changelogs, feeds | `60–75ch` reading measure, crisp typographic hierarchy, zero decorative chrome. |
++| **Experience** | 3D/2D games, camera AR, 3D visualizers, creative/meditation tools | The artifact fills `85–100%` of the frame; HUD recedes to `<= 15%`. Color-scripted atmosphere, sculpted silhouettes, continuous trails/wakes, spatial audio, multi-touch. |
  
- | Material | `--background` | `--card` | `--foreground` / `--primary` | `--muted` / `--border` | `--ring` | `--radius` / type feel |
+-| Material | `--background` | `--card` | `--foreground` / `--primary` | `--muted` / `--border` | `--ring` | `--radius` / type feel |
++## 2. Required Creative Space (Author Fresh Per App — Break Generic Card Convergence)
++
++Before writing screens, commit to five deliberate choices (*"Was this chosen, or did it happen?"*):
++
++1. **Study real references when available:** If a design reference MCP (e.g. Inspicado or Refero) or user inspiration image is available, inspect 2–3 real production screens before drafting layouts.
++2. **Choose ONE Surface Architecture (stop putting 1px bordered rounded cards on every app!):**
++   - **Borderless Tonal Depth** *(Apple / consumer mobile & desktop)* — stepped tonal background vs. elevated container (`border-0` on primary blocks, soft tonal fills + subtle shadow only on floating overlays, generous breathing room, `0.875rem–1rem` radii).
++   - **Editorial Hairline Ink** *(almanac / finance / reading / publishing)* — flat paper-like canvas, **zero drop shadows**, crisp `1px` full-width or inset structural rules separating zones/rows instead of boxed cards, strong display-serif vs. crisp sans contrast, tight `0.25rem–0.5rem` radii.
++   - **Tactile Layered Studio** *(creative tools / developer consoles / precision trackers)* — mineral or dark-graphite canvas, concentric nested radii, crisp hairline inner separators, high-contrast primary ink + single signature accent.
++3. **Commit to 1 Cohesive `light-dark()` Material + Typography Pairing in `apps/app/styles/globals.css`:**
++
++| Material | `--background` | `--card` | `--foreground` / `--primary` | `--muted` / `--border` | `--ring` | Typography & Surface Mood |
  | --- | --- | --- | --- | --- | --- | --- |
- | **Warm Paper** | `light-dark(#f8f5ef, #141210)` | `light-dark(#fffdf9, #1d1a16)` | `light-dark(#1d1a16, #f5f0e8)` | `light-dark(#efeae0, #25211c)` / `light-dark(#dfd7c8, #332d26)` | `light-dark(#9a4d2b, #e08d63)` | `0.75rem`, humanist sans |
+-| **Warm Paper** | `light-dark(#f8f5ef, #141210)` | `light-dark(#fffdf9, #1d1a16)` | `light-dark(#1d1a16, #f5f0e8)` | `light-dark(#efeae0, #25211c)` / `light-dark(#dfd7c8, #332d26)` | `light-dark(#9a4d2b, #e08d63)` | `0.75rem`, humanist sans |
 -| **Ink Editorial** | `light-dark(#fcfcfa, #0d0d0f)` | `light-dark(#ffffff, #16161a)` | `light-dark(#111113, #f6f6f3)` | `light-dark(#f1f1ed, #1f1f24)` / `light-dark(#dcdcd6, #2d2d34)` | `light-dark(#111113, #e5e5e0)` | `0.375rem`, editorial display |
-+| **Ink Editorial** | `light-dark(#fcfcfa, #0d0d0f)` | `light-dark(#ffffff, #16161a)` | `light-dark(#111113, #f6f6f3)` | `light-dark(#f1f1ed, #1f1f24)` / `light-dark(#dcdcd6, #2d2d34)` | `light-dark(#111113, #e5e5e0)` | `0.375rem`, editorial serif + sans |
- | **Cobalt API** | `light-dark(#f7f9fc, #0b101b)` | `light-dark(#ffffff, #121929)` | `light-dark(#0f172a, #f1f5f9)` | `light-dark(#edf2f9, #192236)` / `light-dark(#d7e1ef, #27334d)` | `light-dark(#2563eb, #60a5fa)` | `0.625rem`, crisp sans + mono |
- | **Forest Fieldbook** | `light-dark(#f4f6f1, #0e1511)` | `light-dark(#fbfcf9, #16201a)` | `light-dark(#17261c, #edf2ea)` | `light-dark(#e7ede2, #1e2b23)` / `light-dark(#d0dbc9, #2d3e33)` | `light-dark(#2b6a46, #5ec288)` | `0.75rem`, warm utilitarian |
- | **Slate Operate** | `light-dark(#f5f7f9, #0e1116)` | `light-dark(#ffffff, #161b22)` | `light-dark(#111827, #f0f4f8)` | `light-dark(#eaedf2, #1e2530)` / `light-dark(#d5dce4, #2d3645)` | `light-dark(#475569, #94a3b8)` | `0.5rem`, high-density UI |
-@@ -21,32 +31,49 @@ Before building screens, give the app its own visual identity in two files:
- | **Terracotta Craft** | `light-dark(#faf5f0, #18110e)` | `light-dark(#fffcf9, #231814)` | `light-dark(#2b1812, #f7ede6)` | `light-dark(#f2e6dc, #2e201a)` / `light-dark(#e2cfc0, #422e25)` | `light-dark(#c2410c, #fb923c)` | `0.75rem`, tactile craft |
- | **Indigo Almanac** | `light-dark(#f8f8fc, #0d0f1c)` | `light-dark(#ffffff, #15182b)` | `light-dark(#14172b, #f2f3fa)` | `light-dark(#ededf7, #1d2138)` / `light-dark(#d8daf0, #2c3152)` | `light-dark(#4f46e5, #818cf8)` | `0.75rem`, calm structured |
- 
+-| **Cobalt API** | `light-dark(#f7f9fc, #0b101b)` | `light-dark(#ffffff, #121929)` | `light-dark(#0f172a, #f1f5f9)` | `light-dark(#edf2f9, #192236)` / `light-dark(#d7e1ef, #27334d)` | `light-dark(#2563eb, #60a5fa)` | `0.625rem`, crisp sans + mono |
+-| **Forest Fieldbook** | `light-dark(#f4f6f1, #0e1511)` | `light-dark(#fbfcf9, #16201a)` | `light-dark(#17261c, #edf2ea)` | `light-dark(#e7ede2, #1e2b23)` / `light-dark(#d0dbc9, #2d3e33)` | `light-dark(#2b6a46, #5ec288)` | `0.75rem`, warm utilitarian |
+-| **Slate Operate** | `light-dark(#f5f7f9, #0e1116)` | `light-dark(#ffffff, #161b22)` | `light-dark(#111827, #f0f4f8)` | `light-dark(#eaedf2, #1e2530)` / `light-dark(#d5dce4, #2d3645)` | `light-dark(#475569, #94a3b8)` | `0.5rem`, high-density UI |
+-| **Sand Studio** | `light-dark(#f7f3ec, #171411)` | `light-dark(#fdfbf7, #211c18)` | `light-dark(#231e19, #f5efe6)` | `light-dark(#ede5d9, #2b241f)` / `light-dark(#ddd2c2, #3c332b)` | `light-dark(#8c6239, #d4a373)` | `0.875rem`, studio softness |
+-| **Graphite Console** | `light-dark(#f4f4f5, #101113)` | `light-dark(#ffffff, #18191d)` | `light-dark(#18181b, #f4f4f5)` | `light-dark(#e9e9ec, #22242a)` / `light-dark(#d4d4d8, #32353e)` | `light-dark(#d97706, #fbbf24)` | `0.5rem`, tight precision |
+-| **Terracotta Craft** | `light-dark(#faf5f0, #18110e)` | `light-dark(#fffcf9, #231814)` | `light-dark(#2b1812, #f7ede6)` | `light-dark(#f2e6dc, #2e201a)` / `light-dark(#e2cfc0, #422e25)` | `light-dark(#c2410c, #fb923c)` | `0.75rem`, tactile craft |
+-| **Indigo Almanac** | `light-dark(#f8f8fc, #0d0f1c)` | `light-dark(#ffffff, #15182b)` | `light-dark(#14172b, #f2f3fa)` | `light-dark(#ededf7, #1d2138)` / `light-dark(#d8daf0, #2c3152)` | `light-dark(#4f46e5, #818cf8)` | `0.75rem`, calm structured |
+-
 -Pair any material with matching `--muted-foreground` (>= 4.5:1 contrast against `--background` and `--card`) and `--primary-foreground` / `--destructive` tokens. Never hardcode light-only hex colors inside components.
 -
 -## 2. Delete-and-simplify anti-slop floor
@@ -188,19 +194,33 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba01
 -3. **Rotation, foldables & safe areas** (`PASS / REVISE`) — Does the layout hold up in portrait, landscape, foldable widths, and notch/home-indicator safe areas with zero clipping or horizontal scroll?
 -4. **Loading, empty & error recovery** (`PASS / REVISE`) — Are media slots reserved (zero layout shift), empty states actionable, and inline errors recoverable without nested modals?
 -5. **Delete redundant chrome** (`PASS / REVISE`) — Are decorative badges, filler subtitles, left-border callouts, and extra card wrappers removed?
-+Pair every material with `--muted-foreground` (`>= 4.5:1` contrast) and semantic status tokens (`--destructive`, plus `--success`/`--warning`/`--info` when status badges appear). On mobile OLED dark mode, pure `#000000` canvas with `#111113` grouped surfaces feels native; on desktop/web dark mode, use stepped dark surfaces. Never hardcode light-only hex colors inside components.
++| **Warm Paper** | `light-dark(#f8f5ef, #141210)` | `light-dark(#fffdf9, #1d1a16)` | `light-dark(#1d1a16, #f5f0e8)` | `light-dark(#efeae0, #25211c)` / `light-dark(#dfd7c8, #332d26)` | `light-dark(#9a4d2b, #e08d63)` | Humanist sans + warm editorial serif, Borderless or Hairline |
++| **Ink Editorial** | `light-dark(#fcfcfa, #0d0d0f)` | `light-dark(#ffffff, #16161a)` | `light-dark(#111113, #f6f6f3)` | `light-dark(#f1f1ed, #1f1f24)` / `light-dark(#dcdcd6, #2d2d34)` | `light-dark(#111113, #e5e5e0)` | High-contrast display serif + tight sans, Editorial Hairline |
++| **Cobalt API** | `light-dark(#f7f9fc, #0b101b)` | `light-dark(#ffffff, #121929)` | `light-dark(#0f172a, #f1f5f9)` | `light-dark(#edf2f9, #192236)` / `light-dark(#d7e1ef, #27334d)` | `light-dark(#2563eb, #60a5fa)` | Crisp grotesk + mono readouts, Tactile Studio |
++| **Forest Fieldbook** | `light-dark(#f4f6f1, #0e1511)` | `light-dark(#fbfcf9, #16201a)` | `light-dark(#17261c, #edf2ea)` | `light-dark(#e7ede2, #1e2b23)` / `light-dark(#d0dbc9, #2d3e33)` | `light-dark(#2b6a46, #5ec288)` | Editorial serif + tabular sans, Editorial Hairline or Tonal |
++| **Slate Operate** | `light-dark(#f5f7f9, #0e1116)` | `light-dark(#ffffff, #161b22)` | `light-dark(#111827, #f0f4f8)` | `light-dark(#eaedf2, #1e2530)` / `light-dark(#d5dce4, #2d3645)` | `light-dark(#475569, #94a3b8)` | Precision sans + mono, high-density Borderless Tonal |
++| **Sand Studio** | `light-dark(#f7f3ec, #171411)` | `light-dark(#fdfbf7, #211c18)` | `light-dark(#231e19, #f5efe6)` | `light-dark(#ede5d9, #2b241f)` / `light-dark(#ddd2c2, #3c332b)` | `light-dark(#8c6239, #d4a373)` | Soft rounded display + warm sans, Borderless Tonal |
++| **Graphite Console** | `light-dark(#f4f4f5, #101113)` | `light-dark(#ffffff, #18191d)` | `light-dark(#18181b, #f4f4f5)` | `light-dark(#e9e9ec, #22242a)` / `light-dark(#d4d4d8, #32353e)` | `light-dark(#d97706, #fbbf24)` | Technical mono + crisp sans, Tactile Layered Studio |
++| **Terracotta Craft** | `light-dark(#faf5f0, #18110e)` | `light-dark(#fffcf9, #231814)` | `light-dark(#2b1812, #f7ede6)` | `light-dark(#f2e6dc, #2e201a)` / `light-dark(#e2cfc0, #422e25)` | `light-dark(#c2410c, #fb923c)` | Tactile serif + humanist sans, Borderless Tonal |
++| **Indigo Almanac** | `light-dark(#f8f8fc, #0d0f1c)` | `light-dark(#ffffff, #15182b)` | `light-dark(#14172b, #f2f3fa)` | `light-dark(#ededf7, #1d2138)` / `light-dark(#d8daf0, #2c3152)` | `light-dark(#4f46e5, #818cf8)` | Calm structured display + sans, Borderless or Hairline |
 +
-+2. **Custom 1024×1024 icon & bespoke domain visuals:** Replace `apps/app/public/app-icon.png` (`< 1 MB`, opaque). Use `generate_image` (when available) for authentic hero/product/editorial visuals, `ModelViewer` / `Scene.glb` for 3D objects, or `UI.Shader` / `UI.Canvas` for live procedural art — never empty gradient boxes or stock emoji icons.
-+3. **Atmospheric & spatial restraint (app-first web):** On desktop/web, avoid heavy 1px boxed walls and redundant top navbars; use calm spatial separation, clear focal hierarchy, and full-pill (`999px`) or concentric rounded controls where they fit the chosen material.
-+4. **1 Signature Interaction per app:** Author one crisp, domain-meaningful motion or tactile moment (e.g., interactive dial, spring-revealed detail, rolling live metric, live WGSL backdrop, or shared-element zoom) defined cleanly as: `resting → trigger → anchor → settle → reduced-motion`.
++Keep `--muted-foreground` at `>= 4.5:1` contrast, customize `--font-display` / `--font-sans` / `--font-mono` intentionally, and pair with the starter semantic tokens (`--destructive`, `--success`, `--warning`, `--info`). On mobile OLED dark mode, pure `#000000` canvas with `#111113` grouped surfaces feels native; on desktop/web dark mode, use stepped dark surfaces. Never hardcode light-only hex colors inside components.
 +
-+## 3. Locked Craft Floor (Structural Rules + Anti-Slop Bans)
++4. **Custom 1024×1024 icon & bespoke visuals:** Replace `apps/app/public/app-icon.png` (`< 1 MB`, opaque). Use `generate_image` (when available) for authentic hero/editorial imagery, `ModelViewer` / `Scene.glb` for 3D objects, or `UI.Shader` / `UI.Canvas` for live procedural art — never empty gradient boxes or stock emoji icons.
++5. **1 Signature Interaction & Real Data-Viz Craft:** Author one domain-meaningful moment (`resting → trigger → anchor → settle → reduced-motion`). For charts/metrics, never ship bare unlabeled gray bars — include clear baseline/scale labels, interactive selection with exact readouts, subtle gridlines or peak callouts, and `tabular-nums`.
++
++## 3. Locked Craft Floor (Unified System Spec + Platform Slop Tests + Delete Pass)
 +
 +### Unified Structural Spec (HIG + Material 3 + Fluent 2 + Atlassian + Carbon)
 +- **Single 4px spacing scale:** Use `4, 8, 12, 16, 20, 24, 32, 48` px (never mix arbitrary pixels). Tight inside groups (`4–8px`), generous between sections (`20–32px`), more space above headings than below.
 +- **Adaptive window classes:** Design responsively for **Compact (`< 600px`)** bottom `<Tabs>` / single column → **Medium (`600–839px`)** foldables/tablets → **Expanded (`840px+`)** rail/split or centered `max-w` workspace (avoid rigid 24-col admin grids outside dense enterprise panels). On `< 640px` mobile, keep KPI/summary strips compact (2-up row or a single condensed strip) so the primary workspace (calendar, list, chart, canvas) stays visible above the fold.
-+- **Touch & accessibility:** `>= 44px` hit targets on iOS/Web (`48dp` on Android) including icon chips and legal links; `>= 4.5:1` body contrast, `>= 3:1` large text/controls; keyboard focus return on dialogs/menus; hide desktop shortcut hints on touch screens. Never duplicate the same primary CTA in both a persistent sidebar/topbar and the page header.
-+- **Typography & alignment:** Weights `400 / 500 / 600` across UI (`700` reserved for display headlines only); tight tracking (`-0.02em`) on headings; mandatory `tabular-nums` on every counter, price, timer, date, and KPI; concentric nested radii (`outerRadius = innerRadius + padding`).
++- **Touch, focus & CTA discipline:** `>= 44px` hit targets on iOS/Web (`48dp` on Android) including icon chips and legal links; `>= 4.5:1` body contrast, `>= 3:1` large text/controls; keyboard focus return on dialogs/menus; hide desktop shortcut hints on touch screens. Never duplicate the same primary CTA in both a persistent sidebar/topbar and the page header.
++- **Typography & alignment:** Weights `400 / 500 / 600` across UI (`700` reserved for display headlines only); tight tracking (`-0.02em`) and `text-wrap: balance` on display headlines; `line-clamp` on variable-length card titles (avoid `leading-none` + `truncate`, which clips at 200% Dynamic Type); mandatory `tabular-nums` on every counter, price, timer, date, and KPI; concentric nested radii (`outerRadius = innerRadius + padding`).
++- **Overlay, scrim & form precision:** Choose the exact overlay for the job — **Drawer** (desktop side detail keeping table context), **Bottom sheet** (`presentation: 'formSheet'` on mobile), **Popover** (anchored filter/short form), **Banner** (persistent urgent state like failed payment/expiring trial), **Toast** (transient confirmation only) — and never hide essential info in hover-only **Tooltips**. Place a dark gradient **scrim** (`60% → transparent`) behind white text over photos/3D/heroes, add **edge fades** on horizontal rails, validate forms **inline on blur** right under the field, use **progressive disclosure** (`Collapsible` for optional/advanced settings), and use a searchable combobox or `Mod+K` command palette for long lists (`> 12` items).
++
++### iOS & Android Platform Slop Tests (Verify on Disposabl Canvas!)
++- **iOS fails if:** web-styled HTML bottom bars instead of native `<Tabs>`, iPadOS floating top `<Tabs>` overlapping page headings (missing `<UI.SafeArea.View>` / `<Stack.Header>`), un-tinted system-blue tab bars/progress indicators clashing with brand palette (`tabBarActiveTintColor`), missing native `+ Add`/`Settings` actions trapped in a web-only sidebar, detached search icons, or clipped native `Select` controls.
++- **Android fails if:** iOS-style blur/chevrons instead of M3 tonal surfaces, tap targets `< 48dp`, or broken back/navigation hierarchy.
 +
 +### Delete-and-Simplify Anti-Slop Floor
 +1. **No eyebrow + coaching-paragraph sandwiches** — delete ALL-CAPS kickers above every heading and filler instructions that repeat the control label.
@@ -208,34 +228,36 @@ index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..6680cbaf52eb8a608693728def98ba01
 +3. **No colored left-border bars** (`border-l-4`), gradient text, neon glow halos, hard offset shadows, decorative sparklines, or emoji-as-icons.
 +4. **No nested bordered cards** — use grouped lists with 1px inset hairlines and dense scanability (`8` crisp rows beat `3` bloated cards).
 +5. **Never nest modals** — replace dialog-in-dialog confirmations with inline state or `HoldButton` (`components/ui/hold-button.tsx`).
-+6. **Badges are for exceptions only** — use `Badge` for errors, overdue items, unread counts, or real warnings; never for decorative `Active` or category clutter.
++6. **Badges are for exceptions only** — use `Badge` (`destructive`, `warning`, `info`, `success`) for errors, overdue items, unread counts, or real warnings; never for decorative `Active` or category clutter.
 +7. **Full-row tap targets + chevrons** — make whole list rows interactive instead of tiny corner `View` buttons.
 +8. **Reserve aspect-ratio slots & use one matching skeleton** — set explicit `aspect-*` or dimensions on media and skeletons for zero layout shift.
 +9. **Cover all 6 UI states** — `loading`, actionable `empty`, recoverable inline `error`, `success`, `disabled`, and `permission`.
 +10. **Optimistic Convex updates & web polish** — wire `withOptimisticUpdate` for toggles/creates/deletes; reflect web filters/tabs in URL state; format dates/currencies via `Intl`; keep AI/chat surfaces calm (streaming indicators, inline action pills, collapsible tool activity).
-+11. **Zero non-portable CSS in shared files** — never use `backdrop-filter` (use `UI.Glass`; pass an explicit `tint="rgba(...)"` prop when floating over bright/3D scenes because `UI.Glass` sets an inline background that overrides Tailwind `bg-*`), `-webkit-*`, `appearance`, `scroll-behavior`, `font-smoothing`, `loading="lazy"`, or HTML `title=` (use `aria-label`). Put pointer/hover-only rules in `*.web.css` or `@media (hover: hover)`. Keep `<Head><title>` in `.web.tsx` wrappers, pass `{ stiffness, damping, mass }` to `Values.spring`, pass `Date | null` to `UI.DateField`, and widen `Tabs` `tabBarIcon` `color` to `ColorValue`.
++11. **Zero non-portable CSS in shared files** — never use `backdrop-filter` (use `UI.Glass`; pass an explicit `tint="rgba(...)"` prop when floating over bright/3D scenes because `UI.Glass` sets an inline background that overrides Tailwind `bg-*`), `-webkit-*`, `appearance`, `scroll-behavior`, `font-smoothing`, `loading="lazy"`, or HTML `title=` (use `aria-label`). Put pointer/hover-only rules in `*.web.css` or `@media (hover: hover)`. Keep `<Head><title>` in `.web.tsx` wrappers, pass `{ stiffness, damping, mass }` to `Values.spring`, pass `Date | null` to `UI.DateField`, and type `Tabs` `tabBarIcon` `color` as `unknown` (`typeof color === 'string' ? color : undefined`, since `ColorValue` is not exported from `'one'`).
 +
-+## 4. Native Motion, Micro-Interactions & Shaders (One 3.26+)
++## 4. Built-in Micro-Physics & One-Native Motion (One 3.26+)
 +
-+- **Use built-in UI physics first:** `CopyButton` (copy→check crossfade), `HoldButton` (`2s` hold-to-delete), gliding `TabsIndicator`, origin-aware `DropdownMenu`/`Popover`/`Select`, focus-staged `Dialog`, hover-expanding `Toaster`, `TooltipProvider` warmup, and `globals.css` `animate-error-shake` / `animate-pulse-confirm`. For domain-specific polish, add lightweight reduced-motion-safe checkmark stroke draws on submit/checkout, smooth row collapse on delete, rolling `tabular-nums` counters for live Convex KPIs, and mobile `Swipeable.Action` (with desktop fallback).
++- **Use starter micro-physics primitives first (already built into `apps/app/components/ui/` & `globals.css`):**
++  - **`RollingNumber`** (`components/ui/rolling-number.tsx`) — directional odometer roll for live KPIs, totals, balances, and scores.
++  - **`CheckmarkDraw`** (`components/ui/checkmark-draw.tsx`) — SVG stroke-drawn confirmation after payments, checkoffs, or form submits.
++  - **`CopyButton`** (stroke-drawn copy→check feedback), **`HoldButton`** (hold-to-delete replacing confirm dialogs), gliding **`TabsIndicator`**, origin-aware **`DropdownMenu`/`Popover`/`Select`**, focus-staged **`Dialog`**, hover-expanding **`Toaster`**, warmup **`TooltipProvider`**, and **`animate-error-shake` / `animate-pulse-confirm` / `animate-row-collapse`**.
++  - Add mobile **`Swipeable.Action`** (with desktop fallback) for quick row actions.
 +- **Keep motion fast, interruptible, and reduced-motion-safe:** `120–200ms` ease-out in Operate surfaces; gate all animations with `prefers-reduced-motion` (`motion-reduce:`); never animate main-thread `background-color` on scroll-hovered rows/cards (causes frame drops in `one verify --fps`).
 +- **One-native motion & graphics APIs (zero Framer Motion / web-only hacks):**
 +  - **UI-thread springs & gestures:** `one/values` (`useValue`, `Values.spring`, `Values.timing`, `Values.timeline`, `useInterpolate`, `useScrollOffset`, `motion` prop) + `one/gestures` (`pan`, `pinch`, `tap`) → read `apps/app/.one/docs/styling.md`.
 +  - **Shared-element & route transitions:** `document.startViewTransition` (`view-transition-name`) + `One.Zoom.Source` / `<Link zoom>` on iOS → read `apps/app/.one/docs/styling.md`.
-+  - **GPU motion graphics, ambient shaders & 2D Skia:** `UI.Shader` / `UI.ShaderEffect` (WGSL `shade(uv)`, `uniforms.time`/`pointer`, `sample_backdrop`, `sample_content`, **always with `fallback`** for non-WebGPU browsers) and `UI.Canvas` / `UI.Drawing` driven by `one/values` `signals` → read `apps/app/.one/docs/graphics.md` and `guides-graphics-and-3d.md`.
++  - **GPU motion graphics, ambient shaders & 2D Skia:** `UI.Shader` / `UI.ShaderEffect` (WGSL `shade(uv)`, `uniforms.time`/`pointer`, `sample_backdrop`, `sample_content`, **always with `fallback`**) and `UI.Canvas` / `UI.Drawing` driven by `one/values` `signals` → read `apps/app/.one/docs/graphics.md` and `guides-graphics-and-3d.md`.
 +
-+## 5. Pre-Verify Self-Critique Gate (`PASS / REVISE / ESCALATE`)
++## 5. 3-Tier Quality Gate (`Floor` → `Reflex` → `Finish`) & Cold Hero Test (`PASS / REVISE`)
 +
-+Score every primary screen before running verification — fix every `REVISE` before shipping:
++Score every primary screen before shipping — fix every `REVISE` before opening a PR:
 +
-+1. **Intentionality & originality** (`PASS / REVISE`) — *"Was this chosen, or did it happen?"* Distinct material, bespoke icon, non-generic layout.
-+2. **End-to-end flow & persistence** (`PASS / REVISE`) — Core job completes in minimal taps/clicks with real Convex state and optimistic feedback.
-+3. **Native chrome & hit targets** (`PASS / REVISE`) — Route `<Tabs>`/`<Stack>`, `components/ui/*`, keyboard navigation, `>= 44px`/`48dp` targets.
-+4. **Adaptive layout & safe areas** (`PASS / REVISE`) — Clean across portrait, landscape, foldables, desktop, and light + dark with zero clipping/overflow.
-+5. **All 6 states & zero layout shift** (`PASS / REVISE`) — Reserved media slots, shape-matched skeleton, actionable empty state, inline error recovery.
-+6. **Delete pass** (`PASS / REVISE`) — Every decorative badge, coaching blurb, left-border callout, and redundant wrapper deleted.
++1. **Floor — Zero Slop & Completeness** (`PASS / REVISE`) — Real multi-screen flow + Convex persistence, all 6 UI states, reserved media slots, `>= 44px`/`48dp` targets, zero decorative badges/coaching blurbs/left borders/clipping.
++2. **Reflex — Tactile Micro-Physics** (`PASS / REVISE`) — Instant optimistic updates, `RollingNumber` / `CheckmarkDraw` / `HoldButton` / haptics where earned, smooth 60 FPS motion, zero layout shift.
++3. **Finish & Cold Hero Test** (`PASS / REVISE`) — *"Look at the first viewport cold for 3 seconds: is the visual world unmistakable, deliberate in surface architecture (not generic 1px SaaS cards), sharp in typography & data-viz, with one clear primary action?"*
++4. **Native Disposabl Canvas Parity** (`PASS / REVISE`) — Whenever `ios` or `android` is enabled, visually verified on **Disposabl Canvas** (`ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, `ios-duo-book`) in light & dark with zero overlaps, zero clipped controls, and full native navigation parity.
 diff --git a/docs/get-started.md b/docs/get-started.md
-index d0804f475ae236ea5c719bd4435cda61cfc2689f..b6ee7e772e039074ba9e38215ecd30046977bd06 100644
+index d0804f475ae236ea5c719bd4435cda61cfc2689f..817228aadc8977d82eaedef7b0a00003d66210c8 100644
 --- a/docs/get-started.md
 +++ b/docs/get-started.md
 @@ -1,17 +1,30 @@
@@ -285,7 +307,7 @@ index d0804f475ae236ea5c719bd4435cda61cfc2689f..b6ee7e772e039074ba9e38215ecd3004
 +
 +## 3. Verify & Ship
 +
-+Run the affected-surface checks in [verify-and-ship.md](./verify-and-ship.md) (`one check` for every platform in `disposabl.json`, `bun run check && bun run lint && bun run build`, `one verify --fps --json`, visual inspection of rendered screenshots, and E2E/Canvas checks where applicable), then deliver via [workflow.md](./workflow.md).
++Run the affected-surface checks in [verify-and-ship.md](./verify-and-ship.md) (`one check` for every platform in `disposabl.json`, `bun run check && bun run lint && bun run build`, `one verify --fps --json`, visual inspection of rendered screenshots, **Disposabl Canvas** simulator/emulator checks across iOS/Android/iPad/Foldable whenever mobile targets are enabled, and local `e2e` where configured), then deliver via [workflow.md](./workflow.md).
 diff --git a/docs/index.md b/docs/index.md
 index dcd76fbb5c88db71e83c5782e7da5d1a28675a7a..32ca0a98adbad0be71e263aa4de256c1e215204b 100644
 --- a/docs/index.md
@@ -330,10 +352,10 @@ index dcd76fbb5c88db71e83c5782e7da5d1a28675a7a..32ca0a98adbad0be71e263aa4de256c1
 +- **One** — `apps/app/.one/docs/README.md` (bootstrap via `one check` if missing; or use `one mcp`).
  - **Convex** — `packages/backend/node_modules/convex/docs/what-to-use-when.md` and `index.md`.
 diff --git a/docs/native-and-games.md b/docs/native-and-games.md
-index e84f485a426de0d7da3975219f0922e52baaf5b2..70363617ed104385ca7c963f0238a597659c640a 100644
+index e84f485a426de0d7da3975219f0922e52baaf5b2..d590adc9b89141869e710dd29b98071fa2fd96db 100644
 --- a/docs/native-and-games.md
 +++ b/docs/native-and-games.md
-@@ -1,15 +1,37 @@
+@@ -1,15 +1,42 @@
 -# Native Apps & Games
 +# Native Platforms & 3D Games
  
@@ -349,10 +371,10 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..70363617ed104385ca7c963f0238a597
  
 -## Games & 3D
 +- **Native `<Tabs>` & `<Stack>` by default:** Whenever `disposabl.json` includes `ios` or `android` (and the app is not a full-screen game), put top-level sections in `apps/app/routes/(tabs)/_layout.tsx` using `<Tabs>` + `<Tabs.Screen>` (with SF Symbols on iOS, vector icons on Android/Web, and `tabBarActiveTintColor` matching your brand `--primary`), remove root `routes/index.tsx` / `routes/index.web.tsx` so `/` maps to `routes/(tabs)/index.tsx`, and push detail/create/edit routes onto `<Stack>` (`<Stack.Header>`, `<Stack.Toolbar>`, `presentation: 'formSheet'`). Read `apps/app/.one/docs/components-Tabs.md` and `components-Stack.md`. Never hand-roll HTML `<nav>` bottom bars on mobile, and never trap core actions (`+ Add`, `Settings`, `Profile`) inside a web-only shell — mirror them in native `<Stack.Header>` / `<Stack.Toolbar>` or tab header controls so iOS, iPad, Android, and Foldables have full parity.
-+- **Native scrolling, safe areas & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. On iPadOS, `<Tabs>` floats as a top pill bar: always wrap tab screens in `<UI.SafeArea.View>` or native `<Stack.Header>` so titles never collide with the floating iPad tab pill. Compose from `apps/app/components/ui/*` (`one/ui`), place search/field icons as flex siblings (never absolute-positioned over native `<UI.Input>`), keep filter/`Select` rows in non-overlapping flex flow (`gap-2`), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
++- **Native scrolling, safe areas & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. On iPadOS, `<Tabs>` floats as a top pill bar: always wrap tab screens in `<UI.SafeArea.View>` or native `<Stack.Header>` so titles never collide with the floating iPad tab pill. Compose from `apps/app/components/ui/*` (`one/ui`), place search/field icons as flex siblings (never absolute-positioned over native `<UI.Input>`), keep filter/`Select` rows in non-overlapping flex flow (`gap-2`) with concise `SelectItem` labels (iOS `UIPopUpButton` displays the selected item text directly), keep native `UI.Tabs` segmented controls to `<= 4` short labels (use wrapping filter buttons for `5+` filters so iOS `UISegmentedControl` doesn't truncate), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
 +- **iOS Liquid Glass (`*.ios.tsx`):** Use `UI.Glass` portably, or `iOS.GlassEffect` / `iOS.GlassEffectContainer`, `iOS.Form`, and Dynamic Type (`-apple-system-body`, `-headline`, etc.) inside `.ios.tsx` files (`apps/app/.one/docs/guides-ios-ui-liquid-glass.md`). Dismiss iOS sheets cleanly before swapping root navigators.
 +- **Android Material 3 (`*.android.tsx`):** Prefer M3 tonal surfaces over drop shadows, keep touch targets `>= 48dp`, and read `apps/app/.one/docs/guides-android-native.md` for `Android.*` components (note: `Android.IconButton` uses `onClick` and `enabled`, not `onPress`/`disabled`).
-+- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/native/adaptive-layout.md`).
++- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/native/adaptive-layout.md`). Isolate `useHinge()` / `useSpanning()` into platform-specific wrappers (`adaptive.ios.ts` with runtime `typeof` guards): `useSpanning()` is absent on `--target macos`, requires `<UI.ReservedRegions.Provider>` on web, and `useHinge()` throws at runtime on Android Peach simulators if called unguarded.
 +- **Appearance & portability:** Use `useAppScheme()` from `@disposabl/kit/client/auth/hooks` (macOS-safe), isolate platform-only APIs in `.ios/.android/.macos/.web.tsx`, and keep `/` usable on launch alongside `/login`, `/legal/*`, and `/changelog`.
  
 -- **Real 3D & physics:** Use `one/game` (WebGPU/Metal/Vulkan 3D ECS, PBR lighting, `Scene.glb`, Jolt `Physics`) for 3D games instead of falling back to flat 2D canvas; add `typegpu` to `apps/app/package.json` (`bun add typegpu`) when importing `one/game`, and read `apps/app/.one/docs/game.md` and `game-systems.md`.
@@ -364,19 +386,24 @@ index e84f485a426de0d7da3975219f0922e52baaf5b2..70363617ed104385ca7c963f0238a597
 +- **Desktop controls & isolation:** Use `.macos.tsx` / `.desktop.tsx` for `one/macos` AppKit controls (`macOS.Button`, `macOS.SegmentedControl`, `macOS.PopUpButton`, `macOS.Toggle`), `UI.Glass` (`NSGlassEffectView`), and `openWindow` / `useWindow` from `one/desktop`.
 +- **Build & check:** Always run `one check --target macos` (works on Linux & macOS). Native `one build --target macos` and `one test --target macos` run on Apple Silicon Macs with Xcode.
 +
-+## 3. 3D & 2D Games (`one/game`)
++## 3. 3D & 2D Games (`one/game` & `UI.Canvas` / `UI.Shader`)
 +
 +Read `apps/app/.one/docs/game.md`, `game-rendering.md`, `game-systems.md`, and `graphics.md` before writing game code.
 +
-+- **Real 3D ECS & physics:** Use `one/game` (`World.create()`, typed `GPU.*` columns, `FixedUpdate`/`Update` schedules, `World.StateScoped`) and add `typegpu` (`bun add typegpu`) in `apps/app/package.json`. Do not fall back to flat 2D DOM/canvas hacks when a 3D game or interactive 3D product view is requested. *(Note: in standalone `one v3.26.x`, `'one/game/physics'` type-checks under `one check` but fails to bundle in `one export` — implement deterministic typed ECS `FixedUpdate` kinematics and colliders directly on `World`, or verify `one export` immediately before depending on `'one/game/physics'`.)*
-+- **Production visual fidelity (never flat unlit boxes):**
-+  - Always set up full lighting & atmosphere: `Scene.DirectionalLight` + `Scene.Shadow({ size: 2048 })`, `Scene.Volume()` + `Scene.Sky()` + `Scene.Ambient()` + `Scene.Tonemap()`, plus `Scene.LightProbes`, `antialias: 'taa'`, and mesh LODs for larger scenes.
-+  - Build detailed multi-part geometry, procedural textures/normal maps, PBR materials (`metallic`/`roughness`), or `Scene.glb` / `ModelViewer` assets — and use GPU compute shaders (`Scene.compute` / `Scene.Particles`) or `UI.Shader` for particles/water/sky/post effects where fitting.
-+  - **Exact `one/game` API notes:** Type a world instance as `ReturnType<typeof World.create>` (`World` is both class and namespace); pass all 6 sampler properties (`addressModeU/V/W`, `minFilter`, `magFilter`, `mipmapFilter`) to `Scene.texture`; `Scene.geometry.prism` has its local Y origin at the bottom base (`0..height`), unlike centered `box` (`-h/2..+h/2`).
-+  - Keep `Scene.View` fallback messaging clean if a browser lacks WebGPU.
-+- **Complete game loop & game feel:**
-+  - Ship a full playable loop: **Title / Mode Select → Active Gameplay → Pause / Settings → Game Over / High Score / Instant Restart** (cleanly resetting via `World.StateScoped` or entity pools without despawning mid-frame).
-+  - Add responsive audio (`one/game` audio), haptics (`One.Haptics`), camera juice (smooth follow, subtle FOV/shake gated on reduced motion), clear visual feedback on hits/collectibles, and persistent scores/progress (Convex or local storage).
++- **Real 3D ECS & kinematics:** Use `one/game` (`World.create()`, typed `GPU.*` columns, `FixedUpdate`/`Update` schedules, `World.StateScoped`) and add `typegpu` (`bun add typegpu`) in `apps/app/package.json`. Do not fall back to flat 2D DOM/canvas hacks when a 3D game or interactive 3D product view is requested. *(Note: in standalone `one v3.26.x`, `'one/game/physics'` type-checks under `one check` but fails to bundle in `one export` — implement deterministic typed ECS `FixedUpdate` kinematics and colliders directly on `World`, or verify `one export` immediately before depending on `'one/game/physics'`.)*
++- **Anti-blocky-primitive & sculpted silhouette craft (never raw box-men or frustum-cone mountains!):**
++  - Build smooth, tapered, multi-segment sculpted geometry (custom vertex-buffered terrain/mountain ridges with seamless elevation-blended snow lines, rounded/capsule-profile characters/vehicles with dynamic lean and pose animation, varied organic foliage/rocks), or load real `.glb` assets (`Scene.glb` / `ModelViewer`).
++  - Always render **continuous physical world traces** — carved snow tracks / tire ribbons / water wakes / GPU particle plumes (`Scene.Particles`) grounded directly behind the player so every carve, drift, or landing visibly marks the world.
++- **Color-scripted atmosphere, side lighting & figure-ground contrast (never washed-out gray fog!):**
++  - **Light before detail — one main key light from the side (30–60°):** Set a directional sun angled from the side to cast long sculptural shadows across terrain and silhouettes before adding polygon detail, and verify one hero still early.
++  - Author a deliberate art direction & color script (e.g., golden-hour alpenglow warm low sun + deep indigo/cobalt shadows + warm horizon scatter, twilight bioluminescence, terracotta dusk, sunlit coastal diorama) using `Scene.DirectionalLight` (`Scene.kelvin`) + `Scene.Shadow({ size: 2048 })`, `Scene.Volume()` + `Scene.Sky()` + `Scene.Ambient({ hemisphere: true })` + `Scene.Tonemap({ curve: 'aces' })` + `Scene.ColorGrade` + `Scene.Bloom`, plus `Scene.LightProbes`, `antialias: 'taa'`, and mesh LODs. Always pair physical `DirectionalLight({ illuminance })` with explicit `Scene.Exposure({ ev100: 12.6–13.3 })` and raised `Bloom.threshold` so bright snow/sand never blows out.
++  - Enforce clear **figure-ground value separation**: calm atmospheric background tones so the player, hazards, gates, ramps, and collectibles read instantaneously at high speed.
++  - **Exact `one/game` API notes:** Type a world instance as `ReturnType<typeof World.create>` (`World` is both class and namespace); pass all 6 sampler properties (`addressModeU/V/W`, `minFilter`, `magFilter`, `mipmapFilter`) to `Scene.texture`; `Scene.geometry.prism` has its local Y origin at the bottom base (`0..height`), unlike centered `box` (`-h/2..+h/2`); custom `Geometry.vertices` uses stride-36 9-float layout (`[px, py, pz, nx, ny, nz, r, g, b]` linear RGB, CCW winding). Keep motion deterministic from elapsed time `f(t)` / fixed timestep in one module, and keep `Scene.View` fallback messaging clean if a browser lacks WebGPU.
++- **Complete game loop, game feel ("juice") & zero-text onboarding:**
++  - Ship a full playable loop: **Title / Mode Select → Active Gameplay → Pause / Settings → Game Over / High Score / Instant Restart** (cleanly resetting via `World.StateScoped` or entity pools without despawning mid-frame; keep secondary Pause/Game Over action styles visually balanced).
++  - Add tactile **juice**: anticipation frames before jump/attack, `40–80ms` hit-stop on heavy impacts/stomps, subtle squash-and-stretch/recoil, camera lead + speed FOV + reduced-motion-gated micro-shake, immediate audio (`one/game` audio) + haptics (`One.Haptics`) + particle bursts on every trick/hit/pickup, and persistent scores/progress.
++  - **Zero-text visual onboarding:** Teach the first control and obstacle spatially in the first 5 seconds (clear visual lane, inviting first ramp/target, subtle transient cue) rather than a modal wall of rules.
++- **2D Game Craft (`UI.Canvas` / `UI.Drawing` / `UI.Shader`):** For 2D games, layer parallax depth planes, soft grounded contact shadows under moving entities, crisp hazard telegraphing animations, particle bursts, and `one/values` 60 FPS motion.
 +- **Controls, orientation & compact HUD:**
 +  - Support **multi-touch** (`pointerId` + `touch-action: none` on controls) AND full **desktop keyboard/mouse** controls; hide keyboard hints on touch screens.
 +  - Keep `"orientation": "default"` when the camera adapts across portrait, landscape, and foldables; set `"orientation": "landscape"` in `disposabl.json` only when gameplay genuinely demands widescreen.
@@ -396,7 +423,7 @@ index 3f2c2a78b03820338526f4142e5009eb2d2be596..70cde685ae28967bacbdb0d29806d8f7
 +- **Custom native root layouts:** When passing custom `children` (such as a `<Stack>` navigator) into `NativeAuthProvider`, mount `<SchemeProvider>` explicitly around your navigator (custom `children` bypass the default `NativeRootLayout` wrapper).
 +- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, Payments, and MCP Consent screens inside `apps/app/components/`. Follow [design-craft.md](./design-craft.md) for visual uniqueness, anti-slop rules, and native motion.
 diff --git a/docs/verify-and-ship.md b/docs/verify-and-ship.md
-index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..48b34447668bf0190ab124b0aafbb32a745a31aa 100644
+index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..1705c99d9566aa56f9eab64b9bcf6da2a393fedd 100644
 --- a/docs/verify-and-ship.md
 +++ b/docs/verify-and-ship.md
 @@ -1,14 +1,59 @@
@@ -441,7 +468,7 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..48b34447668bf0190ab124b0aafbb32a
 +```
 +
 +- Run explicit test paths with Bun (`bun test ./tests/` — bare `tests` is a substring filter). Keep `bun:test` unit/simulation files in root `tests/` (not `apps/app/`, where `apps/app/tsconfig.json` sets `"types": []`).
-+- In `apps/app/tests/*.one.test.ts`, `one/test` locators (`getByRole`, `getByText`) accept `string` only (not `RegExp`). Always inspect `one verify --fps --json` for zero overflows, zero 200%-text clipping, zero unnamed controls, and `<= 10%` slow frames.
++- In `apps/app/tests/*.one.test.ts`, `one/test` locators (`getByRole`, `getByText`) accept `string` only (not `RegExp`). Always inspect `one verify --fps --json` for zero overflows, zero 200%-text clipping (avoid `leading-none` + `truncate` and allow compact button rows to `flex-wrap`), zero unnamed controls, and `<= 10%` slow frames.
 +
 +## 3. Local Zero-Key E2E Testing (`e2e-inc/e2e`, When Configured)
 +
@@ -458,13 +485,13 @@ index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..48b34447668bf0190ab124b0aafbb32a
 +    - **Cloud sandbox:** `disposabl-canvas status|load 3100|capture --dir /tmp/qa --fresh|record ios-17-pro --output /tmp/demo.mp4`
 +    - **Laptop → cloud sandbox:** `disposabl canvas start|load 3100|capture --dir /tmp/qa|record ios-17-pro|stop`
 +    - **Local macOS (with Peach installed):** `bun scripts/disposabl-canvas.ts serve --no-open` → `load <port> --slots all` → `capture --dir /tmp/qa --fresh` → `stop`.
-+  - **Minimum native QA pass:** Load the running `one dev --port <port>` server, visually inspect `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` in both light and dark (`settings --theme dark`), tap through primary tabs (`do tap-text "<Tab>" --first` — `--first` avoids duplicate matches on iOS Liquid Glass floating tab lenses), toggle foldable posture (`ios-duo-book device posture open`), and confirm `--slots all get errors 5` reports zero runtime errors.
++  - **Minimum native QA pass:** Load the running `one dev --port <port>` server (`--slots` accepts `all`, `ios`, `android`, `duo`, or a single slot ID — not comma-separated lists), visually inspect `ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, and `ios-duo-book` in both light and dark (`settings --theme dark`), tap through primary tabs (`do tap-text "<Tab>" --first` — `--first` avoids duplicate matches on iOS Liquid Glass floating tab lenses), toggle foldable posture (`ios-duo-book device posture open`), and confirm `--slots all get errors 5` reports zero runtime errors.
 +  - **Maestro/Detox mobile flows on Peach:** `peach test <flow.yaml> --app <url> --record --zero-hitch`.
 +- **macOS Desktop:** `one check --target macos` runs on Linux and macOS. On an Apple Silicon Mac with Xcode, verify live with `one build --target macos --outdir ./build-macos` and `one test --target macos --app ./build-macos/*.app`.
 +
 +## 5. Visual Hill-Climb, Before/After Proof v2 & Customer `CHANGELOG.md`
 +
-+- **Never ship UI blind:** Visually inspect light + dark screenshots across affected viewports/devices via `view_image` / `read_file` against the 6-point `PASS / REVISE` gate in [design-craft.md](./design-craft.md) before opening a PR.
++- **Never ship UI blind (and break builder bias with a fresh critic):** Visually inspect light + dark screenshots across affected viewports/devices via `view_image` / `read_file` against the `Floor → Reflex → Finish` gate in [design-craft.md](./design-craft.md) before opening a PR. For major UI or 3D/motion changes, have a **fresh subagent with zero author context** inspect the screenshots or multi-frame contact sheet and list **what looks fake, generic, or misaligned** (and verify smooth frame-to-frame continuity with no sudden pops).
 +- **Proof v2 (`scripts/verify-proof.ts`, when present):**
 +  - Fast contact sheet: `bun scripts/verify-proof.ts --sheet --routes "/,<changed>" --viewports mobile,desktop` (add `--base origin/main` for side-by-side Before/After).
 +  - PR video & SHA-bound manifest: `bun scripts/verify-proof.ts --base origin/main --routes "/<changed>" --steps steps.json --preview-url "<url>" --pr <n> --summary "..." --post-pr`.
@@ -543,7 +570,7 @@ index 0ec40468a86a9d817e49109719111f3a833ae567..4e8ec4b5163aa3937c17017205a98234
 +- **Content routes & legal URLs** → Markdown in `docs/`, `blog/`, `CHANGELOG.md`; canonical legal paths from `@disposabl/kit/routes`.
 +- **Kit CLI** → `disposabl-kit <command>` (`changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `proof-contract`, `eslint-config`).
 diff --git a/docs/workflow.md b/docs/workflow.md
-index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..ff7057a2a1f5ab05944e94f177790d9ff7b6a1cc 100644
+index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..77b9c56523a1310ccc08ef1c4cc103af2d40b98d 100644
 --- a/docs/workflow.md
 +++ b/docs/workflow.md
 @@ -14,21 +14,20 @@ git fetch origin main && \
@@ -568,7 +595,7 @@ index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..ff7057a2a1f5ab05944e94f177790d9f
 +1. Make minimal, clean edits. For UI changes, follow [design-craft.md](./design-craft.md) and score every primary screen `PASS / REVISE` before verifying.
 +2. Run **only** the verification rows that match your changed surfaces in [verify-and-ship.md](./verify-and-ship.md):
 +   - Always run `one check` (every platform in `disposabl.json`), `bun run check`, `bun run lint`, and `bun run build`.
-+   - For UI changes: run `one verify --fps --json`, visual inspection (`view_image`/`read_file`), local `e2e` (when configured), and Disposabl Canvas / macOS checks only for the affected platforms (After-only for brand-new features; Before/After for existing UI changes).
++   - For UI changes: run `one verify --fps --json`, visual inspection (`view_image`/`read_file`), local `e2e` (when configured), and **Disposabl Canvas** (`ios-17-pro`, `and-pixel-10`, `ios-ipad-11`, `ios-duo-book`, light + dark, tab taps + `get errors 5`) whenever `ios` or `android` is affected (After-only for brand-new features; Before/After for existing UI changes). Never rely on headless Web Chromium alone for mobile UI.
 +   - For docs/backend-only changes: skip browser/video proof and verify with deterministic checks, tests, and behavioral CLI/HTTP checks.
 +3. For user-facing changes, add a short plain-English entry at the top of `CHANGELOG.md` (skip for internal `chore:`/`ci:`/`refactor:`/`docs:`/`test:` PRs).
  
