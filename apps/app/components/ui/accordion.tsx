@@ -1,6 +1,9 @@
 import { Accordion as OneAccordion } from 'one/ui'
 import type { ComponentProps } from 'react'
-import { partClassName } from '../../lib/utils'
+import { cn, partClassName } from '../../lib/utils'
+
+const PANEL_CLASS =
+  'grid grid-rows-[1fr] opacity-100 transition-[grid-template-rows,opacity,visibility,display] duration-200 ease-out transition-discrete starting:grid-rows-[0fr] starting:opacity-0 data-[closed]:invisible data-[closed]:grid-rows-[0fr] data-[closed]:opacity-0 motion-reduce:transition-none'
 
 export function Accordion({ className, ...props }: ComponentProps<typeof OneAccordion.Root>) {
   return (
@@ -38,7 +41,7 @@ export function AccordionTrigger({
           viewBox="0 0 16 16"
           fill="none"
           aria-hidden="true"
-          className="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[open]:rotate-180"
+          className="shrink-0 text-muted-foreground transition-transform duration-200 group-data-[open]:rotate-180 motion-reduce:transition-none"
         >
           <path
             d="M4 6l4 4 4-4"
@@ -58,12 +61,17 @@ export function AccordionContent({
   children,
   ...props
 }: ComponentProps<typeof OneAccordion.Panel>) {
+  const panelClassName =
+    typeof className === 'function' ? partClassName(PANEL_CLASS, className) : PANEL_CLASS
+  const innerClassName = cn(
+    'pb-4 text-sm leading-relaxed text-muted-foreground',
+    typeof className === 'string' ? className : undefined,
+  )
   return (
-    <OneAccordion.Panel
-      className={partClassName('pb-4 text-sm leading-relaxed text-muted-foreground', className)}
-      {...props}
-    >
-      {children}
+    <OneAccordion.Panel className={panelClassName} {...props}>
+      <div className="min-h-0 overflow-hidden">
+        <div className={innerClassName}>{children}</div>
+      </div>
     </OneAccordion.Panel>
   )
 }

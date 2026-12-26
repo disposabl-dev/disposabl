@@ -1,6 +1,12 @@
 import { describe, expect, test } from 'bun:test'
 import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
+import {
+  buildDonutArcs,
+  computeLineHitRegions,
+  computeScale,
+  formatChartNumber,
+} from '../apps/app/components/ui/chart'
 import { nextRollState } from '../apps/app/components/ui/rolling-number'
 
 const ROOT = resolve(import.meta.dir, '..')
@@ -95,6 +101,12 @@ describe('Disposabl UI primitives & theme contract', () => {
     expect(copyButtonSrc).toContain('motion-reduce:group-active/copy:scale-100')
     const holdButtonSrc = readFileSync(resolve(UI_DIR, 'hold-button.tsx'), 'utf8')
     expect(holdButtonSrc).toContain('group-data-[holding]/hold:scale-[0.97]')
+    expect(existsSync(resolve(UI_DIR, 'chart.tsx'))).toBe(true)
+    for (const file of ['accordion.tsx', 'collapsible.tsx']) {
+      const src = readFileSync(resolve(UI_DIR, file), 'utf8')
+      expect(src).toContain('transition-[grid-template-rows,opacity,visibility,display]')
+      expect(src).toContain('transition-discrete')
+    }
     expect(holdButtonSrc).toContain('motion-reduce:group-data-[holding]/hold:scale-100')
     const modalCloseSrc = readFileSync(resolve(UI_DIR, 'modal-close.tsx'), 'utf8')
     expect(modalCloseSrc).toContain('h-11 w-11 min-h-11 min-w-11')
@@ -151,5 +163,17 @@ describe('Disposabl UI primitives & theme contract', () => {
       direction: null,
       tick: 1,
     })
+  })
+
+  test('chart geometry helpers compute scales, hit regions, and non-overlapping donut arcs', () => {
+    expect(computeScale([0.01, 0.04]).step).toBeLessThanOrEqual(0.02)
+    expect(formatChartNumber(0.25, 0.25)).toBe('0.25')
+    expect(computeLineHitRegions(2, 8, 464)).toEqual([
+      { index: 0, x: 8, width: 232 },
+      { index: 1, x: 240, width: 232 },
+    ])
+    expect(buildDonutArcs([{ value: 99 }, { value: 1 }], 66, 3)[1]!.length).toBeLessThanOrEqual(
+      0.01 * 2 * Math.PI * 66,
+    )
   })
 })
