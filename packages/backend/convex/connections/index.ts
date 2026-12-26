@@ -5,7 +5,7 @@ import { internal } from "../_generated/api";
 import { action, query } from "../_generated/server";
 import { mutation } from "../functions";
 import { secretTarget } from "../schema";
-import { oauthProvider } from "../states";
+import { oauthProvider, platform as platformValidator } from "../states";
 import {
   accountAppleAuthArg,
   accountView,
@@ -16,6 +16,7 @@ import {
   googleAuthArg,
   keystoreArg,
   presentAccount,
+  pushProvisionView,
   syncView,
 } from "./internal";
 
@@ -97,4 +98,16 @@ export const syncApp = action({
   returns: syncView,
   handler: async (ctx, args): Promise<Infer<typeof syncView>> =>
     ctx.runAction(internal.connections.internal.syncApp, { ...args, userId: await requireUserId(ctx) }),
+});
+
+export const provisionPush = action({
+  args: {
+    appId: v.id("apps"),
+    bundleId: v.optional(v.string()),
+    packageName: v.optional(v.string()),
+    platforms: v.optional(v.array(platformValidator)),
+  },
+  returns: pushProvisionView,
+  handler: async (ctx, args): Promise<Infer<typeof pushProvisionView>> =>
+    ctx.runAction(internal.connections.internal.provisionPush, { ...args, userId: await requireUserId(ctx) }),
 });

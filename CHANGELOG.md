@@ -2,6 +2,15 @@
 
 ## 2026-12-27
 
+### Automatic push notification setup for Android and Apple apps
+Platforms: iOS, Android, API, MCP
+
+Automatically provision Android and Apple push notification projects, identifiers, and build configuration for your apps once Google Cloud and Apple Push credentials are connected.
+
+- Android apps automatically create their cloud project, enable messaging services, register the app package, and save the configuration needed for native builds.
+- Apple apps automatically register or reuse the app bundle identifier and enable Push Notifications using your connected developer credentials.
+- Each platform provisions independently, preserving completed setup if the other platform needs attention and reusing saved settings on retry.
+
 ### Multi-device simulator selection fix and tactile button feedback
 Platforms: Web, iOS, Android, Mac
 

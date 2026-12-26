@@ -55,6 +55,7 @@ import type * as lib_crypto from "../lib/crypto.js";
 import type * as lib_domains from "../lib/domains.js";
 import type * as lib_github from "../lib/github.js";
 import type * as lib_google from "../lib/google.js";
+import type * as lib_pushProvisioning from "../lib/pushProvisioning.js";
 import type * as lib_secretsNode from "../lib/secretsNode.js";
 import type * as machines from "../machines.js";
 import type * as payments from "../payments.js";
@@ -120,6 +121,7 @@ declare const fullApi: ApiFromModules<{
   "lib/domains": typeof lib_domains;
   "lib/github": typeof lib_github;
   "lib/google": typeof lib_google;
+  "lib/pushProvisioning": typeof lib_pushProvisioning;
   "lib/secretsNode": typeof lib_secretsNode;
   machines: typeof machines;
   payments: typeof payments;

@@ -15,6 +15,7 @@ export const SCOPES = {
   appAppleAuth: (id: Id<"apps">) => `v2:app:${id}:appleAuth`,
   appGoogleAuth: (id: Id<"apps">) => `v2:app:${id}:googleAuth`,
   appKeystore: (id: Id<"apps">) => `v2:app:${id}:androidKeystore`,
+  appAndroidPush: (id: Id<"apps">) => `v2:app:${id}:androidPush`,
   appSecret: (id: Id<"apps">, name: string) => `v2:app:${id}:secret:${name}`,
 } as const;
 

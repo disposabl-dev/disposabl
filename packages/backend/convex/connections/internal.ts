@@ -4,20 +4,22 @@ import { internal } from "../_generated/api";
 import type { DataModel, Doc, Id } from "../_generated/dataModel";
 import type { ActionCtx, QueryCtx } from "../_generated/server";
 import { internalMutation, internalQuery, platform } from "../functions";
-import { appOrigin, convexSiteOrigin, ensure, hashState, HttpError, sealSecret } from "../lib/core";
+import { appOrigin, convexSiteOrigin, defaultPackageName, ensure, hashState, HttpError, sealSecret } from "../lib/core";
 import { connectionFlowMachine } from "../machines";
 import schema, {
   secretTarget,
   androidKeystore,
+  androidPushConnection,
   appleIosCert,
   appleMacosCert,
+  applePushConnection,
   cloudflareConnection,
   convexConnection,
   githubConnection,
   googleAuthConnection,
   playConnection,
 } from "../schema";
-import { oauthProvider } from "../states";
+import { oauthProvider, platform as platformValidator } from "../states";
 import { readAccount } from "../lib/account";
 import {
   collectAppleSecrets,
@@ -35,10 +37,28 @@ import { defined, SCOPES, secretName, unsealOrThrow } from "../lib/crypto";
 import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
+import {
+  provisionAndroidPush,
+  provisionApplePush,
+  validateAndroidPackageName,
+  validateAppleBundleId,
+  type AndroidPushConnection,
+  type AndroidPushResult,
+  type ApplePushConnection,
+  type ApplePushResult,
+} from "../lib/pushProvisioning";
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
-const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
+const APP_SLOTS = [
+  "appleAuth",
+  "appleAuthDisabled",
+  "googleAuth",
+  "googleAuthDisabled",
+  "androidKeystore",
+  "androidPush",
+  "applePush",
+] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
 type OAuthProvider = Infer<typeof oauthProvider>;
@@ -71,6 +91,68 @@ export const accountView = v.object({
   play: v.union(v.object({ clientEmail: v.string() }), v.null()),
 });
 
+export const androidPushView = v.object({
+  projectId: v.string(),
+  projectNumber: v.string(),
+  androidAppId: v.string(),
+  packageName: v.string(),
+  hasGoogleServicesJson: v.boolean(),
+});
+
+export const applePushView = v.object({
+  bundleId: v.string(),
+  teamId: v.string(),
+  bundleResourceId: v.string(),
+});
+
+export const androidPushErrorCode = v.union(
+  v.literal("android_push_not_connected"),
+  v.literal("android_push_auth_revoked"),
+  v.literal("android_push_permission_denied"),
+  v.literal("android_push_quota_exceeded"),
+  v.literal("android_push_firebase_terms_required"),
+  v.literal("android_push_transient"),
+  v.literal("android_push_error"),
+);
+
+export const applePushErrorCode = v.union(
+  v.literal("apple_push_not_connected"),
+  v.literal("apple_push_asc_required"),
+  v.literal("apple_push_auth_revoked"),
+  v.literal("apple_push_permission_denied"),
+  v.literal("apple_push_bundle_id_taken"),
+  v.literal("apple_push_transient"),
+  v.literal("apple_push_error"),
+);
+
+export const androidPushErrorView = v.object({
+  code: androidPushErrorCode,
+  retryable: v.boolean(),
+  message: v.string(),
+  projectId: v.optional(v.string()),
+});
+
+export const applePushErrorView = v.object({
+  code: applePushErrorCode,
+  retryable: v.boolean(),
+  message: v.string(),
+});
+
+export const pushProvisionView = v.object({
+  appId: v.id("apps"),
+  ok: v.boolean(),
+  androidPush: v.object({
+    status: v.union(v.literal("ready"), v.literal("skipped"), v.literal("error")),
+    config: v.optional(androidPushView),
+    error: v.optional(androidPushErrorView),
+  }),
+  applePush: v.object({
+    status: v.union(v.literal("ready"), v.literal("skipped"), v.literal("error")),
+    config: v.optional(applePushView),
+    error: v.optional(applePushErrorView),
+  }),
+});
+
 export const appView = v.object({
   appId: v.id("apps"),
   callbacks: v.object({ appleDomain: v.string(), appleReturnUrl: v.string(), googleRedirectUri: v.string() }),
@@ -78,6 +160,8 @@ export const appView = v.object({
   googleAuth: v.object({ ready: v.boolean(), source: v.union(v.literal("app"), v.literal("account"), v.null()), clientId: v.optional(v.string()) }),
   apple: v.object({ ready: v.boolean(), testflightReady: v.boolean(), notarizationReady: v.boolean() }),
   play: v.object({ ready: v.boolean(), keystoreAlias: v.optional(v.string()) }),
+  androidPush: v.optional(androidPushView),
+  applePush: v.optional(applePushView),
   secrets: v.array(v.object({ _id: v.id("appSecrets"), name: v.string(), target: secretTarget })),
 });
 
@@ -99,6 +183,44 @@ function slotPatch<K extends string>(updates: Partial<Record<K, unknown>>, keys:
   const patch: Record<string, unknown> = {};
   for (const k of keys) if (updates[k] !== undefined) patch[k] = updates[k] === null ? undefined : updates[k];
   return patch;
+}
+
+function presentAndroidPush(cfg: AndroidPushConnection): Infer<typeof androidPushView> {
+  return {
+    projectId: cfg.projectId,
+    projectNumber: cfg.projectNumber,
+    androidAppId: cfg.androidAppId,
+    packageName: cfg.packageName,
+    hasGoogleServicesJson: Boolean(cfg.googleServicesJson),
+  };
+}
+
+function presentApplePush(cfg: ApplePushConnection): Infer<typeof applePushView> {
+  return {
+    bundleId: cfg.bundleId,
+    teamId: cfg.teamId,
+    bundleResourceId: cfg.bundleResourceId,
+  };
+}
+
+function androidPushChanged(prev: AndroidPushConnection | undefined, next: AndroidPushConnection): boolean {
+  return (
+    !prev ||
+    prev.projectId !== next.projectId ||
+    prev.projectNumber !== next.projectNumber ||
+    prev.androidAppId !== next.androidAppId ||
+    prev.packageName !== next.packageName ||
+    prev.googleServicesJson !== next.googleServicesJson
+  );
+}
+
+function applePushChanged(prev: ApplePushConnection | undefined, next: ApplePushConnection): boolean {
+  return (
+    !prev ||
+    prev.bundleId !== next.bundleId ||
+    prev.teamId !== next.teamId ||
+    prev.bundleResourceId !== next.bundleResourceId
+  );
 }
 
 export function presentAccount(s: Doc<"connections"> | null): Infer<typeof accountView> {
@@ -283,6 +405,8 @@ export const patchApp = internalMutation({
     googleAuth: v.optional(v.union(googleAuthConnection, v.null())),
     googleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     androidKeystore: v.optional(v.union(androidKeystore, v.null())),
+    androidPush: v.optional(v.union(androidPushConnection, v.null())),
+    applePush: v.optional(v.union(applePushConnection, v.null())),
   },
   returns: v.null(),
   handler: async (ctx, { userId, appId, appleAuth, ...rest }) => {
@@ -339,6 +463,39 @@ export const updateCloudflareTokens = internalMutation({
       await ctx.db.patch("connections", saved._id, {
         cloudflare: {
           ...saved.cloudflare,
+          accessToken,
+          ...(refreshToken !== undefined ? { refreshToken } : {}),
+          ...(expiresAt !== undefined ? { expiresAt } : {}),
+        },
+      });
+      return true;
+    }
+    return false;
+  },
+});
+
+export const updateGoogleCloudTokens = internalMutation({
+  args: {
+    userId: v.id("users"),
+    subject: v.string(),
+    expectedAccessToken: v.string(),
+    accessToken: v.string(),
+    refreshToken: v.optional(v.string()),
+    expiresAt: v.optional(v.number()),
+  },
+  returns: v.boolean(),
+  handler: async (
+    ctx,
+    { userId, subject, expectedAccessToken, accessToken, refreshToken, expiresAt },
+  ) => {
+    const saved = await readAccount(ctx, userId);
+    if (
+      saved?.googleCloud?.subject === subject &&
+      saved.googleCloud.accessToken === expectedAccessToken
+    ) {
+      await ctx.db.patch("connections", saved._id, {
+        googleCloud: {
+          ...saved.googleCloud,
           accessToken,
           ...(refreshToken !== undefined ? { refreshToken } : {}),
           ...(expiresAt !== undefined ? { expiresAt } : {}),
@@ -462,6 +619,8 @@ export const getApp = platform.internalQuery({
       googleAuth: { ready: googleAuth.ready, source: googleAuth.source, ...(googleAuth.clientId ? { clientId: googleAuth.clientId } : {}) },
       apple: { ready: Boolean(account?.apple), testflightReady: Boolean(account?.apple?.iosCert), notarizationReady: Boolean(account?.apple?.macosCert) },
       play: { ready: Boolean(account?.play), ...(appConn?.androidKeystore ? { keystoreAlias: appConn.androidKeystore.alias } : {}) },
+      ...(appConn?.androidPush ? { androidPush: presentAndroidPush(appConn.androidPush) } : {}),
+      ...(appConn?.applePush ? { applePush: presentApplePush(appConn.applePush) } : {}),
       secrets: secrets.map(({ _id, name, target }) => ({ _id, name, target })).sort((a, b) => a.name.localeCompare(b.name)),
     };
   },
@@ -633,4 +792,150 @@ export const syncApp = platform.internalAction({
   args: { userId: v.id("users"), appId: v.id("apps"), includeIap: v.optional(v.boolean()) },
   returns: syncView,
   handler: (ctx, { userId, appId, includeIap }) => runAppSync(ctx, userId, appId, { includeIap }),
+});
+
+export const provisionPush = platform.internalAction({
+  platforms: true,
+  description: "Provision per-app Android and Apple push notification configurations using connected Google Cloud, APNs, and App Store Connect credentials.",
+  args: {
+    userId: v.id("users"),
+    appId: v.id("apps"),
+    bundleId: v.optional(v.string()),
+    packageName: v.optional(v.string()),
+    platforms: v.optional(v.array(platformValidator)),
+  },
+  returns: pushProvisionView,
+  handler: async (
+    ctx,
+    { userId, appId, bundleId, packageName, platforms },
+  ): Promise<Infer<typeof pushProvisionView>> => {
+    const appCtx: AppContext | null = await ctx.runQuery(internal.connections.internal.getAppContext, {
+      userId,
+      appId,
+    });
+    ensure(appCtx, "App not found.", 404);
+    const { app, account, appConn } = appCtx;
+
+    const githubOwner = "githubOwner" in app.state ? app.state.githubOwner : app.state.github.owner;
+    const defaultId = defaultPackageName(githubOwner, app.state.slug);
+    const resolvedPackageName = packageName !== undefined ? validateAndroidPackageName(packageName) : defaultId;
+    const resolvedBundleId = bundleId !== undefined ? validateAppleBundleId(bundleId) : defaultId;
+
+    const targetPlatforms = new Set(platforms ?? app.platforms);
+    const wantAndroid = targetPlatforms.has("android");
+    const wantIos = targetPlatforms.has("ios");
+
+    const runAndroid = async (): Promise<AndroidPushResult | null> => {
+      if (!wantAndroid) return null;
+      try {
+        return await provisionAndroidPush({
+          userId,
+          appId,
+          appName: app.name,
+          appSlug: app.state.slug,
+          packageName: resolvedPackageName,
+          googleCloud: account?.googleCloud ?? null,
+          existing: appConn?.androidPush ?? null,
+          onRefreshTokens: async (update) => {
+            await ctx.runMutation(internal.connections.internal.updateGoogleCloudTokens, {
+              userId,
+              ...update,
+            });
+          },
+        });
+      } catch (err) {
+        console.error("[connections] Android push provisioning unexpected error:", err);
+        return {
+          ok: false,
+          code: "android_push_transient",
+          retryable: true,
+          message: "Unexpected error while provisioning Android push notifications. Please retry.",
+        };
+      }
+    };
+
+    const runApple = async (): Promise<ApplePushResult | null> => {
+      if (!wantIos) return null;
+      try {
+        return await provisionApplePush({
+          userId,
+          appName: app.name,
+          bundleId: resolvedBundleId,
+          apns: account?.apns ?? null,
+          apple: account?.apple ?? null,
+          existing: appConn?.applePush ?? null,
+        });
+      } catch (err) {
+        console.error("[connections] Apple push provisioning unexpected error:", err);
+        return {
+          ok: false,
+          code: "apple_push_transient",
+          retryable: true,
+          message: "Unexpected error while provisioning Apple push notifications. Please retry.",
+        };
+      }
+    };
+
+    const [androidResult, appleResult] = await Promise.all([runAndroid(), runApple()]);
+
+    const androidToPersist = androidResult
+      ? androidResult.ok
+        ? androidResult.androidPush
+        : androidResult.partial
+      : undefined;
+    const appleToPersist = appleResult?.ok ? appleResult.applePush : undefined;
+
+    const appPatch: {
+      androidPush?: AndroidPushConnection;
+      applePush?: ApplePushConnection;
+    } = {};
+    if (androidToPersist && androidPushChanged(appConn?.androidPush, androidToPersist)) {
+      appPatch.androidPush = androidToPersist;
+    }
+    if (appleToPersist && applePushChanged(appConn?.applePush, appleToPersist)) {
+      appPatch.applePush = appleToPersist;
+    }
+
+    if (Object.keys(appPatch).length > 0) {
+      await ctx.runMutation(internal.connections.internal.patchApp, {
+        userId,
+        appId,
+        ...appPatch,
+      });
+    }
+
+    const androidPush: Infer<typeof pushProvisionView>["androidPush"] = !androidResult
+      ? { status: "skipped" }
+      : androidResult.ok
+        ? { status: "ready", config: presentAndroidPush(androidResult.androidPush) }
+        : {
+            status: "error",
+            error: {
+              code: androidResult.code,
+              retryable: androidResult.retryable,
+              message: androidResult.message,
+              ...(androidResult.projectId ? { projectId: androidResult.projectId } : {}),
+            },
+          };
+
+    const applePush: Infer<typeof pushProvisionView>["applePush"] = !appleResult
+      ? { status: "skipped" }
+      : appleResult.ok
+        ? { status: "ready", config: presentApplePush(appleResult.applePush) }
+        : {
+            status: "error",
+            error: {
+              code: appleResult.code,
+              retryable: appleResult.retryable,
+              message: appleResult.message,
+            },
+          };
+
+    return {
+      appId,
+      ok: androidPush.status !== "error" && applePush.status !== "error",
+      androidPush,
+      applePush,
+    };
+  },
 });

@@ -3520,6 +3520,54 @@
                 ],
                 "additionalProperties": false
               },
+              "androidPush": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "projectNumber": {
+                    "type": "string"
+                  },
+                  "androidAppId": {
+                    "type": "string"
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "hasGoogleServicesJson": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "projectNumber",
+                  "androidAppId",
+                  "packageName",
+                  "hasGoogleServicesJson"
+                ],
+                "additionalProperties": false
+              },
+              "applePush": {
+                "type": "object",
+                "properties": {
+                  "bundleId": {
+                    "type": "string"
+                  },
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "bundleResourceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "bundleId",
+                  "teamId",
+                  "bundleResourceId"
+                ],
+                "additionalProperties": false
+              },
               "secrets": {
                 "type": "array",
                 "items": {
@@ -3564,6 +3612,212 @@
             "type": "null"
           }
         ]
+      }
+    },
+    {
+      "path": "connections/provisionPush",
+      "name": "connections_provisionPush",
+      "kind": "action",
+      "method": "POST",
+      "destructive": false,
+      "description": "Provision per-app Android and Apple push notification configurations using connected Google Cloud, APNs, and App Store Connect credentials.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "bundleId": {
+            "type": "string"
+          },
+          "packageName": {
+            "type": "string"
+          },
+          "platforms": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "web",
+                "android",
+                "ios",
+                "macos",
+                "api",
+                "mcp",
+                "cli",
+                "sdk",
+                "claude-plugin",
+                "codex-plugin"
+              ]
+            }
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"apps\""
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "androidPush": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "ready",
+                  "skipped",
+                  "error"
+                ]
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string"
+                  },
+                  "projectNumber": {
+                    "type": "string"
+                  },
+                  "androidAppId": {
+                    "type": "string"
+                  },
+                  "packageName": {
+                    "type": "string"
+                  },
+                  "hasGoogleServicesJson": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "projectNumber",
+                  "androidAppId",
+                  "packageName",
+                  "hasGoogleServicesJson"
+                ],
+                "additionalProperties": false
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "android_push_not_connected",
+                      "android_push_auth_revoked",
+                      "android_push_permission_denied",
+                      "android_push_quota_exceeded",
+                      "android_push_firebase_terms_required",
+                      "android_push_transient",
+                      "android_push_error"
+                    ]
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "retryable",
+                  "message"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": false
+          },
+          "applePush": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "enum": [
+                  "ready",
+                  "skipped",
+                  "error"
+                ]
+              },
+              "config": {
+                "type": "object",
+                "properties": {
+                  "bundleId": {
+                    "type": "string"
+                  },
+                  "teamId": {
+                    "type": "string"
+                  },
+                  "bundleResourceId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "bundleId",
+                  "teamId",
+                  "bundleResourceId"
+                ],
+                "additionalProperties": false
+              },
+              "error": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "enum": [
+                      "apple_push_not_connected",
+                      "apple_push_asc_required",
+                      "apple_push_auth_revoked",
+                      "apple_push_permission_denied",
+                      "apple_push_bundle_id_taken",
+                      "apple_push_transient",
+                      "apple_push_error"
+                    ]
+                  },
+                  "retryable": {
+                    "type": "boolean"
+                  },
+                  "message": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "code",
+                  "retryable",
+                  "message"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "appId",
+          "ok",
+          "androidPush",
+          "applePush"
+        ],
+        "additionalProperties": false
       }
     },
     {
