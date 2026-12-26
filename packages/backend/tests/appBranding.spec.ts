@@ -201,7 +201,23 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     expect(afterWebp.iconUrl).toBeTruthy();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", pngIconId))).toBeNull();
 
-    // 4. Update icon via uploaded iconStorageId (JPEG + sanitized SVG + rejects unsafe SVG / bogus bytes)
+    // 4. Update icon via uploaded iconStorageId (clean SVG preserves live blob on failed update, plus JPEG + rejects unsafe SVG / bogus bytes)
+    const cleanSvgId = await t.run(async (ctx) =>
+      ctx.storage.store(
+        new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'], {
+          type: "image/svg+xml",
+        }),
+      ),
+    );
+    await authed.action(api.v2.apps.index.update, { appId, iconStorageId: cleanSvgId });
+    const liveSvgId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).not.toBeNull();
+    // Resubmitting current live SVG icon with an invalid name must NOT delete the live icon
+    await expect(
+      authed.action(api.v2.apps.index.update, { appId, name: "   ", iconStorageId: liveSvgId }),
+    ).rejects.toThrow();
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).not.toBeNull();
+
     const uploadedIconId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob([JPEG_BYTES], { type: "image/jpeg" })),
     );

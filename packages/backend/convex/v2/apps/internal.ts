@@ -254,13 +254,18 @@ async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">, opts?:
 async function inspectUploadedIcon(
   ctx: ActionCtx,
   storageId: Id<"_storage">,
-  opts: { rewrite: boolean },
-): Promise<{ storageId: Id<"_storage">; replacedId?: Id<"_storage"> }> {
+  opts: { rewrite: boolean; appId?: Id<"v2Apps"> },
+): Promise<{ storageId: Id<"_storage">; newBlobId?: Id<"_storage">; originalId?: Id<"_storage"> }> {
   const blob = await ctx.storage.get(storageId);
   ensure(blob, "Uploaded app icon not found.", 400);
   const fail = async (err: unknown): Promise<never> => {
     if (opts.rewrite) {
-      await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId }).catch(() => {});
+      await ctx
+        .runMutation(internal.v2.apps.internal.deleteTempIcon, {
+          storageId,
+          ...(opts.appId ? { appId: opts.appId } : {}),
+        })
+        .catch(() => {});
     }
     throw err;
   };
@@ -278,8 +283,7 @@ async function inspectUploadedIcon(
   const declared = blob.type.split(";", 1)[0].trim().toLowerCase();
   if (parsed.contentType === "image/svg+xml" || parsed.contentType !== declared) {
     const cleanId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
-    await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId }).catch(() => {});
-    return { storageId: cleanId, replacedId: cleanId };
+    return { storageId: cleanId, newBlobId: cleanId, originalId: storageId };
   }
   return { storageId };
 }
@@ -1386,10 +1390,12 @@ export const create = platform.internalAction({
 
     let iconStorageId = fields.iconStorageId;
     let uploadedIconId: Id<"_storage"> | undefined;
+    let replacedOriginalIconId: Id<"_storage"> | undefined;
     if (iconStorageId) {
       const checked = await inspectUploadedIcon(ctx, iconStorageId, { rewrite: true });
       iconStorageId = checked.storageId;
-      uploadedIconId = checked.replacedId;
+      uploadedIconId = checked.newBlobId;
+      replacedOriginalIconId = checked.originalId;
     } else if (gate.inlineIcon !== undefined) {
       uploadedIconId = await ctx.storage.store(new Blob([gate.inlineIcon.bytes], { type: gate.inlineIcon.contentType }));
       iconStorageId = uploadedIconId;
@@ -1408,6 +1414,11 @@ export const create = platform.internalAction({
     if (uploadedIconId) {
       await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId: view.appId }).catch(() => {});
     }
+    if (replacedOriginalIconId && replacedOriginalIconId !== iconStorageId) {
+      await ctx
+        .runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: replacedOriginalIconId, appId: view.appId })
+        .catch(() => {});
+    }
 
     return wait ? waitForCreate(ctx, fields.userId, view) : view;
   },
@@ -1422,11 +1433,13 @@ export const update = platform.internalAction({
     ensure(await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId }), "App not found.", 404);
     let nextIconId = iconStorageId;
     let uploadedIconId: Id<"_storage"> | undefined;
+    let replacedOriginalIconId: Id<"_storage"> | undefined;
     if (!clearIcon) {
       if (nextIconId) {
-        const checked = await inspectUploadedIcon(ctx, nextIconId, { rewrite: true });
+        const checked = await inspectUploadedIcon(ctx, nextIconId, { rewrite: true, appId });
         nextIconId = checked.storageId;
-        uploadedIconId = checked.replacedId;
+        uploadedIconId = checked.newBlobId;
+        replacedOriginalIconId = checked.originalId;
       } else if (iconDataUrl !== undefined) {
         const parsed = parseIconDataUrl(iconDataUrl);
         uploadedIconId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
@@ -1456,6 +1469,11 @@ export const update = platform.internalAction({
     }
     if (uploadedIconId) {
       await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId }).catch(() => {});
+    }
+    if (replacedOriginalIconId && replacedOriginalIconId !== nextIconId) {
+      await ctx
+        .runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: replacedOriginalIconId, appId })
+        .catch(() => {});
     }
 
     let createdKeystore = false;

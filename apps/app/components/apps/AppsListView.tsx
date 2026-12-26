@@ -286,11 +286,20 @@ export function AppsListView<T extends AppsListViewItem>({
       )
       if (needsHydrate) {
         hydratedSlugRef.current = app.slug
-        void mcp.callTool('v2_apps_getBySlug', { slug: app.slug }).catch(() => {
-          setMcpDetail((prev) =>
-            prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
-          )
-        })
+        void mcp
+          .callTool('v2_apps_getBySlug', { slug: app.slug })
+          .then((res) => {
+            if (!isV2Summary(res)) {
+              setMcpDetail((prev) =>
+                prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
+              )
+            }
+          })
+          .catch(() => {
+            setMcpDetail((prev) =>
+              prev?.app._id === app._id ? { ...prev, deploymentsLoaded: true } : prev,
+            )
+          })
       }
     }
   }, [mcp?.data])

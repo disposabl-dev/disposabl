@@ -121,10 +121,12 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
     let body;
     if (provider === "apple") {
       if (sub === "enable") {
+        // Run sequentially so CLI key rotation never races across parallel requests.
+        const current = await callApi("v2/connections/getApp", "GET", { appId });
         const account = await callApi("v2/connections/get", "GET", {});
-        if (!account?.appleAuth) {
+        if (!account?.appleAuth && current?.appleAuth?.source !== "app") {
           throw new Error(
-            `No account-level Sign in with Apple key saved. Run \`${bin} auth connect-apple --key <AuthKey_*.p8> --team <TEAM_ID>\` first.`,
+            `No Sign in with Apple key saved for this app or account. Run \`${bin} auth connect-apple --key <AuthKey_*.p8> --team <TEAM_ID>\` first.`,
           );
         }
       }
