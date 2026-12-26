@@ -100,11 +100,11 @@ function ConsentCardBody({
       <SignedInBadge api={authApi} />
 
       {consent.userCode && (
-        <div className="rounded-xl border border-border bg-muted/60 px-4 py-3 text-center">
+        <div className="rounded-xl bg-muted/60 px-4 py-3 text-center">
           <p className="m-0 mb-1 text-xs text-muted-foreground">
             Only approve if your agent shows this code.
           </p>
-          <strong className="block font-mono text-xl tracking-[0.18em] text-foreground">
+          <strong className="block font-mono text-xl font-semibold tracking-[0.18em] text-foreground tabular-nums">
             {consent.userCode}
           </strong>
         </div>

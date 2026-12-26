@@ -205,7 +205,7 @@ function PasswordInputField({
         <Button
           variant="ghost"
           size="icon"
-          className="absolute right-0.5 h-10 w-10 text-muted-foreground hover:bg-transparent hover:text-foreground"
+          className="absolute right-0 text-muted-foreground hover:bg-transparent hover:text-foreground sm:right-0.5"
           aria-label={`${visible ? 'Hide' : 'Show'} ${label.toLowerCase()}`}
           disabled={disabled}
           onClick={() => setVisible((prev) => !prev)}
@@ -1093,7 +1093,7 @@ export function AccountPanel({
           <Button
             variant="ghost"
             size="icon"
-            className="h-9 w-9 text-muted-foreground hover:text-foreground"
+            className="h-11 w-11 text-muted-foreground hover:text-foreground sm:h-9 sm:w-9"
             aria-label={revealIdentity ? 'Hide email' : 'Reveal email'}
             aria-pressed={revealIdentity}
             onClick={() => setRevealIdentity((v) => !v)}

@@ -2,6 +2,14 @@
 
 ## 2026-12-27
 
+### Larger mobile touch targets for sign-in and modal controls
+Platforms: Web, iOS, Android, Mac
+
+Password and email reveal controls and mobile modal close buttons now meet comfortable touch target sizes, and verification code prompts use a cleaner borderless appearance.
+
+- Enlarged password visibility, email reveal, and web modal close button hit areas on mobile screens while keeping desktop proportions compact.
+- Removed the extra nested border around agent connection verification codes and aligned code typography with the desktop sign-in dialog.
+
 ### Multi-device simulator selection fix and tactile button feedback
 Platforms: Web, iOS, Android, Mac
 

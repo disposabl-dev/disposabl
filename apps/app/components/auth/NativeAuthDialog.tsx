@@ -187,7 +187,7 @@ export function NativeAuthDialog({
           }
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="w-9" aria-hidden="true" />
+            <span className="w-11 sm:w-9" aria-hidden="true" />
             <SheetHeader className="flex-1 items-center pr-0 text-center">
               <SheetTitle>{title}</SheetTitle>
             </SheetHeader>
@@ -210,7 +210,7 @@ export function NativeAuthDialog({
     >
       <DialogContent showCloseButton={false} className="ds-desktop-surface">
         <div className="flex items-center justify-between gap-2">
-          <span className="w-9" aria-hidden="true" />
+          <span className="w-11 sm:w-9" aria-hidden="true" />
           <DialogHeader className="flex-1 items-center pr-0 text-center">
             <DialogTitle>{title}</DialogTitle>
           </DialogHeader>

@@ -243,7 +243,7 @@ export function MobileSettingsSheet({
           <SheetHeader className="flex-1 items-center pr-0 text-center">
             <SheetTitle>{reporting ? 'Report a bug or feedback' : 'Settings'}</SheetTitle>
           </SheetHeader>
-          <span className="w-9" aria-hidden="true" />
+          <span className="w-11 sm:w-9" aria-hidden="true" />
         </div>
 
         <Scroll style={{ flex: 1 }}>
@@ -447,7 +447,7 @@ export function MobilePlansSheet({
           <SheetHeader className="flex-1 items-center pr-0 text-center">
             <SheetTitle>Plans & credits</SheetTitle>
           </SheetHeader>
-          <span className="w-9" aria-hidden="true" />
+          <span className="w-11 sm:w-9" aria-hidden="true" />
         </div>
 
         <Scroll style={{ flex: 1 }}>
