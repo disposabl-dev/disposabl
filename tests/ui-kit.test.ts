@@ -54,12 +54,19 @@ describe('Disposabl UI primitives & theme contract', () => {
     expect(mobileSettingsSrc).not.toMatch(/^\s*const\s*\{\s*version,\s*build\s*\}\s*=\s*One\.AppInfo/m)
   })
 
-  test('ships design-craft skill and one mcp config', () => {
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/SKILL.md'))).toBe(true)
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/references/ui-kit.md'))).toBe(true)
-    expect(existsSync(resolve(ROOT, '.agents/skills/design-craft/references/surface-modes.md'))).toBe(
+  test('ships kit docs as single source of truth and one mcp config', () => {
+    expect(existsSync(resolve(ROOT, '.agents/skills'))).toBe(false)
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/what-to-use-when.md'))).toBe(
       true,
     )
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/design-craft.md'))).toBe(true)
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/verify-and-ship.md'))).toBe(
+      true,
+    )
+    expect(existsSync(resolve(ROOT, 'node_modules/@disposabl/kit/docs/convex-and-mcp.md'))).toBe(
+      true,
+    )
+    expect(existsSync(resolve(ROOT, 'docs/agent/design-craft.md'))).toBe(true)
     const mcp = JSON.parse(readFileSync(resolve(ROOT, '.mcp.json'), 'utf8')) as {
       mcpServers?: { one?: { command?: string; args?: string[] } }
     }

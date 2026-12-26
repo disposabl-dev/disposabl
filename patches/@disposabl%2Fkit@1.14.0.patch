@@ -1,0 +1,626 @@
+diff --git a/docs/code-review.md b/docs/code-review.md
+index 418600529084e6539705588a9147888c85e2c7ba..9959b7d8a36763eb60abf06a21d45267dbfeb9e8 100644
+--- a/docs/code-review.md
++++ b/docs/code-review.md
+@@ -1,11 +1,11 @@
+ # Disposabl Code Review
+ 
+-_A lightweight code review guide tailored to the Disposabl stack (`One`, `React 19`, `Tailwind v4`, `Convex`, `@convex-dev/state-machines`, `@disposabl/kit`, and `create-disposabl-app`)._
++_A lightweight code, design, and verification review guide tailored to the Disposabl stack (`One`, `React 19`, `Tailwind v4`, `Convex`, `@convex-dev/state-machines`, `@disposabl/kit`, and `create-disposabl-app`)._
+ 
+ ## Principles & review priority
+ 
+-- **Always use a fresh subagent:** Never let the author agent review or update its own code review. Always spawn a **fresh subagent** with no prior author conversation or reasoning — give it read-only access to the repository at the PR head, the PR diff, current PR review threads, and this guide — for both the initial review and any re-review after fixes.
+-- **Keep it light and bug-focused:** Flag real bugs, regressions, security holes, and broken contracts. Skip style nitpicks, speculative refactors, and formatting bikeshedding already handled by lint/check.
++- **Always use a fresh subagent:** Never let the author agent review or update its own code review. Always spawn a **fresh subagent** with no prior author conversation or reasoning — give it read-only access to the repository at the PR head, the PR diff, current PR review threads, any E2E/visual proof artifacts, and this guide — for both the initial review and any re-review after fixes.
++- **Keep it light and bug-focused:** Flag real bugs, regressions, security holes, broken contracts, and clear UX/visual defects. Skip style nitpicks, speculative refactors, and formatting bikeshedding already handled by lint/check.
+ - **Human comments always come first:** Comments from humans carry higher importance than Disposabl code review or any automated review bot. Never override or ignore a human reviewer's direction.
+ - **Work cleanly alongside review bots:** Run Disposabl code review in parallel with other review bots. Avoid posting duplicate comments if a bot already flagged the exact same line unless adding concrete evidence or a better fix. If new context or a live spec proves a finding wrong, retract it plainly.
+ 
+@@ -54,8 +54,8 @@ Explain the exact trigger in this line/path and its concrete consequence in 1–
+ ```
+ 
+ - **`P0`** — Security flaw, cross-user data leak, data loss, or guaranteed crash.
+-- **`P1`** — Real functional bug, broken contract, race/retry duplication, or CI/build break.
+-- **`P2`** — Concrete UX defect, edge-case regression, or missing test/changelog coverage for a visible change.
++- **`P1`** — Real functional bug, broken contract, race/retry duplication, half-baked/broken core user flow, or CI/build break.
++- **`P2`** — Concrete UX/visual defect, edge-case regression, or missing test/changelog coverage for a visible change.
+ - Keep every comment to **2–4 plain sentences**. No lecturing, no praise padding, no hypothetical edge cases.
+ 
+ ## Stack checklist (lightweight)
+@@ -77,10 +77,10 @@ Scan the diff against the checks that apply to the changed files — not every P
+ 
+ ### 3. One, React 19 & Tailwind v4 UI (`apps/app`)
+ 
+-- **Native scrolling & sheets:** Wrap scrollable mobile forms and sheets in One's `<Screen>`, `<Scroll>`, or `<VirtualList>` rather than relying on bare `overflow-auto`. Dismiss iOS sheets cleanly before swapping root navigators.
+-- **Tailwind v4 & single CSS:** Keep styles in `apps/app/styles/globals.css`. Remember Tailwind v4's `scale-*` and `translate-*` utilities animate standalone `scale`/`translate` CSS properties — include them in `transition-[...]` and gate transitions/fills with `motion-reduce:`.
++- **Native scrolling & sheets:** Wrap scrollable mobile forms and sheets in One's `<UI.Scroll>` or `<UI.VirtualList>` rather than relying on bare `overflow-auto`. Dismiss iOS sheets cleanly before swapping root navigators.
++- **Tailwind v4 & single CSS:** Keep styles in `apps/app/styles/globals.css`. Remember Tailwind v4's `scale-*` and `translate-*` utilities animate standalone `scale`/`translate` CSS properties — include them in `transition-[...]` and gate transitions/fills with `motion-reduce:`. Avoid main-thread `background-color` transitions on scrolled rows/cards.
+ - **Async & React state safety:** Cancel active timers or hold actions if `disabled` turns `true` mid-interaction, catch async handler rejections so buttons never stay stuck confirmed, derive headings/UI from live state rather than initial props, prevent background async tasks from clearing a shared `busy` lock, and ensure failed initial loads provide recovery rather than trapping actions disabled.
+-- **Mobile & craft floor:** Keep mobile tap targets `>= 44px` (`h-11` / `min-h-11`), including icon remove chips and legal links. Catch nested bordered cards, decorative non-exception badges, `font-bold` (`700`) outside display/hero text, missing `tabular-nums` on numbers, low-contrast spinners inside primary buttons (`text-current`), and menus that lose Escape/keyboard focus return.
++- **Mobile & craft floor:** Keep mobile tap targets `>= 44px` (`h-11` / `min-h-11`, `48dp` on Android), including icon remove chips and legal links. Catch nested bordered cards, eyebrow+subtitle coaching sandwiches, colored left borders, decorative non-exception badges, `font-bold` (`700`) outside display/hero text, missing `tabular-nums` on numbers, low-contrast spinners inside primary buttons (`text-current`), and menus that lose Escape/keyboard focus return.
+ 
+ ### 4. `@disposabl/kit`, native releases & CI hygiene
+ 
+@@ -89,6 +89,11 @@ Scan the diff against the checks that apply to the changed files — not every P
+ - **CI, Turbo & concurrency:** Include backend sources and external CLI versions (`ONE_VERSION`) in Turbo/cache inputs when build steps read them, bound worker concurrency in batch scripts instead of unbounded `Promise.all`, verify moved test directories still run in CI, and avoid racing version checks across concurrent release workflows.
+ - **Test reality & docs/changelog hygiene:** Verify integration tests exercise real entrypoints and producer → consumer round-trips (not only isolated helpers or uncoupled mocks), and pass explicit `./tests/` paths to `bun test` (bare `tests` acts as a substring filter). Keep customer-facing `CHANGELOG.md` entries free of internal package versions or file paths, and verify new `docs/` files don't hijack `/docs` landing sort order.
+ 
++### 5. Visual proof, E2E & completeness (UI & new-feature PRs)
++
++- **Inspect real evidence for affected surfaces:** When UI or interactive flows changed, verify the matching evidence from [verify-and-ship.md](./verify-and-ship.md) exists and is clean (Before/After or After-only screenshots/video, `one verify --fps --json`, local `e2e` report/trace when configured, and Peach Canvas captures when mobile changed). Do not demand UI videos for docs/backend-only PRs.
++- **Completeness & originality check:** Flag half-baked 1-screen prototypes, `localStorage`-only mocks where Convex persistence belongs, missing loading/empty/error states, default starter icons on newly generated apps, or obvious visual clipping/overflow/contrast regressions.
++
+ ## Growing this guide
+ 
+ Keep this guide improving continuously alongside human reviewers and automated review bots:
+diff --git a/docs/convex-and-mcp.md b/docs/convex-and-mcp.md
+new file mode 100644
+index 0000000000000000000000000000000000000000..6e0dfc08b4c631358d34b84af306fd7209bc18fd
+--- /dev/null
++++ b/docs/convex-and-mcp.md
+@@ -0,0 +1,55 @@
++# Convex State Machines & MCP Apps
++
++_Backend lifecycle and AI-host UI patterns pre-installed in every Disposabl app. Pair with `packages/backend/node_modules/convex/docs/what-to-use-when.md`._
++
++## 1. Convex State Machines (`@convex-dev/state-machines`)
++
++Use a state machine for any table row that moves through stages over time where allowed actions, valid fields, or deadlines depend on the stage (orders, bookings, jobs, subscriptions, approvals, previews, deployments, lobbies). Keep non-lifecycle tables (profiles, settings, logs) as plain Convex tables; if a non-machine table has a `kind`-tagged `state` field, list `"table.field"` in `notMachines` in both `convex/machines.ts` and `eslint.config.mjs`.
++
++1. **Tagged union schema (`packages/backend/convex/schema.ts`):**
++   - Put stage-specific fields inside a required `state: v.union(v.object({ kind: v.literal("..."), ... }), ...)`.
++   - Avoid `v.optional(...)` beside `state` on a machine table (`machines/no-optional-on-machine-tables`).
++   - Add compound indexes for timer deadlines: `.index("by_state_<field>", ["state.kind", "state.<field>"])`.
++2. **Machine definition & guarded builders (`packages/backend/convex/functions.ts`):**
++   - Write plain-sentence `description` fields on the machine, every state, every transition, and every timer (`diagrams:check` fails if missing).
++   - Register machines in `packages/backend/convex/machines.ts` (`defineMachines`).
++   - Import `mutation`, `internalMutation`, `internalQuery`, and `platform` from `./functions` — never call `ctx.db.insert`/`patch`/`replace`/`delete` directly on a machine table (`machines/no-direct-state-writes`). Use `machine.create`, `machine.send`, `machine.trySend`, `machine.purge`, and `machine.inspect(ctx, id)` for reactive UI action states.
++3. **Timers, viewer security & migrations:**
++   - Use `{ at: "deadlineField", after: MS }` (library-owned fixed deadline) or `{ at: "deadlineField" }` (effect-refreshed deadline) — never per-row `ctx.scheduler.runAt` loops for expiration.
++   - Keep `viewer.ts` functions `internalQuery` (never expose `viewer.defineFunctions()` publicly without a verified admin check).
++   - Run `bun run --cwd packages/backend diagrams` after changing machine rules (`bun run check` and `bun run lint` verify `diagrams:check`). Use widen → backfill → narrow (plus `machines.wakeTimerLoop`) for live migrations.
++
++## 2. Optimistic Updates (Default for Interactive UI)
++
++Wire Convex `withOptimisticUpdate` on toggles, creates, reorders, and deletes so user actions feel instantaneous and reconcile automatically on server response.
++
++## 3. MCP Apps (`io.modelcontextprotocol/ui`)
++
++Render any React component in `apps/app/components/` as an interactive MCP App inside Claude, ChatGPT, or VS Code by adding **one `ui` line** to an MCP-exposed `platform.internalQuery`, `internalMutation`, or `internalAction`:
++
++```ts
++export const list = platform.internalQuery({
++  platforms: true,
++  ui: "components/items/ItemsListView", // or { component, title, description }
++  description: "List your items.",
++  args: { userId: v.id("users") },
++  returns: v.array(itemValidator),
++  handler: ...,
++});
++```
++
++Inside the shared `*View.tsx`, read tool data with `useMcpApp()` from `@disposabl/kit/client/mcp` (safe on Web/iOS/Android/macOS — returns `null` outside MCP hosts):
++
++```tsx
++import { useMcpApp } from '@disposabl/kit/client/mcp'
++
++export function ItemsListView({ items: itemsProp, onSelect }: Props) {
++  const mcp = useMcpApp<Item[]>()
++  const items = itemsProp ?? mcp?.data ?? []
++  const handleSelect = onSelect ?? (mcp ? (item) => void mcp.callTool('items_get', { itemId: item._id }) : undefined)
++  return (...)
++}
++```
++
++- **Hard rule (`disposabl/valid-mcp-ui`):** Never import `convex/react` (directly or transitively) inside the shared `*View.tsx` — keep `useQuery`/`useMutation` in the outer `*Screen.tsx` wrapper so the view works with props in the app and `useMcpApp()` in MCP hosts.
++- `bun run build` automatically runs `build-mcp-apps.ts`, bundling `/_mcp-apps/<slug>.html` into `apps/app/dist/static/` with host theme sync and `one`/`one/ui` shims.
+diff --git a/docs/design-craft.md b/docs/design-craft.md
+index 9a8cc89b0d7fe0e882ad69f5478881ade15af500..7c06e91ab5ea717a7063c9c585036214b309688a 100644
+--- a/docs/design-craft.md
++++ b/docs/design-craft.md
+@@ -1,18 +1,28 @@
+-# Design Craft & Anti-Slop Rules
++# Design Craft, Motion & Anti-Slop Standard
+ 
+-_Keep every app visually distinct, fast to scan, and native on Web, iOS, Android, and macOS._
++_Separate what is **locked** (usability, nativeness, zero slop) from what is **invented fresh** (visual world, typography, domain visuals, signature motion) so every app feels bespoke and production-grade across Web, iOS, Android, and macOS._
+ 
+-## 1. Upstream visual uniqueness (theme material + icon)
++## 1. Choose the Surface Mode First
+ 
+-Before building screens, give the app its own visual identity in two files:
++Match visual ambition to the **surface**, not generic SaaS defaults:
+ 
+-1. **Custom app icon (`apps/app/public/app-icon.png`)** — replace the starter icon with a **1024×1024 px opaque square PNG** (**< 1 MB**, ~18% padding, no transparent rounded corners).
+-2. **One cohesive `light-dark()` material in `apps/app/styles/globals.css`** — pick or author one token palette and corner radius below (tokens only; never force a canned layout).
++| Mode | Examples | Visual & Motion Law |
++| --- | --- | --- |
++| **Operate** | Mobile/Mac apps, productivity, finance, dashboards, forms, settings | Clarity, speed, scanability, OS-native chrome (`<Tabs>`, `<Stack>`, `iOS.Form`, M3). Monochrome-first; color reserved for real data & status. Crisp `120–200ms` interruptible springs. |
++| **Persuade** | Marketing websites, landing pages, pricing, onboarding | Strong editorial typographic contrast, one tactile/3D/live hero visual (not a 3-card icon grid), generous breathing room, crisp CTA, zero AI hype copy, purposeful reveal choreography. |
++| **Read** | Docs, articles, changelogs, feeds | `60–75ch` reading measure, crisp type hierarchy, zero decorative chrome. |
++| **Experience** | 3D/2D games, camera AR, medical 3D visualizers, meditation/ASMR, creative tools | The artifact fills `85–100%` of the frame; HUD recedes to `<= 15%`. Real `one/game` PBR/physics or `UI.Shader` / `UI.Canvas` GPU graphics + spatial audio + multi-touch. |
++
++## 2. Required Creative Space (Author Fresh Per App — Never Ship Starter Defaults)
++
++Before building screens, commit to four deliberate choices (*"Was this chosen, or did it happen?"*):
++
++1. **One cohesive `light-dark()` Material in `apps/app/styles/globals.css`** — pick one recipe below or author an original domain-fit palette (tokens, typography, and `--radius` only; never force a canned layout):
+ 
+ | Material | `--background` | `--card` | `--foreground` / `--primary` | `--muted` / `--border` | `--ring` | `--radius` / type feel |
+ | --- | --- | --- | --- | --- | --- | --- |
+ | **Warm Paper** | `light-dark(#f8f5ef, #141210)` | `light-dark(#fffdf9, #1d1a16)` | `light-dark(#1d1a16, #f5f0e8)` | `light-dark(#efeae0, #25211c)` / `light-dark(#dfd7c8, #332d26)` | `light-dark(#9a4d2b, #e08d63)` | `0.75rem`, humanist sans |
+-| **Ink Editorial** | `light-dark(#fcfcfa, #0d0d0f)` | `light-dark(#ffffff, #16161a)` | `light-dark(#111113, #f6f6f3)` | `light-dark(#f1f1ed, #1f1f24)` / `light-dark(#dcdcd6, #2d2d34)` | `light-dark(#111113, #e5e5e0)` | `0.375rem`, editorial display |
++| **Ink Editorial** | `light-dark(#fcfcfa, #0d0d0f)` | `light-dark(#ffffff, #16161a)` | `light-dark(#111113, #f6f6f3)` | `light-dark(#f1f1ed, #1f1f24)` / `light-dark(#dcdcd6, #2d2d34)` | `light-dark(#111113, #e5e5e0)` | `0.375rem`, editorial serif + sans |
+ | **Cobalt API** | `light-dark(#f7f9fc, #0b101b)` | `light-dark(#ffffff, #121929)` | `light-dark(#0f172a, #f1f5f9)` | `light-dark(#edf2f9, #192236)` / `light-dark(#d7e1ef, #27334d)` | `light-dark(#2563eb, #60a5fa)` | `0.625rem`, crisp sans + mono |
+ | **Forest Fieldbook** | `light-dark(#f4f6f1, #0e1511)` | `light-dark(#fbfcf9, #16201a)` | `light-dark(#17261c, #edf2ea)` | `light-dark(#e7ede2, #1e2b23)` / `light-dark(#d0dbc9, #2d3e33)` | `light-dark(#2b6a46, #5ec288)` | `0.75rem`, warm utilitarian |
+ | **Slate Operate** | `light-dark(#f5f7f9, #0e1116)` | `light-dark(#ffffff, #161b22)` | `light-dark(#111827, #f0f4f8)` | `light-dark(#eaedf2, #1e2530)` / `light-dark(#d5dce4, #2d3645)` | `light-dark(#475569, #94a3b8)` | `0.5rem`, high-density UI |
+@@ -21,32 +31,49 @@ Before building screens, give the app its own visual identity in two files:
+ | **Terracotta Craft** | `light-dark(#faf5f0, #18110e)` | `light-dark(#fffcf9, #231814)` | `light-dark(#2b1812, #f7ede6)` | `light-dark(#f2e6dc, #2e201a)` / `light-dark(#e2cfc0, #422e25)` | `light-dark(#c2410c, #fb923c)` | `0.75rem`, tactile craft |
+ | **Indigo Almanac** | `light-dark(#f8f8fc, #0d0f1c)` | `light-dark(#ffffff, #15182b)` | `light-dark(#14172b, #f2f3fa)` | `light-dark(#ededf7, #1d2138)` / `light-dark(#d8daf0, #2c3152)` | `light-dark(#4f46e5, #818cf8)` | `0.75rem`, calm structured |
+ 
+-Pair any material with matching `--muted-foreground` (>= 4.5:1 contrast against `--background` and `--card`) and `--primary-foreground` / `--destructive` tokens. Never hardcode light-only hex colors inside components.
+-
+-## 2. Delete-and-simplify anti-slop floor
+-
+-1. **No colored left-border bars** — skip `border-l-4` accent stripes on cards, alerts, or list items.
+-2. **Delete coaching blurbs** — cut onboarding fluff, filler subtitles, and instructions that repeat the control label.
+-3. **Plain, functional copy** — write "Save", "Delete", "Sign in", not marketing slogans or cute empty-state jokes.
+-4. **Never nest modals** — replace dialog-inside-dialog confirmations with inline confirmation states or `HoldButton` (`components/ui/hold-button.tsx`).
+-5. **Badges are for exceptions only** — use `Badge` for errors, overdue states, unread counts, or genuine warnings; never for decorative "Active" or category pills.
+-6. **Full-row tap targets** — make the entire row interactive (`>= 44px` tall on mobile) instead of tiny corner buttons.
+-7. **Reserve aspect-ratio slots** — set explicit `aspect-*` or `width`/`height` on media and skeletons so content never shifts on load.
+-8. **Dense scanability over bloated cards** — prefer tight grouped lists and clear hierarchy over nested card-in-card grids with giant padding.
+-9. **Optimistic updates by default** — wire Convex `withOptimisticUpdate` for toggles, creates, reorders, and deletes so actions feel instant.
+-10. **Concentric corner discipline** — match nested radii (`outerRadius = innerRadius + padding`, e.g. `rounded-lg p-1` wrapping `rounded-sm`).
+-11. **Align numbers with `tabular-nums`** — apply `tabular-nums` to counters, prices, dates, timers, and metric columns.
+-12. **Built-in micro-interactions** — use `CopyButton` for copyable values, `Tabs` (auto-gliding indicator), and `TooltipProvider` warmup on icon toolbars.
+-13. **Brief, reduced-motion-safe animation** — keep transitions `120–200ms` ease-out, never use non-portable CSS (`backdrop-filter`, `-webkit-*`, `appearance`, `scroll-behavior`) in shared files, and gate all motion with `prefers-reduced-motion`.
+-14. **Semantic tokens everywhere** — style with `bg-background`, `bg-card`, `text-foreground`, `text-muted-foreground`, `border-border` so light/dark switching works natively.
+-15. **Delete before adding** — when a view feels busy, remove redundant borders, headings, pills, and wrappers before adding new chrome.
+-
+-## 3. Task-first self-critique pass (before `one verify`)
+-
+-Score every primary screen **`PASS`** or **`REVISE`** before running `one verify`:
+-
+-1. **Primary flow** (`PASS / REVISE`) — Can a first-time user complete the core job in minimal taps/clicks with immediate optimistic feedback?
+-2. **Native controls & hit targets** (`PASS / REVISE`) — Do mobile screens use route-level `<Tabs>` / `<Stack>`, app-owned `components/ui/*`, keyboard navigation, and `>= 44px` touch targets?
+-3. **Rotation, foldables & safe areas** (`PASS / REVISE`) — Does the layout hold up in portrait, landscape, foldable widths, and notch/home-indicator safe areas with zero clipping or horizontal scroll?
+-4. **Loading, empty & error recovery** (`PASS / REVISE`) — Are media slots reserved (zero layout shift), empty states actionable, and inline errors recoverable without nested modals?
+-5. **Delete redundant chrome** (`PASS / REVISE`) — Are decorative badges, filler subtitles, left-border callouts, and extra card wrappers removed?
++Pair every material with `--muted-foreground` (`>= 4.5:1` contrast) and semantic status tokens (`--destructive`, plus `--success`/`--warning`/`--info` when status badges appear). On mobile OLED dark mode, pure `#000000` canvas with `#111113` grouped surfaces feels native; on desktop/web dark mode, use stepped dark surfaces. Never hardcode light-only hex colors inside components.
++
++2. **Custom 1024×1024 icon & bespoke domain visuals:** Replace `apps/app/public/app-icon.png` (`< 1 MB`, opaque). Use `generate_image` (when available) for authentic hero/product/editorial visuals, `ModelViewer` / `Scene.glb` for 3D objects, or `UI.Shader` / `UI.Canvas` for live procedural art — never empty gradient boxes or stock emoji icons.
++3. **Atmospheric & spatial restraint (app-first web):** On desktop/web, avoid heavy 1px boxed walls and redundant top navbars; use calm spatial separation, clear focal hierarchy, and full-pill (`999px`) or concentric rounded controls where they fit the chosen material.
++4. **1 Signature Interaction per app:** Author one crisp, domain-meaningful motion or tactile moment (e.g., interactive dial, spring-revealed detail, rolling live metric, live WGSL backdrop, or shared-element zoom) defined cleanly as: `resting → trigger → anchor → settle → reduced-motion`.
++
++## 3. Locked Craft Floor (Structural Rules + Anti-Slop Bans)
++
++### Unified Structural Spec (HIG + Material 3 + Fluent 2 + Atlassian + Carbon)
++- **Single 4px spacing scale:** Use `4, 8, 12, 16, 20, 24, 32, 48` px (never mix arbitrary pixels). Tight inside groups (`4–8px`), generous between sections (`20–32px`), more space above headings than below.
++- **Adaptive window classes:** Design responsively for **Compact (`< 600px`)** bottom `<Tabs>` / single column → **Medium (`600–839px`)** foldables/tablets → **Expanded (`840px+`)** rail/split or centered `max-w` workspace (avoid rigid 24-col admin grids outside dense enterprise panels).
++- **Touch & accessibility:** `>= 44px` hit targets on iOS/Web (`48dp` on Android) including icon chips and legal links; `>= 4.5:1` body contrast, `>= 3:1` large text/controls; keyboard focus return on dialogs/menus; hide desktop shortcut hints on touch screens.
++- **Typography & alignment:** Weights `400 / 500 / 600` across UI (`700` reserved for display headlines only); tight tracking (`-0.02em`) on headings; mandatory `tabular-nums` on every counter, price, timer, date, and KPI; concentric nested radii (`outerRadius = innerRadius + padding`).
++
++### Delete-and-Simplify Anti-Slop Floor
++1. **No eyebrow + coaching-paragraph sandwiches** — delete ALL-CAPS kickers above every heading and filler instructions that repeat the control label.
++2. **Plain, functional copy** — write `Save`, `Files`, `Subscriptions`, not AI hype (`"Your workflow, reimagined"`, `"Let's go!"`, cute empty-state jokes).
++3. **No colored left-border bars** (`border-l-4`), gradient text, neon glow halos, hard offset shadows, decorative sparklines, or emoji-as-icons.
++4. **No nested bordered cards** — use grouped lists with 1px inset hairlines and dense scanability (`8` crisp rows beat `3` bloated cards).
++5. **Never nest modals** — replace dialog-in-dialog confirmations with inline state or `HoldButton` (`components/ui/hold-button.tsx`).
++6. **Badges are for exceptions only** — use `Badge` for errors, overdue items, unread counts, or real warnings; never for decorative `Active` or category clutter.
++7. **Full-row tap targets + chevrons** — make whole list rows interactive instead of tiny corner `View` buttons.
++8. **Reserve aspect-ratio slots & use one matching skeleton** — set explicit `aspect-*` or dimensions on media and skeletons for zero layout shift.
++9. **Cover all 6 UI states** — `loading`, actionable `empty`, recoverable inline `error`, `success`, `disabled`, and `permission`.
++10. **Optimistic Convex updates & web polish** — wire `withOptimisticUpdate` for toggles/creates/deletes; reflect web filters/tabs in URL state; format dates/currencies via `Intl`; keep AI/chat surfaces calm (streaming indicators, inline action pills, collapsible tool activity).
++11. **Zero non-portable CSS in shared files** — never use `backdrop-filter` (use `UI.Glass`), `-webkit-*`, `appearance`, `scroll-behavior`, `font-smoothing`, `loading="lazy"`, or HTML `title=` (use `aria-label`). Put pointer/hover-only rules in `*.web.css` or `@media (hover: hover)`.
++
++## 4. Native Motion, Micro-Interactions & Shaders (One 3.26+)
++
++- **Use built-in UI physics first:** `CopyButton` (copy→check crossfade), `HoldButton` (`2s` hold-to-delete), gliding `TabsIndicator`, origin-aware `DropdownMenu`/`Popover`/`Select`, focus-staged `Dialog`, hover-expanding `Toaster`, `TooltipProvider` warmup, and `globals.css` `animate-error-shake` / `animate-pulse-confirm`. For domain-specific polish, add lightweight reduced-motion-safe checkmark stroke draws on submit/checkout, smooth row collapse on delete, rolling `tabular-nums` counters for live Convex KPIs, and mobile `Swipeable.Action` (with desktop fallback).
++- **Keep motion fast, interruptible, and reduced-motion-safe:** `120–200ms` ease-out in Operate surfaces; gate all animations with `prefers-reduced-motion` (`motion-reduce:`); never animate main-thread `background-color` on scroll-hovered rows/cards (causes frame drops in `one verify --fps`).
++- **One-native motion & graphics APIs (zero Framer Motion / web-only hacks):**
++  - **UI-thread springs & gestures:** `one/values` (`useValue`, `Values.spring`, `Values.timing`, `Values.timeline`, `useInterpolate`, `useScrollOffset`, `motion` prop) + `one/gestures` (`pan`, `pinch`, `tap`) → read `apps/app/.one/docs/styling.md`.
++  - **Shared-element & route transitions:** `document.startViewTransition` (`view-transition-name`) + `One.Zoom.Source` / `<Link zoom>` on iOS → read `apps/app/.one/docs/styling.md`.
++  - **GPU motion graphics, ambient shaders & 2D Skia:** `UI.Shader` / `UI.ShaderEffect` (WGSL `shade(uv)`, `uniforms.time`/`pointer`, `sample_backdrop`, `sample_content`, **always with `fallback`** for non-WebGPU browsers) and `UI.Canvas` / `UI.Drawing` driven by `one/values` `signals` → read `apps/app/.one/docs/graphics.md` and `guides-graphics-and-3d.md`.
++
++## 5. Pre-Verify Self-Critique Gate (`PASS / REVISE / ESCALATE`)
++
++Score every primary screen before running verification — fix every `REVISE` before shipping:
++
++1. **Intentionality & originality** (`PASS / REVISE`) — *"Was this chosen, or did it happen?"* Distinct material, bespoke icon, non-generic layout.
++2. **End-to-end flow & persistence** (`PASS / REVISE`) — Core job completes in minimal taps/clicks with real Convex state and optimistic feedback.
++3. **Native chrome & hit targets** (`PASS / REVISE`) — Route `<Tabs>`/`<Stack>`, `components/ui/*`, keyboard navigation, `>= 44px`/`48dp` targets.
++4. **Adaptive layout & safe areas** (`PASS / REVISE`) — Clean across portrait, landscape, foldables, desktop, and light + dark with zero clipping/overflow.
++5. **All 6 states & zero layout shift** (`PASS / REVISE`) — Reserved media slots, shape-matched skeleton, actionable empty state, inline error recovery.
++6. **Delete pass** (`PASS / REVISE`) — Every decorative badge, coaching blurb, left-border callout, and redundant wrapper deleted.
+diff --git a/docs/get-started.md b/docs/get-started.md
+index d0804f475ae236ea5c719bd4435cda61cfc2689f..74bf221f07f5f8aa31dbd2c2c3d6ab60447306c0 100644
+--- a/docs/get-started.md
++++ b/docs/get-started.md
+@@ -1,17 +1,29 @@
+-# Get Started (Prerequisite Checklist)
+-
+-Complete these checks before building features so every app ships polished across every target.
+-
+-1. **Disposabl CLI & provisioning (non-blocking):** Check `disposabl whoami` first.
+-   - **If signed in:** Provision the hosted app (GitHub repo, Convex project, CI/CD, previews) with `disposabl apps actions create --name "<Name>" --platforms web,android,ios,macos --package-name <id>` (see `disposabl apps actions create --help` and `disposabl apps update-branding`).
+-   - **If `disposabl` is not installed or not signed in:** Never block waiting for `disposabl login` — build and verify the local app first (`bun create disposabl-app <dir>`), then let the user sign in afterward (`disposabl login`), create the Disposabl app (`disposabl apps actions create ...`), and push this repo to link and deploy it.
+-2. **Treat `disposabl.json` as the source of truth:** Check `platforms` (`web`, `android`, `ios`, `macos`) before designing or scaffolding — keep all default platforms unless the user explicitly asks for specific ones, and set a real `name`, unique reverse-DNS `id`, `scheme`, `iconBackgroundColor`, and `orientation`.
+-3. **Assess app vs. game:**
+-   - **App:** Build with `apps/app/components/ui/*` (`one/ui` + Tailwind v4) and theme tokens in `apps/app/styles/globals.css`.
+-   - **Game / 3D:** Use `one/game` (WebGPU/Metal/Vulkan 3D ECS + Jolt `Physics`) instead of flat 2D canvas fallbacks, and install `typegpu` in `apps/app/package.json`.
+-4. **Orientation (`"default"` by default):** `disposabl.json` defaults to `"orientation": "default"` so apps and games adapt cleanly across phones, foldables, and tablets in both portrait and landscape. Only lock `"portrait"` or `"landscape"` when the user asks for it or the app/game genuinely requires a fixed aspect ratio.
+-5. **Use native `<Tabs>` by default on iOS & Android:** When `disposabl.json` includes `ios` or `android` and the user did not ask for another navigation layout (and it is not a full-screen game), organize top-level sections with route-level `<Tabs>` from `'one'` (`apps/app/routes/(tabs)/_layout.tsx` with `<Tabs.Screen>` + `tabBarIcon`) so iOS gets native Liquid Glass tabs and Android gets Material 3 bottom navigation. Don't confuse in-page `components/ui/tabs` with native bottom tabs.
+-6. **Replace the starter app icon:** Always replace `apps/app/public/app-icon.png` with a custom **1024×1024 px opaque square PNG** (**hard cap: 1 MB**, ~18% padding, no transparent corners) matching your app's palette and `iconBackgroundColor`.
+-7. **Payments & paywalls (when `"payments"` is enabled):** Follow [payments.md](./payments.md) to configure your catalog in `payments.ts`, set only the required env vars on Convex (Autumn Stripe for Web/CLI + App Store/Play Store IAP), and customize `apps/app/components/PaymentsPanel.tsx` with concrete proof, localized store prices, and store-review disclosures.
+-8. **Polish & verify every platform in `disposabl.json`:** Keep mobile tap targets `>= 44px`, hide desktop keyboard hints on touch screens, use `useAppScheme()` from `@disposabl/kit/client/auth/hooks` for appearance, then run `one check` for every platform in `disposabl.json`, `bun run check && bun run lint && bun run build`, and `cd apps/app && one verify --json`.
+-9. **Ship via isolated worktree, preview & parallel code review:** Follow [workflow.md](./workflow.md) to pull latest `main`, work in a clean `disposabl/<branch>` worktree without touching the main checkout, verify the PR preview and CI in parallel with [code-review.md](./code-review.md) (plus human and bot review comments), auto-merge when ready, and remove the worktree.
++# Get Started (Prerequisite & Completeness Checklist)
++
++Complete this checklist **before writing UI** so every generated app ships end-to-end functional, visually distinct, and native across every target.
++
++## 1. Bootstrap & Identity (Run First)
++
++1. **Bootstrap `.one/docs/` immediately:** On a freshly scaffolded repo, run `cd apps/app && one check` once right after `bun install` so `apps/app/.one/docs/` is generated before you design or code. Never guess One APIs from React Native or Next.js.
++2. **Disposabl CLI provisioning (non-blocking):** Check `disposabl whoami --no-update`.
++   - If signed in and creating a new hosted app, provision via `disposabl v2 apps create` (or `disposabl apps actions create` on older CLIs) and keep all default platforms unless the user asked for a subset.
++   - If `disposabl` is absent or signed out, build and verify locally first (`bun create disposabl-app <dir>`) and let the user sign in later.
++3. **Treat `disposabl.json` as the source of truth:** Keep all default platforms (`web`, `android`, `ios`, `macos`) unless explicitly told otherwise. Set a real `name` (starts with a letter), unique lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, `iconBackgroundColor`, and `orientation` (`"default"` unless gameplay genuinely requires `"landscape"` or `"portrait"`).
++4. **Replace the starter app icon:** Always replace `apps/app/public/app-icon.png` with a bespoke **1024×1024 px opaque square PNG** (**hard cap: 1 MB**, ~18% centered padding, no transparent corners) matching your app's palette and `iconBackgroundColor`. Use an image-generation tool (`generate_image`) if available or rasterize a bespoke SVG; visually inspect it before shipping.
++
++## 2. End-to-End Product Completeness Contract (Zero 1-Screen Prototypes)
++
++Before writing your first screen, lock these four decisions — do not stop at a single-screen demo or hardcoded array:
++
++1. **Multi-screen route architecture:** Map every core user job to real routes.
++   - **Mobile & cross-platform apps (`ios`/`android` in `disposabl.json`):** Organize top-level sections with route-level `<Tabs>` from `'one'` (`apps/app/routes/(tabs)/_layout.tsx`, removing root `routes/index.tsx` / `routes/index.web.tsx`) and push detail/create/edit screens onto `<Stack>` (see [native-and-games.md](./native-and-games.md) and `apps/app/.one/docs/components-Tabs.md`). Never cram an entire app into one `Home.tsx` + bottom sheets.
++   - **Websites (`Persuade`/`Read`):** Real semantic routes (`/`, detail/pricing/docs/legal) with consistent layout shell and URL-reflected filter/tab state.
++   - **macOS Desktop:** Multi-window/menu bar declarations in `routes/_desktop.ts` + `routes/_commands.ts` when desktop workflows benefit.
++   - **3D / 2D Games (`Experience`):** Full-screen `one/game` (`Scene.View` + `World` ECS + Jolt `Physics` + `typegpu`) with complete loop (Title → Play → Pause → Game Over / Restart → Progression/Score), never a bare unplayable tech demo.
++2. **Real backend & persistence:** Whenever the app stores user data, define real Convex tables, queries, mutations, and `withOptimisticUpdate` (plus `@convex-dev/state-machines` for multi-stage lifecycles — see [convex-and-mcp.md](./convex-and-mcp.md)). Do not ship `localStorage`-only mock arrays when Convex is configured.
++3. **All 6 UI states per primary screen:** Design and wire `loading` (one shape-matched skeleton), actionable `empty` (1-tap starter action or helpful initial seed so first launch is immediately usable), recoverable inline `error`, `success`, `disabled`, and `permission` states.
++4. **Unique visual world + payments (if enabled):** Lock your Surface Mode, `globals.css` material palette, typography pairing, and 1 signature motion/visual detail in [design-craft.md](./design-craft.md). If `"payments"` is enabled, wire `payments.ts` and customize `apps/app/components/PaymentsPanel.tsx` per [payments.md](./payments.md).
++
++## 3. Verify & Ship
++
++Run the affected-surface checks in [verify-and-ship.md](./verify-and-ship.md) (`one check` for every platform in `disposabl.json`, `bun run check && bun run lint && bun run build`, `one verify --fps --json`, visual inspection of rendered screenshots, and E2E/Canvas checks where applicable), then deliver via [workflow.md](./workflow.md).
+diff --git a/docs/index.md b/docs/index.md
+index dcd76fbb5c88db71e83c5782e7da5d1a28675a7a..32ca0a98adbad0be71e263aa4de256c1e215204b 100644
+--- a/docs/index.md
++++ b/docs/index.md
+@@ -1,24 +1,25 @@
+ # Disposabl Kit Documentation
+ 
+-_Version-locked docs shipped inside `@disposabl/kit` (`node_modules/@disposabl/kit/docs/`). They always match the installed package version._
++_Version-locked docs shipped inside `@disposabl/kit` (`node_modules/@disposabl/kit/docs/`). Single source of truth for all local and hosted coding agents._
+ 
+-Start with [what-to-use-when.md](./what-to-use-when.md) to pick the right guide for your task (new apps should read [get-started.md](./get-started.md) first).
++Start with [what-to-use-when.md](./what-to-use-when.md) to pick the exact guide for your task (new apps should read [get-started.md](./get-started.md) first).
+ 
+ ## Guides
+ 
+-- [Starter services](./starter-services.md) covers deployment URLs, feedback delivery, and account deletion.
+-- [payments.md](./payments.md) — Minimum-setup Apple IAP, Google Play Billing, Web/CLI Stripe checkout via Autumn (zero payment tables), and paywall design + store-review craft.
+-- [get-started.md](./get-started.md) — Prerequisite checklist: `disposabl.json` platforms, app vs. game, orientation, native `<Tabs>`, app icon, and verification.
+-- [what-to-use-when.md](./what-to-use-when.md) — Quick decision table for every Disposabl starter task.
++- [what-to-use-when.md](./what-to-use-when.md) — Turn-1 task router and ownership map.
++- [get-started.md](./get-started.md) — Prerequisite checklist and End-to-End Product Completeness Contract.
+ - [setup-and-theme.md](./setup-and-theme.md) — `disposabl.json`, 1024×1024 opaque PNG icon (`< 1 MB`), Tailwind v4 `globals.css`, and app-owned `components/ui/*`.
+-- [design-craft.md](./design-craft.md) — Upstream theme material recipes, 15 anti-slop UI craft rules, and a 5-point pre-verify self-critique pass.
+-- [native-and-games.md](./native-and-games.md) — Cross-platform native navigation (`<Tabs>`, `<Stack>`), `useAppScheme()`, platform files, and `one/game` 3D/physics rules.
+-- [workflow.md](./workflow.md) — End-to-end delivery flow: isolated `disposabl/<branch>` worktrees, preview verification, parallel CI + review, and auto-merge cleanup.
+-- [code-review.md](./code-review.md) — Lightweight PR & inline code review checklist tailored to our One, Convex, Tailwind v4, and `@disposabl/kit` stack.
+-- [verify-and-ship.md](./verify-and-ship.md) — `disposabl.json`-driven `one check`, `one verify --json`, `disposabl-kit` scripts, `disposabl canvas`, and `CHANGELOG.md`.
+-- [publishing.md](./publishing.md) — npm Trusted Publishing setup for CLI & SDK packages (plus placeholders for app distribution flows).
++- [design-craft.md](./design-craft.md) — Surface Modes, creative visual worlds, unified HIG/M3/Fluent/Atlassian/Carbon floor, anti-slop rules, native motion/shaders, and `PASS / REVISE` review.
++- [native-and-games.md](./native-and-games.md) — Native iOS Liquid Glass, Android Material 3, Foldables, macOS Desktop (`_desktop.ts`, `_commands.ts`), and `one/game` 3D/2D game craft.
++- [convex-and-mcp.md](./convex-and-mcp.md) — `@convex-dev/state-machines` lifecycles, optimistic Convex updates, and single-line `ui:` MCP Apps.
++- [starter-services.md](./starter-services.md) — Deployment URLs, DB-first feedback relay, and GDPR account deletion.
++- [payments.md](./payments.md) — Zero-table Apple IAP, Google Play Billing, Autumn Stripe Web/CLI checkout, and paywall craft.
++- [verify-and-ship.md](./verify-and-ship.md) — Affected-surface verification matrix, `one check`/`one verify --fps`, local zero-key `e2e`, Disposabl Canvas (Peach), Proof v2, and clean `CHANGELOG.md`.
++- [workflow.md](./workflow.md) — Isolated `disposabl/<slug>` worktrees, patched-kit testing, preview verification, parallel CI + fresh-subagent review, and auto-merge cleanup.
++- [code-review.md](./code-review.md) — Fresh-subagent code, visual proof, and completeness review guide.
++- [publishing.md](./publishing.md) — npm Trusted Publishing (OIDC) for CLI & SDK packages and planned app store flows.
+ 
+ ## Paired Framework Docs
+ 
+-- **One** — `apps/app/.one/docs/README.md` (and `one mcp` for live search/checks).
++- **One** — `apps/app/.one/docs/README.md` (bootstrap via `one check` if missing; or use `one mcp`).
+ - **Convex** — `packages/backend/node_modules/convex/docs/what-to-use-when.md` and `index.md`.
+diff --git a/docs/native-and-games.md b/docs/native-and-games.md
+index e84f485a426de0d7da3975219f0922e52baaf5b2..841c085a6738edc5bc5bdb1cf5e827c8f2d5ef62 100644
+--- a/docs/native-and-games.md
++++ b/docs/native-and-games.md
+@@ -1,15 +1,36 @@
+-# Native Apps & Games
++# Native Platforms & 3D Games
+ 
+-## Native UI
++_Always read the exact `apps/app/.one/docs/*.md` guide (bootstrap with `one check` if `.one/docs/` does not exist yet) instead of guessing from React Native or Next.js._
+ 
+-- **Look up One APIs first:** Read `apps/app/.one/docs/` (or use `one mcp`) instead of guessing from React Native or Next.js.
+-- **Native `<Tabs>` by default on mobile:** When `disposabl.json` includes `ios` or `android` and the user did not request another layout, put top-level app sections in `apps/app/routes/(tabs)/_layout.tsx` using `<Tabs>` and `<Tabs.Screen>` (with cross-platform SVG `tabBarIcon`) from `'one'`, and remove the root `routes/index.tsx` / `routes/index.web.tsx` so `/` maps to `routes/(tabs)/index.tsx`. Root `NativeAuthProvider` and `WebAuthProvider` render `<Slot />`, so `(tabs)` nests cleanly inside both; use `<Stack>` for detail screens, and optionally pass a custom web nav child using `useScreen()` (native ignores it automatically). Reserve `components/ui/tabs` for in-page segmented filters, not bottom navigation.
+-- **Orientation:** Defaults to `"orientation": "default"` in `disposabl.json` (portrait + landscape so phones, foldables, and tablets rotate freely); only set `"portrait"` or `"landscape"` when the user requests it or the app/game genuinely needs a locked aspect ratio. `resolveApp` wires it into `native.app.orientation`; use `One.ScreenOrientation.lock(...)` for per-screen overrides when `"orientation": "default"` is kept.
+-- **Platform controls & touch targets:** Use `apps/app/components/ui/*` (`one/ui`) so iOS renders SwiftUI/Liquid Glass, Android renders Material 3, and macOS renders AppKit; keep mobile tap targets `>= 44px`.
+-- **Cross-platform safety:** Use `useAppScheme()` from `@disposabl/kit/client/auth/hooks` for appearance (macOS-safe), isolate platform-only code in `.ios/.android/.macos/.web.tsx`, and keep `/` usable on launch alongside `/login`, `/legal/*`, and `/changelog`.
++## 1. Mobile (iOS Liquid Glass, Android Material 3, Foldables)
+ 
+-## Games & 3D
++- **Native `<Tabs>` & `<Stack>` by default:** Whenever `disposabl.json` includes `ios` or `android` (and the app is not a full-screen game), put top-level sections in `apps/app/routes/(tabs)/_layout.tsx` using `<Tabs>` + `<Tabs.Screen>` (with SF Symbols on iOS and vector icons on Android/Web), remove root `routes/index.tsx` / `routes/index.web.tsx` so `/` maps to `routes/(tabs)/index.tsx`, and push detail/create/edit routes onto `<Stack>` (`<Stack.Header>`, `<Stack.Toolbar>`, `presentation: 'formSheet'`). Read `apps/app/.one/docs/components-Tabs.md` and `components-Stack.md`. Never hand-roll HTML `<nav>` bottom bars on mobile.
++- **Native scrolling & controls:** Wrap scrollable mobile screens and sheets in `<UI.Scroll>` or `<UI.VirtualList>` (with `itemType` row recycling for heterogeneous feeds) — bare `<div>` + `overflow-auto` does not scroll natively. Compose from `apps/app/components/ui/*` (`one/ui`), and use `Swipeable.Action` (supports `ios={{ icon }}` SF Symbols) for mobile list actions with desktop menu fallbacks.
++- **iOS Liquid Glass (`*.ios.tsx`):** Use `UI.Glass` portably, or `iOS.GlassEffect` / `iOS.GlassEffectContainer`, `iOS.Form`, and Dynamic Type (`-apple-system-body`, `-headline`, etc.) inside `.ios.tsx` files (`apps/app/.one/docs/guides-ios-ui-liquid-glass.md`). Dismiss iOS sheets cleanly before swapping root navigators.
++- **Android Material 3 (`*.android.tsx`):** Prefer M3 tonal surfaces over drop shadows, keep touch targets `>= 48dp`, and read `apps/app/.one/docs/guides-android-native.md` for `Android.*` components (note: `Android.IconButton` uses `onClick` and `enabled`, not `onPress`/`disabled`).
++- **Foldables & rotation:** Keep `"orientation": "default"` in `disposabl.json` unless fixed orientation is required; adapt dual-pane layouts with `useHinge()`, `useWindowSegments()`, and `useSpanning()` (`apps/app/.one/docs/components-SafeAreaView.md`).
++- **Appearance & portability:** Use `useAppScheme()` from `@disposabl/kit/client/auth/hooks` (macOS-safe), isolate platform-only APIs in `.ios/.android/.macos/.web.tsx`, and keep `/` usable on launch alongside `/login`, `/legal/*`, and `/changelog`.
+ 
+-- **Real 3D & physics:** Use `one/game` (WebGPU/Metal/Vulkan 3D ECS, PBR lighting, `Scene.glb`, Jolt `Physics`) for 3D games instead of falling back to flat 2D canvas; add `typegpu` to `apps/app/package.json` (`bun add typegpu`) when importing `one/game`, and read `apps/app/.one/docs/game.md` and `game-systems.md`.
+-- **Orientation:** Keep `"orientation": "default"` when the game adapts to portrait, landscape, and foldables; only set `"orientation": "landscape"` or `"portrait"` in `disposabl.json` when gameplay requires a fixed aspect ratio.
+-- **Touch & HUD craft:** Support multi-touch via `pointerId` + `touch-action: none`, hide desktop keyboard hints on touch screens, and keep the live gameplay HUD compact (`<= 15%` of the viewport).
++## 2. Desktop (macOS AppKit)
++
++- **Multi-window & native menus:** Declare desktop windows in `apps/app/routes/_desktop.ts` (`defineDesktop` with `size`, `titleBar`, `snap` docking) and native menu-bar shortcuts in `apps/app/routes/_commands.ts` (`defineCommands` + `useCommand` / `useCommandShortcut` with `Mod+K` / `Mod+N`). Read `apps/app/.one/docs/guides-desktop-native.md`.
++- **Desktop controls & isolation:** Use `.macos.tsx` / `.desktop.tsx` for `one/macos` AppKit controls (`macOS.Button`, `macOS.SegmentedControl`, `macOS.PopUpButton`, `macOS.Toggle`), `UI.Glass` (`NSGlassEffectView`), and `openWindow` / `useWindow` from `one/desktop`.
++- **Build & check:** Always run `one check --target macos` (works on Linux & macOS). Native `one build --target macos` and `one test --target macos` run on Apple Silicon Macs with Xcode.
++
++## 3. 3D & 2D Games (`one/game`)
++
++Read `apps/app/.one/docs/game.md`, `game-rendering.md`, `game-systems.md`, and `graphics.md` before writing game code.
++
++- **Real 3D ECS & physics:** Use `one/game` (`World.create()`, typed `GPU.*` columns, `FixedUpdate`/`Update` schedules, `World.StateScoped`, Jolt `Physics`) and add `typegpu` (`bun add typegpu`) in `apps/app/package.json`. Do not fall back to flat 2D DOM/canvas hacks when a 3D game or interactive 3D product view is requested.
++- **Production visual fidelity (never flat unlit boxes):**
++  - Always set up full lighting & atmosphere: `Scene.DirectionalLight` + `Scene.Shadow({ size: 2048 })`, `Scene.Volume()` + `Scene.Sky()` + `Scene.Ambient()` + `Scene.Tonemap()`, plus `Scene.LightProbes`, `antialias: 'taa'`, and mesh LODs for larger scenes.
++  - Build detailed multi-part geometry, procedural textures/normal maps, PBR materials (`metallic`/`roughness`), or `Scene.glb` / `ModelViewer` assets — and use GPU compute shaders (`Scene.compute`) or `UI.Shader` for particles/water/sky/post effects where fitting.
++  - Keep `Scene.View` fallback messaging clean if a browser lacks WebGPU.
++- **Complete game loop & game feel:**
++  - Ship a full playable loop: **Title / Mode Select → Active Gameplay → Pause / Settings → Game Over / High Score / Instant Restart** (cleanly resetting via `World.StateScoped` or entity pools without despawning mid-frame).
++  - Add responsive audio (`one/game` audio), haptics (`One.Haptics`), camera juice (smooth follow, subtle FOV/shake gated on reduced motion), clear visual feedback on hits/collectibles, and persistent scores/progress (Convex or local storage).
++- **Controls, orientation & compact HUD:**
++  - Support **multi-touch** (`pointerId` + `touch-action: none` on controls) AND full **desktop keyboard/mouse** controls; hide keyboard hints on touch screens.
++  - Keep `"orientation": "default"` when the camera adapts across portrait, landscape, and foldables; set `"orientation": "landscape"` in `disposabl.json` only when gameplay genuinely demands widescreen.
++  - Keep live gameplay HUD translucent and compact (`<= 15%` of the viewport).
++- **Headless simulation tests:** Always add unit tests stepping `world.run(seconds)` to verify physics, scoring, collisions, and state transitions deterministically without a GPU.
+diff --git a/docs/setup-and-theme.md b/docs/setup-and-theme.md
+index 3f2c2a78b03820338526f4142e5009eb2d2be596..7b1de88eb1d064f1028a45aa875a5bc262669b5e 100644
+--- a/docs/setup-and-theme.md
++++ b/docs/setup-and-theme.md
+@@ -3,5 +3,5 @@
+ - **`disposabl.json` (source of truth):** Read `platforms` to know which targets exist (`web`, `android`, `ios`, `macos`) — keep all defaults unless the user asks for specific platforms. Set a real `name` (starts with a letter), unique lowercase reverse-DNS `id` (never `dev.disposabl.starter`), `scheme`, and `iconBackgroundColor` before writing features. `orientation` defaults to `"default"` (portrait + landscape for phones, foldables, and tablets); only set `"portrait"` or `"landscape"` when a fixed orientation is needed.
+ - **Icon (`apps/app/public/app-icon.png`):** Replace the starter icon with a **1024×1024 px opaque square PNG** (**hard cap: 1 MB**), ~18% centered padding, and no transparent rounded corners. One generates all platform icon sizes automatically.
+ - **Feature resolution:** Import `apiEnabled`, `authenticationEnabled`, `billingEnabled`, `developerName`, `mobileCallback`, `project`, and `supportEmail` from `apps/app/lib/features.ts` (app) or `packages/backend/convex/features.ts` (backend). Both wrap `resolveFeatures(project)` from `@disposabl/kit/features`.
+-- **Single stylesheet:** Edit `:root` `light-dark()` tokens and fonts in `apps/app/styles/globals.css` (imported once in `apps/app/layout.tsx`). Keep `@source '../node_modules/@disposabl/kit/client';` so Tailwind v4 scans kit classes. See [design-craft.md](./design-craft.md) for cohesive theme material recipes and anti-slop UI rules.
+-- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, and MCP Consent screens inside `apps/app/components/`.
++- **Single stylesheet (`apps/app/styles/globals.css`):** Edit `:root` `light-dark()` tokens (surfaces, ink, primary, muted, border, ring, plus semantic `destructive`, `success`, `warning`, `info`), typography (`--font-sans`, `--font-display`, `--font-mono`), and `--radius` in `apps/app/styles/globals.css` (imported once in `apps/app/layout.tsx`). Keep `@source '../node_modules/@disposabl/kit/client';` so Tailwind v4 scans kit classes.
++- **App-owned UI:** Customize `apps/app/components/ui/*` (`cn` in `apps/app/lib/utils.ts`), `apps/app/components/AppLogo.tsx`, and the headless-backed Auth, Settings, Feedback, Payments, and MCP Consent screens inside `apps/app/components/`. Follow [design-craft.md](./design-craft.md) for visual uniqueness, anti-slop rules, and native motion.
+diff --git a/docs/verify-and-ship.md b/docs/verify-and-ship.md
+index 64df1c2c44abbcdb4e44e9b129bb01e9c541a020..95613bf9cbbeb1c7c6846ff2039bb31c4743bad3 100644
+--- a/docs/verify-and-ship.md
++++ b/docs/verify-and-ship.md
+@@ -1,14 +1,56 @@
+-# Verify & Ship
+-
+-- **Isolated worktree, UI self-critique & PR review:** Follow [workflow.md](./workflow.md) (pull latest `main` into a `disposabl/<branch>` worktree, run [code-review.md](./code-review.md) in parallel with CI and review bots), run the 5-point self-critique pass in [design-craft.md](./design-craft.md), and add a short user-facing note to `CHANGELOG.md` for visible changes.
+-- **Platform checks (`disposabl.json` is the source of truth):** Run `one check` for every platform listed in `disposabl.json`'s `platforms` array (e.g. `web`, `ios`, `android`, `macos`):
+-  ```sh
+-  cd apps/app && one check && one check --target ios && one check --target android && one check --target macos
+-  ```
+-- **Repo build & web audit:**
+-  ```sh
+-  bun run check && bun run lint && bun run build
+-  cd apps/app && one verify --json
+-  ```
+-- **Native runtime:** Verify live iOS & Android with `disposabl canvas`, and test native macOS with `one build --target macos` on Apple Silicon.
+-- **Kit CLI (`disposabl-kit`):** Run `disposabl-kit --help` for built-in generators (`changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `eslint-config`).
++# Verify, Test & Ship
++
++_Run only the verification that matches the surfaces you actually changed — never waste time recording Before/After UI videos for docs/backend PRs or unaffected platforms._
++
++## 1. Affected-Surface Verification Matrix (Pick Your Row First)
++
++| What changed | Proof mode | What to run (and what to skip) |
++| --- | --- | --- |
++| **Docs, copy, comments, internal chores** | `checks_only` | `bun run check`, `bun run lint`, `bun run build` (validates docs/links). **Skip browsers, Peach, E2E, and video.** |
++| **Backend, Convex, state machines, CLI, MCP, webhooks** | `behavioral` | `bun run check`, `bun run lint`, backend/unit tests (`convex-test`, CLI/HTTP round-trip). For `fix:` PRs, verify new regression test fails on base and passes on head. **Skip UI Before/After video.** |
++| **Brand-new app or brand-new route/feature** | `after_only` | Run checks + **After-only** E2E/visual capture across enabled platforms in `disposabl.json`. **No Before capture** (nothing existed before). |
++| **Web-only UI (`*.web.tsx`, `*.web.css`, `/docs`, `/pricing`)** | `before_after` | `one check` (web), `one verify --fps --json`, Web E2E + Before/After screenshots/video on affected route(s) only. **Skip mobile/Peach/macOS.** |
++| **Single-OS native UI (`*.ios.tsx`, `*.android.tsx`, `*.macos.tsx`)** | `before_after` | `one check --target <os>` + verify on **that OS only** (Peach `ios-17-pro` for iOS, Peach `and-pixel-10` for Android, local Mac build for macOS). |
++| **Shared UI (`apps/app/components/*`, `globals.css`, `(tabs)`)** | `before_after` | `one check` (all `disposabl.json` targets), `one verify --fps --json`, Web E2E + Before/After visuals, **and** Peach Disposabl Canvas (iOS + Android + Foldable Duo). |
++| **3D / Game (`one/game`, shaders)** | `after_only` or `before_after` | `one check` (all targets), headless `world.run()` tests, WebGPU Chromium visual/FPS capture (Peach dev-server omits native C++ 3D worlds; test native `.app`/`.apk` when building mobile). |
++
++## 2. Core Static, Build & Web Audit Commands
++
++Treat `disposabl.json`'s `platforms` array as the source of truth:
++
++```sh
++cd apps/app && one check && one check --target ios && one check --target android && one check --target macos
++bun run check && bun run lint && bun run build
++cd apps/app && one verify --fps --json
++```
++
++Run explicit test paths with Bun (`bun test ./tests/` — bare `tests` is a substring filter). Always inspect `one verify --fps --json` for zero overflows, zero 200%-text clipping, zero unnamed controls, and `<= 10%` slow frames.
++
++## 3. Local Zero-Key E2E Testing (`e2e-inc/e2e`, When Configured)
++
++When a repository includes `e2e` (`e2e.config.ts`), use it for real end-to-end user-journey assertions, visual screenshot diffs, and step-linked HTML/video reports — with **zero paid cloud accounts or extra API keys**:
++
++- **Live agent driving (no model key needed):**
++  - Over `bash` (hosted `libfx` or CLI): `bunx e2e session open --engine web --url http://localhost:3000` → `bunx e2e session call screenshot --out /tmp/s.png` (inspect with `view_image`/`read_file`) → `bunx e2e session call ...` → `bunx e2e session close`.
++  - Over MCP (local editors with `.mcp.json`): use the `e2e` MCP server (`bunx e2e mcp`).
++- **Deterministic test runs & HTML video report:** Write `*.e2e.ts` with exact locators (`screen.getByRole`, `expect(...)`, `expect(screen).toHaveScreenshot(...)`) and run `bunx e2e run` (inspect `.e2e/results/<test>/trace.md` on failure and `.e2e/report.html` for step-linked screenshots & video).
++
++## 4. Mobile & Desktop Runtime Verification (Disposabl Canvas & macOS)
++
++- **iOS + Android + Foldable Duo on Linux or macOS (Disposabl Canvas / Peach):**
++  - Runs 10 simulated devices (`ios-17-pro`, `ios-16`, `ios-se`, `ios-ipad-11`, `and-pixel-10`, `and-pixel-8-3btn`, `and-s24`, `and-s24-ultra`, `ios-duo-closed`, `ios-duo-book`) with zero Xcode or Android KVM.
++  - Cloud sandbox: `disposabl-canvas status|load 3100|capture --dir /tmp/qa|record ios-17-pro --output /tmp/demo.mp4` and 1:1 simulator verbs (`describe`, `find --interactive-targets`, `do tap-text "..."`, `get errors 5`, `settings --theme dark`). From a laptop: `disposabl canvas start|load|capture|record|stop`.
++  - Maestro/Detox mobile flows on Peach: `peach test <flow.yaml> --app <url> --record --zero-hitch`.
++- **macOS Desktop:** `one check --target macos` runs on Linux and macOS. On an Apple Silicon Mac with Xcode, verify live with `one build --target macos --outdir ./build-macos` and `one test --target macos --app ./build-macos/*.app`.
++
++## 5. Visual Hill-Climb, Before/After Proof v2 & Customer `CHANGELOG.md`
++
++- **Never ship UI blind:** Visually inspect light + dark screenshots across affected viewports/devices via `view_image` / `read_file` against the 6-point `PASS / REVISE` gate in [design-craft.md](./design-craft.md) before opening a PR.
++- **Proof v2 (`scripts/verify-proof.ts`, when present):**
++  - Fast contact sheet: `bun scripts/verify-proof.ts --sheet --routes "/,<changed>" --viewports mobile,desktop` (add `--base origin/main` for side-by-side Before/After).
++  - PR video & SHA-bound manifest: `bun scripts/verify-proof.ts --base origin/main --routes "/<changed>" --steps steps.json --preview-url "<url>" --pr <n> --summary "..." --post-pr`.
++- **Customer `CHANGELOG.md` rules (user-facing changes only):**
++  - Add a short plain-English entry under today's `## YYYY-MM-DD` heading at the top of `CHANGELOG.md` (optional single `Platforms: iOS, Android, Mac, Web` line; developer-only tags `API, MCP, CLI, SDK` stay hidden behind the Developer switch / `/changelog-full`).
++  - Lead with user benefit; **zero** code identifiers, backticks, file paths, or internal package versions.
++  - **Skip `CHANGELOG.md`** on internal PRs (`chore:`, `ci:`, `refactor:`, `docs:`, `test:` or `skip-changelog` label) — those already appear automatically on `/changelog-full`.
++- **Kit CLI (`disposabl-kit`):** Run `disposabl-kit --help` for `changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `proof-contract`, and `eslint-config`.
+diff --git a/docs/what-to-use-when.md b/docs/what-to-use-when.md
+index 0ec40468a86a9d817e49109719111f3a833ae567..812b5a008165e809fde7db3a0fa77e5b77a50e22 100644
+--- a/docs/what-to-use-when.md
++++ b/docs/what-to-use-when.md
+@@ -1,36 +1,30 @@
+ # What to use when, on Disposabl
+ 
+-_This page is written for AI coding agents and developers._
+-
+-Starting a new app or building major features? Read [get-started.md](./get-started.md) first (prerequisite checklist: `disposabl.json` platforms, app vs. game, orientation, native `<Tabs>`, app icon, verification). For targeted edits later, jump straight to the matching guide below or see [index.md](./index.md).
+-
+-All kit code comes from `@disposabl/kit` (installed in `node_modules/@disposabl/kit/` — never edit `node_modules/` directly; use `bun patch @disposabl/kit` only if an internal override is truly required).
+-
+-## Identity, icons, and theming
+-
+-- **App name, bundle ID, scheme, platforms, orientation, features** → edit root `disposabl.json` (source of truth for platforms and orientation) and read via `apps/app/lib/features.ts` / `packages/backend/convex/features.ts` (`resolveFeatures` from `@disposabl/kit/features`). See [setup-and-theme.md](./setup-and-theme.md).
+-- **App icon & favicon** → replace `apps/app/public/app-icon.png` with a **1024×1024 px opaque square PNG** (**hard cap: 1 MB**, ~18% padding, no transparent corners). `apps/app/components/AppLogo.tsx` renders it directly.
+-- **Colors, radii, typography** → edit `:root` `light-dark()` tokens in `apps/app/styles/globals.css` (single stylesheet imported once in `apps/app/layout.tsx`). Pick a distinct theme material and follow the anti-slop rules in [design-craft.md](./design-craft.md).
+-- **In-page controls (buttons, cards, dialogs, sheets, inputs, segmented tabs, menus, `CopyButton`, `HoldButton`)** → use app-owned `apps/app/components/ui/*` (built on `one/ui` + Tailwind v4). Restyle them freely inside `apps/app/`.
+-
+-## Auth, payments, settings, feedback, and MCP consent
+-
+-- [Starter services](./starter-services.md) covers deployment URLs, feedback delivery, and account deletion.
+-- **Payments, native IAP, Stripe web/CLI checkout & paywall design** → read [payments.md](./payments.md) (env-var-only setup, zero payment tables via `users.storeToken`, Apple StoreKit 2 + Google Play Billing + Autumn Stripe links, and customizable paywall craft + store-review checklist).
+-- **Headless logic** → `@disposabl/kit/client/auth`, `@disposabl/kit/client/auth/hooks`, `@disposabl/kit/client/auth/web`, `@disposabl/kit/client/auth/native`, `@disposabl/kit/client/payments`, `@disposabl/kit/client/feedback`, `@disposabl/kit/client/mcp-consent`.
+-- **Editable UI** → `apps/app/components/auth/*`, `apps/app/components/PaymentsPanel.tsx`, `apps/app/components/SettingsSheet.tsx`, `apps/app/components/FeedbackDialog.tsx`.
+-
+-## Native UI and games
+-
+-- **Native bottom tabs & multi-screen navigation** → use route-level `<Tabs>` / `<Stack>` from `'one'` (`apps/app/routes/(tabs)/_layout.tsx`) by default whenever `disposabl.json` includes `ios` or `android`. Read [native-and-games.md](./native-and-games.md) and `apps/app/.one/docs/components-Tabs.md`.
+-- **2D/3D games, shaders, physics** → use `one/game` + Jolt `Physics` + `typegpu` (not flat 2D fallbacks). See [native-and-games.md](./native-and-games.md) and `apps/app/.one/docs/game.md`.
+-
+-## Content routes, legal compliance, and scripts
+-
+-- **Docs / Blog / Changelog / OpenAPI** → add Markdown to root `docs/`, `blog/`, or `CHANGELOG.md`; `@disposabl/kit/scripts/*` builds static pages, `.md`, `.json`, and `llms.txt`.
+-- **Legal URLs** → `@disposabl/kit/routes` exports canonical paths (`/legal/privacy`, `/legal/terms-of-use`, `/legal/delete-account`, `/legal/support` and aliases).
+-- **Build & verification scripts** → invoke via `disposabl-kit <command>` (`changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `eslint-config`). See [verify-and-ship.md](./verify-and-ship.md).
+-- **Working in worktrees, previews, PRs & auto-merge** → follow [workflow.md](./workflow.md) (always pull `main`, branch into a `disposabl/<branch>` worktree, verify preview + CI in parallel with code review, auto-merge when approved/low-risk, delete worktree).
+-- **Code review (alongside bots & humans)** → follow [code-review.md](./code-review.md) for lightweight PR summaries and inline `P0`/`P1`/`P2` comments (human comments always take priority).
+-- **Publishing CLI & SDK packages (npm Trusted Publishing)** → read [publishing.md](./publishing.md) for the one-time local `npm login` + `npm trust github` setup before GitHub Actions publishes.
+-- **Backend patterns & state machines** → read `packages/backend/node_modules/convex/docs/what-to-use-when.md`.
++_Start here before making any change. Read only the 1–2 guides below that match your task._
++
++All kit code and docs come from `@disposabl/kit` (`node_modules/@disposabl/kit/`). Never edit `node_modules/` directly — use `bun patch @disposabl/kit` only when intentionally testing a local patch before upstreaming to `create-disposabl-app`.
++
++## First stop for every task
++
++| Doing this | Read first |
++| --- | --- |
++| **Starting a new app, website, desktop app, or game** | [get-started.md](./get-started.md) → [design-craft.md](./design-craft.md) |
++| **Designing or editing any UI, layout, landing page, or motion** | [design-craft.md](./design-craft.md) + [setup-and-theme.md](./setup-and-theme.md) |
++| **Building iOS, Android, Foldable, macOS desktop, or 3D/2D games** | [native-and-games.md](./native-and-games.md) + `apps/app/.one/docs/README.md` |
++| **Adding Convex state machines or single-line `ui:` MCP Apps** | [convex-and-mcp.md](./convex-and-mcp.md) + `packages/backend/node_modules/convex/docs/what-to-use-when.md` |
++| **Setting up payments, IAP, Stripe checkout, or paywalls** | [payments.md](./payments.md) |
++| **Configuring deployment URLs, feedback relay, or GDPR deletion** | [starter-services.md](./starter-services.md) |
++| **Verifying changes, running E2E / Peach Canvas, Proof v2, or changelog** | [verify-and-ship.md](./verify-and-ship.md) |
++| **Opening a PR in a worktree, waiting on CI, or auto-merging** | [workflow.md](./workflow.md) |
++| **Running an independent fresh-subagent PR review** | [code-review.md](./code-review.md) |
++| **Publishing CLI / SDK packages to npm** | [publishing.md](./publishing.md) |
++
++## Quick ownership rules
++
++- **App identity, platforms, orientation, features** → edit root `disposabl.json` (source of truth; read via `apps/app/lib/features.ts` / `packages/backend/convex/features.ts`).
++- **App icon & favicon** → replace `apps/app/public/app-icon.png` with a **1024×1024 px opaque square PNG** (**< 1 MB**, ~18% padding, no transparent corners).
++- **Theme tokens & typography** → edit `:root` `light-dark()` tokens in `apps/app/styles/globals.css` (single stylesheet imported once in `apps/app/layout.tsx`).
++- **UI controls** → compose from app-owned `apps/app/components/ui/*` (`one/ui` + Tailwind v4); restyle freely inside `apps/app/`.
++- **Headless kit plumbing** → `@disposabl/kit/client/auth`, `@disposabl/kit/client/payments`, `@disposabl/kit/client/feedback`, `@disposabl/kit/client/mcp-consent`, `@disposabl/kit/client/mcp`.
++- **Content routes & legal URLs** → Markdown in `docs/`, `blog/`, `CHANGELOG.md`; canonical legal paths from `@disposabl/kit/routes`.
++- **Kit CLI** → `disposabl-kit <command>` (`changelog`, `static-docs`, `build-mcp-apps`, `platforms`, `diagrams`, `plan-release`, `check-changelog`, `publish-ota`, `store-version`, `macos-build`, `proof-contract`, `eslint-config`).
+diff --git a/docs/workflow.md b/docs/workflow.md
+index abd10e8f133b06108ebc14bce9a2a8efbe9e4f4b..89fe5ca2742245d07c41b02a9cd01918b6295157 100644
+--- a/docs/workflow.md
++++ b/docs/workflow.md
+@@ -14,21 +14,20 @@ git fetch origin main && \
+ ```
+ 
+ - **Brand-new local-only projects (`bun create disposabl-app` before provisioning a remote):** Keep working locally with `bun install` and local verification until a Git remote `main` and lockfile exist.
++- **Testing `@disposabl/kit` changes locally before publishing:** Use `bun patch @disposabl/kit` inside a worktree, test Before vs. After (and browse `<preview-url>/docs/agent` if symlinked), then upstream the proven patch to `create-disposabl-app` and remove the patch entry once published.
+ 
+ Keep each branch focused on one clear change. When fixing a tracked GitHub issue, include `Fixes #<number>` in the PR body.
+ 
+-## 2. Build, verify locally, and update the changelog
++## 2. Build, verify affected surfaces, and update `CHANGELOG.md`
+ 
+-1. Make minimal, clean edits. For UI changes, run the 5-point self-critique pass in [design-craft.md](./design-craft.md).
+-2. Run local checks for every platform enabled in `disposabl.json` (see [verify-and-ship.md](./verify-and-ship.md)):
+-   ```sh
+-   bun run check && bun run lint && bun run build
+-   cd apps/app && one verify --json
+-   ```
+-   Verify live iOS and Android flows with `disposabl canvas` and macOS with `one build --target macos` when UI or native behavior changes.
+-3. For user-facing changes, add a short, plain-English entry under today's date at the top of `CHANGELOG.md`.
++1. Make minimal, clean edits. For UI changes, follow [design-craft.md](./design-craft.md) and score every primary screen `PASS / REVISE` before verifying.
++2. Run **only** the verification rows that match your changed surfaces in [verify-and-ship.md](./verify-and-ship.md):
++   - Always run `one check` (every platform in `disposabl.json`), `bun run check`, `bun run lint`, and `bun run build`.
++   - For UI changes: run `one verify --fps --json`, visual inspection (`view_image`/`read_file`), local `e2e` (when configured), and Disposabl Canvas / macOS checks only for the affected platforms (After-only for brand-new features; Before/After for existing UI changes).
++   - For docs/backend-only changes: skip browser/video proof and verify with deterministic checks, tests, and behavioral CLI/HTTP checks.
++3. For user-facing changes, add a short plain-English entry at the top of `CHANGELOG.md` (skip for internal `chore:`/`ci:`/`refactor:`/`docs:`/`test:` PRs).
+ 
+-## 3. Open the PR and run CI + code review in parallel
++## 3. Open the PR and run CI + fresh-subagent review in parallel
+ 
+ Push the worktree branch and open a PR against `main`:
+ 
+@@ -37,33 +36,33 @@ git push -u origin HEAD
+ gh pr create --base main --title "<type>: <concise title>" --body "<summary>"
+ ```
+ 
+-Opening the PR triggers CI checks, optional preview deployment (same-repo PRs with `CONVEX_DEPLOY_KEY_PREVIEW` configured), and any configured review bots. **While CI runs, do not sit idle — work in parallel:**
++Opening the PR triggers CI checks, optional preview deployment (same-repo PRs with `CONVEX_DEPLOY_KEY_PREVIEW` configured), and any configured review bots. **While CI runs, work in parallel:**
+ 
+-1. **Verify the preview (with local fallback):** When CI publishes a preview URL, verify the changed route/flow against it without touching the main checkout. For forks or repos without `CONVEX_DEPLOY_KEY_PREVIEW` configured (where the deploy step succeeds without publishing a URL), rely on local `one dev` / `one verify --json` + `disposabl canvas` verification instead of waiting for a preview URL.
+-2. **Run an independent Disposabl code review** in parallel with other review bots using [code-review.md](./code-review.md) — spawn a **fresh subagent** with no author conversation or reasoning (giving it read-only access to the repo at the PR head, the PR diff, current review threads, and `code-review.md`) to post concise inline code comments and a PR summary comment. Never let the author agent review or update its own review. In plain CLI sessions without subagent support, request an independent human/separate reviewer and hold the PR until they review the current `headSha`.
+-3. **Wait for both CI checks and PR reviews:** `gh pr checks <pr> --watch` only watches check runs, not PR reviews from humans or review bots.
++1. **Verify the preview (with local fallback):** When CI publishes a preview URL and UI/docs changed, verify the affected routes against it without touching the main checkout (and post Proof v2 via `verify-proof.ts --post-pr` when UI changed). For repos without preview deployments, rely on local verification instead of waiting.
++2. **Run an independent Disposabl review** in parallel with other review bots using [code-review.md](./code-review.md) — spawn a **fresh subagent** with no author conversation or reasoning (giving it read-only access to the repo at PR head, the PR diff, current review threads, any E2E/visual proof artifacts, and `code-review.md`) to post concise inline comments and a PR summary comment. Never let the author agent review or update its own review. In plain CLI sessions without subagent support, request an independent human/separate reviewer and hold the PR until they review `headSha`.
++3. **Wait for both CI checks and PR reviews:** `gh pr checks <pr> --watch` only watches check runs, not PR reviews.
+    - **In an agent harness with a reactive PR watch tool (preferred):** Watch the PR reactively so check completions, bot reviews, and human comments wake you without polling.
+-   - **In plain CLI sessions:** Wait for checks with `gh pr checks <pr> --watch`, then inspect review state with `gh pr view <pr> --json headRefOid,reviews,reviewDecision,comments` (and `gh api repos/{owner}/{repo}/pulls/<pr>/reviews`) to confirm expected reviewers covered the current `headSha`. If an installed bot has not posted yet, wait briefly and re-check once rather than tight-looping.
+-   - **No bot or stalled bot:** If no external review bot is configured on the repo, rely on the independent review from Step 3.2 (a fresh subagent in agent harnesses, or an independent human/separate reviewer in plain CLI sessions). If an installed review bot stalls past ~5 minutes without posting on the current `headSha`, retrigger it once; if it still does not respond, exclude **only that timed-out bot** on a **low-risk** PR when CI and the independent Step 3.2 review are green (all other expected reviewers — including any requested human reviewers — must still review `headSha`; otherwise hold for human review).
++   - **In plain CLI sessions:** Wait for checks with `gh pr checks <pr> --watch`, then inspect review state via `gh pr view <pr> --json headRefOid,reviews,reviewDecision,comments` and `gh api repos/{owner}/{repo}/pulls/<pr>/reviews`.
++   - **No bot or stalled bot:** If no external review bot is configured, rely on the independent Step 3.2 review. If an installed review bot stalls past ~5 minutes on `headSha`, retrigger once; if it still does not respond, exclude **only that timed-out bot** on a **low-risk** PR when CI and the independent review are green (all requested human reviewers must still review `headSha`).
+ 
+ ## 4. Address comments and fix CI issues
+ 
+ Resolve feedback in strict priority order:
+ 
+-1. **Human review comments (highest priority):** Always treat comments from humans as authoritative. Address every human request first, or reply clearly if a trade-off needs a decision.
+-2. **CI failures and `P0`/`P1` findings:** Fix failing checks, type/lint/test errors, and real bugs raised by Disposabl code review or review bots.
+-3. **Lightweight `P2` findings:** Fix clean, low-effort edge cases; if a bot comment is factually wrong against the live spec or code, reply concisely with evidence and move on.
++1. **Human review comments (highest priority):** Always treat human comments as authoritative. Address every human request first, or reply clearly if a trade-off needs a decision.
++2. **CI failures and `P0`/`P1` findings:** Fix failing checks, type/lint/test errors, visual/E2E failures, and real bugs raised by Disposabl review or review bots.
++3. **Lightweight `P2` findings:** Fix clean edge cases; if a bot comment is factually wrong against the live spec or code, reply concisely with evidence and move on.
+ 
+-Push updates to the same `disposabl/<slug>` branch, run an independent re-review on the new head (spawn a fresh subagent, or wait for the separate reviewer in plain CLI sessions — never reuse the author agent), and re-verify until CI is green and every expected reviewer (excluding only a timed-out bot under the Step 3 low-risk exception) has covered the latest `headSha`. Cap autonomous repair loops at 2–3 focused pushes before escalating to a human.
++Push updates to the same `disposabl/<slug>` branch, spawn a fresh subagent to re-review the new head, and re-verify until CI is green and every expected reviewer covers the latest `headSha`. Cap autonomous repair loops at 2–3 focused pushes before escalating to a human.
+ 
+ ## 5. Auto-merge or hold, then delete the worktree
+ 
+-- **Auto-merge** when CI is green, all human comments are resolved, zero unresolved `P0`/`P1` findings remain, every expected reviewer (excluding only a timed-out bot under the Step 3 low-risk exception — never a requested human reviewer) has responded on the current `headSha`, **and** either:
++- **Auto-merge** when CI is green, all human comments are resolved, zero unresolved `P0`/`P1` findings remain, every expected reviewer (excluding only a timed-out bot under the Step 3 low-risk exception — never a requested human reviewer) has covered `headSha`, **and** either:
+   - the PR is **low-risk** (docs, copy, isolated UI polish, tests, or small contained fixes with Confidence `>= 4/5`), **or**
+   - the PR / code review is **approved** (human approval, or bot + Disposabl review approval at `>= 4/5` for non-sensitive changes).
+-- **Hold for human merge** when the PR changes sensitive areas without **explicit human approval** (DB schema cutovers, auth, payments, secrets, release CI) or leaves an open product question.
++- **Hold for human merge** when the PR changes sensitive areas without **explicit human approval** (DB schema cutovers, auth, payments, secrets, release CI, verifier gates) or leaves an open product question.
+ 
+-Merge without `--delete-branch` while the linked worktree is still attached, confirm GitHub reports `MERGED` (not merely queued or failed), and only then remove the worktree, delete the branch, and fast-forward the main checkout:
++Merge without `--delete-branch` while the linked worktree is still attached, confirm GitHub reports `MERGED`, and only then remove the worktree, delete the branch, and fast-forward the main checkout:
+ 
+ ```sh
+ gh pr merge <pr> --squash && \
+@@ -77,4 +76,4 @@ gh pr merge <pr> --squash && \
+ 
+ ## 6. Improve reviews continuously
+ 
+-When running Disposabl code review alongside human reviewers and automated review bots, compare what Disposabl caught against what other reviewers caught. Whenever another reviewer catches a real recurring bug class that [code-review.md](./code-review.md) missed (or a rule causes false positives), spawn a read-only audit subagent across recent PRs if needed and fold one-line refinements back into [code-review.md](./code-review.md) in the next `@disposabl/kit` update. Over time, the shared guide stays light while catching the issues that actually matter in this codebase.
++Whenever another reviewer catches a real recurring bug class or design gap that [code-review.md](./code-review.md) missed (or a rule causes false positives), fold a one-line refinement back into [code-review.md](./code-review.md) in the next `@disposabl/kit` update so the guide stays sharp and compact.

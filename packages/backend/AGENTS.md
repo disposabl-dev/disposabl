@@ -16,8 +16,6 @@ work.
 <!-- To turn this off, run npx convex ai-files disable. -->
 <!-- END:convex-agent-rules -->
 
-## Native State Machines
+## State Machines & MCP Apps
 
-This backend uses `@convex-dev/state-machines` natively across all lifecycle tables (`desktopRequests`, `connectionFlows`, `agentThreads`, `previews`, and `deployments`), registered in `convex/machines.ts` and exposed through guarded builders in `convex/functions.ts`.
-- Run `bun run diagrams` after changing machine rules so `docs/diagrams.md` stays in sync (`diagrams:check` runs in `lint` and `check`).
-- Read `.agents/skills/convex-state-machines/SKILL.md` for conventions and `convex-test` testing patterns.
+Read `../../node_modules/@disposabl/kit/docs/convex-and-mcp.md` for `@convex-dev/state-machines` lifecycle conventions (`convex/machines.ts`, guarded `./functions` builders, `bun run diagrams` / `diagrams:check`) and single-line `ui:` MCP Apps.

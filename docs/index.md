@@ -5,9 +5,12 @@ _Versioned guides synced directly from `@disposabl/kit` for building, verifying,
 ## Start here
 
 - [Agent docs index](/docs/agent) — Full index of version-locked `@disposabl/kit` guides.
-- [What to use when](/docs/agent/what-to-use-when) — Quick decision table for every Disposabl starter task.
-- [Get started](/docs/agent/get-started) — Prerequisite checklist before building features.
-- [Design craft](/docs/agent/design-craft) — Theme materials, anti-slop rules, and pre-verify self-critique.
+- [What to use when](/docs/agent/what-to-use-when) — Turn-1 task router and ownership map.
+- [Get started](/docs/agent/get-started) — Prerequisite checklist and End-to-End Product Completeness Contract.
+- [Design craft](/docs/agent/design-craft) — Surface Modes, creative visual worlds, unified craft floor, native motion/shaders, and pre-verify critique.
+- [Native platforms & 3D games](/docs/agent/native-and-games) — iOS Liquid Glass, Android Material 3, Foldables, macOS Desktop, and `one/game` 3D craft.
+- [Convex state machines & MCP Apps](/docs/agent/convex-and-mcp) — Typed lifecycles, optimistic updates, and single-line `ui:` MCP Apps.
 - [Payments & paywalls](/docs/agent/payments) — Minimum-setup Apple IAP, Google Play Billing, Web/CLI Stripe links via Autumn, and paywall craft.
-- [Workflow](/docs/agent/workflow) — Isolated `disposabl/<slug>` worktrees, previews, parallel CI + review, and cleanup.
-- [Code review](/docs/agent/code-review) — Lightweight stack checklist and fresh-subagent review guide.
+- [Verify, test & ship](/docs/agent/verify-and-ship) — Affected-surface verification matrix, local `e2e`, Disposabl Canvas, Proof v2, and `CHANGELOG.md`.
+- [Workflow](/docs/agent/workflow) — Isolated `disposabl/<slug>` worktrees, previews, parallel CI + fresh-subagent review, and cleanup.
+- [Code review](/docs/agent/code-review) — Lightweight stack, visual proof, and completeness review guide.
