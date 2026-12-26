@@ -6499,6 +6499,13 @@
               ]
             }
           },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
           "iconStorageId": {
             "type": "string",
             "description": "ID of a document in \"_storage\""
@@ -6559,6 +6566,20 @@
                 "payments"
               ]
             }
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "access": {
+            "enum": [
+              "owner",
+              "write",
+              "read"
+            ]
           },
           "status": {
             "enum": [
@@ -6672,9 +6693,10 @@
           "appId",
           "name",
           "slug",
-          "packageName",
           "platforms",
           "features",
+          "visibility",
+          "access",
           "status",
           "createdAt"
         ],
@@ -6745,7 +6767,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "Inspect a v2 app's provisioning status, endpoints, and any actionable creation error.",
+      "description": "Inspect a v2 app's status, endpoints, and (for owners) provisioning details.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -6806,6 +6828,20 @@
                     "payments"
                   ]
                 }
+              },
+              "visibility": {
+                "enum": [
+                  "private",
+                  "unlisted",
+                  "public"
+                ]
+              },
+              "access": {
+                "enum": [
+                  "owner",
+                  "write",
+                  "read"
+                ]
               },
               "status": {
                 "enum": [
@@ -6919,9 +6955,10 @@
               "appId",
               "name",
               "slug",
-              "packageName",
               "platforms",
               "features",
+              "visibility",
+              "access",
               "status",
               "createdAt"
             ],
@@ -6939,7 +6976,7 @@
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "Look up one of your v2 apps by slug along with its latest production deployments.",
+      "description": "Look up one of your owned v2 apps by slug along with its latest production deployments.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -7002,6 +7039,20 @@
                         "payments"
                       ]
                     }
+                  },
+                  "visibility": {
+                    "enum": [
+                      "private",
+                      "unlisted",
+                      "public"
+                    ]
+                  },
+                  "access": {
+                    "enum": [
+                      "owner",
+                      "write",
+                      "read"
+                    ]
                   },
                   "status": {
                     "enum": [
@@ -7115,9 +7166,10 @@
                   "appId",
                   "name",
                   "slug",
-                  "packageName",
                   "platforms",
                   "features",
+                  "visibility",
+                  "access",
                   "status",
                   "createdAt"
                 ],
@@ -7247,12 +7299,81 @@
       }
     },
     {
+      "path": "v2/apps/inviteMember",
+      "name": "v2_apps_inviteMember",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Invite an email address to a v2 app with read-only or write (previews & deployments) access.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          }
+        },
+        "required": [
+          "appId",
+          "email",
+          "role"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "memberId": {
+            "type": "string",
+            "description": "ID of a document in \"v2AppMembers\""
+          },
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "email": {
+            "type": "string"
+          },
+          "role": {
+            "enum": [
+              "read",
+              "write"
+            ]
+          },
+          "invitedAt": {
+            "type": "number"
+          }
+        },
+        "required": [
+          "memberId",
+          "appId",
+          "email",
+          "role",
+          "invitedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/list",
       "name": "v2_apps_list",
       "kind": "query",
       "method": "GET",
       "destructive": false,
-      "description": "List your v2 apps with their latest production deployments and preview counts.",
+      "description": "List your v2 apps (owned and invited) with their latest production deployments and preview counts.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -7308,6 +7429,20 @@
                       "payments"
                     ]
                   }
+                },
+                "visibility": {
+                  "enum": [
+                    "private",
+                    "unlisted",
+                    "public"
+                  ]
+                },
+                "access": {
+                  "enum": [
+                    "owner",
+                    "write",
+                    "read"
+                  ]
                 },
                 "status": {
                   "enum": [
@@ -7421,9 +7556,10 @@
                 "appId",
                 "name",
                 "slug",
-                "packageName",
                 "platforms",
                 "features",
+                "visibility",
+                "access",
                 "status",
                 "createdAt"
               ],
@@ -7543,6 +7679,67 @@
             "deployments",
             "previewCount",
             "lastActivityAt"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "path": "v2/apps/listMembers",
+      "name": "v2_apps_listMembers",
+      "kind": "query",
+      "method": "GET",
+      "destructive": false,
+      "description": "List people invited to a v2 app along with their read or write role.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          }
+        },
+        "required": [
+          "appId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "memberId": {
+              "type": "string",
+              "description": "ID of a document in \"v2AppMembers\""
+            },
+            "appId": {
+              "type": "string",
+              "description": "ID of a document in \"v2Apps\""
+            },
+            "email": {
+              "type": "string"
+            },
+            "role": {
+              "enum": [
+                "read",
+                "write"
+              ]
+            },
+            "invitedAt": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "memberId",
+            "appId",
+            "email",
+            "role",
+            "invitedAt"
           ],
           "additionalProperties": false
         }
@@ -7762,6 +7959,48 @@
       }
     },
     {
+      "path": "v2/apps/removeMember",
+      "name": "v2_apps_removeMember",
+      "kind": "mutation",
+      "method": "POST",
+      "destructive": false,
+      "description": "Revoke an invited member's access to a v2 app.",
+      "platforms": {
+        "api": true,
+        "mcp": true
+      },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "appId": {
+            "type": "string",
+            "description": "ID of a document in \"v2Apps\""
+          },
+          "memberId": {
+            "type": "string",
+            "description": "ID of a document in \"v2AppMembers\""
+          }
+        },
+        "required": [
+          "appId",
+          "memberId"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "removed"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
       "path": "v2/apps/retryCreate",
       "name": "v2_apps_retryCreate",
       "kind": "mutation",
@@ -7827,6 +8066,20 @@
               ]
             }
           },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "access": {
+            "enum": [
+              "owner",
+              "write",
+              "read"
+            ]
+          },
           "status": {
             "enum": [
               "creating_github",
@@ -7939,9 +8192,10 @@
           "appId",
           "name",
           "slug",
-          "packageName",
           "platforms",
           "features",
+          "visibility",
+          "access",
           "status",
           "createdAt"
         ],
@@ -7990,6 +8244,13 @@
                 "payments"
               ]
             }
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
           },
           "iconStorageId": {
             "type": "string",
@@ -8046,6 +8307,20 @@
               ]
             }
           },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "access": {
+            "enum": [
+              "owner",
+              "write",
+              "read"
+            ]
+          },
           "status": {
             "enum": [
               "creating_github",
@@ -8158,9 +8433,10 @@
           "appId",
           "name",
           "slug",
-          "packageName",
           "platforms",
           "features",
+          "visibility",
+          "access",
           "status",
           "createdAt"
         ],
@@ -8173,7 +8449,7 @@
       "kind": "action",
       "method": "POST",
       "destructive": false,
-      "description": "Update a v2 app's name, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
+      "description": "Update a v2 app's name, visibility, platforms, features, or logo; automatically provisions a permanent Android upload keystore if Android is added.",
       "platforms": {
         "api": true,
         "mcp": true
@@ -8213,6 +8489,13 @@
                 "payments"
               ]
             }
+          },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
           },
           "iconStorageId": {
             "type": "string",
@@ -8272,6 +8555,20 @@
               ]
             }
           },
+          "visibility": {
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "access": {
+            "enum": [
+              "owner",
+              "write",
+              "read"
+            ]
+          },
           "status": {
             "enum": [
               "creating_github",
@@ -8384,9 +8681,10 @@
           "appId",
           "name",
           "slug",
-          "packageName",
           "platforms",
           "features",
+          "visibility",
+          "access",
           "status",
           "createdAt"
         ],

@@ -168,6 +168,26 @@ test('public SEO /downloads route renders cleanly', async () => {
   await expect(downloads.getByRole('heading', { name: 'Disposabl on every device' })).toExist()
 })
 
+test('public /showcase route renders cleanly on desktop and mobile', async () => {
+  const desktop = await open({
+    path: '/showcase',
+    width: 1280,
+    height: 820,
+    appearance: 'dark',
+  })
+  await expect(desktop.getByRole('heading', { name: 'Made with Disposabl' })).toExist()
+  await expect(desktop.getByRole('searchbox', { name: 'Search showcase apps' })).toExist()
+  await expect(desktop.getByRole('button', { name: 'iOS' })).toExist()
+
+  const mobile = await open({
+    path: '/showcase',
+    width: 390,
+    height: 844,
+    appearance: 'light',
+  })
+  await expect(mobile.getByRole('heading', { name: 'Made with Disposabl' })).toExist()
+})
+
 test('public /changelog and /changelog-full share layout and developer platforms toggle', async () => {
   const clean = await open({
     path: '/changelog',

@@ -6,6 +6,7 @@ import { internalMutation, internalQuery, platform } from "../../functions";
 import { brandDeployment, ensure, HttpError } from "../../lib/core";
 import { v2Preview } from "../../machines";
 import schema from "../../schema";
+import { resolveAppAccess } from "../apps/access";
 import { latestV2Deployments, v2DeploymentView } from "../deployments/internal";
 import { appConvex, pauseConvexDeployment, unpauseConvexDeployment } from "../lib/convex";
 
@@ -30,7 +31,7 @@ export const v2PreviewEntry = v.object({
 });
 export type V2PreviewEntry = Infer<typeof v2PreviewEntry>;
 
-export function presentV2Preview(p: Doc<"v2Previews">): Infer<typeof v2PreviewView> {
+export function presentV2Preview(p: Doc<"v2Previews">, includeInternal = true): Infer<typeof v2PreviewView> {
   return {
     previewId: p._id,
     appId: p.appId,
@@ -40,19 +41,26 @@ export function presentV2Preview(p: Doc<"v2Previews">): Infer<typeof v2PreviewVi
     url: `https://${p.hostname}`,
     status: p.state.kind === "archiving" ? "archived" : p.state.kind,
     ...(p.state.kind === "published"
-      ? { siteUrl: p.state.siteUrl, publishedAt: p.state.publishedAt, archiveAt: p.state.archiveAt }
+      ? {
+          ...(includeInternal ? { siteUrl: p.state.siteUrl } : {}),
+          publishedAt: p.state.publishedAt,
+          archiveAt: p.state.archiveAt,
+        }
       : p.state.kind === "archived" || p.state.kind === "archiving"
-        ? { siteUrl: p.state.siteUrl, archivedAt: p.state.archivedAt }
+        ? {
+            ...(includeInternal ? { siteUrl: p.state.siteUrl } : {}),
+            archivedAt: p.state.archivedAt,
+          }
         : {}),
     createdAt: p._creationTime,
   };
 }
 
-async function resolvePreview(ctx: QueryCtx, preview: Doc<"v2Previews">): Promise<V2PreviewEntry> {
+async function resolvePreview(ctx: QueryCtx, preview: Doc<"v2Previews">, includeInternal = true): Promise<V2PreviewEntry> {
   const deployments = await latestV2Deployments(ctx, preview.appId, preview._id);
   const origin = `https://${preview.hostname}`;
   return {
-    preview: presentV2Preview(preview),
+    preview: presentV2Preview(preview, includeInternal),
     deployments: deployments.map((d) => brandDeployment(d, origin)),
   };
 }
@@ -65,26 +73,35 @@ export async function getOwnedV2Preview(
   const preview = await ctx.db.get("v2Previews", previewId);
   if (!preview) return null;
   const app = await ctx.db.get("v2Apps", preview.appId);
-  return app?.userId === userId ? resolvePreview(ctx, preview) : null;
+  if (!app) return null;
+  const access = await resolveAppAccess(ctx, app, userId);
+  if (access.kind !== "owner" && access.kind !== "write") return null;
+  return resolvePreview(ctx, preview, access.kind === "owner");
 }
 
 export const getResumeContext = internalQuery({
-  args: { previewId: v.id("v2Previews") },
+  args: { previewId: v.id("v2Previews"), callerUserId: v.optional(v.id("users")) },
   returns: v.union(
     v.object({
       preview: schema.doc("v2Previews"),
       app: schema.doc("v2Apps"),
       account: v.union(schema.doc("v2Connections"), v.null()),
+      canWrite: v.boolean(),
+      isOwner: v.boolean(),
     }),
     v.null(),
   ),
-  handler: async (ctx, { previewId }) => {
+  handler: async (ctx, { previewId, callerUserId }) => {
     const preview = await ctx.db.get("v2Previews", previewId);
     if (!preview) return null;
     const app = await ctx.db.get("v2Apps", preview.appId);
     if (!app) return null;
-    const account = await ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", app.userId)).unique();
-    return { preview, app, account };
+    const [account, access] = await Promise.all([
+      ctx.db.query("v2Connections").withIndex("by_userId", (q) => q.eq("userId", app.userId)).unique(),
+      callerUserId ? resolveAppAccess(ctx, app, callerUserId) : Promise.resolve({ kind: "owner" as const }),
+    ]);
+    const canWrite = access.kind === "owner" || access.kind === "write";
+    return { preview, app, account, canWrite, isOwner: access.kind === "owner" };
   },
 });
 
@@ -95,12 +112,14 @@ export const markResumed = internalMutation({
     const preview = await ctx.db.get("v2Previews", previewId);
     if (!preview) return null;
     const app = await ctx.db.get("v2Apps", preview.appId);
-    if (!app || app.userId !== userId || app.state.kind === "deleting") return null;
+    if (!app || app.state.kind === "deleting") return null;
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind !== "owner" && access.kind !== "write") return null;
     if ((preview.state.kind === "archived" || preview.state.kind === "archiving") && preview.state.siteUrl === expectedSiteUrl) {
       await v2Preview.trySend(ctx, previewId, { type: "RESUME" });
     }
     const updated = await ctx.db.get("v2Previews", previewId);
-    return updated ? resolvePreview(ctx, updated) : null;
+    return updated ? resolvePreview(ctx, updated, access.kind === "owner") : null;
   },
 });
 
@@ -173,7 +192,9 @@ export const list = platform.internalQuery({
   returns: v.array(v2PreviewEntry),
   handler: async (ctx, { userId, appId }) => {
     const app = await ctx.db.get("v2Apps", appId);
-    if (!app || app.userId !== userId) return [];
+    if (!app) return [];
+    const access = await resolveAppAccess(ctx, app, userId);
+    if (access.kind !== "owner" && access.kind !== "write") return [];
     const [pending, published, archiving, archived] = await Promise.all([
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "pending")).order("desc").take(25),
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "published")).order("desc").take(50),
@@ -181,7 +202,7 @@ export const list = platform.internalQuery({
       ctx.db.query("v2Previews").withIndex("by_appId_and_state", (q) => q.eq("appId", appId).eq("state.kind", "archived")).order("desc").take(50),
     ]);
     const previews = [...pending, ...published, ...archiving, ...archived].sort((a, b) => b._creationTime - a._creationTime).slice(0, 50);
-    return Promise.all(previews.map((p) => resolvePreview(ctx, p)));
+    return Promise.all(previews.map((p) => resolvePreview(ctx, p, access.kind === "owner")));
   },
 });
 
@@ -191,10 +212,10 @@ export const resume = platform.internalAction({
   args: { userId: v.id("users"), previewId: v.id("v2Previews") },
   returns: v2PreviewEntry,
   handler: async (ctx, { userId, previewId }): Promise<V2PreviewEntry> => {
-    const data = await ctx.runQuery(internal.v2.previews.internal.getResumeContext, { previewId });
-    ensure(data && data.app.userId === userId, "Preview not found.", 404);
+    const data = await ctx.runQuery(internal.v2.previews.internal.getResumeContext, { previewId, callerUserId: userId });
+    ensure(data && data.canWrite, "Preview not found.", 404);
     ensure(data.app.state.kind !== "deleting", "Cannot resume a preview while its app is being deleted.", 409);
-    const { preview, app, account } = data;
+    const { preview, app, account, isOwner } = data;
     if (preview.state.kind === "published") {
       const entry = await ctx.runQuery(internal.v2.previews.internal.get, { userId, previewId });
       ensure(entry, "Preview not found.", 404);
@@ -205,10 +226,12 @@ export const resume = platform.internalAction({
     ensure(cx, "App Convex project is not provisioned yet.", 400);
     ensure(
       account?.convex && account.convex.teamId === cx.teamId,
-      'Connect the Convex team that owns this app via v2/connections/startFlow with provider="convex" first.',
+      isOwner
+        ? 'Connect the Convex team that owns this app via v2/connections/startFlow with provider="convex" first.'
+        : "The app owner needs to reconnect Convex before this preview can be resumed.",
       400,
     );
-    await unpauseConvexDeployment(userId, account.convex, cx.projectId, preview.state.siteUrl);
+    await unpauseConvexDeployment(app.userId, account.convex, cx.projectId, preview.state.siteUrl);
     const resumed = await ctx.runMutation(internal.v2.previews.internal.markResumed, {
       userId,
       previewId,

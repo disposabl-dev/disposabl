@@ -10,12 +10,14 @@ import { useWorkspace } from '../shell/WorkspaceContext'
 import { AppDetailView } from './AppDetailView'
 import { AppsListView } from './AppsListView'
 import { PublishingWorkspace } from './PublishingWorkspace'
+import { SharedAppView } from './SharedAppView'
 
 export function AppsListScreen() {
   const {
     apps,
     appsLoading,
     activeApp,
+    isDemo,
     isSplit,
     selectedAppSlug,
     selectApp,
@@ -34,7 +36,13 @@ export function AppsListScreen() {
   const useDesktopChrome = platform === 'macos' || (platform === 'web' && isWide)
 
   const selectedApp = useMemo(
-    () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
+    () =>
+      selectedAppSlug
+        ? (apps.find(
+            (a) =>
+              a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+          ) ?? null)
+        : null,
     [apps, selectedAppSlug],
   )
   const searchInputRef = useRef<{ focus?: () => void } | null>(null)
@@ -50,7 +58,8 @@ export function AppsListScreen() {
   }, [consumeAppsSearchFocus, isSplit, pendingAppsSearchFocus, selectedApp])
 
   if (!isSplit && selectedApp) {
-    if (appSection === 'publish') {
+    const isOwner = (selectedApp.access ?? 'owner') === 'owner'
+    if (appSection === 'publish' && isOwner && !selectedApp.isV2) {
       return (
         <PublishingWorkspace
           app={selectedApp}
@@ -60,10 +69,23 @@ export function AppsListScreen() {
         />
       )
     }
-    if (appSection === 'settings') {
+    if (appSection === 'settings' && isOwner) {
       return <AppSettingsWorkspace app={selectedApp} hideHeader={!useDesktopChrome} />
     }
     return <AppDetailView app={selectedApp} />
+  }
+
+  if (!isSplit && selectedAppSlug && !selectedApp) {
+    if (appsLoading) {
+      return (
+        <div className="ds-shared-state">
+          <DisposablLoader label="Loading app" />
+        </div>
+      )
+    }
+    if (!isDemo) {
+      return <SharedAppView appId={selectedAppSlug} embedded />
+    }
   }
 
   const enableContextMenu = platform === 'ios' || platform === 'android' || platform === 'macos'
@@ -73,7 +95,7 @@ export function AppsListScreen() {
       apps={apps}
       loading={appsLoading}
       loadingSlot={<DisposablLoader label="Loading apps" />}
-      selectedSlug={isSplit ? (activeApp?.slug ?? null) : null}
+      selectedSlug={isSplit ? (activeApp?._id ?? null) : null}
       onSelectionFeedback={hapticSelection}
       onSelectApp={(app) => openAppSection(app, 'details')}
       onPlatformClick={(app, target) => openAppPlatform(app, target)}
@@ -107,7 +129,11 @@ export function AppsListScreen() {
       renderRowWrapper={
         enableContextMenu
           ? (app, row) => {
-              const hasStores = app.platforms.includes('ios') || app.platforms.includes('android')
+              const isOwner = (app.access ?? 'owner') === 'owner'
+              const hasStores =
+                isOwner &&
+                !app.isV2 &&
+                (app.platforms.includes('ios') || app.platforms.includes('android'))
               const iosDep = app.deployments?.find((d) => d.platform === 'ios')
               const androidDep = app.deployments?.find((d) => d.platform === 'android')
               return (
@@ -118,7 +144,7 @@ export function AppsListScreen() {
                       className="ds-menu-item"
                       onClick={() => {
                         hapticSelection()
-                        selectApp(app.slug, !isSplit)
+                        selectApp(app._id, !isSplit)
                       }}
                     >
                       <ContextMenu.ItemIcon ios={{ name: 'arrow.up.right.square' }}>
@@ -126,18 +152,20 @@ export function AppsListScreen() {
                       </ContextMenu.ItemIcon>
                       Open details
                     </ContextMenu.Item>
-                    <ContextMenu.Item
-                      className="ds-menu-item"
-                      onClick={() => {
-                        hapticSelection()
-                        launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
-                      }}
-                    >
-                      <ContextMenu.ItemIcon ios={{ name: 'bubble.left' }}>
-                        <Glyph name="chat" size={14} />
-                      </ContextMenu.ItemIcon>
-                      Edit in Chat
-                    </ContextMenu.Item>
+                    {isOwner ? (
+                      <ContextMenu.Item
+                        className="ds-menu-item"
+                        onClick={() => {
+                          hapticSelection()
+                          launchPromptInChat(`Update ${app.name}: `, { autoSend: false })
+                        }}
+                      >
+                        <ContextMenu.ItemIcon ios={{ name: 'bubble.left' }}>
+                          <Glyph name="chat" size={14} />
+                        </ContextMenu.ItemIcon>
+                        Edit in Chat
+                      </ContextMenu.Item>
+                    ) : null}
                     {platform === 'macos' && hasStores ? (
                       <ContextMenu.Item
                         className="ds-menu-item"

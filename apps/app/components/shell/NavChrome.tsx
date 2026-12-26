@@ -160,14 +160,19 @@ export function DesktopRail({
   const isAllAppsActive = !isSettingsActive && activeTab === 'apps' && !selectedAppSlug
   const isViewingApp = !isSettingsActive && activeTab === 'apps' && Boolean(selectedAppSlug)
 
+  const activeIsOwner = (activeApp?.access ?? 'owner') === 'owner'
   const appSections: ReadonlyArray<{
     id: AppSection
     label: string
     icon: GlyphName
   }> = [
     { id: 'details', label: 'Details', icon: 'apps' },
-    { id: 'settings', label: 'Secrets & Settings', icon: 'lock' },
-    { id: 'publish', label: 'Publishing', icon: 'share' },
+    ...(activeIsOwner
+      ? [{ id: 'settings' as const, label: 'Secrets & Settings', icon: 'lock' as const }]
+      : []),
+    ...(activeIsOwner && !activeApp?.isV2
+      ? [{ id: 'publish' as const, label: 'Publishing', icon: 'share' as const }]
+      : []),
   ]
 
   return (
@@ -256,7 +261,7 @@ export function DesktopRail({
                 <Menu.Group>
                   <Menu.GroupLabel className="ds-menu-group-label">Apps</Menu.GroupLabel>
                   {apps.map((app) => {
-                    const isCurrent = activeApp?.slug === app.slug
+                    const isCurrent = activeApp?._id === app._id
                     const health = appHealth(app.deployments)
                     return (
                       <Menu.Item
@@ -349,7 +354,9 @@ export function DesktopRail({
           <nav aria-label={`${activeApp.name} sections`} className="ds-rail-app-nav">
             {appSections.map((sec) => {
               const active =
-                isViewingApp && activeApp.slug === selectedAppSlug && appSection === sec.id
+                isViewingApp &&
+                (activeApp._id === selectedAppSlug || activeApp.slug === selectedAppSlug) &&
+                appSection === sec.id
               return (
                 <RailActionButton
                   key={sec.id}
@@ -633,16 +640,19 @@ export function AppSectionBar({
   value: AppSection
   onChange: (next: AppSection) => void
 }) {
+  const isOwner = (app.access ?? 'owner') === 'owner'
+  if (!isOwner) return null
+  const options: Array<{ value: AppSection; label: string }> = [
+    { value: 'details', label: 'Details' },
+    { value: 'settings', label: 'Secrets' },
+    ...(!app.isV2 ? [{ value: 'publish' as const, label: 'Publishing' }] : []),
+  ]
   return (
     <div className="ds-app-section-bar">
       <Segmented
         aria-label={`${app.name} sections`}
         value={value}
-        options={[
-          { value: 'details', label: 'Details' },
-          { value: 'settings', label: 'Secrets' },
-          { value: 'publish', label: 'Publishing' },
-        ]}
+        options={options}
         onChange={onChange}
       />
     </div>

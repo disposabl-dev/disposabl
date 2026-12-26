@@ -7,7 +7,7 @@ import { useState, type ReactNode } from 'react'
 import { DisposablMark } from '../design/Brand'
 import { Glyph } from '../design/Icons'
 
-export type PublicPageId = 'landing' | 'pricing' | 'downloads' | 'changelog' | 'legal'
+export type PublicPageId = 'landing' | 'showcase' | 'pricing' | 'downloads' | 'changelog' | 'legal'
 
 export function PublicPageShell({
   activePage,
@@ -27,6 +27,7 @@ export function PublicPageShell({
   const [menuOpen, setMenuOpen] = useState(false)
 
   const navItems = [
+    { href: '/showcase', label: 'Showcase', active: activePage === 'showcase', internal: true },
     { href: '/pricing', label: 'Pricing', active: activePage === 'pricing', internal: true },
     { href: '/downloads', label: 'Downloads', active: activePage === 'downloads', internal: true },
     {
@@ -55,7 +56,7 @@ export function PublicPageShell({
                 item.internal ? (
                   <Link
                     key={item.href}
-                    href={item.href as '/pricing' | '/downloads'}
+                    href={item.href as '/showcase' | '/pricing' | '/downloads'}
                     className="ds-pub-nav-link"
                     aria-current={item.active ? 'page' : undefined}
                   >
@@ -121,7 +122,7 @@ export function PublicPageShell({
               item.internal ? (
                 <Link
                   key={item.href}
-                  href={item.href as '/pricing' | '/downloads'}
+                  href={item.href as '/showcase' | '/pricing' | '/downloads'}
                   className="ds-pub-mobile-link"
                   aria-current={item.active ? 'page' : undefined}
                   onClick={() => setMenuOpen(false)}
@@ -166,6 +167,9 @@ export function PublicPageShell({
         <div className="ds-pub-footer-inner">
           <span className="ds-pub-footer-brand">Disposabl</span>
           <div className="ds-pub-footer-links">
+            <Link href="/showcase" className="ds-pub-nav-link">
+              Showcase
+            </Link>
             <Link href="/downloads" className="ds-pub-nav-link">
               Downloads
             </Link>

@@ -6,6 +6,8 @@ import { v } from "convex/values";
 import {
   appDomainState,
   appFeature,
+  appMemberRole,
+  appVisibility,
   connectionFlowState,
   deploymentState,
   deploymentType,
@@ -198,15 +200,28 @@ export default defineSchema({
     iconStorageId: v.optional(v.id("_storage")),
     platforms: v.array(platform),
     features: v.array(appFeature),
+    // eslint-disable-next-line machines/no-optional-on-machine-tables -- defaults to private when omitted on older rows
+    visibility: v.optional(appVisibility),
     state: v2AppState,
   })
     .index("by_userId_and_state", ["userId", "state.kind"])
     .index("by_userId_and_idempotencyKey", ["userId", "idempotencyKey"])
     .index("by_slug", ["state.slug"])
+    .index("by_visibility_and_state", ["visibility", "state.kind"])
     .index("by_githubRepositoryId", ["state.github.repositoryId"])
     .index("by_convexSiteUrl", ["state.convex.siteUrl"])
     .index("by_state_deadlineAt", ["state.kind", "state.deadlineAt"])
     .index("by_state_nextRetryAt", ["state.kind", "state.nextRetryAt"]),
+
+  v2AppMembers: defineTable({
+    appId: v.id("v2Apps"),
+    email: v.string(),
+    role: appMemberRole,
+    invitedBy: v.id("users"),
+    invitedAt: v.number(),
+  })
+    .index("by_appId_and_email", ["appId", "email"])
+    .index("by_email", ["email"]),
 
   v2Connections: defineTable({
     userId: v.id("users"),

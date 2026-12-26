@@ -30,8 +30,27 @@ export default [
             file: './routes/(tabs)/_layout.web.tsx',
             children: [
               { kind: 'route' as const, path: 'settings', file: './web/settings.web.tsx' },
+              {
+                kind: 'route' as const,
+                path: 'apps/:appId',
+                file: './routes/(tabs)/apps.tsx',
+                options: { mode: 'spa' as const },
+              },
+              {
+                kind: 'route' as const,
+                path: 'apps/:appId/settings',
+                file: './routes/(tabs)/apps.tsx',
+                options: { mode: 'spa' as const },
+              },
+              {
+                kind: 'route' as const,
+                path: 'apps/:appId/publish',
+                file: './routes/(tabs)/apps.tsx',
+                options: { mode: 'spa' as const },
+              },
             ],
           },
+          { kind: 'route' as const, path: 'showcase', file: './web/showcase.web.tsx' },
           ...webRoutes(accountPaths, './web/account.web.tsx'),
         ],
       },

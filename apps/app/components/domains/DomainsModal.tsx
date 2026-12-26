@@ -280,6 +280,7 @@ export function DomainsModal({
     !isDemo &&
     isAuthenticated &&
     canUseLiveConvex() &&
+    !app.isV2 &&
     !app._id.startsWith('sample_') &&
     !app._id.startsWith('local_')
   ) {

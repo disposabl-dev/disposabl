@@ -14,11 +14,16 @@ import {
 } from 'react'
 import type { AppItem, TabId } from '../../lib/types'
 import { uploadPendingAttachments } from '../../lib/attachments'
+import { extractAppIdFromPath } from '../../lib/urlSync'
 import { useAndroidBack } from '../../lib/useAndroidBack'
 import { useAppScheme } from '../../lib/useScheme'
 import { canUseLiveConvex } from '../../lib/workspaceData'
 import { AndroidInstallModal, IosInstallModal } from '../apps/InstallModals'
 import { NewAppSheet } from '../apps/NewAppSheet'
+import { ShareAppModal } from '../apps/ShareAppModal'
+import { SharedAppPage } from '../apps/SharedAppView'
+import { DisposablLoader } from '../design/Brand'
+import { PublicPageShell } from '../home/PublicPageShell'
 import { DomainsModal } from '../domains/DomainsModal'
 import { AccountConnectionsModal } from '../settings/AccountConnectionsModal'
 import { AppSettingsModal } from '../settings/AppSettingsModal'
@@ -118,6 +123,8 @@ function SharedOverlays() {
     closeDomainsSheet,
     appSettingsSheet,
     closeAppSettingsSheet,
+    shareSheet,
+    closeShareSheet,
     connectionsModal,
     closeConnectionsModal,
     nearbySheet,
@@ -214,6 +221,16 @@ function SharedOverlays() {
             if (!open) closeAppSettingsSheet()
           }}
           app={appSettingsSheet.app}
+        />
+      ) : null}
+
+      {shareSheet ? (
+        <ShareAppModal
+          open
+          onOpenChange={(open) => {
+            if (!open) closeShareSheet()
+          }}
+          app={shareSheet.app}
         />
       ) : null}
 
@@ -360,6 +377,7 @@ function DesktopSidebarBody() {
     connections,
     watchedGuides,
     isAuthenticated,
+    authLoading,
     demoWorkspaceOpen,
     webLandingOpen,
     setWebLandingOpen,
@@ -382,9 +400,40 @@ function DesktopSidebarBody() {
   )
 
   const selectedApp = useMemo(
-    () => (selectedAppSlug ? (apps.find((a) => a.slug === selectedAppSlug) ?? null) : null),
+    () =>
+      selectedAppSlug
+        ? (apps.find(
+            (a) =>
+              a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+          ) ?? null)
+        : null,
     [apps, selectedAppSlug],
   )
+
+  const routeAppId = platform === 'web' ? extractAppIdFromPath(pathname) : null
+
+  if (
+    platform === 'web' &&
+    !isAuthenticated &&
+    !demoWorkspaceOpen &&
+    !webLandingOpen &&
+    routeAppId
+  ) {
+    return (
+      <>
+        {authLoading ? (
+          <PublicPageShell activePage="showcase">
+            <div className="ds-shared-state">
+              <DisposablLoader label="Loading app" />
+            </div>
+          </PublicPageShell>
+        ) : (
+          <SharedAppPage appId={routeAppId} />
+        )}
+        <SharedOverlays />
+      </>
+    )
+  }
 
   if (platform === 'web' && ((!isAuthenticated && !demoWorkspaceOpen) || webLandingOpen)) {
     const canSignIn = canUseLiveConvex()
@@ -721,7 +770,9 @@ export function TabPage({ tab, children }: { tab: TabId; children: ReactNode }) 
   }
 
   const selectedApp = selectedAppSlug
-    ? (apps.find((a) => a.slug === selectedAppSlug) ?? null)
+    ? (apps.find(
+        (a) => a._id === selectedAppSlug || a.slug.toLowerCase() === selectedAppSlug.toLowerCase(),
+      ) ?? null)
     : null
   const showDetailBack = !duo.isSplit && tab === 'apps' && Boolean(selectedApp)
   useAndroidBack(showDetailBack && activeTab === 'apps', () => selectApp(null, false))

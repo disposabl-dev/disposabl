@@ -5,6 +5,8 @@ import { useEffect, useMemo, useState } from 'react'
 import { orderedAppPlatforms, PLATFORM_DISPLAY_NAMES } from '../../lib/appDistribution'
 import {
   formatRelativeTime,
+  type AppAccessLevel,
+  type AppVisibility,
   type DeploymentStatus,
   type DeploymentType,
   type PlatformKey,
@@ -36,6 +38,8 @@ export type AppsListViewItem = {
   url?: string
   githubOwner?: string
   githubRepoName?: string
+  visibility?: AppVisibility
+  access?: AppAccessLevel
   _creationTime: number
   lastActivityAt?: number
   deployments?: AppsListDeploymentSummary[]
@@ -382,7 +386,7 @@ export function AppsListView<T extends AppsListViewItem>({
         <div className="ds-row-list">
           {filteredApps.map((app) => {
             const issue = itemIssue(app.deployments)
-            const selected = selectedSlug === app.slug
+            const selected = selectedSlug === app._id || selectedSlug === app.slug
             const isStoreMobile = currentPlatform === 'ios' || currentPlatform === 'android'
             const rowPlatforms = orderedAppPlatforms(app.platforms, app.deployments).filter(
               (plat) => !(isStoreMobile && plat === 'macos'),
@@ -435,17 +439,27 @@ export function AppsListView<T extends AppsListViewItem>({
                     <AppGlyphTile name={app.name} slug={app.slug} iconUrl={app.iconUrl} size={40} />
                   )}
                   <div className="ds-col" style={{ minWidth: 0, gap: 2 }}>
+                    <div className="ds-row" style={{ gap: 8, minWidth: 0 }}>
+                      <span
+                        className="ds-truncate"
+                        style={{
+                          fontSize: 15,
+                          fontWeight: 500,
+                          color: 'var(--ds-ink)',
+                        }}
+                      >
+                        {app.name}
+                      </span>
+                      {app.access === 'read' ? (
+                        <span className="ds-access-badge">Read only</span>
+                      ) : app.access === 'write' ? (
+                        <span className="ds-access-badge is-write">Collaborator</span>
+                      ) : null}
+                    </div>
                     <span
-                      className="ds-truncate"
-                      style={{
-                        fontSize: 15,
-                        fontWeight: 500,
-                        color: 'var(--ds-ink)',
-                      }}
+                      className="ds-tabular"
+                      style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}
                     >
-                      {app.name}
-                    </span>
-                    <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
                       {formatRelativeTime(app.lastActivityAt ?? app._creationTime)}
                     </span>
                   </div>

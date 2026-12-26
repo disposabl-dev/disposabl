@@ -34,7 +34,12 @@ import {
   ValidateEmailView,
 } from './AuthForm'
 
-export type GetFileAction = FunctionReference<'action', 'public', { fileId: string }, string>
+export type GetFileAction = FunctionReference<
+  'action',
+  'public',
+  { fileId: string; appId?: string },
+  string
+>
 
 const CODE_LENGTH = 8
 const cleanDeviceCode = (raw: string) =>
@@ -421,35 +426,53 @@ function DownloadSection({
   api,
   getFile,
   fileId,
+  appId,
 }: {
   api: EmailAuthApi
   getFile: GetFileAction
   fileId: string
+  appId?: string
 }) {
   const resolve = useAction(getFile)
   const { isAuthenticated, isLoading } = useConvexAuth()
   const [mode, setMode] = useState<Mode>('sign-in')
-  const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [state, setState] = useState<'loading' | 'ready' | 'auth_required' | 'failed'>('loading')
 
   useEffect(() => {
-    if (!isAuthenticated) return
+    if (isLoading) return
+    if (!isAuthenticated && !appId) {
+      setState('auth_required')
+      return
+    }
     let active = true
-    resolve({ fileId }).then(
+    setState('loading')
+    resolve({ fileId, ...(appId ? { appId } : {}) }).then(
       (url) => {
         if (!active) return
         setState('ready')
         window.location.replace(url)
       },
-      () => {
-        if (active) setState('failed')
+      (err: unknown) => {
+        if (!active) return
+        const msg =
+          err && typeof err === 'object' && 'data' in err && typeof err.data === 'string'
+            ? err.data
+            : err instanceof Error
+              ? err.message
+              : ''
+        if (!isAuthenticated && /sign in/i.test(msg)) {
+          setState('auth_required')
+        } else {
+          setState('failed')
+        }
       },
     )
     return () => {
       active = false
     }
-  }, [fileId, isAuthenticated, resolve])
+  }, [appId, fileId, isAuthenticated, isLoading, resolve])
 
-  if (!isLoading && !isAuthenticated) {
+  if (state === 'auth_required' && !isLoading && !isAuthenticated) {
     return (
       <div className="flex flex-col gap-4">
         <p className="m-0 text-center text-sm leading-relaxed text-muted-foreground">
@@ -474,18 +497,19 @@ function DownloadSection({
         role="status"
         className="m-0 rounded-lg border border-destructive/25 bg-destructive/10 px-3 py-2 text-center text-sm text-destructive"
       >
-        Build unavailable. Sign in as the app owner and try again.
+        Build unavailable. Check your access or try again.
       </p>
     )
   }
 
+  const retryHref = appId
+    ? `/download?file=${encodeURIComponent(fileId)}&app=${encodeURIComponent(appId)}`
+    : `/download?file=${encodeURIComponent(fileId)}`
+
   return (
     <p role="status" className="m-0 text-center text-sm text-muted-foreground">
       Download started.{' '}
-      <a
-        href={`/download?file=${encodeURIComponent(fileId)}`}
-        className="font-medium text-foreground underline underline-offset-2"
-      >
+      <a href={retryHref} className="font-medium text-foreground underline underline-offset-2">
         Try again
       </a>
     </p>
@@ -505,6 +529,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   const isEmailFlow = isValidateEmail || isResetPassword || isConfirmEmailChange
   const request = params?.get('request')
   const fileId = params?.get('file')
+  const downloadAppId = params?.get('app') ?? undefined
   const emailCode = params?.get('code')?.trim() ?? ''
   const isCli = params?.get('client') === 'cli'
   const isSignupPath = signupPaths.includes(path)
@@ -512,7 +537,7 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
   const initialMode: Mode =
     modeParam === 'forgot-password'
       ? 'forgot-password'
-      : isSignupPath && !returnTo && modeParam !== 'sign-in'
+      : isSignupPath && modeParam !== 'sign-in'
         ? 'sign-up'
         : 'sign-in'
   const [mode, setMode] = useState<Mode>(initialMode)
@@ -538,7 +563,13 @@ export function AuthPage({ returnTo, getFile }: { returnTo?: string; getFile?: G
             Download unavailable.
           </p>
         ) : (
-          <DownloadSection key={fileId} api={emailApi} getFile={getFile} fileId={fileId} />
+          <DownloadSection
+            key={`${fileId}-${downloadAppId ?? ''}`}
+            api={emailApi}
+            getFile={getFile}
+            fileId={fileId}
+            appId={downloadAppId}
+          />
         )}
       </AuthShell>
     )

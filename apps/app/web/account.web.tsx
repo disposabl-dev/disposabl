@@ -18,7 +18,11 @@ export default function AccountRoute() {
   const label = pageTitles[path]
   const title = label ? `${label} · ${project.name}` : project.name
   const returnTo =
-    redirect && /^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ? redirect : undefined
+    redirect &&
+    (/^\/connect\?request=[A-Za-z0-9_-]+$/.test(redirect) ||
+      /^\/apps\/[A-Za-z0-9_-]+$/.test(redirect))
+      ? redirect
+      : undefined
 
   return (
     <>

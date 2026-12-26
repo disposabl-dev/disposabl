@@ -23,7 +23,7 @@ const http = createHttpRouter(
       http.route({ path: callbackPath(provider), method: "GET", handler: callback(provider) });
     }
   },
-  [...emailFlowPaths, "/download", "/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads"],
+  [...emailFlowPaths, "/download", "/chat", "/apps", "/guides", "/settings", "/pricing", "/downloads", "/showcase"],
   { features, cliConfig: platforms.cli },
 );
 

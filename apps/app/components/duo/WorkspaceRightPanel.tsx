@@ -157,16 +157,16 @@ export function WorkspaceRightPanel({
             </Menu.Trigger>
             <Menu.Popup sideOffset={6} align="start" className="ds-menu-popup">
               <Menu.RadioGroup
-                value={activeApp.slug}
-                onValueChange={(slug) => {
+                value={activeApp._id}
+                onValueChange={(appId) => {
                   hapticSelection()
-                  selectApp(slug, false)
+                  selectApp(appId, false)
                 }}
               >
                 {apps.map((app) => (
                   <Menu.RadioItem
                     key={app._id}
-                    value={app.slug}
+                    value={app._id}
                     closeOnClick
                     className="ds-menu-item"
                   >
@@ -410,9 +410,9 @@ export function WorkspaceRightPanel({
         onChange={(next) => openAppSection(activeApp, next)}
       />
 
-      {appSection === 'publish' ? (
+      {appSection === 'publish' && (activeApp.access ?? 'owner') === 'owner' && !activeApp.isV2 ? (
         <PublishingWorkspace app={activeApp} hideHeader onBack={closePublishSheet} />
-      ) : appSection === 'settings' ? (
+      ) : appSection === 'settings' && (activeApp.access ?? 'owner') === 'owner' ? (
         <Scroll
           style={{ flex: 1, minHeight: 0 }}
           contentStyle={{

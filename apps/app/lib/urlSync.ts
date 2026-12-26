@@ -3,6 +3,21 @@ import type { TabId } from './types'
 export type InstallQueryTarget = 'ios' | 'android'
 export type AppSection = 'details' | 'settings' | 'publish'
 
+export function appShareUrl(appId: string): string {
+  return `https://www.disposabl.dev/apps/${encodeURIComponent(appId)}`
+}
+
+export function extractAppIdFromPath(pathname: string): string | null {
+  const clean = pathname.replace(/\/+$/, '') || '/'
+  const match = /^\/apps\/([^/]+)(?:\/(?:publish|settings))?$/i.exec(clean)
+  if (!match?.[1]) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    return match[1]
+  }
+}
+
 export function isEmbeddedFrame(): boolean {
   return false
 }
