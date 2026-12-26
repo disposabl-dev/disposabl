@@ -195,6 +195,8 @@ export function createParallelWebSearchTool(options: ParallelWebSearchOptions): 
           body: JSON.stringify({
             search_queries: [query],
             ...(objective ? { objective } : {}),
+            // Parallel GA /v1/search (V1SearchRequest, additionalProperties: false) requires max_results and
+            // source_policy under advanced_settings; v1beta top-level fields return 422 (docs.parallel.ai/search/search-migration-guide).
             advanced_settings: {
               max_results: maxResults,
               ...(sourcePolicy ? { source_policy: sourcePolicy } : {}),
