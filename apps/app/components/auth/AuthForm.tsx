@@ -1078,7 +1078,7 @@ export function AccountPanel({
   return (
     <div className="flex flex-col gap-4">
       {label && (
-        <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/40 p-3.5">
+        <div className="flex items-center gap-3 rounded-xl bg-muted/40 p-3.5">
           <Avatar>
             <AvatarFallback className="bg-primary font-semibold text-primary-foreground">
               {revealIdentity ? initials : '•'}
@@ -1215,7 +1215,7 @@ export function DesktopSignInPanel({
           <p className="m-0 text-center text-sm leading-relaxed text-muted-foreground">
             Enter this code in your browser within five minutes. Only approve a computer you trust.
           </p>
-          <div className="rounded-xl border border-border bg-muted/60 px-4 py-3.5 text-center font-mono text-2xl font-bold tracking-[0.26em] text-foreground tabular-nums">
+          <div className="rounded-xl bg-muted/60 px-4 py-3.5 text-center font-mono text-2xl font-semibold tracking-[0.26em] text-foreground tabular-nums">
             {desktop.request.code}
           </div>
           <div className="flex flex-col gap-2">

@@ -113,7 +113,7 @@ function PaymentsPanelContent({
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-3 rounded-xl border border-border bg-muted/40 p-4">
+      <div className="flex flex-col gap-3 rounded-xl bg-muted/40 p-4">
         <div className="flex items-start justify-between gap-3">
           <div className="flex flex-col gap-0.5">
             <span className="text-xs font-medium text-muted-foreground">Credits</span>
@@ -163,7 +163,7 @@ function PaymentsPanelContent({
 
       {expanded && (
         <div className="flex flex-col gap-3">
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+          <div className="divide-y divide-border overflow-hidden rounded-xl bg-muted/40">
             {plans.map((plan) => {
               const isCurrent = status?.plan === plan.id
               const isFeatured =
@@ -184,21 +184,12 @@ function PaymentsPanelContent({
                 offerMissing
 
               return (
-                <div
-                  key={plan.id}
-                  className={`flex flex-col justify-between gap-3 rounded-xl border p-4 ${
-                    isFeatured
-                      ? 'border-brand/40 bg-card'
-                      : isCurrent
-                        ? 'border-foreground/30 bg-card'
-                        : 'border-border bg-card'
-                  }`}
-                >
+                <div key={plan.id} className="flex flex-col gap-3 p-4">
                   <div className="flex flex-col gap-1">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5">
                         <DisposablMark size={16} />
-                        <strong className="text-sm font-semibold text-card-foreground">
+                        <strong className="text-sm font-semibold text-foreground">
                           {plan.name}
                         </strong>
                         {isCurrent ? (
@@ -214,7 +205,7 @@ function PaymentsPanelContent({
                           </Badge>
                         ) : null}
                       </div>
-                      <span className="text-sm font-semibold text-card-foreground tabular-nums">
+                      <span className="text-sm font-semibold text-foreground tabular-nums">
                         {priceLabel(plan)}
                       </span>
                     </div>
@@ -239,33 +230,30 @@ function PaymentsPanelContent({
                 </div>
               )
             })}
-          </div>
 
-          {topups.map((pack) => {
-            const offerMissing = !!store && storeEnabled && !offers?.[pack.id]
-            const disabled = busy || storeUnavailable || pricesLoading || offerMissing
-            return (
-              <div
-                key={pack.id}
-                className="flex items-center justify-between gap-3 rounded-xl border border-border bg-card px-4 py-3"
-              >
-                <div className="flex flex-col gap-0.5">
-                  <strong className="text-sm font-semibold text-card-foreground">Top-Up</strong>
-                  <span className="text-xs text-muted-foreground tabular-nums">
-                    {pack.credits.toLocaleString()} credits
-                  </span>
+            {topups.map((pack) => {
+              const offerMissing = !!store && storeEnabled && !offers?.[pack.id]
+              const disabled = busy || storeUnavailable || pricesLoading || offerMissing
+              return (
+                <div key={pack.id} className="flex items-center justify-between gap-3 px-4 py-3.5">
+                  <div className="flex flex-col gap-0.5">
+                    <strong className="text-sm font-semibold text-foreground">Top-Up</strong>
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {pack.credits.toLocaleString()} credits
+                    </span>
+                  </div>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={disabled}
+                    onClick={() => void buy(pack)}
+                  >
+                    Buy {priceLabel(pack)}
+                  </Button>
                 </div>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={disabled}
-                  onClick={() => void buy(pack)}
-                >
-                  Buy {priceLabel(pack)}
-                </Button>
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
 
           {storeUnavailable && (
             <p className="m-0 text-center text-xs text-muted-foreground">

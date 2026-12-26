@@ -83,14 +83,14 @@ export function FeedbackForm({ api, onClose }: { api: FeedbackApi; onClose: () =
           Attach files ({feedback.files.length}/{feedback.maxFiles})
         </Button>
         {feedback.files.map((file) => (
-          <Badge key={file.id} variant="secondary" className="gap-1.5 py-1 pr-1.5 pl-2.5">
+          <Badge key={file.id} variant="secondary" className="gap-0.5 py-0 pr-0 pl-3">
             <span className="max-w-40 truncate">{file.name}</span>
             <button
               type="button"
               aria-label={`Remove ${file.name}`}
               disabled={feedback.busy}
               onClick={() => feedback.removeFile(file.id)}
-              className="grid h-4 w-4 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 text-xs text-muted-foreground hover:text-foreground"
+              className="grid h-11 w-11 cursor-pointer place-items-center rounded-full border-0 bg-transparent p-0 text-sm text-muted-foreground hover:text-foreground"
             >
               ×
             </button>
