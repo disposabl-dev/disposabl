@@ -3,7 +3,6 @@ import { z } from "zod/mini";
 import { internal } from "../../_generated/api";
 import { env, httpAction } from "../../_generated/server";
 import { positiveId } from "../lib/core";
-import { verifyGithubBranchDeleted } from "../lib/github";
 
 const ref = z.object({ id: positiveId });
 const pullRequestClosedSchema = z.object({
@@ -17,7 +16,12 @@ const pullRequestClosedSchema = z.object({
 });
 const branchDeleteSchema = z.object({
   installation: ref,
-  repository: z.object({ id: positiveId, default_branch: z.nullish(z.string()) }),
+  repository: z.object({
+    id: positiveId,
+    default_branch: z.nullish(z.string()),
+    name: z.nullish(z.string()),
+    owner: z.optional(z.object({ login: z.nullish(z.string()) })),
+  }),
   ref_type: z.literal("branch"),
   ref: z.string().check(z.minLength(1)),
 });
@@ -121,24 +125,14 @@ export const workflowEvent = httpAction(async (ctx, request) => {
     const branchName = parsed.ref.replace(/^refs\/heads\//, "").trim();
     const defaultBranch = parsed.repository.default_branch?.trim();
     if (!branchName || branchName === "main" || (defaultBranch && branchName === defaultBranch)) return ignored;
-    const repo = await ctx.runQuery(internal.v2.previews.internal.resolveWebhookRepo, {
+    const repoName = parsed.repository.name?.trim();
+    const repoOwner = parsed.repository.owner?.login?.trim();
+    await ctx.runMutation(internal.v2.previews.internal.enqueueBranchDeleteArchive, {
       repositoryId: parsed.repository.id,
       installationId: String(parsed.installation.id),
-    });
-    if (!repo) return ignored;
-    let verified: Awaited<ReturnType<typeof verifyGithubBranchDeleted>>;
-    try {
-      verified = await verifyGithubBranchDeleted(Number(repo.installationId), repo.owner, repo.repoName, branchName);
-    } catch (err) {
-      console.error(`[v2/deployments] failed verifying deleted branch ${repo.owner}/${repo.repoName}@${branchName}:`, err);
-      return new Response(null, { status: 502 });
-    }
-    if (!verified.deleted) return ignored;
-    await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
-      repositoryId: parsed.repository.id,
-      installationId: repo.installationId,
-      branch: `refs/heads/${branchName}`,
-      closedAt: verified.checkedAt,
+      branchName,
+      ...(repoName && /^[A-Za-z0-9._-]+$/.test(repoName) ? { repoName } : {}),
+      ...(repoOwner && /^[A-Za-z0-9._-]+$/.test(repoOwner) ? { repoOwner } : {}),
     });
     return ignored;
   }

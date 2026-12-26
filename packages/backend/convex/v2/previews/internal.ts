@@ -10,7 +10,9 @@ import { resolveAppAccess } from "../apps/access";
 import { findV2AppByRepo, latestV2Deployments, v2DeploymentView } from "../deployments/internal";
 import { readAccount } from "../lib/account";
 import { appConvex, pauseConvexDeployment, unpauseConvexDeployment } from "../lib/convex";
-import { appGithub } from "../lib/github";
+import { appGithub, verifyGithubBranchDeleted } from "../lib/github";
+
+export const V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS = [5_000, 30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000] as const;
 
 export const v2PreviewView = v.object({
   previewId: v.id("v2Previews"),
@@ -125,7 +127,7 @@ export const markResumed = internalMutation({
         .unique();
       if (closure) {
         await ctx.db.patch("v2PreviewClosures", closure._id, {
-          reopenedAt: Math.max(closure.reopenedAt ?? 0, Date.now()),
+          reopenedAt: Math.max(closure.reopenedAt ?? 0, closure.closedAt + 1, Date.now()),
         });
       }
       await v2Preview.trySend(ctx, previewId, { type: "RESUME" });
@@ -153,24 +155,79 @@ export const recordPauseResult = internalMutation({
   },
 });
 
-export const resolveWebhookRepo = internalQuery({
-  args: { repositoryId: v.number(), installationId: v.string() },
-  returns: v.union(
-    v.object({ owner: v.string(), repoName: v.string(), installationId: v.string() }),
-    v.null(),
-  ),
-  handler: async (ctx, { repositoryId, installationId }) => {
+export const enqueueBranchDeleteArchive = internalMutation({
+  args: {
+    repositoryId: v.number(),
+    installationId: v.string(),
+    branchName: v.string(),
+    repoName: v.optional(v.string()),
+    repoOwner: v.optional(v.string()),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, { repositoryId, installationId, branchName, repoName, repoOwner }) => {
     const app = await findV2AppByRepo(ctx, repositoryId);
-    if (!app || app.state.kind === "deleting") return null;
+    if (!app || app.state.kind === "deleting") return false;
     const gh = appGithub(app);
-    if (!gh) return null;
+    if (!gh) return false;
     if (gh.installationId !== installationId) {
       const accountGh = (await readAccount(ctx, app.userId))?.github;
       if (accountGh?.owner.toLowerCase() !== gh.owner.toLowerCase() || accountGh.installationId !== installationId) {
-        return null;
+        return false;
       }
     }
-    return { owner: gh.owner, repoName: gh.repoName, installationId };
+    const owner =
+      repoOwner && repoOwner.toLowerCase() === gh.owner.toLowerCase() ? repoOwner : gh.owner;
+    const targetRepo = repoName ?? gh.repoName;
+    await ctx.scheduler.runAfter(0, internal.v2.previews.internal.verifyAndArchiveDeletedBranch, {
+      repositoryId,
+      installationId,
+      owner,
+      repoName: targetRepo,
+      branchName,
+      attempt: 0,
+    });
+    return true;
+  },
+});
+
+export const verifyAndArchiveDeletedBranch = internalAction({
+  args: {
+    repositoryId: v.number(),
+    installationId: v.string(),
+    owner: v.string(),
+    repoName: v.string(),
+    branchName: v.string(),
+    attempt: v.number(),
+  },
+  returns: v.null(),
+  handler: async (ctx, { repositoryId, installationId, owner, repoName, branchName, attempt }) => {
+    try {
+      const verified = await verifyGithubBranchDeleted(Number(installationId), owner, repoName, branchName);
+      if (!verified.deleted) return null;
+      await ctx.runMutation(internal.v2.previews.internal.archiveByBranch, {
+        repositoryId,
+        installationId,
+        branch: `refs/heads/${branchName}`,
+        closedAt: verified.checkedAt,
+      });
+    } catch (err) {
+      const delay = err instanceof HttpError ? V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS[attempt] : undefined;
+      console.error(
+        `[v2/previews] verifyAndArchiveDeletedBranch ${delay !== undefined ? "transient failure, retrying" : "failed"} for ${owner}/${repoName}@${branchName} (attempt ${attempt + 1}):`,
+        err,
+      );
+      if (delay !== undefined) {
+        await ctx.scheduler.runAfter(delay, internal.v2.previews.internal.verifyAndArchiveDeletedBranch, {
+          repositoryId,
+          installationId,
+          owner,
+          repoName,
+          branchName,
+          attempt: attempt + 1,
+        });
+      }
+    }
+    return null;
   },
 });
 
@@ -200,8 +257,16 @@ export const archiveByBranch = internalMutation({
       .withIndex("by_appId_and_branch", (q) => q.eq("appId", app._id).eq("branch", branch))
       .unique();
     if (existingClosure) {
+      const nextClosedAt = Math.max(existingClosure.closedAt, closedAt);
+      // Ignore delayed or redelivered close webhooks whose timestamp predates a newer reopen/resume.
+      if (existingClosure.reopenedAt !== undefined && closedAt <= existingClosure.reopenedAt) {
+        if (nextClosedAt > existingClosure.closedAt) {
+          await ctx.db.patch("v2PreviewClosures", existingClosure._id, { closedAt: nextClosedAt });
+        }
+        return 0;
+      }
       await ctx.db.patch("v2PreviewClosures", existingClosure._id, {
-        closedAt: Math.max(existingClosure.closedAt, closedAt),
+        closedAt: nextClosedAt,
         reopenedAt: undefined,
       });
     } else {

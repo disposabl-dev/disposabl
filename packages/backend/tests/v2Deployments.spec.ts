@@ -15,6 +15,7 @@ import { sealSecret } from "../convex/v2/lib/core";
 import schema from "../convex/schema";
 import { V2_DEPLOYMENT_STALE_TIMEOUT_MS } from "../convex/v2/deployments/machine";
 import { V2_PREVIEW_ARCHIVE_MS, V2_PREVIEW_PAUSE_RETRY_DELAYS_MS } from "../convex/v2/previews/machine";
+import { V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS } from "../convex/v2/previews/internal";
 
 const modules = import.meta.glob(["../convex/**/*.{ts,js}", "!../convex/components/**"]);
 const TEST_SITE_URL = "https://some.convex.site";
@@ -911,7 +912,8 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       const { appId, repoId } = await seedReadyV2App(t, userId, { slug: "prism", repoId: 7711, projectId: 8811 });
 
       const pausedDeployments: string[] = [];
-      let branchExistsOnGithub = false;
+      let branchCheckMode: "exists" | "generic_404" | "transient_429_then_deleted" | "deleted" = "deleted";
+      let branchCheckAttempts = 0;
       const branchDeleteCheckedAt = "Sat, 26 Dec 2026 12:05:00 GMT";
       globalThis.fetch = vi.fn(async (input) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
@@ -919,8 +921,15 @@ describe("v2 apps CRUD, previews, and deployments", () => {
           return jsonRes({ token: "ghs_tok" }, 201, url);
         }
         if (url === "https://api.github.com/repos/acme-org/prism/branches/feat%2Fcards") {
-          if (branchExistsOnGithub) {
+          branchCheckAttempts++;
+          if (branchCheckMode === "exists") {
             return jsonRes({ name: "feat/cards" }, 200, url);
+          }
+          if (branchCheckMode === "generic_404") {
+            return jsonRes({ message: "Not Found" }, 404, url);
+          }
+          if (branchCheckMode === "transient_429_then_deleted" && branchCheckAttempts === 1) {
+            return jsonRes({ message: "API rate limit exceeded" }, 429, url);
           }
           const res = new Response(JSON.stringify({ message: "Branch not found" }), {
             status: 404,
@@ -1122,6 +1131,29 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       });
       expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("published");
 
+      // A duplicate/redelivered pull_request closed webhook from the earlier close (closedAt <= reopenedAt)
+      // MUST NOT re-archive the reopened preview or clear reopenedAt.
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 42, closed_at: "2026-12-26T12:00:00Z" },
+          })
+        ).status,
+      ).toBe(204);
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("published");
+      const pr42ClosureAfterDup = await t.run((ctx) =>
+        ctx.db
+          .query("v2PreviewClosures")
+          .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/pull/42/merge"))
+          .unique(),
+      );
+      expect(pr42ClosureAfterDup?.reopenedAt).toBe(pr42ClosedAt + 10_000);
+
       // Race 1: PR #55 closes WHILE its first build is still in progress (pending).
       // The closed pending row is hidden from list/previewCount, and when the pre-close build finishes it pauses immediately.
       await t.mutation(internal.v2.deployments.internal.reportJob, {
@@ -1263,46 +1295,57 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       expect(pausedDeployments).toHaveLength(pausedBeforeDeleteChecks);
 
       // If a delayed delete webhook arrives AFTER the branch was already recreated on GitHub (200),
-      // ignore it so the recreated branch preview stays published and no bogus closure is recorded.
-      branchExistsOnGithub = true;
-      expect(
-        (
-          await sendWebhook("delete", {
-            installation: { id: 101 },
-            repository: { id: repoId, default_branch: "main" },
-            ref_type: "branch",
-            ref: "feat/cards",
-          })
-        ).status,
-      ).toBe(204);
-      expect(
-        (await authed.query(api.v2.previews.index.list, { appId })).find(
-          (p) => p.preview.branch === "refs/heads/feat/cards",
-        )?.preview.status,
-      ).toBe("published");
-      expect(
-        await t.run((ctx) =>
-          ctx.db
-            .query("v2PreviewClosures")
-            .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
-            .unique(),
-        ),
-      ).toBeNull();
+      // or GitHub returns a generic access-revoked 404 ("Not Found"), ignore it so the live preview is untouched.
+      for (const mode of ["exists", "generic_404"] as const) {
+        branchCheckMode = mode;
+        expect(
+          (
+            await sendWebhook("delete", {
+              installation: { id: 101 },
+              repository: { id: repoId, default_branch: "main", name: "prism", owner: { login: "acme-org" } },
+              ref_type: "branch",
+              ref: "feat/cards",
+            })
+          ).status,
+        ).toBe(204);
+        await advanceTime(t, 1_000);
+        await t.finishInProgressScheduledFunctions();
+        expect(
+          (await authed.query(api.v2.previews.index.list, { appId })).find(
+            (p) => p.preview.branch === "refs/heads/feat/cards",
+          )?.preview.status,
+        ).toBe("published");
+        expect(
+          await t.run((ctx) =>
+            ctx.db
+              .query("v2PreviewClosures")
+              .withIndex("by_appId_and_branch", (q) => q.eq("appId", appId).eq("branch", "refs/heads/feat/cards"))
+              .unique(),
+          ),
+        ).toBeNull();
+      }
 
-      // Deleting branch feat/cards (verified 404 on GitHub) archives refs/heads/feat/cards using GitHub's Date watermark.
-      branchExistsOnGithub = false;
+      // Deleting branch feat/cards with a transient GitHub 429 on the first verification attempt durably
+      // retries in the background, confirms "Branch not found" 404, records GitHub's Date watermark, and pauses Convex.
+      branchCheckMode = "transient_429_then_deleted";
+      branchCheckAttempts = 0;
       expect(
         (
           await sendWebhook("delete", {
             installation: { id: 101 },
-            repository: { id: repoId, default_branch: "main" },
+            repository: { id: repoId, default_branch: "main", name: "prism", owner: { login: "acme-org" } },
             ref_type: "branch",
             ref: "feat/cards",
           })
         ).status,
       ).toBe(204);
+      // First attempt hits 429 and schedules backoff retry; advance past the first retry delay.
       await advanceTime(t, 1_000);
       await t.finishInProgressScheduledFunctions();
+      expect(branchCheckAttempts).toBe(1);
+      await advanceTime(t, V2_PREVIEW_DELETE_VERIFY_RETRY_DELAYS_MS[0] + 1_000);
+      await t.finishInProgressScheduledFunctions();
+      expect(branchCheckAttempts).toBe(2);
       const afterBranchDelete = await authed.query(api.v2.previews.index.list, { appId });
       const branchPreview = afterBranchDelete.find((p) => p.preview.branch === "refs/heads/feat/cards");
       expect(branchPreview?.preview.status).toBe("archived");
