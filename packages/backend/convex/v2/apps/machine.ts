@@ -172,7 +172,7 @@ export const v2App = defineMachine(
         on: {
           CLAIM_DELETE: {
             effect: "claimDelete",
-            description: "Claims an in-progress deletion for retry with a fresh sequence token.",
+            description: "Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state.",
           },
           COMMIT_DELETE: {
             guard: "matchesDeleteSeq",
@@ -340,6 +340,7 @@ export const v2App = defineMachine(
       claimDelete: async (_ctx, { state }) => ({
         ...state,
         deleteSeq: state.deleteSeq + 1,
+        restore: undefined,
         deletingAt: Date.now(),
       }),
       commitDelete: async (_ctx, { state }) => ({

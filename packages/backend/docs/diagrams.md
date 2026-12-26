@@ -604,7 +604,7 @@ From `ready`:
 
 From `deleting`:
 
-- `CLAIM_DELETE (server)` stays put. Claims an in-progress deletion for retry with a fresh sequence token.
+- `CLAIM_DELETE (server)` stays put. Claims an in-progress deletion for retry with a fresh sequence token and clears rollback state.
 - `COMMIT_DELETE(deleteSeq) (server)` [matchesDeleteSeq] stays put. Marks deletion irreversible immediately before issuing a remote provider delete.
 - `MARK_GITHUB_DELETED (server)` stays put. Records confirmed GitHub repository deletion so retries skip GitHub and finish Convex and local cleanup.
 - `ABORT_DELETE(deleteSeq) (server)` [1. matchesDeleteSeq, restoreReady] → `ready`. Restores ready state when deletion fails before any remote delete is sent.

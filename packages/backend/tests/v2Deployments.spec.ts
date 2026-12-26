@@ -829,5 +829,46 @@ describe("v2 apps CRUD, previews, and deployments", () => {
     const deleted = await authed.action(api.v2.apps.index.delete, { appId: retryAppId });
     expect(deleted).toMatchObject({ appId: retryAppId, deletedGithubRepo: true, deletedConvexProject: false });
     expect(await authed.query(api.v2.apps.index.get, { appId: retryAppId })).toBeNull();
+
+    // 6. Overlapping delete retry while an earlier delete is in-flight clears restore so a 404 cannot roll back a removed repo
+    const { appId: overlapAppId, repoId: overlapRepoId } = await seedReadyV2App(t, userId, {
+      slug: "overlap",
+      repoId: 9123,
+      projectId: 5123,
+    });
+    const claimA = await t.mutation(internal.v2.apps.internal.beginDelete, { userId, appId: overlapAppId });
+    expect(claimA.deleteSeq).toBe(1);
+    // Request A is mid-DELETE on GitHub (repo gone on GitHub); Request B overlaps and gets selected-repo 404
+    globalThis.fetch = vi.fn(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url === "https://api.github.com/app/installations/101") {
+        return jsonRes(
+          { id: 101, app_slug: "disposabl-dev", suspended_at: null, repository_selection: "selected", account: { type: "Organization", login: "acme-org" } },
+          200,
+          url,
+        );
+      }
+      if (url === "https://api.github.com/app/installations/101/access_tokens") return jsonRes({ token: "ghs_tok" }, 201, url);
+      if (url === "https://api.github.com/orgs/acme-org/memberships/alice") {
+        return jsonRes({ state: "active", role: "admin", user: { id: 7, login: "alice" } }, 200, url);
+      }
+      if (url === `https://api.github.com/repositories/${overlapRepoId}`) return jsonRes({ message: "Not Found" }, 404, url);
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    await expect(authed.action(api.v2.apps.index.delete, { appId: overlapAppId })).rejects.toThrow(/selected-repositories scope/i);
+    // App MUST remain in deleting (NOT restored to ready), so Request A's delayed markGithubDeleted succeeds!
+    const afterOverlap = await t.run((ctx) => ctx.db.get("v2Apps", overlapAppId));
+    expect(afterOverlap?.state.kind).toBe("deleting");
+    if (afterOverlap?.state.kind === "deleting") {
+      expect(afterOverlap.state.restore).toBeUndefined();
+      expect(afterOverlap.state.deleteSeq).toBe(2);
+    }
+    expect(await t.mutation(internal.v2.apps.internal.markGithubDeleted, { userId, appId: overlapAppId })).toBe(true);
+    const afterDelayedA = await t.run((ctx) => ctx.db.get("v2Apps", overlapAppId));
+    expect(afterDelayedA?.state.kind).toBe("deleting");
+    if (afterDelayedA?.state.kind === "deleting") {
+      expect(afterDelayedA.state.githubDeleted).toBe(true);
+    }
   });
 });
