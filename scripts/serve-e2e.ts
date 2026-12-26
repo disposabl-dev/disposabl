@@ -1,8 +1,12 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from 'node:fs'
-import { join, normalize, resolve, sep } from 'node:path'
+import { join, posix, resolve, sep } from 'node:path'
 
 const portFlagIdx = process.argv.indexOf('--port')
+if (portFlagIdx >= 0 && (portFlagIdx + 1 >= process.argv.length || process.argv[portFlagIdx + 1].startsWith('-'))) {
+  console.error('Missing value for --port')
+  process.exit(1)
+}
 const rawPort = portFlagIdx >= 0 ? process.argv[portFlagIdx + 1] : process.env.PORT
 const port = Number(rawPort ?? 4173)
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
@@ -24,8 +28,8 @@ function resolveStaticFile(pathname: string): string | null {
   } catch {
     return null
   }
-  const clean = normalize(decoded).replace(/^(\.\.(\/|\\|$))+/, '')
-  const trimmed = clean.replace(/^\/+/, '').replace(/\/+$/, '')
+  const normalized = posix.normalize(decoded.replace(/\\/g, '/'))
+  const trimmed = normalized.replace(/^(\.\.(\/|$))+/, '').replace(/^\/+|\/+$/g, '')
   const candidates = trimmed
     ? [
         join(distDir, trimmed),
@@ -34,13 +38,16 @@ function resolveStaticFile(pathname: string): string | null {
       ]
     : [join(distDir, 'index.html')]
 
+  if (trimmed === 'apps' || trimmed.startsWith('apps/')) {
+    candidates.push(join(distDir, 'apps.html'))
+  }
+
   for (const candidate of candidates) {
     const resolved = resolve(candidate)
     if (resolved !== distDir && !resolved.startsWith(distPrefix)) continue
     if (existsSync(resolved) && statSync(resolved).isFile()) return resolved
   }
-  const fallback = join(distDir, 'index.html')
-  return existsSync(fallback) ? fallback : null
+  return null
 }
 
 const server = Bun.serve({
