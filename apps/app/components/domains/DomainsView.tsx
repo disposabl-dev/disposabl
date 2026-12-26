@@ -4,6 +4,7 @@ import {
   formatDomainPrice,
   type AppDomainItem,
   type AppDomainsListPayload,
+  type DomainDnsRecord,
   type DomainSearchResponse,
 } from '../../lib/domainsData'
 import { Glyph } from '../design/Icons'
@@ -68,6 +69,15 @@ function isDomainItem(v: unknown): v is AppDomainItem {
   return typeof v === 'object' && v !== null && 'domain' in v && 'records' in v && 'status' in v
 }
 
+function isRemovePayload(v: unknown): v is { removed: boolean; domain?: string } {
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    'removed' in v &&
+    typeof (v as { removed?: unknown }).removed === 'boolean'
+  )
+}
+
 export type DomainsViewProps = {
   appName?: string
   appSlug?: string
@@ -83,11 +93,19 @@ export function DomainsView({
   compact: compactProp,
   actions: actionsProp,
 }: DomainsViewProps) {
-  const mcp = useMcpApp<AppDomainsListPayload | DomainSearchResponse | AppDomainItem>()
+  const mcp = useMcpApp<
+    | AppDomainsListPayload
+    | DomainSearchResponse
+    | AppDomainItem
+    | { removed: boolean; domain?: string }
+  >()
   const [mcpList, setMcpList] = useState<AppDomainsListPayload | null>(null)
   const [searchResult, setSearchResult] = useState<DomainSearchResponse | null>(null)
   const [input, setInput] = useState('')
   const [expandedId, setExpandedId] = useState<string | null>(null)
+  const [liveRecordsByDomain, setLiveRecordsByDomain] = useState<Record<string, DomainDnsRecord[]>>(
+    {},
+  )
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [notice, setNotice] = useState<{
     tone: 'emerald' | 'amber' | 'error'
@@ -108,13 +126,50 @@ export function DomainsView({
           ? { ...prev, domains: [d, ...prev.domains.filter((x) => x.domainId !== d.domainId)] }
           : prev,
       )
+      setLiveRecordsByDomain((prev) => {
+        const key = d.domain.toLowerCase()
+        if (d.status === 'verified') {
+          if (!(key in prev)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        }
+        return { ...prev, [key]: d.records }
+      })
       setSearchResult(null)
       setInput('')
       setExpandedId(d.status === 'verified' ? null : d.domainId)
+      setNotice({
+        tone: d.status === 'verified' ? 'emerald' : 'amber',
+        text:
+          d.status === 'verified'
+            ? `${d.domain} is verified`
+            : `${d.domain} is unverified — add DNS records below`,
+      })
+    } else if (isRemovePayload(d) && d.removed && d.domain) {
+      const removedHost = d.domain.toLowerCase()
+      setMcpList((prev) =>
+        prev
+          ? { ...prev, domains: prev.domains.filter((x) => x.domain.toLowerCase() !== removedHost) }
+          : prev,
+      )
+      setLiveRecordsByDomain((prev) => {
+        if (!(removedHost in prev)) return prev
+        const next = { ...prev }
+        delete next[removedHost]
+        return next
+      })
+      setNotice({ tone: 'amber', text: `Removed ${d.domain}` })
     }
   }, [mcp?.data])
 
-  const payload = dataProp ?? mcpList
+  useEffect(() => {
+    if (mcp?.error) {
+      setNotice({ tone: 'error', text: mcp.error })
+    }
+  }, [mcp?.error])
+
+  const payload = mcp ? mcpList : isListPayload(dataProp) ? dataProp : null
   const compact = compactProp ?? Boolean(mcp)
   const domains = payload?.domains ?? []
   const linkedHostnames = useMemo(
@@ -166,6 +221,16 @@ export function DomainsView({
     try {
       if (actionsProp) {
         const result = await actionsProp.link(target)
+        setLiveRecordsByDomain((prev) => {
+          const key = result.domain.toLowerCase()
+          if (result.status === 'verified') {
+            if (!(key in prev)) return prev
+            const next = { ...prev }
+            delete next[key]
+            return next
+          }
+          return { ...prev, [key]: result.records }
+        })
         if (!isCheck) {
           setInput('')
           setSearchResult(null)
@@ -209,6 +274,13 @@ export function DomainsView({
     try {
       if (actionsProp) {
         await actionsProp.remove(domainId, hostname)
+        setLiveRecordsByDomain((prev) => {
+          const key = hostname.toLowerCase()
+          if (!(key in prev)) return prev
+          const next = { ...prev }
+          delete next[key]
+          return next
+        })
         actionsProp.notify?.(`Removed ${hostname}`, 'neutral')
       } else if (mcp && resolvedAppId) {
         await mcp.callTool('v2_domains_remove', { appId: resolvedAppId, domain: hostname })
@@ -357,10 +429,12 @@ export function DomainsView({
                         className="ds-tabular"
                         style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}
                       >
-                        {formatDomainPrice(opt.priceCents)}/yr
+                        {formatDomainPrice(opt.priceCents)}
                       </span>
                     ) : (
-                      <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>Taken</span>
+                      <span style={{ fontSize: 12, color: 'var(--ds-ink-muted)' }}>
+                        {opt.available === 'unknown' ? 'Unknown' : 'Taken'}
+                      </span>
                     )}
                     {isLinked ? (
                       <span style={{ fontSize: 12, fontWeight: 580, color: 'var(--ds-emerald)' }}>
@@ -405,6 +479,9 @@ export function DomainsView({
                 const isUnverified = dom.status === 'unverified'
                 const isOpen = expandedId === dom.domainId || isUnverified
                 const isChecking = busyKey === `check:${dom.domain}`
+                const displayRecords = isUnverified
+                  ? (liveRecordsByDomain[dom.domain.toLowerCase()] ?? dom.records)
+                  : dom.records
                 return (
                   <div key={dom.domainId} className="ds-dom-item">
                     <div className="ds-dom-row">
@@ -462,9 +539,9 @@ export function DomainsView({
 
                     {isOpen ? (
                       <div className="ds-dom-drawer">
-                        {dom.records.length > 0 ? (
+                        {displayRecords.length > 0 ? (
                           <div className="ds-dom-dns-table">
-                            {dom.records.map((rec, idx) => (
+                            {displayRecords.map((rec, idx) => (
                               <div
                                 key={`${rec.type}-${rec.name}-${idx}`}
                                 className="ds-dom-dns-line"

@@ -33,6 +33,7 @@ import {
 import { cloudflareConnectionKey, cloudflareFlowUrl } from "../lib/cloudflare";
 import { appConvex, convexConnectionKey, convexFlowUrl, syncConvexEnvVars } from "../lib/convex";
 import { defined, SCOPES, secretName, unsealOrThrow, type AnyAppId } from "../lib/crypto";
+import { primaryVerifiedDomain } from "../lib/domains";
 import { githubConnectionKey, githubFlowUrls, syncGithubSecrets, type SecretChange } from "../lib/github";
 import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogleAuth, sealPlayAccount } from "../lib/google";
 
@@ -330,14 +331,21 @@ export const updateCloudflareTokens = internalMutation({
   args: {
     userId: v.id("users"),
     accountId: v.string(),
+    expectedAccessToken: v.string(),
     accessToken: v.string(),
     refreshToken: v.optional(v.string()),
     expiresAt: v.optional(v.number()),
   },
-  returns: v.null(),
-  handler: async (ctx, { userId, accountId, accessToken, refreshToken, expiresAt }) => {
+  returns: v.boolean(),
+  handler: async (
+    ctx,
+    { userId, accountId, expectedAccessToken, accessToken, refreshToken, expiresAt },
+  ) => {
     const saved = await readAccount(ctx, userId);
-    if (saved?.cloudflare?.accountId === accountId) {
+    if (
+      saved?.cloudflare?.accountId === accountId &&
+      saved.cloudflare.accessToken === expectedAccessToken
+    ) {
       await ctx.db.patch("v2Connections", saved._id, {
         cloudflare: {
           ...saved.cloudflare,
@@ -346,8 +354,9 @@ export const updateCloudflareTokens = internalMutation({
           ...(expiresAt !== undefined ? { expiresAt } : {}),
         },
       });
+      return true;
     }
-    return null;
+    return false;
   },
 });
 
@@ -450,7 +459,7 @@ export const getApp = platform.internalQuery({
       ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
       ctx.db.query("v2Domains").withIndex("by_appId_and_hostname", (q) => q.eq("appId", appId)).collect(),
     ]);
-    const verifiedDomain = domains.find((d) => d.state.kind === "verified");
+    const verifiedDomain = primaryVerifiedDomain(domains);
     const origin = verifiedDomain
       ? `https://${verifiedDomain.hostname}`
       : (convexSiteOrigin("state" in app ? appConvex(app)?.siteUrl : app.convexSiteUrl) ??

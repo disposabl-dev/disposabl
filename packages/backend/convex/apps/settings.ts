@@ -9,6 +9,7 @@ import { deploymentNameFromSiteUrl } from "../v2/lib/convex";
 import { appOrigin, convexSiteOrigin, defaultPackageName, ensure } from "../lib/core";
 import { appAuthSettings, secretTarget, v2AppId } from "../schema";
 import { readAccount } from "../v2/lib/account";
+import { primaryVerifiedDomain } from "../v2/lib/domains";
 import { resolveAppleAuth, sealAppAppleAuth } from "../v2/lib/apple";
 import { appConvex, syncConvexEnvVars } from "../v2/lib/convex";
 import { SCOPES, unsealOrThrow } from "../v2/lib/crypto";
@@ -151,7 +152,7 @@ async function buildAppSettings(ctx: QueryCtx, userId: Id<"users">, appId: Id<"a
     ctx.db.query("v2AppSecrets").withIndex("by_appId_and_name", (q) => q.eq("appId", appId)).collect(),
   ]);
 
-  const activeConvexDomain = domains.find((d) => d.state.kind === "verified");
+  const activeConvexDomain = primaryVerifiedDomain(domains);
   const convexOrigin = convexSiteOrigin(app.convexSiteUrl);
   const oauthOrigin = activeConvexDomain ? `https://${activeConvexDomain.hostname}` : (convexOrigin ?? appOrigin(app.slug));
   const usesConvexSiteCallback = !activeConvexDomain && Boolean(convexOrigin);

@@ -761,6 +761,7 @@ describe("v2 domains backend workflows", () => {
       priceCents: 1400,
       registrationState: "succeeded",
       completed: true,
+      setupPending: false,
     });
     expect(bought.domain.domain).toBe("freshbuy.app");
     expect(bought.domain.dnsAutoConfigured).toBe(true);
@@ -813,6 +814,9 @@ describe("v2 domains backend workflows", () => {
           deletedDomains.push(body.domain);
           createdSet.delete(body.domain);
         }
+        return Response.json({});
+      }
+      if (url === "https://cool-chef-123.convex.cloud/api/v1/update_canonical_url") {
         return Response.json({});
       }
       return Response.json({ Answer: [] });
@@ -917,5 +921,355 @@ describe("v2 domains backend workflows", () => {
     const row = await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId));
     expect(row?.state.kind).toBe("verified");
     expect(canonicalUpdatedTo).toBe("https://auto.orbitv2.dev");
+  });
+
+  test("failed canonical URL update stays unverified and retries cleanly, and newest verified domain drives callbacks everywhere", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-26T12:00:00Z"));
+
+    const t = setupTest();
+    const { userId, v1AppId } = await seedUserAndApps(t, { withConvex: true });
+
+    let canonicalOk = false;
+    const canonicalUpdates: string[] = [];
+    const verifiedMap = new Map<string, number>();
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/token_details")) {
+        return Response.json({ type: "teamToken", teamId: 77 });
+      }
+      if (url.endsWith("/v1/deployments/cool-chef-123/create_custom_domain")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/cool-chef-123/validate_custom_domains")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/cool-chef-123/custom_domains")) {
+        return Response.json({
+          domains: Array.from(verifiedMap.entries()).map(([domain, verificationTime]) => ({
+            creationTime: 1700000000000,
+            deploymentName: "cool-chef-123",
+            requestDestination: "convexSite",
+            domain,
+            verificationTime,
+          })),
+        });
+      }
+      if (url === "https://cool-chef-123.convex.cloud/api/v1/update_canonical_url") {
+        if (!canonicalOk) {
+          return Response.json({ message: "Temporary gateway failure" }, { status: 502 });
+        }
+        const body = JSON.parse(String(init?.body ?? "{}")) as { url?: string };
+        if (body.url) canonicalUpdates.push(body.url);
+        return Response.json({});
+      }
+      return Response.json({ Answer: [] });
+    }) as typeof fetch;
+
+    // 1. a.example.com verifies on Convex, but update_canonical_url returns 502 -> must stay unverified so timer retries!
+    verifiedMap.set("a.example.com", 1700000001000);
+    await expect(
+      t.action(internal.v2.domains.internal.link, {
+        userId,
+        appId: v1AppId,
+        domain: "a.example.com",
+      }),
+    ).rejects.toThrow(/temporary gateway failure/i);
+
+    const rowsAfterFail = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    expect(rowsAfterFail?.domains).toHaveLength(1);
+    expect(rowsAfterFail?.domains[0]?.status).toBe("unverified");
+
+    // 2. Canonical URL endpoint recovers -> RECHECK timer retries, updates CONVEX_SITE_URL, and marks verified!
+    canonicalOk = true;
+    await advanceTime(t, V2_DOMAIN_RECHECK_DELAYS_MS[0] + 1_000);
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+
+    const rowsAfterRetry = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    expect(rowsAfterRetry?.domains[0]?.status).toBe("verified");
+    expect(canonicalUpdates).toEqual(["https://a.example.com"]);
+
+    // 3. Verify z.example.com later -> updates CONVEX_SITE_URL and becomes primary across getApp, apps/settings, and list!
+    verifiedMap.set("z.example.com", 1700000002000);
+    const zLinked = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v1AppId,
+      domain: "z.example.com",
+    });
+    expect(zLinked.status).toBe("verified");
+    expect(canonicalUpdates).toEqual(["https://a.example.com", "https://z.example.com"]);
+
+    const listFinal = await t.query(internal.v2.domains.internal.list, { userId, appId: v1AppId });
+    expect(listFinal?.domains[0]?.domain).toBe("z.example.com");
+
+    const connApp = await t.query(internal.v2.connections.internal.getApp, { userId, appId: v1AppId });
+    expect(connApp?.callbacks.appleDomain).toBe("z.example.com");
+    expect(connApp?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
+
+    const authed = t.withIdentity({ subject: userId });
+    const appSettings = await authed.query(api.apps.settings.get, { appId: v1AppId });
+    expect(appSettings?.callbacks.appleDomain).toBe("z.example.com");
+    expect(appSettings?.callbacks.googleRedirectUri).toBe("https://z.example.com/oauth/google/callback");
+  });
+
+  test("remove fails closed on Convex lookup or delete failure and never deletes verified domains", async () => {
+    const t = setupTest();
+    const { userId, v2AppId } = await seedUserAndApps(t, { withConvex: true });
+
+    let failLookup = false;
+    let failDelete = false;
+    let deleteCalls = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/token_details")) {
+        return Response.json({ type: "teamToken", teamId: 77 });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/create_custom_domain")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/validate_custom_domains")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/custom_domains")) {
+        if (failLookup) {
+          return Response.json({ message: "Convex temporary outage" }, { status: 502 });
+        }
+        return Response.json({
+          domains: [
+            {
+              creationTime: 1700000000000,
+              deploymentName: "vivid-otter-456",
+              requestDestination: "convexSite",
+              domain: "safe.orbitv2.dev",
+              verificationTime: null,
+            },
+          ],
+        });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/delete_custom_domain")) {
+        deleteCalls++;
+        if (failDelete) {
+          return Response.json({ message: "Delete unavailable" }, { status: 503 });
+        }
+        return Response.json({});
+      }
+      return Response.json({ Answer: [] });
+    }) as typeof fetch;
+
+    const linked = await t.action(internal.v2.domains.internal.link, {
+      userId,
+      appId: v2AppId,
+      domain: "safe.orbitv2.dev",
+    });
+
+    // Transient lookup failure must fail closed without calling delete or purging the local row
+    failLookup = true;
+    await expect(
+      t.action(internal.v2.domains.internal.remove, {
+        userId,
+        appId: v2AppId,
+        domainId: linked.domainId,
+      }),
+    ).rejects.toThrow(/convex temporary outage/i);
+    expect(deleteCalls).toBe(0);
+    expect(await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId))).not.toBeNull();
+
+    // Remote delete failure must also fail closed without purging the local row
+    failLookup = false;
+    failDelete = true;
+    await expect(
+      t.action(internal.v2.domains.internal.remove, {
+        userId,
+        appId: v2AppId,
+        domainId: linked.domainId,
+      }),
+    ).rejects.toThrow(/delete unavailable/i);
+    expect(deleteCalls).toBe(1);
+    expect(await t.run((ctx) => ctx.db.get("v2Domains", linked.domainId))).not.toBeNull();
+  });
+
+  test("buy rejects unknown/non-USD prices, skips rollback on ambiguous registration errors, and returns setupPending when post-purchase setup fails", async () => {
+    const t = setupTest();
+    const { userId, v2AppId } = await seedUserAndApps(t, {
+      withConvex: true,
+      withCloudflare: {
+        accountId: "cf_buyer_acct",
+        accessToken: "cf_buyer_tok",
+        expiresAt: Date.now() + 3_600_000,
+      },
+    });
+    const authed = t.withIdentity({ subject: userId });
+
+    let pricingMode: "missing" | "eur" | "usd" = "missing";
+    let regMode: "action_required" | "definitive_400" | "succeed" = "action_required";
+    let failPostPurchaseLink = false;
+    let cfRegisterCalls = 0;
+    let convexDeletes = 0;
+
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/token_details")) {
+        return Response.json({ type: "teamToken", teamId: 77 });
+      }
+      if (url === "https://api.cloudflare.com/client/v4/accounts/cf_buyer_acct/registrar/domain-check") {
+        const pricing =
+          pricingMode === "missing"
+            ? undefined
+            : pricingMode === "eur"
+              ? { currency: "EUR", registration_cost: "10.00" }
+              : { currency: "USD", registration_cost: "12.00", renewal_cost: "12.00" };
+        return Response.json({
+          success: true,
+          errors: [],
+          messages: [],
+          result: {
+            domains: [
+              {
+                name: "guardbuy.app",
+                registrable: true,
+                tier: "standard",
+                ...(pricing ? { pricing } : {}),
+              },
+            ],
+          },
+        });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/custom_domains")) {
+        if (failPostPurchaseLink) {
+          return Response.json({ message: "Convex transiently unreachable" }, { status: 502 });
+        }
+        return Response.json({ domains: [] });
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/create_custom_domain")) {
+        return Response.json({});
+      }
+      if (url.endsWith("/v1/deployments/vivid-otter-456/delete_custom_domain")) {
+        convexDeletes++;
+        return Response.json({});
+      }
+      if (url === "https://api.cloudflare.com/client/v4/accounts/cf_buyer_acct/registrar/registrations") {
+        cfRegisterCalls++;
+        if (regMode === "action_required") {
+          return Response.json({
+            success: true,
+            errors: [],
+            messages: [],
+            result: { completed: false, state: "action_required", links: { self: "https://api.cloudflare.com/..." } },
+          });
+        }
+        if (regMode === "definitive_400") {
+          return Response.json(
+            { success: false, errors: [{ code: 1000, message: "Default registrant contact missing" }], messages: [] },
+            { status: 400 },
+          );
+        }
+        return Response.json({
+          success: true,
+          errors: [],
+          messages: [],
+          result: { completed: true, state: "succeeded", links: { self: "https://api.cloudflare.com/..." } },
+        });
+      }
+      return Response.json({ Answer: [] });
+    }) as typeof fetch;
+
+    // 1. Unknown price fails closed before charging
+    await expect(
+      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+    ).rejects.toThrow(/did not return a registration price/i);
+    expect(cfRegisterCalls).toBe(0);
+
+    // 2. Non-USD currency fails closed before charging
+    pricingMode = "eur";
+    await expect(
+      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+    ).rejects.toThrow(/priced in EUR/i);
+    expect(cfRegisterCalls).toBe(0);
+
+    // 3. Ambiguous action_required does NOT roll back Convex custom domain
+    pricingMode = "usd";
+    regMode = "action_required";
+    await expect(
+      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+    ).rejects.toThrow(/requires account action/i);
+    expect(convexDeletes).toBe(0);
+
+    // 4. Definitive 400 error DOES roll back Convex custom domain
+    regMode = "definitive_400";
+    await expect(
+      authed.action(api.v2.domains.index.buy, { appId: v2AppId, domain: "guardbuy.app", maxPriceCents: 2000 }),
+    ).rejects.toThrow(/Cloudflare registration failed/i);
+    expect(convexDeletes).toBe(1);
+
+    // 5. Purchase succeeds, then linkDomainImpl fails transiently -> returns purchased: true, setupPending: true, and persists row!
+    regMode = "succeed";
+    failPostPurchaseLink = true;
+    const origFetch = globalThis.fetch;
+    let customDomainsChecks = 0;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/v1/deployments/vivid-otter-456/custom_domains")) {
+        customDomainsChecks++;
+        if (customDomainsChecks === 1) {
+          return Response.json({ domains: [] });
+        }
+        return Response.json({ message: "Post-purchase Convex blip" }, { status: 502 });
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+
+    const partial = await authed.action(api.v2.domains.index.buy, {
+      appId: v2AppId,
+      domain: "guardbuy.app",
+      maxPriceCents: 2000,
+    });
+    expect(partial).toMatchObject({
+      purchased: true,
+      domainName: "guardbuy.app",
+      priceCents: 1200,
+      setupPending: true,
+    });
+    expect(partial.setupError).toMatch(/Post-purchase Convex blip/i);
+    expect(partial.domain.status).toBe("unverified");
+    const saved = await t.run((ctx) => ctx.db.get("v2Domains", partial.domain.domainId));
+    expect(saved?.hostname).toBe("guardbuy.app");
+  });
+
+  test("updateCloudflareTokens refuses stale refresh overwrite after reconnect", async () => {
+    const t = setupTest();
+    const { userId } = await seedUserAndApps(t, {
+      withCloudflare: {
+        accountId: "cf_same_acct",
+        accessToken: "new_reconnected_token",
+        refreshToken: "new_reconnected_refresh",
+      },
+    });
+    const current = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    const currentSealed = current!.cloudflare!.accessToken;
+
+    // Stale refresh using an older expectedAccessToken must be rejected
+    const staleUpdated = await t.mutation(internal.v2.connections.internal.updateCloudflareTokens, {
+      userId,
+      accountId: "cf_same_acct",
+      expectedAccessToken: "old_pre_reconnect_sealed_token",
+      accessToken: "stale_refreshed_sealed_token",
+    });
+    expect(staleUpdated).toBe(false);
+
+    const afterStale = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    expect(afterStale?.cloudflare?.accessToken).toBe(currentSealed);
+
+    // Matching expectedAccessToken succeeds
+    const validUpdated = await t.mutation(internal.v2.connections.internal.updateCloudflareTokens, {
+      userId,
+      accountId: "cf_same_acct",
+      expectedAccessToken: currentSealed,
+      accessToken: "valid_refreshed_sealed_token",
+    });
+    expect(validUpdated).toBe(true);
+    const afterValid = await t.query(internal.v2.connections.internal.getAccountRow, { userId });
+    expect(afterValid?.cloudflare?.accessToken).toBe("valid_refreshed_sealed_token");
   });
 });

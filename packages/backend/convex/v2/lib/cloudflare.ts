@@ -318,7 +318,7 @@ export async function checkCloudflareBuyEligibility(
   apexDomain: string,
   maxPriceCents: number,
   refreshToken?: () => Promise<string | null>,
-): Promise<{ priceCents: number | null; accessToken: string }> {
+): Promise<{ priceCents: number; accessToken: string }> {
   let token = accessToken;
   let checked;
   try {
@@ -366,8 +366,22 @@ export async function checkCloudflareBuyEligibility(
       `"${apexDomain}" is a premium domain and cannot be purchased via Cloudflare Registrar API.`,
     );
   }
+  const currency =
+    typeof entry.pricing?.currency === "string" && entry.pricing.currency.trim()
+      ? entry.pricing.currency.trim().toUpperCase()
+      : "USD";
+  if (currency !== "USD") {
+    throw new ConvexError(
+      `"${apexDomain}" is priced in ${currency}, which cannot be compared against USD maxPriceCents. Register it directly at ${CLOUDFLARE_REGISTER_URL}.`,
+    );
+  }
   const priceCents = parseCostCents(entry.pricing?.registration_cost);
-  if (priceCents !== null && priceCents > maxPriceCents) {
+  if (priceCents === null) {
+    throw new ConvexError(
+      `Cloudflare did not return a registration price for "${apexDomain}". Refusing purchase to enforce your maxPriceCents limit ($${(maxPriceCents / 100).toFixed(2)}).`,
+    );
+  }
+  if (priceCents > maxPriceCents) {
     throw new ConvexError(
       `"${apexDomain}" costs $${(priceCents / 100).toFixed(2)}/yr, which exceeds maxPriceCents ($${(maxPriceCents / 100).toFixed(2)}). Pass a higher maxPriceCents to confirm.`,
     );
@@ -375,42 +389,70 @@ export async function checkCloudflareBuyEligibility(
   return { priceCents, accessToken: token };
 }
 
+export type RegisterCloudflareDomainResult =
+  | {
+      ok: true;
+      domainName: string;
+      registrationState: string;
+      completed: boolean;
+    }
+  | {
+      ok: false;
+      definitive: boolean;
+      message: string;
+    };
+
+function isDefinitiveClientError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null || !("status" in err)) return false;
+  const status = (err as { status?: unknown }).status;
+  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
 export async function registerCloudflareDomain(
   accountId: string,
   accessToken: string,
   apexDomain: string,
   autoRenew = false,
-): Promise<{
-  domainName: string;
-  registrationState: string;
-  completed: boolean;
-}> {
+): Promise<RegisterCloudflareDomainResult> {
   let workflow;
   try {
-    workflow = await cloudflareClient(accessToken).registrar.registrations.create({
-      account_id: accountId,
-      domain_name: apexDomain,
-      auto_renew: autoRenew,
-    });
+    workflow = await cloudflareClient(accessToken).registrar.registrations.create(
+      {
+        account_id: accountId,
+        domain_name: apexDomain,
+        auto_renew: autoRenew,
+      },
+      { maxRetries: 0, timeout: 60_000 },
+    );
   } catch (err) {
     const msg = err instanceof Error ? err.message : "Cloudflare registration failed.";
-    throw new ConvexError(
-      `Cloudflare registration failed for "${apexDomain}": ${msg}. Ensure your Cloudflare billing profile and default registrant contact are set up at https://dash.cloudflare.com/${accountId}/domains/registrations.`,
-    );
+    const definitive = isDefinitiveClientError(err);
+    return {
+      ok: false,
+      definitive,
+      message: definitive
+        ? `Cloudflare registration failed for "${apexDomain}": ${msg}. Ensure your Cloudflare billing profile and default registrant contact are set up at https://dash.cloudflare.com/${accountId}/domains/registrations.`
+        : `Cloudflare registration status for "${apexDomain}" is uncertain (${msg}). Check https://dash.cloudflare.com/${accountId}/domains/registrations before retrying so you are not double-charged.`,
+    };
   }
 
   if (workflow.state === "failed") {
-    throw new ConvexError(
-      `Cloudflare registration failed for "${apexDomain}": ${workflow.error?.message ?? "Unknown error."}`,
-    );
+    return {
+      ok: false,
+      definitive: true,
+      message: `Cloudflare registration failed for "${apexDomain}": ${workflow.error?.message ?? "Unknown error."}`,
+    };
   }
   if (workflow.state === "action_required") {
-    throw new ConvexError(
-      `Cloudflare requires account action to finish registering "${apexDomain}". Open https://dash.cloudflare.com/${accountId}/domains/registrations.`,
-    );
+    return {
+      ok: false,
+      definitive: false,
+      message: `Cloudflare requires account action to finish registering "${apexDomain}". Open https://dash.cloudflare.com/${accountId}/domains/registrations.`,
+    };
   }
 
   return {
+    ok: true,
     domainName: apexDomain,
     registrationState: workflow.state,
     completed: workflow.completed,
@@ -426,7 +468,7 @@ export async function buyCloudflareDomain(
   refreshToken?: () => Promise<string | null>,
 ): Promise<{
   domainName: string;
-  priceCents: number | null;
+  priceCents: number;
   registrationState: string;
   completed: boolean;
 }> {
@@ -438,7 +480,13 @@ export async function buyCloudflareDomain(
     refreshToken,
   );
   const reg = await registerCloudflareDomain(accountId, freshToken, apexDomain, autoRenew);
-  return { ...reg, priceCents };
+  if (!reg.ok) throw new ConvexError(reg.message);
+  return {
+    domainName: reg.domainName,
+    registrationState: reg.registrationState,
+    completed: reg.completed,
+    priceCents,
+  };
 }
 
 function unquoteTxt(content?: string): string {

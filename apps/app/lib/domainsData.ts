@@ -56,7 +56,7 @@ export const CLOUDFLARE_BUY_URL = 'https://dash.cloudflare.com/?to=/:account/dom
 
 export function formatDomainPrice(cents: number | null): string {
   if (cents === null || !Number.isFinite(cents)) return 'Price at Cloudflare'
-  return `$${(cents / 100).toFixed(2)}`
+  return `$${(cents / 100).toFixed(2)}/yr`
 }
 
 export function domainStatusMeta(status: DomainStatus): {

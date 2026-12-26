@@ -11,7 +11,6 @@ const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const IPV4_RE = /^\d{1,3}(?:\.\d{1,3}){3}$/;
 const RESERVED_SUFFIXES = [
   ".disposabl.xyz",
-  ".disposabl.dev",
   ".convex.site",
   ".convex.cloud",
   ".convex.domains",
@@ -67,6 +66,25 @@ const RDAP_SERVERS: Record<string, (domain: string) => string> = {
   co: (d) => `https://rdap.registry.co/domain/${encodeURIComponent(d)}`,
   me: (d) => `https://rdap.identitydigital.services/rdap/domain/${encodeURIComponent(d)}`,
 };
+
+export function primaryVerifiedDomain<
+  T extends { hostname: string; _creationTime: number; state: { kind: string; verifiedAt?: number } },
+>(domains: readonly T[]): (T & { state: { kind: "verified"; verifiedAt: number } }) | null {
+  let best: (T & { state: { kind: "verified"; verifiedAt: number } }) | null = null;
+  for (const d of domains) {
+    if (d.state.kind !== "verified" || typeof d.state.verifiedAt !== "number") continue;
+    if (
+      !best ||
+      d.state.verifiedAt > best.state.verifiedAt ||
+      (d.state.verifiedAt === best.state.verifiedAt &&
+        (d._creationTime > best._creationTime ||
+          (d._creationTime === best._creationTime && d.hostname.localeCompare(best.hostname) > 0)))
+    ) {
+      best = d as T & { state: { kind: "verified"; verifiedAt: number } };
+    }
+  }
+  return best;
+}
 
 export function normalizeDomain(raw: string): string {
   const trimmed = raw.trim().toLowerCase();

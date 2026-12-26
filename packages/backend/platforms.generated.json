@@ -9111,20 +9111,19 @@
             "type": "string"
           },
           "priceCents": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ]
+            "type": "number"
           },
           "registrationState": {
             "type": "string"
           },
           "completed": {
             "type": "boolean"
+          },
+          "setupPending": {
+            "type": "boolean"
+          },
+          "setupError": {
+            "type": "string"
           },
           "domain": {
             "type": "object",
@@ -9231,6 +9230,7 @@
           "priceCents",
           "registrationState",
           "completed",
+          "setupPending",
           "domain"
         ],
         "additionalProperties": false

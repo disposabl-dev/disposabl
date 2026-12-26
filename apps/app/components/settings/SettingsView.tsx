@@ -321,9 +321,9 @@ function LiveSettingsBody({
 
           {accountConn?.cloudflare ? (
             <div className="ds-settings-row">
-              <div className="ds-row" style={{ gap: 10, minWidth: 0, flex: 1 }}>
+              <div className="ds-row" style={{ gap: 12, minWidth: 0, flex: 1 }}>
                 <Glyph name="globe" size={18} color="var(--ds-ink)" />
-                <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
+                <div className="ds-col" style={{ gap: 4, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Cloudflare</span>
                   <span className="ds-settings-row-sub">{accountConn.cloudflare.accountName}</span>
                 </div>
