@@ -14,6 +14,16 @@ export const SLOT_IDS = new Set([
   "and-pixel-10", "and-pixel-8-3btn", "and-s24", "and-s24-ultra",
   "ios-duo-closed", "ios-duo-book",
 ]);
+const SLOT_GROUPS = new Set(["all", "ios", "android", "duo"]);
+
+export function validateSlotSelector(sel) {
+  if (sel == null) return "all";
+  const tokens = String(sel).split(",").map((s) => s.trim()).filter(Boolean);
+  if (!tokens.some((tok) => SLOT_GROUPS.has(tok) || SLOT_IDS.has(tok))) {
+    throw new Error(`Invalid --slots selector "${sel}". Use all, ios, android, duo, or comma-separated slot IDs (${[...SLOT_IDS].join(", ")}).`);
+  }
+  return tokens.join(",");
+}
 
 const CANVAS_HELP = (bin) => `Disposabl Canvas — 10-device cloud simulator canvas (4 iOS + 4 Android + 2 Foldable Duos)
 
@@ -211,6 +221,11 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     return console.log(res.stopped ? "Disposabl Canvas sandbox stopped (compute billing paused)." : "Disposabl Canvas sandbox was already stopped.");
   }
 
+  const validatedSlots =
+    sub === "load" || sub === "clear" || sub === "capture"
+      ? validateSlotSelector(parseFlag(args, "--slots"))
+      : undefined;
+
   const session = await resolveCanvasSession(callCanvasApi, ttlSeconds);
 
   if (sub === "load") {
@@ -218,7 +233,7 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     const isUrl = Boolean(firstArg && /^https?:\/\//i.test(firstArg));
     const localPort = isUrl ? null : (firstArg ? parsePortArg(firstArg) : await detectLocalPort());
     if (!isUrl && !localPort) throw new Error(`No local dev server found on ports ${DEFAULT_PORTS.join(", ")}. Pass a port or URL, e.g. \`${bin} canvas load 3100\`.`);
-    const slots = parseFlag(args, "--slots") || "all", appName = parseFlag(args, "--app-name"), openUrl = pickCanvasOpenUrl(session);
+    const slots = validatedSlots, appName = parseFlag(args, "--app-name"), openUrl = pickCanvasOpenUrl(session);
     if (isUrl) {
       const res = await canvasFetch(session, "/api/load", { target: firstArg, slots, ...(appName ? { appName } : {}) }, 180_000);
       if (!args.includes("--no-open")) openInBrowser(openUrl);
@@ -249,12 +264,12 @@ export async function runCanvasCommand({ bin, tail, showHelp, callCanvasApi }) {
     return new Promise(() => {});
   }
 
-  if (sub === "clear") return console.log(JSON.stringify(await canvasFetch(session, "/api/clear", { slots: parseFlag(args, "--slots") || "all" }, 120_000), null, 2));
+  if (sub === "clear") return console.log(JSON.stringify(await canvasFetch(session, "/api/clear", { slots: validatedSlots }, 120_000), null, 2));
 
   if (sub === "capture") {
     const outDir = resolve(parseFlag(args, "--dir") || "./disposabl-canvas-shots");
+    const res = await canvasFetch(session, "/api/capture", { slots: validatedSlots, fresh: args.includes("--fresh"), includeData: true }, 180_000);
     mkdirSync(outDir, { recursive: true });
-    const res = await canvasFetch(session, "/api/capture", { slots: parseFlag(args, "--slots") || "all", fresh: args.includes("--fresh"), includeData: true }, 180_000);
     for (const f of res.files || []) {
       const dest = join(outDir, `${f.id}.png`);
       if (f.dataBase64) writeFileSync(dest, Buffer.from(f.dataBase64, "base64"));

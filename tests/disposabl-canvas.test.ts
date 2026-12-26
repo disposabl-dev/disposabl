@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import { validateSlotSelector } from '../packages/cli/canvas.mjs'
 import { resolveSlotSelection, SLOTS, validateSimArgs } from '../scripts/disposabl-canvas'
 
 describe('Disposabl Canvas slot selection & sim args', () => {
@@ -61,5 +62,16 @@ describe('Disposabl Canvas slot selection & sim args', () => {
     expect(validateSimArgs(['get', 'errors', '5'])).toEqual({ ok: true, args: ['get', 'errors', '5'] })
     expect(validateSimArgs(['do', '--port=1234']).ok).toBe(false)
     expect(validateSimArgs(['rm']).ok).toBe(false)
+  })
+
+  test('CLI validateSlotSelector rejects empty/invalid selectors before opening tunnels', () => {
+    expect(validateSlotSelector(undefined)).toBe('all')
+    expect(validateSlotSelector('all')).toBe('all')
+    expect(validateSlotSelector('ios')).toBe('ios')
+    expect(validateSlotSelector(' ios-17-pro , and-pixel-10 ')).toBe('ios-17-pro,and-pixel-10')
+    expect(() => validateSlotSelector('')).toThrow(/Invalid --slots selector/)
+    expect(() => validateSlotSelector('   ')).toThrow(/Invalid --slots selector/)
+    expect(() => validateSlotSelector(',')).toThrow(/Invalid --slots selector/)
+    expect(() => validateSlotSelector('bogus')).toThrow(/Invalid --slots selector/)
   })
 })
