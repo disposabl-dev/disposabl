@@ -1,6 +1,53 @@
+--- a/dist/cli/args.js
++++ b/dist/cli/args.js
+@@ -14,7 +14,7 @@ export function parseUploadArgs(args) {
+         buildCommand: "npm run build",
+         cdn: false,
+         cdnDeleteFunction: "",
+-        concurrency: 5,
++        concurrency: 32,
+         spaFallback: true,
+         help: false,
+     };
+@@ -84,6 +84,7 @@ export function parseDeployArgs(args) {
+         cdnDeleteFunction: "",
+         spaFallback: true,
+         buildCommand: "npm run build",
++        concurrency: 32,
+     };
+     for (let i = 0; i < args.length; i++) {
+         const arg = args[i];
+@@ -121,6 +122,15 @@ export function parseDeployArgs(args) {
+             result.buildCommand = optionValue(args, i, arg);
+             i++;
+         }
++        else if (arg === "--concurrency" || arg === "-j") {
++            const value = optionValue(args, i, arg);
++            const concurrency = Number(value);
++            if (!Number.isInteger(concurrency) || concurrency <= 0) {
++                throw new Error(`${arg} must be a positive integer`);
++            }
++            result.concurrency = concurrency;
++            i++;
++        }
+         else {
+             throw new Error(`Unknown deploy option: ${arg}`);
+         }
+@@ -143,6 +153,9 @@ export function buildDeployUploadArgs(args) {
+     }
+     if (!args.spaFallback)
+         uploadArgs.push("--no-spa");
++    if (args.concurrency) {
++        uploadArgs.push("--concurrency", String(args.concurrency));
++    }
+     return uploadArgs;
+ }
+ //# sourceMappingURL=args.js.map
+\ No newline at end of file
 --- a/dist/cli/commands.js
 +++ b/dist/cli/commands.js
-@@ -4,7 +4,12 @@
+@@ -3,9 +3,14 @@ import { createRequire } from "module";
+ import { dirname, join, resolve } from "path";
  import { fileURLToPath } from "url";
  const requireFromCwd = createRequire(join(process.cwd(), "package.json"));
 -function convexBinPath() {
@@ -15,50 +62,203 @@
 +    return [join(dirname(packageJsonPath), "bin", "main.js"), ...args];
  }
  function shellCommand(command) {
-@@ -14,5 +19,5 @@
+     return process.platform === "win32"
+@@ -13,14 +18,14 @@ function shellCommand(command) {
+         : { command: "sh", args: ["-c", command] };
  }
  export function runConvex(args) {
 -    return execFileSync(process.execPath, [convexBinPath(), ...args], {
 +    return execFileSync(process.execPath, convexArgs(args), {
          encoding: "utf-8",
          stdio: ["pipe", "pipe", "pipe"],
-@@ -21,5 +26,5 @@
+     }).trim();
+ }
  export function runConvexAsync(args, options = {}) {
      return new Promise((resolve, reject) => {
 -        execFile(process.execPath, [convexBinPath(), ...args], { encoding: "utf-8" }, (error, stdout, stderr) => {
 +        execFile(process.execPath, convexArgs(args), { encoding: "utf-8" }, (error, stdout, stderr) => {
              if (error) {
                  // Callers that probe optional components (e.g. resolving a legacy
-@@ -37,5 +42,5 @@
+                 // instance name) pass quiet so an expected miss isn't logged as a
+@@ -36,7 +41,7 @@ export function runConvexAsync(args, options = {}) {
+     });
  }
  export function spawnConvex(args) {
 -    return spawnSync(process.execPath, [convexBinPath(), ...args], {
 +    return spawnSync(process.execPath, convexArgs(args), {
          stdio: "inherit",
      }).status;
+ }
+--- a/dist/cli/deploy.js
++++ b/dist/cli/deploy.js
+@@ -35,6 +35,7 @@ Options:
+       --spa                   Enable SPA fallback (default)
+       --cdn                   Use the legacy convex-fs integration
+       --cdn-delete-function <name>  Legacy app function that deletes CDN blobs
++  -j, --concurrency <n>       Number of parallel uploads (default: 32)
+   -h, --help                  Show this help message
+ 
+ Deployment Flow:
 --- a/dist/cli/upload.js
 +++ b/dist/cli/upload.js
-@@ -517,4 +517,5 @@
+@@ -14,7 +14,7 @@
+  *   --spa / --no-spa         Enable or disable SPA fallback
+  *   --cdn                    Use the legacy convex-fs integration
+  *   --cdn-delete-function    App function that deletes old CDN blobs
+- *   --concurrency <n>        Parallel upload workers (default: 5)
++ *   --concurrency <n>        Parallel upload workers (default: 32)
+  *   --help                   Show help
+  */
+ import { readFileSync, readdirSync, existsSync } from "fs";
+@@ -44,7 +44,7 @@ Options:
+       --spa                   Enable SPA fallback for this deployment (default)
+       --cdn                   Use the legacy convex-fs integration
+       --cdn-delete-function <name>  Legacy app function that deletes CDN blobs
+-  -j, --concurrency <n>       Number of parallel uploads (default: 5)
++  -j, --concurrency <n>       Number of parallel uploads (default: 32)
+   -h, --help                  Show this help message
+ 
+ Examples:
+@@ -150,29 +150,44 @@ async function cleanUpAbandonedUploads(componentName, cdnDeleteFunction) {
+     let deletedFiles = 0;
+     let queuedBlobIds = 0;
+     try {
+-        let stagingDrained = false;
+-        for (let page = 0; page < MAX_MAINTENANCE_PAGES; page++) {
+-            const output = await convexRunAsync(componentName, "lib:cleanupAbandonedStaging", { limit: MAINTENANCE_PAGE_SIZE });
+-            const result = JSON.parse(output);
+-            if (typeof result.discarded !== "number" ||
+-                typeof result.deletedFiles !== "number" ||
+-                typeof result.queuedBlobIds !== "number") {
+-                throw new Error("Component returned invalid staging cleanup data");
+-            }
+-            discarded += result.discarded;
+-            deletedFiles += result.deletedFiles;
+-            queuedBlobIds += result.queuedBlobIds;
+-            if (result.discarded < MAINTENANCE_PAGE_SIZE) {
+-                stagingDrained = true;
+-                break;
+-            }
+-        }
+-        if (!stagingDrained) {
+-            console.warn("Warning: Staging cleanup reached its per-run maintenance limit; a later upload will continue it.");
+-        }
+-        deletedFiles += await cleanUpPendingStorage(componentName);
+-        deletedFiles += await cleanUpUnreferencedStorage(componentName, undefined, "desc");
+-        deletedFiles += await cleanUpUnreferencedStorage(componentName, undefined, "asc");
++        const [stagingResult, pendingDeleted, descDeleted, ascDeleted] = await Promise.all([
++            (async () => {
++                let stagingDiscarded = 0;
++                let stagingDeletedFiles = 0;
++                let stagingQueuedBlobIds = 0;
++                let stagingDrained = false;
++                for (let page = 0; page < MAX_MAINTENANCE_PAGES; page++) {
++                    const output = await convexRunAsync(componentName, "lib:cleanupAbandonedStaging", { limit: MAINTENANCE_PAGE_SIZE });
++                    const result = JSON.parse(output);
++                    if (typeof result.discarded !== "number" ||
++                        typeof result.deletedFiles !== "number" ||
++                        typeof result.queuedBlobIds !== "number") {
++                        throw new Error("Component returned invalid staging cleanup data");
++                    }
++                    stagingDiscarded += result.discarded;
++                    stagingDeletedFiles += result.deletedFiles;
++                    stagingQueuedBlobIds += result.queuedBlobIds;
++                    if (result.discarded < MAINTENANCE_PAGE_SIZE) {
++                        stagingDrained = true;
++                        break;
++                    }
++                }
++                if (!stagingDrained) {
++                    console.warn("Warning: Staging cleanup reached its per-run maintenance limit; a later upload will continue it.");
++                }
++                return {
++                    discarded: stagingDiscarded,
++                    deletedFiles: stagingDeletedFiles,
++                    queuedBlobIds: stagingQueuedBlobIds,
++                };
++            })(),
++            cleanUpPendingStorage(componentName),
++            cleanUpUnreferencedStorage(componentName, undefined, "desc"),
++            cleanUpUnreferencedStorage(componentName, undefined, "asc"),
++        ]);
++        discarded = stagingResult.discarded;
++        deletedFiles = stagingResult.deletedFiles + pendingDeleted + descDeleted + ascDeleted;
++        queuedBlobIds = stagingResult.queuedBlobIds;
+         if (discarded > 0 || deletedFiles > 0 || queuedBlobIds > 0) {
+             console.log(`Recovered ${discarded} abandoned manifest record(s), removed ${deletedFiles} old unreferenced file(s), and queued ${queuedBlobIds} CDN blob(s) for cleanup.`);
+         }
+@@ -350,9 +365,13 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+             // Keep both the Convex array value and the child-process stdout buffer
+             // bounded, even for a deployment with thousands of files.
+             console.log(`  Generating ${storageFiles.length} upload URLs...`);
+-            const uploadUrls = [];
++            const cliBatchConcurrency = Math.min(concurrency, 4);
++            const urlBatchCounts = [];
+             for (let offset = 0; offset < storageFiles.length; offset += UPLOAD_URL_BATCH_SIZE) {
+-                const count = Math.min(UPLOAD_URL_BATCH_SIZE, storageFiles.length - offset);
++                urlBatchCounts.push(Math.min(UPLOAD_URL_BATCH_SIZE, storageFiles.length - offset));
++            }
++            const urlBatches = new Array(urlBatchCounts.length);
++            await forEachWithConcurrency(urlBatchCounts, cliBatchConcurrency, async (count, batchIndex) => {
+                 const urlsOutput = await convexRunAsync(componentName, "lib:generateUploadUrls", { count });
+                 const batch = JSON.parse(urlsOutput);
+                 if (!Array.isArray(batch) ||
+@@ -360,8 +379,9 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+                     !batch.every((url) => typeof url === "string")) {
+                     throw new Error("Component returned invalid upload URLs");
+                 }
+-                uploadUrls.push(...batch);
+-            }
++                urlBatches[batchIndex] = batch;
++            });
++            const uploadUrls = urlBatches.flat();
+             // Step 2: Upload all files in parallel via fetch
+             const storageIds = new Array(storageFiles.length);
+             await forEachWithConcurrency(storageFiles, concurrency, async (file, idx) => {
+@@ -430,12 +450,12 @@ async function uploadWithConcurrency(files, componentName, deploymentId, useCdn,
+         const manifestChunks = chunkBySerializedArgument(allAssets, (assets) => ({
+             assets,
+         }));
+-        for (let index = 0; index < manifestChunks.length; index++) {
+-            console.log(`  Staging manifest chunk ${index + 1}/${manifestChunks.length}...`);
++        console.log(`  Staging ${manifestChunks.length} manifest chunk(s)...`);
++        await forEachWithConcurrency(manifestChunks, Math.min(concurrency, 4), async (assets) => {
+             await convexRunAsync(componentName, "lib:stageAssets", {
+-                assets: manifestChunks[index],
++                assets,
+             });
+-        }
++        });
+         // Publish the staged manifest, SPA setting, and old-asset GC in one
+         // mutation. The previous deployment stays intact if this call fails.
+         console.log("  Publishing deployment...");
+@@ -516,6 +536,7 @@ async function main() {
+     }
      // Set global prod flag
      useProd = args.prod;
 +    const envLabel = process.env.CONVEX_PREVIEW_NAME ? "preview" : useProd ? "production" : "development";
      // The component knows both its CONVEX_SITE_URL (where the app is served,
      // including the mount prefix) and CONVEX_CLOUD_URL (what the frontend
-@@ -525,5 +526,4 @@
+     // connects to). We fetch both in one call and trust neither hostname. This
+@@ -524,7 +545,6 @@ async function main() {
+     // Run build if requested
      if (args.build) {
          const basePath = new URL(componentSiteUrl).pathname || "/";
 -        const envLabel = useProd ? "production" : "development";
          console.log(`🔨 Building for ${envLabel}...`);
          console.log(`   Build command: ${args.buildCommand}`);
-@@ -578,5 +578,4 @@
+         console.log(`   VITE_CONVEX_URL=${convexUrl}`);
+@@ -577,7 +597,6 @@ async function main() {
+         process.exit(1);
      }
      await cleanUpAbandonedUploads(componentName, args.cdnDeleteFunction);
 -    const envLabel = useProd ? "production" : "development";
      console.log(`🚀 Deploying to ${envLabel} environment`);
      if (useCdn) {
+         console.log("☁️  CDN mode: non-HTML assets will be uploaded to convex-fs");
 --- a/dist/component/serving.js
 +++ b/dist/component/serving.js
-@@ -96,6 +96,8 @@
+@@ -96,6 +96,8 @@ export function hasFileExtension(path) {
  // non-letter avoids treating ordinary names such as `privacy-policy.html` as
  // content-addressed assets.
  export function isHashedAsset(path) {
