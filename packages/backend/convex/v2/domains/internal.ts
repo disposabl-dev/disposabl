@@ -472,7 +472,8 @@ export const verifyScheduled = internalAction({
         d.domain.toLowerCase() === data.domain.hostname &&
         d.requestDestination === "convexSite",
     );
-    if (match?.verificationTime === null || match?.verificationTime === undefined) {
+    if (!match) return null;
+    if (match.verificationTime === null || match.verificationTime === undefined) {
       await validateConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(() => null);
       const listed = await listConvexCustomDomains(tokenRes.data, data.domain.deploymentName).catch(
         () => null,
