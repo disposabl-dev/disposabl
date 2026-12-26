@@ -1154,6 +1154,55 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       );
       expect(pr42ClosureAfterDup?.reopenedAt).toBe(pr42ClosedAt + 10_000);
 
+      // A second close happening in the exact same second as a newly started reopened build (closedAt === reopenedAt)
+      // MUST archive the preview and keep the inclusive cutoff so that same-second build cannot publish later.
+      const pr42SecondBuildAt = pr42ClosedAt + 15_000;
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr42sameSec",
+          runId: 2041,
+          createdAt: pr42SecondBuildAt,
+          updatedAt: pr42SecondBuildAt,
+          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
+          platforms: ["web"],
+          type: "native",
+          status: "building",
+        },
+      });
+      expect(
+        (
+          await sendWebhook("pull_request", {
+            installation: { id: 101 },
+            repository: { id: repoId },
+            action: "closed",
+            pull_request: { number: 42, closed_at: new Date(pr42SecondBuildAt).toISOString() },
+          })
+        ).status,
+      ).toBe(204);
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
+      await t.mutation(internal.v2.deployments.internal.reportJob, {
+        event: {
+          repositoryId: repoId,
+          installationId: "101",
+          commitSha: "pr42sameSec",
+          runId: 2041,
+          createdAt: pr42SecondBuildAt,
+          updatedAt: pr42SecondBuildAt + 2_000,
+          preview: { branch: "refs/pull/42/merge", slug: "feat-cards-42" },
+          platforms: ["web"],
+          type: "native",
+          status: "success",
+          url: "https://preview-pr-42.convex.site",
+        },
+      });
+      await advanceTime(t, 1_000);
+      await t.finishInProgressScheduledFunctions();
+      expect((await t.run((ctx) => ctx.db.get("v2Previews", prPreview!.preview.previewId)))?.state.kind).toBe("archived");
+
       // Race 1: PR #55 closes WHILE its first build is still in progress (pending).
       // The closed pending row is hidden from list/previewCount, and when the pre-close build finishes it pauses immediately.
       await t.mutation(internal.v2.deployments.internal.reportJob, {
@@ -1358,6 +1407,7 @@ describe("v2 apps CRUD, previews, and deployments", () => {
       );
       expect(branchClosure?.closedAt).toBe(Date.parse(branchDeleteCheckedAt));
       expect(pausedDeployments).toEqual([
+        "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-42.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-55.convex.cloud/api/v1/pause_deployment",
         "https://preview-pr-66.convex.cloud/api/v1/pause_deployment",
