@@ -11,11 +11,15 @@
     "dev": "bun --env-file=.env --env-file=.env.local turbo run dev",
     "dev:web": "bun --env-file=.env --env-file=.env.local turbo run dev --filter=app",
     "build": "bun --env-file=.env --env-file=.env.local turbo run build",
+    "test:e2e": "E2E_TELEMETRY_DISABLED=1 e2e run",
     "verify:proof": "bun scripts/verify-proof.ts"
   },
   "devDependencies": {
     "@disposabl/kit": "^1.14.0",
+    "@e2e-dev/html-reporter": "^0.0.4",
+    "@e2e-dev/web": "^0.17.2",
     "convex": "^1.52.0",
+    "e2e": "^0.26.1",
     "turbo": "2.11.14"
   },
   "patchedDependencies": {

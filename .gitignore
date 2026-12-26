@@ -15,6 +15,7 @@ node_modules/
 
 # Local verification proofs
 .verify/
+.e2e/
 
 # Generated daily changelog
 packages/disposabl-kit/changelog.generated.ts
