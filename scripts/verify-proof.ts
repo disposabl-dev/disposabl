@@ -11,7 +11,7 @@
  *   [--viewports mobile,desktop] [--themes dark,light] [--steps <file.json|json>] [--save-flow <file.json>]
  *   [--max-seconds <n>] [--max-bytes <n>] [--preview-url <url>] [--before-url <url>]
  *   [--producer agent-peach|agent-web|dev-local|ci-smoke] [--red-on-base] [--allow-fallback]
- *   [--pr <number>] [--summary <text>] [--out <dir>] [--attach-preview <appId:slug>] [--post-pr]
+ *   [--pr <number>] [--summary <text>] [--out <dir>] [--post-pr]
  */
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
@@ -2138,84 +2138,6 @@ function buildMarkdown(opts: {
   return `${lines.join('\n').trimEnd()}\n`
 }
 
-async function attachToPreview(
-  target: string,
-  after: StageResult,
-  before: StageResult | null,
-  video: ProofVideo | null,
-  manifest: ProofManifestV2,
-  summary: string | undefined,
-  repoRoot: string,
-) {
-  const [appId, previewSlug] = target.split(':')
-  if (!appId || !previewSlug) throw new Error('--attach-preview expects <appId>:<previewSlug>')
-  const uploadFile = async (filePath: string) => {
-    const urlRes = await runCmdAsync(['disposabl', 'previews', 'create-proof-upload-url', '--no-update'], repoRoot, 30_000)
-    if (!urlRes.ok) throw new Error(`create-proof-upload-url failed: ${urlRes.stderr || urlRes.stdout}`)
-    const up = parseJsonSafe(urlRes.stdout)
-    if (typeof up?.uploadUrl !== 'string') return null
-    const res = await fetch(up.uploadUrl, { method: 'POST', headers: { 'Content-Type': inferMimeType(filePath) }, body: readFileSync(filePath) })
-    if (!res.ok) throw new Error(`Proof upload failed (HTTP ${res.status}) for ${basename(filePath)}`)
-    return ((await res.json().catch(() => null)) as { storageId?: string } | null)?.storageId ?? null
-  }
-  const allImages = [...(before?.images ?? []), ...after.images]
-  const uploaded = (
-    await Promise.all([
-      video && existsSync(video.file)
-        ? uploadFile(video.file).then((s) => (s ? ((video.storageId = s), { storageId: s, label: video.label, device: 'video', stage: 'after' as const }) : null))
-        : Promise.resolve(null),
-      ...allImages.map((img) =>
-        uploadFile(img.file).then((s) => (s ? ((img.storageId = s), { storageId: s, label: img.label, device: img.device, stage: img.stage }) : null)),
-      ),
-    ])
-  ).filter((x): x is { storageId: string; label: string; device: string; stage: 'before' | 'after' } => x !== null)
-
-  const payload = {
-    appId,
-    previewSlug,
-    proofs: uploaded,
-    verification: {
-      ...(summary && { summary }),
-      ...(before && { baseRef: before.ref }),
-      baseSha: manifest.baseSha,
-      commitSha: after.fullSha,
-      producer: manifest.producer,
-      confidenceScore: manifest.confidence.score,
-      mergeTier: manifest.confidence.tier,
-      verdict: manifest.confidence.verdict,
-      checks: {
-        checkErrors: after.checks.checkErrors,
-        verifyPassed: after.checks.verifyPassed,
-        verifyFailed: after.checks.verifyFailed,
-        overflows: after.checks.overflows,
-        ...(after.checks.slowFramePct !== null && { slowFramePct: after.checks.slowFramePct }),
-        ...(after.checks.consoleErrors !== null && { consoleErrors: after.checks.consoleErrors }),
-        ...(after.checks.propertyTestsPassed !== null && { propertyTestsPassed: after.checks.propertyTestsPassed }),
-        ...(after.checks.propertyTestsFailed !== null && { propertyTestsFailed: after.checks.propertyTestsFailed }),
-        ...(after.checks.designScore !== null && { designScore: after.checks.designScore }),
-        ...(after.checks.p0Count !== null && { p0Count: after.checks.p0Count }),
-        ...(after.checks.p1Count !== null && { p1Count: after.checks.p1Count }),
-        assertionsPassed: after.checks.assertionsPassed,
-        assertionsFailed: after.checks.assertionsFailed,
-      },
-    },
-  }
-  const attachRes = runCmd(['disposabl', 'previews', 'attach-proof', '--no-update', '--json', JSON.stringify(payload)], repoRoot, 30_000)
-  if (!attachRes.ok) {
-    throw new Error(`disposabl previews attach-proof failed (${attachRes.code}): ${attachRes.stderr || attachRes.stdout}`)
-  }
-  const attachJson = parseJsonSafe(attachRes.stdout)
-  const proofUrls = Array.isArray(attachJson?.proofUrls) ? (attachJson.proofUrls as Array<{ storageId?: string; url?: string }>) : []
-  if (video?.storageId) {
-    const u = proofUrls.find((x) => x.storageId === video.storageId)?.url
-    if (u) video.url = u
-  }
-  for (const img of allImages) {
-    const u = proofUrls.find((x) => x.storageId === img.storageId)?.url
-    if (u) img.url = u
-  }
-}
-
 const ghSupportsAttach = (cwd: string) => {
   const h = runCmd(['gh', 'pr', 'comment', '--help'], cwd, 10_000)
   return h.ok && h.stdout.includes('--attach')
@@ -2681,7 +2603,6 @@ async function main() {
   const maxBytesRaw = Number(getFlag(argv, '--max-bytes'))
   const maxBytes = Number.isFinite(maxBytesRaw) && maxBytesRaw > 0 ? maxBytesRaw : undefined
   const summary = getFlag(argv, '--summary')
-  const attachTarget = getFlag(argv, '--attach-preview')
   const explicitProducer = getFlag(argv, '--producer') as ProofProducer | undefined
   const producer: ProofProducer =
     explicitProducer ?? (mode === 'ci-smoke' ? 'ci-smoke' : !skipPeach ? 'agent-peach' : previewUrl ? 'agent-web' : 'dev-local')
@@ -2785,8 +2706,6 @@ async function main() {
     prBody: process.env.PR_BODY,
     labels,
   })
-
-  if (attachTarget) await attachToPreview(attachTarget, after, before, video, manifest, summary, repoRoot)
 
   // Save reusable zero-LLM deterministic replay flow when --save-flow is passed and all steps succeeded.
   if (saveFlowPath && steps?.length && after.stepTrace.every((s) => s.ok) && after.checks.assertionsFailed === 0) {

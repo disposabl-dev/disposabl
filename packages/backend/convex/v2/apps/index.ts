@@ -9,11 +9,11 @@ import { MAX_APP_ICON_BYTES } from "../lib/core";
 import { resolveAppAccess } from "./access";
 import {
   createActionFields,
-  createAppFields,
   deleteAppResult,
   preflightActionFields,
   presentV2App,
   presentV2AppSummary,
+  startCreateFields,
   updateAppFields,
   v2AppMemberView,
   v2AppPreflightResult,
@@ -38,7 +38,7 @@ export const createIconUploadUrl = mutation({
 });
 
 export const startCreate = mutation({
-  args: createAppFields,
+  args: startCreateFields,
   returns: v2AppView,
   handler: async (ctx, args): Promise<V2AppView> =>
     ctx.runMutation(internal.v2.apps.internal.startCreate, { ...args, userId: await requireUserId(ctx) }),

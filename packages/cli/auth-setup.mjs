@@ -120,7 +120,9 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
 
     let body;
     if (provider === "apple") {
-      if (sub === "enable") {
+      if (sub === "disable") {
+        body = { appId, appleAuthDisabled: true, sync };
+      } else {
         // Run sequentially so CLI key rotation never races across parallel requests.
         const current = await callApi("v2/connections/getApp", "GET", { appId });
         const account = await callApi("v2/connections/get", "GET", {});
@@ -129,17 +131,20 @@ export async function runAuthSetupCommand({ bin, tail, showHelp, callApi, output
             `No Sign in with Apple key saved for this app or account. Run \`${bin} auth connect-apple --key <AuthKey_*.p8> --team <TEAM_ID>\` first.`,
           );
         }
+        if (!opts["--services-id"] && !current?.appleAuth?.servicesId) {
+          throw new Error(
+            `Apple Services ID is required. Pass --services-id <ID>, e.g. \`${bin} auth enable apple --app ${opts["--app"]} --services-id dev.example.auth\`.`,
+          );
+        }
+        body = {
+          appId,
+          appleAuthDisabled: false,
+          ...(opts["--services-id"] ? { appleAuth: { servicesId: opts["--services-id"] } } : {}),
+          sync,
+        };
       }
-      body = {
-        appId,
-        appleAuth:
-          sub === "enable"
-            ? { ...(opts["--services-id"] ? { servicesId: opts["--services-id"] } : {}) }
-            : null,
-        sync,
-      };
     } else if (sub === "disable") {
-      body = { appId, googleAuthDisabled: true, googleAuth: null, sync };
+      body = { appId, googleAuthDisabled: true, sync };
     } else {
       const file = opts["--file"] ? readLocalFile(opts["--file"]) : null;
       const hasCustom = !opts["--account"] && Boolean(file || opts["--client-id"] || opts["--client-secret"]);

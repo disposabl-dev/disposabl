@@ -38,7 +38,7 @@ import { collectGoogleSecrets, resolveGoogleAuth, sealAndroidKeystore, sealGoogl
 
 const EXPIRED_MSG = "Invalid or expired connection link. Request a new link from Disposabl.";
 const ACCOUNT_SLOTS = ["github", "convex", "cloudflare", "googleAuth", "play", "appleAuth", "apple"] as const;
-const APP_SLOTS = ["appleAuth", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
+const APP_SLOTS = ["appleAuth", "appleAuthDisabled", "googleAuth", "googleAuthDisabled", "androidKeystore"] as const;
 
 type FlowCtx = JobCtx<DataModel> & InternalCtx;
 type OAuthProvider = Infer<typeof oauthProvider>;
@@ -279,6 +279,7 @@ export const patchApp = internalMutation({
     userId: v.id("users"),
     appId: v.id("v2Apps"),
     appleAuth: v.optional(v.union(appAppleAuthPatchArg, v.null())),
+    appleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     googleAuth: v.optional(v.union(v2GoogleAuth, v.null())),
     googleAuthDisabled: v.optional(v.union(v.boolean(), v.null())),
     androidKeystore: v.optional(v.union(v2AndroidKeystore, v.null())),
@@ -538,31 +539,41 @@ export const setApp = platform.internalAction({
     userId: v.id("users"),
     appId: v.id("v2Apps"),
     appleAuth: v.optional(v.union(appAppleAuthArg, v.null())),
+    appleAuthDisabled: v.optional(v.boolean()),
     googleAuth: v.optional(v.union(googleAuthArg, v.null())),
     googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(v.union(keystoreArg, v.null())),
     sync: v.optional(v.boolean()),
   },
   returns: v.object({ appId: v.id("v2Apps"), synced: v.optional(syncView) }),
-  handler: async (ctx, { userId, appId, appleAuth, googleAuth, googleAuthDisabled, androidKeystore, sync }): Promise<{ appId: Id<"v2Apps">; synced?: Infer<typeof syncView> }> => {
+  handler: async (ctx, { userId, appId, appleAuth, appleAuthDisabled, googleAuth, googleAuthDisabled, androidKeystore, sync }): Promise<{ appId: Id<"v2Apps">; synced?: Infer<typeof syncView> }> => {
     ensure(await ctx.runQuery(internal.v2.connections.internal.getAppContext, { userId, appId }), "App not found.", 404);
     const [aAuth, gAuth, ks] = await Promise.all([
       nullable(appleAuth, (input) => sealAppAppleAuth(userId, appId, input)),
       nullable(googleAuth, (input) => sealGoogleAuth(userId, SCOPES.appGoogleAuth(appId), input)),
       nullable(androidKeystore, (input) => sealAndroidKeystore(userId, appId, input)),
     ]);
+    const aDisabled =
+      appleAuthDisabled !== undefined ? (appleAuthDisabled ? true : null) : aAuth !== undefined ? null : undefined;
     const gDisabled =
       googleAuthDisabled !== undefined ? (googleAuthDisabled ? true : null) : gAuth ? null : undefined;
     await ctx.runMutation(internal.v2.connections.internal.patchApp, {
       userId,
       appId,
-      ...defined({ appleAuth: aAuth, googleAuth: gAuth, googleAuthDisabled: gDisabled, androidKeystore: ks }),
+      ...defined({
+        appleAuth: aAuth,
+        appleAuthDisabled: aDisabled,
+        googleAuth: gAuth,
+        googleAuthDisabled: gDisabled,
+        androidKeystore: ks,
+      }),
     });
     return sync
       ? {
           appId,
           synced: await runAppSync(ctx, userId, appId, {
-            clearUnconfiguredAuth: aAuth === null || gAuth === null || googleAuthDisabled === true,
+            clearUnconfiguredAuth:
+              aAuth === null || appleAuthDisabled === true || gAuth === null || googleAuthDisabled === true,
             clearRemovedKeystore: ks === null,
           }),
         }

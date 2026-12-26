@@ -3290,12 +3290,12 @@
               "public"
             ]
           },
+          "idempotencyKey": {
+            "type": "string"
+          },
           "iconStorageId": {
             "type": "string",
             "description": "ID of a document in \"_storage\""
-          },
-          "idempotencyKey": {
-            "type": "string"
           },
           "iconSvg": {
             "type": "string"
@@ -5089,10 +5089,6 @@
               "public"
             ]
           },
-          "iconStorageId": {
-            "type": "string",
-            "description": "ID of a document in \"_storage\""
-          },
           "idempotencyKey": {
             "type": "string"
           }
@@ -6656,6 +6652,9 @@
                 "type": "null"
               }
             ]
+          },
+          "appleAuthDisabled": {
+            "type": "boolean"
           },
           "googleAuth": {
             "anyOf": [

@@ -82,6 +82,7 @@ export type AppSettingsPayload = {
       enabled: boolean
       servicesId?: string
       usesAccountDefault: boolean
+      hasAppKey?: boolean
       ready: boolean
       missingReason?: string
     }

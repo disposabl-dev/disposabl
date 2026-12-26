@@ -67,6 +67,7 @@ export const setApp = action({
   args: {
     appId: v.id("v2Apps"),
     appleAuth: v.optional(v.union(appAppleAuthArg, v.null())),
+    appleAuthDisabled: v.optional(v.boolean()),
     googleAuth: v.optional(v.union(googleAuthArg, v.null())),
     googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(v.union(keystoreArg, v.null())),

@@ -135,7 +135,9 @@ function AppSettingsContent({
   // Google auth state
   const [googleMode, setGoogleMode] = useState<'account' | 'custom'>(payload.auth.google.mode)
   const [googleJson, setGoogleJson] = useState('')
-  const [googleClientId, setGoogleClientId] = useState('')
+  const [googleClientId, setGoogleClientId] = useState(
+    payload.auth.google.mode === 'custom' ? (payload.auth.google.clientId ?? '') : '',
+  )
   const [googleClientSecret, setGoogleClientSecret] = useState('')
   const [googleBusy, setGoogleBusy] = useState(false)
   const [googleError, setGoogleError] = useState<string | null>(null)
@@ -345,15 +347,21 @@ function AppSettingsContent({
                 <div className="ds-col" style={{ gap: 2, minWidth: 0 }}>
                   <span className="ds-settings-row-title">Sign in with Apple</span>
                   <span className="ds-settings-row-sub">
-                    {payload.accountConnections.apple
-                      ? `Account Team ${payload.accountConnections.apple.teamId} · Key ${payload.accountConnections.apple.keyId}`
-                      : 'Needs Apple Sign-In key in Connections'}
+                    {payload.auth.apple.hasAppKey
+                      ? 'Using app-specific Apple Sign-In key'
+                      : payload.accountConnections.apple
+                        ? `Account Team ${payload.accountConnections.apple.teamId} · Key ${payload.accountConnections.apple.keyId}`
+                        : 'Needs Apple Sign-In key in Connections'}
                   </span>
                 </div>
               </div>
               <Switch.Root
                 aria-label="Enable Sign in with Apple"
-                disabled={!liveMode || appleBusy || !payload.accountConnections.apple}
+                disabled={
+                  !liveMode ||
+                  appleBusy ||
+                  (!payload.accountConnections.apple && !payload.auth.apple.hasAppKey)
+                }
                 checked={payload.auth.apple.enabled}
                 onCheckedChange={(next) => void handleToggleApple(next)}
               >
@@ -362,7 +370,7 @@ function AppSettingsContent({
             </div>
 
             <div className="ds-settings-editor">
-              {!payload.accountConnections.apple ? (
+              {!payload.accountConnections.apple && !payload.auth.apple.hasAppKey ? (
                 <div className="ds-row-between" style={{ gap: 10 }}>
                   <span style={{ fontSize: 12.5, color: 'var(--ds-ink-secondary)' }}>
                     Save your Team ID and .p8 key once in Account Connections to reuse across every
@@ -384,7 +392,7 @@ function AppSettingsContent({
                   <div className="ds-settings-field">
                     <span>
                       Services ID{' '}
-                      {payload.accountConnections.apple.defaultServicesId
+                      {payload.accountConnections.apple?.defaultServicesId
                         ? `(optional — defaults to ${payload.accountConnections.apple.defaultServicesId})`
                         : '(required)'}
                     </span>
@@ -394,7 +402,7 @@ function AppSettingsContent({
                         className="ds-settings-input ds-mono"
                         style={{ flex: 1 }}
                         placeholder={
-                          payload.accountConnections.apple.defaultServicesId ||
+                          payload.accountConnections.apple?.defaultServicesId ||
                           `dev.${app.slug.replace(/[^a-z0-9]/gi, '')}.auth`
                         }
                         autoCapitalize="none"
@@ -923,6 +931,7 @@ function LiveAppSettingsModalBody({
         enabled: v2Conn.appleAuth.ready,
         ...(v2Conn.appleAuth.servicesId ? { servicesId: v2Conn.appleAuth.servicesId } : {}),
         usesAccountDefault: false,
+        hasAppKey: v2Conn.appleAuth.source === 'app',
         ready: v2Conn.appleAuth.ready,
         ...(!v2Conn.appleAuth.ready
           ? { missingReason: 'Configure Apple sign-in credentials to enable.' }
@@ -932,7 +941,7 @@ function LiveAppSettingsModalBody({
         enabled: v2Conn.googleAuth.ready,
         mode: v2Conn.googleAuth.source === 'app' ? 'custom' : 'account',
         ...(v2Conn.googleAuth.clientId ? { clientId: v2Conn.googleAuth.clientId } : {}),
-        hasSecret: v2Conn.googleAuth.ready,
+        hasSecret: v2Conn.googleAuth.source === 'app' || v2Conn.googleAuth.ready,
         ready: v2Conn.googleAuth.ready,
         ...(!v2Conn.googleAuth.ready
           ? { missingReason: 'Configure Google OAuth credentials to enable.' }
@@ -955,11 +964,19 @@ function LiveAppSettingsModalBody({
       actions={{
         configureAuth: async (args) => {
           if (args.provider === 'apple') {
+            if (!args.enabled) {
+              const res = await setAppConn({ appId, appleAuthDisabled: true, sync: true })
+              return { syncedVars: res.synced?.convexSynced ?? [] }
+            }
+            if (!args.servicesId && !v2Conn.appleAuth.servicesId) {
+              throw new Error('Apple Services ID is required.')
+            }
             const res = await setAppConn({
               appId,
-              appleAuth: args.enabled
-                ? { ...(args.servicesId ? { servicesId: args.servicesId } : {}) }
-                : null,
+              appleAuthDisabled: false,
+              ...(args.servicesId && args.servicesId !== v2Conn.appleAuth.servicesId
+                ? { appleAuth: { servicesId: args.servicesId } }
+                : {}),
               sync: true,
             })
             return { syncedVars: res.synced?.convexSynced ?? [] }
@@ -969,7 +986,6 @@ function LiveAppSettingsModalBody({
             const res = await setAppConn({
               appId,
               googleAuthDisabled: true,
-              googleAuth: null,
               sync: true,
             })
             return { syncedVars: res.synced?.convexSynced ?? [] }

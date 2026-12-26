@@ -48,13 +48,17 @@ import {
 const WAIT_TIMEOUT_MS = 25_000;
 const MAX_APP_MEMBERS = 50;
 
-export const createAppFields = {
+export const startCreateFields = {
   name: v.string(),
   platforms: v.optional(v.array(platformValidator)),
   features: v.optional(v.array(appFeature)),
   visibility: v.optional(appVisibility),
-  iconStorageId: v.optional(v.id("_storage")),
   idempotencyKey: v.optional(v.string()),
+};
+
+export const createAppFields = {
+  ...startCreateFields,
+  iconStorageId: v.optional(v.id("_storage")),
 };
 
 export const createActionFields = {
@@ -239,14 +243,13 @@ export async function presentV2AppSummary(
   };
 }
 
-async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">, opts?: { allowSvg?: boolean }) {
+async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">) {
   const meta = await ctx.db.system.get("_storage", iconStorageId);
   ensure(meta, "Uploaded app icon not found.", 400);
   ensure(meta.size <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
   const contentType = meta.contentType?.split(";", 1)[0].trim().toLowerCase() ?? "";
   ensure(ALLOWED_APP_ICON_TYPES.has(contentType), "App icon must be a PNG, JPEG, WebP, or SVG image.", 400);
   if (contentType === "image/svg+xml") {
-    ensure(opts?.allowSvg !== false, "Upload SVG icons via v2/apps/create or v2/apps/update so they can be sanitized.", 400);
     ensure(meta.size <= MAX_APP_ICON_SVG_BYTES, "App icon SVG must be 64 KB or smaller.", 400);
   }
 }
@@ -254,38 +257,18 @@ async function validateIcon(ctx: QueryCtx, iconStorageId: Id<"_storage">, opts?:
 async function inspectUploadedIcon(
   ctx: ActionCtx,
   storageId: Id<"_storage">,
-  opts: { rewrite: boolean; appId?: Id<"v2Apps"> },
-): Promise<{ storageId: Id<"_storage">; newBlobId?: Id<"_storage">; originalId?: Id<"_storage"> }> {
+  opts: { clone: boolean },
+): Promise<{ storageId: Id<"_storage">; createdBlobId?: Id<"_storage"> }> {
   const blob = await ctx.storage.get(storageId);
   ensure(blob, "Uploaded app icon not found.", 400);
-  const fail = async (err: unknown): Promise<never> => {
-    if (opts.rewrite) {
-      await ctx
-        .runMutation(internal.v2.apps.internal.deleteTempIcon, {
-          storageId,
-          ...(opts.appId ? { appId: opts.appId } : {}),
-        })
-        .catch(() => {});
-    }
-    throw err;
-  };
-  if (blob.size > MAX_APP_ICON_BYTES) {
-    await fail(new HttpError("App icon must be 5 MB or smaller.", 400));
-  }
+  ensure(blob.size <= MAX_APP_ICON_BYTES, "App icon must be 5 MB or smaller.", 400);
   const bytes = new Uint8Array(await blob.arrayBuffer());
-  let parsed: { bytes: Uint8Array<ArrayBuffer>; contentType: string };
-  try {
-    parsed = validateIconBytes(bytes, blob.type);
-  } catch (err) {
-    return fail(err);
-  }
-  if (!opts.rewrite) return { storageId };
-  const declared = blob.type.split(";", 1)[0].trim().toLowerCase();
-  if (parsed.contentType === "image/svg+xml" || parsed.contentType !== declared) {
-    const cleanId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
-    return { storageId: cleanId, newBlobId: cleanId, originalId: storageId };
-  }
-  return { storageId };
+  const parsed = validateIconBytes(bytes, blob.type);
+  if (!opts.clone) return { storageId };
+  // Always write validated/sanitized bytes into a fresh app-owned blob and never delete
+  // caller-supplied storageIds (Convex _storage IDs are not user-scoped).
+  const cleanId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
+  return { storageId: cleanId, createdBlobId: cleanId };
 }
 
 export async function allocateSlug(ctx: QueryCtx, name: string, from = 1): Promise<{ slug: string; attempt: number } | null> {
@@ -356,6 +339,7 @@ export const getOwned = internalQuery({
       _id: v.id("v2Apps"),
       name: v.string(),
       slug: v.string(),
+      iconStorageId: v.optional(v.id("_storage")),
       convexProjectId: v.optional(v.number()),
       convexSiteUrl: v.optional(v.string()),
     }),
@@ -369,6 +353,7 @@ export const getOwned = internalQuery({
       _id: app._id,
       name: app.name,
       slug: app.state.slug,
+      ...(app.iconStorageId ? { iconStorageId: app.iconStorageId } : {}),
       ...(cx ? { convexProjectId: cx.projectId, convexSiteUrl: cx.siteUrl } : {}),
     };
   },
@@ -917,7 +902,6 @@ async function startCreateImpl(
     iconStorageId?: Id<"_storage">;
     idempotencyKey?: string;
   },
-  opts: { allowSvg: boolean },
 ): Promise<V2AppView> {
   const name = validateAppName(input.name);
   ensure(await ctx.db.get("users", input.userId), "Account unavailable.", 404);
@@ -943,7 +927,7 @@ async function startCreateImpl(
     400,
   );
 
-  if (input.iconStorageId) await validateIcon(ctx, input.iconStorageId, { allowSvg: opts.allowSvg });
+  if (input.iconStorageId) await validateIcon(ctx, input.iconStorageId);
 
   const allocated = await allocateSlug(ctx, name, 1);
   ensure(allocated, `Could not allocate a unique slug for "${name}". Choose a different app name.`, 409);
@@ -978,15 +962,15 @@ async function startCreateImpl(
 export const startCreate = platform.internalMutation({
   platforms: true,
   description: "Start resumable creation of a v2 app (reserves slug immediately and provisions GitHub, Convex, and secrets asynchronously).",
-  args: { userId: v.id("users"), ...createAppFields },
+  args: { userId: v.id("users"), ...startCreateFields },
   returns: v2AppView,
-  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input, { allowSvg: false }),
+  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input),
 });
 
 export const startCreateVerified = internalMutation({
   args: { userId: v.id("users"), ...createAppFields },
   returns: v2AppView,
-  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input, { allowSvg: true }),
+  handler: (ctx, input): Promise<V2AppView> => startCreateImpl(ctx, input),
 });
 
 export const retryCreate = platform.internalMutation({
@@ -1138,7 +1122,7 @@ async function runPreflight(
   let inlineIcon: { bytes: Uint8Array<ArrayBuffer>; contentType: string } | undefined;
   if (input.iconStorageId && inputIssues.length === 0) {
     try {
-      await inspectUploadedIcon(ctx, input.iconStorageId, { rewrite: false });
+      await inspectUploadedIcon(ctx, input.iconStorageId, { clone: false });
     } catch (err) {
       inputIssues.push({ errorCode: "invalid_input", message: extractErrorMessage(err, "Invalid app icon.") });
     }
@@ -1390,14 +1374,12 @@ export const create = platform.internalAction({
       throw new ConvexError(failures.map((f) => `[${f.errorCode}] ${f.message}`).join(" "));
     }
 
-    let iconStorageId = fields.iconStorageId;
+    let iconStorageId: Id<"_storage"> | undefined;
     let uploadedIconId: Id<"_storage"> | undefined;
-    let replacedOriginalIconId: Id<"_storage"> | undefined;
-    if (iconStorageId) {
-      const checked = await inspectUploadedIcon(ctx, iconStorageId, { rewrite: true });
+    if (fields.iconStorageId) {
+      const checked = await inspectUploadedIcon(ctx, fields.iconStorageId, { clone: true });
       iconStorageId = checked.storageId;
-      uploadedIconId = checked.newBlobId;
-      replacedOriginalIconId = checked.originalId;
+      uploadedIconId = checked.createdBlobId;
     } else if (gate.inlineIcon !== undefined) {
       uploadedIconId = await ctx.storage.store(new Blob([gate.inlineIcon.bytes], { type: gate.inlineIcon.contentType }));
       iconStorageId = uploadedIconId;
@@ -1416,11 +1398,6 @@ export const create = platform.internalAction({
     if (uploadedIconId) {
       await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId: view.appId }).catch(() => {});
     }
-    if (replacedOriginalIconId && replacedOriginalIconId !== iconStorageId) {
-      await ctx
-        .runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: replacedOriginalIconId, appId: view.appId })
-        .catch(() => {});
-    }
 
     return wait ? waitForCreate(ctx, fields.userId, view) : view;
   },
@@ -1432,21 +1409,20 @@ export const update = platform.internalAction({
   args: { userId: v.id("users"), ...updateAppFields },
   returns: v2AppView,
   handler: async (ctx, { userId, appId, name, platforms, features, visibility, iconStorageId, iconSvg, iconDataUrl, clearIcon }): Promise<V2AppView> => {
-    ensure(await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId }), "App not found.", 404);
-    let nextIconId = iconStorageId;
+    const owned = await ctx.runQuery(internal.v2.apps.internal.getOwned, { userId, appId });
+    ensure(owned, "App not found.", 404);
+    let nextIconId: Id<"_storage"> | undefined;
     let uploadedIconId: Id<"_storage"> | undefined;
-    let replacedOriginalIconId: Id<"_storage"> | undefined;
     if (!clearIcon) {
-      if (nextIconId) {
-        const checked = await inspectUploadedIcon(ctx, nextIconId, { rewrite: true, appId });
+      if (iconStorageId && iconStorageId !== owned.iconStorageId) {
+        const checked = await inspectUploadedIcon(ctx, iconStorageId, { clone: true });
         nextIconId = checked.storageId;
-        uploadedIconId = checked.newBlobId;
-        replacedOriginalIconId = checked.originalId;
-      } else if (iconDataUrl !== undefined) {
+        uploadedIconId = checked.createdBlobId;
+      } else if (!iconStorageId && iconDataUrl !== undefined) {
         const parsed = parseIconDataUrl(iconDataUrl);
         uploadedIconId = await ctx.storage.store(new Blob([parsed.bytes], { type: parsed.contentType }));
         nextIconId = uploadedIconId;
-      } else if (iconSvg !== undefined) {
+      } else if (!iconStorageId && iconSvg !== undefined) {
         const cleanSvg = sanitizeSvgIcon(iconSvg);
         uploadedIconId = await ctx.storage.store(new Blob([cleanSvg], { type: "image/svg+xml" }));
         nextIconId = uploadedIconId;
@@ -1471,11 +1447,6 @@ export const update = platform.internalAction({
     }
     if (uploadedIconId) {
       await ctx.runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: uploadedIconId, appId }).catch(() => {});
-    }
-    if (replacedOriginalIconId && replacedOriginalIconId !== nextIconId) {
-      await ctx
-        .runMutation(internal.v2.apps.internal.deleteTempIcon, { storageId: replacedOriginalIconId, appId })
-        .catch(() => {});
     }
 
     let createdKeystore = false;

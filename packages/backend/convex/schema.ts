@@ -99,6 +99,7 @@ export default defineSchema({
   v2AppConnections: defineTable({
     appId: v.id("v2Apps"),
     appleAuth: v.optional(v2AppAppleAuth),
+    appleAuthDisabled: v.optional(v.boolean()),
     googleAuth: v.optional(v2GoogleAuth),
     googleAuthDisabled: v.optional(v.boolean()),
     androidKeystore: v.optional(v2AndroidKeystore),

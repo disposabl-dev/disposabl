@@ -436,7 +436,7 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
       `https://signed.example/${ownerId}/prev_ios_file`,
     );
 
-    // 10. Disabling Google Sign-In on a v2 app persists opt-out even when account default exists
+    // 10. Disabling Google & Apple Sign-In preserves saved app credentials and separates enabled state from stored keys
     await t.run(async (ctx) => {
       const conn = await ctx.db
         .query("v2Connections")
@@ -450,18 +450,60 @@ describe("v2 app visibility, invites, showcase, and download authorization", () 
           },
         });
       }
+      await ctx.db.insert("v2AppConnections", {
+        appId,
+        googleAuth: {
+          clientId: "app-google-client-id",
+          clientSecret: await sealSecret(ownerId, `app:${appId}:googleAuth`, "app-secret-value"),
+        },
+        appleAuth: {
+          servicesId: "dev.secret.auth",
+          teamId: "TEAM123456",
+          keyId: "KEY1234567",
+          privateKey: await sealSecret(ownerId, `app:${appId}:appleAuth`, "-----BEGIN PRIVATE KEY-----\nTEST\n-----END PRIVATE KEY-----"),
+        },
+      });
     });
     const beforeDisable = await owner.query(api.v2.connections.index.getApp, { appId });
-    expect(beforeDisable?.googleAuth.ready).toBe(true);
+    expect(beforeDisable?.googleAuth).toEqual({
+      ready: true,
+      source: "app",
+      clientId: "app-google-client-id",
+    });
+    expect(beforeDisable?.appleAuth).toEqual({
+      ready: true,
+      source: "app",
+      servicesId: "dev.secret.auth",
+    });
     await owner.action(api.v2.connections.index.setApp, {
       appId,
-      googleAuth: null,
       googleAuthDisabled: true,
+      appleAuthDisabled: true,
       sync: false,
     });
     const afterDisable = await owner.query(api.v2.connections.index.getApp, { appId });
-    expect(afterDisable?.googleAuth.ready).toBe(false);
-    expect(afterDisable?.googleAuth.source).toBeNull();
+    expect(afterDisable?.googleAuth).toEqual({
+      ready: false,
+      source: "app",
+      clientId: "app-google-client-id",
+    });
+    expect(afterDisable?.appleAuth).toEqual({
+      ready: false,
+      source: "app",
+      servicesId: "dev.secret.auth",
+    });
+    await owner.action(api.v2.connections.index.setApp, {
+      appId,
+      googleAuthDisabled: false,
+      appleAuthDisabled: false,
+      sync: false,
+    });
+    const afterReenable = await owner.query(api.v2.connections.index.getApp, { appId });
+    expect(afterReenable?.googleAuth.ready).toBe(true);
+    expect(afterReenable?.googleAuth.source).toBe("app");
+    expect(afterReenable?.appleAuth.ready).toBe(true);
+    expect(afterReenable?.appleAuth.source).toBe("app");
+    expect(afterReenable?.appleAuth.servicesId).toBe("dev.secret.auth");
 
     // 11. Removing member revokes access immediately
     await owner.mutation(api.v2.apps.index.removeMember, { appId, memberId: readerMember.memberId });

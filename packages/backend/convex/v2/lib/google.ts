@@ -53,17 +53,14 @@ export function resolveGoogleAuth(
   account: Doc<"v2Connections"> | null,
   appConn: Doc<"v2AppConnections"> | null,
 ) {
-  if (appConn?.googleAuthDisabled) {
-    return { ready: false, source: null, clientId: undefined, creds: null };
-  }
   const source = appConn?.googleAuth ? ("app" as const) : account?.googleAuth ? ("account" as const) : null;
   const creds = source === "app"
     ? { clientId: appConn!.googleAuth!.clientId, clientSecret: appConn!.googleAuth!.clientSecret, scope: SCOPES.appGoogleAuth(app._id) }
     : source === "account"
       ? { clientId: account!.googleAuth!.clientId, clientSecret: account!.googleAuth!.clientSecret, scope: SCOPES.googleAuth }
       : null;
-  const ready = Boolean(creds);
-  return { ready, source, clientId: creds?.clientId, creds };
+  const ready = Boolean(creds) && !appConn?.googleAuthDisabled;
+  return { ready, source, clientId: creds?.clientId, creds: ready ? creds : null };
 }
 
 export async function collectGoogleSecrets(

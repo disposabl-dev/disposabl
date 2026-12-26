@@ -201,7 +201,7 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     expect(afterWebp.iconUrl).toBeTruthy();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", pngIconId))).toBeNull();
 
-    // 4. Update icon via uploaded iconStorageId (clean SVG preserves live blob on failed update, plus JPEG + rejects unsafe SVG / bogus bytes)
+    // 4. Update icon via uploaded iconStorageId clones into an isolated app-owned blob and NEVER deletes caller-supplied blobs
     const cleanSvgId = await t.run(async (ctx) =>
       ctx.storage.store(
         new Blob(['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>'], {
@@ -211,6 +211,8 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     );
     await authed.action(api.v2.apps.index.update, { appId, iconStorageId: cleanSvgId });
     const liveSvgId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    expect(liveSvgId).not.toBe(cleanSvgId);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", cleanSvgId))).not.toBeNull();
     expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).not.toBeNull();
     // Resubmitting current live SVG icon with an invalid name must NOT delete the live icon
     await expect(
@@ -226,7 +228,13 @@ describe("app branding, icons, package names, and artifact filenames", () => {
       iconStorageId: uploadedIconId,
     });
     expect(afterUpload.iconUrl).toBeTruthy();
+    const clonedJpegId = (await t.run((ctx) => ctx.db.get("v2Apps", appId)))!.iconStorageId!;
+    expect(clonedJpegId).not.toBe(uploadedIconId);
+    // Previous app-owned SVG blob was cleaned up, while caller-supplied JPEG blob remains untouched
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", liveSvgId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", uploadedIconId))).not.toBeNull();
 
+    // Rejected caller-supplied blobs (e.g. another user's attachment) must NEVER be deleted
     const unsafeSvgId = await t.run(async (ctx) =>
       ctx.storage.store(
         new Blob(['<svg viewBox="0 0 10 10"><script>alert(1)</script></svg>'], { type: "image/svg+xml" }),
@@ -235,22 +243,15 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     await expect(
       authed.action(api.v2.apps.index.update, { appId, iconStorageId: unsafeSvgId }),
     ).rejects.toThrow(/cannot contain scripts/i);
-    expect(await t.run((ctx) => ctx.db.system.get("_storage", unsafeSvgId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", unsafeSvgId))).not.toBeNull();
 
-    const spoofedPngId = await t.run(async (ctx) =>
+    const otherUsersFileId = await t.run(async (ctx) =>
       ctx.storage.store(new Blob([new Uint8Array([1, 2, 3, 4])], { type: "image/png" })),
     );
     await expect(
-      authed.action(api.v2.apps.index.update, { appId, iconStorageId: spoofedPngId }),
+      authed.action(api.v2.apps.index.update, { appId, iconStorageId: otherUsersFileId }),
     ).rejects.toThrow(/valid PNG, JPEG, WebP, or SVG/i);
-    expect(await t.run((ctx) => ctx.db.system.get("_storage", spoofedPngId))).toBeNull();
-
-    const rawSvgForStartCreate = await t.run(async (ctx) =>
-      ctx.storage.store(new Blob(['<svg viewBox="0 0 10 10"></svg>'], { type: "image/svg+xml" })),
-    );
-    await expect(
-      authed.mutation(api.v2.apps.index.startCreate, { name: "Raw Svg App", iconStorageId: rawSvgForStartCreate }),
-    ).rejects.toThrow(/sanitized/i);
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", otherUsersFileId))).not.toBeNull();
 
     // Gateway alias keeps gateway/index:resolve working alongside v2/gateway:resolve
     expect(await t.query(api.gateway.index.resolve, { hostname: "snowglobe-3d.disposabl.xyz" })).toEqual({
@@ -311,12 +312,13 @@ describe("app branding, icons, package names, and artifact filenames", () => {
     const androidDep = withBuild?.deployments.find((d) => d.platform === "android");
     expect(androidDep?.artifacts?.[0]?.name).toBe("SnowGlobe 3D.apk");
 
-    // 6. Purge cleans up the current icon storage file as well
+    // 6. Purge cleans up the app's own cloned icon blob without touching the original caller-supplied blob
     const { deleteSeq } = await t.mutation(internal.v2.apps.internal.beginDelete, { userId, appId });
     const purged = await t.mutation(internal.v2.apps.internal.purgeRecords, { userId, appId, deleteSeq });
     expect(purged.done).toBe(true);
     expect(purged.deletedFiles).toBe(1);
-    expect(await t.run((ctx) => ctx.db.system.get("_storage", uploadedIconId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", clonedJpegId))).toBeNull();
+    expect(await t.run((ctx) => ctx.db.system.get("_storage", uploadedIconId))).not.toBeNull();
   });
 
   test("shared agent instructions enforce installed kit docs, view_image, and bespoke app branding", () => {

@@ -129,8 +129,8 @@ export function resolveAppleAuth(
     : account?.appleAuth
       ? { teamId: account.appleAuth.teamId, keyId: account.appleAuth.keyId, privateKey: account.appleAuth.privateKey, scope: SCOPES.appleAuth }
       : null;
-  const ready = Boolean(servicesId && creds);
-  return { ready, source, servicesId, creds };
+  const ready = Boolean(servicesId && creds) && !appConn?.appleAuthDisabled;
+  return { ready, source, servicesId, creds: ready ? creds : null };
 }
 
 export async function collectAppleSecrets(

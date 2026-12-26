@@ -118,7 +118,62 @@ describe('CLI auth-setup safety', () => {
     const setCall = calls.find((c) => c.path === 'v2/connections/setApp')
     expect(setCall?.body).toEqual({
       appId: 'app_1',
+      appleAuthDisabled: false,
       appleAuth: { servicesId: 'dev.orbit.web' },
+      sync: true,
+    })
+  })
+
+  test('auth disable apple and google preserve saved app credentials without wiping keys', async () => {
+    const appleCalls: Array<{ path: string; body: unknown }> = []
+    await runAuthSetupCommand({
+      bin: 'disposabl',
+      tail: ['disable', 'apple', '--app', 'orbit'],
+      showHelp: false,
+      callApi: async (path: string, _method: string, body: unknown) => {
+        appleCalls.push({ path, body })
+        if (path === 'v2/apps/list') return appsList
+        if (path === 'v2/connections/setApp') return { appId: 'app_1' }
+        if (path === 'v2/connections/getApp') {
+          return {
+            appId: 'app_1',
+            appleAuth: { ready: false, source: 'app', servicesId: 'dev.orbit.web' },
+            googleAuth: { ready: false, source: null },
+          }
+        }
+        throw new Error(`Unexpected call ${path}`)
+      },
+      output: () => {},
+    })
+    expect(appleCalls.find((c) => c.path === 'v2/connections/setApp')?.body).toEqual({
+      appId: 'app_1',
+      appleAuthDisabled: true,
+      sync: true,
+    })
+
+    const googleCalls: Array<{ path: string; body: unknown }> = []
+    await runAuthSetupCommand({
+      bin: 'disposabl',
+      tail: ['disable', 'google', '--app', 'orbit'],
+      showHelp: false,
+      callApi: async (path: string, _method: string, body: unknown) => {
+        googleCalls.push({ path, body })
+        if (path === 'v2/apps/list') return appsList
+        if (path === 'v2/connections/setApp') return { appId: 'app_1' }
+        if (path === 'v2/connections/getApp') {
+          return {
+            appId: 'app_1',
+            appleAuth: { ready: false, source: null },
+            googleAuth: { ready: false, source: 'app', clientId: 'custom-client' },
+          }
+        }
+        throw new Error(`Unexpected call ${path}`)
+      },
+      output: () => {},
+    })
+    expect(googleCalls.find((c) => c.path === 'v2/connections/setApp')?.body).toEqual({
+      appId: 'app_1',
+      googleAuthDisabled: true,
       sync: true,
     })
   })
